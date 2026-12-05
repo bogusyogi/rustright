@@ -1073,9 +1073,9 @@ def pid_alive(pid):
         return False
 
 
-@unittest.skipIf(os.name == "nt" or not os.path.isdir("/proc"),
-                 "needs POSIX process groups and /proc")
 class OwnershipAndRecovery(Base):
+    """Runs on Linux, macOS and Windows. What owns a step's processes differs:
+    a process group on POSIX, a Job Object on Windows."""
 
     def test_a_build_outlives_a_broker_that_is_killed_and_nothing_runs_twice(self):
         self.make_toy()
@@ -1107,7 +1107,14 @@ class OwnershipAndRecovery(Base):
         result = self.wait_for(lambda: util.read_json(
             util.p("jobs", first, "result.json")))
         self.assertEqual(result["status"], "interrupted")
-        self.assertIn("left running was ended", result["reason"])
+        if os.name == "nt":
+            # Windows ends the step with its runner: the Job Object closes when
+            # the runner dies, so the broker finds nothing left to end. The
+            # gate must be using one, and say exactly that the runner stopped.
+            self.assertEqual(result["reason"], "the runner stopped while this job was running")
+            self.assertIn("process ownership: job object", self.gate("doctor")[1])
+        else:
+            self.assertIn("left running was ended", result["reason"])
         self.assertFalse(pid_alive(state["step_pid"]))
         code, out = self.gate("wait", second, "--timeout", "60")
         self.assertEqual(code, 0, out)
@@ -1565,8 +1572,8 @@ class StandInWithRealCargo(RealCargo):
         self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
 
 
-@unittest.skipUnless(shutil.which("cargo") and os.name != "nt" and (os.cpu_count() or 1) >= 2,
-                     "needs cargo, a shell and two cores")
+@unittest.skipUnless(shutil.which("cargo") and (os.cpu_count() or 1) >= 2,
+                     "needs cargo and two cores")
 class SharedTokenPool(Base):
     """Adrian, 5 December: jobs of different workspaces run together, "token
     based". Real cargo, two workspaces, one pool."""
@@ -1578,6 +1585,44 @@ case "$*" in *"--crate-name k"*)
 esac
 exec "$@"
 """
+    # The same wrapper for Windows, where cargo starts a program and not a
+    # script. Each record is one write, so two compilers never mix a line.
+    WRAP_RS = """use std::io::Write;
+fn stamp(kind: &str) {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let line = format!("{} {}.{:09}\\n", kind, at.as_secs(), at.subsec_nanos());
+    let log = std::env::var("WRAPLOG").unwrap();
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+    file.write_all(line.as_bytes()).unwrap();
+}
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let timed = args.windows(2).any(|pair| pair[0] == "--crate-name" && pair[1].starts_with('k'));
+    if timed {
+        stamp("start");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let status = std::process::Command::new(&args[0]).args(&args[1..]).status().unwrap();
+    if timed {
+        stamp("end");
+    }
+    std::process::exit(status.code().unwrap_or(1));
+}
+"""
+
+    def make_wrapper(self):
+        if os.name != "nt":
+            wrapper = os.path.join(self.tmp, "wrap.sh")
+            with open(wrapper, "w") as fh:
+                fh.write(self.WRAP)
+            os.chmod(wrapper, 0o755)
+            return wrapper
+        source = os.path.join(self.tmp, "wrap.rs")
+        with open(source, "w") as fh:
+            fh.write(self.WRAP_RS)
+        wrapper = os.path.join(self.tmp, "wrap.exe")
+        sh(self.tmp, "rustc", "--edition", "2021", "-O", "-o", wrapper, source)
+        return wrapper
 
     def test_two_real_builds_share_one_pool_of_compile_tokens(self):
         for ws in ("wa", "wb"):
@@ -1588,10 +1633,7 @@ exec "$@"
                 self.write("%s/%s/Cargo.toml" % (ws, name),
                            '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' % name)
                 self.write("%s/%s/src/lib.rs" % (ws, name), "pub fn f() -> u32 {\n    1\n}\n")
-        wrapper = os.path.join(self.tmp, "wrap.sh")
-        with open(wrapper, "w") as fh:
-            fh.write(self.WRAP)
-        os.chmod(wrapper, 0o755)
+        wrapper = self.make_wrapper()
         log = os.path.join(self.tmp, "wrap.log")
         self.write("gate.json", json.dumps({
             "env": ["RUSTC_WRAPPER", "WRAPLOG"],
@@ -1672,17 +1714,26 @@ else:
 """
 
     def blueprint_repo(self):
-        self.provider = os.path.join(self.tmp, "membrane")
+        self.provider = os.path.join(self.tmp, "membrane" + (".py" if os.name == "nt" else ""))
         with open(self.provider, "w") as fh:
             fh.write(self.PROVIDER)
         os.chmod(self.provider, 0o755)
+        program, tool_files = self.provider, [self.provider]
+        if os.name == "nt":
+            # Windows starts a program, not a script with a first line naming
+            # its interpreter. A one-line command file starts the same recorded
+            # provider, and both files are what decides its answer.
+            program = os.path.join(self.tmp, "membrane.cmd")
+            with open(program, "w") as fh:
+                fh.write('@"%s" "%s" %%*\n' % (sys.executable, self.provider))
+            tool_files = [program, self.provider]
         self.mode = os.path.join(self.tmp, "membrane.mode")
         self.calls = os.path.join(self.tmp, "membrane.calls")
         self.set_mode("ok")
         self.write("app/a.ts", "export const a = 1;\n")
         self.write("README.md", "hello\n")
         self.write("gate.json", json.dumps({
-            "blueprint": {"argv": [self.provider, "blueprint"], "tool_files": [self.provider],
+            "blueprint": {"argv": [program, "blueprint"], "tool_files": tool_files,
                           "extensions": [".ts"], "timeout_s": 20},
             "checks": [{"id": "ok", "cmd": "%s -c pass" % PY}],
             "workspaces": [{"id": "ws", "dir": "app", "reads": ["app"],
@@ -1699,7 +1750,6 @@ else:
     def row(self, reply):
         return [c for c in reply["class_a"]["checks"] if c["id"] == "blueprint:structural"][0]
 
-    @unittest.skipIf(os.name == "nt", "the recorded provider is a script")
     def test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes(self):
         sha = self.blueprint_repo()
         self.start_services(broker=False)
@@ -1726,7 +1776,6 @@ else:
         self.assertEqual(self.row(reply)["status"], "pass")
         self.assertEqual(self.asked(), ["status", "findings"] * 3)
 
-    @unittest.skipIf(os.name == "nt", "the recorded provider is a script")
     def test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built(self):
         self.blueprint_repo()
         self.start_services()
@@ -1751,7 +1800,6 @@ else:
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")              # asked again, not "cached"
 
-    @unittest.skipIf(os.name == "nt", "the recorded provider is a script")
     def test_blueprint_reads_the_gates_copy_when_the_folder_has_unsaved_edits(self):
         self.blueprint_repo()
         self.start_services(broker=False)
