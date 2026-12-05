@@ -1,7 +1,0 @@
-{
-  "repository": "bogusyogi/rustright",
-  "allow": "build-test-publish",
-  "approvedBy": "Adrian D'souza",
-  "approved": "2026-10-16",
-  "reason": "Local builds for RustRight first priority (Adrian, relayed 16 Oct: public repos build on CI only, RustRight exempt). Agents compile, test and publish locally; CI still runs on push."
-}

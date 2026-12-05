@@ -1,3 +1,4 @@
-/target
-node_modules/
-dist/
+__pycache__/
+*.pyc
+/qualification-gate/src/gate
+/qualification-gate/src/gate.exe

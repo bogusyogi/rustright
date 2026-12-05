@@ -1,0 +1,155 @@
+# How the gate is built
+
+This page describes the gate as it is in `src/`. What is required of it, and
+what is proven so far, is in `HANDOFF.md`. Where this page and the source
+disagree, the source is right and this page needs fixing.
+
+## One program, four roles
+
+The gate is a single Go binary with no dependencies outside the standard
+library. The same binary plays four roles, chosen by how it is started.
+
+| Role | Started as | What it does |
+| --- | --- | --- |
+| Gate service | `gate serve` | The only door. It answers requests, runs the checks that compile nothing, and queues what still has to compile. |
+| Broker | `gate broker` | Decides when a queued job may start, and starts it. |
+| Runner | started by the broker, one per job | Runs one job's steps. It is detached, so a job outlives a broker that is stopped or killed. |
+| Compiler stand-in | started by Cargo in place of `rustc` | Lets a compile through only when the gate has allowed it. |
+
+`gate ci` runs the same pipeline in one process, with no service and no
+broker left running. It is for hosted CI, where nothing stays up between jobs.
+
+## The order of work
+
+```
+check  ->  b  ->  build  ->  package          then: tests
+```
+
+- **check** is Class A: deterministic checks that compile nothing. They run in
+  parallel inside the gate service. If one fails, nothing is queued.
+- **b** is Class B: the checks that need the compiler, such as lints.
+- **build** and **package** are the heavy steps.
+- **tests** are compiled as an ordinary step, under the compile allowance, and
+  run after the job has given its compile capacity back. A job that is only running tests holds its own
+  workspace and nothing else.
+
+A request names a repository, a commit and how far to go (`--to`). It cannot
+name commands. The commands come from the owner's step list.
+
+## Step lists
+
+The gate holds no rules of its own. Each repository's checks and steps are in
+a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
+`build`, `package` and `tests`.
+
+- The owner's list is `<GATE_HOME>/owner/<repository folder>.json`. It is
+  outside the repository, so an agent working in the repository cannot edit it.
+- An owner's list can be signed. With an owner key in place, an unsigned or
+  altered list is refused.
+- A `gate.json` inside the commit is used only when the gate was started with
+  owner-only mode switched off.
+- Every compile step must use the release profile. A list that asks for
+  another profile is refused when it is loaded, and a script that tries is
+  refused at the compiler.
+
+## The exact commit, in the gate's own copy
+
+The gate never builds a developer's working folder. For each repository and
+workspace it keeps its own copy of the source and moves that copy to the
+commit asked for.
+
+- Only the files that differ between commits are rewritten. Every other file
+  keeps its timestamp, which is what lets Cargo reuse its earlier work.
+- Each workspace has one permanent build folder. It is never thrown away
+  between jobs.
+- The copy has a small Git folder of its own, so a build script that asks Git
+  about the commit gets the right answer. Nothing is written to the
+  developer's repository.
+- A step that changes the commit's files, or moves its HEAD, fails with the
+  reason `edited-the-commit`.
+
+## What is reused
+
+- **A Class A check** is keyed on its command and the contents of the files it
+  reads. If none of those changed, its earlier pass stands.
+- **A Class B or build step** is keyed on its inputs. Its stored pass is used
+  only if the outputs it produced are still there and still match their
+  recorded SHA-256 sums.
+- **An identical request that already passed** runs nothing and answers `pass`.
+- **Cargo's own reuse** does the rest, through the permanent build folder.
+- Nothing is invalidated because the gate's version or the commit ID changed.
+  Only a change to something a step actually reads does that.
+
+## The rebuild stop
+
+Before each compile step the gate works out which crates have a reason to be
+rebuilt, from the files it rewrote since that step last passed. The compiler
+stand-in then checks every compile Cargo asks for. A compile with no reason
+behind it means the stored work has gone cold. The stand-in refuses it before
+it runs, and the step fails with the reason `unexpected-rebuild` and the
+outcome `infrastructure`. The next request is let through once, so the
+workspace can be rebuilt deliberately instead of by accident.
+
+## Sharing the machine
+
+- **One job per workspace.** A second request for the same repository,
+  workspace and stage is refused as `busy`, and the answer names the job that
+  holds it. Nothing is queued. The caller waits, or cancels that job by name.
+- **Different workspaces run side by side.** The broker starts another job
+  while there are cores in the budget and at least 20% of memory is free.
+- **One pool of compile tokens.** Every running job's Cargo draws from the same
+  jobserver pool, so two builds together use the machine's cores once, not
+  twice.
+- **Checks and test runs hold no compile capacity.**
+- **Nothing is cancelled automatically.** Only `gate cancel <job>` stops a job.
+
+## Compiles outside the gate
+
+Cargo is told to start the stand-in in place of `rustc`. The stand-in lets a
+compile through only if it carries a lease from a running gate step. With
+`gate standin block`, a compile started any other way is refused.
+
+## What the gate writes
+
+Everything is under `GATE_HOME` (by default `.simple-gate` in the user's home
+folder).
+
+| Folder | Holds |
+| --- | --- |
+| `owner/` | The owner's step lists and their signatures. |
+| `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
+| `jobs/<job>/` | One job's logs and its `result.json`. |
+| `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit. |
+| `cache/`, `artifacts/` | Stored passes, and the sums of the outputs they stand on. |
+| `builds/<repository>/` | The gate's copies of the source, and the permanent build folders. |
+| `leases/` | What the stand-in reads to decide whether a compile is allowed. |
+| `state/`, `logs/`, `bin/` | What is running now, the service logs, and the stand-in binary. |
+
+A job's `result.json` gives `status` (`pass`, `fail`, `refused`, `cancelled`),
+`outcome` (`pass`, `code-failure`, `infrastructure`, `refused`, `cancelled`)
+and one entry per step. That file and the verdict file are the gate's answer.
+Neither is signed yet; signed receipts are item 2 of the handoff.
+
+## The source, file by file
+
+| File | What is in it |
+| --- | --- |
+| `main.go`, `cli.go` | The commands and their exit codes. |
+| `service.go` | The gate service. |
+| `classa.go`, `blueprint.go` | The Class A checks and the optional Blueprint check. |
+| `pipeline.go`, `cache.go` | Admission of a request, and what may be reused. |
+| `broker.go` | Starting jobs, workspace ownership, runners, the token pool. |
+| `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |
+| `commit.go`, `setup.go` | The gate's copies of a commit. |
+| `config.go`, `sign.go` | Step lists and their signatures. |
+| `run.go`, `lock.go`, `util.go` | Running a command, locks, shared helpers. |
+| `proc_*.go`, `mem_*.go`, `tokens_*.go` | The parts that differ between Linux, macOS and Windows. |
+
+## Tests
+
+- `src/*_test.go`: unit tests, and a scope test that pins the commands, the
+  settings and the size of the source.
+- `acceptance/`: tests that drive the built program with real Git and real
+  Cargo, including a 100-crate workspace.
+- `acceptance/mutation-check.sh`: breaks the gate on purpose, one rule at a
+  time, and checks that a test fails each time.

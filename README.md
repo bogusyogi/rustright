@@ -1,34 +1,58 @@
 # RustRight
 
-The managed Rust build broker for macOS and Windows: a local-first build, cache, and resource-management layer over unmodified Cargo and rustc. It replaced the Node RightKit broker, which was deleted.
+RustRight is the gate that every build goes through. It is one program,
+written in Go with the standard library only.
 
-## Names
+It was rewritten from scratch in December 2026. The previous Rust broker and
+its tooling were removed from this repository on 6 December 2026. They remain
+in this repository's history at commit `ca84ba6`, and nothing here depends on
+them.
 
-Adrian, 2026-10-17: RustRight is the proper name. The client is `rustright` (`rustright cargo ...`); the old name `rightkit` is retired (#91): run under that name the binary prints one stderr line, exits 125 and submits nothing to the
-broker, the installer no longer writes it, and an upgrade removes the `rightkit` forwarder an earlier install wrote (a file of that name that is not a RustRight shim is left alone). The Mac service is `dev.rustright.broker` and the Windows task is `RustRightBroker` with pipe `\\.\pipe\rustright-broker`.
-The live runtime sits at its final RustRight path, apart from the shared roots: `~/Library/Application Support/RustRight/runtime/` on the Mac and `D:\.rustright\runtime\` on the XPS.
-The roots are RustRight's (Adrian, 2026-11-04: the broker's data is not RightKit's): data root `/Volumes/D/.rustright` and `D:\.rustright`, Mac control root `~/Library/Application Support/RustRight/build-control`; RightKit's gate data
-stays in `.rightkit-managed`. A host moves with `rustright-install cutover --migrate-managed-roots` ([the contract](docs/contracts/managed-roots.md)); until then it keeps the old names and everything reads both.
-The runtime is already at its final path so the macOS grant never changes again. The signed bundle keeps its id
-`dev.rightkit.rustright-broker` on purpose: macOS privacy grants are keyed to it. See [the architecture](docs/architecture.md) and [using the broker](docs/using-the-broker.md).
+**Status: in qualification. Not in production.** See the handoff.
 
-**Status:** live on the Mac and the Windows XPS, both `rustright-e1de426` (read back 2 November 2026; see [STATUS.md](STATUS.md)). Verification evidence, known gaps and activation history are in [docs/porting-plan.md](docs/porting-plan.md); no benchmark results or measured savings are claimed.
+## What it does
 
-## Architecture and implementation plan
+- Runs the cheap checks first. Nothing compiles until the checks that compile
+  nothing have passed on the exact commit.
+- Builds the exact commit you name, in its own copy. It never builds a
+  developer's working folder.
+- Reuses every result that is still valid, and keeps one permanent build
+  folder per workspace so Cargo reuses its own work.
+- Runs one job per workspace at a time, and different workspaces side by side
+  while the machine has cores and memory for them.
+- Refuses any compile that did not come through it.
 
-Read the [full RustRight architecture plan](docs/architecture.md), version 0.2, dated 8 October 2026.
+## Where things are
 
-The plan covers storage accounting, isolated managed build directories, sccache integration, build admission and scheduling, safe cleanup, rebuild diagnostics, CLI design, validation, and long-term maintenance.
-
-## Delivery sequence
-
-| Gate | Required outcome |
+| Path | What it is |
 | --- | --- |
-| RR0 | Read-only inventory and representative baseline measurements. |
-| RR1 | Transparent Cargo broker with coordinated builds and reliable cancellation. |
-| RR2 | Managed storage, compatible artifact paths, and external-volume safeguards. |
-| RR3 | Proven-safe reclamation under concurrency and failure conditions. |
-| RR4 | Measured improvements in total storage and developer workflow, not just cache-hit rate. |
-| RR5 | Validation with independent applications. |
+| `qualification-gate/src/` | The gate. About 6,100 lines of Go, with a test that fails if it grows past that. |
+| `qualification-gate/acceptance/` | The acceptance tests. They drive the real program with real Cargo. |
+| `qualification-gate/ARCHITECTURE.md` | How it is built and why. |
+| `qualification-gate/HANDOFF.md` | What is required of it, what is proven, and what work remains. |
+| `.github/workflows/` | The qualification run on Linux, Windows and macOS. |
 
-The full plan defines acceptance criteria and safety boundaries for each gate. RustRight's CLI remains independent of [SwiftRight](https://github.com/bogusyogi/swiftright).
+## Build and test
+
+```
+cd qualification-gate/src
+go build -o gate .
+go vet ./... && go test ./...
+cd .. && python3 -m unittest discover -s acceptance -v
+```
+
+The acceptance tests need Go, Python 3, Git and a Rust toolchain.
+
+## Use
+
+```
+gate serve                      # the gate service, always on
+gate broker                     # the broker, always on
+gate run --to check             # the cheap checks on the commit at HEAD
+gate run --to build             # checks, then queue what still has to compile
+gate status [job]               # the queue and recent jobs, or one job
+gate cancel <job>               # stop a job by name
+gate ci <path> --to build --commit <sha>   # the same pipeline in one process, for hosted CI
+```
+
+`gate help` lists every command and the exit codes.

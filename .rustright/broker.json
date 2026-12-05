@@ -1,7 +1,0 @@
-{
-  "schemaVersion": 1,
-  "forwardEnv": [
-    "RUSTRIGHT_REQUIRE_REAL_RUSTC",
-    "RUSTRIGHT_LIVE_WS"
-  ]
-}
