@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.1"
+edition = "2021"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+rustright-core = { path = "crates/rustright-core" }
+rustright-protocol = { path = "crates/rustright-protocol" }
+rustright-config = { path = "crates/rustright-config" }
+rustright-policy = { path = "crates/rustright-policy" }
+rustright-process = { path = "crates/rustright-process" }
+rustright-scheduler = { path = "crates/rustright-scheduler" }
+rustright-state = { path = "crates/rustright-state" }
+rustright-cache = { path = "crates/rustright-cache" }
+rustright-service = { path = "crates/rustright-service" }
+rustright-broker = { path = "crates/rustright-broker" }
+rustright-install = { path = "crates/rustright-install" }
+rustright-parity = { path = "crates/rustright-parity" }
+# Dev-only: the real broker, started for tests. Depend on it from [dev-dependencies] only.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+libc = "0.2"
+tempfile = "3"
+# Attested runs: ECDSA P-256 signing and verification, OS randomness for key generation. p256 0.14:
+# (0.13 pulled crypto-bigint 0.5, RUSTSEC-2026-0387); `pkcs8` turns on the SEC1 point encoding.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+getrandom = "0.2"
+toml = "0.9"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Authorization", "Win32_System_SystemServices", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO"] }

@@ -1,0 +1,55 @@
+#!/bin/sh
+# Show that the tests for the fixes have teeth: break each fix in a copy of
+# the source, build it, and expect that fix's test to fail.
+# Needs Go, Python 3 and git. Run from anywhere:  sh acceptance/mutation-check.sh
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+export GOFLAGS=-buildvcs=false
+(cd "$ROOT/src" && go build -o "$WORK/gate-alt" -ldflags "-X main.version=9.9.9" .) || exit 2
+bad=0
+mutate() { # name, file, sed expression, test names, test file (test_fixes.py unless given)
+  rm -rf "$WORK/src" && cp -r "$ROOT/src" "$WORK/src" && sed -i.bak "$3" "$WORK/src/$2"
+  if cmp -s "$WORK/src/$2" "$ROOT/src/$2"; then echo "NOT APPLIED  $1 (the source moved; update this script)"; bad=1; return; fi
+  if ! (cd "$WORK/src" && go build -o "$WORK/gate-$1" . 2>"$WORK/build.log"); then echo "NO BUILD     $1"; bad=1; return; fi
+  if (cd "$ROOT" && GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${5:-test_fixes.py}" $4 >"$WORK/test.log" 2>&1); then
+    echo "NOT CAUGHT   $1"; bad=1
+  elif grep -q "^OK (skipped" "$WORK/test.log"; then
+    echo "SKIPPED      $1 (cargo is needed for this one)"
+  else
+    echo "caught       $1"
+  fi
+}
+mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' Fixes.test_a_changed_policy_file_is_not_answered_with_a_stale_pass
+mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' Fixes.test_a_queued_job_is_not_refused_because_another_commit_was_checked
+mutate environment run.go 's/if ownEnv\[upper\] || (dropEnv\[upper\] \&\& !keep\[upper\]) {/if ownEnv[upper] \&\& false {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
+mutate check-edits classa.go 's/if changed := minus(differs(), before); len(changed) > 0 {/if changed := minus(differs(), before); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_is_named Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
+mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
+mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
+# The three rulings of 5 December 2026.
+mutate tests-hold-the-broker broker.go 's/^\t\tgiveBack()$/\t\t_ = giveBack/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
+mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
+mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
+mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
+mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif false \&\& surprise != "" {/' RealCargo.test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step test_gate.py
+mutate same-output-dependency standin.go 's/ok \&\& (!found || when.After(latest)) {/ok \&\& false \&\& (!found || when.After(latest)) {/' StandInWithRealCargo.test_a_comment_in_a_dependency_rebuilds_its_dependents_in_an_incremental_build test_gate.py
+mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
+mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
+mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
+mutate one-job-at-a-time broker.go 's/^\t\troom, _ = roomForAnother(len(running))$/\t\troom = false/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
+mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
+mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served
+mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' Integrity.test_a_build_step_that_changes_the_commits_files_fails
+# The consolidation of 5 December 2026: guarantees ported from GPT's and Gemini's gates.
+mutate blueprint-stale-graph-passes blueprint.go 's/case s.State != "fresh" || !yes(s.Fresh) || f.Freshness != "fresh" || /case false \&\& f.Freshness != "fresh" || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
+mutate blueprint-wrong-commit-passes blueprint.go 's/case s.SourceObservation.Head != commit || /case false \&\& s.SourceObservation.Head != commit || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
+mutate blueprint-finding-passes blueprint.go 's/if n := len(\*found.Findings); n > 0 {/if n := len(*found.Findings); false \&\& n > 0 {/' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
+mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ = linkGit/' Consolidation.test_the_gates_copy_answers_git_questions_about_the_commit test_gate.py
+# The review of the consolidated candidate.
+mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' Consolidation.test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes test_gate.py
+mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\& moved != "":/' Integrity.test_a_step_that_moves_head_to_another_commit_with_the_same_files_fails
+mutate script-builds-another-profile standin.go 's/if why := offPolicy(args); why != "" {/if why := offPolicy(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
+mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py
+mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' ReportedDefects.test_an_identical_request_runs_nothing test_gate.py
+[ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

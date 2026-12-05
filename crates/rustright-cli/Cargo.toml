@@ -1,0 +1,39 @@
+[package]
+name = "rustright"
+description = "RustRight client CLI and managed agent shims: synchronous NDJSON client for the build-control broker."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rustright_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rustright"
+path = "src/main.rs"
+
+[dependencies]
+rustright-core.workspace = true
+rustright-protocol.workspace = true
+rustright-config.workspace = true
+rustright-policy.workspace = true
+rustright-state.workspace = true
+rustright-process.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

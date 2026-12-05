@@ -1,0 +1,359 @@
+// Everything the gate asks git: which commit, is the tree clean, the ids of
+// the files a step reads, and moving a gate-owned copy to a commit.
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+)
+
+type GitError struct{ msg string }
+
+func (e *GitError) Error() string { return e.msg }
+
+// Variables that would point git at some other repository. The gate's own
+// git calls never inherit them.
+var gitOwn = map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true,
+	"GIT_OBJECT_DIRECTORY": true, "GIT_COMMON_DIR": true, "GIT_NAMESPACE": true,
+	"GIT_PREFIX": true}
+
+func gitEnv(extra map[string]string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !gitOwn[strings.ToUpper(name)] {
+			env = append(env, kv)
+		}
+	}
+	for k, v := range extra {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
+// gitCalls counts the git processes this program has started.
+var gitCalls atomic.Int64
+
+func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
+	gitCalls.Add(1)
+	if env["GIT_INDEX_FILE"] != "" {
+		args = append([]string{"-c", "core.autocrlf=false"}, args...)
+	}
+	c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	c.Env = gitEnv(env)
+	if stdin != "" {
+		c.Stdin = strings.NewReader(stdin)
+	}
+	var out, errOut bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errOut
+	quiet(c)
+	err := c.Run()
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); !ok {
+			return "", &GitError{fmt.Sprintf("git could not be started: %v", err)}
+		}
+		msg := strings.TrimSpace(errOut.String())
+		if msg == "" {
+			msg = strings.TrimSpace(out.String())
+		}
+		if msg == "" {
+			msg = "git " + strings.Join(args, " ") + " failed"
+		}
+		return "", &GitError{msg}
+	}
+	return out.String(), nil
+}
+
+func git(repo string, args ...string) (string, error) { return gitRun(repo, nil, "", args...) }
+
+func gitLine(repo string, args ...string) (string, error) {
+	out, err := git(repo, args...)
+	return strings.TrimSpace(out), err
+}
+
+func toplevel(path string) (string, error) {
+	out, err := gitLine(path, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(filepath.FromSlash(out))
+}
+
+func headOf(repo string) (string, error) { return gitLine(repo, "rev-parse", "HEAD") }
+
+// resolveRev is the full id of the commit a name points at, fixed at
+// request time.
+func resolveRev(repo, rev string) (string, error) {
+	return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+}
+
+func commonDir(repo string) (string, error) {
+	common, err := gitLine(repo, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	common = filepath.FromSlash(common)
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(repo, common)
+	}
+	return filepath.Abs(realPath(common))
+}
+
+// repoName is the folder name of the main checkout, used to find the
+// owner's step list. A linked worktree gives the same name as its main
+// repository.
+func repoName(repo string) (string, error) {
+	common, err := commonDir(repo)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Base(filepath.Dir(common)), nil
+}
+
+func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse", sha+"^{tree}") }
+
+// dirty lists tracked files that differ from HEAD, and untracked files git
+// does not ignore. The gate never reads them; this is only so it can say
+// how many changes are not part of the run.
+func dirty(repo string) ([]string, error) {
+	out, err := git(repo, "status", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, line := range splitLines(out) {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
+// repoKey is sixteen hex characters naming this repository on this machine.
+//
+// Gate hashes the canonical common directory; Legion derives its own key
+// independently under C05.
+func repoKey(repo string) (string, error) {
+	common, err := commonDir(repo)
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimRight(strings.ReplaceAll(common, "\\", "/"), "/")
+	if len(path) > 1 && path[1] == ':' {
+		path = strings.ToLower(path[:1]) + path[1:]
+	}
+	sum := sha256.Sum256([]byte(path))
+	return hex.EncodeToString(sum[:])[:16], nil
+}
+
+func cleanPath(path string) string {
+	path = strings.TrimSpace(strings.ReplaceAll(path, "\\", "/"))
+	for strings.HasPrefix(path, "./") {
+		path = path[2:]
+	}
+	return strings.Trim(path, "/")
+}
+
+func cleanOrDot(path string) string {
+	if c := cleanPath(path); c != "" && c != "." {
+		return c
+	}
+	return "."
+}
+
+// objectIDs is git's id for each path at that commit: a blob id for a file,
+// a tree id for a folder. A path that does not exist gets "absent", so
+// adding the file later changes the answer.
+func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	names := make([]string, len(paths))
+	var query strings.Builder
+	for i, path := range paths {
+		names[i] = cleanOrDot(path)
+		if names[i] == "." {
+			query.WriteString(sha + "^{tree}\n")
+		} else {
+			query.WriteString(sha + ":" + names[i] + "\n")
+		}
+	}
+	text, err := gitRun(repo, nil, query.String(), "cat-file", "--batch-check")
+	if err != nil {
+		return nil, err
+	}
+	out := splitLines(text)
+	if len(out) != len(names) {
+		return nil, &GitError{fmt.Sprintf("git answered %d of %d paths", len(out), len(names))}
+	}
+	result := make([][2]string, len(names))
+	for i, line := range out {
+		parts := strings.Fields(line)
+		if len(parts) >= 2 && parts[len(parts)-1] == "missing" {
+			result[i] = [2]string{names[i], "absent"}
+		} else if len(parts) > 0 {
+			result[i] = [2]string{names[i], parts[0]}
+		} else {
+			result[i] = [2]string{names[i], "absent"}
+		}
+	}
+	return result, nil
+}
+
+// lsFiles is every file under those paths at that commit, as (path, blob id).
+func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
+	args := []string{"ls-tree", "-r", "-z", sha}
+	whole := false
+	var names []string
+	for _, path := range paths {
+		name := cleanOrDot(path)
+		if name == "." {
+			whole = true
+		}
+		names = append(names, name)
+	}
+	if !whole {
+		args = append(append(args, "--"), names...)
+	}
+	text, err := git(repo, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out [][2]string
+	seen := map[string]bool{}
+	for _, item := range strings.Split(text, "\x00") {
+		meta, path, ok := strings.Cut(item, "\t")
+		if !ok {
+			continue
+		}
+		parts := strings.Fields(meta)
+		if len(parts) == 3 && parts[1] == "blob" && !seen[path] {
+			seen[path] = true
+			out = append(out, [2]string{path, parts[2]})
+		}
+	}
+	return out, nil
+}
+
+func readCommitFile(repo, sha, path string) (string, bool) {
+	out, err := git(repo, "show", sha+":"+cleanPath(path))
+	if err != nil {
+		return "", false
+	}
+	return out, true
+}
+
+func commitExists(repo, sha string) bool {
+	out, err := gitLine(repo, "cat-file", "-t", sha)
+	return err == nil && out == "commit"
+}
+
+func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
+	gitDir, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"GIT_DIR": gitDir, "GIT_WORK_TREE": dest, "GIT_INDEX_FILE": indexFile}, nil
+}
+
+// copyDiffers lists the tracked files of a gate-owned copy that differ from
+// the commit. known is false when there is no index to compare with yet.
+//
+// With refresh, a file whose timestamp moved but whose content did not is
+// left out. Without it such a file is listed, which is right before a move:
+// git is about to rewrite it.
+func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []string, known bool) {
+	if !exists(indexFile) {
+		return nil, false
+	}
+	env, err := copyEnv(repo, dest, indexFile)
+	if err != nil {
+		return nil, false
+	}
+	if refresh {
+		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
+	}
+	out, err := gitRun(dest, env, "", "diff-index", "--name-only", "-z", sha)
+	if err != nil {
+		return nil, false
+	}
+	for _, name := range strings.Split(out, "\x00") {
+		if name != "" {
+			files = append(files, name)
+		}
+	}
+	return files, true
+}
+
+// syncCopy makes a gate-owned copy's files equal that commit. Used for the
+// check copy (Class A) and the build copy (the broker).
+//
+// The files come straight from the repository's own objects, with a private
+// index, so the working repository is not touched and nothing is cloned or
+// fetched. Only files that differ are rewritten, which leaves every other
+// file's timestamp alone and so keeps cargo's reuse working.
+//
+// Returns the files it rewrote; known is false when the copy was filled
+// afresh.
+func syncCopy(repo, sha, dest, indexFile string) (rewritten []string, known bool, err error) {
+	if err = os.MkdirAll(dest, 0o755); err != nil {
+		return nil, false, &GitError{err.Error()}
+	}
+	env, err := copyEnv(repo, dest, indexFile)
+	if err != nil {
+		return nil, false, err
+	}
+	// What differs from the commit now is what is about to be rewritten:
+	// files that changed between commits, and files a tool changed.
+	rewritten, known = copyDiffers(repo, sha, dest, indexFile, false)
+	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
+		return nil, false, err
+	}
+	linkGit(repo, sha, dest, indexFile)
+	return rewritten, known, nil
+}
+
+// copyIdentity returns "" when a gate-owned copy still says it is the
+// commit: its git link is the gate's and its HEAD is the commit. A step that
+// moves HEAD, even to a commit with the same files, has left the commit.
+func copyIdentity(sha, dest, indexFile string) string {
+	gitDir := indexFile + ".git"
+	if got := strings.TrimSpace(readText(filepath.Join(dest, ".git"))); got != "gitdir: "+gitDir {
+		return "the copy's git link was changed or removed"
+	}
+	if got := strings.TrimSpace(readText(filepath.Join(gitDir, "HEAD"))); got != sha {
+		return "the copy's HEAD was moved off the commit (it now reads " + got + ")"
+	}
+	return ""
+}
+
+// linkGit gives a gate-owned copy a small git folder of its own, so a build
+// script or tool that asks git about the commit gets an answer: HEAD is the
+// commit and nothing is changed. Objects are read from the developer's
+// repository; nothing is ever written there. (Gemini's gate works on a real
+// checkout for the same reason.)
+func linkGit(repo, sha, dest, indexFile string) {
+	common, err := commonDir(repo)
+	if err != nil {
+		return
+	}
+	gitDir := indexFile + ".git"
+	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs")} {
+		if os.MkdirAll(dir, 0o755) != nil {
+			return
+		}
+	}
+	write := func(path, text string) { _ = os.WriteFile(path, []byte(text), 0o644) }
+	write(filepath.Join(gitDir, "HEAD"), sha+"\n")
+	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n")
+	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
+	_ = copyFile(indexFile, filepath.Join(gitDir, "index"))
+	write(filepath.Join(dest, ".git"), "gitdir: "+gitDir+"\n")
+}

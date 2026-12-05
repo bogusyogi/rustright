@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "exceptions": [
+    {
+      "file": "crates/rustright-cli/tests/e2e.rs",
+      "line": "    let retired = run_cli(&refusing, \"rightkit\", &[\"cargo\", \"check\"], &[], None);",
+      "match": "\"rightkit\"",
+      "reason": "tests and code that retire the old rightkit client name (removal of rightkit.cmd shims); the old name is the subject, not an invocation"
+    }
+  ]
+}

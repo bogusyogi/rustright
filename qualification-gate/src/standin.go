@@ -1,0 +1,503 @@
+// The compiler stand-in.
+//
+// The gate binary, when Cargo runs it under the name gate-rustc, stands in
+// for the compiler. It lets a Rust compile through only when the runner has
+// issued a lease, so:
+//
+//   - inside a job's Class B, build and package steps, compiles run as usual;
+//   - a Class A check or a setup step that tries to compile is refused;
+//   - once `gate standin block` has added one line to Cargo's config, a
+//     direct `cargo build`, an IDE's background check and any other route
+//     outside the gate is refused too.
+//
+// This is detection of mistakes and skipped steps, not a wall: running a
+// command with RUSTC_WRAPPER set to empty skips the stand-in.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// -- the stand-in itself: run by Cargo ------------------------------------------
+
+func isLeaseName(s string) bool {
+	if len(s) < 16 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func leased() bool {
+	lease := os.Getenv("GATE_LEASE")
+	return isLeaseName(lease) && exists(p("leases", lease))
+}
+
+// compileAsked reads a compiler command line. Cargo passes the real
+// compiler first. Questions about the compiler (version, capabilities) are
+// not compiles; cargo's own capability probes use the crate name "___".
+// Anything else is a compile, whether or not it names a crate.
+func compileAsked(args []string) (crate string, compile bool) {
+	probe := false
+	for i, a := range args {
+		if a == "--crate-name" && i+1 < len(args) {
+			crate = args[i+1]
+		}
+		if strings.HasPrefix(a, "--print") || a == "-vV" || a == "-V" || a == "--version" {
+			probe = true
+		}
+	}
+	return crate, !probe || (crate != "" && crate != "___")
+}
+
+func recordRefusal(reason string) {
+	if path := os.Getenv("GATE_REFUSAL_WITNESS"); path != "" {
+		if f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600); err == nil {
+			_, _ = fmt.Fprintln(f, reason)
+			_ = f.Close()
+		}
+	}
+}
+
+func refuseCompile(crate string) int {
+	recordRefusal("compile without lease: " + crate)
+	cwd, _ := os.Getwd()
+	_ = os.MkdirAll(p("logs"), 0o755)
+	if f, err := os.OpenFile(p("logs", "refused.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintf(f, "%s  crate=%s  package=%s  lane=%s  folder=%s\n", time.Now().Format("2006-01-02 15:04:05"),
+			crate, os.Getenv("CARGO_PKG_NAME"), os.Getenv("GATE_LANE"), cwd)
+		_ = f.Close()
+	}
+	switch os.Getenv("GATE_LANE") {
+	case "test":
+		fmt.Fprintln(os.Stderr, "gate: this test step tried to compile Rust. Tests are built by the broker and run outside it; build them in a 'b' step, for example: cargo test --no-run")
+	case "check", "setup":
+		fmt.Fprintln(os.Stderr, "gate: this step tried to compile Rust. Class A checks and setup steps must not compile; move the command to a workspace's 'b' or 'build' steps.")
+	default:
+		fmt.Fprintln(os.Stderr, "gate: compiling Rust is only allowed inside the gate.\n  Checks:        gate run --to check\n  Clippy, tests: gate run --to b\n  Build:         gate run --to build")
+	}
+	return 1
+}
+
+func standinMain(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "gate-rustc: this program is run by Cargo, not by hand")
+		return 2
+	}
+	if crate, compile := compileAsked(args); compile {
+		if !leased() {
+			return refuseCompile(crate)
+		}
+		if why := offPolicy(args); why != "" {
+			recordRefusal(why)
+			fmt.Fprintf(os.Stderr, "gate: refused: %s. A script run by a step is held to the same rule as the step list.\n", why)
+			return 1
+		}
+		if why := unaccounted(args); why != "" {
+			recordRefusal(why)
+			return refuseRebuild(why)
+		}
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() >= 0 {
+			return ee.ExitCode()
+		}
+		fmt.Fprintln(os.Stderr, "gate-rustc:", err)
+		return 1
+	}
+	return 0
+}
+
+// -- the gate's side of it --------------------------------------------------------
+
+const (
+	blockBegin = "# simple-gate: begin (added by `gate standin block`)"
+	blockEnd   = "# simple-gate: end"
+)
+
+func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
+
+// standinPath is the stand-in in the gate's home, or "" if it is not
+// installed.
+func standinPath() string {
+	if isFile(standinInstalled()) {
+		return standinInstalled()
+	}
+	return ""
+}
+
+// standinInstall copies this program (or the one named) into the gate's
+// home under the stand-in's name.
+func standinInstall(source string) (string, error) {
+	if source == "" {
+		self, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		source = self
+	}
+	dest := standinInstalled()
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return "", err
+	}
+	tmp := dest + ".new"
+	if err := copyFile(source, tmp); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+func cargoConfig() string {
+	cargoHome := os.Getenv("CARGO_HOME")
+	if cargoHome == "" {
+		h, _ := os.UserHomeDir()
+		cargoHome = filepath.Join(h, ".cargo")
+	}
+	return filepath.Join(cargoHome, "config.toml")
+}
+
+func tomlString(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return strings.TrimSpace(buf.String())
+}
+
+func blockText() string {
+	return fmt.Sprintf("%s\n[build]\nrustc-wrapper = %s\n%s\n", blockBegin, tomlString(standinInstalled()), blockEnd)
+}
+
+var (
+	blockRe    = regexp.MustCompile(`(?s)` + regexp.QuoteMeta(blockBegin) + `.*?` + regexp.QuoteMeta(blockEnd) + `\n?`)
+	ownBuildRe = regexp.MustCompile(`(?m)^\s*(\[build\]|build\s*[.=])`)
+)
+
+// editConfig is the new text of Cargo's config. ok is false when the config
+// already has a [build] section of its own and must be edited by hand.
+func editConfig(text string, add bool) (string, bool) {
+	if !strings.Contains(text, blockBegin) && !add {
+		return text, true
+	}
+	rest := blockRe.ReplaceAllString(text, "")
+	if strings.TrimSpace(rest) != "" {
+		rest = strings.TrimRight(rest, " \t\r\n") + "\n"
+	} else {
+		rest = ""
+	}
+	if !add {
+		return rest, true
+	}
+	if ownBuildRe.MatchString(rest) {
+		return "", false
+	}
+	if rest != "" {
+		rest += "\n"
+	}
+	return rest + blockText(), true
+}
+
+func readText(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func standinBlocking() bool { return strings.Contains(readText(cargoConfig()), blockBegin) }
+
+// setBlocking adds or removes the line in Cargo's config. Returns
+// (done, message).
+func setBlocking(on bool) (bool, string) {
+	config := cargoConfig()
+	if on && standinPath() == "" {
+		return false, "install the stand-in first: gate standin install"
+	}
+	text := readText(config)
+	updated, ok := editConfig(text, on)
+	if !ok {
+		return false, fmt.Sprintf("%s already has a [build] section, so it was not changed. "+
+			"Add this line to that section yourself:\n  rustc-wrapper = %s", config, tomlString(standinInstalled()))
+	}
+	if updated != text {
+		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+			return false, err.Error()
+		}
+		tmp := config + ".gate-new"
+		if err := os.WriteFile(tmp, []byte(updated), 0o644); err != nil {
+			return false, err.Error()
+		}
+		if err := os.Rename(tmp, config); err != nil {
+			return false, err.Error()
+		}
+	}
+	return true, config
+}
+
+// -- leases: what lets a compile through ------------------------------------------
+
+func newLease(jobID string) string {
+	name := randomHex(16)
+	_ = os.MkdirAll(p("leases"), 0o755)
+	_ = writeJSON(p("leases", name), M{"job": jobID})
+	return name
+}
+
+// setLease tells the stand-in what the step about to run may rebuild.
+func setLease(name, jobID, src string, want expectation) {
+	if name == "" {
+		return
+	}
+	lease := M{"job": jobID}
+	if want.Note == "" {
+		files := make([]string, 0, len(want.Touched))
+		for f := range want.Touched {
+			files = append(files, f)
+		}
+		lease["src"], lease["touched"] = realPath(src), files
+	}
+	_ = writeJSON(p("leases", name), lease)
+}
+
+// dropLeases removes the leases of one job whose runner has died.
+func dropLeases(jobID string) {
+	entries, _ := os.ReadDir(p("leases"))
+	for _, e := range entries {
+		if str(readJSON(p("leases", strings.TrimSuffix(e.Name(), ".unexpected"))), "job") == jobID {
+			remove(p("leases", e.Name()))
+		}
+	}
+}
+
+func refusedFile(lease string) string { return p("leases", lease+".unexpected") }
+
+func endLease(name string) {
+	remove(p("leases", name))
+	remove(refusedFile(name))
+}
+
+// takeRefused is the compiles the stand-in refused in the step just run.
+func takeRefused(lease string) []M {
+	out := []M{}
+	if lease == "" {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, line := range splitLines(readText(refusedFile(lease))) {
+		var item M
+		if json.Unmarshal([]byte(line), &item) == nil && !seen[str(item, "crate")] {
+			seen[str(item, "crate")] = true
+			out = append(out, item)
+		}
+	}
+	remove(refusedFile(lease))
+	return out
+}
+
+// -- the cheap stop: a rebuild nothing accounts for ---------------------------------
+//
+// A compile is accounted for when
+//
+//   - a file the gate rewrote belongs to the package, or is named in what
+//     the crate read last time it was built (an include from elsewhere);
+//   - something it links against was compiled after it was last built;
+//   - its build script ran after it was last built.
+//
+// A crate that was never built here with these settings, in a package no
+// rewritten file belongs to, is the usual sign of a cold cache: a changed
+// toolchain or flag gives every crate a new name.
+
+type compileLine struct {
+	crate, outDir, extra string
+	externs              []string
+}
+
+func readCompileLine(args []string) compileLine {
+	var c compileLine
+	for i, a := range args {
+		next := ""
+		if i+1 < len(args) {
+			next = args[i+1]
+		}
+		switch {
+		case a == "--crate-name":
+			c.crate = next
+		case a == "--out-dir":
+			c.outDir = next
+		case a == "-C" && strings.HasPrefix(next, "extra-filename="):
+			c.extra = strings.TrimPrefix(next, "extra-filename=")
+		case strings.HasPrefix(a, "-Cextra-filename="):
+			c.extra = strings.TrimPrefix(a, "-Cextra-filename=")
+		case a == "--extern":
+			if at := strings.Index(next, "="); at >= 0 {
+				c.externs = append(c.externs, next[at+1:])
+			}
+		}
+	}
+	return c
+}
+
+// depInfoFiles is the files a compiler's dependency file names, as full
+// paths. The file is in make's format: names split by spaces, a space in a
+// name written as backslash space.
+func depInfoFiles(text, cwd string) map[string]bool {
+	out := map[string]bool{}
+	text = strings.ReplaceAll(text, "\\ ", "\x00")
+	for _, word := range strings.Fields(text) {
+		word = strings.TrimSuffix(strings.ReplaceAll(word, "\x00", " "), ":")
+		if word == "" {
+			continue
+		}
+		if !filepath.IsAbs(word) {
+			word = filepath.Join(cwd, word)
+		}
+		out[filepath.Clean(word)] = true
+	}
+	return out
+}
+
+func modTime(path string) (time.Time, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return info.ModTime(), true
+}
+
+// lastBuilt is when a crate this one links against was last compiled. The
+// compiler leaves that crate's metadata file untouched when a recompile
+// produces the same bytes (a changed comment), so the file's own time is
+// not enough: the dependency file beside it is rewritten by every compile.
+func lastBuilt(extern string) (time.Time, bool) {
+	latest, found := modTime(extern)
+	stem := strings.TrimSuffix(filepath.Base(extern), filepath.Ext(extern))
+	for _, name := range []string{stem, strings.TrimPrefix(stem, "lib")} {
+		if when, ok := modTime(filepath.Join(filepath.Dir(extern), name+".d")); ok && (!found || when.After(latest)) {
+			latest, found = when, true
+		}
+	}
+	return latest, found
+}
+
+// offPolicy is the release-only rule on the compiler call itself. The step
+// list is read for it when it is loaded (cargoPolicy); this holds whatever
+// a step's scripts go on to run to the same rule. A compile must write into
+// the gate's target folder, in the release profile.
+func offPolicy(args []string) string {
+	target, out := os.Getenv("CARGO_TARGET_DIR"), readCompileLine(args).outDir
+	if target == "" || out == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(realPath(target), realPath(out))
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "this compile writes outside the gate's target folder"
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if parts[0] == "release" || (len(parts) > 1 && parts[1] == "release") {
+		return ""
+	}
+	return "only the release profile is built, and this compile is in the '" + parts[0] + "' profile"
+}
+
+// accountedFor returns "" when this compile is expected, and otherwise why
+// it is not.
+func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched []string) string {
+	if folder, err := filepath.Rel(src, realPath(manifestDir)); err == nil && !strings.HasPrefix(folder, "..") {
+		prefix := filepath.ToSlash(folder) + "/"
+		if folder == "." {
+			prefix = ""
+		}
+		for _, f := range touched {
+			if strings.HasPrefix(f, prefix) {
+				return ""
+			}
+		}
+	}
+	line := readCompileLine(args)
+	depFile := filepath.Join(line.outDir, line.crate+line.extra+".d")
+	last, built := modTime(depFile)
+	if line.outDir == "" || !built {
+		return "it was never built here with these settings, and no file of its package changed"
+	}
+	for _, extern := range line.externs {
+		if when, ok := lastBuilt(extern); ok && when.After(last) {
+			return ""
+		}
+	}
+	if buildOut != "" {
+		if when, ok := modTime(filepath.Join(filepath.Dir(buildOut), "invoked.timestamp")); ok && when.After(last) {
+			return ""
+		}
+	}
+	read := depInfoFiles(readText(depFile), realPath(cwd))
+	for _, f := range touched {
+		if read[filepath.Join(src, filepath.FromSlash(f))] {
+			return ""
+		}
+	}
+	return "no file of it changed and nothing it depends on was rebuilt"
+}
+
+func unaccounted(args []string) string {
+	if os.Getenv("CARGO_MANIFEST_DIR") == "" {
+		return ""
+	}
+	lease := readJSON(p("leases", os.Getenv("GATE_LEASE")))
+	src := str(lease, "src")
+	if src == "" {
+		return ""
+	}
+	cwd, _ := os.Getwd()
+	return accountedFor(args, os.Getenv("CARGO_MANIFEST_DIR"), os.Getenv("OUT_DIR"), cwd, src, stringsOf(lease["touched"]))
+}
+
+func refuseRebuild(why string) int {
+	crate := os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")
+	line, _ := json.Marshal(M{"crate": crate, "reason": why})
+	if f, err := os.OpenFile(refusedFile(os.Getenv("GATE_LEASE")), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		_, _ = f.Write(append(line, '\n'))
+		_ = f.Close()
+	}
+	fmt.Fprintf(os.Stderr, "gate: unexpected rebuild of %s: %s. Stopped before compiling.\n", crate, why)
+	return 1
+}
+
+// clearLeases is called when no runner is alive: no lease can be valid.
+func clearLeases() {
+	entries, _ := os.ReadDir(p("leases"))
+	for _, e := range entries {
+		remove(p("leases", e.Name()))
+	}
+}
+
+func lastLines(path string, last int) (int, []string) {
+	lines := splitLines(strings.ToValidUTF8(readText(path), "�"))
+	count := len(lines)
+	if count > last {
+		lines = lines[count-last:]
+	}
+	return count, lines
+}
+
+func standinRefused() (int, []string) { return lastLines(p("logs", "refused.log"), 5) }

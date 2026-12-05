@@ -1,0 +1,42 @@
+[package]
+name = "rustright-broker"
+description = "RustRight build broker: job service and local endpoint server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rustright-broker"
+path = "src/main.rs"
+
+[dependencies]
+rustright-core.workspace = true
+rustright-protocol.workspace = true
+rustright-config.workspace = true
+rustright-policy.workspace = true
+rustright-process.workspace = true
+rustright-scheduler.workspace = true
+rustright-state.workspace = true
+rustright-cache.workspace = true
+rustright-service.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+toml.workspace = true
+hex.workspace = true
+p256.workspace = true
+getrandom.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

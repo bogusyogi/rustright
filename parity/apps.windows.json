@@ -1,0 +1,36 @@
+{
+  "schema": "rustright.parity.apps.v1",
+  "note": "Cargo workspaces built by the parity suite on the Windows XPS. Each repo is cloned (git clone --shared) at its current HEAD into the lab; the live checkout is never built or modified. rightkit is its own repository at D:/Claude/rightkit.",
+  "apps": [
+    {
+      "name": "rightkit",
+      "repo": "D:/Claude/rightkit",
+      "workspace": ".",
+      "args": [
+        "build",
+        "--locked"
+      ]
+    },
+    {
+      "name": "heardright",
+      "repo": "D:/Claude/heardright",
+      "workspace": "tauri-app-next",
+      "args": [
+        "build",
+        "--locked"
+      ],
+      "copyUntracked": [
+        "tauri-app-next/src-tauri/binaries"
+      ]
+    },
+    {
+      "name": "rustright",
+      "repo": "D:/Claude/rustright",
+      "workspace": ".",
+      "args": [
+        "build",
+        "--locked"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "rustright.cargo-targets.fixtures.v1",
+  "note": "Several --target values in one Cargo invocation (Adrian, 2026-11-06; GATE-CONTRACT NN42; BROKER-CONTRACT interface item 20a). Owner: RustRight; consumer: the RightKit gate, which sends one command per stage naming every --target once the broker accepts it. Every row is judged by the production code in rustright-policy (tests/cargo_targets.rs). `requested` rows: rustright_policy::cross_target::requested_targets(shim, argv) returns `targets` (each once, in the order first named) or refuses with `refused` (a typed code; the broker answers it with exit 125 and runs nothing). `pinned` rows: rustright_policy::normalize_cargo_target_argv(argv, admitted, targetDir) returns `spawnedArgv` or refuses with an error containing `refusedContains`. Each triple's registration and the cross-target rule (a cross target only checks, with the broker's cross C toolchain) are judged per triple after this, unchanged. W, L and D stand for x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu and aarch64-apple-darwin.",
+  "requested": [
+    { "name": "clippy over three targets is one invocation", "shim": "cargo", "argv": ["clippy", "--target", "W", "--target", "L", "--target", "D", "--all-targets", "-p", "a", "-p", "b"], "targets": ["W", "L", "D"] },
+    { "name": "check over two targets, mixed spellings", "shim": "cargo", "argv": ["check", "--target=L", "--target", "D", "--workspace"], "targets": ["L", "D"] },
+    { "name": "a repeated target is kept once", "shim": "cargo", "argv": ["check", "--target", "W", "--target", "W"], "targets": ["W"] },
+    { "name": "one target for any command", "shim": "cargo", "argv": ["build", "--target", "W", "-p", "a"], "targets": ["W"] },
+    { "name": "no target named", "shim": "cargo", "argv": ["clippy", "--all-targets"], "targets": [] },
+    { "name": "a --target after -- belongs to the tool, not Cargo", "shim": "cargo", "argv": ["clippy", "--target", "W", "--", "--target", "L"], "targets": ["W"] },
+    { "name": "cargo tree --target filters a graph and names no target", "shim": "cargo", "argv": ["tree", "--target", "all", "--target", "W"], "targets": [] },
+    { "name": "a shim that is not Cargo or a compiler names no target", "shim": "rustup", "argv": ["target", "add", "W"], "targets": [] },
+    { "name": "build over two targets is refused", "shim": "cargo", "argv": ["build", "--target", "W", "--target", "L"], "refused": "RK_TARGET_INVALID" },
+    { "name": "test over two targets is refused", "shim": "cargo", "argv": ["test", "--no-run", "--target", "W", "--target", "L"], "refused": "RK_TARGET_INVALID" },
+    { "name": "doc over two targets is refused", "shim": "cargo", "argv": ["doc", "--no-deps", "--target", "W", "--target", "D"], "refused": "RK_TARGET_INVALID" },
+    { "name": "rustc over two targets is refused", "shim": "rustc", "argv": ["--target", "W", "--target", "L", "lib.rs"], "refused": "RK_TARGET_INVALID" },
+    { "name": "an empty --target= is refused", "shim": "cargo", "argv": ["check", "--target="], "refused": "RK_TARGET_INVALID" },
+    { "name": "a --target with no value is refused", "shim": "cargo", "argv": ["clippy", "--target"], "refused": "RK_TARGET_INVALID" }
+  ],
+  "pinned": [
+    { "name": "named targets are kept in order and the target directory pinned", "argv": ["clippy", "--target", "L", "--target", "D", "--all-targets"], "admitted": ["L", "D"], "targetDir": "/managed/t", "spawnedArgv": ["clippy", "--target", "L", "--target", "D", "--all-targets", "--target-dir", "/managed/t"] },
+    { "name": "a repeated target is spawned once", "argv": ["check", "--target", "W", "--target=W"], "admitted": ["W"], "targetDir": "/managed/t", "spawnedArgv": ["check", "--target", "W", "--target-dir", "/managed/t"] },
+    { "name": "with no target named, every admitted target is appended", "argv": ["check"], "admitted": ["W"], "targetDir": "/managed/t", "spawnedArgv": ["check", "--target", "W", "--target-dir", "/managed/t"] },
+    { "name": "a caller --target-dir is replaced", "argv": ["clippy", "--target", "W", "--target", "L", "--target-dir", "/elsewhere"], "admitted": ["W", "L"], "targetDir": "/managed/t", "spawnedArgv": ["clippy", "--target", "W", "--target", "L", "--target-dir", "/managed/t"] },
+    { "name": "a target the broker did not admit is refused", "argv": ["clippy", "--target", "W", "--target", "x86_64-unknown-freebsd"], "admitted": ["W"], "targetDir": "/managed/t", "refusedContains": "managed Cargo target must match broker target W" }
+  ]
+}

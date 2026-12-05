@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rustright:
+    name: class-a, clippy and tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Class A (unix)
+        if: runner.os != 'Windows'
+        run: bash scripts/class-a.sh
+
+      - name: Class A (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/class-a.ps1
+
+      - name: Clippy
+        run: cargo clippy --keep-going --workspace --all-targets --locked -- -D warnings
+
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --keep-going --workspace --no-deps --locked
+
+      - name: Tests
+        run: cargo test --workspace --locked --no-fail-fast

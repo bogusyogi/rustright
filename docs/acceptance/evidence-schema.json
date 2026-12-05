@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RustRight Phase 0 acceptance verdict evidence",
+  "description": "One JSON file per verdict, written by tools/acceptance/*.ps1. Verdict is exactly one of PASS, FAIL, OPEN. A skipped dependency records OPEN, never pass.",
+  "type": "object",
+  "required": ["verdict", "host", "row", "runner", "startedAt", "finishedAt", "cases"],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["PASS", "FAIL", "OPEN"],
+      "description": "FAIL carries discriminating evidence in cases[].detail; OPEN names the missing dependency in cases[].detail."
+    },
+    "host": {
+      "type": "string",
+      "enum": ["DELL", "MAC", "SHARED"],
+      "description": "Host the verdict was observed on. SHARED only for SHARED-01."
+    },
+    "row": {
+      "type": "string",
+      "description": "Register row id (R01..R13), STEPn for step-level records, or SHARED-01."
+    },
+    "runner": {
+      "type": "string",
+      "description": "Runner that wrote this file, e.g. tools/acceptance/preinstall.ps1."
+    },
+    "step": {
+      "type": "string",
+      "description": "Installed-runner step tag (step-N-name) or shared-daily-scan; absent for pre-install verdicts."
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "gateRun": {
+      "type": "string",
+      "description": "Gate run id (yyyyMMddTHHmmssZ) for verdicts dispatched through rightkit-host-gate; empty otherwise."
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "result", "detail"],
+        "properties": {
+          "name": { "type": "string" },
+          "result": { "type": "string", "enum": ["PASS", "FAIL", "OPEN"] },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "note": { "type": "string" }
+  }
+}

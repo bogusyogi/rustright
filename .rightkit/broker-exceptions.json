@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "exceptions": [
+    {
+      "id": "adrian-2026-10-31-install-broker",
+      "approvedBy": "Adrian",
+      "quote": "broker can be built for now",
+      "issue": "https://github.com/bogusyogi/rustright/issues/201",
+      "hosts": [
+        "mac",
+        "dell"
+      ],
+      "note": "Adrian, 2026-10-31T15:11:41Z, answering whether RustRight itself may be built outside the broker to install the new broker. Covers this repository's whole build (outside RightKit an exception names no units, rightkit#1325) on the Mac and the Dell. Lasts until the new broker is installed on both (Adrian: an exception lasts for what he asked for; no date)."
+    },
+    {
+      "id": "adrian-2026-11-02-install-broker-df91a81",
+      "approvedBy": "Adrian",
+      "quote": "Yes, approve",
+      "issue": "https://github.com/bogusyogi/rustright/issues/219",
+      "hosts": [
+        "mac",
+        "dell"
+      ],
+      "note": "Adrian, 2026-11-02, answering: \"Approve building and installing broker df91a81 on Mac and Dell through the gate without the broker?\" Covers this repository's build at df91a81 on the Mac and the Dell, to install it. Lasts until df91a81 is installed on both."
+    },
+    {
+      "id": "adrian-2026-11-03-install-broker-one-output",
+      "approvedBy": "Adrian",
+      "quote": "I asked you to build the new ... broker with all the ... changes",
+      "issue": "https://github.com/bogusyogi/rustright/issues/201",
+      "hosts": [
+        "mac",
+        "dell"
+      ],
+      "note": "Adrian, 2026-11-03, in the Dell RustRight chat, ordering the new broker built with all changes (one output, release only, cross-target checks; main from ef1e46b). The installed e1de426 refuses the compile (RR_UNEXPLAINED_COLD after the old dev trees were removed). Covers this repository's build on the Mac and the Dell to install it. Lasts until it is installed on both."
+    }
+  ]
+}

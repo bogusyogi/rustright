@@ -1,0 +1,530 @@
+"""Acceptance tests for what the Go gate changed from simple-gate 0.4.0.
+
+One test per fix. Each fails on 0.4.0's behaviour and passes on this gate.
+They drive the real program, as test_gate.py does.
+
+Run:  python3 -m unittest discover -s acceptance -v
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import test_gate as t  # noqa: E402
+
+PY = t.PY
+util = t.util
+
+LINT_PY = """import json, os, sys, time
+with open(os.environ["GATE_TEST_LEDGER"], "a") as fh:
+    fh.write(json.dumps({"kind": "lint", "files": sys.argv[1:], "at": time.time()}) + "\\n")
+sys.exit(1 if open("policy/mode").read().strip() == "strict" else 0)
+"""
+
+ENV_PY = """import json, os, sys
+with open(os.environ["GATE_TEST_LEDGER"], "a") as fh:
+    fh.write(json.dumps({"kind": "env", "where": sys.argv[1], "env": {
+        name: os.environ.get(name) for name in (
+            "RUSTFLAGS", "RUSTC_WRAPPER", "MAKEFLAGS", "CARGO_TARGET_DIR",
+            "GIT_DIR", "GATE_TEST_KEEP")}}) + "\\n")
+"""
+
+FIXER_PY = """import sys
+open(sys.argv[1], "w").write("rewritten by a check\\n")
+"""
+
+
+class Fixes(t.Base):
+
+    # -- the per-file check, both ways it was wrong ---------------------------
+    def per_file_repo(self):
+        self.write("tools/lint.py", LINT_PY)
+        self.write("tools/step.py", t.STEP_PY)
+        self.write("policy/mode", "ok\n")
+        self.write("src/a.txt", "one\n")
+        self.write("src/b.txt", "two\n")
+        self.write("gate.json", json.dumps({
+            "checks": [{"id": "lint", "cmd": "%s tools/lint.py" % PY,
+                        "reads": ["src", "policy", "tools"], "files": ["*.txt"]}],
+            "workspaces": [{"id": "ws", "dir": "src", "reads": ["src", "tools"],
+                            "b": ["%s ../tools/step.py ws-b a.txt" % PY]}]}))
+        return self.commit_all("first")
+
+    def test_a_changed_policy_file_is_not_answered_with_a_stale_pass(self):
+        # 0.4.0 answered the second run "cached pass": the per-file record
+        # left out every file the check reads other than the matched ones.
+        self.per_file_repo()
+        self.start_services(broker=False)
+        code, reply = self.run_json("check")
+        self.assertEqual((code, reply["status"]), (0, "pass"))
+        self.write("policy/mode", "strict\n")
+        self.commit_all("the policy now fails every file; no source changed")
+        code, reply = self.run_json("check")
+        self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
+        self.assertEqual(reply["class_a"]["checks"][0]["files"], "2 of 2")
+        self.assertEqual(reply["class_a"]["counts"]["cached"], 0)
+        self.write("policy/mode", "ok\n")
+        self.commit_all("back to the first policy")
+        code, reply = self.run_json("check")
+        self.assertEqual(reply["status"], "pass")
+        self.assertEqual(reply["class_a"]["counts"]["ran"], 0)
+
+    def test_a_queued_job_is_not_refused_because_another_commit_was_checked(self):
+        # 0.4.0 kept only the latest commit's files in the per-file record,
+        # so the job queued for the first commit was refused at the broker's
+        # door with class-a-not-passed.
+        self.per_file_repo()
+        self.start_services(broker=False)
+        code, first = self.run_json("b")
+        self.assertEqual(first["status"], "queued")
+        self.write("src/a.txt", "one, edited\n")
+        self.commit_all("a second commit, checked while the first job waits")
+        code, reply = self.run_json("check")
+        self.assertEqual(reply["status"], "pass")
+        self.start_services(gate=False)
+        code, results = self.wait(first)
+        self.assertEqual(results[0]["status"], "pass", results[0])
+        self.assertEqual(code, 0)
+
+    # -- the build environment ------------------------------------------------
+    def test_steps_do_not_inherit_compiler_settings_unless_declared(self):
+        self.write("tools/env.py", ENV_PY)
+        cfg = {"checks": [{"id": "env-a", "cmd": "%s tools/env.py check" % PY}],
+               "workspaces": [{"id": "ws", "dir": ".",
+                               "b": ["%s tools/env.py build" % PY]}]}
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all()
+        self.env.update(RUSTFLAGS="--cfg from_the_shell", MAKEFLAGS="-j99",
+                        RUSTC_WRAPPER="/nowhere/some-wrapper", GIT_DIR="/nowhere/.git",
+                        CARGO_TARGET_DIR="/nowhere/target", GATE_TEST_KEEP="kept")
+        self.start_services()
+        self.full_pass("b")
+        seen = {l["where"]: l["env"] for l in self.ledger_lines("env")}
+        for where in ("check", "build"):
+            self.assertIsNone(seen[where]["RUSTFLAGS"], where)
+            self.assertIsNone(seen[where]["MAKEFLAGS"], where)
+            self.assertIsNone(seen[where]["RUSTC_WRAPPER"], where)
+            self.assertIsNone(seen[where]["GIT_DIR"], where)
+            self.assertEqual(seen[where]["GATE_TEST_KEEP"], "kept", where)
+        self.assertIsNone(seen["check"]["CARGO_TARGET_DIR"])
+        self.assertTrue(seen["build"]["CARGO_TARGET_DIR"].startswith(util.home()))
+        # the owner declares RUSTFLAGS: it is passed on, and it is in the keys
+        cfg["env"] = ["RUSTFLAGS"]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("declare RUSTFLAGS")
+        open(self.ledger, "w").close()
+        self.full_pass("b")
+        seen = {l["where"]: l["env"] for l in self.ledger_lines("env")}
+        self.assertEqual(seen["build"]["RUSTFLAGS"], "--cfg from_the_shell")
+        self.assertIsNone(seen["build"]["MAKEFLAGS"])
+
+    # -- a check that edits what it checks ------------------------------------
+    def test_a_check_that_edits_a_tracked_file_fails_and_is_named(self):
+        self.make_toy()
+        cfg = t.toy_config()
+        cfg["checks"].append({"id": "fixer", "reads": ["ws1", "tools"],
+                              "cmd": "%s tools/fixer.py ws1/src.txt" % PY})
+        self.write("tools/fixer.py", FIXER_PY)
+        self.write("gate.json", json.dumps(cfg))
+        sha = self.commit_all("add a check that rewrites a tracked file")
+        self.start_services()
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
+        by_id = {c["id"]: c for c in reply["class_a"]["checks"]}
+        self.assertEqual(by_id["fixer"]["status"], "fail")
+        self.assertEqual(by_id["fixer"]["edited"], ["ws1/src.txt"])
+        self.assertIn("must leave tracked files", by_id["fixer"]["tail"])
+        for other in ("ws1-clean", "ws2-clean", "docs"):
+            self.assertEqual(by_id[other]["status"], "pass", other)
+        self.assertEqual(reply["jobs"], [])
+        self.assertEqual(self.labels(), [])
+        # the copy was put back, and the developer's repository never touched
+        copy = util.p("builds", t.commit.repo_key(self.repo), "check-src")
+        self.assertEqual(self.read(copy, "ws1", "src.txt"), "one\n")
+        self.assertEqual(self.read(self.repo, "ws1", "src.txt"), "one\n")
+        self.assertEqual(t.commit.dirty(self.repo), [])
+        # no pass was stored for it, so it fails again; the others are cached
+        code, reply = self.run_json("check")
+        self.assertEqual(reply["status"], "class-a-failed")
+        self.assertEqual(reply["class_a"]["counts"]["cached"], 3)
+        self.assertFalse(self.inspect(sha)["class_a_passed"])
+        code, out = self.gate("run", self.repo)
+        self.assertIn("changed tracked files", out)
+
+    def test_a_single_check_that_edits_a_tracked_file_fails(self):
+        self.write("tools/fixer.py", FIXER_PY)
+        self.write("a.txt", "as committed\n")
+        self.write("gate.json", json.dumps({"checks": [
+            {"id": "fixer", "cmd": "%s tools/fixer.py a.txt" % PY}]}))
+        self.commit_all()
+        self.start_services(broker=False)
+        code, reply = self.run_json("check")
+        self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
+        self.assertEqual(reply["class_a"]["checks"][0]["edited"], ["a.txt"])
+
+    # -- whose step list ------------------------------------------------------
+    def test_a_step_list_in_the_commit_is_not_accepted_by_default(self):
+        # 0.4.0 accepted the commit's gate.json unless told otherwise, so a
+        # commit could change what it was checked against.
+        self.make_toy()
+        del self.env["GATE_OWNER_ONLY"]
+        self.start_services(broker=False)
+        code, reply = self.run_json("check")
+        self.assertEqual((code, reply["status"]), (2, "no-config"))
+        self.assertIn("owner step lists only", reply["error"])
+        self.assertEqual(self.ledger_lines(), [])
+        self.assertTrue(self.inspect()["owner_only"])
+        util.write_json(util.p("owner", "repo.json"), t.toy_config())
+        code, reply = self.run_json("check")
+        self.assertEqual((code, reply["status"]), (0, "pass"))
+        self.assertTrue(reply["steps_from"].startswith("owner: "))
+
+    # -- the compiler stand-in -------------------------------------------------
+    def test_the_stand_in_refuses_whatever_is_not_a_question(self):
+        # 0.4.0's stand-in refused only a command line naming a crate, so a
+        # bare compile of one file went through. Now anything that is not a
+        # question about the compiler needs a lease.
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+        wrapper = util.p("bin", "gate-rustc" + t.EXE)
+        env = dict(self.env)
+        env.pop("GATE_LEASE", None)
+        compiler = [sys.executable, "-c", "print('compiled')"]
+
+        def run(args, **extra):
+            return subprocess.run([wrapper] + args, env=dict(env, **extra),
+                                  capture_output=True, text=True)
+
+        refused = run(compiler + ["main.rs"])
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("only allowed inside the gate", refused.stderr)
+        self.assertNotIn("compiled", refused.stdout)
+        self.assertEqual(len(util.lines("logs", "refused.log")), 1)
+        question = run([sys.executable, "--version"])
+        self.assertEqual(question.returncode, 0, question.stderr)
+        forged = run(compiler + ["main.rs"], GATE_LEASE="ab" * 16)
+        self.assertEqual(forged.returncode, 1)
+        lease = "cd" * 16
+        with open(util.p("leases", lease), "w") as fh:
+            fh.write("a job\n")
+        allowed = run(compiler + ["main.rs"], GATE_LEASE=lease)
+        self.assertEqual((allowed.returncode, allowed.stdout.strip()), (0, "compiled"))
+
+
+class LoopCauses(t.Base):
+    """One test per way the old gate and broker stopped runs that the SSOT
+    records and that test_gate.py does not already cover."""
+
+    def test_lock_files_left_on_disk_stop_nothing(self):
+        # SSOT 5.5: 11 runs stopped on a run lock. Here a lock is held by the
+        # operating system for a live process, so a file left behind by a
+        # dead one means nothing and nobody ever clears one by hand.
+        self.make_toy()
+        for name in ("gate.lock", "broker.lock", "runner.lock"):
+            with open(util.p("state", name), "w") as fh:
+                fh.write("left by a process that died\n")
+        with open(util.p("leases", "ab" * 16), "w") as fh:
+            fh.write("a lease left by a dead runner\n")
+        self.start_services()
+        self.full_pass("b")
+
+    def test_an_interrupted_job_is_simply_run_again(self):
+        # master v6 5.4: a killed run lost its result and the next run then
+        # stopped. Here the same request is asked again and passes.
+        self.make_toy()
+        self.env["GATE_TEST_SLEEP"] = "3"
+        self.start_services()
+        code, reply = self.run_json("b", "--workspace", "ws1")
+        state = self.wait_for(lambda: self.running().get("step_pid") and self.running())
+        os.kill(state["runner_pid"], 9)
+        job = reply["jobs"][0]["job"]
+        result = self.wait_for(lambda: util.read_json(util.p("jobs", job, "result.json")))
+        self.assertEqual((result["status"], result["outcome"]),
+                         ("interrupted", "infrastructure"))
+        self.env["GATE_TEST_SLEEP"] = "0.1"
+        code, again = self.run_json("b", "--workspace", "ws1")
+        self.assertEqual(again["status"], "queued")
+        self.assertNotEqual(again["jobs"][0]["job"], job)
+        code, results = self.wait(again)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"))
+
+    def test_every_result_says_which_kind_it_is(self):
+        # Legion's failure rules treat "did not start", "the code failed" and
+        # "the machine failed" differently. The gate says which, so nothing
+        # downstream guesses from an exit code.
+        sha = self.make_toy()
+        self.start_services(broker=False)
+        code, reply = self.run_json("b")
+        first, second = [j["job"] for j in reply["jobs"]]
+        code, out = self.gate("cancel", second)
+        self.assertEqual(code, 0)
+        cancelled = util.read_json(util.p("jobs", second, "result.json"))
+        self.assertEqual((cancelled["status"], cancelled["outcome"], cancelled["steps"]),
+                         ("cancelled", "cancelled", []))
+        code, out = self.gate("wait", second, "--timeout", "5")
+        self.assertEqual(code, 1)          # never reported as a pass
+        self.assertIn("cancelled", out)
+        util.write_json(util.p("queue", "0000-forged.json"),
+                        {"repo": self.repo, "commit": sha, "workspace": "ws1", "to": "b"})
+        self.start_services(gate=False)
+        self.gate("wait", first, "0000-forged", "--timeout", "60")
+        outcome = lambda job: util.read_json(util.p("jobs", job, "result.json"))["outcome"]
+        self.assertEqual(outcome(first), "pass")
+        self.assertEqual(outcome("0000-forged"), "refused")
+        self.write("ws1/src.txt", "FAILB\n")
+        self.commit_all()
+        code, reply = self.run_json("b", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertEqual((results[0]["status"], results[0]["outcome"]),
+                         ("fail", "code-failure"))
+        code, out = self.gate("status", "no-such-job")
+        self.assertIn("unknown", out)
+
+
+TEST_PY = """import json, os, sys, time
+label = sys.argv[1]
+start = time.time()
+time.sleep(float(sys.argv[2]))
+with open(os.environ["GATE_TEST_LEDGER"], "a") as fh:
+    fh.write(json.dumps({"kind": "test", "label": label, "start": start, "end": time.time(),
+                         "lease": os.environ.get("GATE_LEASE"), "lane": os.environ.get("GATE_LANE")}) + "\\n")
+sys.exit(1 if open("src.txt").read().startswith("FAILTEST") else 0)
+"""
+
+
+class TestsOutsideTheBroker(t.Base):
+    """Adrian, 5 Dec: tests build through the broker and run outside it. The
+    broker manages resources; holding it up for tests is unacceptable.
+    Contract lines AA08 and AA09."""
+
+    def config(self, name, seconds):
+        return {"checks": [{"id": "ok", "cmd": "%s tools/check.py ok ws/src.txt" % PY}],
+                "workspaces": [
+                    {"id": "ws", "dir": "ws", "reads": ["ws", "tools"],
+                     "b": ["%s ../tools/step.py %s-b src.txt" % (PY, name)],
+                     "build": ["%s ../tools/step.py %s-build src.txt" % (PY, name)],
+                     "tests": ["%s ../tools/test.py %s-test %s" % (PY, name, seconds)]},
+                    {"id": "other", "dir": "ws", "reads": ["ws", "tools"],
+                     "b": ["%s ../tools/step.py %s-other-b src.txt" % (PY, name)]}]}
+
+    def make(self, repo, name, seconds):
+        os.makedirs(repo, exist_ok=True)
+        if not os.path.isdir(os.path.join(repo, ".git")):
+            t.sh(repo, "git", "init", "-q")
+            t.sh(repo, "git", "config", "user.email", "t@example.com")
+            t.sh(repo, "git", "config", "user.name", "test")
+        for rel, text in (("tools/check.py", t.CHECK_PY), ("tools/step.py", t.STEP_PY),
+                          ("tools/test.py", TEST_PY), ("ws/src.txt", name + "\n"),
+                          ("gate.json", json.dumps(self.config(name, seconds)))):
+            path = os.path.join(repo, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(text)
+        t.sh(repo, "git", "add", "-A")
+        t.sh(repo, "git", "commit", "-q", "-m", "first")
+
+    def ask(self, repo, *extra, to="b"):
+        code, out = self.gate("run", repo, "--to", to, "--json", *extra)
+        return json.loads(out)
+
+    def test_another_repository_builds_while_the_tests_run(self):
+        other = os.path.join(self.tmp, "repo2")
+        self.make(self.repo, "one", "3")
+        self.make(other, "two", "0.1")
+        self.start_services()
+        first = self.ask(self.repo, "--workspace", "ws")
+        self.wait_for(lambda: self.ledger_lines("step"))        # one-b has run
+        second = self.ask(other, "--workspace", "ws")           # another repository
+        third = self.ask(self.repo, "--workspace", "other")     # another workspace of this one
+        fourth = self.ask(self.repo, "--workspace", "ws", to="build")   # the same workspace
+        jobs = [r["jobs"][0]["job"] for r in (first, second, third, fourth)]
+        state = self.wait_for(lambda: util.read_json(util.p("state", "testing", jobs[0] + ".json")))
+        code, out = self.gate("status", jobs[0])
+        self.assertIn("testing", out)
+        # the first has not answered yet: asking for the same thing is refused
+        again = self.ask(self.repo, "--workspace", "ws")
+        self.assertEqual((again["status"], again["busy"][0]["job"], again["busy"][0]["state"]),
+                         ("busy", jobs[0], "testing"))
+        code, out = self.gate("wait", *jobs, "--timeout", "60")
+        self.assertEqual(code, 0, out)
+        steps = {l["label"]: l for l in self.ledger_lines("step")}
+        test = [l for l in self.ledger_lines("test") if l["label"] == "one-test"][0]
+        # other work finished while these tests were still running: the
+        # tests held up neither another repository nor another workspace
+        self.assertLess(steps["two-b"]["end"], test["end"])
+        self.assertLess(steps["one-other-b"]["end"], test["end"])
+        # the same workspace's next job waited: its copy and target were in use
+        self.assertGreaterEqual(steps["one-build"]["start"], test["end"])
+        # tests run with no lease, so they cannot compile
+        self.assertEqual((test["lease"], test["lane"]), (None, "test"))
+        result = util.read_json(util.p("jobs", jobs[0], "result.json"))
+        self.assertEqual([(s["name"], s["status"]) for s in result["steps"]],
+                         [("b:1", "pass"), ("test:1", "pass")])
+        # a test pass is stored: the same commit again has nothing to run
+        again = self.ask(self.repo, "--workspace", "ws")
+        self.assertEqual((again["status"], again["jobs"], again["cached"]), ("pass", [], ["ws"]))
+
+    def test_a_failing_test_fails_the_job_and_is_not_stored(self):
+        self.make(self.repo, "FAILTEST", "0.1")
+        self.start_services()
+        reply = self.ask(self.repo, "--workspace", "ws")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 1)
+        self.assertEqual((results[0]["status"], results[0]["outcome"]), ("fail", "code-failure"))
+        self.assertEqual(results[0]["steps"][-1]["name"], "test:1")
+        again = self.ask(self.repo, "--workspace", "ws")
+        self.assertEqual(again["jobs"][0]["steps"], ["test:1"])     # b is cached; the test is not
+
+    def test_a_runner_killed_during_tests_is_reported_and_the_queue_moves(self):
+        self.make(self.repo, "one", "30")
+        self.start_services()
+        first = self.ask(self.repo, "--workspace", "ws")
+        job = first["jobs"][0]["job"]
+        marker = self.wait_for(lambda: (util.read_json(util.p("state", "testing", job + ".json")) or {}).get("step_pid")
+                               and util.read_json(util.p("state", "testing", job + ".json")))
+        second = self.ask(self.repo, "--workspace", "other")
+        runner = int(self.read(util.p("logs", "broker.log")).count("start "))  # the broker is alive
+        self.assertGreaterEqual(runner, 1)
+        import signal
+        runner_pid = int(marker["runner_pid"])
+        self.assertTrue(t.pid_alive(runner_pid))
+        os.kill(runner_pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+        result = self.wait_for(lambda: util.read_json(util.p("jobs", job, "result.json")))
+        self.assertEqual((result["status"], result["outcome"]), ("interrupted", "infrastructure"))
+        self.assertFalse(t.pid_alive(marker["step_pid"]))
+        code, out = self.gate("wait", second["jobs"][0]["job"], "--timeout", "60")
+        self.assertEqual(code, 0, out)
+
+
+class CancelByName(t.Base):
+    """Adrian, 5 Dec: a second run of the same thing is rejected, "so agent
+    can decide to cancel and rerun". So a job that has started can be
+    cancelled, by name, and by nothing else."""
+
+    SLOW = '%s -c "import time; time.sleep(60 if open(\'src.txt\').read().startswith(\'slow\') else 0)"' % PY
+
+    def test_a_running_job_is_cancelled_by_name_and_the_next_one_runs(self):
+        self.write("ws/src.txt", "slow\n")
+        self.write("gate.json", json.dumps({
+            "checks": [{"id": "ok", "cmd": "%s -c pass" % PY}],
+            "workspaces": [{"id": "ws", "dir": "ws", "reads": ["ws"], "b": [self.SLOW]}]}))
+        self.commit_all("slow")
+        self.start_services()
+        code, first = self.run_json("b")
+        job = first["jobs"][0]["job"]
+        running = self.wait_for(lambda: self.running().get("step_pid") and self.running())
+        code, again = self.run_json("b")
+        self.assertEqual((again["status"], again["busy"][0]["job"], again["busy"][0]["state"]),
+                         ("busy", job, "running"))
+        code, out = self.gate("run", self.repo, "--to", "b")
+        self.assertIn("cancel it and ask again", out)
+        started = time.time()
+        code, out = self.gate("cancel", job)
+        self.assertEqual(code, 0, out)
+        self.assertIn("cancelled running job", out)
+        self.assertLess(time.time() - started, 20)
+        result = util.read_json(util.p("jobs", job, "result.json"))
+        self.assertEqual((result["status"], result["outcome"]), ("cancelled", "cancelled"))
+        self.assertFalse(t.pid_alive(running["step_pid"]))
+        code, out = self.gate("wait", job, "--timeout", "5")
+        self.assertEqual(code, 1)                      # never read as a pass
+        code, out = self.gate("cancel", job)
+        self.assertEqual(code, 1)                      # nothing left to cancel
+        # nothing was stored for the cancelled run; a new commit goes straight in
+        self.write("ws/src.txt", "fast\n")
+        self.commit_all("fast")
+        code, reply = self.run_json("b")
+        self.assertEqual(reply["status"], "queued")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"))
+        code, reply = self.run_json("b", "--commit", result["commit"])
+        self.assertEqual(reply["status"], "queued")    # the cancelled commit has no stored pass
+        self.gate("cancel", reply["jobs"][0]["job"])
+
+
+class Integrity(t.Base):
+    """Two defects an independent review found in this gate on 5 December,
+    each reproduced there with a negative test. Both are fixed; these are
+    those tests."""
+
+    def test_a_stored_output_that_was_changed_is_rebuilt_not_served(self):
+        self.make_toy()
+        self.start_services()
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0)
+        folder = [s for s in results[0]["steps"] if s["name"] == "package:1"][0]["artifacts"]
+        stored = os.path.join(folder, "ws1-pack.out")
+        good = open(stored, "rb").read()
+        planned = lambda reply: [step for job in reply["jobs"] for step in job["steps"]]
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))      # intact: served, nothing runs
+        with open(stored, "ab") as fh:
+            fh.write(b"tampered")
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        self.assertIn("package:1", planned(reply))                            # changed: not served
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0)
+        again = [s for s in results[0]["steps"] if s["name"] == "package:1"][0]
+        self.assertIn("no longer what was stored", again["why"])
+        self.assertEqual(open(stored, "rb").read(), good)
+        self.assertEqual(len([l for l in self.ledger_lines("step") if l["label"] == "ws1-pack"]), 2)
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
+
+    def test_a_build_step_that_changes_the_commits_files_fails(self):
+        self.write("ws/src.txt", "as committed\n")
+        edit = '%s -c "open(\'src.txt\', \'a\').write(\'changed by the build\')"' % PY
+        self.write("gate.json", json.dumps({
+            "checks": [{"id": "ok", "cmd": "%s -c pass" % PY}],
+            "workspaces": [{"id": "ws", "dir": "ws", "reads": ["ws"], "b": [edit]}]}))
+        self.commit_all("a step that edits a tracked file")
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        step = results[0]["steps"][-1]
+        self.assertEqual((code, results[0]["status"], step["status"], step["reason"]),
+                         (1, "fail", "fail", "edited-the-commit"))
+        self.assertEqual(step["edited"], ["ws/src.txt"])
+        copies = []
+        for root, dirs, files in os.walk(util.p("builds")):
+            copies += [os.path.join(root, f) for f in files if f == "src.txt"]
+        self.assertTrue(copies)
+        for path in copies:                                  # put back as committed
+            self.assertEqual(open(path).read(), "as committed\n")
+        self.assertEqual(open(os.path.join(self.repo, "ws", "src.txt")).read(), "as committed\n")
+        code, reply = self.run_json("b")                     # no pass was stored
+        self.assertEqual(reply["status"], "queued")
+        self.gate("cancel", reply["jobs"][0]["job"])
+
+    def test_a_step_that_moves_head_to_another_commit_with_the_same_files_fails(self):
+        # Reproduced by the independent review: the files matched the commit,
+        # so the gate reported success, though the copy's HEAD was elsewhere.
+        self.write("ws/src.txt", "as committed\n")
+        move = ("git -c user.email=t@example.com -c user.name=test "
+                "commit -q --allow-empty -m other-commit-same-files")
+        self.write("gate.json", json.dumps({
+            "checks": [{"id": "ok", "cmd": "%s -c pass" % PY}],
+            "workspaces": [{"id": "ws", "dir": "ws", "reads": ["ws"], "b": [move]}]}))
+        sha = self.commit_all("a step that moves HEAD")
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        step = results[0]["steps"][-1]
+        self.assertEqual((code, results[0]["status"], step["status"], step["reason"]),
+                         (1, "fail", "fail", "edited-the-commit"))
+        self.assertIn("HEAD was moved off the commit", step["tail"])
+        self.assertEqual(t.sh(self.repo, "git", "rev-parse", "HEAD").strip(), sha)   # the developer's is untouched
+        code, reply = self.run_json("b")                     # no pass was stored; the copy was put back
+        self.assertEqual(reply["status"], "queued")
+        code, results = self.wait(reply)
+        self.assertEqual(results[0]["steps"][-1]["reason"], "edited-the-commit")     # and it is caught again
+
+
+if __name__ == "__main__":
+    unittest.main()

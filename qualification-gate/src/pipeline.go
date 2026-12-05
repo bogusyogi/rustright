@@ -1,0 +1,353 @@
+// Gate pipeline admission and verified cache reuse.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+)
+
+type planStep struct {
+	Name    string
+	Class   string
+	Cmd     string
+	Outputs []string
+	Key     string
+	Inputs  [][2]string
+	Extra   Extra
+	Hit     bool
+	Run     bool
+	Why     string
+}
+
+// Plan only necessary steps; output content and target-local markers validate reuse.
+func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
+	inputs, err := objectIDs(repo, sha, ws.Reads)
+	if err != nil {
+		return nil, err
+	}
+	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID)
+	if err != nil {
+		return nil, err
+	}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context()}
+	last := stageIndex(to)
+	lastBuilt := M{}
+	if rkey, err := repoKey(repo); err == nil {
+		marker := lastBuiltFile(rkey, ws.ID)
+		lastBuilt = readJSON(marker)
+		if !targetIntact(filepath.Dir(marker), lastBuilt) {
+			if runner && lastBuilt != nil {
+				if err := os.Remove(marker); err != nil {
+					return nil, err
+				}
+			}
+			lastBuilt = nil
+		}
+	}
+	var steps []planStep
+	for _, class := range classes {
+		if class != "test" && stageIndex(class) > last {
+			continue
+		}
+		for n, step := range ws.steps(class) {
+			k := cacheKey(class, ws.ID, step.Cmd, inputs, extra)
+			passed := cacheGet(k)
+			// Reuse only intact stored outputs or the verified current target.
+			hit := passed
+			switch {
+			case class == "test": // tests reuse their verdict after compiler capacity is released
+			case len(step.Outputs) > 0:
+				hit = passed && outputsStored(k, step.Outputs)
+			case class == "b":
+				hit = passed && truthy(lastBuilt["b:"+k])
+			default:
+				hit = passed && str(lastBuilt, stepName(class, n)) == k
+			}
+			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
+				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
+			switch {
+			case hit:
+			case passed:
+				entry.Why = "its stored output is missing or no longer what was stored"
+			default:
+				entry.Why = whyMissed(class, ws.ID, step.Cmd, inputs, extra)
+			}
+			steps = append(steps, entry)
+		}
+	}
+	return steps, nil
+}
+
+// Target-local markers disappear when a target is removed.
+func lastBuiltFile(rkey, wsID string) string {
+	return p("builds", rkey, "target", wsID, ".gate-last-built.json")
+}
+
+// fileEvidence shares one fail-closed walk for target metadata and sealed outputs.
+func fileEvidence(root string, content bool) (M, error) {
+	files := M{}
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() || (!content && path == filepath.Join(root, ".gate-last-built.json")) {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		value := fileStamp(info)
+		if content {
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			h := sha256.New()
+			if _, err = io.Copy(h, f); err != nil {
+				return err
+			}
+			value = hex.EncodeToString(h.Sum(nil))
+		}
+		files[filepath.ToSlash(rel)] = value
+		return nil
+	})
+	return files, err
+}
+
+func fileStamp(info os.FileInfo) string {
+	return fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
+}
+func targetIntact(root string, marker M) bool {
+	files, ok := marker["files"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for rel, stamp := range files {
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil || info.IsDir() || fileStamp(info) != stamp {
+			return false
+		}
+	}
+	return true
+}
+func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
+func outputSums(root string) M {
+	files, err := fileEvidence(root, true)
+	if err != nil {
+		return nil
+	}
+	return files
+}
+
+func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
+
+// outputsStored is true only when every declared output is there and every
+// stored file still has the content it was stored with. A stored output
+// that was changed, cut short or half removed is never served: the step
+// runs again.
+func outputsStored(k string, outputs []string) bool {
+	if len(outputs) == 0 {
+		return false
+	}
+	for _, rel := range outputs {
+		if !exists(p("artifacts", k, rel)) {
+			return false
+		}
+	}
+	want := readJSON(sumsFile(k))
+	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k)))
+}
+
+// holder identifies an overlapping request so the caller can wait or cancel.
+func holder(rkey, wsID, to string) M {
+	same := func(job M) bool {
+		return job != nil && str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "to") == to
+	}
+	for _, running := range runningJobs() {
+		if same(running) {
+			return M{"workspace": wsID, "job": str(running, "id"), "state": "running", "commit": running["commit"]}
+		}
+	}
+	for _, lane := range []struct{ state, folder string }{{"testing", p("state", "testing")}, {"queued", p("queue")}} {
+		for _, id := range namesIn(lane.folder, ".json") {
+			if job := readJSON(filepath.Join(lane.folder, id+".json")); same(job) {
+				return M{"workspace": wsID, "job": id, "state": lane.state, "commit": job["commit"]}
+			}
+		}
+	}
+	return nil
+}
+
+// enqueue hands one workspace to the broker. The job carries the id of the
+// step list it was checked under.
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest string) string {
+	id := newID()
+	_ = writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha,
+		"workspace": wsID, "to": to, "steps_digest": stepsDigest, "id": id, "created": now()})
+	return id
+}
+
+// writeVerdict stores the Class A result for a commit, in the shape Legion
+// reads as R0.
+func writeVerdict(rkey, sha, tree, policy string, classA M) error {
+	scans := []M{}
+	for _, check := range classA["checks"].([]M) {
+		status := "fail"
+		if s := check["status"]; s == "pass" || s == "cached" {
+			status = "pass"
+		}
+		scans = append(scans, M{"id": check["id"], "status": status})
+	}
+	status := "fail"
+	if classA["status"] == "pass" {
+		status = "pass"
+	}
+	return writeJSON(p("verdicts", rkey, sha+".json"), M{
+		"schema": "rightkit.class-a-verdict/1", "scanCount": len(scans), "policyDigest": policy, "producer": "simple-gate", "commit": sha, "tree": tree, "repoKey": rkey,
+		"workspace": ".", "status": status, "scans": scans, "written_at": now()})
+}
+
+// pipelineRun is one request: check the commit, then queue what still has
+// to compile.
+//
+// The run is of a commit: HEAD of the repository, or the one named. The
+// working tree is never read, so uncommitted changes are simply not part
+// of it.
+func pipelineRun(path, to string, only []string, rev string) M {
+	if stageIndex(to) < 0 {
+		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
+	}
+	fail := func(err error) M {
+		return M{"status": "error",
+			"error": fmt.Sprintf("no such commit or not a git repository: %v", err)}
+	}
+	repo, err := toplevel(path)
+	if err != nil {
+		return fail(err)
+	}
+	tip, err := headOf(repo)
+	if err != nil {
+		return fail(err)
+	}
+	sha := tip
+	if rev != "" {
+		if sha, err = resolveRev(repo, rev); err != nil {
+			return fail(err)
+		}
+	}
+	out := M{"repo": repo, "commit": sha, "to": to, "jobs": []M{}, "cached": []string{}}
+	if sha == tip {
+		changes, _ := dirty(repo)
+		out["uncommitted"] = len(changes)
+	}
+	cfg, source, err := resolveConfig(repo, sha)
+	if err != nil {
+		if bad, ok := err.(*ConfigError); ok {
+			out["status"] = "bad-config"
+			out["problems"] = bad.Problems
+		} else {
+			out["status"] = "no-config"
+			out["error"] = err.Error()
+		}
+		return out
+	}
+	out["steps_from"] = source
+	wanted := setOf(only)
+	var unknown []string
+	for id := range wanted {
+		if cfg.workspace(id) == nil {
+			unknown = append(unknown, id)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		out["status"] = "error"
+		out["error"] = "unknown workspace: " + strings.Join(unknown, ", ")
+		return out
+	}
+	stop := func(what string, err error) M {
+		out["status"] = "error"
+		out["error"] = fmt.Sprintf("%s: %v", what, err)
+		return out
+	}
+	rkey, err := repoKey(repo)
+	if err != nil {
+		return stop("could not name the repository", err)
+	}
+	logDir := p("logs", "checks", rkey, sha[:12])
+	classA, err := classARun(repo, sha, cfg, rkey, logDir)
+	if err != nil {
+		return stop("could not move the check copy to the commit", err)
+	}
+	out["class_a"] = classA
+	tree, err := treeOf(repo, sha)
+	if err != nil {
+		return stop("could not bind Class A to the tree", err)
+	}
+	if err := writeVerdict(rkey, sha, tree, cfg.digest(), classA); err != nil {
+		return stop("could not persist Class A verdict", err)
+	}
+	if classA["status"] != "pass" {
+		out["status"] = "class-a-failed"
+		return out
+	}
+	jobs, cached, busy := []M{}, []string{}, []M{}
+	type planned struct {
+		ws    string
+		toRun []string
+	}
+	var todo []planned
+	if to != "check" {
+		for i := range cfg.Workspaces {
+			ws := &cfg.Workspaces[i]
+			if len(wanted) > 0 && !wanted[ws.ID] {
+				continue
+			}
+			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
+			if err != nil {
+				return stop("could not read the workspace's inputs", err)
+			}
+			toRun := []string{}
+			for _, step := range steps {
+				if step.Run {
+					toRun = append(toRun, step.Name)
+				}
+			}
+			if held := holder(rkey, ws.ID, to); held != nil {
+				busy = append(busy, held)
+				continue
+			}
+			if len(toRun) == 0 {
+				cached = append(cached, ws.ID)
+				continue
+			}
+			todo = append(todo, planned{ws.ID, toRun})
+		}
+	}
+	out["cached"] = cached
+	if len(busy) > 0 {
+		// Nothing of this request is queued.
+		out["status"], out["busy"] = "busy", busy
+		return out
+	}
+	for _, item := range todo {
+		id := enqueue(repo, rkey, sha, item.ws, to, cfg.digest())
+		jobs = append(jobs, M{"job": id, "workspace": item.ws, "steps": item.toRun, "new": true})
+	}
+	out["jobs"] = jobs
+	if len(jobs) > 0 {
+		out["status"] = "queued"
+	} else {
+		out["status"] = "pass"
+	}
+	return out
+}

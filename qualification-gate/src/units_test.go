@@ -1,0 +1,787 @@
+package main
+
+// Unit tests. These are simple-gate 0.4.0's unit tests, written again in Go,
+// plus tests for the rules this gate changed. The tests that drive the real
+// program are in ../acceptance.
+
+import (
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTheKeyHasNoGateVersionHostOrTimeInIt(t *testing.T) {
+	inputs := [][2]string{{"src", "abc"}, {"Cargo.lock", "def"}}
+	first := cacheKey("build", "ws", "cargo build", inputs, nil)
+	old := version
+	version = "99.0"
+	again := cacheKey("build", "ws", "cargo build", [][2]string{inputs[1], inputs[0]}, nil)
+	version = old
+	if first != again {
+		t.Fatal("the key moved with the gate's version or the order of the inputs")
+	}
+	for name, other := range map[string]string{
+		"command": cacheKey("build", "ws", "cargo build -q", inputs, nil),
+		"input":   cacheKey("build", "ws", "cargo build", [][2]string{{"src", "abd"}, {"Cargo.lock", "def"}}, nil),
+		"class":   cacheKey("b", "ws", "cargo build", inputs, nil),
+	} {
+		if other == first {
+			t.Fatalf("a changed %s did not change the key", name)
+		}
+	}
+}
+
+func TestJobsAreEightyPercentOfTheCores(t *testing.T) {
+	var got []int
+	for _, cores := range []int{1, 2, 4, 8, 10, 16, 32} {
+		got = append(got, jobsFor(0.8, cores))
+	}
+	if want := []int{1, 1, 3, 6, 8, 12, 25}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func problemsOf(t *testing.T, text string) []string {
+	t.Helper()
+	_, err := parseConfig(text, configFile)
+	bad, ok := err.(*ConfigError)
+	if !ok {
+		t.Fatalf("expected a ConfigError, got %v", err)
+	}
+	return bad.Problems
+}
+
+func TestConfigReportsEveryProblem(t *testing.T) {
+	problems := problemsOf(t, `{"checks": [
+		{"id": "a", "cmd": "x", "reads": ["/etc"]},
+		{"id": "a", "cmd": "y", "dir": "../up"},
+		{"cmd": "no id"}],
+		"workspaces": [{"id": "w", "b": [{"nocmd": 1}], "timeout_s": -1}]}`)
+	if len(problems) != 7 {
+		t.Fatalf("got %d problems, want 7: %v", len(problems), problems)
+	}
+}
+
+func TestConfigDefaults(t *testing.T) {
+	cfg, err := parseConfig(`{"checks": [{"id": "a", "cmd": " x "}], "workspaces": `+
+		`[{"id": "w", "b": ["cargo clippy --release"], "build": ["cargo build --release"]}]}`, configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Check{ID: "a", Cmd: "x", Dir: ".", Reads: []string{"."}, Files: nil, TimeoutS: 600}
+	if !reflect.DeepEqual(cfg.Checks[0], want) {
+		t.Fatalf("got %+v", cfg.Checks[0])
+	}
+	if got := cfg.Workspaces[0].Build; !reflect.DeepEqual(got, []Step{{Cmd: "cargo build --release", Outputs: []string{}}}) {
+		t.Fatalf("got %+v", got)
+	}
+	if cfg.digest() == "" || cfg.digest() != cfg.digest() {
+		t.Fatal("the step list's id is not stable")
+	}
+}
+
+func TestClassAAndClassBAreNotOptional(t *testing.T) {
+	for text, needle := range map[string]string{
+		`{"checks": [], "workspaces": []}`:                                                             "Class A is not optional",
+		`{"workspaces": [{"id": "w", "b": ["x"]}]}`:                                                    "Class A is not optional",
+		`{"checks": [{"id": "a", "cmd": "x"}], "workspaces": [{"id": "w", "build": ["cargo build"]}]}`: "Class B is not optional",
+	} {
+		if joined := strings.Join(problemsOf(t, text), "; "); !strings.Contains(joined, needle) {
+			t.Fatalf("%s: %q not in %q", text, needle, joined)
+		}
+	}
+}
+
+func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
+	t.Setenv("GATE_CORE_SHARE", "")
+	var got []int
+	for _, cores := range []int{1, 2, 8, 16, 32} {
+		got = append(got, jobsFor(0.8, cores))
+	}
+	if want := []int{1, 1, 6, 12, 25}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("budget: got %v, want %v", got, want)
+	}
+	budget := cargoBudget(true)
+	if budget["jobs"] != budget["budget"] || budget["shared_pool"] != true {
+		t.Fatalf("a job is offered the whole budget from the pool: %v", budget)
+	}
+	// Admission is by what is free, not by a fixed number of jobs.
+	if ok, why := roomForAnother(budgetNow()); ok {
+		t.Fatalf("a job was admitted with every core in the budget taken: %q", why)
+	}
+	if checkSlots() != budgetNow() {
+		t.Fatal("Class A checks have the core budget; there is no fixed reserve")
+	}
+}
+
+func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	added, ok := editConfig("", true)
+	if !ok || !strings.Contains(added, "[build]") || !strings.Contains(added, "rustc-wrapper = ") {
+		t.Fatalf("got %q", added)
+	}
+	if removed, _ := editConfig(added, false); removed != "" {
+		t.Fatalf("got %q", removed)
+	}
+	mine := "[net]\noffline = true\n"
+	both, ok := editConfig(mine, true)
+	if !ok || !strings.HasPrefix(both, mine) {
+		t.Fatalf("got %q", both)
+	}
+	if again, _ := editConfig(both, true); again != both {
+		t.Fatal("adding twice changed the text")
+	}
+	if back, _ := editConfig(both, false); strings.TrimSpace(back) != strings.TrimSpace(mine) {
+		t.Fatalf("got %q", back)
+	}
+	for _, theirs := range []string{"[build]\njobs = 4\n", "build.jobs = 4\n", "[net]\n\n  [build]\n"} {
+		if _, ok := editConfig(theirs, true); ok {
+			t.Fatalf("edited a config that has its own build section: %q", theirs)
+		}
+		if same, _ := editConfig(theirs, false); same != theirs {
+			t.Fatalf("removing changed %q", theirs)
+		}
+	}
+}
+
+func writeLog(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "step.log")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func cratesOf(found []M) []string {
+	var out []string
+	for _, item := range found {
+		out = append(out, item["crate"].(string))
+	}
+	return out
+}
+
+func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	for _, dir := range []string{"core", "app", "util"} {
+		_ = os.MkdirAll(filepath.Join(src, "ws", dir), 0o755)
+	}
+	s := filepath.ToSlash(src)
+	seen := parseCargoLog(writeLog(t, strings.ReplaceAll(
+		"       Fresh libc v0.2.1\n"+
+			"       Dirty serde v1.0.0: the env variable FOO changed\n"+
+			"   Compiling serde v1.0.0\n"+
+			"       Dirty core_lib v0.1.0 (SRC/ws/core): the file `core/src/lib.rs` has changed (1.2s after)\n"+
+			"   Compiling core_lib v0.1.0 (SRC/ws/core)\n"+
+			"     Running `rustc --crate-name core_lib --edition=2021 core/src/lib.rs`\n"+
+			"       Dirty app v0.1.0 (SRC/ws/app): the dependency core_lib was rebuilt\n"+
+			"   Compiling app v0.1.0 (SRC/ws/app)\n"+
+			"       Dirty util v0.1.0 (SRC/ws/util): the file `shared/data.txt` has changed\n"+
+			"   Compiling util v0.1.0 (SRC/ws/util)\n"+
+			"   Compiling lost v0.3.0 (SRC/ws/lost)\n"+
+			"test result: ok. 3 passed\n", "SRC", s)))
+	want := []string{"serde v1.0.0", "core_lib v0.1.0", "app v0.1.0", "util v0.1.0", "lost v0.3.0"}
+	if !reflect.DeepEqual(seen.compiled, want) {
+		t.Fatalf("compiled: %v", seen.compiled)
+	}
+	if !reflect.DeepEqual(seen.fresh, map[string]bool{"libc v0.2.1": true}) {
+		t.Fatalf("fresh: %v", seen.fresh)
+	}
+	touched := map[string]bool{"ws/core/src/lib.rs": true, "ws/shared/data.txt": true}
+	found := unexpectedRebuilds(seen, touched, src, "ws")
+	if !reflect.DeepEqual(cratesOf(found), []string{"serde v1.0.0", "lost v0.3.0"}) {
+		t.Fatalf("unexpected: %v", found)
+	}
+	if !strings.Contains(found[0]["reason"].(string), "FOO") || found[1]["reason"] != noReason {
+		t.Fatalf("reasons: %v", found)
+	}
+	// with nothing rewritten, every compile is a surprise except the one
+	// cargo puts down to a rebuilt dependency
+	if found := unexpectedRebuilds(seen, map[string]bool{}, src, "ws"); len(found) != 4 {
+		t.Fatalf("got %d, want 4: %v", len(found), found)
+	}
+}
+
+func TestJournalKnowsWhatWasRewrittenSinceAStepLastPassed(t *testing.T) {
+	base := t.TempDir()
+	steps := []struct {
+		files []string
+		known bool
+		want  int
+	}{{nil, false, 1}, {[]string{}, true, 1}, {[]string{"a.rs"}, true, 2}, {[]string{"b.rs", "a.rs"}, true, 3}}
+	for _, step := range steps {
+		if got := noteSync(base, step.files, step.known); got != step.want {
+			t.Fatalf("noteSync(%v) = %d, want %d", step.files, got, step.want)
+		}
+	}
+	if touched, ok := touchedSince(base, 3); !ok || len(touched) != 0 {
+		t.Fatalf("since 3: %v %v", touched, ok)
+	}
+	if touched, ok := touchedSince(base, 1); !ok || !reflect.DeepEqual(touched, map[string]bool{"a.rs": true, "b.rs": true}) {
+		t.Fatalf("since 1: %v %v", touched, ok)
+	}
+	if _, ok := touchedSince(base, 0); ok {
+		t.Fatal("since 0 should be unknown: everything was rewritten")
+	}
+	if _, ok := touchedSince(base, 9); ok {
+		t.Fatal("since 9 should be unknown")
+	}
+	for path, want := range map[string]bool{"ws/Cargo.lock": true, "ws/Cargo.toml": true,
+		"rust-toolchain.toml": true, "ws/core/Cargo.toml": true, ".cargo/config.toml": true,
+		"ws/core/src/lib.rs": false, "README.md": false} {
+		if got := wholeWorkspace(map[string]bool{path: true}); got != want {
+			t.Fatalf("wholeWorkspace(%s) = %v", path, got)
+		}
+	}
+}
+
+func TestAFailureReportLeavesOutCargoBookkeeping(t *testing.T) {
+	text := logTail(writeLog(t,
+		"       Fresh libc v0.2.1\n"+
+			"       Dirty app v0.1.0 (/x): the file changed\n"+
+			"   Compiling app v0.1.0 (/x)\n"+
+			"     Running `rustc --crate-name app --edition=2021 src/main.rs`\n"+
+			"error[E0308]: mismatched types\n"+
+			" --> src/main.rs:2:5\n"+
+			"  process didn't exit successfully: `rustc --crate-name app x`\n"))
+	want := []string{"   Compiling app v0.1.0 (/x)", "error[E0308]: mismatched types", " --> src/main.rs:2:5"}
+	if !reflect.DeepEqual(splitLines(text), want) {
+		t.Fatalf("got %q", text)
+	}
+}
+
+// -- tests that need git --------------------------------------------------------
+
+type testRepo struct {
+	t   *testing.T
+	dir string
+}
+
+func newRepo(t *testing.T) *testRepo {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed here")
+	}
+	r := &testRepo{t, filepath.Join(t.TempDir(), "repo")}
+	_ = os.MkdirAll(r.dir, 0o755)
+	r.git("init", "-q")
+	r.git("config", "user.email", "t@example.com")
+	r.git("config", "user.name", "test")
+	r.git("config", "core.autocrlf", "false")
+	return r
+}
+
+func (r *testRepo) git(args ...string) string {
+	r.t.Helper()
+	out, err := git(r.dir, args...)
+	if err != nil {
+		r.t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func (r *testRepo) write(rel, text string) {
+	path := filepath.Join(r.dir, filepath.FromSlash(rel))
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *testRepo) commit() string {
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "change")
+	return r.git("rev-parse", "HEAD")
+}
+
+func TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched(t *testing.T) {
+	r := newRepo(t)
+	r.write("a/keep.txt", "keep\n")
+	r.write("a/change.txt", "v1\n")
+	first := r.commit()
+	r.write("a/change.txt", "v2\n")
+	r.write("a/new.txt", "new\n")
+	second := r.commit()
+	r.git("config", "core.autocrlf", "true")
+	tmp := t.TempDir()
+	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
+	sync := func(sha string) ([]string, bool) {
+		rewritten, known, err := syncCopy(r.dir, sha, dest, index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rewritten, known
+	}
+	if _, known := sync(first); known {
+		t.Fatal("a copy filled afresh should not claim to know what it rewrote")
+	}
+	keep := filepath.Join(dest, "a", "keep.txt")
+	stamp := func() time.Time { st, _ := os.Stat(keep); return st.ModTime() }
+	before := stamp()
+	time.Sleep(50 * time.Millisecond)
+	rewritten, known := sync(second)
+	if !known || !reflect.DeepEqual(rewritten, []string{"a/change.txt", "a/new.txt"}) {
+		t.Fatalf("rewritten: %v %v", rewritten, known)
+	}
+	if !stamp().Equal(before) {
+		t.Fatal("an unchanged file was rewritten")
+	}
+	if readText(filepath.Join(dest, "a", "change.txt")) != "v2\n" || !exists(filepath.Join(dest, "a", "new.txt")) {
+		t.Fatal("the copy is not at the second commit")
+	}
+	_ = os.WriteFile(filepath.Join(dest, "a", "change.txt"), []byte("tampered\n"), 0o644)
+	if differs, _ := copyDiffers(r.dir, second, dest, index, true); !reflect.DeepEqual(differs, []string{"a/change.txt"}) {
+		t.Fatalf("differs: %v", differs)
+	}
+	restoreFiles(r.dir, dest, index, []string{"a/change.txt"})
+	if readText(filepath.Join(dest, "a", "change.txt")) != "v2\n" {
+		t.Fatal("the tampered file was not put back")
+	}
+	_ = os.WriteFile(filepath.Join(dest, "a", "change.txt"), []byte("tampered\n"), 0o644)
+	sync(first)
+	if readText(filepath.Join(dest, "a", "change.txt")) != "v1\n" || exists(filepath.Join(dest, "a", "new.txt")) {
+		t.Fatal("the copy is not back at the first commit")
+	}
+	if !stamp().Equal(before) {
+		t.Fatal("an unchanged file was rewritten on the way back")
+	}
+	if head, _ := headOf(r.dir); head != second {
+		t.Fatal("the repository's HEAD moved")
+	}
+	if changes, _ := dirty(r.dir); len(changes) != 0 {
+		t.Fatalf("the repository was touched: %v", changes)
+	}
+}
+
+func TestRepoKeyIsStableAcrossPathAliases(t *testing.T) {
+	r := newRepo(t)
+	r.write("data.txt", "original\n")
+	r.commit()
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(r.dir, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	want, err := repoKey(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repoKey(link)
+	if err != nil || got != want {
+		t.Fatalf("aliased repository key = %q, err = %v, want %q", got, err, want)
+	}
+}
+
+func TestIdsComeFromGitAndAMissingPathIsAbsent(t *testing.T) {
+	r := newRepo(t)
+	r.write("a/f.txt", "x\n")
+	sha := r.commit()
+	pairs, err := objectIDs(r.dir, sha, []string{"a", "./a/f.txt", "nope", "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, pair := range pairs {
+		ids[pair[0]] = pair[1]
+	}
+	tree, _ := treeOf(r.dir, sha)
+	if ids["nope"] != "absent" || ids["."] != tree || len(ids["a"]) != 40 || len(ids["a/f.txt"]) != 40 {
+		t.Fatalf("ids: %v", ids)
+	}
+}
+
+// -- the rules this gate changed ---------------------------------------------------
+
+func TestTheStandInTreatsOnlyQuestionsAsQuestions(t *testing.T) {
+	cases := []struct {
+		args    string
+		crate   string
+		compile bool
+	}{
+		{"rustc -vV", "", false},
+		{"rustc --version", "", false},
+		{"rustc --print=sysroot", "", false},
+		{"rustc - --crate-name ___ --print=file-names --crate-type bin", "___", false},
+		{"rustc --crate-name app --edition=2021 src/main.rs", "app", true},
+		{"rustc --crate-name app --print=file-names src/main.rs", "app", true},
+		{"rustc main.rs", "", true}, // 0.4.0 let this one through
+		{"clippy-driver rustc --crate-name app src/lib.rs", "app", true},
+	}
+	for _, c := range cases {
+		crate, compile := compileAsked(strings.Fields(c.args))
+		if crate != c.crate || compile != c.compile {
+			t.Errorf("%q: got (%q, %v), want (%q, %v)", c.args, crate, compile, c.crate, c.compile)
+		}
+	}
+}
+
+func TestStepsGetAScrubbedEnvironment(t *testing.T) {
+	t.Setenv("RUSTFLAGS", "--cfg shell")
+	t.Setenv("MAKEFLAGS", "-j99")
+	t.Setenv("GIT_DIR", "/nowhere")
+	t.Setenv("GATE_LEASE", "abc")
+	t.Setenv("CARGO_TARGET_DIR", "/nowhere/target")
+	t.Setenv("GATE_TEST_OTHER", "kept")
+	env := stepEnv(nil)
+	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_LEASE", "CARGO_TARGET_DIR"} {
+		if _, has := env[name]; has {
+			t.Errorf("%s was passed on", name)
+		}
+	}
+	if env["GATE_TEST_OTHER"] != "kept" {
+		t.Error("an unrelated variable was dropped")
+	}
+	env = stepEnv([]string{"RUSTFLAGS", "GATE_LEASE", "CARGO_TARGET_DIR"})
+	if env["RUSTFLAGS"] != "--cfg shell" {
+		t.Error("a declared variable was dropped")
+	}
+	if _, has := env["GATE_LEASE"]; has {
+		t.Error("declaring GATE_LEASE passed it on; the gate's own variables are never inherited")
+	}
+	if _, has := env["CARGO_TARGET_DIR"]; has {
+		t.Error("declaring CARGO_TARGET_DIR passed it on")
+	}
+}
+
+func TestOwnerListsOnlyUnlessSwitchedOff(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "1": true, "yes": true, "0": false, "false": false} {
+		t.Setenv("GATE_OWNER_ONLY", value)
+		if ownerOnly() != want {
+			t.Errorf("GATE_OWNER_ONLY=%q: got %v", value, !want)
+		}
+	}
+}
+
+func TestPatternsMatchAsTheStepListSays(t *testing.T) {
+	for _, c := range []struct {
+		path, pattern string
+		want          bool
+	}{
+		{"src/a.rs", "*.rs", true}, {"src/deep/a.rs", "*.rs", true}, {"src/a.rs.bak", "*.rs", false},
+		{"src/deep/a.rs", "src/*.rs", true}, {"other/a.rs", "src/*.rs", false},
+		{"a.ts", "*.[jt]s", true}, {"a.cs", "*.[jt]s", false}, {"a.cs", "*.[!jt]s", true},
+		{"Cargo.toml", "Cargo.toml", true}, {"x/Cargo.toml", "Cargo.toml", true}, {"a+b.rs", "a+b.rs", true},
+	} {
+		if got := matchesAny(c.path, []string{c.pattern}); got != c.want {
+			t.Errorf("%s ~ %s: got %v", c.path, c.pattern, got)
+		}
+	}
+}
+
+func TestPerFileRecordKeepsSeveralVersions(t *testing.T) {
+	rec := &fileRecord{Passed: map[string][]string{}}
+	rec.add("a.rs", "v1")
+	rec.add("a.rs", "v2")
+	rec.add("a.rs", "v2")
+	if !rec.has("a.rs", "v1") || !rec.has("a.rs", "v2") || len(rec.Passed["a.rs"]) != 2 {
+		t.Fatalf("got %v", rec.Passed)
+	}
+	if rec.has("b.rs", "v1") {
+		t.Fatal("a pass for one path answered for another")
+	}
+}
+
+// SSOT L25: every compile run started 545 separate git processes to read
+// file ids, three minutes on a busy machine. Planning Class A here asks git
+// a fixed number of questions, however many checks the step list has.
+func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
+	r := newRepo(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	cfg := &Config{}
+	for i := 0; i < 200; i++ {
+		dir := "d" + string(rune('a'+i%20))
+		r.write(dir+"/f.txt", "x\n")
+		cfg.Checks = append(cfg.Checks, Check{ID: "whole" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, TimeoutS: 60})
+		cfg.Checks = append(cfg.Checks, Check{ID: "each" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, Files: []string{"*.txt"}, TimeoutS: 60})
+	}
+	sha := r.commit()
+	before := gitCalls.Load()
+	planned, err := planChecks(r.dir, sha, cfg)
+	if err != nil || len(planned) != 400 {
+		t.Fatalf("plan: %d items, %v", len(planned), err)
+	}
+	if used := gitCalls.Load() - before; used > 25 {
+		t.Fatalf("planning 400 checks started %d git processes; it should be one for the whole checks and one per distinct folder listed", used)
+	}
+}
+
+// SSOT L100: a status probe read a busy broker as silent and refused runs.
+// Here a service whose heartbeat has gone stale is still up while it holds
+// its lock, and a lock file nobody holds does not make it up.
+func TestABusyServiceIsNotReadAsDown(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	if alive("gate") {
+		t.Fatal("up with no heartbeat and no lock")
+	}
+	_ = writeJSON(p("state", "gate.alive"), M{"pid": 1, "at": now() - 3600})
+	_ = os.WriteFile(p("state", "gate.lock"), nil, 0o644)
+	if alive("gate") {
+		t.Fatal("up on a stale heartbeat and a lock file nobody holds")
+	}
+	lock := &OsLock{path: p("state", "gate.lock")}
+	if !lock.acquire() {
+		t.Fatal("could not take the lock")
+	}
+	if !alive("gate") {
+		t.Fatal("a service holding its lock was read as down because its heartbeat was an hour old")
+	}
+	lock.release()
+	if alive("gate") {
+		t.Fatal("still up after the lock was released")
+	}
+}
+
+// Adrian, 5 Dec: an unexpected rebuild fails, before the compile is paid
+// for. These are the stand-in's rules for what is expected.
+func TestTheStandInAccountsForARebuildOrRefusesIt(t *testing.T) {
+	src := realPath(t.TempDir())
+	deps := filepath.Join(src, "target", "deps")
+	script := filepath.Join(src, "target", "build", "app-1")
+	for _, dir := range []string{deps, filepath.Join(script, "out"), filepath.Join(src, "core", "src"), filepath.Join(src, "app", "src")} {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	at := func(path string, minutes int, text string) {
+		_ = os.WriteFile(path, []byte(text), 0o644)
+		when := time.Now().Add(time.Duration(minutes) * time.Minute)
+		_ = os.Chtimes(path, when, when)
+	}
+	extern := filepath.Join(deps, "libcore-aa.rmeta")
+	at(extern, -10, "")
+	at(filepath.Join(deps, "app-bb.d"), -5, "x: app/src/main.rs app/src/../../shared/a\\ b.txt\n\napp/src/main.rs:\n")
+	args := []string{"rustc", "--crate-name", "app", "app/src/main.rs", "-C", "extra-filename=-bb",
+		"--out-dir", deps, "--extern", "core=" + extern, "--extern", "proc_macro"}
+	app := filepath.Join(src, "app")
+	why := func(touched ...string) string { return accountedFor(args, app, "", src, src, touched) }
+
+	if got := why(); !strings.Contains(got, "nothing it depends on was rebuilt") {
+		t.Fatalf("nothing changed, yet the compile was let through: %q", got)
+	}
+	if got := why("core/src/lib.rs", "README.md"); got == "" {
+		t.Fatal("another package's file changed and its output was not rebuilt, yet the compile was let through")
+	}
+	if got := why("app/src/main.rs"); got != "" {
+		t.Fatalf("a file of the package changed: %q", got)
+	}
+	if got := why("app/tests/new.rs"); got != "" {
+		t.Fatalf("a new file of the package: %q", got)
+	}
+	if got := why("shared/a b.txt"); got != "" {
+		t.Fatalf("a file the crate includes from outside its package changed: %q", got)
+	}
+	at(extern, -1, "")
+	if got := why(); got != "" {
+		t.Fatalf("a dependency was rebuilt after the crate: %q", got)
+	}
+	at(extern, -10, "")
+	// Found on the real RustRight workspace: a recompile that produces the
+	// same metadata leaves that file's time alone. Its dependency file moves.
+	at(filepath.Join(deps, "core-aa.d"), -1, "")
+	if got := why(); got != "" {
+		t.Fatalf("a dependency was recompiled to the same metadata: %q", got)
+	}
+	at(filepath.Join(deps, "core-aa.d"), -10, "")
+	if got := why(); got == "" {
+		t.Fatal("an old dependency was read as rebuilt")
+	}
+	at(filepath.Join(script, "invoked.timestamp"), -1, "")
+	if got := accountedFor(args, app, filepath.Join(script, "out"), src, src, nil); got != "" {
+		t.Fatalf("its build script ran after the crate was built: %q", got)
+	}
+	// A changed flag or toolchain gives every crate a new name: never built.
+	renamed := append([]string{}, args...)
+	renamed[5] = "extra-filename=-cc"
+	if got := accountedFor(renamed, app, "", src, src, []string{"core/src/lib.rs"}); !strings.Contains(got, "never built here") {
+		t.Fatalf("a crate under a new name in an unchanged package was let through: %q", got)
+	}
+	// A crate from the registry lives outside the build copy.
+	if got := accountedFor(renamed, filepath.Join(t.TempDir(), "serde-1.0.0"), "", src, src, []string{"app/src/main.rs"}); got == "" {
+		t.Fatal("a registry crate under a new name was let through")
+	}
+}
+
+func TestTheLeaseCarriesWhatMayRebuildAndRefusalsAreReadOnce(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	name := newLease("job1")
+	if got := readJSON(p("leases", name)); str(got, "src") != "" {
+		t.Fatalf("a new lease already limits rebuilds: %v", got)
+	}
+	setLease(name, "job1", t.TempDir(), expectation{Note: "first pass"})
+	if got := readJSON(p("leases", name)); str(got, "src") != "" {
+		t.Fatalf("a first pass must not be held to anything: %v", got)
+	}
+	setLease(name, "job1", t.TempDir(), expectation{Touched: map[string]bool{"a.rs": true}})
+	got := readJSON(p("leases", name))
+	if str(got, "src") == "" || !reflect.DeepEqual(stringsOf(got["touched"]), []string{"a.rs"}) {
+		t.Fatalf("lease: %v", got)
+	}
+	_ = os.WriteFile(refusedFile(name), []byte(`{"crate":"a v1","reason":"r"}`+"\n"+`{"crate":"a v1","reason":"r"}`+"\n"), 0o644)
+	if found := takeRefused(name); len(found) != 1 || str(found[0], "crate") != "a v1" {
+		t.Fatalf("refusals: %v", found)
+	}
+	if found := takeRefused(name); len(found) != 0 {
+		t.Fatalf("refusals were read twice: %v", found)
+	}
+	endLease(name)
+	if entries, _ := os.ReadDir(p("leases")); len(entries) != 0 {
+		t.Fatalf("the lease was not removed: %v", entries)
+	}
+}
+
+// Ported guarantees (5 December): only the release profile is built, and an
+// owner list is used only with the owner's signature when a key is installed.
+func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
+	for cmd, wanted := range map[string]bool{
+		"cargo build --release":                       true,
+		"cargo test --workspace --locked -r --no-run": true,
+		"cargo check --profile release":               true,
+		"RUSTFLAGS=x cargo clippy --profile=release":  true,
+		"cargo fmt --check":                           true,
+		"npm run build":                               true,
+		"cargo build":                                 false,
+		"cargo test --no-run":                         false,
+		"cargo build --profile dev":                   false,
+		"cargo build --release --target-dir /tmp/x":   false,
+		"cargo build --release -j4":                   false,
+		"cargo +nightly build --release":              false,
+		"cargo build --release --config x=1":          false,
+	} {
+		if got := cargoPolicy(cmd); (got == "") != wanted {
+			t.Errorf("%q: %q", cmd, got)
+		}
+	}
+	if _, err := parseConfig(`{"checks": [], "workspaces": [{"id": "w", "b": ["cargo check"]}]}`, configFile); err == nil {
+		t.Fatal("a step list that builds another profile was accepted")
+	}
+}
+
+func TestASignedOwnerListIsRequiredOnceAKeyIsInstalled(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	list := filepath.Join(p("owner"), "repo.json")
+	raw := []byte(`{"checks": []}`)
+	_ = os.WriteFile(list, raw, 0o644)
+	if err := verifyOwnerList(list, raw); err != nil {
+		t.Fatalf("no key installed, yet: %v", err)
+	}
+	public, private, _ := ed25519.GenerateKey(nil)
+	der, _ := x509.MarshalPKIXPublicKey(public)
+	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("an unsigned list was accepted with a key installed")
+	}
+	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
+	if err := verifyOwnerList(list, raw); err != nil {
+		t.Fatalf("a correctly signed list was refused: %v", err)
+	}
+	if err := verifyOwnerList(list, []byte(`{"checks": [], "workspaces": []}`)); err == nil {
+		t.Fatal("a list changed after signing was accepted")
+	}
+}
+
+// The release-only rule on the compiler call itself, so that a script
+// cannot get round the rule the step list is held to.
+func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *testing.T) {
+	target := realPath(t.TempDir())
+	t.Setenv("CARGO_TARGET_DIR", target)
+	line := func(out string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", out} }
+	for out, wanted := range map[string]bool{
+		filepath.Join(target, "release", "deps"):                           true,
+		filepath.Join(target, "release", "build", "x-1"):                   true,
+		filepath.Join(target, "x86_64-pc-windows-msvc", "release", "deps"): true,
+		filepath.Join(target, "debug", "deps"):                             false,
+		filepath.Join(target, "x86_64-pc-windows-msvc", "debug", "deps"):   false,
+		filepath.Join(realPath(t.TempDir()), "release", "deps"):            false,
+	} {
+		_ = os.MkdirAll(out, 0o755)
+		if got := offPolicy(line(out)); (got == "") != wanted {
+			t.Errorf("%s: %q", out, got)
+		}
+	}
+	if got := offPolicy([]string{"rustc", "-vV"}); got != "" {
+		t.Fatalf("a question to the compiler was refused: %q", got)
+	}
+}
+
+func TestALostOwnerKeyNeverTurnsTheCheckOff(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("GATE_OWNER_KEY", "")
+	ensureHome()
+	list := filepath.Join(p("owner"), "repo.json")
+	raw := []byte(`{"checks": []}`)
+	_ = os.WriteFile(list, raw, 0o644)
+	// a signature beside the list, and no key: the key was removed
+	_ = os.WriteFile(list+".sig", []byte("AAAA"), 0o644)
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("a signed list was accepted after its key was removed")
+	}
+	_ = os.Remove(list + ".sig")
+	// a key that exists and cannot be read as a key
+	_ = os.Mkdir(ownerKeyPath(), 0o755)
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("an unreadable key turned the check off")
+	}
+	_ = os.Remove(ownerKeyPath())
+	// a key the services were told to use, which is not there
+	t.Setenv("GATE_OWNER_KEY", filepath.Join(t.TempDir(), "gone.pub"))
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("a named key that is missing turned the check off")
+	}
+}
+
+func TestJobObservationAcrossTransitions(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	id := "transition"
+	queue := p("queue", id+".json")
+	result := p("jobs", id, "result.json")
+	for i := 0; i < 30; i++ {
+		remove(result)
+		if err := writeJSON(queue, M{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			for _, path := range []string{runningFile(id), testingPath(id), result} {
+				if err := writeJSON(path, M{"id": id, "status": "pass"}); err != nil {
+					done <- err
+					return
+				}
+				switch path {
+				case runningFile(id):
+					remove(queue)
+				case testingPath(id):
+					remove(runningFile(id))
+				case result:
+					remove(testingPath(id))
+				}
+			}
+			done <- nil
+		}()
+		observing := true
+		for observing {
+			if state := jobState(id); str(state, "status") == "unknown" {
+				t.Error("known job became unknown during handover")
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+				observing = false
+			default:
+				time.Sleep(time.Microsecond)
+			}
+		}
+		if str(jobState(id), "status") != "pass" {
+			t.Fatal("durable result not visible")
+		}
+	}
+}
