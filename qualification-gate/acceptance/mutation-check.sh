@@ -52,4 +52,7 @@ mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\
 mutate script-builds-another-profile standin.go 's/if why := offPolicy(args); why != "" {/if why := offPolicy(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
 mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py
 mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' ReportedDefects.test_an_identical_request_runs_nothing test_gate.py
+# 6 December 2026, found by the sample workspace on Windows: a job is over when its runner has let go.
+mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' OverWhenTheRunnerHasLetGo.test_gate_ci_answers_only_when_its_runner_has_let_go
+mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' OverWhenTheRunnerHasLetGo.test_gate_wait_answers_only_when_the_runner_has_let_go
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

@@ -785,3 +785,46 @@ func TestJobObservationAcrossTransitions(t *testing.T) {
 		}
 	}
 }
+
+// 6 December 2026, found by the sample workspace on Windows. `gate ci`
+// answered as soon as the result file was there. Its runner writes that file
+// first and lets go last: for some milliseconds more it still held its tests
+// lock and its marker was still in the home, so the same request asked again
+// at once was refused with "unfinished jobs in this home".
+func TestAJobIsOverOnlyWhenItsRunnerHasLetGo(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id := "0001-job"
+	if over(id) {
+		t.Fatal("a job with no result was called over")
+	}
+	for _, path := range []string{runLock(id), testsLock(id)} {
+		runner := &OsLock{path: path}
+		if !runner.acquire() {
+			t.Fatalf("could not take %s", path)
+		}
+		if err := writeJSON(p("jobs", id, "result.json"), M{"status": "pass", "job": id}); err != nil {
+			t.Fatal(err)
+		}
+		if over(id) {
+			t.Fatalf("the result is written and the runner still holds %s: the job is not over", filepath.Base(path))
+		}
+		if code := cmdWait([]string{id, "--timeout", "1"}); code != exitTimeout {
+			t.Fatalf("gate wait answered %d while the runner still held %s", code, filepath.Base(path))
+		}
+		runner.release()
+		if !over(id) {
+			t.Fatal("the result is written and the runner has let go: the job is over")
+		}
+		if code := cmdWait([]string{id, "--timeout", "1"}); code != exitOK {
+			t.Fatalf("gate wait answered %d for a passed job whose runner has let go", code)
+		}
+	}
+	// A job nobody knows is still answered at once, and not as a pass.
+	if code := cmdWait([]string{"no-such-job", "--timeout", "1"}); code != exitFailed {
+		t.Fatalf("gate wait answered %d for an unknown job", code)
+	}
+	if exists(p("jobs", "no-such-job")) {
+		t.Fatal("asking about an unknown job left a folder for it")
+	}
+}

@@ -449,7 +449,7 @@ func cmdWait(args []string) int {
 		var still []string
 		for _, id := range pending {
 			state := jobState(id)
-			if s := str(state, "status"); s == "queued" || s == "running" || s == "testing" {
+			if s := str(state, "status"); s == "queued" || s == "running" || s == "testing" || (s != "unknown" && !over(id)) {
 				still = append(still, id)
 				continue
 			}
@@ -586,7 +586,9 @@ func cmdCI(args []string) int {
 		running := settle()
 		_ = testsRunning()
 		for id := range pending {
-			if result := readJSON(p("jobs", id, "result.json")); result != nil {
+			// Not before its runner has let go and nothing of the job is left
+			// in this home: the next request must find it free.
+			if result := readJSON(p("jobs", id, "result.json")); result != nil && over(id) && !exists(runningFile(id)) && !exists(testingPath(id)) {
 				if !a.flag["json"] {
 					printJob(result)
 				}

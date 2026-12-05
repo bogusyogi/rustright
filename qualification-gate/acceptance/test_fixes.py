@@ -401,6 +401,101 @@ class TestsOutsideTheBroker(t.Base):
         self.assertEqual(code, 0, out)
 
 
+class OverWhenTheRunnerHasLetGo(t.Base):
+    """6 December, found by the sample workspace on Windows. `gate ci` answered
+    as soon as a job's result file was there. The runner writes that file
+    first and lets go last, so for a moment after the answer it still held
+    its lock and its marker was still in the home; the same request asked
+    again at once was refused with "unfinished jobs in this home".
+
+    These tests do not wait for that moment to happen. They hold one of the
+    job's locks themselves, as a runner that has not let go would, and the
+    gate must not answer until it is released."""
+
+    config, make = TestsOutsideTheBroker.config, TestsOutsideTheBroker.make   # the same toy repository
+
+    def setUp(self):
+        super().setUp()
+        self.make(self.repo, "one", "1.5")       # its tests take a second and a half
+        self.env["GATE_TEST_SLEEP"] = "0"
+
+    def hold(self, path):
+        """Take an OS lock the way the gate's own processes do."""
+        deadline = time.time() + 20
+        while True:
+            fh = None
+            try:
+                fh = open(path, "a+")        # on Windows an open handle is the lock
+                if os.name != "nt":
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fh
+            except OSError:
+                if fh:
+                    fh.close()
+                if time.time() > deadline:
+                    self.fail("could not take " + path)
+                time.sleep(0.02)
+
+    def in_tests(self):
+        """The one job, once its tests are running. Only the folder is listed:
+        opening the marker on Windows would itself keep the runner from removing it."""
+        folder = util.p("state", "testing")
+        names = self.wait_for(lambda: os.path.isdir(folder) and os.listdir(folder))
+        return names[0][:-len(".json")]
+
+    def nothing_left(self, job):
+        self.assertEqual(os.listdir(util.p("state", "testing")), [])
+        self.assertEqual(os.listdir(util.p("state", "running")), [])
+        self.assertEqual(os.listdir(util.p("queue")), [])
+        for name in ("run.lock", "tests.lock"):
+            self.assertFalse(util.lock_held(util.p("jobs", job, name)), name)
+
+    def test_gate_ci_answers_only_when_its_runner_has_let_go(self):
+        request = [self.binary, "ci", self.repo, "--to", "b", "--workspace", "ws", "--json"]
+        first = subprocess.Popen(request, env=self.env, cwd=self.repo, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            job = self.in_tests()
+            held = self.hold(util.p("jobs", job, "run.lock"))   # the runner gave it back for the tests
+            result = util.p("jobs", job, "result.json")
+            self.wait_for(lambda: os.path.exists(result), 60)
+            time.sleep(1.5)                                     # many times the gate's own look every 0.1 s
+            self.assertIsNone(first.poll(), "gate ci answered while a lock of its job was still held")
+            held.close()
+            out, err = first.communicate(timeout=60)
+        finally:
+            if first.poll() is None:
+                first.kill()
+        self.assertEqual(first.returncode, 0, out + err)
+        self.assertEqual(util.read_json(result)["status"], "pass")
+        self.nothing_left(job)
+        # What the sample workspace does: the same request again, at once.
+        again = subprocess.run(request, env=self.env, cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        reply = json.loads(again.stdout)
+        self.assertEqual((reply["status"], reply["jobs"], reply["cached"]), ("pass", [], ["ws"]))
+        self.assertEqual(len(self.ledger_lines("test")), 1)     # the tests ran once
+
+    def test_gate_wait_answers_only_when_the_runner_has_let_go(self):
+        self.start_services()
+        code, reply = self.run_json("b", "--workspace", "ws")
+        self.assertEqual(reply["status"], "queued", reply)
+        job = self.in_tests()
+        self.assertEqual(job, reply["jobs"][0]["job"])
+        held = self.hold(util.p("jobs", job, "run.lock"))
+        self.wait_for(lambda: os.path.exists(util.p("jobs", job, "result.json")), 60)
+        code, out = self.gate("wait", job, "--timeout", "2")
+        self.assertEqual(code, 4, out)                          # the result is there; the job is not over
+        self.assertIn("still waiting on: " + job, out)
+        held.close()
+        code, out = self.gate("wait", job, "--timeout", "30")
+        self.assertEqual(code, 0, out)
+        self.nothing_left(job)
+        code, again = self.run_json("b", "--workspace", "ws")   # asked again at once: not "busy"
+        self.assertEqual((again["status"], again["jobs"], again["cached"]), ("pass", [], ["ws"]))
+
+
 class CancelByName(t.Base):
     """Adrian, 5 Dec: a second run of the same thing is rejected, "so agent
     can decide to cancel and rerun". So a job that has started can be

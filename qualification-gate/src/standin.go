@@ -75,11 +75,8 @@ func refuseCompile(crate string) int {
 	recordRefusal("compile without lease: " + crate)
 	cwd, _ := os.Getwd()
 	_ = os.MkdirAll(p("logs"), 0o755)
-	if f, err := os.OpenFile(p("logs", "refused.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		fmt.Fprintf(f, "%s  crate=%s  package=%s  lane=%s  folder=%s\n", time.Now().Format("2006-01-02 15:04:05"),
-			crate, os.Getenv("CARGO_PKG_NAME"), os.Getenv("GATE_LANE"), cwd)
-		_ = f.Close()
-	}
+	appendLine(p("logs", "refused.log"), fmt.Sprintf("%s  crate=%s  package=%s  lane=%s  folder=%s", time.Now().Format("2006-01-02 15:04:05"),
+		crate, os.Getenv("CARGO_PKG_NAME"), os.Getenv("GATE_LANE"), cwd))
 	switch os.Getenv("GATE_LANE") {
 	case "test":
 		fmt.Fprintln(os.Stderr, "gate: this test step tried to compile Rust. Tests are built by the broker and run outside it; build them in a 'b' step, for example: cargo test --no-run")
@@ -475,10 +472,7 @@ func unaccounted(args []string) string {
 func refuseRebuild(why string) int {
 	crate := os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")
 	line, _ := json.Marshal(M{"crate": crate, "reason": why})
-	if f, err := os.OpenFile(refusedFile(os.Getenv("GATE_LEASE")), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		_, _ = f.Write(append(line, '\n'))
-		_ = f.Close()
-	}
+	appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
 	fmt.Fprintf(os.Stderr, "gate: unexpected rebuild of %s: %s. Stopped before compiling.\n", crate, why)
 	return 1
 }

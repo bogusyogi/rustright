@@ -133,13 +133,16 @@ func isFile(path string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-func logLine(name, message string) {
-	f, err := os.OpenFile(p("logs", name+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
+// appendLine adds one line to a file in one write, making the file if need be.
+func appendLine(path, line string) {
+	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintln(f, line)
+		_ = f.Close()
 	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02T15:04:05"), message)
+}
+
+func logLine(name, message string) {
+	appendLine(p("logs", name+".log"), time.Now().Format("2006-01-02T15:04:05")+" "+message)
 }
 
 func eprint(a ...any) { fmt.Fprintln(os.Stderr, a...) }

@@ -19,6 +19,10 @@ library. The same binary plays four roles, chosen by how it is started.
 `gate ci` runs the same pipeline in one process, with no service and no
 broker left running. It is for hosted CI, where nothing stays up between jobs.
 
+A runner writes its job's `result.json` first and lets go of its locks last.
+The job is over when both have happened. `gate wait` and `gate ci` answer only
+then, so a request made the moment they return finds nothing still held.
+
 ## The order of work
 
 ```

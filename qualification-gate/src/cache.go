@@ -59,8 +59,7 @@ func cacheGet(k string) bool {
 func cachePut(k, kind, ident, commit string, seconds float64, cmd string, inputs [][2]string, extra any) {
 	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident,
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
-	_ = writeJSON(cacheSlot(kind, ident), M{"cmd": cmd, "extra": digestOf(extra),
-		"inputs": sortedPairs(inputs)})
+	cacheNote(kind, ident, cmd, inputs, extra)
 }
 
 // whyMissed says why a step has no stored pass, by comparing it with the

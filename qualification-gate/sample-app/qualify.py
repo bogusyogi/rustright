@@ -45,6 +45,9 @@ def fail(message, done=None, home=None):
         print(done.stdout[-4000:])
         print(done.stderr[-4000:])
     if home:
+        # What the gate still holds in this home: a second request is refused while any of it is there.
+        for folder in ("queue", "state/running", "state/testing"):
+            print("left in %s: %r" % (folder, sorted(p.name for p in pathlib.Path(home, folder).glob("*"))))
         for log in sorted(pathlib.Path(home, "jobs").glob("*/*.log")):
             print("---", log)
             print(log.read_text(errors="replace")[-3000:])

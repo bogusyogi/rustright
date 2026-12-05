@@ -408,6 +408,13 @@ func finishJob(job M, result M, started any) {
 	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
 }
 
+// over is true when a job has its result and its runner has let go. A runner
+// writes the result first and releases its locks last; until it has, the job
+// is not over, whatever the result file says.
+func over(id string) bool {
+	return exists(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
+}
+
 // runJob is the runner. It holds its job's lock for as long as the job takes.
 func runJob(jobID string) int {
 	ensureHome()

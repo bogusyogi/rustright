@@ -3,7 +3,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -593,10 +592,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			if files := edited[check.ID]; files != nil {
 				note := "this check changed files it was given to check: " + strings.Join(files, ", ") +
 					"\nA Class A check must leave tracked files as they are. No pass was stored."
-				if f, err := os.OpenFile(got.logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-					fmt.Fprintln(f, "\n"+note)
-					f.Close()
-				}
+				appendLine(got.logPath, "\n"+note)
 				entry["exit"] = got.code
 				entry["timed_out"] = false
 				entry["edited"] = files
@@ -610,16 +606,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 	}
 	ordered := make([]M, 0, len(planned))
-	cached, failed := 0, 0
 	for _, item := range planned {
-		r := results[item.check.ID]
-		ordered = append(ordered, r)
-		switch r["status"] {
-		case "cached":
-			cached++
-		case "fail":
-			failed++
-		}
+		ordered = append(ordered, results[item.check.ID])
 	}
 	if bp != nil {
 		row := M{"id": blueprintRow, "status": "cached"}
@@ -639,6 +627,9 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			}
 		}
 		ordered = append(ordered, row)
+	}
+	cached, failed := 0, 0
+	for _, row := range ordered {
 		switch row["status"] {
 		case "cached":
 			cached++
