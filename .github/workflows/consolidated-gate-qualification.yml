@@ -38,3 +38,32 @@ jobs:
           go test -count=1 ./...
       - name: Native acceptance including real Cargo
         run: python3 -m unittest discover -s acceptance -v
+
+  sample:
+    name: Sample workspace through Gate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: clippy, rustfmt
+      - name: Build the Gate and take the sample workspace through it, cold then warm
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "$GITHUB_SHA"

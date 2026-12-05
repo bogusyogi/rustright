@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/sample-core", "crates/sample-macros", "crates/sample-built", "crates/sample-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false

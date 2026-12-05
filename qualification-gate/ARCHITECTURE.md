@@ -151,5 +151,9 @@ Neither is signed yet; signed receipts are item 2 of the handoff.
   settings and the size of the source.
 - `acceptance/`: tests that drive the built program with real Git and real
   Cargo, including a 100-crate workspace.
+- `sample-app/`: a four-crate workspace with a procedural macro, a build script,
+  a feature and an end-to-end test. `sample-app/qualify.py` takes it through
+  `gate ci` with the step list in `sample-app/steps.json`, then asks for the same
+  thing again and fails if anything is queued or compiled.
 - `acceptance/mutation-check.sh`: breaks the gate on purpose, one rule at a
   time, and checks that a test fails each time.

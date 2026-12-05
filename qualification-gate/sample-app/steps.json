@@ -1,0 +1,20 @@
+{
+  "env": ["RUSTDOCFLAGS"],
+  "checks": [
+    {"id": "sample-format", "cmd": "cargo fmt --all -- --check", "dir": "qualification-gate/sample-app", "reads": ["qualification-gate/sample-app"]}
+  ],
+  "workspaces": [
+    {
+      "id": "sample",
+      "dir": "qualification-gate/sample-app",
+      "reads": ["qualification-gate/sample-app"],
+      "b": [
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+        "cargo doc --workspace --no-deps --locked --release",
+        "cargo test --workspace --locked --release --no-run"
+      ],
+      "build": ["cargo build --workspace --locked --release"],
+      "tests": ["cargo test --workspace --locked --release --no-fail-fast"]
+    }
+  ]
+}

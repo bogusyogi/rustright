@@ -28,6 +28,7 @@ them.
 | --- | --- |
 | `qualification-gate/src/` | The gate. About 6,100 lines of Go, with a test that fails if it grows past that. |
 | `qualification-gate/acceptance/` | The acceptance tests. They drive the real program with real Cargo. |
+| `qualification-gate/sample-app/` | A small Rust workspace the gate must take through every stage on every push, cold and then warm. |
 | `qualification-gate/ARCHITECTURE.md` | How it is built and why. |
 | `qualification-gate/HANDOFF.md` | What is required of it, what is proven, and what work remains. |
 | `.github/workflows/` | The qualification run on Linux, Windows and macOS. |
