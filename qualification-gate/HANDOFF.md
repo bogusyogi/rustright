@@ -10,7 +10,7 @@ Finish the existing standalone Go Gate/Broker and integrate RightKit enforcement
 - Modify RustRight and RightKit only on isolated qualification branches. Other apps are qualification targets, not code to change to hide failures. Main and live Dell/Mac remain untouched.
 
 ## Starting checkpoint
-**This repository is a clean start, made on 6 December 2026.** It is `bogusyogi/rustright-` (public). Its first commit holds the files of the former repository's branch `qualification/consolidated-gate-20261205` at commit `68e7f20`, and nothing of that repository's history. The former repository is now `bogusyogi/rustright-archive` (private); every commit ID and CI run number from before today refers to it, not to this one.
+**This repository is a clean start, made on 6 December 2026.** It is `bogusyogi/rustright` (public). Its first commit holds the files of the former repository's branch `qualification/consolidated-gate-20261205` at commit `68e7f20`, and nothing of that repository's history. The former repository is now `bogusyogi/rustright-archive` (private); every commit ID and CI run number from before today refers to it, not to this one.
 
 - **Left out on purpose, because this repository is public:** `docs/audits/`, `tasks/`, `docs/plans/research/` and `docs/results/`. They hold private working history. Do not add them back, and do not copy anything from the archive or from the owner's private documents into this repository. Some documents here still link to those folders; those links are dead by design.
 - **Work on the branch `qualification/consolidated-gate-20261205`** of this repository. It starts at the same commit as `main`. Implementation is in `qualification-gate/`.
