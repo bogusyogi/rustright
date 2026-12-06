@@ -8,13 +8,21 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 export GOFLAGS=-buildvcs=false
 (cd "$ROOT/src" && go build -o "$WORK/gate-alt" -ldflags "-X main.version=9.9.9" .) || exit 2
+REPO=$(git -C "$ROOT" rev-parse --show-toplevel) && HEAD=$(git -C "$ROOT" rev-parse HEAD) || exit 2
 bad=0
+run_tests() { # name, test names, test file; or "sample" for the sample workspace at HEAD; or "unit" for Go tests by name
+  if [ "${3:-}" = sample ]; then python3 sample-app/qualify.py "$WORK/gate-$1" "$REPO" "$HEAD"
+  elif [ "${3:-}" = unit ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" .)
+  else GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${3:-test_fixes.py}" $2; fi
+}
 mutate() { # name, file, sed expression, test names, test file (test_fixes.py unless given)
   rm -rf "$WORK/src" && cp -r "$ROOT/src" "$WORK/src" && sed -i.bak "$3" "$WORK/src/$2"
   if cmp -s "$WORK/src/$2" "$ROOT/src/$2"; then echo "NOT APPLIED  $1 (the source moved; update this script)"; bad=1; return; fi
   if ! (cd "$WORK/src" && go build -o "$WORK/gate-$1" . 2>"$WORK/build.log"); then echo "NO BUILD     $1"; bad=1; return; fi
-  if (cd "$ROOT" && GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${5:-test_fixes.py}" $4 >"$WORK/test.log" 2>&1); then
+  if (cd "$ROOT" && run_tests "$1" "$4" "${5:-}" >"$WORK/test.log" 2>&1); then
     echo "NOT CAUGHT   $1"; bad=1
+  elif [ "${5:-}" = sample ] && ! grep -q "^FAILED: .*$4" "$WORK/test.log"; then
+    echo "NOT CAUGHT   $1 (the sample failed, but not with: $4)"; bad=1
   elif grep -q "^OK (skipped" "$WORK/test.log"; then
     echo "SKIPPED      $1 (cargo is needed for this one)"
   else
@@ -33,7 +41,9 @@ mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ 
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif false \&\& surprise != "" {/' RealCargo.test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step test_gate.py
-mutate same-output-dependency standin.go 's/ok \&\& (!found || when.After(latest)) {/ok \&\& false \&\& (!found || when.After(latest)) {/' StandInWithRealCargo.test_a_comment_in_a_dependency_rebuilds_its_dependents_in_an_incremental_build test_gate.py
+# Held by a unit test: whether the compiler leaves the metadata file untouched depends on the toolchain and the
+# machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
+mutate same-output-dependency standin.go 's/ok \&\& (!found || when.After(latest)) {/ok \&\& false \&\& (!found || when.After(latest)) {/' TestACrateRecompiledToTheSameBytesStillCountsAsRebuilt unit
 mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
@@ -55,4 +65,11 @@ mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class
 # 6 December 2026, found by the sample workspace on Windows: a job is over when its runner has let go.
 mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' OverWhenTheRunnerHasLetGo.test_gate_ci_answers_only_when_its_runner_has_let_go
 mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' OverWhenTheRunnerHasLetGo.test_gate_wait_answers_only_when_the_runner_has_let_go
+# 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
+mutate live-runner-read-as-dead broker.go 's/if exists(resultPath) || (!starting \&\& lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/if exists(resultPath) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
+mutate ci-refuses-what-a-killed-run-left cli.go 's/if len(settle()) > 0 || len(testsRunning()) > 0 || /if len(runningJobs()) > 0 || len(testsRunning()) > 0 || /' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
+mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
+mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
+# The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
+mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }
