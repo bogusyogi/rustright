@@ -149,6 +149,12 @@ A job's `result.json` gives `status` (`pass`, `fail`, `refused`, `cancelled`,
 and one entry per step. That file and the verdict file are the gate's answer.
 Neither is signed yet; signed receipts are item 2 of the handoff.
 
+The gate's own files are written whole or not at all: to a temporary file,
+then moved into place. Windows refuses to replace or remove a file while
+another process has it open, and to open one at the instant it is replaced.
+Reading, replacing and removing are therefore each tried again for up to a
+second. A file that is not there is answered at once.
+
 ## The source, file by file
 
 | File | What is in it |
