@@ -87,9 +87,11 @@ func either(holds bool, yes, no string) string {
 	return no
 }
 
+var readFile = os.ReadFile // a test makes one read fail
+
 func readJSONInto(path string, v any) bool {
 	var b []byte
-	if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {
+	if settled(func() (err error) { b, err = readFile(path); return }) != nil {
 		return false
 	}
 	return json.Unmarshal(b, v) == nil

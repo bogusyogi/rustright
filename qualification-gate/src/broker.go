@@ -223,8 +223,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyTest && !failed {
 		id := str(job, "id")
 		marker := M{"id": id, "repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to, "started": now(), "runner_pid": os.Getpid()}
-		_ = writeJSON(testingPath(id), marker)
-		giveBack()
+		if writeJSON(testingPath(id), marker) == nil {
+			giveBack()
+		}
 		testEnv := env.with("GATE_LANE", "test")
 		delete(testEnv, "CARGO_MAKEFLAGS")
 		delete(testEnv, "GATE_LEASE")
@@ -392,7 +393,7 @@ func outcomeOf(result M) string {
 	return "infrastructure"
 }
 
-func finishJob(job M, result M, started any) {
+func finishJob(job M, result M, started any) bool {
 	id := str(job, "id")
 	result["outcome"] = outcomeOf(result)
 	result["job"] = id
@@ -403,8 +404,9 @@ func finishJob(job M, result M, started any) {
 		result["started"] = started
 	}
 	result["ended"] = now()
-	_ = writeJSON(p("jobs", id, "result.json"), result)
+	written := writeJSON(p("jobs", id, "result.json"), result) == nil
 	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
+	return written
 }
 
 // over is true when a job has its result and its runner has let go. A runner
@@ -437,7 +439,7 @@ func runJob(jobID string) int {
 		time.Sleep(100 * time.Millisecond)
 	}
 	testHold := &OsLock{path: testsLock(jobID)}
-	if !testHold.acquire() {
+	if !acquireSoon(testHold) {
 		lock.release()
 		return 3
 	}
@@ -480,7 +482,9 @@ func runJob(jobID string) int {
 		result["status"] = "cancelled"
 		result["reason"] = "cancelled by name while it was running; the step in progress was stopped"
 	}
-	finishJob(job, result, state["started"])
+	if !finishJob(job, result, state["started"]) {
+		return 3 // its state file stays, so the broker records the job as interrupted
+	}
 	remove(testingPath(jobID))
 	giveBack()
 	return 0
@@ -548,7 +552,9 @@ func dispatchJob(path, tokens string) {
 	state := copyMap(job)
 	state["started"] = started
 	state["runner_started"] = false
-	_ = writeJSON(runningFile(jobID), state)
+	if writeJSON(runningFile(jobID), state) != nil {
+		return // still queued: a job is never without a file that says where it is
+	}
 	remove(path)
 	commit := str(job, "commit")
 	if len(commit) > 12 {

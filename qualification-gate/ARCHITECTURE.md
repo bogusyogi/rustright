@@ -155,6 +155,12 @@ another process has it open, and to open one at the instant it is replaced.
 Reading, replacing and removing are therefore each tried again for up to a
 second. A file that is not there is answered at once.
 
+A job always has a file that says where it is: in the queue, running, testing
+or finished. At each step from one to the next the new file is written first,
+and the old one is removed only if that worked. A job that was started has a
+folder under `jobs/`, and is never reported as `unknown`; `gate wait` does not
+end on it until it has a result.
+
 ## The source, file by file
 
 | File | What is in it |

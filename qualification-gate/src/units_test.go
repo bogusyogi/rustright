@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -930,6 +931,87 @@ func TestAFileBeingReplacedIsStillRead(t *testing.T) {
 	started := time.Now()
 	if readJSON(path+".absent") != nil || time.Since(started) > 200*time.Millisecond {
 		t.Fatalf("a missing file was read, or waited for (%v)", time.Since(started))
+	}
+}
+
+// A runner started by a test that broke the gate on purpose must not run the
+// tests again.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "_runner" {
+		os.Exit(3)
+	}
+	os.Exit(m.Run())
+}
+
+// The same on every system: one read that fails for a reason other than
+// "not there" is not an absent file.
+func TestOneFailedReadIsNotAMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := writeJSON(path, M{"id": "j"}); err != nil {
+		t.Fatal(err)
+	}
+	failures := 1
+	readFile = func(name string) ([]byte, error) {
+		if failures > 0 {
+			failures--
+			return nil, errors.New("being used by another process")
+		}
+		return os.ReadFile(name)
+	}
+	defer func() { readFile = os.ReadFile }()
+	if got := readJSON(path); str(got, "id") != "j" {
+		t.Fatalf("one failed read made the file look absent: %v", got)
+	}
+}
+
+// A job that was started has a folder. Whatever else cannot be read at the
+// moment, it is not a job the gate has never heard of.
+func TestAStartedJobIsNeverUnknown(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	if got := str(jobState("never-asked-for"), "status"); got != "unknown" {
+		t.Fatalf("a job nobody asked for is %q", got)
+	}
+	if err := os.MkdirAll(p("jobs", "started"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := str(jobState("started"), "status"); got != "running" {
+		t.Fatalf("a started job with no readable state is %q", got)
+	}
+}
+
+// At each handover the old file goes only after the new one is written.
+func TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	// From the queue to running: the running file cannot be written.
+	queued := p("queue", "a.json")
+	if err := writeJSON(queued, M{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(p("state"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p("state", "running"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dispatchJob(queued, "")
+	if !exists(queued) {
+		t.Fatal("the job left the queue though its running file could not be written")
+	}
+	if exists(p("jobs", "a", "result.json")) {
+		t.Fatal("a job that is still queued was given a result")
+	}
+	// From running to its result: the result cannot be written.
+	if err := os.Remove(p("state", "running")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(p("jobs", "b", "result.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := runJob("b"); code != 3 {
+		t.Fatalf("the runner ended with %d though its result could not be written", code)
+	}
+	if !exists(runningFile("b")) {
+		t.Fatal("the running file was removed though no result was written")
 	}
 }
 

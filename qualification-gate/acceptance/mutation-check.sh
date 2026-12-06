@@ -36,7 +36,7 @@ mutate check-edits classa.go 's/if changed := minus(differs(), before); len(chan
 mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
 mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
 # The three rulings of 5 December 2026.
-mutate tests-hold-the-broker broker.go 's/^\t\tgiveBack()$/\t\t_ = giveBack/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
+mutate tests-hold-the-broker broker.go 's/^\t\t\tgiveBack()$/\t\t\t_ = giveBack/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
@@ -70,6 +70,11 @@ mutate live-runner-read-as-dead broker.go 's/if exists(resultPath) || (!starting
 mutate ci-refuses-what-a-killed-run-left cli.go 's/if len(settle()) > 0 || len(testsRunning()) > 0 || /if len(runningJobs()) > 0 || len(testsRunning()) > 0 || /' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
+# Found on Windows runners: a state file that could not be read for an instant was a job that did not exist.
+mutate one-failed-read-is-a-missing-file util.go 's/if settled(func() (err error) { b, err = readFile(path); return }) != nil {/var err error; if b, err = readFile(path); err != nil {/' TestOneFailedReadIsNotAMissingFile unit
+mutate a-started-job-read-as-unknown cli.go 's/if state\["status"\] == "unknown" \&\& isDir(p("jobs", jobID)) {/if false \&\& isDir(p("jobs", jobID)) {/' TestAStartedJobIsNeverUnknown unit
+mutate queue-file-removed-without-a-running-file broker.go 's/^\tif writeJSON(runningFile(jobID), state) != nil {$/\tif writeJSON(runningFile(jobID), state) != nil \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
+mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, result, state\["started"\]) {$/\tif !finishJob(job, result, state["started"]) \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

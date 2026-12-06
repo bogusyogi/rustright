@@ -347,6 +347,9 @@ func jobState(jobID string) M {
 	if result := readJSON(p("jobs", jobID, "result.json")); result != nil {
 		return result
 	}
+	if state["status"] == "unknown" && isDir(p("jobs", jobID)) {
+		state["status"] = "running" // it was started, and a started job always ends in a result
+	}
 	return state
 }
 
