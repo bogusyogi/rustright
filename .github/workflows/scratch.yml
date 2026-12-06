@@ -1,9 +1,7 @@
-# Scratch only: lives on the working branch, never on the qualification branch.
-name: Scratch (working branch)
+name: Frozen candidate qualification (10 independent rounds)
 on:
   push:
-    branches: ['claude/qualification-gate-windows-macos-6ev4jp']
-  workflow_dispatch:
+    branches: [claude/qualification-gate-windows-macos-6ev4jp]
 permissions:
   contents: read
 jobs:
@@ -12,6 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest]
+        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -22,6 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: a5903f9ad7f08ebe0540f68fc7164f6a03073774
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -42,7 +42,11 @@ jobs:
         run: python3 -m unittest discover -s acceptance -v
 
   mutation:
-    name: Every fix is held by its test
+    name: Every fix is held by its test (round ${{ matrix.round }})
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -53,6 +57,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: a5903f9ad7f08ebe0540f68fc7164f6a03073774
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -69,6 +74,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest]
+        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -78,6 +84,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: a5903f9ad7f08ebe0540f68fc7164f6a03073774
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -90,45 +97,4 @@ jobs:
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "$GITHUB_SHA"
-
-  winmut:
-    name: Windows fixes have teeth (scratch)
-    runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - run: sh diag/win-mutations.sh
-
-  winloop:
-    name: The suite again and again on Windows (scratch)
-    strategy:
-      fail-fast: false
-      matrix:
-        copy: [1, 2, 3, 4]
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: '1.24.4'
-          cache: false
-      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
-        with:
-          components: clippy, rustfmt
-      - run: ROUNDS=2 sh diag/win-loop.sh
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "a5903f9ad7f08ebe0540f68fc7164f6a03073774"
