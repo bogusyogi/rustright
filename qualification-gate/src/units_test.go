@@ -1074,3 +1074,42 @@ func TestIdsSortInTheOrderTheyWereMade(t *testing.T) {
 		t.Fatalf("ids made while the clock stood still do not sort in order: %s, %s", first, second)
 	}
 }
+
+// Recovery must keep its marker when a terminal result cannot be persisted.
+func TestRecoveryRetainsStateUntilResultIsWritten(t *testing.T) {
+	for _, testingLane := range []bool{false, true} {
+		t.Setenv("GATE_HOME", t.TempDir())
+		id := "blocked-result"
+		state := runningFile(id)
+		if testingLane {
+			state = testingPath(id)
+		}
+		job := M{"id": id, "repo_key": "repo", "workspace": "ws", "runner_started": true, "started": now() - 60}
+		if err := writeJSON(state, job); err != nil {
+			t.Fatal(err)
+		}
+		result := p("jobs", id, "result.json")
+		if err := os.MkdirAll(result, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if testingLane {
+			testsRunning()
+		} else {
+			settle()
+		}
+		if !exists(state) {
+			t.Fatalf("state lost despite unwritable result (testing=%v)", testingLane)
+		}
+		if err := os.Remove(result); err != nil {
+			t.Fatal(err)
+		}
+		if testingLane {
+			testsRunning()
+		} else {
+			settle()
+		}
+		if exists(state) || str(readJSON(result), "status") != "interrupted" {
+			t.Fatalf("recovery failed after storage restored (testing=%v)", testingLane)
+		}
+	}
+}

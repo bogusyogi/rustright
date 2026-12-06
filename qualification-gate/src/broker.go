@@ -409,11 +409,9 @@ func finishJob(job M, result M, started any) bool {
 	return written
 }
 
-// over is true when a job has its result and its runner has let go. A runner
-// writes the result first and releases its locks last; until it has, the job
-// is not over, whatever the result file says.
+// A result is terminal only after the runner releases both locks.
 func over(id string) bool {
-	return exists(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
+	return isFile(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
 }
 
 // jobFile reads a job's file. A missing or broken one is a job with only a name.
@@ -491,10 +489,7 @@ func runJob(jobID string) int {
 	return 0
 }
 
-// -- the broker: hands jobs to runners ----------------------------------------
-
-// One workspace, one job: its copy of the commit and its target folder
-// belong to that job until it and its tests are done.
+// Each job owns its workspace through the test stage.
 func held(job M) string { return str(job, "repo_key") + "\x00" + str(job, "workspace") }
 
 // testsRunning settles test runs whose runner died, and returns the
@@ -510,11 +505,14 @@ func testsRunning() map[string]bool {
 			busy[held(marker)] = true
 			continue
 		}
-		if !exists(p("jobs", id, "result.json")) {
+		if !isFile(p("jobs", id, "result.json")) {
 			if pid, ok := num(marker, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
 				endGroup(int(pid))
 			}
-			finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"])
+			if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
+				busy[held(marker)] = true
+				continue
+			}
 		}
 		remove(testingPath(id))
 	}
@@ -569,14 +567,15 @@ func dispatchJob(path, tokens string) {
 		gone, err = spawnDetached([]string{self, "_runner", jobID}, append(os.Environ(), "GATE_TOKENS="+tokens))
 	}
 	if err != nil {
-		finishJob(job, M{"status": "fail", "steps": []M{},
-			"reason": fmt.Sprintf("could not start the runner: %v", err)}, started)
-		remove(runningFile(jobID))
+		if finishJob(job, M{"status": "fail", "steps": []M{},
+			"reason": fmt.Sprintf("could not start the runner: %v", err)}, started) {
+			remove(runningFile(jobID))
+		}
 		return
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		if exists(resultPath) || runnerUp(jobID) {
+		if isFile(resultPath) || runnerUp(jobID) {
 			return
 		}
 		select {
@@ -585,9 +584,10 @@ func dispatchJob(path, tokens string) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	if !exists(resultPath) && !runnerUp(jobID) {
-		finishJob(job, M{"status": "fail", "steps": []M{}, "reason": "the runner did not start"}, started)
-		remove(runningFile(jobID))
+	if !isFile(resultPath) && !runnerUp(jobID) {
+		if finishJob(job, M{"status": "fail", "steps": []M{}, "reason": "the runner did not start"}, started) {
+			remove(runningFile(jobID))
+		}
 	}
 }
 
@@ -598,11 +598,8 @@ func settle() []M {
 	for _, state := range runningJobs() {
 		jobID := str(state, "id")
 		resultPath := p("jobs", jobID, "result.json")
-		// Done, or handed back for its tests (the runner writes that marker
-		// first, and the job is watched there from then on): only the file is
-		// left to take away. The locks are not asked: a runner that is dying
-		// lets go of them one after the other.
-		if exists(resultPath) || exists(testingPath(jobID)) {
+		// Only durable markers prove handover; a dying runner releases locks in sequence.
+		if isFile(resultPath) || exists(testingPath(jobID)) {
 			remove(runningFile(jobID))
 			continue
 		}
@@ -621,8 +618,11 @@ func settle() []M {
 		if leftRunning {
 			reason += "; what it left running was ended"
 		}
-		finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"])
-		remove(runningFile(jobID))
+		if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
+			remove(runningFile(jobID))
+		} else {
+			alive = append(alive, state)
+		}
 	}
 	return alive
 }

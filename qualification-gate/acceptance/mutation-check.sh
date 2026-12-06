@@ -67,8 +67,8 @@ mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class
 mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' OverWhenTheRunnerHasLetGo.test_gate_ci_answers_only_when_its_runner_has_let_go
 mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' OverWhenTheRunnerHasLetGo.test_gate_wait_answers_only_when_the_runner_has_let_go
 # 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
-mutate live-runner-read-as-dead broker.go 's/if exists(resultPath) || exists(testingPath(jobID)) {/if exists(resultPath) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
-mutate dying-runner-read-as-handed-back broker.go 's/if exists(resultPath) || exists(testingPath(jobID)) {/if exists(resultPath) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
+mutate live-runner-read-as-dead broker.go 's/if isFile(resultPath) || exists(testingPath(jobID)) {/if isFile(resultPath) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
+mutate dying-runner-read-as-handed-back broker.go 's/if isFile(resultPath) || exists(testingPath(jobID)) {/if isFile(resultPath) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate ci-refuses-what-a-killed-run-left cli.go 's/if len(settle()) > 0 || len(testsRunning()) > 0 || /if len(runningJobs()) > 0 || len(testsRunning()) > 0 || /' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
@@ -79,4 +79,5 @@ mutate queue-file-removed-without-a-running-file broker.go 's/^\tif writeJSON(ru
 mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, result, state\["started"\]) {$/\tif !finishJob(job, result, state["started"]) \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
+mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }
