@@ -335,7 +335,9 @@ class TestsOutsideTheBroker(t.Base):
 
     def test_another_repository_builds_while_the_tests_run(self):
         other = os.path.join(self.tmp, "repo2")
-        self.make(self.repo, "one", "3")
+        # The tests run for eight seconds: long enough for three requests and
+        # two jobs on a slow Windows runner, where three seconds was once not.
+        self.make(self.repo, "one", "8")
         self.make(other, "two", "0.1")
         self.start_services()
         first = self.ask(self.repo, "--workspace", "ws")
