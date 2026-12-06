@@ -451,7 +451,8 @@ class OverWhenTheRunnerHasLetGo(t.Base):
         """The one job, once its tests are running. Only the folder is listed:
         opening the marker on Windows would itself keep the runner from removing it."""
         folder = util.p("state", "testing")
-        names = self.wait_for(lambda: os.path.isdir(folder) and os.listdir(folder))
+        # only whole markers: a file the gate is writing is there for an instant under another name
+        names = self.wait_for(lambda: os.path.isdir(folder) and [n for n in os.listdir(folder) if n.endswith(".json")])
         return names[0][:-len(".json")]
 
     def nothing_left(self, job):
