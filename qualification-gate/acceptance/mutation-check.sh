@@ -77,6 +77,16 @@ mutate one-failed-read-is-a-missing-file util.go 's/if settled(func() (err error
 mutate a-started-job-read-as-unknown cli.go 's/if state\["status"\] == "unknown" \&\& isDir(p("jobs", jobID)) {/if false \&\& isDir(p("jobs", jobID)) {/' TestAStartedJobIsNeverUnknown unit
 mutate queue-file-removed-without-a-running-file broker.go 's/^\tif writeJSON(runningFile(jobID), state) != nil {$/\tif writeJSON(runningFile(jobID), state) != nil \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
 mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, result, state\["started"\]) {$/\tif !finishJob(job, result, state["started"]) \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
+# Item 2: signed receipts and remembered enrolment.
+mutate nonce-not-compared receipt.go 's/{"nonce", text(\([a-z]*\), "nonce"), nonce}/{"nonce", nonce, nonce}/g' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
+mutate receipt-pins-not-compared receipt.go 's/if text(payload, "host") != pin.host {/if false {/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
+mutate receipt-signature-not-checked receipt.go 's/len(sig) != 64 || !ecdsa.Verify(/len(sig) != 64 || false \&\& !ecdsa.Verify(/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
+mutate reused-request-gets-no-receipt pipeline.go 's/if len(toRun) == 0 \&\& nonce == "" {/if len(toRun) == 0 {/' SignedReceipts.test_the_same_request_again_still_gets_its_own_receipt
+mutate unsigned-when-a-receipt-was-asked broker.go 's/if _, err := loadReceiptKey(); err != nil \&\& (exists/if _, err := loadReceiptKey(); false \&\& err != nil \&\& (exists/' SignedReceipts.test_without_enrolment_a_result_is_unsigned_and_a_receipt_cannot_be_had
+mutate lost-key-falls-back-to-unsigned receipt.go 's/^\tif !exists(enrolledPath()) {$/\tif _, err := loadReceiptKey(); err != nil {/' TestAnEnrolledMachineWithoutItsKeyRefuses unit
+mutate claim-in-the-receipts-domain receipt.go 's/key.envelope(publicationSchema, publicationDomain, claim)/key.envelope(publicationSchema, provenanceDomain, claim)/' TestASignedReceiptVerifiesAndEveryChangeIsRefused unit
+mutate canonical-bytes-changed receipt.go 's/sort.Strings(keys)/_ = sort.Strings/' TestTheOldSignedVectorsVerifyUnderTheseCanonicalBytes unit
+mutate lost-owner-key-turns-signing-off sign.go 's/ \&\& !exists(ownerKeySeen()) {/ {/' TestASignedOwnerListIsRequiredOnceAKeyIsInstalled unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit

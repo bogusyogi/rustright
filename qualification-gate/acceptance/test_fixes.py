@@ -739,5 +739,107 @@ class Integrity(t.Base):
         self.assertEqual(results[0]["steps"][-1]["reason"], "edited-the-commit")     # and it is caught again
 
 
+
+class SignedReceipts(t.Base):
+    """Handoff item 2: a result is authenticated only when it is signed by
+    the enrolled key of this machine and checked against pins the verifier
+    holds. An unsigned result.json is a local observation."""
+
+    NONCE = "ab" * 32
+
+    def enrol(self):
+        code, out = self.gate("enrol")
+        self.assertEqual(code, 0, out)
+        return json.loads(out)
+
+    def verify(self, pins, job, nonce=None, **changed):
+        path = util.p("jobs", job, "result.json")
+        receipt = util.read_json(path)
+        args = {"receipt": path, "public-key": pins["publicKey"], "key-id": pins["keyId"], "host": pins["host"],
+                "broker-digest": pins["brokerDigest"], "nonce": nonce or self.NONCE,
+                "request-digest": receipt["provenance"]["payload"]["requestDigest"], "job-id": job}
+        args.update(changed)
+        flat = [x for name, value in args.items() for x in ("--" + name, value)]
+        code, out = self.gate("verify-receipt", *flat)
+        return code, json.loads(out)
+
+    def test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies(self):
+        sha = self.make_toy()
+        pins = self.enrol()
+        self.start_services()
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", self.NONCE)
+        self.assertEqual(reply["status"], "queued", reply)
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"))
+        job = reply["jobs"][0]["job"]
+        code, answer = self.verify(pins, job)
+        self.assertEqual((code, answer["ok"]), (0, True), answer)
+        signed = answer["payload"]
+        self.assertEqual((signed["gate"]["commit"], signed["workspace"], signed["nonce"], signed["result"]["status"]),
+                         (sha, "ws1", self.NONCE, "pass"))
+        self.assertEqual(len(signed["gate"]["tree"]), 40)
+        self.assertTrue(signed["policy"]["digest"] and signed["policy"]["toolchain"])
+        # the claim holds no path and no command
+        claim = json.dumps(results[0]["publication"]["payload"])
+        self.assertNotIn(self.tmp, claim)
+        # a replay: the same receipt offered for another nonce
+        code, answer = self.verify(pins, job, nonce="cd" * 32)
+        self.assertEqual((code, answer["code"]), (1, "nonce"))
+        # another machine's pin, and another build of the gate
+        self.assertEqual(self.verify(pins, job, host="elsewhere")[1]["code"], "host")
+        self.assertEqual(self.verify(pins, job, **{"broker-digest": "00" * 32})[1]["code"], "runtime")
+        # a result edited after it was signed
+        path = util.p("jobs", job, "result.json")
+        edited = util.read_json(path)
+        edited["provenance"]["payload"]["gate"]["commit"] = "0" * 40
+        util.write_json(path, edited)
+        self.assertEqual(self.verify(pins, job)[1]["code"], "signature")
+
+    def test_the_same_request_again_still_gets_its_own_receipt(self):
+        self.make_toy()
+        pins = self.enrol()
+        self.start_services()
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", self.NONCE)
+        self.wait(reply)
+        before = self.labels()
+        other = "ef" * 32
+        code, again = self.run_json("build", "--workspace", "ws1", "--nonce", other)
+        self.assertEqual(again["status"], "queued", again)      # not "pass" with nothing to show for it
+        code, results = self.wait(again)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"))
+        self.assertEqual(self.labels(), before)                 # and nothing ran a second time
+        job = again["jobs"][0]["job"]
+        self.assertEqual(self.verify(pins, job, nonce=other)[1]["ok"], True)
+        self.assertEqual(self.verify(pins, job)[1]["code"], "nonce")
+
+    def test_without_enrolment_a_result_is_unsigned_and_a_receipt_cannot_be_had(self):
+        self.make_toy()
+        self.start_services()
+        code, reply = self.run_json("build", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"))
+        self.assertNotIn("provenance", results[0])
+        code, reply = self.run_json("build", "--workspace", "ws2", "--nonce", self.NONCE)
+        code, results = self.wait(reply)
+        self.assertEqual(results[0]["status"], "refused")
+        self.assertIn("no-receipt-key", results[0]["reason"])
+        self.assertNotIn("provenance", results[0])
+
+    def test_an_enrolled_machine_that_lost_its_key_refuses_every_job(self):
+        self.make_toy()
+        self.enrol()
+        os.remove(util.p("attestation", "key.json"))
+        self.start_services()
+        code, reply = self.run_json("build", "--workspace", "ws1")   # no nonce: it is still not run unsigned
+        code, results = self.wait(reply)
+        self.assertNotEqual(code, 0)
+        self.assertNotEqual(results[0]["status"], "pass")
+        self.assertIn("key", results[0]["reason"])
+        self.assertEqual(self.labels(), [])
+        code, out = self.gate("enrol")
+        self.assertNotEqual(code, 0, out)                             # and enrolling again makes no new key
+        self.assertFalse(os.path.exists(util.p("attestation", "key.json")))
+
+
 if __name__ == "__main__":
     unittest.main()

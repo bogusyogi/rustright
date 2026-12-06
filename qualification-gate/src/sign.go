@@ -30,6 +30,8 @@ func ownerKeyPath() string {
 	return p("owner.pub")
 }
 
+func ownerKeySeen() string { return p("attestation", "owner-key-seen") }
+
 // verifyOwnerList returns nil when the signature beside the list is good,
 // or when this machine has never had an owner key. A key that is named but
 // missing, a key that cannot be read, and a signature left beside a list
@@ -38,10 +40,14 @@ func ownerKeyPath() string {
 func verifyOwnerList(path string, raw []byte) error {
 	keyText, err := os.ReadFile(ownerKeyPath())
 	if err != nil {
-		if os.IsNotExist(err) && os.Getenv("GATE_OWNER_KEY") == "" && !exists(path+".sig") {
+		if os.IsNotExist(err) && os.Getenv("GATE_OWNER_KEY") == "" && !exists(path+".sig") && !exists(ownerKeySeen()) {
 			return nil // no key was ever installed here: lists are not signed on this machine
 		}
 		return fmt.Errorf("the owner key %s cannot be read (%v), so %s cannot be checked and is refused", ownerKeyPath(), err, path)
+	}
+	if !exists(ownerKeySeen()) { // remembered: losing the key and the signature together must not turn the check off
+		_ = os.MkdirAll(p("attestation"), 0o755)
+		_ = os.WriteFile(ownerKeySeen(), nil, 0o644)
 	}
 	block, _ := pem.Decode(keyText)
 	if block == nil {

@@ -686,6 +686,13 @@ func TestASignedOwnerListIsRequiredOnceAKeyIsInstalled(t *testing.T) {
 	if err := verifyOwnerList(list, []byte(`{"checks": [], "workspaces": []}`)); err == nil {
 		t.Fatal("a list changed after signing was accepted")
 	}
+	// The key and the signature both lost: this machine has had a key, and
+	// does not go back to taking lists unsigned.
+	_ = os.Remove(ownerKeyPath())
+	_ = os.Remove(list + ".sig")
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("a machine that lost its owner key and the signature took the list unsigned")
+	}
 }
 
 // The release-only rule on the compiler call itself, so that a script

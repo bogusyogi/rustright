@@ -121,6 +121,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(repo) || !commitExists(repo, sha) {
 		return refuse("the commit is not in that repository")
 	}
+	if _, err := loadReceiptKey(); err != nil && (exists(enrolledPath()) || str(job, "nonce") != "") {
+		return refuse("no-receipt-key: a signed receipt was asked for, or this machine is enrolled, and its key cannot be used: " + err.Error())
+	}
 	if !ownsTrees() {
 		return refuse("no-process-ownership: this system gives the gate no Job Object, so nothing could end what a step starts")
 	}
@@ -240,14 +243,14 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		failed = failed || entry["status"] == "fail"
 	}
 	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target,
-		"steps_from": source, "standin": wrapper != ""}
+		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.context())}
 }
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
 	ws *Workspace, sha, target, base, src string, notePid func(int)) []M {
 	report := []M{}
 	for n, step := range steps {
-		entry := M{"name": step.Name, "cmd": step.Cmd}
+		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
 		if step.Why != "" {
 			entry["why"] = step.Why
 		}
@@ -404,6 +407,9 @@ func finishJob(job M, result M, started any) bool {
 		result["started"] = started
 	}
 	result["ended"] = now()
+	if err := attest(job, result); err != nil {
+		result["status"], result["outcome"], result["reason"] = "fail", "infrastructure", "the result could not be signed: "+err.Error()
+	}
 	written := writeJSON(p("jobs", id, "result.json"), result) == nil
 	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
 	return written

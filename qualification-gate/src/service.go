@@ -85,7 +85,7 @@ func dispatchRequest(req M) M {
 				"error": "another run of this repository is being checked right now; ask again when it has answered"}
 		}
 		defer lock.Unlock()
-		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"))
+		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"), str(req, "nonce"))
 	}
 	return M{"status": "error", "error": fmt.Sprintf("unknown request %q", str(req, "op"))}
 }

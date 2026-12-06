@@ -189,10 +189,10 @@ func holder(rkey, wsID, to string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest string) string {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce string) string {
 	id := newID()
 	_ = writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha,
-		"workspace": wsID, "to": to, "steps_digest": stepsDigest, "id": id, "created": now()})
+		"workspace": wsID, "to": to, "steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce})
 	return id
 }
 
@@ -215,7 +215,7 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) error {
 // The run is of a commit: HEAD of the repository, or the one named. The
 // working tree is never read, so uncommitted changes are simply not part
 // of it.
-func pipelineRun(path, to string, only []string, rev string) M {
+func pipelineRun(path, to string, only []string, rev, nonce string) M {
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 	}
@@ -319,7 +319,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 				busy = append(busy, held)
 				continue
 			}
-			if len(toRun) == 0 {
+			if len(toRun) == 0 && nonce == "" { // a receipt is asked for: the job runs, reusing every step
 				cached = append(cached, ws.ID)
 				continue
 			}
@@ -333,7 +333,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		return out
 	}
 	for _, item := range todo {
-		id := enqueue(repo, rkey, sha, item.ws, to, cfg.digest())
+		id := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce)
 		jobs = append(jobs, M{"job": id, "workspace": item.ws, "steps": item.toRun, "new": true})
 	}
 	out["jobs"] = jobs

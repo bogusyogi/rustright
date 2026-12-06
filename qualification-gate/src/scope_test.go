@@ -73,7 +73,12 @@ func TestScopeSize(t *testing.T) {
 	// three systems) and added the commit-identity and owner-key checks.
 	// 6 December 2026: target validation now records size, modification time
 	// and mode. Shared planning and lifecycle code keeps the original cap.
-	const limit = 6100
+	// 6 December 2026, approved by Adrian for the trust work of handoff item
+	// 2 only, as one final figure costed beforehand (755 to 985 lines on
+	// 6,097): signed receipts and publication claims made and checked in Go,
+	// remembered enrolment, caller-bound authorisation, a final result from
+	// `gate ci`, validated reuse, and waiting on the same job. 7,100.
+	const limit = 7100
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -93,8 +98,11 @@ func TestScopeCommands(t *testing.T) {
 	sort.Strings(got)
 	// "ci" added on 5 December 2026: one request to its end on a machine
 	// with no resident gate.
-	want := []string{"_inspect", "_runner", "broker", "cancel", "ci", "doctor", "help", "run", "serve",
-		"standin", "status", "verdict-path", "version", "wait"}
+	// "enrol" and "verify-receipt" added on 6 December 2026, approved by Adrian
+	// with signed receipts: the owner's enrolment of a machine, and the
+	// offline check of a receipt.
+	want := []string{"_inspect", "_runner", "broker", "cancel", "ci", "doctor", "enrol", "help", "run", "serve",
+		"standin", "status", "verdict-path", "verify-receipt", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
