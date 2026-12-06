@@ -7,8 +7,6 @@ import (
 	"unsafe"
 )
 
-// NOT YET RUN ON A REAL WINDOWS MACHINE.
-
 var getMemory = syscall.NewLazyDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
 type memoryStatus struct {

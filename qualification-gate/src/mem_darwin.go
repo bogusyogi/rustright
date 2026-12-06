@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-// NOT YET RUN ON A REAL MAC.
-
 var (
 	pageSizeRe = regexp.MustCompile(`page size of (\d+) bytes`)
 	pagesRe    = regexp.MustCompile(`Pages (free|inactive|speculative):\s+(\d+)`)

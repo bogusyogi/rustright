@@ -148,7 +148,11 @@ func runLogged(cmd, cwd string, env Env, logPath string, timeoutS float64, onSta
 		tree.close()
 		return 127, since(), false
 	}
-	tree.adopt(c)
+	if !tree.adopt(c) {
+		_ = c.Wait()
+		fmt.Fprintln(out, "stopped at once: the gate could not own this command's process tree")
+		return 127, since(), false
+	}
 	if onStart != nil {
 		onStart(c.Process.Pid)
 	}

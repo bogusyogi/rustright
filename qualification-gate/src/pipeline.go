@@ -201,16 +201,9 @@ func enqueue(repo, rkey, sha, wsID, to, stepsDigest string) string {
 func writeVerdict(rkey, sha, tree, policy string, classA M) error {
 	scans := []M{}
 	for _, check := range classA["checks"].([]M) {
-		status := "fail"
-		if s := check["status"]; s == "pass" || s == "cached" {
-			status = "pass"
-		}
-		scans = append(scans, M{"id": check["id"], "status": status})
+		scans = append(scans, M{"id": check["id"], "status": either(check["status"] == "pass" || check["status"] == "cached", "pass", "fail")})
 	}
-	status := "fail"
-	if classA["status"] == "pass" {
-		status = "pass"
-	}
+	status := either(classA["status"] == "pass", "pass", "fail")
 	return writeJSON(p("verdicts", rkey, sha+".json"), M{
 		"schema": "rightkit.class-a-verdict/1", "scanCount": len(scans), "policyDigest": policy, "producer": "simple-gate", "commit": sha, "tree": tree, "repoKey": rkey,
 		"workspace": ".", "status": status, "scans": scans, "written_at": now()})

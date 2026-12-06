@@ -56,6 +56,29 @@ func (a *parsed) one(name, def string) string {
 	return def
 }
 
+// show prints a reply as JSON when that was asked for, as text otherwise.
+func (a *parsed) show(reply M, text func(M)) {
+	if a.flag["json"] {
+		printJSON(reply)
+	} else {
+		text(reply)
+	}
+}
+
+// pathArg is the folder a command was given, or the one it was run in.
+func pathArg(pos []string) string {
+	if len(pos) > 0 {
+		return pos[0]
+	}
+	return "."
+}
+
+func printLines(lines []string) {
+	for _, line := range lines {
+		fmt.Println("  " + line)
+	}
+}
+
 func parseArgs(args []string, valueFlags, boolFlags []string) (*parsed, error) {
 	takes, plain := setOf(valueFlags), setOf(boolFlags)
 	out := &parsed{val: map[string][]string{}, flag: map[string]bool{}}
@@ -187,9 +210,7 @@ func printRun(reply M) {
 		fmt.Printf("refused: %s\n", str(reply, "error"))
 	case "bad-config":
 		fmt.Println("refused: the step list has problems:")
-		for _, line := range stringsOf(reply["problems"]) {
-			fmt.Println("  " + line)
-		}
+		printLines(stringsOf(reply["problems"]))
 	}
 	if classA, ok := reply["class_a"].(map[string]any); ok {
 		c, _ := classA["counts"].(map[string]any)
@@ -254,10 +275,7 @@ func printRun(reply M) {
 	}
 	jobs := objs(reply["jobs"])
 	for _, job := range jobs {
-		word := "already queued"
-		if truthy(job["new"]) {
-			word = "queued"
-		}
+		word := either(truthy(job["new"]), "queued", "already queued")
 		fmt.Printf("%s: job %s  workspace %s  steps: %s\n", word, str(job, "job"),
 			str(job, "workspace"), strings.Join(stringsOf(job["steps"]), " "))
 	}
@@ -287,11 +305,7 @@ func cmdRun(args []string) int {
 		eprint("gate run: --timeout must be a number of seconds")
 		return exitUsage
 	}
-	path := "."
-	if len(a.pos) == 1 {
-		path = a.pos[0]
-	}
-	abs, _ := filepath.Abs(path)
+	abs, _ := filepath.Abs(pathArg(a.pos))
 	req := M{"op": "run", "path": abs, "to": to, "workspaces": nil, "commit": nil}
 	if ws := a.val["workspace"]; len(ws) > 0 {
 		req["workspaces"] = ws
@@ -309,11 +323,7 @@ func cmdRun(args []string) int {
 			"run the same command again for the result.", timeout))
 		return exitTimeout
 	}
-	if a.flag["json"] {
-		printJSON(reply)
-	} else {
-		printRun(reply)
-	}
+	a.show(reply, printRun)
 	switch str(reply, "status") {
 	case "pass", "queued":
 		return exitOK
@@ -369,12 +379,7 @@ func namesIn(dir, suffix string) []string {
 	return names
 }
 
-func up(name string) string {
-	if alive(name) {
-		return "up"
-	}
-	return "DOWN"
-}
+func up(name string) string { return either(alive(name), "up", "DOWN") }
 
 func cmdStatus(args []string) int {
 	a, err := parseArgs(args, nil, []string{"json"})
@@ -385,11 +390,7 @@ func cmdStatus(args []string) int {
 	ensureHome()
 	if len(a.pos) == 1 {
 		state := jobState(a.pos[0])
-		if a.flag["json"] {
-			printJSON(state)
-		} else {
-			printJob(state)
-		}
+		a.show(state, printJob)
 		return exitOK
 	}
 	running := runningJobs()
@@ -417,15 +418,11 @@ func cmdStatus(args []string) int {
 	}
 	if count, lines := auditAlerts(); count > 0 {
 		fmt.Printf("unexpected rebuilds recorded: %d. Latest:\n", count)
-		for _, line := range lines {
-			fmt.Println("  " + line)
-		}
+		printLines(lines)
 	}
 	if count, lines := standinRefused(); count > 0 {
 		fmt.Printf("compiles refused outside the gate: %d. Latest:\n", count)
-		for _, line := range lines {
-			fmt.Println("  " + line)
-		}
+		printLines(lines)
 	}
 	return exitOK
 }
@@ -470,6 +467,17 @@ func cmdWait(args []string) int {
 	return worst
 }
 
+// cancelQueued takes a job out of the queue and leaves a record, so that a
+// cancelled job is never read as a failed one. False when it was not queued.
+func cancelQueued(id, reason string) bool {
+	job := jobFile(p("queue", id+".json"), id)
+	if !remove(p("queue", id+".json")) {
+		return false
+	}
+	finishJob(job, M{"status": "cancelled", "steps": []M{}, "reason": reason}, nil)
+	return true
+}
+
 // cmdCancel takes a job out of the queue, or stops one that has started.
 // It is the only way a running step ends before its cap, and it happens
 // only when someone asks for that job by name.
@@ -480,14 +488,7 @@ func cmdCancel(args []string) int {
 	}
 	ensureHome()
 	id := args[0]
-	job := readJSON(p("queue", id+".json"))
-	if remove(p("queue", id+".json")) {
-		// Leave a record, so a cancelled job is never read as a failed one.
-		if job == nil {
-			job = M{}
-		}
-		job["id"] = id
-		finishJob(job, M{"status": "cancelled", "steps": []M{}, "reason": "cancelled before it started; nothing ran"}, nil)
+	if cancelQueued(id, "cancelled before it started; nothing ran") {
 		fmt.Printf("cancelled queued job %s\n", id)
 		return exitOK
 	}
@@ -544,7 +545,12 @@ func cmdCI(args []string) int {
 		return exitDown
 	}
 	defer broker.release()
-	if len(runningJobs()) > 0 || len(namesIn(p("queue"), ".json")) > 0 || len(namesIn(p("state", "testing"), ".json")) > 0 {
+	// What a run that was killed left here, with no lock held on it, is closed
+	// out. Only a job some runner still holds leaves the home unfinished.
+	for _, id := range namesIn(p("queue"), ".json") {
+		cancelQueued(id, "left in the queue by a gate ci that ended first; nothing ran")
+	}
+	if len(settle()) > 0 || len(testsRunning()) > 0 || len(namesIn(p("queue"), ".json")) > 0 {
 		eprint("gate ci: unfinished jobs in this home")
 		return exitDown
 	}
@@ -554,16 +560,8 @@ func cmdCI(args []string) int {
 		eprint(err.Error())
 		return exitDown
 	}
-	path := "."
-	if len(a.pos) == 1 {
-		path = a.pos[0]
-	}
-	reply := pipelineRun(path, to, a.val["workspace"], a.one("commit", ""))
-	if a.flag["json"] {
-		printJSON(reply)
-	} else {
-		printRun(reply)
-	}
+	reply := pipelineRun(pathArg(a.pos), to, a.val["workspace"], a.one("commit", ""))
+	a.show(reply, printRun)
 	switch str(reply, "status") {
 	case "pass":
 		return exitOK
@@ -604,9 +602,7 @@ func cmdCI(args []string) int {
 		if !cancelled && (stopping.Load() || time.Now().After(deadline)) {
 			cancelled = true
 			for id := range pending {
-				if remove(p("queue", id+".json")) {
-					_ = writeJSON(p("jobs", id, "result.json"), M{"status": "cancelled", "job": id, "reason": "CI interrupted or timed out", "ended": now()})
-				} else {
+				if !cancelQueued(id, "CI interrupted or timed out") {
 					_ = os.WriteFile(p("jobs", id, "cancel"), []byte("CI interrupted or timed out"), 0600)
 				}
 			}
@@ -635,10 +631,7 @@ func cmdDoctor() int {
 		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts beside a running one only above %d%% free\n",
 			free, total, int(memoryFloor*100))
 	}
-	mode := "   (owner lists only)"
-	if !ownerOnly() {
-		mode = "   (gate.json in a commit is accepted where there is no owner list)"
-	}
+	mode := either(ownerOnly(), "   (owner lists only)", "   (gate.json in a commit is accepted where there is no owner list)")
 	fmt.Printf("owner step lists: %s%s\n", p("owner"), mode)
 	fmt.Printf("process ownership: %s\n", ownershipMode())
 	standin := standinPath()
@@ -646,10 +639,7 @@ func cmdDoctor() int {
 		standin = "not installed (gate standin install)"
 	}
 	fmt.Printf("compiler stand-in: %s\n", standin)
-	blocked := "not blocked (gate standin block)"
-	if standinBlocking() {
-		blocked = "refused"
-	}
+	blocked := either(standinBlocking(), "refused", "not blocked (gate standin block)")
 	fmt.Printf("direct compiles outside the gate: %s\n", blocked)
 	c := exec.Command("git", "--version")
 	quiet(c)
@@ -714,17 +704,12 @@ func cmdStandin(args []string) int {
 			standin = "not installed"
 		}
 		fmt.Printf("stand-in: %s\n", standin)
-		blocked := "not blocked"
-		if standinBlocking() {
-			blocked = "refused"
-		}
+		blocked := either(standinBlocking(), "refused", "not blocked")
 		fmt.Printf("direct compiles outside the gate: %s\n", blocked)
 		fmt.Printf("Cargo config: %s\n", cargoConfig())
 		count, lines := standinRefused()
 		fmt.Printf("compiles refused so far: %d\n", count)
-		for _, line := range lines {
-			fmt.Println("  " + line)
-		}
+		printLines(lines)
 		return exitOK
 	}
 	eprint("usage: gate standin install|block|unblock|status [binary]")
@@ -732,11 +717,7 @@ func cmdStandin(args []string) int {
 }
 
 func repoFromArgs(pos []string) (string, error) {
-	path := "."
-	if len(pos) > 0 {
-		path = pos[0]
-	}
-	abs, _ := filepath.Abs(path)
+	abs, _ := filepath.Abs(pathArg(pos))
 	return toplevel(abs)
 }
 

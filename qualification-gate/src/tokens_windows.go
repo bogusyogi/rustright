@@ -9,8 +9,8 @@ import (
 	"unsafe"
 )
 
-// NOT YET RUN on Windows. The same pool as tokens_unix.go, as a named
-// semaphore, which is the form cargo reads on Windows.
+// The same pool as tokens_unix.go, as a named semaphore, which is the form
+// cargo reads on Windows.
 type tokenPool struct {
 	handle syscall.Handle
 	count  int

@@ -13,12 +13,6 @@ const exeSuffix = ""
 func shellCommand(cmd string) *exec.Cmd { return exec.Command("/bin/sh", "-c", cmd) }
 
 // quiet is only needed on Windows (no console windows for helper commands).
-// stopService asks a service this process started to stop, and waits.
-func stopService(c *exec.Cmd) {
-	_ = c.Process.Signal(os.Interrupt)
-	_ = c.Wait()
-}
-
 func quiet(c *exec.Cmd) {}
 
 // procTree owns a command's whole process tree. On POSIX the command leads
@@ -30,12 +24,13 @@ func ownTree(c *exec.Cmd) *procTree {
 	return &procTree{}
 }
 
-func (t *procTree) adopt(c *exec.Cmd) {}
+func (t *procTree) adopt(c *exec.Cmd) bool { return true }
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { endGroup(c.Process.Pid) }
 
 func (t *procTree) close() {}
 
+func ownsTrees() bool       { return true }
 func ownershipMode() string { return "process group" }
 
 // groupAlive: is anything left in the process group that pid led?

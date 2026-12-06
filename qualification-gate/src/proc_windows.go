@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
@@ -12,8 +13,8 @@ import (
 
 // Process ownership on Windows: a Job Object set to end its processes when
 // it is closed. Everything the command starts joins the job, so the tree can
-// be ended as one, and it ends by itself if the runner dies.
-// NOT YET RUN ON A REAL WINDOWS MACHINE.
+// be ended as one, and it ends by itself if the runner dies. Where the system
+// gives no Job Object, nothing is started: jobs are refused.
 
 const exeSuffix = ".exe"
 
@@ -70,17 +71,12 @@ func shellCommand(cmd string) *exec.Cmd {
 }
 
 // quiet stops helper commands (git) from flashing console windows.
-// stopService ends a service this process started. NOT YET RUN on Windows.
-func stopService(c *exec.Cmd) {
-	_ = c.Process.Kill()
-	_ = c.Wait()
-}
-
 func quiet(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 }
 
-func newJob() (uintptr, bool) {
+// A variable, so that a test can take the Job Object away.
+var newJob = func() (uintptr, bool) {
 	h, _, _ := createJob.Call(0, 0)
 	if h == 0 {
 		return 0, false
@@ -107,37 +103,32 @@ func ownTree(c *exec.Cmd) *procTree {
 	}
 	c.SysProcAttr.CreationFlags |= createNewProcessGroup
 	t := &procTree{}
-	t.job, t.has = newJob()
+	if t.job, t.has = newJob(); !t.has {
+		c.Err = errors.New("the gate has no Job Object to own this command's process tree")
+	}
 	return t
 }
 
-func (t *procTree) adopt(c *exec.Cmd) {
-	if !t.has {
-		return
-	}
+// adopt puts the started command in the job. If that fails the command is
+// ended at once and false returned: it is not run where nothing owns its tree.
+func (t *procTree) adopt(c *exec.Cmd) bool {
 	// PROCESS_SET_QUOTA | PROCESS_TERMINATE
 	h, err := syscall.OpenProcess(0x0100|0x0001, false, uint32(c.Process.Pid))
 	if err == nil {
 		ok, _, _ := assignJob.Call(t.job, uintptr(h))
 		_ = syscall.CloseHandle(h)
 		if ok != 0 {
-			return
+			return true
 		}
 	}
+	k := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(c.Process.Pid))
+	quiet(k)
+	_ = k.Run()
 	t.close()
+	return false
 }
 
-func (t *procTree) endAll(c *exec.Cmd, finished bool) {
-	if t.has {
-		_, _, _ = terminateJob.Call(t.job, 1)
-		return
-	}
-	if !finished {
-		k := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(c.Process.Pid))
-		quiet(k)
-		_ = k.Run()
-	}
-}
+func (t *procTree) endAll(c *exec.Cmd, finished bool) { _, _, _ = terminateJob.Call(t.job, 1) }
 
 func (t *procTree) close() {
 	if t.has {
@@ -146,12 +137,17 @@ func (t *procTree) close() {
 	}
 }
 
+func ownsTrees() bool {
+	h, ok := newJob()
+	_ = syscall.CloseHandle(syscall.Handle(h))
+	return ok
+}
+
 func ownershipMode() string {
-	if h, ok := newJob(); ok {
-		_ = syscall.CloseHandle(syscall.Handle(h))
+	if ownsTrees() {
 		return "job object"
 	}
-	return "taskkill fallback (job object unavailable)"
+	return "none: no job object, so jobs are refused"
 }
 
 // On Windows the Job Object ends every child when the runner dies, so there

@@ -637,10 +637,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			failed++
 		}
 	}
-	status := "pass"
-	if !setupOK || failed > 0 {
-		status = "fail"
-	}
+	status := either(!setupOK || failed > 0, "fail", "pass")
 	return M{"status": status, "checks": ordered, "setup": setupReport,
 		"seconds": round3(time.Since(started).Seconds()),
 		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed}}, nil

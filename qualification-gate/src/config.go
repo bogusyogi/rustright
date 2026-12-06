@@ -248,6 +248,24 @@ func listOf(raw any) []any {
 	return list
 }
 
+// idAndDir notes an id that is used twice and reads 'dir', which has to be
+// inside the repository.
+func idAndDir(item map[string]any, id, where string, seen map[string]bool, problems *[]string) string {
+	if seen[id] {
+		*problems = append(*problems, fmt.Sprintf("%s: id %s is used twice", where, show(id)))
+	}
+	seen[id] = true
+	var cwd any = "."
+	if d, has := item["dir"]; has {
+		cwd = d
+	}
+	if badPath(cwd) {
+		*problems = append(*problems, where+": 'dir' must be inside the repository")
+	}
+	dir, _ := cwd.(string)
+	return dir
+}
+
 // parseConfig validates a step list and fills in defaults. The error holds
 // every problem found, not just the first.
 func parseConfig(text, name string) (*Config, error) {
@@ -275,18 +293,7 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+" needs an 'id' and a 'cmd'")
 			continue
 		}
-		if seen[id] {
-			problems = append(problems, fmt.Sprintf("%s: id %s is used twice", where, show(id)))
-		}
-		seen[id] = true
-		var cwd any = "."
-		if d, has := item["dir"]; has {
-			cwd = d
-		}
-		if badPath(cwd) {
-			problems = append(problems, where+": 'dir' must be inside the repository")
-		}
-		dir, _ := cwd.(string)
+		dir := idAndDir(item, id, where, seen, &problems)
 		var files []string
 		if rawFiles, has := item["files"]; has && rawFiles != nil {
 			list, ok := stringList(rawFiles)
@@ -314,18 +321,7 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+" needs an 'id'")
 			continue
 		}
-		if seen[id] {
-			problems = append(problems, fmt.Sprintf("%s: id %s is used twice", where, show(id)))
-		}
-		seen[id] = true
-		var cwd any = "."
-		if d, has := item["dir"]; has {
-			cwd = d
-		}
-		if badPath(cwd) {
-			problems = append(problems, where+": 'dir' must be inside the repository")
-		}
-		dir, _ := cwd.(string)
+		dir := idAndDir(item, id, where, seen, &problems)
 		var ignored []string
 		if len(parseSteps(item["b"], where+".b", &ignored, false)) == 0 {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")

@@ -121,6 +121,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(repo) || !commitExists(repo, sha) {
 		return refuse("the commit is not in that repository")
 	}
+	if !ownsTrees() {
+		return refuse("no-process-ownership: this system gives the gate no Job Object, so nothing could end what a step starts")
+	}
 	cfg, source, err := resolveConfig(repo, sha)
 	if err != nil {
 		if _, bad := err.(*ConfigError); bad {
@@ -235,11 +238,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
-	status := "pass"
-	if failed {
-		status = "fail"
-	}
-	return M{"status": status, "steps": report, "budget": budget, "target": target,
+	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target,
 		"steps_from": source, "standin": wrapper != ""}
 }
 
@@ -415,6 +414,16 @@ func over(id string) bool {
 	return exists(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
 }
 
+// jobFile reads a job's file. A missing or broken one is a job with only a name.
+func jobFile(path, id string) M {
+	job := readJSON(path)
+	if job == nil {
+		job = M{}
+	}
+	job["id"] = id
+	return job
+}
+
 // runJob is the runner. It holds its job's lock for as long as the job takes.
 func runJob(jobID string) int {
 	ensureHome()
@@ -434,11 +443,7 @@ func runJob(jobID string) int {
 	}
 	defer testHold.release()
 	jobDir := p("jobs", jobID)
-	job := readJSON(filepath.Join(jobDir, "job.json"))
-	if job == nil {
-		job = M{}
-	}
-	job["id"] = jobID
+	job := jobFile(filepath.Join(jobDir, "job.json"), jobID)
 	state := readJSON(runningFile(jobID))
 	if state == nil {
 		state = copyMap(job)
@@ -534,12 +539,8 @@ func runnerUp(id string) bool {
 }
 
 func dispatchJob(path, tokens string) {
-	job := readJSON(path)
-	if job == nil {
-		job = M{}
-	}
 	jobID := strings.TrimSuffix(filepath.Base(path), ".json")
-	job["id"] = jobID
+	job := jobFile(path, jobID)
 	jobDir := p("jobs", jobID)
 	_ = os.MkdirAll(jobDir, 0o755)
 	started := now()
@@ -590,12 +591,16 @@ func settle() []M {
 	for _, state := range runningJobs() {
 		jobID := str(state, "id")
 		resultPath := p("jobs", jobID, "result.json")
-		if exists(resultPath) {
+		started, _ := num(state, "started")
+		starting := !truthy(state["runner_started"]) && now()-started < 20
+		// Done, or its runner lives (it holds the tests lock to its end) and
+		// has handed the broker back: only the file is left to take away.
+		// A runner that may still be taking its locks is not asked.
+		if exists(resultPath) || (!starting && lockHeld(testsLock(jobID)) && !lockHeld(runLock(jobID))) {
 			remove(runningFile(jobID))
 			continue
 		}
-		started, _ := num(state, "started")
-		if lockHeld(runLock(jobID)) || (!truthy(state["runner_started"]) && now()-started < 20) {
+		if lockHeld(runLock(jobID)) || starting {
 			alive = append(alive, state)
 			continue
 		}

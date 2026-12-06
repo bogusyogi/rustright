@@ -828,3 +828,122 @@ func TestAJobIsOverOnlyWhenItsRunnerHasLetGo(t *testing.T) {
 		t.Fatal("asking about an unknown job left a folder for it")
 	}
 }
+
+// 6 December 2026. A runner hands the broker back before its tests by removing
+// its state file and releasing its run lock. Windows refuses to remove a file
+// another process has open, and the removal was not tried again: the file
+// stayed, the broker found it with no lock held and wrote "interrupted" for a
+// job whose tests were still running. Two things hold now. A file that is held
+// for a moment is removed all the same; and a runner that still holds its
+// tests lock is alive, whatever is left of its state file.
+func TestALiveRunnerIsNeverSettledAsADeadOne(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id := "0001-job"
+	runner := &OsLock{path: testsLock(id)} // held by a runner to its end; its run lock is given back
+	if !runner.acquire() {
+		t.Fatal("could not take the tests lock")
+	}
+	// The second file is one the runner could not even write its start into.
+	for _, wrote := range []bool{true, false} {
+		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": wrote, "started": now() - 60})
+		if alive := settle(); len(alive) != 0 {
+			t.Fatalf("a job that has handed the broker back still counts as building: %v", alive)
+		}
+		if exists(p("jobs", id, "result.json")) {
+			t.Fatalf("a job whose runner is alive was given a result: %v", readJSON(p("jobs", id, "result.json")))
+		}
+		if exists(runningFile(id)) {
+			t.Fatal("the state file the runner could not remove was left in place")
+		}
+	}
+	// A runner that may still be taking its locks is left alone: its file stays.
+	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": false, "started": now()})
+	if alive := settle(); len(alive) != 1 || !exists(runningFile(id)) {
+		t.Fatalf("a job whose runner is starting was not left alone: %v", alive)
+	}
+	remove(runningFile(id))
+	// The same file with nobody holding either lock is a dead runner's.
+	runner.release()
+	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
+	settle()
+	if got := str(readJSON(p("jobs", id, "result.json")), "status"); got != "interrupted" {
+		t.Fatalf("a dead runner's job was settled as %q", got)
+	}
+}
+
+func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path) // on Windows the file cannot be removed while this is open
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		reader.Close()
+	}()
+	if !remove(path) || exists(path) {
+		t.Fatal("a file that was open for a moment was not removed")
+	}
+	// A file that is not there is not waited for: most removals are of those.
+	started := time.Now()
+	if remove(path) {
+		t.Fatal("removing a missing file was reported as done")
+	}
+	if took := time.Since(started); took > 200*time.Millisecond {
+		t.Fatalf("removing a missing file took %v", took)
+	}
+}
+
+// Found on the real RustRight workspace (the acceptance test of the same
+// name builds it with cargo): the compiler can leave a crate's metadata file
+// untouched when a recompile gives the same bytes, and whether it does
+// depends on the toolchain and the machine. This holds the rule itself: the
+// dependency file beside it, which every compile rewrites, says when.
+func TestACrateRecompiledToTheSameBytesStillCountsAsRebuilt(t *testing.T) {
+	dir := t.TempDir()
+	extern, depFile := filepath.Join(dir, "libcore_lib-0123abcd.rmeta"), filepath.Join(dir, "core_lib-0123abcd.d")
+	first, again := time.Now().Add(-time.Hour).Truncate(time.Second), time.Now().Add(-time.Minute).Truncate(time.Second)
+	for path, when := range map[string]time.Time{extern: first, depFile: again} {
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if when, ok := lastBuilt(extern); !ok || !when.Equal(again) {
+		t.Fatalf("the recompile that left the metadata file untouched was not seen: %v, want %v", when, again)
+	}
+	_ = os.Chtimes(depFile, first.Add(-time.Hour), first.Add(-time.Hour))
+	if when, ok := lastBuilt(extern); !ok || !when.Equal(first) {
+		t.Fatalf("the metadata file's own time was lost: %v, want %v", when, first)
+	}
+}
+
+// 6 December 2026, found on Windows by the killed-runner test failing once in
+// five runs. A job's id starts with the time it was made, and the broker takes
+// the queue in the order of the ids. The clock there stands still for up to
+// some milliseconds, so the two jobs of one request got the same time and
+// their order was left to the random end of the id: the broker could start
+// the second before the first.
+func TestIdsSortInTheOrderTheyWereMade(t *testing.T) {
+	last := ""
+	for n := 0; n < 20000; n++ {
+		id := newID()
+		if id[:20] <= last {
+			t.Fatalf("id %d does not sort after the one made before it: %s then %s", n, last, id[:20])
+		}
+		last = id[:20]
+	}
+	// The same with a clock that has not moved, or has stepped back, since the last id.
+	stood := time.Now().Add(time.Hour).UnixNano()
+	lastStamp.Store(stood)
+	defer lastStamp.Store(0)
+	if first, second := newID()[:20], newID()[:20]; first <= last || second <= first || lastStamp.Load() != stood+2 {
+		t.Fatalf("ids made while the clock stood still do not sort in order: %s, %s", first, second)
+	}
+}

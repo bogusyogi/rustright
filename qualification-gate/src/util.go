@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -64,9 +65,26 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// newID is sortable by creation time and unique enough for one machine.
+var lastStamp atomic.Int64
+
+// newID is sortable by creation time and unique enough for one machine. The
+// clock on Windows stands still for up to a few milliseconds, so two ids
+// made one after the other get stamps that differ all the same.
 func newID() string {
-	return fmt.Sprintf("%020d-%s", time.Now().UnixNano(), randomHex(3))
+	stamp := time.Now().UnixNano()
+	if last := lastStamp.Load(); stamp <= last {
+		stamp = last + 1
+	}
+	lastStamp.Store(stamp)
+	return fmt.Sprintf("%020d-%s", stamp, randomHex(3))
+}
+
+// either is the first text when the condition holds, and the second otherwise.
+func either(holds bool, yes, no string) string {
+	if holds {
+		return yes
+	}
+	return no
 }
 
 func readJSONInto(path string, v any) bool {
@@ -104,19 +122,26 @@ func writeJSON(path string, v any) error {
 	if err := os.WriteFile(tmp, encodeJSON(v), 0o644); err != nil {
 		return err
 	}
-	var err error
-	for attempt := 0; attempt < 20; attempt++ {
-		if err = os.Rename(tmp, path); err == nil {
-			return nil
-		}
-		// Windows refuses to replace a file another process has open.
-		time.Sleep(50 * time.Millisecond)
+	err := settled(func() error { return os.Rename(tmp, path) })
+	if err != nil {
+		_ = os.Remove(tmp)
 	}
-	_ = os.Remove(tmp)
 	return err
 }
 
-func remove(path string) bool { return os.Remove(path) == nil }
+// settled makes a change to a file, trying for a second: Windows refuses to
+// replace or remove a file while another process has it open to read.
+func settled(change func() error) (err error) {
+	for attempt := 0; attempt < 20; attempt++ {
+		if err = change(); err == nil || os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return err
+}
+
+func remove(path string) bool { return settled(func() error { return os.Remove(path) }) == nil }
 
 func exists(path string) bool {
 	_, err := os.Stat(path)
