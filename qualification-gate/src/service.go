@@ -55,7 +55,7 @@ func lockFor(path string) *sync.Mutex {
 }
 
 func stringsOf(v any) []string {
-	var out []string
+	out, _ := v.([]string) // as it is before it has been through a file
 	for _, item := range listOf(v) {
 		if s, ok := item.(string); ok {
 			out = append(out, s)

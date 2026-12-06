@@ -155,7 +155,7 @@ func ask(req M, timeoutS int) (M, int) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	return nil, exitTimeout
+	return M{"request": rid}, exitTimeout
 }
 
 func printSteps(steps []M, indent string) {
@@ -319,8 +319,8 @@ func cmdRun(args []string) int {
 		eprint("The gate service is not running, and nothing runs without it. Start it with: gate serve")
 		return exitDown
 	case exitTimeout:
-		eprint(fmt.Sprintf("No answer in %d s. Class A is still running in the gate service; "+
-			"run the same command again for the result.", timeout))
+		eprint(fmt.Sprintf("No answer in %d s. Class A is still running in the gate service. Do not ask again: "+
+			"this request is %s, and `gate status %s` gives its answer.", timeout, str(reply, "request"), str(reply, "request")))
 		return exitTimeout
 	}
 	a.show(reply, printRun)
@@ -392,7 +392,14 @@ func cmdStatus(args []string) int {
 	}
 	ensureHome()
 	if len(a.pos) == 1 {
+		if reply := readJSON(p("requests", a.pos[0]+".reply.json")); reply != nil {
+			a.show(reply, printRun) // the answer to a request whose asker stopped waiting
+			return exitOK
+		}
 		state := jobState(a.pos[0])
+		if exists(p("requests", a.pos[0]+".req.json")) {
+			state["status"] = "checking"
+		}
 		a.show(state, printJob)
 		return exitOK
 	}
@@ -564,15 +571,27 @@ func cmdCI(args []string) int {
 		return exitDown
 	}
 	reply := pipelineRun(pathArg(a.pos), to, a.val["workspace"], a.one("commit", ""), a.one("nonce", ""))
-	a.show(reply, printRun)
+	results := []M{}
+	// With --json there is one answer, printed when every job has ended:
+	// "final" is never "queued".
+	final := func(code int, status string) int {
+		if a.flag["json"] {
+			reply["final"], reply["results"] = status, results
+			printJSON(reply)
+		}
+		return code
+	}
+	if !a.flag["json"] {
+		printRun(reply)
+	}
 	switch str(reply, "status") {
 	case "pass":
-		return exitOK
+		return final(exitOK, "pass")
 	case "class-a-failed":
-		return exitFailed
+		return final(exitFailed, "fail")
 	case "queued":
 	default:
-		return exitUsage
+		return final(exitUsage, "refused")
 	}
 	pending := map[string]bool{}
 	for _, j := range objs(reply["jobs"]) {
@@ -590,7 +609,7 @@ func cmdCI(args []string) int {
 			// Not before its runner has let go and nothing of the job is left
 			// in this home: the next request must find it free.
 			if result := readJSON(p("jobs", id, "result.json")); result != nil && over(id) && !exists(runningFile(id)) && !exists(testingPath(id)) {
-				if !a.flag["json"] {
+				if results = append(results, result); !a.flag["json"] {
 					printJob(result)
 				}
 				if str(result, "status") != "pass" {
@@ -616,9 +635,9 @@ func cmdCI(args []string) int {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if cancelled {
-		return exitTimeout
+		return final(exitTimeout, "timeout")
 	}
-	return worst
+	return final(worst, either(worst == exitOK, "pass", "fail"))
 }
 
 func cmdDoctor() int {

@@ -87,6 +87,9 @@ mutate lost-key-falls-back-to-unsigned receipt.go 's/^\tif !exists(enrolledPath(
 mutate claim-in-the-receipts-domain receipt.go 's/key.envelope(publicationSchema, publicationDomain, claim)/key.envelope(publicationSchema, provenanceDomain, claim)/' TestASignedReceiptVerifiesAndEveryChangeIsRefused unit
 mutate canonical-bytes-changed receipt.go 's/sort.Strings(keys)/_ = sort.Strings/' TestTheOldSignedVectorsVerifyUnderTheseCanonicalBytes unit
 mutate lost-owner-key-turns-signing-off sign.go 's/ \&\& !exists(ownerKeySeen()) {/ {/' TestASignedOwnerListIsRequiredOnceAKeyIsInstalled unit
+mutate ci-json-answers-before-the-jobs-end cli.go 's/^\tif !a.flag\["json"\] {\n\t\tprintRun(reply)/X/;s/^\t\tprintRun(reply)$/\t\tprintRun(reply)\n\t}\n\tif a.flag["json"] {\n\t\tprintJSON(reply)/' OneAnswer.test_gate_ci_json_is_one_answer_given_when_every_job_has_ended
+mutate refused-list-problems-not-printed service.go 's/^\tout, _ := v.(\[\]string) .*$/\tvar out []string/' OneAnswer.test_plain_gate_ci_says_what_is_wrong_with_a_refused_list
+mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.pos\[0\]+".req.json")) {/if false {/' OneAnswer.test_a_request_that_outlasts_its_asker_is_observed_not_asked_again
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit

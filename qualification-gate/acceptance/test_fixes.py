@@ -841,5 +841,64 @@ class SignedReceipts(t.Base):
         self.assertFalse(os.path.exists(util.p("attestation", "key.json")))
 
 
+
+class OneAnswer(t.Base):
+    """RR-4 and RR-6: the caller gets one final answer, is told what is wrong
+    with a refused list, and is never told to ask twice."""
+
+    def ci(self, *extra):
+        proc = subprocess.run([self.binary, "ci", self.repo] + list(extra), env=self.env, cwd=self.repo,
+                              capture_output=True, text=True)
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def test_gate_ci_json_is_one_answer_given_when_every_job_has_ended(self):
+        self.make_toy()
+        code, out, err = self.ci("--to", "build", "--workspace", "ws1", "--json")
+        answer = json.loads(out)                      # one document, nothing before or after it
+        self.assertEqual((code, answer["final"]), (0, "pass"), out + err)
+        self.assertEqual([r["status"] for r in answer["results"]], ["pass"])
+        self.assertEqual(answer["results"][0]["job"], answer["jobs"][0]["job"])
+        # a step that fails: the final answer says so, and the exit code agrees
+        self.write("ws1/src.txt", "FAILB\n")
+        self.commit_all("fails")
+        code, out, err = self.ci("--to", "build", "--workspace", "ws1", "--json")
+        answer = json.loads(out)
+        self.assertEqual((code, answer["final"], answer["results"][0]["status"]), (1, "fail", "fail"), out + err)
+
+    def test_plain_gate_ci_says_what_is_wrong_with_a_refused_list(self):
+        self.make_toy()
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["workspaces"][0]["b"] = ["cargo clippy --workspace"]      # not the release profile
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("another profile")
+        code, out, err = self.ci("--to", "b")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("the step list has problems", out)
+        self.assertIn("release", out.split("the step list has problems", 1)[1])
+        code, out, err = self.ci("--to", "b", "--json")
+        answer = json.loads(out)
+        self.assertEqual((code, answer["final"], bool(answer["problems"])), (2, "refused", True))
+
+    def test_a_request_that_outlasts_its_asker_is_observed_not_asked_again(self):
+        self.make_toy()
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["checks"].append({"id": "slow", "cmd": '%s -c "import time; time.sleep(4)"' % t.PY})
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("a slow check")
+        self.start_services()
+        code, out = self.gate("run", self.repo, "--to", "check", "--timeout", "1")
+        self.assertEqual(code, 4, out)
+        self.assertNotIn("again for the result", out)
+        request = out.split("this request is ", 1)[1].split(",", 1)[0].strip()
+        code, out = self.gate("status", request, "--json")
+        self.assertEqual(json.loads(out)["status"], "checking", out)
+        # asking again meanwhile starts nothing a second time
+        code, again = self.run_json("check")
+        self.assertEqual(again["status"], "busy", again)
+        answer = self.wait_for(lambda: (lambda r: r if r.get("status") == "pass" else None)(
+            json.loads(self.gate("status", request, "--json")[1])))
+        self.assertEqual(answer["class_a"]["status"], "pass")
+
+
 if __name__ == "__main__":
     unittest.main()
