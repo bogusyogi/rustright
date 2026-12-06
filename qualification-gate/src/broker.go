@@ -483,6 +483,7 @@ func runJob(jobID string) int {
 		result["reason"] = "cancelled by name while it was running; the step in progress was stopped"
 	}
 	if !finishJob(job, result, state["started"]) {
+		lock.release()
 		return 3 // its state file stays, so the broker records the job as interrupted
 	}
 	remove(testingPath(jobID))
