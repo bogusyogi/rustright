@@ -23,10 +23,11 @@ A runner writes its job's `result.json` first and lets go of its locks last.
 The job is over when both have happened. `gate wait` and `gate ci` answer only
 then, so a request made the moment they return finds nothing still held.
 
-A runner holds its tests lock from its start to its end. The broker takes a
-job for dead only when neither of its locks is held, and then records it as
-`interrupted`. A state file that a live runner could not remove is taken away,
-and nothing else is done. `gate ci` begins by closing out what an earlier run
+A runner holds its tests lock from its start to its end, and writes a testing
+marker before it hands the broker back. A job with that marker is watched as a
+test run; a running file left beside it is taken away and nothing else is
+done. A building job whose run lock is no longer held is dead, and is recorded
+as `interrupted`. `gate ci` begins by closing out what an earlier run
 that was killed left in its home: jobs still in the queue are cancelled with a
 record, and jobs whose runner is gone are recorded as `interrupted`. It refuses
 the home only while a runner is still alive in it.

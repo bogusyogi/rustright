@@ -598,16 +598,16 @@ func settle() []M {
 	for _, state := range runningJobs() {
 		jobID := str(state, "id")
 		resultPath := p("jobs", jobID, "result.json")
-		started, _ := num(state, "started")
-		starting := !truthy(state["runner_started"]) && now()-started < 20
-		// Done, or its runner lives (it holds the tests lock to its end) and
-		// has handed the broker back: only the file is left to take away.
-		// A runner that may still be taking its locks is not asked.
-		if exists(resultPath) || (!starting && lockHeld(testsLock(jobID)) && !lockHeld(runLock(jobID))) {
+		// Done, or handed back for its tests (the runner writes that marker
+		// first, and the job is watched there from then on): only the file is
+		// left to take away. The locks are not asked: a runner that is dying
+		// lets go of them one after the other.
+		if exists(resultPath) || exists(testingPath(jobID)) {
 			remove(runningFile(jobID))
 			continue
 		}
-		if lockHeld(runLock(jobID)) || starting {
+		started, _ := num(state, "started")
+		if lockHeld(runLock(jobID)) || (!truthy(state["runner_started"]) && now()-started < 20) {
 			alive = append(alive, state)
 			continue
 		}

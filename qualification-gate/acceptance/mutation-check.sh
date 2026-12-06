@@ -36,7 +36,8 @@ mutate check-edits classa.go 's/if changed := minus(differs(), before); len(chan
 mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
 mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
 # The three rulings of 5 December 2026.
-mutate tests-hold-the-broker broker.go 's/^\t\t\tgiveBack()$/\t\t\t_ = giveBack/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
+# The testing marker is what hands the broker back: without it the job still counts as building.
+mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
@@ -66,7 +67,8 @@ mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class
 mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' OverWhenTheRunnerHasLetGo.test_gate_ci_answers_only_when_its_runner_has_let_go
 mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' OverWhenTheRunnerHasLetGo.test_gate_wait_answers_only_when_the_runner_has_let_go
 # 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
-mutate live-runner-read-as-dead broker.go 's/if exists(resultPath) || (!starting \&\& lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/if exists(resultPath) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
+mutate live-runner-read-as-dead broker.go 's/if exists(resultPath) || exists(testingPath(jobID)) {/if exists(resultPath) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
+mutate dying-runner-read-as-handed-back broker.go 's/if exists(resultPath) || exists(testingPath(jobID)) {/if exists(resultPath) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate ci-refuses-what-a-killed-run-left cli.go 's/if len(settle()) > 0 || len(testsRunning()) > 0 || /if len(runningJobs()) > 0 || len(testsRunning()) > 0 || /' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit

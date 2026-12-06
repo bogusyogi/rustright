@@ -835,8 +835,13 @@ func TestAJobIsOverOnlyWhenItsRunnerHasLetGo(t *testing.T) {
 // another process has open, and the removal was not tried again: the file
 // stayed, the broker found it with no lock held and wrote "interrupted" for a
 // job whose tests were still running. Two things hold now. A file that is held
-// for a moment is removed all the same; and a runner that still holds its
-// tests lock is alive, whatever is left of its state file.
+// for a moment is removed all the same; and a job that has its testing marker
+// has handed back, whatever is left of its running file.
+//
+// The locks alone do not say that. A runner that is killed lets go of its
+// locks one after the other, and for an instant holds only the tests lock:
+// read as "handed back", its job lost its file and never got a result
+// (seen once in nine runs of the suite on Windows).
 func TestALiveRunnerIsNeverSettledAsADeadOne(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
@@ -845,6 +850,7 @@ func TestALiveRunnerIsNeverSettledAsADeadOne(t *testing.T) {
 	if !runner.acquire() {
 		t.Fatal("could not take the tests lock")
 	}
+	_ = writeJSON(testingPath(id), M{"id": id, "started": now()})
 	// The second file is one the runner could not even write its start into.
 	for _, wrote := range []bool{true, false} {
 		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": wrote, "started": now() - 60})
@@ -859,18 +865,22 @@ func TestALiveRunnerIsNeverSettledAsADeadOne(t *testing.T) {
 		}
 	}
 	// A runner that may still be taking its locks is left alone: its file stays.
+	remove(testingPath(id))
 	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": false, "started": now()})
 	if alive := settle(); len(alive) != 1 || !exists(runningFile(id)) {
 		t.Fatalf("a job whose runner is starting was not left alone: %v", alive)
 	}
-	remove(runningFile(id))
-	// The same file with nobody holding either lock is a dead runner's.
-	runner.release()
+	// A runner killed while building, seen at the instant it still holds its
+	// tests lock: it never handed back, so its job is a dead runner's.
 	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
 	settle()
 	if got := str(readJSON(p("jobs", id, "result.json")), "status"); got != "interrupted" {
-		t.Fatalf("a dead runner's job was settled as %q", got)
+		t.Fatalf("the job of a runner dying with one lock still held was settled as %q", got)
 	}
+	if exists(runningFile(id)) {
+		t.Fatal("the dead runner's state file was left in place")
+	}
+	runner.release()
 }
 
 func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {
