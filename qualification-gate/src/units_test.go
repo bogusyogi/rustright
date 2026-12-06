@@ -615,11 +615,11 @@ func TestTheLeaseCarriesWhatMayRebuildAndRefusalsAreReadOnce(t *testing.T) {
 	if got := readJSON(p("leases", name)); str(got, "src") != "" {
 		t.Fatalf("a new lease already limits rebuilds: %v", got)
 	}
-	setLease(name, "job1", t.TempDir(), expectation{Note: "first pass"})
+	setLease(name, M{"id": "job1"}, planStep{Class: "build"}, t.TempDir(), expectation{Note: "first pass"})
 	if got := readJSON(p("leases", name)); str(got, "src") != "" {
 		t.Fatalf("a first pass must not be held to anything: %v", got)
 	}
-	setLease(name, "job1", t.TempDir(), expectation{Touched: map[string]bool{"a.rs": true}})
+	setLease(name, M{"id": "job1"}, planStep{Class: "build"}, t.TempDir(), expectation{Touched: map[string]bool{"a.rs": true}})
 	got := readJSON(p("leases", name))
 	if str(got, "src") == "" || !reflect.DeepEqual(stringsOf(got["touched"]), []string{"a.rs"}) {
 		t.Fatalf("lease: %v", got)
@@ -634,6 +634,48 @@ func TestTheLeaseCarriesWhatMayRebuildAndRefusalsAreReadOnce(t *testing.T) {
 	endLease(name)
 	if entries, _ := os.ReadDir(p("leases")); len(entries) != 0 {
 		t.Fatalf("the lease was not removed: %v", entries)
+	}
+}
+
+// RR-3. A lease is bound to the process tree of the step it was given to,
+// to that step's stage and to one operation. Its name alone is nothing.
+func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	name := newLease("job1")
+	t.Setenv("GATE_LEASE", name)
+	bound := setLease(name, M{"id": "job1", "workspace": "ws", "commit": "c"}, planStep{Class: "build"}, t.TempDir(), expectation{Note: "first"})
+	bound["root"] = os.Getpid() // this test stands for the step's command
+	_ = writeJSON(p("leases", name), bound)
+	if lease, why := liveLease("compile"); why != "" || str(lease, "stage") != "build" {
+		t.Fatalf("the step itself was refused: %s", why)
+	}
+	if _, why := liveLease("sign"); !strings.Contains(why, "not allowed to sign") {
+		t.Fatalf("a compile lease was let sign: %q", why)
+	}
+	// The same lease name held by a process outside that step's tree.
+	bound["root"] = os.Getppid() + 1000000
+	_ = writeJSON(p("leases", name), bound)
+	if _, why := liveLease("compile"); !strings.Contains(why, "process tree") {
+		t.Fatalf("a copied lease was let through: %q", why)
+	}
+	// A signing step's lease signs and does not compile.
+	bound = setLease(name, M{"id": "job1"}, planStep{Class: "package", Signs: []string{"/x", "y"}}, t.TempDir(), expectation{Note: "first"})
+	bound["root"] = os.Getpid()
+	_ = writeJSON(p("leases", name), bound)
+	if _, why := liveLease("sign"); why != "" {
+		t.Fatalf("the signing step was refused: %s", why)
+	}
+	if _, why := liveLease("compile"); why == "" {
+		t.Fatal("a signing step's lease was let compile")
+	}
+	endLease(name)
+	if _, why := liveLease("sign"); !strings.Contains(why, "no live lease") {
+		t.Fatalf("an ended lease was let through: %q", why)
+	}
+	// This process's parent is above it in its tree; a stranger is not.
+	if !inTree(os.Getppid()) || inTree(os.Getpid()+1000000) {
+		t.Fatal("ancestry is not read right")
 	}
 }
 
@@ -888,6 +930,35 @@ func TestALiveRunnerIsNeverSettledAsADeadOne(t *testing.T) {
 		t.Fatal("the dead runner's state file was left in place")
 	}
 	runner.release()
+}
+
+// A broker killed between writing a job's running file and starting its
+// runner left a job that never ran; it was recorded as interrupted. It goes
+// back to the queue, once: a runner that cannot start at all is not retried
+// for ever.
+func TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id := "0001-job"
+	job := M{"id": id, "workspace": "ws", "to": "b"}
+	_ = writeJSON(p("jobs", id, "job.json"), job)
+	for round, wantQueued := range []bool{true, false} {
+		state := jobFile(p("queue", id+".json"), id)
+		if round == 0 {
+			state = copyMap(job)
+		}
+		state["started"], state["runner_started"] = now()-60, false
+		_ = writeJSON(runningFile(id), state)
+		remove(p("queue", id+".json"))
+		settle()
+		queued := readJSON(p("queue", id+".json"))
+		if (queued != nil) != wantQueued || exists(runningFile(id)) {
+			t.Fatalf("round %d: queued %v, running file left %v", round, queued, exists(runningFile(id)))
+		}
+		if got := str(readJSON(p("jobs", id, "result.json")), "status"); (got == "interrupted") == wantQueued {
+			t.Fatalf("round %d: result %q", round, got)
+		}
+	}
 }
 
 func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {

@@ -69,7 +69,7 @@ mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\&
 # 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
 mutate live-runner-read-as-dead broker.go 's/if isFile(resultPath) || exists(testingPath(jobID)) {/if isFile(resultPath) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(resultPath) || exists(testingPath(jobID)) {/if isFile(resultPath) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
-mutate ci-refuses-what-a-killed-run-left cli.go 's/if len(settle()) > 0 || len(testsRunning()) > 0 || /if len(runningJobs()) > 0 || len(testsRunning()) > 0 || /' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
+mutate ci-refuses-what-a-killed-run-left cli.go 's/^\talive := settle()$/\talive := runningJobs()/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
 # Found on Windows runners: a state file that could not be read for an instant was a job that did not exist.
@@ -93,6 +93,13 @@ mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.
 mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\& setupOK/hit := passed/' WhatSetupLeftIsChecked.test_a_removed_setup_output_stops_the_whole_request_being_reused
 mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = sha256Hex(raw)/found[rel] = len(raw)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
 mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
+# RR-3: caller-bound authority.
+mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root)):$/\tcase false \&\& !inTree(int(root)):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
+mutate any-step-may-sign standin.go 's/"ops": \[\]string{either(len(step.Signs) > 0, "sign", "compile")}}/"ops": []string{"sign", "compile"}}/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
+mutate signer-not-checked-before-it-runs broker.go 's/if got := sha256Hex(raw); err != nil || got != step.Signs\[1\] {/if got := sha256Hex(raw); err != nil \&\& got != step.Signs[1] {/' CallerBoundAuthority.test_a_signing_program_that_is_not_the_sealed_one_does_not_run
+mutate ancestry-not-walked standin.go 's/pid, hops = parentOf(pid), hops+1 {/pid, hops = 0, hops+1 {/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
+mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
+mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit

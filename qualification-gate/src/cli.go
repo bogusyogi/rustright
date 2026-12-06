@@ -557,10 +557,11 @@ func cmdCI(args []string) int {
 	defer broker.release()
 	// What a run that was killed left here, with no lock held on it, is closed
 	// out. Only a job some runner still holds leaves the home unfinished.
+	alive := settle()
 	for _, id := range namesIn(p("queue"), ".json") {
 		cancelQueued(id, "left in the queue by a gate ci that ended first; nothing ran")
 	}
-	if len(settle()) > 0 || len(testsRunning()) > 0 || len(namesIn(p("queue"), ".json")) > 0 {
+	if len(alive) > 0 || len(testsRunning()) > 0 || len(namesIn(p("queue"), ".json")) > 0 {
 		eprint("gate ci: unfinished jobs in this home")
 		return exitDown
 	}
@@ -830,6 +831,8 @@ func cliMain(args []string) int {
 		return runJob(rest[0])
 	case "_inspect":
 		return cmdInspect(rest)
+	case "authorize":
+		return cmdAuthorize(rest)
 	case "enrol":
 		return cmdEnrol()
 	case "verify-receipt":

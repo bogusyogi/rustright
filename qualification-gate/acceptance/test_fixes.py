@@ -6,8 +6,10 @@ They drive the real program, as test_gate.py does.
 Run:  python3 -m unittest discover -s acceptance -v
 """
 
+import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -213,6 +215,12 @@ class Fixes(t.Base):
         lease = "cd" * 16
         with open(util.p("leases", lease), "w") as fh:
             fh.write("a job\n")
+        # a lease file written by hand is not a lease (RR-3, 6 December 2026)
+        handmade = run(compiler + ["main.rs"], GATE_LEASE=lease)
+        self.assertEqual(handmade.returncode, 1)
+        self.assertNotIn("compiled", handmade.stdout)
+        # a lease bound to a step whose process tree the asker is in
+        util.write_json(util.p("leases", lease), {"job": "j", "stage": "build", "ops": ["compile"], "root": os.getpid()})
         allowed = run(compiler + ["main.rs"], GATE_LEASE=lease)
         self.assertEqual((allowed.returncode, allowed.stdout.strip()), (0, "compiled"))
 
@@ -956,6 +964,112 @@ class WhatSetupLeftIsChecked(t.Base):
         self.assertEqual(reply["class_a"]["status"], "pass", reply)
         self.assertEqual(reply["class_a"]["counts"]["cached"], 0, reply["class_a"])
         self.assertEqual(self.setups(), ["deps", "ws", "deps"])
+
+
+
+ASK_PY = """import json, subprocess, sys, time
+# asks the gate, from inside a step, whether this step may do an operation
+gate, op, out = sys.argv[1], sys.argv[2], sys.argv[3]
+time.sleep(float(sys.argv[4]) if len(sys.argv) > 4 else 0)
+answer = subprocess.run([gate, "authorize", "--operation", op], capture_output=True, text=True)
+with open(out, "a") as fh:
+    fh.write(json.dumps({"op": op, "code": answer.returncode, "answer": json.loads(answer.stdout)}) + "\\n")
+"""
+
+
+class CallerBoundAuthority(t.Base):
+    """RR-3: the gate allows an operation only to a process inside the
+    process tree of the step it started, for that step's job, stage and
+    operation, while the step runs. Only the sealed signing program signs."""
+
+    def make(self, sealed_digest=None):
+        self.write("tools/check.py", t.CHECK_PY)
+        self.write("tools/ask.py", ASK_PY)
+        self.write("ws1/src.txt", "one\n")
+        self.answers = os.path.join(self.tmp, "answers.jsonl")
+        self.signer = os.path.join(self.tmp, "sealed", "sign.py")     # outside the repository
+        os.makedirs(os.path.dirname(self.signer), exist_ok=True)
+        with open(self.signer, "w") as fh:
+            fh.write(ASK_PY)
+        digest = sealed_digest or hashlib.sha256(open(self.signer, "rb").read()).hexdigest()
+        ask = '%s ../tools/ask.py "%s" %%s "%s"' % (t.PY, self.binary, self.answers)
+        cfg = {"checks": [{"id": "ok", "cmd": "%s tools/check.py ok ws1/src.txt" % t.PY}],
+               "workspaces": [{"id": "ws1", "dir": "ws1", "reads": ["ws1", "tools"],
+                               "b": [ask % "compile"],
+                               "build": [ask % "sign"],
+                               "package": [{"cmd": '%s "%s" "%s" sign "%s"' % (t.PY, self.signer, self.binary, self.answers),
+                                            "signs": {"program": self.signer, "sha256": digest}}]}]}
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        return self.commit_all("asks")
+
+    def answered(self):
+        with open(self.answers) as fh:
+            return [json.loads(line) for line in fh]
+
+    def test_each_step_may_do_its_own_operation_and_no_other(self):
+        sha = self.make()
+        self.start_services()
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+        compile_, sign_in_build, sign_in_package = self.answered()
+        self.assertEqual(compile_["code"], 0, compile_)
+        self.assertEqual((compile_["answer"]["stage"], compile_["answer"]["workspace"], compile_["answer"]["commit"],
+                          compile_["answer"]["job"]), ("b", "ws1", sha, reply["jobs"][0]["job"]))
+        # code run by a build step, as a build script would be, is refused signing
+        self.assertEqual(sign_in_build["code"], 1, sign_in_build)
+        self.assertIn("not allowed to sign", sign_in_build["answer"]["reason"])
+        # the sealed signing program, run by the step that names it, may sign
+        self.assertEqual((sign_in_package["code"], sign_in_package["answer"]["stage"]), (0, "package"), sign_in_package)
+
+    def test_a_lease_copied_out_of_a_running_step_is_refused(self):
+        self.make()
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["workspaces"][0]["b"] = ['%s -c "import time; time.sleep(4)"' % t.PY]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a step that runs a while")
+        self.start_services()
+        code, reply = self.run_json("b", "--workspace", "ws1")
+        lease = self.wait_for(lambda: [n for n in os.listdir(util.p("leases")) if "." not in n]
+                              if os.path.isdir(util.p("leases")) else None)[0]
+        self.wait_for(lambda: (util.read_json(util.p("leases", lease)) or {}).get("root"))
+        env = dict(self.env, GATE_LEASE=lease)
+        for op in ("compile", "sign"):
+            proc = subprocess.run([self.binary, "authorize", "--operation", op], env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("process tree", json.loads(proc.stdout)["reason"])
+        # the stand-in refuses a compile with the same stolen lease
+        standin = os.path.join(self.tmp, "gate-rustc" + (".exe" if os.name == "nt" else ""))
+        shutil.copy(self.binary, standin)                                     # the gate, under the stand-in's name
+        proc = subprocess.run([standin, sys.executable, "--crate-name", "x", "x.rs"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("only allowed inside the gate", proc.stderr)
+        code, results = self.wait(reply)
+        self.assertEqual(results[0]["status"], "pass")
+        proc = subprocess.run([self.binary, "authorize", "--operation", "compile"], env=env, capture_output=True, text=True)
+        self.assertIn("no live lease", json.loads(proc.stdout)["reason"])     # and once the step has ended
+
+    def test_a_signing_program_that_is_not_the_sealed_one_does_not_run(self):
+        self.make(sealed_digest="0" * 64)
+        self.start_services()
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        package = [s for s in results[0]["steps"] if s["name"] == "package:1"][0]
+        self.assertEqual((results[0]["status"], package["status"], package["reason"]),
+                         ("fail", "fail", "not-the-sealed-signer"))
+        self.assertEqual([a["op"] for a in self.answered()], ["compile", "sign"])   # the signer never ran
+
+    def test_signs_is_only_for_a_package_step_with_an_absolute_program(self):
+        self.make()
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["workspaces"][0]["build"] = [dict(cfg["workspaces"][0]["package"][0])]
+        cfg["workspaces"][0]["package"][0]["signs"]["program"] = "sealed/sign.py"
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("signs in the wrong places")
+        self.start_services()
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        self.assertEqual(reply["status"], "bad-config", reply)
+        self.assertEqual(len([p for p in reply["problems"] if "'signs'" in p]), 2, reply["problems"])
 
 
 if __name__ == "__main__":

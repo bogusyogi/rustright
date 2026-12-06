@@ -18,6 +18,7 @@ type planStep struct {
 	Class   string
 	Cmd     string
 	Outputs []string
+	Signs   []string
 	Key     string
 	Inputs  [][2]string
 	Extra   Extra
@@ -60,7 +61,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			continue
 		}
 		for n, step := range ws.steps(class) {
-			k := cacheKey(class, ws.ID, step.Cmd, inputs, extra)
+			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only intact stored outputs or the verified current target.
 			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
@@ -74,7 +75,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				hit = hit && str(lastBuilt, stepName(class, n)) == k
 			}
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
-				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
+				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
 			case hit:
 			case passed:

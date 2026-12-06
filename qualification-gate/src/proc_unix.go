@@ -5,6 +5,8 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -25,6 +27,23 @@ func ownTree(c *exec.Cmd) *procTree {
 }
 
 func (t *procTree) adopt(c *exec.Cmd) bool { return true }
+
+// parentOf is the process that started pid, or 0. Linux has it in /proc;
+// macOS answers through ps.
+func parentOf(pid int) int {
+	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		if after := strings.SplitN(string(raw), ") ", 2); len(after) == 2 {
+			if fields := strings.Fields(after[1]); len(fields) > 1 {
+				ppid, _ := strconv.Atoi(fields[1])
+				return ppid
+			}
+		}
+		return 0
+	}
+	out, _ := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	ppid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	return ppid
+}
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { endGroup(c.Process.Pid) }
 

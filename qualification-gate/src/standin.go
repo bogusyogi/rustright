@@ -40,9 +40,59 @@ func isLeaseName(s string) bool {
 	return true
 }
 
-func leased() bool {
-	lease := os.Getenv("GATE_LEASE")
-	return isLeaseName(lease) && exists(p("leases", lease))
+func leased() bool { _, why := liveLease("compile"); return why == "" }
+
+// inTree is true when this process descends from root: the command a gate
+// step started, which the gate recorded itself.
+func inTree(root int) bool {
+	for pid, hops := os.Getpid(), 0; pid > 1 && hops < 64; pid, hops = parentOf(pid), hops+1 {
+		if pid == root {
+			return true
+		}
+	}
+	return false
+}
+
+// liveLease is the lease of the step running now, if the asker may use it
+// for this operation: the lease is live, the asker is inside the process
+// tree of the step it was given to, and that step may do this. A copied
+// lease name, or a lease from another step or job, is refused.
+func liveLease(op string) (M, string) {
+	name := os.Getenv("GATE_LEASE")
+	lease := readJSON(p("leases", name))
+	for tries := 0; isLeaseName(name) && lease != nil && lease["root"] == nil && tries < 40; tries++ {
+		time.Sleep(50 * time.Millisecond) // the step was started a moment ago: its root is being written
+		lease = readJSON(p("leases", name))
+	}
+	root, _ := num(lease, "root")
+	switch {
+	case !isLeaseName(name) || lease == nil:
+		return nil, "no live lease: only a running gate step may ask"
+	case !inTree(int(root)):
+		return nil, "the asker is not inside the process tree of the step this lease was given to"
+	case !strings.Contains(" "+strings.Join(stringsOf(lease["ops"]), " ")+" ", " "+op+" "):
+		return nil, fmt.Sprintf("the step running now (%s) is not allowed to %s", str(lease, "stage"), op)
+	}
+	return lease, ""
+}
+
+// cmdAuthorize is `gate authorize --operation compile|sign`, asked by a
+// process inside a running step. It answers with the job, workspace,
+// commit and stage it is bound to, or refuses.
+func cmdAuthorize(args []string) int {
+	a, err := parseArgs(args, []string{"operation"}, nil)
+	if err != nil || len(a.pos) != 0 || a.one("operation", "") == "" {
+		eprint("usage: gate authorize --operation compile|sign")
+		return exitUsage
+	}
+	lease, why := liveLease(a.one("operation", ""))
+	if why != "" {
+		printJSON(M{"allowed": false, "reason": why})
+		return exitFailed
+	}
+	printJSON(M{"allowed": true, "operation": a.one("operation", ""), "job": lease["job"], "workspace": lease["workspace"],
+		"commit": lease["commit"], "stage": lease["stage"]})
+	return exitOK
 }
 
 // compileAsked reads a compiler command line. Cargo passes the real
@@ -261,12 +311,14 @@ func newLease(jobID string) string {
 	return name
 }
 
-// setLease tells the stand-in what the step about to run may rebuild.
-func setLease(name, jobID, src string, want expectation) {
+// setLease tells the stand-in what the step about to run may rebuild, and
+// what it is bound to. Its root is written when the step has started.
+func setLease(name string, job M, step planStep, src string, want expectation) M {
 	if name == "" {
-		return
+		return nil
 	}
-	lease := M{"job": jobID}
+	lease := M{"job": str(job, "id"), "workspace": str(job, "workspace"), "commit": str(job, "commit"), "stage": step.Class,
+		"ops": []string{either(len(step.Signs) > 0, "sign", "compile")}}
 	if want.Note == "" {
 		files := make([]string, 0, len(want.Touched))
 		for f := range want.Touched {
@@ -275,6 +327,7 @@ func setLease(name, jobID, src string, want expectation) {
 		lease["src"], lease["touched"] = realPath(src), files
 	}
 	_ = writeJSON(p("leases", name), lease)
+	return lease
 }
 
 // dropLeases removes the leases of one job whose runner has died.

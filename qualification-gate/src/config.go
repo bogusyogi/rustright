@@ -45,6 +45,9 @@ type Step struct {
 	Cmd     string   `json:"cmd"`
 	Outputs []string `json:"outputs"`
 	Reads   []string `json:"reads,omitempty"`
+	// Signs names the sealed signing program a package step runs, by its
+	// absolute path and SHA-256. Only such a step may sign, and only that program.
+	Signs []string `json:"signs,omitempty"`
 }
 
 type Check struct {
@@ -211,6 +214,14 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 			}
 		}
 		step := Step{Cmd: strings.TrimSpace(cmd), Outputs: outputs}
+		if signs, given := obj["signs"].(map[string]any); given || obj["signs"] != nil {
+			program, _ := signs["program"].(string)
+			sum, _ := signs["sha256"].(string)
+			if !strings.HasSuffix(where, ".package") || !filepath.IsAbs(program) || len(sum) != 64 || !isLeaseName(sum[:32]) {
+				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is a package step's {\"program\": absolute path, \"sha256\": its digest}", where, i))
+			}
+			step.Signs = []string{program, sum}
+		}
 		if withReads {
 			step.Reads = parseReads(obj["reads"], fmt.Sprintf("%s[%d]", where, i), problems)
 		}

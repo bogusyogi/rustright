@@ -106,6 +106,19 @@ func copyOutputs(target string, step planStep) string {
 	return ""
 }
 
+// sealedSigner checks, just before a signing step runs, that the program it
+// names is the sealed one the owner's list gives the digest of.
+func sealedSigner(step planStep) string {
+	if len(step.Signs) == 0 {
+		return ""
+	}
+	raw, err := os.ReadFile(step.Signs[0])
+	if got := sha256Hex(raw); err != nil || got != step.Signs[1] {
+		return fmt.Sprintf("%s is not the sealed signing program the step list names (%v, sha256 %s)", step.Signs[0], err, got)
+	}
+	return ""
+}
+
 // execute runs one job's commands in order. Called inside the runner.
 func testingPath(id string) string { return p("state", "testing", id+".json") }
 func testsLock(id string) string   { return p("jobs", id, "tests.lock") }
@@ -285,8 +298,22 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			remove(cachePath(step.Key))
 			want, lease := expected(base, ws, step), env["GATE_LEASE"]
-			setLease(lease, str(job, "id"), src, want)
-			code, seconds, timedOut := runLogged(step.Cmd, cwd, env, logPath, float64(ws.TimeoutS), notePid)
+			if why := sealedSigner(step); why != "" {
+				entry["status"], entry["reason"], entry["tail"] = "fail", "not-the-sealed-signer", why
+				report = append(report, entry)
+				failed = true
+				continue
+			}
+			bound := setLease(lease, job, step, src, want)
+			code, seconds, timedOut := runLogged(step.Cmd, cwd, env, logPath, float64(ws.TimeoutS), func(pid int) {
+				if bound != nil {
+					bound["root"] = pid
+					_ = writeJSON(p("leases", lease), bound)
+				}
+				if notePid != nil {
+					notePid(pid)
+				}
+			})
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
 			problem := ""
@@ -612,6 +639,16 @@ func settle() []M {
 		started, _ := num(state, "started")
 		if lockHeld(runLock(jobID)) || (!truthy(state["runner_started"]) && now()-started < 20) {
 			alive = append(alive, state)
+			continue
+		}
+		// Its runner never started: the broker that was starting it died first.
+		// The job never ran, so it goes back to the queue, once.
+		if state["runner_started"] == false && !truthy(state["requeued"]) && isFile(p("jobs", jobID, "job.json")) {
+			job := jobFile(p("jobs", jobID, "job.json"), jobID)
+			job["requeued"] = true
+			if writeJSON(p("queue", jobID+".json"), job) == nil {
+				remove(runningFile(jobID))
+			}
 			continue
 		}
 		dropLeases(jobID)

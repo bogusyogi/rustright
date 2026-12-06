@@ -18,6 +18,23 @@ import (
 
 const exeSuffix = ".exe"
 
+// parentOf is the process that started pid, or 0, from a snapshot of the
+// system's processes.
+func parentOf(pid int) int {
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return 0
+	}
+	defer syscall.CloseHandle(snap)
+	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
+	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
+		if int(entry.ProcessID) == pid {
+			return int(entry.ParentProcessID)
+		}
+	}
+	return 0
+}
+
 var (
 	k32          = syscall.NewLazyDLL("kernel32.dll")
 	createJob    = k32.NewProc("CreateJobObjectW")

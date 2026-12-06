@@ -101,7 +101,9 @@ func TestScopeCommands(t *testing.T) {
 	// "enrol" and "verify-receipt" added on 6 December 2026, approved by Adrian
 	// with signed receipts: the owner's enrolment of a machine, and the
 	// offline check of a receipt.
-	want := []string{"_inspect", "_runner", "broker", "cancel", "ci", "doctor", "enrol", "help", "run", "serve",
+	// "authorize" added the same day, approved with caller-bound authority
+	// (RR-3): a step's process asks whether it may compile or sign.
+	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "enrol", "help", "run", "serve",
 		"standin", "status", "verdict-path", "verify-receipt", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)

@@ -27,7 +27,8 @@ A runner holds its tests lock from its start to its end, and writes a testing
 marker before it hands the broker back. A job with that marker is watched as a
 test run; a running file left beside it is taken away and nothing else is
 done. A building job whose run lock is no longer held is dead, and is recorded
-as `interrupted`. `gate ci` begins by closing out what an earlier run
+as `interrupted`. A job whose runner never started, because the broker
+starting it died first, never ran: it goes back to the queue, once. `gate ci` begins by closing out what an earlier run
 that was killed left in its home: jobs still in the queue are cancelled with a
 record, and jobs whose runner is gone are recorded as `interrupted`. It refuses
 the home only while a runner is still alive in it.
