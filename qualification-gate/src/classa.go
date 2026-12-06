@@ -243,6 +243,11 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
+	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks") {
+		for _, item := range out {
+			item.hit = false // what the checks' setup left is not there to stand on
+		}
+	}
 	return out, nil
 }
 

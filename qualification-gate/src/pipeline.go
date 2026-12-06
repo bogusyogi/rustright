@@ -39,7 +39,10 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context()}
 	last := stageIndex(to)
 	lastBuilt := M{}
+	setupOK := true
 	if rkey, err := repoKey(repo); err == nil {
+		base := p("builds", rkey, "ws", ws.ID)
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		if !targetIntact(filepath.Dir(marker), lastBuilt) {
@@ -60,22 +63,22 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			k := cacheKey(class, ws.ID, step.Cmd, inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only intact stored outputs or the verified current target.
-			hit := passed
+			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
 			switch {
 			case class == "test": // tests reuse their verdict after compiler capacity is released
 			case len(step.Outputs) > 0:
-				hit = passed && outputsStored(k, step.Outputs)
+				hit = hit && outputsStored(k, step.Outputs)
 			case class == "b":
-				hit = passed && truthy(lastBuilt["b:"+k])
+				hit = hit && truthy(lastBuilt["b:"+k])
 			default:
-				hit = passed && str(lastBuilt, stepName(class, n)) == k
+				hit = hit && str(lastBuilt, stepName(class, n)) == k
 			}
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
 			case hit:
 			case passed:
-				entry.Why = "its stored output is missing or no longer what was stored"
+				entry.Why = either(setupOK, "its stored output is missing or no longer what was stored", "what a setup step left is missing or changed")
 			default:
 				entry.Why = whyMissed(class, ws.ID, step.Cmd, inputs, extra)
 			}

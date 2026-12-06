@@ -900,5 +900,63 @@ class OneAnswer(t.Base):
         self.assertEqual(answer["class_a"]["status"], "pass")
 
 
+
+class WhatSetupLeftIsChecked(t.Base):
+    """RR-5: a matching key is not proof that the files are there. What a
+    setup step declared it leaves is looked at before anything is reused,
+    also when the whole request would be reused."""
+
+    setups = t.SetupSteps.setups
+
+    def make(self):
+        t.SetupSteps.make(self)
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["setup"][0]["outputs"] = ["deps-installed.txt"]
+        cfg["workspaces"][0]["setup"][0]["outputs"] = ["ws-installed.txt"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        return self.commit_all("setup steps say what they leave")
+
+    def passed_once(self):
+        self.make()
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"))
+        code, again = self.run_json("b")
+        self.assertEqual((again["status"], again["jobs"]), ("pass", []))     # all of it reused
+        self.assertEqual(self.setups(), ["deps", "ws"])
+        return os.path.join(util.p("builds", t.commit.repo_key(self.repo)))
+
+    def test_a_removed_setup_output_stops_the_whole_request_being_reused(self):
+        builds = self.passed_once()
+        os.remove(os.path.join(builds, "ws", "ws1", "src", "ws1", "ws-installed.txt"))
+        code, reply = self.run_json("b")
+        self.assertEqual(reply["status"], "queued", reply)                   # not "pass" on the strength of a key
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"))
+        self.assertEqual(self.setups(), ["deps", "ws", "ws"])                # the setup step ran again
+        self.assertEqual([s["status"] for s in results[0]["steps"] if s["name"].startswith("setup")], ["pass"])
+
+    def test_a_setup_output_with_other_content_is_not_what_was_left(self):
+        builds = self.passed_once()
+        path = os.path.join(builds, "ws", "ws1", "src", "ws1", "ws-installed.txt")
+        stamp = os.stat(path)
+        with open(path, "w") as fh:
+            fh.write("v2\n")                                                # the same size
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))            # and the same time
+        code, reply = self.run_json("b")
+        self.assertEqual(reply["status"], "queued", reply)
+        code, results = self.wait(reply)
+        self.assertEqual(self.setups(), ["deps", "ws", "ws"])
+
+    def test_a_removed_output_of_the_checks_setup_runs_the_checks_again(self):
+        builds = self.passed_once()
+        os.remove(os.path.join(builds, "check-src", "deps-installed.txt"))
+        code, reply = self.run_json("check")
+        self.assertEqual(reply["class_a"]["status"], "pass", reply)
+        self.assertEqual(reply["class_a"]["counts"]["cached"], 0, reply["class_a"])
+        self.assertEqual(self.setups(), ["deps", "ws", "deps"])
+
+
 if __name__ == "__main__":
     unittest.main()

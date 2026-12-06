@@ -3,8 +3,44 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"reflect"
 )
+
+// setupOutputs is what a setup step declared it leaves, as it is now: a file
+// by its content, a folder by the size, time and mode of every file in it.
+func setupOutputs(cwd string, outputs []string) M {
+	found := M{}
+	for _, rel := range outputs {
+		path := filepath.Join(cwd, filepath.FromSlash(rel))
+		if files, err := fileEvidence(path, false); err == nil && isDir(path) {
+			found[rel] = digestOf(files)
+		} else if raw, err := os.ReadFile(path); err == nil {
+			found[rel] = sha256Hex(raw)
+		}
+	}
+	return found
+}
+
+// setupIntact is true when every setup step passed for these inputs and
+// every output it declared is still there and still what it left. A key
+// that matches is not proof that the files are there.
+func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string) bool {
+	keys, err := setupKeys(repo, sha, steps, ownerID)
+	for n, step := range steps {
+		if err != nil || !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs) {
+			return false
+		}
+	}
+	return true
+}
+
+func markValid(mark M, key, cwd string, outputs []string) bool {
+	now := setupOutputs(cwd, outputs)
+	return mark != nil && str(mark, "key") == key && len(now) == len(outputs) &&
+		(len(now) == 0 || reflect.DeepEqual(map[string]any(now), mark["outputs"]))
+}
 
 // setupKeys is one key per setup step. They go into the keys of the steps
 // that run in the copy, so a changed setup reruns what depends on it.
@@ -32,7 +68,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 	for n, step := range steps {
 		name := fmt.Sprintf("setup:%d", n+1)
 		mark := filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))
-		if known := readJSON(mark); known != nil && str(known, "key") == keys[n] {
+		if markValid(readJSON(mark), keys[n], cwd, step.Outputs) {
 			report = append(report, M{"name": name, "cmd": step.Cmd, "status": "cached"})
 			continue
 		}
@@ -42,7 +78,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		code, seconds, timedOut := runLogged(step.Cmd, cwd, env, logPath, float64(timeoutS), onStart)
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		if code == 0 {
-			_ = writeJSON(mark, M{"key": keys[n], "commit": sha})
+			_ = writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": setupOutputs(cwd, step.Outputs)})
 			entry["status"] = "pass"
 			report = append(report, entry)
 			continue
