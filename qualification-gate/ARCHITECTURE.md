@@ -23,6 +23,20 @@ A runner writes its job's `result.json` first and lets go of its locks last.
 The job is over when both have happened. `gate wait` and `gate ci` answer only
 then, so a request made the moment they return finds nothing still held.
 
+A runner holds its tests lock from its start to its end. The broker takes a
+job for dead only when neither of its locks is held, and then records it as
+`interrupted`. A state file that a live runner could not remove is taken away,
+and nothing else is done. `gate ci` begins by closing out what an earlier run
+that was killed left in its home: jobs still in the queue are cancelled with a
+record, and jobs whose runner is gone are recorded as `interrupted`. It refuses
+the home only while a runner is still alive in it.
+
+Every command the gate starts belongs to it with everything that command
+starts: a process group on Linux and macOS, a Job Object on Windows. When the
+command ends, hits its time cap or is cancelled, or when its runner dies,
+whatever is left of it is ended. Where Windows gives no Job Object, nothing is
+started and jobs are refused (`no-process-ownership`).
+
 ## The order of work
 
 ```
@@ -129,7 +143,8 @@ folder).
 | `leases/` | What the stand-in reads to decide whether a compile is allowed. |
 | `state/`, `logs/`, `bin/` | What is running now, the service logs, and the stand-in binary. |
 
-A job's `result.json` gives `status` (`pass`, `fail`, `refused`, `cancelled`),
+A job's `result.json` gives `status` (`pass`, `fail`, `refused`, `cancelled`,
+`interrupted`),
 `outcome` (`pass`, `code-failure`, `infrastructure`, `refused`, `cancelled`)
 and one entry per step. That file and the verdict file are the gate's answer.
 Neither is signed yet; signed receipts are item 2 of the handoff.
@@ -158,6 +173,10 @@ Neither is signed yet; signed receipts are item 2 of the handoff.
 - `sample-app/`: a four-crate workspace with a procedural macro, a build script,
   a feature and an end-to-end test. `sample-app/qualify.py` takes it through
   `gate ci` with the step list in `sample-app/steps.json`, then asks for the same
-  thing again and fails if anything is queued or compiled.
+  thing again and fails if anything is queued or compiled. Then it makes three
+  commits, one after the other: an edit to a crate's source, an edit to a file
+  only a build script reads, and a changed default feature. Each must rebuild
+  exactly the crates it affects, in every step; one crate more or one fewer
+  fails the run.
 - `acceptance/mutation-check.sh`: breaks the gate on purpose, one rule at a
-  time, and checks that a test fails each time.
+  time, and checks that a test fails each time. It is a job of the CI workflow.
