@@ -898,6 +898,41 @@ func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {
 	}
 }
 
+// Found on Windows runners: for an instant while a file is replaced, Windows
+// refuses to open it. A job whose runner was rewriting its state file was
+// read as a job that does not exist, and gate wait gave up on it.
+func TestAFileBeingReplacedIsStillRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := writeJSON(path, M{"n": 0}); err != nil {
+		t.Fatal(err)
+	}
+	stop := time.Now().Add(time.Second)
+	replaced := make(chan int)
+	go func() { // stands for the runner, which is another process
+		n := 0
+		for ; time.Now().Before(stop); n++ {
+			_ = os.WriteFile(path+".next", encodeJSON(M{"n": n}), 0o644)
+			for os.Rename(path+".next", path) != nil && time.Now().Before(stop) {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		replaced <- n
+	}()
+	for reads := 1; time.Now().Before(stop); reads++ {
+		if readJSON(path) == nil {
+			t.Fatalf("read %d found nothing in a file that was only being replaced", reads)
+		}
+	}
+	if n := <-replaced; n < 10 {
+		t.Fatalf("the file was replaced only %d times: this proved nothing", n)
+	}
+	// A file that is not there is not waited for.
+	started := time.Now()
+	if readJSON(path+".absent") != nil || time.Since(started) > 200*time.Millisecond {
+		t.Fatalf("a missing file was read, or waited for (%v)", time.Since(started))
+	}
+}
+
 // Found on the real RustRight workspace (the acceptance test of the same
 // name builds it with cargo): the compiler can leave a crate's metadata file
 // untouched when a recompile gives the same bytes, and whether it does

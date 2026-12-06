@@ -88,8 +88,8 @@ func either(holds bool, yes, no string) string {
 }
 
 func readJSONInto(path string, v any) bool {
-	b, err := os.ReadFile(path)
-	if err != nil {
+	var b []byte
+	if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {
 		return false
 	}
 	return json.Unmarshal(b, v) == nil
@@ -129,8 +129,9 @@ func writeJSON(path string, v any) error {
 	return err
 }
 
-// settled makes a change to a file, trying for a second: Windows refuses to
-// replace or remove a file while another process has it open to read.
+// settled reads or changes a file, trying for a second: Windows refuses to
+// replace or remove a file while another process has it open to read, and to
+// open one at the instant it is replaced. A missing file is not waited for.
 func settled(change func() error) (err error) {
 	for attempt := 0; attempt < 20; attempt++ {
 		if err = change(); err == nil || os.IsNotExist(err) {
