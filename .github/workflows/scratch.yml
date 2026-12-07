@@ -21,7 +21,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 3a2d0bb4b01343dbac2d5b9525caf9e22094d346
+          ref: cd888a24ed3bcc2b7b74dfdc3abbb42ae57a8864
+      # RightKit's receipt verifier, read only, at the pinned commit the
+      # qualification workflow uses.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rightkit
+          ref: ad21508f62e86fc2ba0aa5302fa567e633c7914a
+          path: _rightkit
+          sparse-checkout: packages/release
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -39,7 +48,12 @@ jobs:
           go vet ./...
           go test -count=1 ./...
       - name: Native acceptance including real Cargo
-        run: python3 -m unittest discover -s acceptance -v
+        env:
+          RIGHTKIT_RELEASE: ${{ github.workspace }}/_rightkit/packages/release
+          RIGHTKIT_REQUIRED: '1'
+        run: |
+          node --version
+          python3 -m unittest discover -s acceptance -v
 
   mutation:
     name: Every fix is held by its test (round ${{ matrix.round }})
@@ -57,7 +71,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 3a2d0bb4b01343dbac2d5b9525caf9e22094d346
+          ref: cd888a24ed3bcc2b7b74dfdc3abbb42ae57a8864
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -84,7 +98,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 3a2d0bb4b01343dbac2d5b9525caf9e22094d346
+          ref: cd888a24ed3bcc2b7b74dfdc3abbb42ae57a8864
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -97,4 +111,4 @@ jobs:
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "3a2d0bb4b01343dbac2d5b9525caf9e22094d346"
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "cd888a24ed3bcc2b7b74dfdc3abbb42ae57a8864"
