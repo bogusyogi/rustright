@@ -116,7 +116,7 @@ mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_st
 # Item 3 of 7 December: what the receipt contract's consumers compare.
 mutate receipt-in-the-gates-own-words receipt.go 's/"pass": "SUCCEEDED"/"pass": "pass"/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 mutate snapshot-said-unchanged-after-an-edit receipt.go 's/unchanged = unchanged \&\& str(step, "reason") != "edited-the-commit"/unchanged = true/' SignedReceipts.test_a_step_that_edits_the_commit_is_signed_as_having_changed_it
-mutate class-a-verdict-not-bound receipt.go 's/"classASha256": either(err == nil, sha256Hex(raw), "")/"classASha256": either(err == nil, sha256Hex(raw[:0]), "")/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
+mutate class-a-verdict-not-bound receipt.go 's/"classASha256": either(err == nil, digest, "")/"classASha256": either(err == nil, sha256Hex(raw[:0]), "")/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 # RR-7 (a) and (b): native build tools.
 mutate native-tool-without-a-lease native.go 's/if _, why := liveLease("compile"); why != "" {/if _, why := liveLease("compile"); false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
