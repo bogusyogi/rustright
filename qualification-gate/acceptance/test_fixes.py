@@ -977,6 +977,11 @@ with open(out, "a") as fh:
     fh.write(json.dumps({"op": op, "code": answer.returncode, "answer": json.loads(answer.stdout)}) + "\\n")
 """
 
+# The sealed signing program: it asks for itself, then starts the
+# repository's own code, as a packager starts a bundler, and that asks too.
+SIGNER_PY = ASK_PY + """subprocess.run([sys.executable, "../tools/ask.py", gate, op, out])
+"""
+
 
 class CallerBoundAuthority(t.Base):
     """RR-3: the gate allows an operation only to a process inside the
@@ -991,7 +996,7 @@ class CallerBoundAuthority(t.Base):
         self.signer = os.path.join(self.tmp, "sealed", "sign.py")     # outside the repository
         os.makedirs(os.path.dirname(self.signer), exist_ok=True)
         with open(self.signer, "w") as fh:
-            fh.write(ASK_PY)
+            fh.write(SIGNER_PY)
         digest = sealed_digest or hashlib.sha256(open(self.signer, "rb").read()).hexdigest()
         ask = '%s ../tools/ask.py "%s" %%s "%s"' % (t.PY, self.binary, self.answers)
         cfg = {"checks": [{"id": "ok", "cmd": "%s tools/check.py ok ws1/src.txt" % t.PY}],
@@ -1013,7 +1018,7 @@ class CallerBoundAuthority(t.Base):
         code, reply = self.run_json("package", "--workspace", "ws1")
         code, results = self.wait(reply)
         self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
-        compile_, sign_in_build, sign_in_package = self.answered()
+        compile_, sign_in_build, sign_in_package, sign_by_its_child = self.answered()
         self.assertEqual(compile_["code"], 0, compile_)
         self.assertEqual((compile_["answer"]["stage"], compile_["answer"]["workspace"], compile_["answer"]["commit"],
                           compile_["answer"]["job"]), ("b", "ws1", sha, reply["jobs"][0]["job"]))
@@ -1022,6 +1027,24 @@ class CallerBoundAuthority(t.Base):
         self.assertIn("not allowed to sign", sign_in_build["answer"]["reason"])
         # the sealed signing program, run by the step that names it, may sign
         self.assertEqual((sign_in_package["code"], sign_in_package["answer"]["stage"]), (0, "package"), sign_in_package)
+        # and the repository's code it starts, inside the same authorised step, may not
+        self.assertEqual(sign_by_its_child["code"], 1, sign_by_its_child)
+        self.assertIn("only the sealed signing program", sign_by_its_child["answer"]["reason"])
+
+    def test_a_signing_step_is_plain_words_naming_the_sealed_program(self):
+        self.make()
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        package = cfg["workspaces"][0]["package"][0]
+        signer = package["cmd"]
+        self.start_services(broker=False)
+        for cmd in (signer + " && " + t.PY + " ../tools/ask.py x sign y",       # a shell would run a second program
+                    t.PY + " ../tools/ask.py " + signer[len(t.PY):]):           # not the sealed program that is run
+            package["cmd"] = cmd
+            self.write("gate.json", json.dumps(cfg, indent=1))
+            self.commit_all("a signing step that is not plain")
+            code, reply = self.run_json("package", "--workspace", "ws1")
+            self.assertEqual(reply["status"], "bad-config", (cmd, reply))
+            self.assertIn("run without a shell", " ".join(reply["problems"]))
 
     def test_a_lease_copied_out_of_a_running_step_is_refused(self):
         self.make()

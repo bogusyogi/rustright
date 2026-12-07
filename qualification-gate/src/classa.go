@@ -433,7 +433,7 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 	takeSlot()
 	defer giveSlot()
 	for _, cmd := range checkCommands(check, todo, perFile) {
-		code, seconds, timedOut := runLogged(cmd, cwd, env, logPath, float64(check.TimeoutS), nil)
+		code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, float64(check.TimeoutS), nil)
 		total += seconds
 		if code != 0 {
 			return outcome{code, total, timedOut, logPath}

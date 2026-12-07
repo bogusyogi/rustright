@@ -219,6 +219,8 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 			sum, _ := signs["sha256"].(string)
 			if !strings.HasSuffix(where, ".package") || !filepath.IsAbs(program) || len(sum) != 64 || !isLeaseName(sum[:32]) {
 				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is a package step's {\"program\": absolute path, \"sha256\": its digest}", where, i))
+			} else if w := words(step.Cmd); w == nil || !(w[0] == program || len(w) > 1 && w[1] == program) {
+				*problems = append(*problems, fmt.Sprintf("%s[%d]: a step that signs is run without a shell: plain words, \"double quotes\" around a word with spaces, and the sealed program as its first word or the script its first word runs", where, i))
 			}
 			step.Signs = []string{program, sum}
 		}

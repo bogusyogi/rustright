@@ -75,7 +75,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		remove(mark)
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
-		code, seconds, timedOut := runLogged(step.Cmd, cwd, env, logPath, float64(timeoutS), onStart)
+		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, float64(timeoutS), onStart)
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		if code == 0 {
 			_ = writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": setupOutputs(cwd, step.Outputs)})

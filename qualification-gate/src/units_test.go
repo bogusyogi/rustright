@@ -659,12 +659,23 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 	if _, why := liveLease("compile"); !strings.Contains(why, "process tree") {
 		t.Fatalf("a copied lease was let through: %q", why)
 	}
-	// A signing step's lease signs and does not compile.
+	// A signing step's lease signs and does not compile. This test stands
+	// for `gate authorize`; the process that started it, for the signer.
 	bound = setLease(name, M{"id": "job1"}, planStep{Class: "package", Signs: []string{"/x", "y"}}, t.TempDir(), expectation{Note: "first"})
-	bound["root"] = os.Getpid()
+	bound["root"] = os.Getppid()
 	_ = writeJSON(p("leases", name), bound)
 	if _, why := liveLease("sign"); why != "" {
 		t.Fatalf("the signing step was refused: %s", why)
+	}
+	// Anything further down the signer's tree may not sign.
+	if grand := parentOf(os.Getppid()); grand > 1 {
+		bound["root"] = grand
+		_ = writeJSON(p("leases", name), bound)
+		if _, why := liveLease("sign"); !strings.Contains(why, "only the sealed signing program") {
+			t.Fatalf("a process the signer started was let sign: %q", why)
+		}
+		bound["root"] = os.Getppid()
+		_ = writeJSON(p("leases", name), bound)
 	}
 	if _, why := liveLease("compile"); why == "" {
 		t.Fatal("a signing step's lease was let compile")
@@ -1188,6 +1199,26 @@ func TestRecoveryRetainsStateUntilResultIsWritten(t *testing.T) {
 		}
 		if exists(state) || str(readJSON(result), "status") != "interrupted" {
 			t.Fatalf("recovery failed after storage restored (testing=%v)", testingLane)
+		}
+	}
+}
+
+// A step that signs runs without a shell, so its command must mean the same
+// words to the gate as it would to a reader.
+func TestASigningCommandIsPlainWords(t *testing.T) {
+	for cmd, want := range map[string][]string{
+		`/s/sign a b`:                  {"/s/sign", "a", "b"},
+		`py "C:\Program Files\s.py" x`: {"py", `C:\Program Files\s.py`, "x"},
+		`"/a b/sign"`:                  {"/a b/sign"},
+		`sign a; evil`:                 nil,
+		`sign $(evil)`:                 nil,
+		`sign a"b c"`:                  nil,
+		`sign "a`:                      nil,
+		`sign a | tee x`:               nil,
+		`   `:                          nil,
+	} {
+		if got := words(cmd); strings.Join(got, "\x00") != strings.Join(want, "\x00") || (got == nil) != (want == nil) {
+			t.Errorf("words(%q) = %q, want %q", cmd, got, want)
 		}
 	}
 }

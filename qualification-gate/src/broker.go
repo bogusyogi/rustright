@@ -305,7 +305,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				continue
 			}
 			bound := setLease(lease, job, step, src, want)
-			code, seconds, timedOut := runLogged(step.Cmd, cwd, env, logPath, float64(ws.TimeoutS), func(pid int) {
+			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, float64(ws.TimeoutS), func(pid int) {
 				if bound != nil {
 					bound["root"] = pid
 					_ = writeJSON(p("leases", lease), bound)

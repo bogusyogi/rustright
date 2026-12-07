@@ -126,8 +126,20 @@ workspace can be rebuilt deliberately instead of by accident.
 ## Compiles outside the gate
 
 Cargo is told to start the stand-in in place of `rustc`. The stand-in lets a
-compile through only if it carries a lease from a running gate step. With
-`gate standin block`, a compile started any other way is refused.
+compile through only if it carries a lease from a running gate step and is
+inside the process tree the gate started for that step. With `gate standin
+block`, a compile started any other way is refused.
+
+`gate authorize --operation compile|sign` asks the same question for any
+other program. A lease is bound to its job, workspace, commit, stage and
+operation, and to the process the gate started. A compile step may compile
+and a package step that names a sealed signing program may sign; one never
+stands in for the other. Signing is narrower still: a place in the tree is
+not authority to sign, because the repository's own code runs there too.
+A step that signs is started without a shell, as plain words that name the
+sealed program (or the script its first word runs), whose digest the gate
+checks just before it starts. Only that process may sign; anything it starts
+is refused. It must ask the gate itself, not through a shell.
 
 ## What the gate writes
 

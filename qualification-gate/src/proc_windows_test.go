@@ -35,7 +35,7 @@ func TestWithNoJobObjectNothingIsStartedAndJobsAreRefused(t *testing.T) {
 	newJob = func() (uintptr, bool) { return 0, false }
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "step.log")
-	code, _, _ := runLogged("echo ran> ran.txt", dir, stepEnv(nil), logPath, 30, nil)
+	code, _, _ := runLogged("echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30, nil)
 	if code != 127 || exists(filepath.Join(dir, "ran.txt")) {
 		t.Fatalf("with no Job Object the command was run: exit %d, ran.txt there: %v", code, exists(filepath.Join(dir, "ran.txt")))
 	}
@@ -52,7 +52,7 @@ func TestWithNoJobObjectNothingIsStartedAndJobsAreRefused(t *testing.T) {
 		t.Fatalf("a job was not refused: %v", result)
 	}
 	newJob = real
-	if code, _, _ := runLogged("echo ran> ran.txt", dir, stepEnv(nil), logPath, 30, nil); code != 0 || !exists(filepath.Join(dir, "ran.txt")) {
+	if code, _, _ := runLogged("echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30, nil); code != 0 || !exists(filepath.Join(dir, "ran.txt")) {
 		t.Fatalf("with a Job Object the command did not run: exit %d", code)
 	}
 }
@@ -68,7 +68,7 @@ func TestACommandThatCannotBePutInItsJobIsEndedAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "step.log")
 	started := time.Now()
-	code, _, _ := runLogged("ping -n 6 127.0.0.1 >nul & echo ran> ran.txt", dir, stepEnv(nil), logPath, 30, nil)
+	code, _, _ := runLogged("ping -n 6 127.0.0.1 >nul & echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30, nil)
 	if code != 127 || time.Since(started) > 3*time.Second {
 		t.Fatalf("a command outside any job was left to run: exit %d after %v", code, time.Since(started))
 	}

@@ -72,6 +72,10 @@ func liveLease(op string) (M, string) {
 		return nil, "the asker is not inside the process tree of the step this lease was given to"
 	case !strings.Contains(" "+strings.Join(stringsOf(lease["ops"]), " ")+" ", " "+op+" "):
 		return nil, fmt.Sprintf("the step running now (%s) is not allowed to %s", str(lease, "stage"), op)
+	case op == "sign" && os.Getppid() != int(root):
+		// A place in the tree is not authority to sign: the repository's own
+		// code runs there too. Only the sealed program the gate started asks.
+		return nil, "only the sealed signing program the gate started may sign, not a process it started"
 	}
 	return lease, ""
 }

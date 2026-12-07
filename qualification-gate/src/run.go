@@ -122,7 +122,9 @@ var cancelFile string
 
 func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
 
-func runLogged(cmd, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int)) (int, float64, bool) {
+// direct runs cmd's words without a shell, so that the process started is
+// the program named (a step that signs; see words).
+func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int)) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
@@ -139,6 +141,10 @@ func runLogged(cmd, cwd string, env Env, logPath string, timeoutS float64, onSta
 	}
 	defer remove(witness)
 	c := shellCommand(cmd)
+	if w := words(cmd); direct && w != nil {
+		c = exec.Command(w[0], w[1:]...)
+		quiet(c)
+	}
 	c.Dir = cwd
 	c.Env = guarded.list()
 	c.Stdout, c.Stderr = out, out
