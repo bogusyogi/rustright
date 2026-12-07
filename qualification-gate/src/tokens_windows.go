@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -46,3 +47,32 @@ func (t *tokenPool) fresh(n int) string {
 // adopt: a restarted broker does not know the old pool's name. Jobs already
 // running keep it; new jobs wait until none is running and a new pool is made.
 func (t *tokenPool) adopt() string { return "" }
+
+var (
+	openSemaphore    = syscall.NewLazyDLL("kernel32.dll").NewProc("OpenSemaphoreW")
+	releaseSemaphore = syscall.NewLazyDLL("kernel32.dll").NewProc("ReleaseSemaphore")
+)
+
+// takeToken takes one token from the pool named in a jobserver flag and
+// returns what puts it back. No pool named: nothing to take.
+func takeToken(flags string) (func(), error) {
+	_, name, named := strings.Cut(flags, "--jobserver-auth=")
+	if !named {
+		return func() {}, nil
+	}
+	pool, _, _ := strings.Cut(strings.TrimSpace(name), " ")
+	ptr, err := syscall.UTF16PtrFromString(pool)
+	if err != nil {
+		return nil, err
+	}
+	// SYNCHRONIZE | SEMAPHORE_MODIFY_STATE
+	h, _, err := openSemaphore.Call(0x00100002, 0, uintptr(unsafe.Pointer(ptr)))
+	if h == 0 {
+		return nil, err
+	}
+	if got, _ := syscall.WaitForSingleObject(syscall.Handle(h), syscall.INFINITE); got != 0 {
+		_ = syscall.CloseHandle(syscall.Handle(h))
+		return nil, fmt.Errorf("the pool could not be waited on")
+	}
+	return func() { _, _, _ = releaseSemaphore.Call(h, 1, 0); _ = syscall.CloseHandle(syscall.Handle(h)) }, nil
+}

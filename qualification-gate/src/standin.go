@@ -215,7 +215,7 @@ func standinInstall(source string) (string, error) {
 	if err := os.Rename(tmp, dest); err != nil {
 		return "", err
 	}
-	return dest, nil
+	return dest, installNative()
 }
 
 func cargoConfig() string {

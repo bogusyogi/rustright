@@ -33,6 +33,7 @@ var ownEnv = map[string]bool{
 	"GIT_INDEX_FILE": true, "GATE_LEASE": true, "GATE_JOBS": true,
 	"GATE_LANE": true, "GATE_COMMIT": true, "GATE_WORKSPACE": true,
 	"GATE_TARGET_DIR": true, "GATE_TOKENS": true, "GATE_REFUSAL_WITNESS": true,
+	"CARGO_PKG_NAME": true, // a native tool started under cargo takes no token
 }
 
 // Env is a step's environment. Names are matched as the platform does.
@@ -56,6 +57,11 @@ func stepEnv(declared []string) Env {
 			continue
 		}
 		env[name] = value
+	}
+	for name, value := range env {
+		if strings.EqualFold(name, "PATH") && isDir(nativeDir()) {
+			env[name] = nativeDir() + string(os.PathListSeparator) + value // the native stand-ins come first
+		}
 	}
 	return env
 }

@@ -1096,5 +1096,118 @@ class CallerBoundAuthority(t.Base):
         self.assertEqual(len([p for p in reply["problems"] if "'signs'" in p]), 2, reply["problems"])
 
 
+# A native build tool, as cmake or xcodebuild would be: it notes when it ran,
+# works a while, and may start another native tool by name, as cmake starts
+# a compiler.
+TOOL_PY = """import os, subprocess, sys, time
+log = os.environ["TOOLLOG"]
+if sys.argv[1:] == ["--version"]:
+    print("fake tool 1.0"); sys.exit(0)
+name = os.path.splitext(os.path.basename(sys.argv[0]))[0]
+with open(log, "a") as fh: fh.write("start %r %s %d\\n" % (time.time(), name, os.getpid()))
+time.sleep(1.5)
+if "nested" in sys.argv:
+    code = subprocess.run(["clang", "-c", "x.c"]).returncode
+    if code: sys.exit(code)
+with open(log, "a") as fh: fh.write("end %r %s %d\\n" % (time.time(), name, os.getpid()))
+"""
+
+
+class NativeBuildTools(t.Base):
+    """RR-7 (a) and (b): xcodebuild, gradle, cmake, Clang and MSVC run only
+    inside a gate step that may compile, and while they run they hold a token
+    of the machine's one allowance."""
+
+    def setUp(self):
+        super().setUp()
+        self.real = os.path.join(self.tmp, "realbin")             # where the real tools are
+        os.makedirs(self.real)
+        for name in ("cmake", "clang"):
+            if os.name == "nt":
+                tool = os.path.join(self.real, name + ".py")
+                with open(tool, "w") as fh:
+                    fh.write(TOOL_PY)
+                with open(os.path.join(self.real, name + ".bat"), "w") as fh:
+                    fh.write('@"%s" "%s" %%*\r\n' % (sys.executable, tool))
+            else:
+                path = os.path.join(self.real, name)
+                with open(path, "w") as fh:
+                    fh.write("#!%s\n" % sys.executable + TOOL_PY)
+                os.chmod(path, 0o755)
+        self.log = os.path.join(self.tmp, "tool.log")
+        open(self.log, "w").close()
+        self.env.update(PATH=self.real + os.pathsep + self.env.get("PATH", os.environ["PATH"]), TOOLLOG=self.log)
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+        self.cmake = os.path.join(util.p("bin", "native"), "cmake" + (".exe" if os.name == "nt" else ""))
+
+    def runs(self):
+        with open(self.log) as fh:
+            return [line.split() for line in fh]
+
+    def make(self, steps):
+        self.write("ws1/src.txt", "one\n")
+        self.write("wb/src.txt", "two\n")
+        self.write("gate.json", json.dumps({"env": ["TOOLLOG"],
+            "checks": [{"id": "ok", "cmd": "%s -c pass" % t.PY}],
+            "workspaces": [dict({"id": ws, "dir": ws, "reads": [ws], "b": ["%s -c pass" % t.PY]}, **steps(ws))
+                           for ws in ("ws1", "wb")]}, indent=1))
+        return self.commit_all("native tools")
+
+    def test_a_native_tool_is_refused_outside_a_step_that_may_compile(self):
+        # straight from a shell, with the stand-ins first on the PATH
+        env = dict(self.env, PATH=os.path.dirname(self.cmake) + os.pathsep + self.env["PATH"])
+        proc = subprocess.run(["cmake", "--build", "."], env=env, cwd=self.tmp, capture_output=True, text=True,
+                              shell=(os.name == "nt"))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("only allowed inside a gate step", proc.stderr)
+        self.assertEqual(self.runs(), [])
+        # a question about the tool is not a build
+        proc = subprocess.run([self.cmake, "--version"], env=self.env, capture_output=True, text=True)
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "fake tool 1.0"), proc.stderr)
+        # in a Class A check, and in a test step, it is refused; in a build step it runs
+        self.make(lambda ws: {"b": ["cmake --build ."], "tests": ["cmake --build ."]} if ws == "ws1" else {})
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["checks"].append({"id": "native", "cmd": "cmake --build ."})
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a check that builds")
+        self.start_services()
+        code, reply = self.run_json("check")
+        native = [c for c in reply["class_a"]["checks"] if c["id"] == "native"][0]
+        self.assertEqual((reply["status"], native["status"]), ("class-a-failed", "fail"), reply)
+        self.assertIn("cmake is only allowed inside a gate step", native["tail"])
+        self.assertEqual(self.runs(), [], "a Class A check ran a native build")
+        cfg["checks"].pop()
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("no check builds")
+        code, reply = self.run_json("b", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertTrue(results, reply)
+        self.assertEqual([(s["name"], s["status"]) for s in results[0]["steps"]], [("b:1", "pass"), ("test:1", "fail")], results)
+        self.assertEqual(len([r for r in self.runs() if r[0] == "start"]), 1, self.runs())   # the build step's, not the tests'
+        with open(util.p("logs", "refused.log")) as fh:
+            self.assertIn("tool=cmake", fh.read())
+
+    def test_native_tools_of_two_jobs_share_the_one_allowance(self):
+        # a budget of two: one token in the pool, so the two tools cannot overlap;
+        # the compiler that one starts takes no second token, or it would wait for ever
+        self.make(lambda ws: {"b": ["cmake --build . %s" % ("nested" if ws == "ws1" else "")]})
+        self.env.update(GATE_CORE_SHARE=str(2.01 / os.cpu_count()))
+        self.start_services()
+        code, reply = self.run_json("b")
+        self.assertEqual(len(reply["jobs"]), 2)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        spans = [(r["started"], r["ended"]) for r in results]
+        self.assertTrue(spans[0][0] < spans[1][1] and spans[1][0] < spans[0][1], "the two jobs did not run at the same time")
+        runs = self.runs()
+        self.assertEqual(sorted(r[2] for r in runs if r[0] == "start"), ["clang", "cmake", "cmake"], runs)
+        began = {r[3]: float(r[1]) for r in runs if r[0] == "start" and r[2] == "cmake"}
+        ended = {r[3]: float(r[1]) for r in runs if r[0] == "end" and r[2] == "cmake"}
+        first, second = sorted((began[pid], ended[pid]) for pid in began)
+        # the outermost tools never ran at once
+        self.assertLessEqual(first[1], second[0], "two native builds ran at once on one token: %r" % [first, second])
+
+
 if __name__ == "__main__":
     unittest.main()

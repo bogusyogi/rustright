@@ -28,21 +28,23 @@ func ownTree(c *exec.Cmd) *procTree {
 
 func (t *procTree) adopt(c *exec.Cmd) bool { return true }
 
-// parentOf is the process that started pid, or 0. Linux has it in /proc;
-// macOS answers through ps.
-func parentOf(pid int) int {
+// procOf is the process that started pid (or 0) and pid's program name.
+// Linux has both in /proc; macOS answers through ps.
+func procOf(pid int) (int, string) {
 	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
-		if after := strings.SplitN(string(raw), ") ", 2); len(after) == 2 {
-			if fields := strings.Fields(after[1]); len(fields) > 1 {
+		head, tail, _ := strings.Cut(string(raw), " (")
+		if i := strings.LastIndex(tail, ") "); i >= 0 && head != "" {
+			if fields := strings.Fields(tail[i+2:]); len(fields) > 1 {
 				ppid, _ := strconv.Atoi(fields[1])
-				return ppid
+				return ppid, tail[:i]
 			}
 		}
-		return 0
+		return 0, ""
 	}
-	out, _ := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
-	ppid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	return ppid
+	out, _ := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
+	ppid, name, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	n, _ := strconv.Atoi(ppid)
+	return n, strings.TrimSpace(name)
 }
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { endGroup(c.Process.Pid) }

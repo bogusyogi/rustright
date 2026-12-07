@@ -141,6 +141,25 @@ sealed program (or the script its first word runs), whose digest the gate
 checks just before it starts. Only that process may sign; anything it starts
 is refused. It must ask the gate itself, not through a shell.
 
+Native build tools (`xcodebuild`, `gradle`, `cmake`, `clang`, `clang++`,
+`cl`, `msbuild`) have stand-ins too. `gate standin install` puts them in
+`bin/native` in the gate's home, and every step the gate starts has that
+folder first on its `PATH`. A stand-in runs the real tool (the next one of
+that name on the `PATH`) only under a live compile lease, from inside the
+step's tree: never in a Class A check, a setup or test step, a step that
+only signs, or outside the gate. A one-word question (`--version`, `--help`)
+is not a build. While the outermost native tool runs it holds one token of
+the machine's one allowance, the pool cargo draws from; a tool started under
+cargo, which already holds a token for it, or under another native tool takes
+no second token, so nothing waits on itself. What a tool runs in parallel
+inside itself is not yet counted (RR-7 (c), only if measurement asks).
+
+Like the Rust stand-in, these catch mistakes and skipped steps; they are not
+a wall. A tool started by its full path is not seen (an Xcode or Android
+build's own compilers, a project's `./gradlew`); those run inside a counted
+outer tool or under cargo. Outside the gate, a shell sees the stand-ins only
+if the machine's install puts `bin/native` first on its `PATH` (RR-9).
+
 ## What the gate writes
 
 Everything is under `GATE_HOME` (by default `.simple-gate` in the user's home

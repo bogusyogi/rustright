@@ -103,6 +103,11 @@ mutate signing-step-may-be-any-command config.go 's/} else if w := words(step.Cm
 mutate ancestry-not-walked standin.go 's/pid, hops = parentOf(pid), hops+1 {/pid, hops = 0, hops+1 {/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
 mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
+# RR-7 (a) and (b): native build tools.
+mutate native-tool-without-a-lease native.go 's/if _, why := liveLease("compile"); why != "" {/if _, why := liveLease("compile"); false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
+mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
+mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !underNativeTool() {/if false {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !underNativeTool() {/if os.Getenv("CARGO_PKG_NAME") == "" {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
