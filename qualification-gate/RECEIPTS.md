@@ -201,6 +201,50 @@ Fixed on this side to meet the contract (7 December): the result carries
 payload signs the snapshot and its integrity and the Class A verdict; the
 claim's `gate` is commit and tree only.
 
+## Cross-check against RightKit's shadow consumer (7 December 2026)
+
+Read only. RightKit branch `qualification/release-gate-r22` at `bcb050c89`
+("Verify consolidated signed jobs and claims in shadow"):
+`verifyConsolidatedQualificationJob` in `qualification-verify.mjs`, and
+`verifyConsolidatedPublicationClaim` in `receipt-signature.mjs`. The latter is
+re-exported as the release and app-acceptance claim checks. The legacy
+consumers are unchanged until checkpoint 6. The consumer's verdicts are shadow
+only.
+
+Evidence: RightKit's own proof (`scripts/ci/r22-receipt-proof.mjs`, which pins
+our `5ea2a58`) also passes against our `7cfd820`. A scratch script, kept
+outside both repositories, ran two real jobs (`--to build`, then `--to b`) on
+one commit with the gate at `7cfd820`, and fed their receipts and claims to
+those functions. It ran on Linux only; RightKit's proof workflow runs on
+Linux, Windows and macOS.
+
+| Row | Consumer at `bcb050c89` | Producer | Result |
+| --- | --- | --- | --- |
+| One receipt per job, not per cargo command | Verifies one job against the retained request, the sealed policy digest and the expected step names in order (`b:1`, `build:1`), each `pass` or `cached` with a 64-hex `inputs` | One job per request, `result.steps[]` by name, `policy.digest` | Matches |
+| Class A file name | Path must end `/verdicts/<repoKey>/<commit>.json`; bytes read by path, SHA-256 compared to `gate.classASha256`, then schema, commit, tree, repoKey, workspace `.`, status, policy digest and checks compared | `gate.classA` = that path, `gate.classASha256` = digest of the file when the job ended | **Mismatch, see below**: matches for the newest job on a commit only |
+| Stage names in the claim's `command` | `command` must equal the retained `to` (`check`, `b`, `build`, `package`) | `command` = the request's `to` | Matches (a claim for `b` offered as `build` refused, `request`) |
+| Nonce bound to the request | The retained nonce, any non-empty string, inside the recomputed request digest and compared in payload and claim; no per-job `contractJobNonce` | Signs the `--nonce` the request carried | Matches (wrong nonce refused in job and claim) |
+| Exact commit | Compared in the signed payload, the open fields and the claim | Signed in both | Matches (refused: `job answers a different request`; claim: `evidence`) |
+| Exact tree | Compared in payload and claim, 40-hex required | Signed in both | Matches (refused in job and claim) |
+| Signed snapshot | `snapshotUnchanged` must be `true`; `snapshot` must be an absolute path. The path is not compared with anything | Signed | Matches. The path is shape-checked only, which is what this document asks (compare snapshots only across one qualification). Altering either is refused (`signature`) |
+| Class A digest | Recomputed from the file and compared | Signed | Matches (other bytes refused: `Class A evidence digest differs`; altered digest refused: `signature`) |
+| Request digest | Recomputed from the retained `{repoKey, commit, workspace, to, nonce}` and compared | Signed | Matches (another workspace refused) |
+| Claim bound to the payload | `payloadSha256` must equal the digest of the payload verified just before | Signed | Matches (another digest refused: `evidence`) |
+| Negative: tampered claim | Signature checked first | — | Matches: an ending or a commit changed after signing is refused (`signature`) |
+| Negative: receipt or claim of another job | `id` and `jobId` compared with the retained job id | — | Matches: refused (`job`) |
+| Endings other than success | Only `SUCCEEDED`, exit 0, outcome `pass` is accepted | All five endings signed | Not checked: the shadow consumer admits successes only; refused endings are not yet read |
+
+**The mismatch.** The gate writes the verdict file again on every request for
+a commit, with a new `written_at`, and `gate trim` deletes it. The consumer
+reads the file when it verifies. So a valid receipt is refused (`Class A
+evidence digest differs`) as soon as any later request has been made for the
+same commit, or after a trim. In the scratch run, the first job verified,
+then a second request on the same commit was made, and the first job's receipt
+was refused. The producer binds a file that does not stay as it was. The
+consumer needs it to stay. Either the producer keeps the bytes a receipt names
+unchanged, or the consumer verifies at job end only. That is an owner decision
+across both repositories; neither side has been changed.
+
 ## Legion
 
 The handoff names Legion's C04, C05 and C08 and its evidence rungs R0 to R3. Their
