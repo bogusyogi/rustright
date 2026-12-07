@@ -255,7 +255,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
-	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target,
+	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target, "snapshot": src,
 		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.context())}
 }
 
@@ -426,7 +426,7 @@ func outcomeOf(result M) string {
 func finishJob(job M, result M, started any) bool {
 	id := str(job, "id")
 	result["outcome"] = outcomeOf(result)
-	result["job"] = id
+	result["job"], result["id"] = id, id // "id" is the name the receipt contract reads
 	for _, f := range []string{"repo", "commit", "workspace", "to"} {
 		result[f] = job[f]
 	}

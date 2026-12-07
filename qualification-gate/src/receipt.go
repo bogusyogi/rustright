@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -203,6 +202,13 @@ func requestDigest(job M) string {
 	return sha256Hex([]byte(text))
 }
 
+// contractStatus is a job's ending in the receipt contract's own words, the
+// ones its consumers compare. The gate's word is kept beside it as outcome.
+func contractStatus(status string) string {
+	words := map[string]string{"pass": "SUCCEEDED", "fail": "FAILED", "cancelled": "CANCELLED", "refused": "REJECTED", "interrupted": "FAILED"}
+	return words[status]
+}
+
 // attest signs a job's result on an enrolled machine: the full envelope, and
 // the publication claim, which holds no path and no command.
 func attest(job, result M) error {
@@ -215,10 +221,18 @@ func attest(job, result M) error {
 	}
 	host, _ := os.Hostname()
 	tree, _ := treeOf(str(job, "repo"), str(job, "commit"))
-	steps := []any{}
+	steps, unchanged := []any{}, str(result, "snapshot") != ""
 	for _, step := range objs(result["steps"]) {
 		steps = append(steps, M{"name": str(step, "name"), "status": str(step, "status"), "inputs": str(step, "key")})
+		unchanged = unchanged && str(step, "reason") != "edited-the-commit"
 	}
+	// The copy every step ran in, and whether each step left it as the
+	// commit (checked after each step that ran); and the Class A verdict
+	// the job was admitted on, by its digest.
+	verdict := p("verdicts", str(job, "repo_key"), str(job, "commit")+".json")
+	raw, err := os.ReadFile(verdict)
+	gate := M{"commit": str(job, "commit"), "tree": tree, "snapshot": str(result, "snapshot"), "snapshotUnchanged": unchanged,
+		"classA": verdict, "classASha256": either(err == nil, sha256Hex(raw), "")}
 	ms := func(v any) any {
 		if f, ok := v.(float64); ok {
 			return int64(f * 1000)
@@ -229,20 +243,21 @@ func attest(job, result M) error {
 	if result["status"] == "pass" {
 		exit = 0
 	}
+	status := contractStatus(str(result, "status"))
 	payload := M{"keyId": key.id, "host": host, "broker": M{"brokerDigest": runtimeDigest(), "version": version},
 		"jobId": str(result, "job"), "nonce": str(job, "nonce"), "requestDigest": requestDigest(job),
-		"gate":    M{"commit": str(job, "commit"), "tree": tree},
+		"gate":    gate,
 		"repoKey": str(job, "repo_key"), "workspace": str(job, "workspace"), "to": str(job, "to"),
 		"policy":    M{"digest": str(job, "steps_digest"), "toolchain": str(result, "toolchain")},
-		"result":    M{"status": str(result, "status"), "outcome": str(result, "outcome"), "exitCode": exit, "reason": str(result, "reason"), "steps": steps},
+		"result":    M{"status": status, "outcome": str(result, "outcome"), "exitCode": exit, "reason": str(result, "reason"), "steps": steps},
 		"contained": ownershipMode(), "startedMs": ms(result["started"]), "endedMs": ms(result["ended"])}
 	if result["provenance"], err = key.envelope(provenanceSchema, provenanceDomain, payload); err != nil {
 		return err
 	}
 	text, _ := canonicalJSON(payload)
 	claim := M{"schema": publicationSchema, "keyId": key.id, "host": host, "broker": payload["broker"],
-		"jobId": payload["jobId"], "nonce": payload["nonce"], "gate": payload["gate"],
-		"result":  M{"status": str(result, "status"), "exitCode": exit},
+		"jobId": payload["jobId"], "nonce": payload["nonce"], "gate": M{"commit": str(job, "commit"), "tree": tree},
+		"result":  M{"status": status, "exitCode": exit},
 		"command": str(job, "to"), "payloadSha256": sha256Hex([]byte(text))}
 	result["publication"], err = key.envelope(publicationSchema, publicationDomain, claim)
 	return err
@@ -319,13 +334,14 @@ func verifyReceipt(receipt M, pin pins, nonce, request, job string) (M, string, 
 	for _, check := range [][3]string{{"job", text(payload, "jobId"), job}, {"nonce", text(payload, "nonce"), nonce},
 		{"request", text(payload, "requestDigest"), request}, {"job", text(claim, "jobId"), job}, {"nonce", text(claim, "nonce"), nonce},
 		{"evidence", text(claim, "payloadSha256"), sha256Hex([]byte(signed))}, {"evidence", text(receipt, "job"), job},
-		{"evidence", text(receipt, "status"), text(payload, "result", "status")}, {"evidence", text(receipt, "outcome"), text(payload, "result", "outcome")},
+		{"evidence", contractStatus(text(receipt, "status")), text(payload, "result", "status")}, {"evidence", text(receipt, "id"), job}, {"evidence", text(receipt, "outcome"), text(payload, "result", "outcome")},
 		{"evidence", text(receipt, "commit"), text(payload, "gate", "commit")}, {"evidence", text(receipt, "workspace"), text(payload, "workspace")}} {
 		if check[1] != check[2] {
 			return nil, check[0], fmt.Sprintf("the %s is not the one expected, or the receipt differs from what was signed", check[0])
 		}
 	}
-	if !reflect.DeepEqual(claim["gate"], payload["gate"]) || !reflect.DeepEqual(text(claim, "result", "status"), text(payload, "result", "status")) {
+	if text(claim, "gate", "commit") != text(payload, "gate", "commit") || text(claim, "gate", "tree") != text(payload, "gate", "tree") ||
+		text(claim, "result", "status") != text(payload, "result", "status") {
 		return nil, "evidence", "the publication claim differs from the signed payload"
 	}
 	return payload, "", ""

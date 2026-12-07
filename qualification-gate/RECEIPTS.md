@@ -69,7 +69,7 @@ under these bytes.
 | Statement | Schema | Domain line | Holds |
 | --- | --- | --- | --- |
 | `provenance` | `rustright.provenance.v1` | `rustright-provenance-v1` | Everything below. It holds host paths in step results, so it stays on the host |
-| `publication` | `rustright.publication-claim.v1` | `rustright-publication-claim-v1` | Key, host, gate build, job, nonce, commit and tree, status and exit code, stage, and the SHA-256 of the canonical provenance payload. No path, no command, no environment. It can be published |
+| `publication` | `rustright.publication-claim.v1` | `rustright-publication-claim-v1` | Key, host, gate build, job, nonce, `gate` as commit and tree only, status and exit code, stage, and the SHA-256 of the canonical provenance payload. No path, no command, no environment. It can be published |
 
 The provenance payload:
 
@@ -78,17 +78,19 @@ The provenance payload:
 | `keyId`, `host`, `broker.brokerDigest`, `broker.version` | Who signed: the key, the machine, the gate build |
 | `jobId`, `nonce`, `requestDigest` | Which request this answers |
 | `gate.commit`, `gate.tree` | The exact commit and its tree |
+| `gate.snapshot`, `gate.snapshotUnchanged` | The gate's copy of the commit the steps ran in, and whether every step that ran left it as the commit (the gate compares them after each step) |
+| `gate.classA`, `gate.classASha256` | The Class A verdict the job was admitted on, and the SHA-256 of its bytes when the job ended |
 | `repoKey`, `workspace`, `to` | Repository, workspace and how far it went |
 | `policy.digest` | The step list in force (the digest the job was queued with) |
 | `policy.toolchain` | Digest of the toolchain fingerprints and declared environment the steps were keyed on |
-| `result.status`, `result.outcome`, `result.exitCode`, `result.reason` | The ending (below) |
+| `result.status`, `result.outcome`, `result.exitCode`, `result.reason` | The ending (below): `status` in the contract's words, `outcome` in the gate's |
 | `result.steps[]` | Each step's `name`, `status` (`pass`, `fail`, `cached`, `not-run`) and `inputs` (its cache key) |
 | `contained` | How the steps' processes were owned: `process group`, or `job object` |
 | `startedMs`, `endedMs` | Times, in integer milliseconds |
 
-The open fields of `result.json` that repeat signed ones (`job`, `status`,
-`outcome`, `commit`, `workspace`) are compared by the verifier; a difference
-refuses the receipt.
+The open fields of `result.json` that repeat signed ones (`id` and `job`,
+`status`, `outcome`, `commit`, `workspace`) are compared by the verifier; a
+difference refuses the receipt.
 
 ## Checking a receipt
 
@@ -122,14 +124,17 @@ A job has one result file, written once, by the process that ends the job. The
 job is over when that file is there and the runner has let go of its locks; `gate
 wait` and `gate ci` answer only then.
 
-| `status` | `outcome` | Meaning |
-| --- | --- | --- |
-| `pass` | `pass` | Every step passed or was validly reused |
-| `fail` | `code-failure` | A step of the code failed |
-| `fail` | `infrastructure` | Setup failed, a rebuild nothing accounts for was stopped, or the result could not be signed |
-| `refused` | `refused` | Nothing ran: a bad step list, a missing commit, no process ownership, no receipt key |
-| `cancelled` | `cancelled` | Cancelled by name, or by `gate ci` closing out what a killed run left in the queue |
-| `interrupted` | `infrastructure` | Its runner stopped while it ran |
+| `status` | Signed `result.status` | `outcome` | Meaning |
+| --- | --- | --- | --- |
+| `pass` | `SUCCEEDED` | `pass` | Every step passed or was validly reused |
+| `fail` | `FAILED` | `code-failure` | A step of the code failed |
+| `fail` | `FAILED` | `infrastructure` | Setup failed, a rebuild nothing accounts for was stopped, or the result could not be signed |
+| `refused` | `REJECTED` | `refused` | Nothing ran: a bad step list, a missing commit, no process ownership, no receipt key |
+| `cancelled` | `CANCELLED` | `cancelled` | Cancelled by name, or by `gate ci` closing out what a killed run left in the queue |
+| `interrupted` | `FAILED` | `infrastructure` | Its runner stopped while it ran |
+
+The signed word is the receipt contract's, the one its consumers compare;
+the gate's own word is signed beside it as `result.outcome`.
 
 Before it has a result a job reads as `queued`, `running`, `testing`, or (for a
 request still in Class A) `checking`. None of those is an ending. `gate wait`
@@ -139,7 +144,7 @@ For a consumer:
 
 - correlate by `jobId` and `nonce`, never by commit or time;
 - take one ending per job: the signed one. A job is never given a second result;
-- read `pass` only from a verified receipt whose `result.status` is `pass`. An
+- read a pass only from a verified receipt whose `result.status` is `SUCCEEDED`. An
   exit code of 0 from `gate run` means "answered", not "passed";
 - `gate ci --json` prints one document when every job has ended, with `final`
   (`pass`, `fail`, `refused`, `timeout`) and every job's result. It never answers
@@ -158,6 +163,39 @@ so the process it starts is that program. Only that process may sign: a process
 it starts, such as a bundler or a build script from the repository, is refused
 even though it is inside the authorised step. The signing program asks
 `gate authorize` directly, not through a shell.
+
+## RightKit's consumers
+
+Proven on every push, on Linux, Windows and macOS
+(`AcceptedByRightKit` in `acceptance/test_fixes.py`): a real job, on an
+enrolled machine and asked for with a nonce, gives a `result.json` that
+RightKit's own `packages/release/receipt-signature.mjs` accepts as both
+statements (`verifyProvenanceSignature`, `verifyPublicationClaim`), with
+RightKit's commit pinned in the workflow. The same test then checks, from
+the verified payloads, what RightKit's consumers compare: `SUCCEEDED` and
+exit 0 in both, the exact commit and tree in both, `snapshotUnchanged` with
+a snapshot named, the Class A verdict by its digest and for this commit, the
+nonce in both, the request digest recomputed from what was asked, and the
+claim tied to the payload. A claim whose ending was changed after signing,
+and a receipt offered for another job, are refused.
+
+That is the signature layer and the facts; it is not RightKit's higher
+consumers, which were written for the previous broker and are on HOLD in the
+R2.2 file map. At RightKit `ad21508f` they differ from this contract in these
+ways, which the migration settles on RightKit's side (R2.2: "no old-style
+receipt is made up from a new job"):
+
+| Consumer | Expects | This gate signs |
+| --- | --- | --- |
+| `qualification-verify.mjs` | One job per stage command, matched by `payload.request.requestedArgv`, `request.workspace` and `request.workspaceRoot` | One job per request, its steps in `result.steps`; the request is `requestDigest` over repository, commit, workspace, stage and nonce, and the commands are fixed by `policy.digest` |
+| `qualification-verify.mjs` | A Class A verdict file named `class-a-<sha12>-…` | `verdicts/<repository>/<commit>.json`, by path and digest (`gate verdict-path`) |
+| `gate-release-admission.mjs`, `app-acceptance-admission.mjs` | `command` one of `clippy`, `test`, `build`, `check`, `doc` (the previous broker's one Cargo command per job) | `command` is the stage the request went to: `check`, `b`, `build` or `package` |
+| `gate-release-admission.mjs` | The nonce `contractJobNonce({runId, sealedSha256, step, call})` per job | Whatever nonce the request carried: the door passes that value with `--nonce` |
+
+Fixed on this side to meet the contract (7 December): the result carries
+`id`; the signed `result.status` uses the contract's words; the provenance
+payload signs the snapshot and its integrity and the Class A verdict; the
+claim's `gate` is commit and tree only.
 
 ## Legion
 

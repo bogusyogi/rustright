@@ -785,8 +785,13 @@ class SignedReceipts(t.Base):
         self.assertEqual((code, answer["ok"]), (0, True), answer)
         signed = answer["payload"]
         self.assertEqual((signed["gate"]["commit"], signed["workspace"], signed["nonce"], signed["result"]["status"]),
-                         (sha, "ws1", self.NONCE, "pass"))
+                         (sha, "ws1", self.NONCE, "SUCCEEDED"))   # the contract's own word
+        self.assertEqual((signed["result"]["outcome"], results[0]["id"]), ("pass", job))
         self.assertEqual(len(signed["gate"]["tree"]), 40)
+        # the copy the steps ran in was left as the commit, and the Class A verdict it was admitted on
+        self.assertTrue(signed["gate"]["snapshotUnchanged"])
+        with open(signed["gate"]["classA"], "rb") as fh:
+            self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), signed["gate"]["classASha256"])
         self.assertTrue(signed["policy"]["digest"] and signed["policy"]["toolchain"])
         # the claim holds no path and no command
         claim = json.dumps(results[0]["publication"]["payload"])
@@ -803,6 +808,21 @@ class SignedReceipts(t.Base):
         edited["provenance"]["payload"]["gate"]["commit"] = "0" * 40
         util.write_json(path, edited)
         self.assertEqual(self.verify(pins, job)[1]["code"], "signature")
+
+    def test_a_step_that_edits_the_commit_is_signed_as_having_changed_it(self):
+        self.write("ws/src.txt", "as committed\n")
+        edit = '%s -c "open(\'src.txt\', \'a\').write(\'changed by the build\')"' % t.PY
+        self.write("gate.json", json.dumps({"checks": [{"id": "ok", "cmd": "%s -c pass" % t.PY}],
+                                            "workspaces": [{"id": "ws", "dir": "ws", "reads": ["ws"], "b": [edit]}]}))
+        self.commit_all("a step that edits a tracked file")
+        pins = self.enrol()
+        self.start_services()
+        code, reply = self.run_json("b", "--nonce", self.NONCE)
+        code, results = self.wait(reply)
+        signed = results[0]["provenance"]["payload"]
+        self.assertEqual((signed["result"]["status"], signed["result"]["outcome"], signed["gate"]["snapshotUnchanged"]),
+                         ("FAILED", "code-failure", False))
+        self.assertEqual(self.verify(pins, reply["jobs"][0]["job"])[0], 0)       # signed, and says so
 
     def test_the_same_request_again_still_gets_its_own_receipt(self):
         self.make_toy()
@@ -1094,6 +1114,78 @@ class CallerBoundAuthority(t.Base):
         code, reply = self.run_json("package", "--workspace", "ws1")
         self.assertEqual(reply["status"], "bad-config", reply)
         self.assertEqual(len([p for p in reply["problems"] if "'signs'" in p]), 2, reply["problems"])
+
+
+# RightKit's consumers, run on a real receipt: its own signature layer
+# (receipt-signature.mjs, kept by the R2.2 file map), then the facts its
+# consumers compare. Given the receipt, the pins, what was asked, and the
+# commit's tree.
+CONSUMER_MJS = """
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+const [lib, receiptFile, pinsJson, askedJson] = process.argv.slice(2);
+const { verifyProvenanceSignature, verifyPublicationClaim, canonicalJson } = await import(pathToFileURL(lib).href);
+const receipt = JSON.parse(readFileSync(receiptFile, "utf8"));
+const pins = JSON.parse(pinsJson), asked = JSON.parse(askedJson);
+const out = {};
+const attempt = (name, f) => { try { out[name] = f(); } catch (e) { out[name] = { refused: e.code ?? e.message }; } };
+attempt("provenance", () => verifyProvenanceSignature(receipt, pins, asked.jobId));
+attempt("claim", () => verifyPublicationClaim({ id: receipt.id, publication: receipt.publication }, pins, asked.jobId));
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+const p = out.provenance, c = out.claim;
+if (p && !p.refused && c && !c.refused) out.facts = {
+  succeeded: p.result.status === "SUCCEEDED" && p.result.exitCode === 0 && c.result.status === "SUCCEEDED" && c.result.exitCode === 0,
+  commitAndTree: p.gate.commit === asked.commit && p.gate.tree === asked.tree && c.gate.commit === asked.commit && c.gate.tree === asked.tree,
+  snapshotUnchanged: p.gate.snapshotUnchanged === true && typeof p.gate.snapshot === "string" && p.gate.snapshot !== "",
+  classA: sha(readFileSync(p.gate.classA)) === p.gate.classASha256 && JSON.parse(readFileSync(p.gate.classA, "utf8")).commit === asked.commit,
+  nonce: p.nonce === asked.nonce && c.nonce === asked.nonce,
+  request: p.requestDigest === sha(canonicalJson({ repoKey: p.repoKey, commit: asked.commit, workspace: asked.workspace, to: asked.to, nonce: asked.nonce })),
+  claimTiedToPayload: c.payloadSha256 === sha(canonicalJson(p)),
+};
+// the same receipt with its ending changed after signing, and offered for another job
+const forged = structuredClone(receipt); forged.publication.payload.result.status = "FAILED";
+attempt("forgedClaim", () => verifyPublicationClaim({ id: forged.id, publication: forged.publication }, pins, asked.jobId));
+attempt("otherJob", () => verifyProvenanceSignature(receipt, pins, "another-job"));
+console.log(JSON.stringify(out));
+"""
+
+
+class AcceptedByRightKit(t.Base):
+    """Item 3 of 7 December: a real Go receipt and publication claim are
+    accepted by RightKit's verifier, with exact commit and tree, snapshot
+    integrity, Class A evidence, request identity and nonce. Needs RightKit's
+    packages/release folder (RIGHTKIT_RELEASE) and node; CI provides both."""
+
+    NONCE, enrol = SignedReceipts.NONCE, SignedReceipts.enrol
+
+    def test_a_real_receipt_is_accepted_by_rightkits_verifier(self):
+        lib = os.path.join(os.environ.get("RIGHTKIT_RELEASE", ""), "receipt-signature.mjs")
+        if not os.path.isfile(lib) or not shutil.which("node"):
+            if os.environ.get("RIGHTKIT_REQUIRED"):
+                self.fail("RightKit's receipt-signature.mjs or node is missing where CI promised both: %s" % lib)
+            self.skipTest("RightKit's receipt-signature.mjs or node is not here")
+        sha = self.make_toy()
+        pins = self.enrol()
+        self.start_services()
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", self.NONCE)
+        code, results = self.wait(reply)
+        self.assertEqual(results[0]["status"], "pass", results)
+        job = reply["jobs"][0]["job"]
+        tree = subprocess.run(["git", "-C", self.repo, "rev-parse", sha + "^{tree}"], capture_output=True, text=True).stdout.strip()
+        asked = {"jobId": job, "commit": sha, "tree": tree, "nonce": self.NONCE, "workspace": "ws1", "to": "build"}
+        script = os.path.join(self.tmp, "consumer.mjs")
+        with open(script, "w") as fh:
+            fh.write(CONSUMER_MJS)
+        proc = subprocess.run(["node", script, lib, util.p("jobs", job, "result.json"), json.dumps(pins), json.dumps(asked)],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertNotIn("refused", out["provenance"], out)
+        self.assertNotIn("refused", out["claim"], out)
+        self.assertEqual(out["facts"], dict.fromkeys(out["facts"], True), out["facts"])
+        self.assertEqual(len(out["facts"]), 7)
+        self.assertEqual((out["forgedClaim"], out["otherJob"]), ({"refused": "signature"}, {"refused": "job"}))
 
 
 # A native build tool, as cmake or xcodebuild would be: it notes when it ran,
