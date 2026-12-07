@@ -39,6 +39,8 @@ mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate !=
 # The testing marker is what hands the broker back: without it the job still counts as building.
 mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
+mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
+mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif false \&\& surprise != "" {/' RealCargo.test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step test_gate.py

@@ -1481,6 +1481,44 @@ class StandInWithRealCargo(RealCargo):
         deps = os.path.join(results[0]["target"], "debug", "deps")
         self.assertFalse(os.path.isdir(deps) and [n for n in os.listdir(deps) if n.endswith(".rmeta")])
 
+    def test_a_test_step_that_compiles_rust_is_refused(self):
+        # Contract: test binaries are compiled under the allowance; the test
+        # lane runs without compile capacity. The b step only checks, so a
+        # test step's `cargo build` must compile, and is refused.
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["tests"] = ["cargo build --workspace --locked --release"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a test step that compiles")
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (1, "fail"))
+        last = results[0]["steps"][-1]
+        self.assertEqual((last["name"], last["status"]), ("test:1", "fail"))
+        self.assertIn("this test step tried to compile Rust", last["tail"])
+        self.assertIn("lane=test", " ".join(util.lines("logs", "refused.log")))
+        self.assertFalse(os.path.exists(os.path.join(results[0]["target"], "release", "app" + EXE)))
+
+    def test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed(self):
+        # Release profile only: `--target <triple>` puts it under
+        # <target>/<triple>/release, which is still the release profile.
+        triple = [l.split()[1] for l in subprocess.run(["rustc", "-vV"], capture_output=True,
+                                                         text=True).stdout.splitlines() if l.startswith("host:")][0]
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo build --workspace --locked --release --target " + triple]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a build for a named target")
+        self.start_services()
+        result = self.build()
+        self.assertTrue(os.path.isfile(os.path.join(result["target"], triple, "release", "app" + EXE)))
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    1 + 1\n}\n")
+        self.commit_all("an edit")
+        log = self.build_log(self.build())
+        self.assertIn("core_lib", log)
+        self.assertEqual(util.lines("logs", "refused.log"), [])
+
     def test_a_changed_feature_list_is_not_called_unexpected(self):
         # One crate's manifest can make another rebuild under new settings
         # with no source change. That is expected, so nothing is checked.
