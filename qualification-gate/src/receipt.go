@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -128,11 +129,39 @@ type receiptKey struct {
 	id      string
 }
 
-func receiptKeyPath() string { return p("attestation", "key.json") }
+// keyDir is set by the install (go build -ldflags "-X main.keyDir=PATH"): a
+// folder outside the gate's home that only an administrator can write. The
+// key and the enrolment mark then live there, the machine always counts as
+// enrolled, and the gate does not sign while it could write that folder itself.
+var keyDir string
+
+func attestationPath(name string) string {
+	if keyDir != "" {
+		return filepath.Join(keyDir, name)
+	}
+	return p("attestation", name)
+}
+
+func receiptKeyPath() string { return attestationPath("key.json") }
 
 // enrolledPath marks a machine the owner enrolled. From then on a missing key
 // or a missing signature refuses; it is never read as "this machine does not sign".
-func enrolledPath() string { return p("attestation", "enrolled") }
+func enrolledPath() string { return attestationPath("enrolled") }
+
+func enrolled() bool { return keyDir != "" || exists(enrolledPath()) }
+
+// signingKey is the key a job is signed with, refused if this process could
+// write the folder the install put it in.
+func signingKey() (*receiptKey, error) {
+	if keyDir != "" {
+		if f, err := os.CreateTemp(keyDir, ".probe"); err == nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+			return nil, fmt.Errorf("the key folder %s can be written by this account; only an administrator may", keyDir)
+		}
+	}
+	return loadReceiptKey()
+}
 
 func keyFromSecret(secret []byte) *receiptKey {
 	key := &ecdsa.PrivateKey{D: new(big.Int).SetBytes(secret)}
@@ -212,10 +241,10 @@ func contractStatus(status string) string {
 // attest signs a job's result on an enrolled machine: the full envelope, and
 // the publication claim, which holds no path and no command.
 func attest(job, result M) error {
-	if !exists(enrolledPath()) {
+	if !enrolled() {
 		return nil // never enrolled: the result is a local observation and says so by having no signature
 	}
-	key, err := loadReceiptKey()
+	key, err := signingKey()
 	if err != nil {
 		return fmt.Errorf("this machine is enrolled and its receipt key cannot be used: %v", err)
 	}

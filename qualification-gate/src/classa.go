@@ -432,14 +432,28 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 	total := 0.0
 	takeSlot()
 	defer giveSlot()
-	for _, cmd := range checkCommands(check, todo, perFile) {
-		code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, float64(check.TimeoutS), nil)
-		total += seconds
-		if code != 0 {
-			return outcome{code, total, timedOut, logPath}
+	// Class A is deterministic: every check runs twice on the same files,
+	// and two different answers fail it.
+	codes := []int{}
+	for round := 0; round < 2; round++ {
+		code := 0
+		for _, cmd := range checkCommands(check, todo, perFile) {
+			c, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, float64(check.TimeoutS), nil)
+			if total += seconds; timedOut {
+				return outcome{c, total, true, logPath}
+			}
+			if code = c; code != 0 {
+				break
+			}
 		}
+		codes = append(codes, code)
 	}
-	return outcome{0, total, false, logPath}
+	if (codes[0] == 0) != (codes[1] == 0) {
+		appendLine(logPath, fmt.Sprintf("\nThis check gave two answers on the same files (exit %d, then %d). "+
+			"A Class A check must be deterministic. No pass was stored.", codes[0], codes[1]))
+		return outcome{1, total, false, logPath}
+	}
+	return outcome{codes[1], total, false, logPath}
 }
 
 // restoreFiles puts tracked files of a gate-owned copy back as the commit

@@ -1,6 +1,6 @@
 # Independent protection (handoff item 6): prepared, not applied
 
-Written 7 December 2026 at `69b53bf`. Nothing here has been applied. Branch
+Written 7 December 2026 at `69b53bf`; section 4 updated the same day on the owner's ruling. Nothing here has been applied. Branch
 protection, required checks, code owners and keys are the owner's to set, and
 nothing is authoritative before checkpoint 6. Agent admin access is not
 independent assurance, so none of this is done with the agent's access.
@@ -81,22 +81,33 @@ in which case every job is refused (`no-receipt-key`, tested). It could not sign
 the owner, because the owner's key is not on the machine. But it could replace the
 gate key with its own, so its receipts would no longer verify against the owner's pins.
 
-Two ways to separate them. Both are owner decisions, and neither is built:
+The owner chose, on 7 December 2026, the key path set at install time. It is
+built (commit recorded in `HANDOFF.md`) and is applied only at checkpoint 6:
 
-- **Operating system only, no code change.** Enrol the machine and run the gate's
-  broker and runners as their own account. Agents and developers run under a
-  second account. That account can reach the gate only through a group with write
-  access to the queue, not to `attestation/`. On Unix, make `attestation/` mode 0700,
-  owned by the gate account. On Windows, give it an ACL with no inherited write.
-  `gate run` only queues work, and the broker runs it. `gate ci` runs a gate of
-  its own in the caller's process, so on a machine where `gate ci` must sign, the
-  caller is the gate account. What this needs to be checked for: whether every
-  folder the requesting account writes (`queue`, `state`) can be granted to it
-  without `attestation/`.
-- **A key path set at install time**, outside the gate's home (for example in the
-  system configuration folder, writable only by an administrator). This is a small
-  code change (`receiptKeyPath` and `enrolledPath` in `src/receipt.go`) and it uses
-  the remaining line allowance. It is not made without the owner's ruling.
+- Build the gate for the machine with
+  `go build -trimpath -ldflags "-X main.keyDir=<folder>" -o <gate> .`, where
+  `<folder>` is outside the gate's home: for example `/etc/rustright-gate` on
+  Linux, `/Library/Application Support/RustRight Gate` on macOS,
+  `C:\ProgramData\RustRight\Gate` on Windows. The program itself is installed
+  where only an administrator can write it, since the path is in the program.
+- The administrator creates the folder and runs `gate enrol` as administrator.
+  The key and the enrolment mark go into the folder, and the pins are printed.
+- The administrator makes the folder and the key readable, not writable, by the
+  account the gate runs as (Unix: owner root, group of the gate account,
+  folder 0750, `key.json` 0640; Windows: an ACL that gives that account read and
+  nothing else, inheritance off). The gate account is not an administrator.
+- The gate then signs only while it cannot write that folder (it tries to create
+  a file there), and counts the machine as enrolled whatever its home says, so a
+  deleted key refuses every job. Tested by
+  `SignedReceipts.test_a_key_folder_set_at_install_is_used_only_when_the_gate_cannot_write_it`
+  (run on every push as an ordinary user) and the unit test
+  `TestAKeyFolderTheGateCanWriteIsNotSignedFrom` (mutations
+  `key-folder-the-gate-can-write`, `key-folder-not-enrolled`).
+
+Still open on this path: the leases folder and the owner-key-seen mark are in
+the gate's home. A lease only lets a step compile or sign inside a job the gate
+started; the owner public key can already live outside the home
+(`GATE_OWNER_KEY`).
 
 A consumer is protected only if it pins the key id the owner recorded at
 `gate enrol`, not whatever key the machine presents. RightKit's verifier already
@@ -120,6 +131,6 @@ path the agent account cannot write is part of step 3 below.
 
 1. At checkpoint 6, add `pull_request` for `main` to the workflow, then apply rule 2.
 2. Add the code-owners file (section 3) with the owner's account.
-3. Choose a key separation (section 4) and enrol each machine as the owner.
+3. Install each machine with the key folder (section 4) and enrol it as administrator.
 4. Record each machine's pins (`keyId`, `publicKey`, `host`, `brokerDigest`) in
    the consumers' configuration, never read back from the machine itself.

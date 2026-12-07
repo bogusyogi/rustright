@@ -108,18 +108,11 @@ func fileEvidence(root string, content bool) (M, error) {
 		if err != nil {
 			return err
 		}
-		value := fileStamp(info)
+		value := fileStamp(path, rel, info)
 		if content {
-			f, err := os.Open(path)
-			if err != nil {
-				return err
+			if value = fileDigest(path); value == "" {
+				return fmt.Errorf("%s could not be read", rel)
 			}
-			defer f.Close()
-			h := sha256.New()
-			if _, err = io.Copy(h, f); err != nil {
-				return err
-			}
-			value = hex.EncodeToString(h.Sum(nil))
 		}
 		files[filepath.ToSlash(rel)] = value
 		return nil
@@ -127,17 +120,41 @@ func fileEvidence(root string, content bool) (M, error) {
 	return files, err
 }
 
-func fileStamp(info os.FileInfo) string {
-	return fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
+// fileStamp is a target file's size, time and mode. The build's own
+// products, which a reused result hands on, are also checked by content;
+// Cargo's working files (deps, build, incremental, .fingerprint) are Cargo's.
+func fileStamp(path, rel string, info os.FileInfo) string {
+	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if part == "deps" || part == "build" || part == "incremental" || part == ".fingerprint" {
+			return stamp
+		}
+	}
+	return stamp + ":" + fileDigest(path)
 }
+
+func fileDigest(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func targetIntact(root string, marker M) bool {
 	files, ok := marker["files"].(map[string]any)
 	if !ok {
 		return false
 	}
 	for rel, stamp := range files {
-		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil || info.IsDir() || fileStamp(info) != stamp {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Lstat(path)
+		if err != nil || info.IsDir() || fileStamp(path, rel, info) != stamp {
 			return false
 		}
 	}

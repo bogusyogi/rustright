@@ -34,9 +34,13 @@ From then on:
 - `brokerDigest` changes with every build of the gate, so a verifier pins the
   build it installed.
 
-Not done yet, and needed before anything is authoritative: the key and the
-enrolment mark are in the gate's home, which the same account can write. Keeping
-them where an agent cannot write is item 6.
+Unless the install sets a key folder, the key and the enrolment mark are in
+the gate's home, which the same account can write. The owner ruled on 7 December
+2026 for a key folder set at install time, outside the home and writable only by
+an administrator: there the machine always counts as enrolled, and the gate does
+not sign while it can write the folder (`PROTECTION.md`, section 4). It is applied
+only at checkpoint 6. A Class A step that runs is run twice and compared, so a
+signed `gate.classA` verdict is of checks that answered the same way twice.
 
 ## Asking for a receipt
 

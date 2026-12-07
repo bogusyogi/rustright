@@ -134,7 +134,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(repo) || !commitExists(repo, sha) {
 		return refuse("the commit is not in that repository")
 	}
-	if _, err := loadReceiptKey(); err != nil && (exists(enrolledPath()) || str(job, "nonce") != "") {
+	if _, err := signingKey(); err != nil && (enrolled() || str(job, "nonce") != "") {
 		return refuse("no-receipt-key: a signed receipt was asked for, or this machine is enrolled, and its key cannot be used: " + err.Error())
 	}
 	if !ownsTrees() {

@@ -35,6 +35,8 @@ compiles, one workspace at a time.
   gate serve              run the gate service (always on)
   gate broker             run the broker (always on)
   gate doctor             show the setup
+  gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
+                          stored results, and workspaces not built in that time
   gate standin install|block|unblock|status
                           the compiler stand-in: install it, and refuse or allow
                           compiles outside the gate
@@ -820,6 +822,8 @@ func cliMain(args []string) int {
 		return cmdCI(rest)
 	case "doctor":
 		return cmdDoctor()
+	case "trim":
+		return cmdTrim(rest)
 	case "standin":
 		return cmdStandin(rest)
 	case "verdict-path":

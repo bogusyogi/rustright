@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -173,5 +174,29 @@ func TestAReceiptAskedOfAnUnenrolledMachineIsRefused(t *testing.T) {
 	got := execute(M{"repo": ".", "commit": "HEAD", "workspace": "ws", "to": "build", "nonce": "n"}, t.TempDir(), nil, nil)
 	if str(got, "status") != "refused" || !strings.Contains(str(got, "reason"), "no-receipt-key") {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// Owner ruling, 7 December 2026: with a key folder set at install, the key
+// is there, not in the gate's home; the machine counts as enrolled; and a
+// folder this account can write is refused for signing.
+func TestAKeyFolderTheGateCanWriteIsNotSignedFrom(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	keyDir = t.TempDir()
+	defer func() { keyDir = "" }()
+	if !enrolled() {
+		t.Fatal("a machine with an installed key folder must count as enrolled")
+	}
+	if code := cmdEnrol(); code != exitOK {
+		t.Fatal("could not enrol")
+	}
+	if !exists(filepath.Join(keyDir, "key.json")) || exists(p("attestation", "key.json")) {
+		t.Fatal("the key must be in the installed folder, not the gate's home")
+	}
+	if _, err := signingKey(); err == nil || !strings.Contains(err.Error(), "can be written by this account") {
+		t.Fatalf("a writable key folder was signed from: %v", err)
+	}
+	if err := attest(M{"id": "j"}, M{"status": "pass"}); err == nil {
+		t.Fatal("a result was attested from a writable key folder")
 	}
 }

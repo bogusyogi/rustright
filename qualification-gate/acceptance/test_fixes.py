@@ -127,6 +127,59 @@ class Fixes(t.Base):
         self.assertIsNone(seen["build"]["MAKEFLAGS"])
 
     # -- a check that edits what it checks ------------------------------------
+    def test_trim_removes_only_what_is_old_and_never_while_a_job_waits(self):
+        # RR-8, approved 7 December 2026.
+        self.make_toy()
+        self.start_services()
+        reply = self.full_pass("build")
+        job = reply["jobs"][0]["job"]
+        rkey = t.commit.repo_key(self.repo)
+        target = util.p("builds", rkey, "target", "ws1")
+        code, out = self.gate("trim")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.isdir(util.p("jobs", job)) and os.path.isdir(target))
+        old = time.time() - 30 * 86400
+        for root in ("jobs", "builds", "cache", "verdicts", "artifacts"):
+            for folder, dirs, files in os.walk(util.p(root)):
+                for name in dirs + files:
+                    os.utime(os.path.join(folder, name), (old, old))
+        busy = util.p("queue", "someone.json")
+        with open(busy, "w") as fh:
+            fh.write("{}")
+        code, out = self.gate("trim")
+        self.assertEqual(code, 1, out)
+        self.assertIn("a job is queued", out)
+        self.assertTrue(os.path.isdir(util.p("jobs", job)))
+        os.remove(busy)
+        code, out = self.gate("trim", "--days", "14")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(util.p("jobs", job)))
+        self.assertFalse(os.path.exists(target))
+        self.assertFalse(os.path.exists(util.p("builds", rkey, "ws", "ws1")))
+        self.assertEqual([f for _, _, f in os.walk(util.p("verdicts")) if f], [])
+        # what was removed is made again when asked for
+        self.full_pass("build")
+        self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
+
+    def test_a_check_that_answers_differently_on_the_same_files_fails(self):
+        # Owner ruling, 7 December 2026: Class A runs twice and the answers
+        # are compared. This check passes the first time and fails the second.
+        self.make_toy()
+        cfg = t.toy_config()
+        counter = os.path.join(self.tmp, "flaky-count")
+        cfg["checks"].append({"id": "flaky", "reads": ["ws1"], "cmd": '%s -c "import os, sys; p = sys.argv[1]; '
+                              'n = os.path.exists(p); open(p, \'a\').close(); sys.exit(1 if n else 0)" %s' % (PY, counter)})
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("a check that is not deterministic")
+        self.start_services()
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
+        by_id = {c["id"]: c for c in reply["class_a"]["checks"]}
+        self.assertEqual(by_id["flaky"]["status"], "fail")
+        self.assertIn("two answers on the same files (exit 0, then 1)", by_id["flaky"]["tail"])
+        self.assertEqual(by_id["ws1-clean"]["status"], "pass")
+        self.assertEqual(reply["jobs"], [])
+
     def test_a_check_that_edits_a_tracked_file_fails_and_is_named(self):
         self.make_toy()
         cfg = t.toy_config()
@@ -771,6 +824,54 @@ class SignedReceipts(t.Base):
         flat = [x for name, value in args.items() for x in ("--" + name, value)]
         code, out = self.gate("verify-receipt", *flat)
         return code, json.loads(out)
+
+    def lock(self, folder, locked):
+        # What the install does: the gate's account cannot write the key folder.
+        if os.name == "nt":
+            user = os.environ["USERNAME"]
+            action = ["/deny", user + ":(OI)(CI)(W,D,DC)"] if locked else ["/remove:d", user]
+            subprocess.run(["icacls", folder] + action, check=True, capture_output=True)
+        else:
+            os.chmod(folder, 0o555 if locked else 0o755)
+
+    def test_a_key_folder_set_at_install_is_used_only_when_the_gate_cannot_write_it(self):
+        # Owner ruling, 7 December 2026: the key path is set at install time,
+        # outside the gate's home, writable only by an administrator.
+        if os.name != "nt" and os.geteuid() == 0:
+            self.skipTest("an administrator can write any folder; the gate's account must not be one")
+        folder = os.path.join(self.tmp, "admin-only")
+        os.makedirs(folder)
+        self.binary = t._build("gate-keydir", "-ldflags", "-X main.keyDir=" + folder)
+        self.make_toy()
+        pins = self.enrol()                                   # the administrator enrols into the folder
+        self.assertTrue(os.path.isfile(os.path.join(folder, "key.json")))
+        self.assertFalse(os.path.exists(util.p("attestation", "key.json")))
+        self.start_services()
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", self.NONCE)
+        code, results = self.wait(reply)
+        # refused, and the refusal cannot be signed either: nothing ran, nothing is signed
+        self.assertEqual((results[0]["status"], results[0]["steps"]), ("fail", []), results)
+        self.assertIn("can be written by this account", results[0]["reason"])
+        self.assertNotIn("provenance", util.read_json(util.p("jobs", reply["jobs"][0]["job"], "result.json")))
+        self.lock(folder, True)
+        self.addCleanup(self.lock, folder, False)
+        self.write("ws1/src.txt", "two\n")
+        self.commit_all("after the folder was locked")
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", self.NONCE)
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+        code, answer = self.verify(pins, reply["jobs"][0]["job"])
+        self.assertEqual((code, answer["ok"]), (0, True), answer)
+        # the key is gone: the machine counts as enrolled, so every job is refused
+        self.lock(folder, False)
+        os.remove(os.path.join(folder, "key.json"))
+        self.lock(folder, True)
+        self.write("ws1/src.txt", "three\n")
+        self.commit_all("after the key was lost")
+        code, reply = self.run_json("build", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertEqual((results[0]["status"], results[0]["steps"]), ("fail", []), results)
+        self.assertIn("key", results[0]["reason"])
 
     def test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies(self):
         sha = self.make_toy()

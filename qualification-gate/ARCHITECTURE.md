@@ -91,7 +91,13 @@ commit asked for.
 ## What is reused
 
 - **A Class A check** is keyed on its command and the contents of the files it
-  reads. If none of those changed, its earlier pass stands.
+  reads. If none of those changed, its earlier pass stands. When it does run, it
+  runs twice on the same files, and two different answers fail it: a Class A
+  check must be deterministic (owner ruling, 7 December 2026).
+- **A permanent build folder** is reused only if every file in it still has the
+  size, time and mode it was left with, and the build's own products (every
+  file outside Cargo's `deps`, `build`, `incremental` and `.fingerprint`) still
+  have the same SHA-256 (owner ruling, 7 December 2026).
 - **A Class B or build step** is keyed on its inputs. Its stored pass is used
   only if the outputs it produced are still there and still match their
   recorded SHA-256 sums.
@@ -175,6 +181,24 @@ folder).
 | `builds/<repository>/` | The gate's copies of the source, and the permanent build folders. |
 | `leases/` | What the stand-in reads to decide whether a compile is allowed. |
 | `state/`, `logs/`, `bin/` | What is running now, the service logs, and the stand-in binary. |
+| `attestation/` | The receipt key and the enrolment mark, unless the install set a key folder (below). |
+
+`gate trim [--days N]` (RR-8) removes what is older than N days, 14 by default:
+ended jobs, logs, stored outputs, Class A results and verdicts, and a
+workspace's copy and target that was not built in that time. Each is made
+again when next asked for. A receipt whose verdict was trimmed can no longer
+have its Class A digest compared, so consumers check receipts when they are
+admitted. Trim is refused while any job is queued, running or testing. A job
+queued while trim runs can find its target gone and builds it again from cold.
+
+**The install-time key folder.** An install can build the gate with
+`-ldflags "-X main.keyDir=PATH"`, a folder outside the gate's home that only an
+administrator can write. The receipt key and the enrolment mark then live
+there; `gate enrol` is run by the administrator. The machine always counts as
+enrolled, so a missing key refuses every job. The gate does not sign while the
+account it runs as can write that folder; it checks by trying to create a file
+there. That account must therefore not be an administrator, and must be able
+to read the key. This is applied only at checkpoint 6 (`PROTECTION.md`).
 
 A job's `result.json` gives `status` (`pass`, `fail`, `refused`, `cancelled`,
 `interrupted`),
@@ -206,6 +230,9 @@ end on it until it has a result.
 | `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |
 | `commit.go`, `setup.go` | The gate's copies of a commit. |
 | `config.go`, `sign.go` | Step lists and their signatures. |
+| `receipt.go` | Signed receipts, enrolment and the key folder. |
+| `trim.go` | `gate trim`. |
+| `native.go` | The native build tool stand-ins. |
 | `run.go`, `lock.go`, `util.go` | Running a command, locks, shared helpers. |
 | `proc_*.go`, `mem_*.go`, `tokens_*.go` | The parts that differ between Linux, macOS and Windows. |
 
