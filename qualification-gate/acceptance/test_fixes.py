@@ -825,6 +825,61 @@ class SignedReceipts(t.Base):
         code, out = self.gate("verify-receipt", *flat)
         return code, json.loads(out)
 
+    def test_a_receipt_still_verifies_after_another_request_and_a_trim(self):
+        # Owner ruling, 7 December 2026, on the cross-check with RightKit's
+        # shadow consumer: the Class A verdict a receipt names is written once,
+        # at a path keyed by its digest, and gate trim keeps it while the
+        # receipt is kept.
+        sha = self.make_toy()
+        pins = self.enrol()
+        self.start_services()
+
+        def evidence(job):
+            signed = util.read_json(util.p("jobs", job, "result.json"))["provenance"]["payload"]["gate"]
+            with open(signed["classA"], "rb") as fh:
+                raw = fh.read()
+            return signed, raw
+
+        def checks_out(job, nonce):
+            code, answer = self.verify(pins, job, nonce=nonce)
+            self.assertEqual((code, answer["ok"]), (0, True), answer)
+            signed, raw = evidence(job)
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), signed["classASha256"])
+            self.assertEqual(json.loads(raw)["commit"], sha)
+            return signed
+
+        first = "cd" * 32
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", first)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        job1 = reply["jobs"][0]["job"]
+        signed = checks_out(job1, first)
+        rkey = t.commit.repo_key(self.repo)
+        self.assertEqual(os.path.normcase(signed["classA"]),
+                         os.path.normcase(util.p("verdicts", rkey, sha, signed["classASha256"] + ".json")))
+        # a second request on the same commit writes the commit's verdict again
+        second = "ef" * 32
+        code, reply = self.run_json("build", "--workspace", "ws2", "--nonce", second)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        job2 = reply["jobs"][0]["job"]
+        self.assertNotEqual(evidence(job2)[0]["classASha256"], signed["classASha256"])
+        checks_out(job1, first)
+        # every verdict is old; the second job's receipt is not kept, the first's is
+        old = time.time() - 30 * 86400
+        for folder, dirs, files in os.walk(util.p("verdicts")):
+            for name in files:
+                os.utime(os.path.join(folder, name), (old, old))
+        for folder, dirs, files in os.walk(util.p("jobs", job2)):
+            for name in dirs + files:
+                os.utime(os.path.join(folder, name), (old, old))
+        os.utime(util.p("jobs", job2), (old, old))
+        code, out = self.gate("trim")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(util.p("jobs", job2)))
+        self.assertFalse(os.path.exists(util.p("verdicts", rkey, sha + ".json")))
+        checks_out(job1, first)
+
     def lock(self, folder, locked):
         # What the install does: the gate's account cannot write the key folder.
         if os.name == "nt":

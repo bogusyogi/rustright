@@ -83,7 +83,7 @@ The provenance payload:
 | `jobId`, `nonce`, `requestDigest` | Which request this answers |
 | `gate.commit`, `gate.tree` | The exact commit and its tree |
 | `gate.snapshot`, `gate.snapshotUnchanged` | The gate's copy of the commit the steps ran in, and whether every step that ran left it as the commit (the gate compares them after each step) |
-| `gate.classA`, `gate.classASha256` | The Class A verdict the job was admitted on, and the SHA-256 of its bytes when the job ended |
+| `gate.classA`, `gate.classASha256` | The Class A verdict the job was admitted on, and the SHA-256 of its bytes. `gate.classA` is `<GATE_HOME>/verdicts/<repoKey>/<commit>/<classASha256>.json`, written once when the job ends and never rewritten. `gate trim` keeps it as long as a kept receipt names it (owner ruling, 7 December 2026) |
 | `repoKey`, `workspace`, `to` | Repository, workspace and how far it went |
 | `policy.digest` | The step list in force (the digest the job was queued with) |
 | `policy.toolchain` | Digest of the toolchain fingerprints and declared environment the steps were keyed on |
@@ -192,7 +192,7 @@ receipt is made up from a new job"):
 | Consumer | Expects | This gate signs |
 | --- | --- | --- |
 | `qualification-verify.mjs` | One job per stage command, matched by `payload.request.requestedArgv`, `request.workspace` and `request.workspaceRoot` | One job per request, its steps in `result.steps`; the request is `requestDigest` over repository, commit, workspace, stage and nonce, and the commands are fixed by `policy.digest` |
-| `qualification-verify.mjs` | A Class A verdict file named `class-a-<sha12>-…` | `verdicts/<repository>/<commit>.json`, by path and digest (`gate verdict-path`) |
+| `qualification-verify.mjs` | A Class A verdict file named `class-a-<sha12>-…` | `verdicts/<repoKey>/<commit>/<classASha256>.json`, by path and digest; written once (`gate verdict-path` prints the commit's latest verdict, which is rewritten) |
 | `gate-release-admission.mjs`, `app-acceptance-admission.mjs` | `command` one of `clippy`, `test`, `build`, `check`, `doc` (the previous broker's one Cargo command per job) | `command` is the stage the request went to: `check`, `b`, `build` or `package` |
 | `gate-release-admission.mjs` | The nonce `contractJobNonce({runId, sealedSha256, step, call})` per job | Whatever nonce the request carried: the door passes that value with `--nonce` |
 
@@ -221,7 +221,7 @@ Linux, Windows and macOS.
 | Row | Consumer at `bcb050c89` | Producer | Result |
 | --- | --- | --- | --- |
 | One receipt per job, not per cargo command | Verifies one job against the retained request, the sealed policy digest and the expected step names in order (`b:1`, `build:1`), each `pass` or `cached` with a 64-hex `inputs` | One job per request, `result.steps[]` by name, `policy.digest` | Matches |
-| Class A file name | Path must end `/verdicts/<repoKey>/<commit>.json`; bytes read by path, SHA-256 compared to `gate.classASha256`, then schema, commit, tree, repoKey, workspace `.`, status, policy digest and checks compared | `gate.classA` = that path, `gate.classASha256` = digest of the file when the job ended | **Mismatch, see below**: matches for the newest job on a commit only |
+| Class A file name | Path must end `/verdicts/<repoKey>/<commit>.json`; bytes read by path, SHA-256 compared to `gate.classASha256`, then schema, commit, tree, repoKey, workspace `.`, status, policy digest and checks compared | `gate.classA` = that path, `gate.classASha256` = digest of the file when the job ended Mismatch at `7cfd820`, fixed on the producer side (below). The consumer's path check must now accept `/verdicts/<repoKey>/<commit>/<classASha256>.json` |
 | Stage names in the claim's `command` | `command` must equal the retained `to` (`check`, `b`, `build`, `package`) | `command` = the request's `to` | Matches (a claim for `b` offered as `build` refused, `request`) |
 | Nonce bound to the request | The retained nonce, any non-empty string, inside the recomputed request digest and compared in payload and claim; no per-job `contractJobNonce` | Signs the `--nonce` the request carried | Matches (wrong nonce refused in job and claim) |
 | Exact commit | Compared in the signed payload, the open fields and the claim | Signed in both | Matches (refused: `job answers a different request`; claim: `evidence`) |
@@ -242,8 +242,26 @@ same commit, or after a trim. In the scratch run, the first job verified,
 then a second request on the same commit was made, and the first job's receipt
 was refused. The producer binds a file that does not stay as it was. The
 consumer needs it to stay. Either the producer keeps the bytes a receipt names
-unchanged, or the consumer verifies at job end only. That is an owner decision
-across both repositories; neither side has been changed.
+unchanged, or the consumer verifies at job end only. **Resolved on the producer side** (owner ruling, 7 December 2026). A receipt
+now names a copy of the verdict at a path keyed by its digest,
+`verdicts/<repoKey>/<commit>/<classASha256>.json`. The copy is written once and
+never rewritten, and `gate trim` keeps every verdict a kept receipt names. The
+commit's own `verdicts/<repoKey>/<commit>.json` is still rewritten on each
+request; it is the gate's admission record and what `gate verdict-path` prints,
+and no receipt names it.
+
+Regression: `SignedReceipts.test_a_receipt_still_verifies_after_another_request_and_a_trim`
+verifies job 1, makes a second request on the same commit, trims (job 2 and
+every unnamed verdict removed), and verifies job 1 again. Mutations
+`receipt-names-the-rewritten-verdict` and `trim-removes-a-kept-receipts-verdict`.
+
+**What the consumer must change, and only this.** At `bcb050c89` it requires the
+path to end `/verdicts/<repoKey>/<commit>.json`, so it now refuses every new
+receipt (`Class A verdict is not the requested repository and commit`). With that
+one check changed to end `/verdicts/<repoKey>/<commit>/<classASha256>.json`, in a
+scratch copy outside RightKit, the scratch run above passes every row. That
+includes the first job verified again after a second request on the same commit.
+RightKit itself was not changed.
 
 ## Legion
 
@@ -251,5 +269,5 @@ The handoff names Legion's C04, C05 and C08 and its evidence rungs R0 to R3. The
 definitions are not in this repository or its history, so this page does not map
 fields to them; the agent working on Legion holds that mapping. What this page
 fixes is the producer side: the statements, their bytes, the pins, the endings and
-how to correlate them. The Class A verdict (`verdicts/<repository>/<commit>.json`,
-`rightkit.class-a-verdict/1`) is still unsigned.
+how to correlate them. The Class A verdict (`verdicts/<repoKey>/<commit>/<sha256>.json` as a receipt
+names it, `rightkit.class-a-verdict/1`) is still unsigned; its digest is signed.

@@ -140,12 +140,14 @@ func encodeJSON(v any) []byte {
 }
 
 // writeJSON writes a whole file or none of it.
-func writeJSON(path string, v any) error {
+func writeJSON(path string, v any) error { return writeBytes(path, encodeJSON(v)) }
+
+func writeBytes(path string, raw []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.tmp.%d.%s", path, os.Getpid(), randomHex(3))
-	if err := os.WriteFile(tmp, encodeJSON(v), 0o644); err != nil {
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
 		return err
 	}
 	err := settled(func() error { return os.Rename(tmp, path) })

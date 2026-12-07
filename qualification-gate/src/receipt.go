@@ -257,11 +257,17 @@ func attest(job, result M) error {
 	}
 	// The copy every step ran in, and whether each step left it as the
 	// commit (checked after each step that ran); and the Class A verdict
-	// the job was admitted on, by its digest.
-	verdict := p("verdicts", str(job, "repo_key"), str(job, "commit")+".json")
-	raw, err := os.ReadFile(verdict)
+	// the job was admitted on, by its digest. The receipt names a copy kept
+	// at a path keyed by that digest: written once, never rewritten, and kept
+	// by gate trim while this receipt is.
+	raw, err := os.ReadFile(p("verdicts", str(job, "repo_key"), str(job, "commit")+".json"))
+	digest := either(err == nil, sha256Hex(raw), "")
+	verdict := p("verdicts", str(job, "repo_key"), str(job, "commit"), digest+".json")
+	if err == nil && !exists(verdict) {
+		err = writeBytes(verdict, raw)
+	}
 	gate := M{"commit": str(job, "commit"), "tree": tree, "snapshot": str(result, "snapshot"), "snapshotUnchanged": unchanged,
-		"classA": verdict, "classASha256": either(err == nil, sha256Hex(raw), "")}
+		"classA": either(err == nil, verdict, ""), "classASha256": either(err == nil, digest, "")}
 	ms := func(v any) any {
 		if f, ok := v.(float64); ok {
 			return int64(f * 1000)

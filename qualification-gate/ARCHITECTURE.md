@@ -176,7 +176,8 @@ folder).
 | `owner/` | The owner's step lists and their signatures. |
 | `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
 | `jobs/<job>/` | One job's logs and its `result.json`. |
-| `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit. |
+| `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit, rewritten on each request. |
+| `verdicts/<repository>/<commit>/<sha256>.json` | The verdict a receipt names, keyed by its digest, written once and kept by `gate trim` while that receipt is kept. |
 | `cache/`, `artifacts/` | Stored passes, and the sums of the outputs they stand on. |
 | `builds/<repository>/` | The gate's copies of the source, and the permanent build folders. |
 | `leases/` | What the stand-in reads to decide whether a compile is allowed. |
