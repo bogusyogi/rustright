@@ -71,9 +71,10 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
 - An owner's list can be signed. With an owner key in place, an unsigned or
   altered list is refused.
 - A `gate.json` inside the commit is used only when the gate was started with
-  owner-only mode switched off (`GATE_OWNER_ONLY=0`), no owner key is
-  installed, and the repository has no owner list. On the Dell and the Mac
-  each repository carries its list this way, unsigned (`DECISIONS.md`, G10).
+  owner-only mode switched off (`GATE_OWNER_ONLY=0`) and the repository has
+  no owner list. An owner key governs the owner lists only. On the Dell and the
+  Mac each app carries its list this way, unsigned, and the gate's own list is
+  an owner list under the key (`DECISIONS.md`, G10).
 - Every compile step must use the release profile. A list that asks for
   another profile is refused when it is loaded, and a script that tries is
   refused at the compiler.
@@ -183,7 +184,7 @@ folder).
 
 | Folder | Holds |
 | --- | --- |
-| `owner/` | Owner step lists and their signatures, if any (none under G10). |
+| `owner/` | Owner step lists and their signatures (under G10, the gate's own). |
 | `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
 | `jobs/<job>/` | One job's logs and its `result.json`. |
 | `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit, rewritten on each request. |

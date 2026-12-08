@@ -71,22 +71,23 @@ on the Mac the grant in 8); the install agent does the rest.
    read them back from the machine later.
 4. **Step lists.** Each repository carries its step list as `gate.json` in the
    commit, unsigned (`DECISIONS.md`, G10). Start both services with
-   `GATE_OWNER_ONLY=0`, and do not give them `GATE_OWNER_KEY`. As the code
-   stands, a commit's `gate.json` is read only when all of these hold:
-   - the services have `GATE_OWNER_ONLY=0` and no `GATE_OWNER_KEY`, and there
-     is no `<GATE_HOME>/owner.pub`. An owner key given to the services turns
-     commit lists off for every repository;
-   - the repository has no list in `<GATE_HOME>/owner`. An owner list always
-     wins, and on a machine that has had an owner key
-     (`<GATE_HOME>/attestation/owner-key-seen`) one with no key is refused.
-     Move old owner lists and their `.sig` files out of that folder, as
-     evidence, and leave the marker.
+   `GATE_OWNER_ONLY=0`. The one exception is the gate's own repository: its
+   list stays in `<GATE_HOME>/owner/<repository>.json` with its `.sig`, and
+   the services are given the owner's public key with `GATE_OWNER_KEY=<path>`.
+   Put the key outside the gate's home, readable but not writable by the gate's
+   account. The private key stays where G8 put it, so signing the gate's list
+   takes a UAC click or the owner's sudo password.
+   - A repository with a list in `<GATE_HOME>/owner` uses that list, which must
+     be signed. It never falls back to `gate.json`. Move every other owner
+     list and its `.sig` out of that folder, keeping them as evidence.
+   - Any other repository uses the `gate.json` of the commit asked for.
 
    `gate doctor` then says "gate.json in a commit is accepted where there is no
-   owner list", and a job's `result.json` names its source as
-   `commit: gate.json`. The owner's private key stays where G8 put it and is
-   not given to the services. Whether a step that signs a release stays under
-   that key is not ruled (G10); until it is, no step list is owner-signed.
+   owner list". A job's `result.json` names its source as `commit: gate.json`,
+   or `owner: <path>` for the gate's own repository. Gates built before
+   `d84ab75` refuse every `gate.json` while an owner key is installed; on
+   those, leave `GATE_OWNER_KEY` unset (orthic #25). Whether a step that signs a
+   release stays under the owner's key is not ruled (G10, orthic #29).
 5. **The home.** Leave `GATE_HOME` at its default (`.simple-gate` in the gate
    account's home folder), or set it for that account. Do not reuse the trial's home.
 6. **Stand-ins.** As the build account: `gate standin install`, then

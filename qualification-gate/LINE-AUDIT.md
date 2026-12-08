@@ -179,6 +179,8 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   as the parent; the real parent still is. The mutation check runs on Linux
   only, so this Windows-only code is held by the Windows test job, not by a
   mutation. +23 lines: **7,066**, leaving 34.
+- Not from this audit: G10's owner key governing owner lists only (`config.go`,
+  `resolveConfig`), +2 comment lines: **7,068**, leaving 32.
 - Not built: the high case of 4b (binding the lease's root by creation time),
   RR-7 (c) (waits for measurement), the JUDGEMENT cuts.
 - rustright#2 also asked for `serve` and `broker` to fail fast when macOS holds

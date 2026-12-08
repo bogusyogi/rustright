@@ -115,20 +115,24 @@ first" below.
 App builds need no signature from the owner. Each repository carries its step
 list as `gate.json` in the commit, so the list is in that repository's git
 history. The gate reads it in its existing mode with owner-only switched off.
-The gate's code does not change for this. Under the code as it is
-(`src/config.go` `resolveConfig`, `src/sign.go` `verifyOwnerList`), a commit's
-`gate.json` is read only when:
+A commit's `gate.json` is read when the services are started with
+`GATE_OWNER_ONLY=0` and the repository has no list in `<GATE_HOME>/owner`
+(`src/config.go`, `resolveConfig`). An owner list always wins, and with an
+owner key installed it must carry the owner's signature (`src/sign.go`,
+`verifyOwnerList`). So the gate's own list stays under the key ("The only thing
+that should be built with the key is the gate") while every app uses its
+`gate.json`.
 
-- the services are started with `GATE_OWNER_ONLY=0`;
-- they are not given `GATE_OWNER_KEY`, and there is no `<GATE_HOME>/owner.pub`;
-- the repository has no list in `<GATE_HOME>/owner`, because an owner list
-  always wins. On a machine that has had an owner key, an owner list with no
-  key is refused.
+Until 9 December an installed owner key turned commit lists off for every
+repository, which left the gate unable to build itself with the key off. It is
+fixed in commit `d84ab75`, with test
+`TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest` and mutation
+`owner-key-turns-commit-lists-off`.
 
-Not ruled: whether a step that signs a release stays under the owner's key.
-It is left as it is. As the code stands, an owner key given to the services
-turns commit lists off for every repository on the machine. A commit's
-`gate.json` may carry a `signs` pin (`RECEIPTS.md`, "Authority inside a job").
+Not ruled: whether a step that signs a release stays under the owner's key. It
+is left as it is: a commit's `gate.json` may carry a `signs` pin (`RECEIPTS.md`,
+"Authority inside a job"), and an owner list may too. The question is with the
+owner (orthic #29).
 
 ## The R2.2 rulings that bind the producer
 
