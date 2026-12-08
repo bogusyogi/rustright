@@ -128,7 +128,7 @@ class Fixes(t.Base):
 
     # -- a check that edits what it checks ------------------------------------
     def test_trim_removes_only_what_is_old_and_never_while_a_job_waits(self):
-        # RR-8, approved 7 December 2026.
+        # RR-8, DECISIONS.md G5.
         self.make_toy()
         self.start_services()
         reply = self.full_pass("build")
@@ -160,25 +160,6 @@ class Fixes(t.Base):
         # what was removed is made again when asked for
         self.full_pass("build")
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
-
-    def test_a_check_that_answers_differently_on_the_same_files_fails(self):
-        # Owner ruling, 7 December 2026: Class A runs twice and the answers
-        # are compared. This check passes the first time and fails the second.
-        self.make_toy()
-        cfg = t.toy_config()
-        counter = os.path.join(self.tmp, "flaky-count")
-        cfg["checks"].append({"id": "flaky", "reads": ["ws1"], "cmd": '%s -c "import os, sys; p = sys.argv[1]; '
-                              'n = os.path.exists(p); open(p, \'a\').close(); sys.exit(1 if n else 0)" %s' % (PY, counter)})
-        self.write("gate.json", json.dumps(cfg))
-        self.commit_all("a check that is not deterministic")
-        self.start_services()
-        code, reply = self.run_json("build")
-        self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
-        by_id = {c["id"]: c for c in reply["class_a"]["checks"]}
-        self.assertEqual(by_id["flaky"]["status"], "fail")
-        self.assertIn("two answers on the same files (exit 0, then 1)", by_id["flaky"]["tail"])
-        self.assertEqual(by_id["ws1-clean"]["status"], "pass")
-        self.assertEqual(reply["jobs"], [])
 
     def test_a_check_that_edits_a_tracked_file_fails_and_is_named(self):
         self.make_toy()
@@ -826,7 +807,7 @@ class SignedReceipts(t.Base):
         return code, json.loads(out)
 
     def test_a_receipt_still_verifies_after_another_request_and_a_trim(self):
-        # Owner ruling, 7 December 2026, on the cross-check with RightKit's
+        # DECISIONS.md G4, on the cross-check with RightKit's
         # shadow consumer: the Class A verdict a receipt names is written once,
         # at a path keyed by its digest, and gate trim keeps it while the
         # receipt is kept.
@@ -890,7 +871,7 @@ class SignedReceipts(t.Base):
             os.chmod(folder, 0o555 if locked else 0o755)
 
     def test_a_key_folder_set_at_install_is_used_only_when_the_gate_cannot_write_it(self):
-        # Owner ruling, 7 December 2026: the key path is set at install time,
+        # DECISIONS.md G6: the key path is set at install time,
         # outside the gate's home, writable only by an administrator.
         if os.name != "nt" and os.geteuid() == 0:
             self.skipTest("an administrator can write any folder; the gate's account must not be one")

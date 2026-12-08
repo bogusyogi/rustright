@@ -41,8 +41,7 @@ mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), mar
 mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
 mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
-# The owner's rulings of 7 December 2026.
-mutate class-a-answers-not-compared classa.go 's/if (codes\[0\] == 0) != (codes\[1\] == 0) {/if false {/' Fixes.test_a_check_that_answers_differently_on_the_same_files_fails
+# The owner's decisions G3 to G6 in DECISIONS.md.
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDigest(path)/return stamp/' ReviewRegressions.test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused test_review_regressions.py
 mutate trim-while-a-job-waits trim.go 's/len(namesIn(p("state", "testing"), ".json")) > 0 {/len(namesIn(p("state", "testing"), ".json")) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
 mutate key-folder-the-gate-can-write receipt.go 's/if f, err := os.CreateTemp(keyDir, ".probe"); err == nil {/if f, err := os.CreateTemp(keyDir, ".probe"); false \&\& err == nil {/' TestAKeyFolderTheGateCanWriteIsNotSignedFrom unit

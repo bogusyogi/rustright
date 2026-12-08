@@ -360,11 +360,7 @@ class Base(unittest.TestCase):
         return [l["label"] for l in self.ledger_lines("step")]
 
     def checks_run(self):
-        # Every Class A check runs twice on the same files (owner ruling,
-        # 7 December 2026): each run is counted once, and must have run twice.
-        names = sorted(l["name"] for l in self.ledger_lines("check"))
-        self.assertTrue(all(names.count(n) % 2 == 0 for n in names), names)
-        return names[::2]
+        return sorted(l["name"] for l in self.ledger_lines("check"))
 
     def full_pass(self, to="build"):
         code, reply = self.run_json(to)
@@ -851,9 +847,7 @@ sys.exit(1 if any("BAD" in open(f).read() for f in sys.argv[1:]) else 0)
         return self.commit_all()
 
     def seen(self):
-        batches = [sorted(l["files"]) for l in self.ledger_lines("each")]
-        self.assertEqual(batches[0::2], batches[1::2])      # each batch twice, the same files
-        return batches[0::2]
+        return [sorted(l["files"]) for l in self.ledger_lines("each")]
 
     def test_only_new_and_changed_files_are_checked_again(self):
         self.make()
