@@ -142,10 +142,14 @@ operation, and to the process the gate started. A compile step may compile
 and a package step that names a sealed signing program may sign; one never
 stands in for the other. Signing is narrower still: a place in the tree is
 not authority to sign, because the repository's own code runs there too.
-A step that signs is started without a shell, as plain words that name the
-sealed program (or the script its first word runs), whose digest the gate
-checks just before it starts. Only that process may sign; anything it starts
-is refused. It must ask the gate itself, not through a shell.
+A step that signs is started without a shell, as plain words. Its `signs`
+pins, by absolute path and SHA-256, every program the gate starts for it: the
+sealed program, or an interpreter and then the sealed script it runs, as the
+command's first words in that order. An interpreter is pinned too, because it
+is the process the gate starts and lets sign; it is never looked up on `PATH`.
+The gate checks every digest just before the step starts. Only that process may
+sign; anything it starts is refused. It must ask the gate itself, not through a
+shell.
 
 Native build tools (`xcodebuild`, `gradle`, `cmake`, `clang`, `clang++`,
 `cl`, `msbuild`) have stand-ins too. `gate standin install` puts them in

@@ -1147,7 +1147,7 @@ class CallerBoundAuthority(t.Base):
     process tree of the step it started, for that step's job, stage and
     operation, while the step runs. Only the sealed signing program signs."""
 
-    def make(self, sealed_digest=None):
+    def make(self, sealed_digest=None, python_digest=None):
         self.write("tools/check.py", t.CHECK_PY)
         self.write("tools/ask.py", ASK_PY)
         self.write("ws1/src.txt", "one\n")
@@ -1163,9 +1163,15 @@ class CallerBoundAuthority(t.Base):
                                "b": [ask % "compile"],
                                "build": [ask % "sign"],
                                "package": [{"cmd": '%s "%s" "%s" sign "%s"' % (t.PY, self.signer, self.binary, self.answers),
-                                            "signs": {"program": self.signer, "sha256": digest}}]}]}
+                                            "signs": [{"program": sys.executable, "sha256": python_digest or self.sha(sys.executable)},
+                                                      {"program": self.signer, "sha256": digest}]}]}]}
         self.write("gate.json", json.dumps(cfg, indent=1))
         return self.commit_all("asks")
+
+    @staticmethod
+    def sha(path):
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
 
     def answered(self):
         with open(self.answers) as fh:
@@ -1242,17 +1248,42 @@ class CallerBoundAuthority(t.Base):
                          ("fail", "fail", "not-the-sealed-signer"))
         self.assertEqual([a["op"] for a in self.answered()], ["compile", "sign"])   # the signer never ran
 
+    def test_an_interpreter_that_is_not_pinned_is_refused(self):
+        # A script's interpreter is the process the gate starts and lets sign,
+        # so 'signs' must pin it too, not leave it to whatever is first on PATH.
+        self.make()
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["workspaces"][0]["package"][0]["signs"] = cfg["workspaces"][0]["package"][0]["signs"][1]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("the sealed script pinned, its interpreter not")
+        self.start_services(broker=False)
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        self.assertEqual(reply["status"], "bad-config", reply)
+        self.assertIn("the programs 'signs' pins as its first words", " ".join(reply["problems"]))
+
+    def test_an_interpreter_that_is_not_the_pinned_one_does_not_run(self):
+        self.make(python_digest="0" * 64)
+        self.start_services()
+        code, reply = self.run_json("package", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        package = [s for s in results[0]["steps"] if s["name"] == "package:1"][0]
+        self.assertEqual((results[0]["status"], package["status"], package["reason"]),
+                         ("fail", "fail", "not-the-sealed-signer"))
+        self.assertIn(sys.executable, package["tail"])
+        self.assertEqual([a["op"] for a in self.answered()], ["compile", "sign"])   # the signer never ran
+
     def test_signs_is_only_for_a_package_step_with_an_absolute_program(self):
         self.make()
         cfg = json.loads(self.read(self.repo, "gate.json"))
         cfg["workspaces"][0]["build"] = [dict(cfg["workspaces"][0]["package"][0])]
-        cfg["workspaces"][0]["package"][0]["signs"]["program"] = "sealed/sign.py"
+        cfg["workspaces"][0]["package"][0]["signs"][1]["program"] = "sealed/sign.py"
         self.write("gate.json", json.dumps(cfg, indent=1))
         self.commit_all("signs in the wrong places")
         self.start_services()
         code, reply = self.run_json("package", "--workspace", "ws1")
         self.assertEqual(reply["status"], "bad-config", reply)
-        self.assertEqual(len([p for p in reply["problems"] if "'signs'" in p]), 2, reply["problems"])
+        refused = {p.split(":")[0] for p in reply["problems"] if "'signs'" in p}
+        self.assertEqual(refused, {"workspaces[0].build[0]", "workspaces[0].package[0]"}, reply["problems"])
 
 
 # RightKit's consumers, run on a real receipt: its own signature layer

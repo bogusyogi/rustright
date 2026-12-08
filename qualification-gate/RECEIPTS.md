@@ -170,10 +170,13 @@ For a consumer:
 step, answers with the job, workspace, commit and stage it is bound to, or
 refuses. An operation is allowed only to a process inside the process tree of the
 step the gate started, for the operation that step was given, while the step
-runs. A package step may sign only if the owner's step list names its signing
-program by absolute path and SHA-256 (`"signs": {"program", "sha256"}`); the gate
-checks that digest before the step starts, and starts the step without a shell,
-so the process it starts is that program. Only that process may sign: a process
+runs. A package step may sign only if the owner's step list pins, by absolute
+path and SHA-256, every program the gate starts for it: `"signs": {"program",
+"sha256"}` for a program run directly, or `"signs": [{"program", "sha256"},
+{"program", "sha256"}]` for an interpreter and then its sealed script, named in
+that order as the command's first words. The gate checks every digest before the
+step starts, and starts the step without a shell, so the process it starts is the
+pinned program. Only that process may sign: a process
 it starts, such as a bundler or a build script from the repository, is refused
 even though it is inside the authorised step. The signing program asks
 `gate authorize` directly, not through a shell.

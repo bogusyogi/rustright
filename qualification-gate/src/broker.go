@@ -106,15 +106,14 @@ func copyOutputs(target string, step planStep) string {
 	return ""
 }
 
-// sealedSigner checks, just before a signing step runs, that the program it
-// names is the sealed one the owner's list gives the digest of.
+// sealedSigner checks, just before a signing step runs, that every program it
+// starts is the one the owner's list gives the digest of.
 func sealedSigner(step planStep) string {
-	if len(step.Signs) == 0 {
-		return ""
-	}
-	raw, err := os.ReadFile(step.Signs[0])
-	if got := sha256Hex(raw); err != nil || got != step.Signs[1] {
-		return fmt.Sprintf("%s is not the sealed signing program the step list names (%v, sha256 %s)", step.Signs[0], err, got)
+	for i := 0; i+1 < len(step.Signs); i += 2 {
+		raw, err := os.ReadFile(step.Signs[i])
+		if got := sha256Hex(raw); err != nil || got != step.Signs[i+1] {
+			return fmt.Sprintf("%s is not the sealed signing program the step list names (%v, sha256 %s)", step.Signs[i], err, got)
+		}
 	}
 	return ""
 }

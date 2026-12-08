@@ -115,10 +115,11 @@ fix is made:
 ## Open, and not this repository's
 
 - **The sealed RightKit copy.** R2.2 asks what installs it now that the old
-  installer is gone. On the gate's side, a package step that signs names the
-  sealed program by absolute path and SHA-256 in the owner's step list
-  (`"signs": {"program", "sha256"}`). The gate checks that digest before it
-  starts the program. Installing that copy, and choosing its path, belongs to
+  installer is gone. On the gate's side, a package step that signs pins, in the
+  owner's step list, every program the gate starts for it, by absolute path and
+  SHA-256: the sealed program, or the interpreter (for example `node`) and then
+  the sealed script (`RECEIPTS.md`, "Authority inside a job"). The gate checks
+  every digest before it starts the step. Installing that copy, and choosing its path, belongs to
   the RightKit migration. The path and the digest go into the owner step list
   of Phase 1 step 6 and Phase 2.
 - **Dell profile paths.** RightKit's `docs/ASSEMBLED-APP.md` (G7) notes that in

@@ -45,8 +45,9 @@ type Step struct {
 	Cmd     string   `json:"cmd"`
 	Outputs []string `json:"outputs"`
 	Reads   []string `json:"reads,omitempty"`
-	// Signs names the sealed signing program a package step runs, by its
-	// absolute path and SHA-256. Only such a step may sign, and only that program.
+	// Signs pins, as path then SHA-256, every program a package step starts:
+	// the sealed program, or an interpreter and its sealed script. Only the
+	// program the gate starts may sign.
 	Signs []string `json:"signs,omitempty"`
 }
 
@@ -214,15 +215,28 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 			}
 		}
 		step := Step{Cmd: strings.TrimSpace(cmd), Outputs: outputs}
-		if signs, given := obj["signs"].(map[string]any); given || obj["signs"] != nil {
-			program, _ := signs["program"].(string)
-			sum, _ := signs["sha256"].(string)
-			if !strings.HasSuffix(where, ".package") || !filepath.IsAbs(program) || len(sum) != 64 || !isLeaseName(sum[:32]) {
-				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is a package step's {\"program\": absolute path, \"sha256\": its digest}", where, i))
-			} else if w := words(step.Cmd); w == nil || !(w[0] == program || len(w) > 1 && w[1] == program) {
-				*problems = append(*problems, fmt.Sprintf("%s[%d]: a step that signs is run without a shell: plain words, \"double quotes\" around a word with spaces, and the sealed program as its first word or the script its first word runs", where, i))
+		// 'signs' pins every program the step starts: the sealed program, or an
+		// interpreter and then the sealed script it runs, each by its digest.
+		if raw, given := obj["signs"]; given {
+			pins, _ := raw.([]any)
+			if one, ok := raw.(map[string]any); ok {
+				pins = []any{one}
 			}
-			step.Signs = []string{program, sum}
+			w := words(step.Cmd)
+			for n, pin := range pins {
+				m, _ := pin.(map[string]any)
+				program, _ := m["program"].(string)
+				sum, _ := m["sha256"].(string)
+				if !strings.HasSuffix(where, ".package") || n > 1 || !filepath.IsAbs(program) || len(sum) != 64 || !isLeaseName(sum[:32]) || !isLeaseName(sum[32:]) {
+					*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is a package step's {\"program\": absolute path, \"sha256\": its digest}, or two: an interpreter, then its script", where, i))
+				} else if w == nil || len(w) <= n || w[n] != program {
+					*problems = append(*problems, fmt.Sprintf("%s[%d]: a step that signs is run without a shell: plain words, \"double quotes\" around a word with spaces, and the programs 'signs' pins as its first words, in order", where, i))
+				}
+				step.Signs = append(step.Signs, program, sum)
+			}
+			if len(pins) == 0 {
+				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' pins no program", where, i))
+			}
 		}
 		if withReads {
 			step.Reads = parseReads(obj["reads"], fmt.Sprintf("%s[%d]", where, i), problems)

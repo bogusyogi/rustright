@@ -18,7 +18,8 @@ work in section 4 are costed only, not built.
 branch, single-use wrappers with fixed arguments, a stale comment), 26 more by
 judgement. RR-7 (c) costs about 12 to 60 lines, the Windows PID-reuse fix about 18
 to 30, the item 3 glue 0 to about 3. The low and middle cases fit within the cap
-on the SAFE cuts alone; the high case does not, even with every JUDGEMENT cut.
+on the SAFE cuts alone (the middle one exactly, after the `signs` pin); the high
+case does not, even with every JUDGEMENT cut.
 RR-7 (c) waits for measurement (R2.2, `DECISIONS.md` R1).
 
 ## 1. Files
@@ -141,12 +142,19 @@ Recommended: in proc_windows.go `procOf`, after finding pid's entry, read the cr
 
 ## 5. Does the SAFE total cover it?
 
-Room before cuts: 7,100 - 7,086 = 14. The `signs` pin of 8 December (about 8 lines; see `HANDOFF.md`) is taken from that room, leaving **6**. After the SAFE cuts: 6 + 55 = **61**.
+Room before cuts: 7,100 - 7,086 = 14. The `signs` pin of 8 December (13 lines,
+`config.go` and `broker.go`; see `HANDOFF.md`) took 13 of them: production is
+7,099, leaving **1**. After the SAFE cuts: 1 + 55 = **56**.
 
-| Case | 4a | 4b | 4c | Need | Left (61 - need) |
+| Case | 4a | 4b | 4c | Need | Left (56 - need) |
 |---|---:|---:|---:|---:|---:|
-| Low | 12 | 18 | 0 | 30 | +31 |
-| Mid (4a jobserver pass-through + k tokens on one platform ~35, 4b ~18, 4c 3) | 35 | 18 | 3 | 56 | +5 |
-| High | 60 | 30 | 3 | 93 | **-32** |
+| Low | 12 | 18 | 0 | 30 | +26 |
+| Mid (4a jobserver pass-through + k tokens on one platform ~35, 4b ~18, 4c 3) | 35 | 18 | 3 | 56 | 0 |
+| High | 60 | 30 | 3 | 93 | **-37** |
 
-With every JUDGEMENT cut too (61 + 26 = 87): the high case is still 6 over. So: low and mid fit inside the cap on SAFE cuts alone; the full high case (finer scheduling for all native tools on both platforms plus root binding) does not, even with the JUDGEMENT cuts, without raising the cap (which G7 forbids) or finding ~6-32 more.
+With every JUDGEMENT cut too (56 + 26 = 82): the high case is still 11 over. So
+the low case fits on the SAFE cuts alone and the middle case exactly; the full
+high case (finer scheduling for all native tools on both platforms, plus binding
+the step's root process) does not, even with the JUDGEMENT cuts. The cap is not
+raised (G7), so the high case would need about 11 to 37 more lines found, or a
+smaller RR-7 (c) once measurement says what it must do.
