@@ -748,6 +748,40 @@ func TestASignedOwnerListIsRequiredOnceAKeyIsInstalled(t *testing.T) {
 	}
 }
 
+// 9 December 2026 (G10). An owner key turned commit lists off for every
+// repository, so the gate's own signed list and the apps' gate.json could not
+// both be used on one machine. With owner-only off, the key now governs the
+// owner lists there are, and only those.
+func TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("GATE_OWNER_ONLY", "0")
+	ensureHome()
+	public, private, _ := ed25519.GenerateKey(nil)
+	der, _ := x509.MarshalPKIXPublicKey(public)
+	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
+	r := newRepo(t)
+	r.write(configFile, `{"checks": [{"id": "from-the-commit", "cmd": "echo"}]}`)
+	sha := r.commit()
+	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "commit: "+configFile || cfg.Checks[0].ID != "from-the-commit" {
+		t.Fatalf("a repository with no owner list did not get its gate.json: %q, %v", source, err)
+	}
+	list, _ := ownerPath(r.dir)
+	raw := []byte(`{"checks": [{"id": "from-the-owner", "cmd": "echo"}]}`)
+	_ = os.WriteFile(list, raw, 0o644)
+	if _, source, err := resolveConfig(r.dir, sha); err == nil {
+		t.Fatalf("an unsigned owner list was passed over or taken, from %q", source)
+	}
+	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
+	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "owner: "+list || cfg.Checks[0].ID != "from-the-owner" {
+		t.Fatalf("the signed owner list was not the one in force: %q, %v", source, err)
+	}
+	t.Setenv("GATE_OWNER_ONLY", "")
+	_ = os.Remove(list)
+	if _, _, err := resolveConfig(r.dir, sha); err == nil || !strings.Contains(err.Error(), "owner step lists only") {
+		t.Fatalf("with owner-only on, gate.json was taken: %v", err)
+	}
+}
+
 // The release-only rule on the compiler call itself, so that a script
 // cannot get round the rule the step list is held to.
 func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *testing.T) {

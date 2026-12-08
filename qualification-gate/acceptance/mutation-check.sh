@@ -127,4 +127,6 @@ mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == 
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
 mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(int(pid))$/\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
+# G10: the owner key governs only the owner lists there are.
+mutate owner-key-turns-commit-lists-off config.go 's/^\tif ownerOnly() {$/\tif ownerOnly() || exists(ownerKeyPath()) {/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

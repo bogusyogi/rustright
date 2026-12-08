@@ -5,7 +5,9 @@
 // commit and a stage, so a commit cannot change what is checked.
 //
 // A gate started with GATE_OWNER_ONLY=0 also accepts gate.json read from the
-// commit itself, for a repository that has no owner list.
+// commit itself, for a repository that has no owner list, with or without an
+// owner key: the key then governs only the owner lists there are
+// (DECISIONS.md G10).
 package main
 
 import (
@@ -543,7 +545,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		}
 		return cfg, "owner: " + path, nil
 	}
-	if ownerOnly() || os.Getenv("GATE_OWNER_KEY") != "" || exists(ownerKeyPath()) {
+	if ownerOnly() {
 		return nil, "", fmt.Errorf("this gate runs owner step lists only, and there is none at %s. "+
 			"Put the repository's step list there. (A gate started with GATE_OWNER_ONLY=0 "+
 			"also accepts %s from the commit.)", path, configFile)
