@@ -98,6 +98,38 @@ From the owner's record (entries G1, G8 and G9 there), as they bear on `INSTALL.
   archive and no rollback to it. Its code is in RustRight's git history, and if
   the new gate breaks, we fix forward."
 
+## 9 December 2026
+
+### G10. App step lists live in each repository, unsigned
+
+The owner chose "B. Lists live in each repo (recommended)": "B". Before that:
+
+> The only thing that should be built with the key is the gate. No other app
+> builds require my key. I'm not going to put commands for every time the
+> fucking agents have to build.
+
+(9 December 2026, 02:34 to 02:37 ICT, in the orchestration chat. Recorded as G10
+in the owner's record.) It replaces R1's "The owner signs step lists by hand at
+first" below.
+
+App builds need no signature from the owner. Each repository carries its step
+list as `gate.json` in the commit, so the list is in that repository's git
+history. The gate reads it in its existing mode with owner-only switched off.
+The gate's code does not change for this. Under the code as it is
+(`src/config.go` `resolveConfig`, `src/sign.go` `verifyOwnerList`), a commit's
+`gate.json` is read only when:
+
+- the services are started with `GATE_OWNER_ONLY=0`;
+- they are not given `GATE_OWNER_KEY`, and there is no `<GATE_HOME>/owner.pub`;
+- the repository has no list in `<GATE_HOME>/owner`, because an owner list
+  always wins. On a machine that has had an owner key, an owner list with no
+  key is refused.
+
+Not ruled: whether a step that signs a release stays under the owner's key.
+It is left as it is. As the code stands, an owner key given to the services
+turns commit lists off for every repository on the machine. A commit's
+`gate.json` may carry a `signs` pin (`RECEIPTS.md`, "Authority inside a job").
+
 ## The R2.2 rulings that bind the producer
 
 R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only
@@ -123,7 +155,8 @@ Of the twelve, these bind the gate:
 
 - **Line cap (1).** Trim inside the gate first, then a stated increase agreed
   before the work. Signing is not put in a separate program. Settled by R2.
-- **Step lists (3).** The owner signs step lists by hand at first.
+- **Step lists (3).** "The owner signs step lists by hand at first." Replaced
+  for app builds by G10 (9 December): each repository's `gate.json`, unsigned.
 - **The release door (4).** An operation is allowed only to a process inside the
   job's own process tree, bound to the job, stage and operation, and signing
   only to the sealed release operation (RR-3).

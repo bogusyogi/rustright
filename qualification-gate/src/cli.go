@@ -28,7 +28,7 @@ const usage = `gate: a small gate and broker. Class A first, then Class B, then 
 compiles, one workspace at a time.
 
   gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
-                          check the commit at HEAD and queue what still has to compile
+                          check the commit at HEAD, queue what still has to compile up to --to, then tests
   gate status [job] [--json]   show the services, the queue and recent jobs, or one job
   gate wait <job>... [--timeout S]   wait for jobs to finish
   gate cancel <job>       cancel a job that has not started

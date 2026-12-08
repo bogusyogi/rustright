@@ -54,7 +54,11 @@ check  ->  b  ->  build  ->  package          then: tests
   workspace and nothing else.
 
 A request names a repository, a commit and how far to go (`--to`). It cannot
-name commands. The commands come from the owner's step list.
+name commands. The commands come from the repository's step list. `--to` picks
+the last compile stage only: tests are not a stage, and a workspace's `tests`
+steps run after the last compile stage at `--to b`, `build` and `package`
+alike (`pipeline.go`, `workspacePlan`). `--to check` runs Class A only and
+queues nothing.
 
 ## Step lists
 
@@ -67,7 +71,9 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
 - An owner's list can be signed. With an owner key in place, an unsigned or
   altered list is refused.
 - A `gate.json` inside the commit is used only when the gate was started with
-  owner-only mode switched off.
+  owner-only mode switched off (`GATE_OWNER_ONLY=0`), no owner key is
+  installed, and the repository has no owner list. On the Dell and the Mac
+  each repository carries its list this way, unsigned (`DECISIONS.md`, G10).
 - Every compile step must use the release profile. A list that asks for
   another profile is refused when it is loaded, and a script that tries is
   refused at the compiler.
@@ -177,7 +183,7 @@ folder).
 
 | Folder | Holds |
 | --- | --- |
-| `owner/` | The owner's step lists and their signatures. |
+| `owner/` | Owner step lists and their signatures, if any (none under G10). |
 | `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
 | `jobs/<job>/` | One job's logs and its `result.json`. |
 | `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit, rewritten on each request. |

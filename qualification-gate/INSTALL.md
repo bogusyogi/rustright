@@ -1,7 +1,9 @@
 # Install, cutover and rollback: the Dell (Windows) and the Mac (RR-9)
 
 Written 7 December 2026 at `717764d`; updated 8 December with the owner's
-decisions of that day and the Dell agent's install notes (`b8d04ea`, merged).
+decisions of that day and the Dell agent's install notes (`b8d04ea`, merged),
+and 9 December with G10 (step lists in each repository) and the Mac's privacy
+grant (rustright#2).
 These are instructions for the owner and the agent that installs the gate on
 the Dell and the Mac. The commands are the gate's own, each covered by the tests
 named in `CONTRACT-AUDIT.md`.
@@ -29,18 +31,20 @@ block` warns that it refuses the old gate's compiles as well).
 4. `gate standin install`. This installs the Rust stand-in and the native stand-ins
    in `<trial>/home/bin`. It does not block anything.
 5. Start `gate serve` and `gate broker`, each in its own terminal, with the same
-   `GATE_HOME`.
-6. Put the repository's owner step list in `<trial>/home/owner/<repository>.json`.
-   The commit's own `gate.json` is not used unless the owner allows it.
-7. `gate run <repository> --to build` then `gate wait <job>`. Read
+   `GATE_HOME` and `GATE_OWNER_ONLY=0`.
+6. The step list is the repository's own `gate.json`, committed (`DECISIONS.md`,
+   G10). Nothing is signed and nothing goes in `<trial>/home/owner`.
+7. `gate run <repository> --to build` then `gate wait <job>`. `--to build` also
+   runs the workspace's `tests` steps: tests are not a stage, and they run in
+   the test lane after the last compile stage at every `--to` but `check`. Read
    `<trial>/home/jobs/<job>/result.json`. Running it again on the same commit must
    run nothing. A leaf edit must rebuild only the crates it affects (the log names them).
 8. To end the trial, stop both services and delete `<trial>`. Nothing else changed.
 
 ## Phase 2: install and cutover
 
-In this order. The owner does the steps that need an administrator (1, 3 and the
-key in 4); the install agent does the rest.
+In this order. The owner does the steps that need an administrator (1, 3, and
+on the Mac the grant in 8); the install agent does the rest.
 
 1. **The program.** Build with the key folder set (`PROTECTION.md`, section 4):
    `go build -trimpath -ldflags "-X main.keyDir=<folder>" -o <gate> .` Use
@@ -65,13 +69,24 @@ key in 4); the install agent does the rest.
    that account and inheritance off). Record the printed pins (`keyId`,
    `publicKey`, `host`, `brokerDigest`) in the consumers' configuration. Never
    read them back from the machine later.
-4. **The owner's public key.** Put it outside the gate's home, readable but not
-   writable by the gate's account, and start the services with
-   `GATE_OWNER_KEY=<path>`. From then on an owner step list is used only with
-   its `.sig`. On the Dell and the Mac the owner's private key stays on the
-   machine, in a folder only administrators can open, so signing a step list
-   takes a UAC click or the owner's sudo password (`DECISIONS.md`, G8). Only the
-   public half is given to the services.
+4. **Step lists.** Each repository carries its step list as `gate.json` in the
+   commit, unsigned (`DECISIONS.md`, G10). Start both services with
+   `GATE_OWNER_ONLY=0`, and do not give them `GATE_OWNER_KEY`. As the code
+   stands, a commit's `gate.json` is read only when all of these hold:
+   - the services have `GATE_OWNER_ONLY=0` and no `GATE_OWNER_KEY`, and there
+     is no `<GATE_HOME>/owner.pub`. An owner key given to the services turns
+     commit lists off for every repository;
+   - the repository has no list in `<GATE_HOME>/owner`. An owner list always
+     wins, and on a machine that has had an owner key
+     (`<GATE_HOME>/attestation/owner-key-seen`) one with no key is refused.
+     Move old owner lists and their `.sig` files out of that folder, as
+     evidence, and leave the marker.
+
+   `gate doctor` then says "gate.json in a commit is accepted where there is no
+   owner list", and a job's `result.json` names its source as
+   `commit: gate.json`. The owner's private key stays where G8 put it and is
+   not given to the services. Whether a step that signs a release stays under
+   that key is not ruled (G10); until it is, no step list is owner-signed.
 5. **The home.** Leave `GATE_HOME` at its default (`.simple-gate` in the gate
    account's home folder), or set it for that account. Do not reuse the trial's home.
 6. **Stand-ins.** As the build account: `gate standin install`, then
@@ -87,7 +102,23 @@ key in 4); the install agent does the rest.
    account: on the Dell, two Task Scheduler tasks ("At log on", "Run whether user
    is logged on or not" off, restart on failure); on the Mac, two launchd agents
    in `~/Library/LaunchAgents` with `KeepAlive`. Each carries the same
-   `GATE_HOME` and `GATE_OWNER_KEY`. Not yet tried on either machine.
+   `GATE_HOME` and `GATE_OWNER_ONLY=0`.
+
+   On the Mac, when the gate's home or the repositories are on an external
+   volume (`/Volumes/...`), macOS privacy control blocks a launchd agent's
+   `open()` there until the program has a grant, and it waits silently.
+   `gate doctor` shows both services DOWN, though launchd shows them running,
+   so `KeepAlive` never restarts them (rustright#2). Before loading the agents,
+   as administrator, add the installed program in System Settings → Privacy &
+   Security → Full Disk Access (the + button). Removable Volumes under Files and
+   Folders also works, if macOS has listed the program there. An unsigned
+   program (the Go linker signs it ad hoc) is known to macOS by its code hash,
+   so every replacement of the program needs the grant again: remove the old
+   entry and add the new program. Signing it with a stable identity, a
+   code-signing certificate in the administrator's keychain
+   (`codesign -f -s "<certificate>" <gate>`), keeps the grant across
+   replacements. Sign it before step 3, because signing changes the
+   program's SHA-256, which is its `brokerDigest`.
 9. **Check.** `gate doctor` must show both services up, the stand-in installed,
    compiles outside the gate refused, and process ownership available. Then run
    Phase 1 steps 7 again, against the real home, with `--nonce`, and verify the
@@ -116,12 +147,14 @@ fix is made:
 
 - **The sealed RightKit copy.** R2.2 asks what installs it now that the old
   installer is gone. On the gate's side, a package step that signs pins, in the
-  owner's step list, every program the gate starts for it, by absolute path and
+  step list, every program the gate starts for it, by absolute path and
   SHA-256: the sealed program, or the interpreter (for example `node`) and then
   the sealed script (`RECEIPTS.md`, "Authority inside a job"). The gate checks
   every digest before it starts the step. Installing that copy, and choosing its path, belongs to
-  the RightKit migration. The path and the digest go into the owner step list
-  of Phase 1 step 6 and Phase 2.
+  the RightKit migration. The path and the digest go into RightKit's step list
+  (its `gate.json`, Phase 2 step 4). Under G10 that list is in the commit, so
+  the pin is whatever the commit says: whether a signing step stays under the
+  owner's key is not ruled.
 - **Dell profile paths.** RightKit's `docs/ASSEMBLED-APP.md` (G7) notes that in
   an agent shell on the Dell, `LOCALAPPDATA` and `USERPROFILE` point into a Claude
   profile. The default gate home is under the user's home folder, so for the
