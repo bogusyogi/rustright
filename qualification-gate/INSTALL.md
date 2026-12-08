@@ -81,6 +81,26 @@ In this order. Each step can be undone by the matching step of Phase 3.
 10. **The old broker.** Stop it and remove it from logon. Do not delete it until
     the owner closes the rollback window.
 
+## The owner's decisions of 8 December 2026
+
+Recorded as the owner gave them, for the Dell and the Mac:
+
+> 1. The owner private key stays on each machine, in a folder only administrators can open. Signing takes a UAC click or my sudo password.
+> 2. My accounts adrds and adrdsouza stay as the build accounts even though they're administrators, as long as UAC prompts on the Dell and sudo asks for a password on the Mac (no NOPASSWD). Check both and report the result.
+
+Decision 2 replaces, on these two machines, the requirement of Phase 2 step 2
+that the build account is not an administrator. Decision 1 is how Phase 2 step 4
+is met on them: the owner's private key is in an administrator-only folder on the
+machine, and only its public half is given to the services with `GATE_OWNER_KEY`.
+
+The owner's decision on the old broker, the same day:
+
+> My decision, 8 December 2026: the old broker is deleted now, with no archive and no rollback to it. Its code is in RustRight's git history, and if the new gate breaks, we fix forward.
+
+This replaces Phase 2 step 10's "Do not delete it until the owner closes the
+rollback window" on the Dell and the Mac, and Phase 3 step 4 (restart the old
+broker) no longer applies to them: a failure of the gate is fixed forward.
+
 ## Phase 3: rollback
 
 Undo in the reverse order. Nothing of the old installation was removed in Phase 2.
