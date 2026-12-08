@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"unsafe"
@@ -18,8 +19,8 @@ import (
 
 const exeSuffix = ".exe"
 
-// parentOf is the process that started pid, or 0, from a snapshot of the
-// system's processes.
+// procOf is the process that started pid (or 0) and pid's program name, from
+// a snapshot of the system's processes.
 func procOf(pid int) (int, string) {
 	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -29,10 +30,33 @@ func procOf(pid int) (int, string) {
 	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
 	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
 		if int(entry.ProcessID) == pid {
-			return int(entry.ParentProcessID), syscall.UTF16ToString(entry.ExeFile[:])
+			return olderParent(int(entry.ParentProcessID), pid), syscall.UTF16ToString(entry.ExeFile[:])
 		}
 	}
 	return 0, ""
+}
+
+// olderParent is parent if it still runs and was started before pid, else 0.
+// Windows gives the id of a process that has ended to a new one, so a process
+// started later under the parent's old id is not pid's parent.
+func olderParent(parent, pid int) int {
+	if born := started(parent); born == 0 || born > started(pid) {
+		return 0
+	}
+	return parent
+}
+
+func started(pid int) int64 {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return 0
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return 0
+	}
+	return created.Nanoseconds()
 }
 
 var (
@@ -202,7 +226,7 @@ type OsLock struct {
 }
 
 func (l *OsLock) acquire() bool {
-	_ = os.MkdirAll(dirOf(l.path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
 	name, err := syscall.UTF16PtrFromString(l.path)
 	if err != nil {
 		return false

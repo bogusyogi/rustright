@@ -9,8 +9,9 @@ Rule applied: trim dead code and duplication, never working behaviour or a
 safeguard, and do not game the count. Reformatting, joining lines, dropping
 comments that carry information or shortening names are not counted as savings.
 
-Nothing below has been cut. The SAFE cuts can be made whenever lines are needed,
-each in its own commit with the tests named. The JUDGEMENT cuts change something
+**9 December: the SAFE cuts S1 to S15 and the Windows PID-reuse fix (4b, low
+case) are made; see section 6.** Line numbers below are still those of `e976010`.
+The SAFE cuts were to be made when lines were needed, with the tests named. The JUDGEMENT cuts change something
 visible and need the owner's say or a test or mutation change. The three pieces of
 work in section 4 are costed only, not built.
 
@@ -158,3 +159,30 @@ high case (finer scheduling for all native tools on both platforms, plus binding
 the step's root process) does not, even with the JUDGEMENT cuts. The cap is not
 raised (G7), so the high case would need about 11 to 37 more lines found, or a
 smaller RR-7 (c) once measurement says what it must do.
+
+## 6. Done on 9 December 2026
+
+On the orchestrator's instruction of 9 December ("Make the safe cuts from
+LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
+
+- S1 to S15, as listed, behaviour unchanged: 7,099 to **7,043** lines (56; the table
+  counted 55). Two details differ from the
+  table. S2's `errors.New` would cost an import line, so the message goes
+  through `fmt.Errorf("%s", msg)`. S10 also uses `lastN` for the last 30 lines.
+- 4b, low case: `olderParent` and `started` in `proc_windows.go`. A parent id
+  from the snapshot is followed only if that process still runs and was
+  started before the child, by creation time (`OpenProcess` with
+  `PROCESS_QUERY_LIMITED_INFORMATION`, `GetProcessTimes`). Otherwise the walk
+  ends, which fails closed. The stale comment at proc_windows.go:21 is
+  corrected. Test `TestAParentIdTakenByALaterProcessIsNotFollowed`
+  (Windows): a process started later, and one that has ended, are not taken
+  as the parent; the real parent still is. The mutation check runs on Linux
+  only, so this Windows-only code is held by the Windows test job, not by a
+  mutation. +23 lines: **7,066**, leaving 34.
+- Not built: the high case of 4b (binding the lease's root by creation time),
+  RR-7 (c) (waits for measurement), the JUDGEMENT cuts.
+- rustright#2 also asked for `serve` and `broker` to fail fast when macOS holds
+  `open()` on an external volume. That is not built. A watchdog on the home costs
+  about 8 lines, but it would not cover the repositories, which are on the same
+  volume, and no hosted runner can reproduce the hold to test it. The grant is an
+  install step instead (`INSTALL.md`, Phase 2 step 8).

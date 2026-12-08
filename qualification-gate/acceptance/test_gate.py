@@ -1115,7 +1115,9 @@ class OwnershipAndRecovery(Base):
             self.assertIn("process ownership: job object", self.gate("doctor")[1])
         else:
             self.assertIn("left running was ended", result["reason"])
-        self.assertFalse(pid_alive(state["step_pid"]))
+        # SIGKILL is delivered asynchronously: allow it a second, far less
+        # than the step's own sleep, so a step that was not ended still fails.
+        self.wait_for(lambda: not pid_alive(state["step_pid"]), seconds=1)
         code, out = self.gate("wait", second, "--timeout", "60")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.labels(), ["ws2-b"])

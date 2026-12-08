@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,31 @@ func TestACommandThatCannotBePutInItsJobIsEndedAtOnce(t *testing.T) {
 	}
 	if log := readText(logPath); !strings.Contains(log, "could not own this command's process tree") {
 		t.Fatalf("the log does not say why it was stopped: %q", log)
+	}
+}
+
+// 9 December 2026. The walk up the process tree followed the parent id
+// Windows recorded when a process started. That id is given to a new process
+// once the parent ends, so a process outside a step could seem to be inside
+// it. A parent is now believed only if it still runs and started first.
+func TestAParentIdTakenByALaterProcessIsNotFollowed(t *testing.T) {
+	if got := olderParent(os.Getppid(), os.Getpid()); got != os.Getppid() {
+		t.Fatalf("the real parent was not followed: %d", got)
+	}
+	if parent, _ := procOf(os.Getpid()); parent != os.Getppid() {
+		t.Fatalf("procOf gave parent %d, not %d", parent, os.Getppid())
+	}
+	later := exec.Command("cmd.exe", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
+	if err := later.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer later.Process.Kill()
+	if got := olderParent(later.Process.Pid, os.Getpid()); got != 0 {
+		t.Fatalf("a process started later was taken for this one's parent: %d", got)
+	}
+	_ = later.Process.Kill()
+	_ = later.Wait()
+	if got := olderParent(later.Process.Pid, os.Getpid()); got != 0 {
+		t.Fatalf("a parent that has ended was followed: %d", got)
 	}
 }
