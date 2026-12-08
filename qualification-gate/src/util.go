@@ -218,7 +218,7 @@ func splitLines(text string) []string {
 	return strings.Split(text, "\n")
 }
 
-func tail(path string, lines int, maxBytes int64) string {
+func logTail(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -228,7 +228,7 @@ func tail(path string, lines int, maxBytes int64) string {
 	if err != nil {
 		return ""
 	}
-	start := st.Size() - maxBytes
+	start := st.Size() - 64000
 	if start < 0 {
 		start = 0
 	}
@@ -240,30 +240,21 @@ func tail(path string, lines int, maxBytes int64) string {
 			kept = append(kept, line)
 		}
 	}
-	if len(kept) > lines {
-		kept = kept[len(kept)-lines:]
-	}
-	out := strings.Join(kept, "\n")
+	out := strings.Join(lastN(kept, 30), "\n")
 	if len(out) > 8000 {
 		out = out[len(out)-8000:]
 	}
 	return out
 }
 
-func logTail(path string) string { return tail(path, 30, 64000) }
-
 // -- the machine budget -------------------------------------------------------
 
-func envNumber(name string, def float64) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(name)), 64)
-	if err != nil {
-		return def
-	}
-	return v
-}
-
 func coreShare() float64 {
-	return math.Min(1.0, math.Max(0.05, envNumber("GATE_CORE_SHARE", 0.8)))
+	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
+	if err != nil {
+		v = 0.8
+	}
+	return math.Min(1.0, math.Max(0.05, v))
 }
 
 func cpuCount() int {
@@ -314,8 +305,7 @@ func roomForAnother(running int) (bool, string) {
 // tokens. Nothing about the machine is measured: no reading can lower,
 // delay or fail a build.
 func cargoBudget(pooled bool) M {
-	cores := cpuCount()
-	return M{"cores": cores, "budget": budgetNow(), "jobs": budgetNow(),
+	return M{"cores": cpuCount(), "budget": budgetNow(), "jobs": budgetNow(),
 		"shared_pool": pooled}
 }
 

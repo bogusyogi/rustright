@@ -218,14 +218,10 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	return code, since(), false
 }
 
-// captureShell runs a short shell command and returns its exit code and
-// what it printed. ok is false when it could not be started or took too long.
-func captureShell(cmd string, timeout time.Duration) (int, string, bool) {
-	return capture(shellCommand(cmd), timeout)
-}
-
 // capture runs a short question to a tool, not a step: a version command, a
-// query to Blueprint. It is the one place such a question is cut off.
+// query to Blueprint. It is the one place such a question is cut off. It
+// answers with the exit code and what was printed; ok is false when the
+// question could not be started or took too long.
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	var out strings.Builder
 	c.Stdout = &out

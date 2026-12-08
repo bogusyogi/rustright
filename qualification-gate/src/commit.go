@@ -14,10 +14,6 @@ import (
 	"sync/atomic"
 )
 
-type GitError struct{ msg string }
-
-func (e *GitError) Error() string { return e.msg }
-
 // Variables that would point git at some other repository. The gate's own
 // git calls never inherit them.
 var gitOwn = map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true,
@@ -57,7 +53,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	err := c.Run()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
-			return "", &GitError{fmt.Sprintf("git could not be started: %v", err)}
+			return "", fmt.Errorf("git could not be started: %v", err)
 		}
 		msg := strings.TrimSpace(errOut.String())
 		if msg == "" {
@@ -66,7 +62,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 		if msg == "" {
 			msg = "git " + strings.Join(args, " ") + " failed"
 		}
-		return "", &GitError{msg}
+		return "", fmt.Errorf("%s", msg)
 	}
 	return out.String(), nil
 }
@@ -191,7 +187,7 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	}
 	out := splitLines(text)
 	if len(out) != len(names) {
-		return nil, &GitError{fmt.Sprintf("git answered %d of %d paths", len(out), len(names))}
+		return nil, fmt.Errorf("git answered %d of %d paths", len(out), len(names))
 	}
 	result := make([][2]string, len(names))
 	for i, line := range out {
@@ -304,7 +300,7 @@ func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []strin
 // afresh.
 func syncCopy(repo, sha, dest, indexFile string) (rewritten []string, known bool, err error) {
 	if err = os.MkdirAll(dest, 0o755); err != nil {
-		return nil, false, &GitError{err.Error()}
+		return nil, false, err
 	}
 	env, err := copyEnv(repo, dest, indexFile)
 	if err != nil {

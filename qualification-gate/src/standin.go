@@ -15,7 +15,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -161,13 +160,19 @@ func standinMain(args []string) int {
 			return refuseRebuild(why)
 		}
 	}
-	cmd := exec.Command(args[0], args[1:]...)
+	return passThrough("gate-rustc:", args[0], args[1:])
+}
+
+// passThrough runs the real program with this one's stdin, stdout and
+// stderr, and answers with its exit code.
+func passThrough(label, prog string, args []string) int {
+	cmd := exec.Command(prog, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() >= 0 {
 			return ee.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, "gate-rustc:", err)
+		fmt.Fprintln(os.Stderr, label, err)
 		return 1
 	}
 	return 0
@@ -227,13 +232,7 @@ func cargoConfig() string {
 	return filepath.Join(cargoHome, "config.toml")
 }
 
-func tomlString(s string) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
-	return strings.TrimSpace(buf.String())
-}
+func tomlString(s string) string { return strings.TrimSpace(string(encodeJSON(s))) }
 
 func blockText() string {
 	return fmt.Sprintf("%s\n[build]\nrustc-wrapper = %s\n%s\n", blockBegin, tomlString(standinInstalled()), blockEnd)
@@ -292,14 +291,7 @@ func setBlocking(on bool) (bool, string) {
 			"Add this line to that section yourself:\n  rustc-wrapper = %s", config, tomlString(standinInstalled()))
 	}
 	if updated != text {
-		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
-			return false, err.Error()
-		}
-		tmp := config + ".gate-new"
-		if err := os.WriteFile(tmp, []byte(updated), 0o644); err != nil {
-			return false, err.Error()
-		}
-		if err := os.Rename(tmp, config); err != nil {
+		if err := writeBytes(config, []byte(updated)); err != nil {
 			return false, err.Error()
 		}
 	}
@@ -310,7 +302,6 @@ func setBlocking(on bool) (bool, string) {
 
 func newLease(jobID string) string {
 	name := randomHex(16)
-	_ = os.MkdirAll(p("leases"), 0o755)
 	_ = writeJSON(p("leases", name), M{"job": jobID})
 	return name
 }
@@ -544,11 +535,7 @@ func clearLeases() {
 
 func lastLines(path string, last int) (int, []string) {
 	lines := splitLines(strings.ToValidUTF8(readText(path), "�"))
-	count := len(lines)
-	if count > last {
-		lines = lines[count-last:]
-	}
-	return count, lines
+	return len(lines), lastN(lines, last)
 }
 
 func standinRefused() (int, []string) { return lastLines(p("logs", "refused.log"), 5) }

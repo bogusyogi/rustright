@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -94,7 +95,7 @@ type OsLock struct {
 }
 
 func (l *OsLock) acquire() bool {
-	_ = os.MkdirAll(dirOf(l.path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
 	if err != nil {
 		return false

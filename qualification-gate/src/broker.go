@@ -118,7 +118,6 @@ func sealedSigner(step planStep) string {
 	return ""
 }
 
-// execute runs one job's commands in order. Called inside the runner.
 func testingPath(id string) string { return p("state", "testing", id+".json") }
 func testsLock(id string) string   { return p("jobs", id, "tests.lock") }
 

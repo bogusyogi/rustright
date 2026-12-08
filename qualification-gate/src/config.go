@@ -108,10 +108,6 @@ type ConfigError struct{ Problems []string }
 
 func (e *ConfigError) Error() string { return strings.Join(e.Problems, "; ") }
 
-type NoConfig struct{ msg string }
-
-func (e *NoConfig) Error() string { return e.msg }
-
 func badPath(v any) bool {
 	path, ok := v.(string)
 	if !ok || path == "" {
@@ -198,7 +194,7 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 			continue
 		}
 		outputs := []string{}
-		if rawOut := obj["outputs"]; truthy(rawOut) || isList(rawOut) {
+		if rawOut := obj["outputs"]; truthy(rawOut) {
 			outList, ok := rawOut.([]any)
 			bad := !ok
 			for _, o := range outList {
@@ -244,11 +240,6 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 		steps = append(steps, step)
 	}
 	return steps
-}
-
-func isList(v any) bool {
-	list, ok := v.([]any)
-	return ok && len(list) > 0
 }
 
 func stringList(raw any) ([]string, bool) {
@@ -425,11 +416,13 @@ type Context struct {
 
 var (
 	fingerprintMu    sync.Mutex
-	fingerprintCache = map[string]struct {
-		at    time.Time
-		value string
-	}{}
+	fingerprintCache = map[string]fingerprintEntry{}
 )
+
+type fingerprintEntry struct {
+	at    time.Time
+	value string
+}
 
 // fingerprint is the output of a declared command such as `rustc --version`.
 // Kept for a minute so a burst of requests does not start it again and again.
@@ -441,14 +434,11 @@ func fingerprint(cmd string) string {
 		return known.value
 	}
 	value := "error:could not run"
-	if code, out, ok := captureShell(cmd, 30*time.Second); ok {
+	if code, out, ok := capture(shellCommand(cmd), 30*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
 	fingerprintMu.Lock()
-	fingerprintCache[cmd] = struct {
-		at    time.Time
-		value string
-	}{time.Now(), value}
+	fingerprintCache[cmd] = fingerprintEntry{time.Now(), value}
 	fingerprintMu.Unlock()
 	return value
 }
@@ -537,15 +527,15 @@ func cargoPolicy(cmd string) string {
 func resolveConfig(repo, sha string) (*Config, string, error) {
 	path, err := ownerPath(repo)
 	if err != nil {
-		return nil, "", &NoConfig{err.Error()}
+		return nil, "", err
 	}
 	if isFile(path) {
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return nil, "", &NoConfig{err.Error()}
+			return nil, "", err
 		}
 		if err := verifyOwnerList(path, b); err != nil {
-			return nil, "", &NoConfig{err.Error()}
+			return nil, "", err
 		}
 		cfg, err := parseConfig(string(b), filepath.Base(path))
 		if err != nil {
@@ -554,13 +544,13 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		return cfg, "owner: " + path, nil
 	}
 	if ownerOnly() || os.Getenv("GATE_OWNER_KEY") != "" || exists(ownerKeyPath()) {
-		return nil, "", &NoConfig{fmt.Sprintf("this gate runs owner step lists only, and there is none at %s. "+
+		return nil, "", fmt.Errorf("this gate runs owner step lists only, and there is none at %s. "+
 			"Put the repository's step list there. (A gate started with GATE_OWNER_ONLY=0 "+
-			"also accepts %s from the commit.)", path, configFile)}
+			"also accepts %s from the commit.)", path, configFile)
 	}
 	text, ok := readCommitFile(repo, sha, configFile)
 	if !ok {
-		return nil, "", &NoConfig{fmt.Sprintf("no owner step list at %s and no %s in the commit", path, configFile)}
+		return nil, "", fmt.Errorf("no owner step list at %s and no %s in the commit", path, configFile)
 	}
 	cfg, err := parseConfig(text, configFile)
 	if err != nil {

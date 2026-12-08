@@ -8,7 +8,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -57,16 +56,7 @@ func nativeMain(name string, args []string) int {
 			defer give()
 		}
 	}
-	cmd := exec.Command(real, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() >= 0 {
-			return ee.ExitCode()
-		}
-		fmt.Fprintf(os.Stderr, "gate: %s: %v\n", name, err)
-		return 1
-	}
-	return 0
+	return passThrough("gate: "+name+":", real, args)
 }
 
 func parentOf(pid int) int { parent, _ := procOf(pid); return parent }

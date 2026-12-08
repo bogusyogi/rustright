@@ -181,8 +181,7 @@ func (f blueprintFindings) problem(root, generation string, paths []string) stri
 // cleanAt is true when a folder is a git checkout of exactly that commit
 // with nothing changed in it.
 func cleanAt(dir, sha string) bool {
-	head, err := gitRun(dir, nil, "", "rev-parse", "HEAD")
-	if err != nil || strings.TrimSpace(head) != sha {
+	if head, err := headOf(dir); err != nil || head != sha {
 		return false
 	}
 	status, err := gitRun(dir, nil, "", "status", "--porcelain", "--untracked-files=normal")
