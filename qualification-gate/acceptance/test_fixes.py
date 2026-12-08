@@ -143,6 +143,7 @@ class Fixes(t.Base):
             for folder, dirs, files in os.walk(util.p(root)):
                 for name in dirs + files:
                     os.utime(os.path.join(folder, name), (old, old))
+        self.stop_services()             # so no broker takes the job that waits below
         busy = util.p("queue", "someone.json")
         with open(busy, "w") as fh:
             fh.write("{}")
@@ -158,6 +159,7 @@ class Fixes(t.Base):
         self.assertFalse(os.path.exists(util.p("builds", rkey, "ws", "ws1")))
         self.assertEqual([f for _, _, f in os.walk(util.p("verdicts")) if f], [])
         # what was removed is made again when asked for
+        self.start_services()
         self.full_pass("build")
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
 
