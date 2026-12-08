@@ -1,6 +1,6 @@
 # Independent protection (handoff item 6): prepared, not applied
 
-Written 7 December 2026 at `69b53bf`; section 4 updated the same day on the owner's ruling. Nothing here has been applied. Branch
+Written 7 December 2026 at `69b53bf`; section 4 updated the same day for the owner's decision (`DECISIONS.md` G6). Nothing here has been applied. Branch
 protection, required checks, code owners and keys are the owner's to set, and
 nothing is authoritative before checkpoint 6. Agent admin access is not
 independent assurance, so none of this is done with the agent's access.
@@ -81,7 +81,7 @@ in which case every job is refused (`no-receipt-key`, tested). It could not sign
 the owner, because the owner's key is not on the machine. But it could replace the
 gate key with its own, so its receipts would no longer verify against the owner's pins.
 
-The owner chose, on 7 December 2026, the key path set at install time. It is
+The owner chose the key path set at install time (`DECISIONS.md` G6). It is
 built (commit recorded in `HANDOFF.md`) and is applied only at checkpoint 6:
 
 - Build the gate for the machine with

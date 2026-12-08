@@ -57,7 +57,7 @@ class ReviewRegressions(t.Base):
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
 
     def test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused(self):
-        # Owner ruling, 7 December 2026: reused outputs are checked by content.
+        # DECISIONS.md G3: reused outputs are checked by content.
         self.make_toy()
         self.start_services()
         self.full_pass("build")

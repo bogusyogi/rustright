@@ -31,6 +31,8 @@ them.
 | `qualification-gate/sample-app/` | A small Rust workspace the gate must take through every stage on every push, cold and then warm. |
 | `qualification-gate/ARCHITECTURE.md` | How it is built and why. |
 | `qualification-gate/HANDOFF.md` | What is required of it, what is proven, and what work remains. |
+| `qualification-gate/DECISIONS.md` | The owner's decisions that bind the gate, quoted with their dates. |
+| `qualification-gate/LINE-AUDIT.md` | Each source file's size, what can be cut, and what the work still to come costs against the cap. |
 | `.github/workflows/` | The qualification run on Linux, Windows and macOS. |
 
 ## Build and test

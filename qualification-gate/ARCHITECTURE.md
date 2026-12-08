@@ -92,12 +92,12 @@ commit asked for.
 
 - **A Class A check** is keyed on its command and the contents of the files it
   reads. If none of those changed, its earlier pass stands. When it does run, it
-  runs twice on the same files, and two different answers fail it: a Class A
-  check must be deterministic (owner ruling, 7 December 2026).
+  runs once. Deterministic means pinned tools on the exact files of the commit,
+  not a second run (`DECISIONS.md` G2).
 - **A permanent build folder** is reused only if every file in it still has the
   size, time and mode it was left with, and the build's own products (every
   file outside Cargo's `deps`, `build`, `incremental` and `.fingerprint`) still
-  have the same SHA-256 (owner ruling, 7 December 2026).
+  have the same SHA-256 (`DECISIONS.md` G3).
 - **A Class B or build step** is keyed on its inputs. Its stored pass is used
   only if the outputs it produced are still there and still match their
   recorded SHA-256 sums.

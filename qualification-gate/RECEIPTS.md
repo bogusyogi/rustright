@@ -35,12 +35,11 @@ From then on:
   build it installed.
 
 Unless the install sets a key folder, the key and the enrolment mark are in
-the gate's home, which the same account can write. The owner ruled on 7 December
-2026 for a key folder set at install time, outside the home and writable only by
-an administrator: there the machine always counts as enrolled, and the gate does
-not sign while it can write the folder (`PROTECTION.md`, section 4). It is applied
-only at checkpoint 6. A Class A step that runs is run twice and compared, so a
-signed `gate.classA` verdict is of checks that answered the same way twice.
+the gate's home, which the same account can write. The owner's decision is a key
+folder set at install time, outside the home and writable only by an
+administrator, with `gate enrol` run once per machine, elevated (`DECISIONS.md`
+G6): there the machine always counts as enrolled, and the gate does not sign
+while it can write the folder (`PROTECTION.md`, section 4).
 
 ## Asking for a receipt
 
@@ -70,6 +69,17 @@ and control characters escaped (as `\u00XX`), integers only. The 75 signed
 vectors of the previous broker (`src/testdata/receipt-vectors.v1.json`) verify
 under these bytes.
 
+**Test key: never pin it.** Those vectors are signed with a fixed, published
+private key (32 bytes of `0x07`): key id
+`c8f193e678e762f9c4b28fc9e11a6e43d5cd792d2e1e376e56b80a76f22744ac`, host
+`host-1`, gate build `bbbb…`. Anyone can sign with it. It exists only to show that
+the bytes are the same; a receipt that verifies under it proves nothing. A
+consumer pins only the `keyId` and `publicKey` that `gate enrol` printed on the
+real machine, recorded by the owner (`DECISIONS.md` G6), and refuses that test
+key id wherever it appears. The keys the acceptance tests enrol are made fresh in
+each test's own home and thrown away with it; never copy one, or a receipt made by
+a test, to a machine or a consumer's configuration.
+
 | Statement | Schema | Domain line | Holds |
 | --- | --- | --- | --- |
 | `provenance` | `rustright.provenance.v1` | `rustright-provenance-v1` | Everything below. It holds host paths in step results, so it stays on the host |
@@ -83,7 +93,7 @@ The provenance payload:
 | `jobId`, `nonce`, `requestDigest` | Which request this answers |
 | `gate.commit`, `gate.tree` | The exact commit and its tree |
 | `gate.snapshot`, `gate.snapshotUnchanged` | The gate's copy of the commit the steps ran in, and whether every step that ran left it as the commit (the gate compares them after each step) |
-| `gate.classA`, `gate.classASha256` | The Class A verdict the job was admitted on, and the SHA-256 of its bytes. `gate.classA` is `<GATE_HOME>/verdicts/<repoKey>/<commit>/<classASha256>.json`, written once when the job ends and never rewritten. `gate trim` keeps it as long as a kept receipt names it (owner ruling, 7 December 2026) |
+| `gate.classA`, `gate.classASha256` | The Class A verdict the job was admitted on, and the SHA-256 of its bytes. `gate.classA` is `<GATE_HOME>/verdicts/<repoKey>/<commit>/<classASha256>.json`, written once when the job ends and never rewritten. `gate trim` keeps it as long as a kept receipt names it (`DECISIONS.md` G4) |
 | `repoKey`, `workspace`, `to` | Repository, workspace and how far it went |
 | `policy.digest` | The step list in force (the digest the job was queued with) |
 | `policy.toolchain` | Digest of the toolchain fingerprints and declared environment the steps were keyed on |
@@ -242,7 +252,7 @@ same commit, or after a trim. In the scratch run, the first job verified,
 then a second request on the same commit was made, and the first job's receipt
 was refused. The producer binds a file that does not stay as it was. The
 consumer needs it to stay. Either the producer keeps the bytes a receipt names
-unchanged, or the consumer verifies at job end only. **Resolved on the producer side** (owner ruling, 7 December 2026). A receipt
+unchanged, or the consumer verifies at job end only. **Resolved on the producer side** (`DECISIONS.md` G4, commit `9aeb601`). A receipt
 now names a copy of the verdict at a path keyed by its digest,
 `verdicts/<repoKey>/<commit>/<classASha256>.json`. The copy is written once and
 never rewritten, and `gate trim` keeps every verdict a kept receipt names. The

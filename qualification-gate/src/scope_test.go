@@ -103,7 +103,7 @@ func TestScopeCommands(t *testing.T) {
 	// offline check of a receipt.
 	// "authorize" added the same day, approved with caller-bound authority
 	// (RR-3): a step's process asks whether it may compile or sign.
-	// "trim" added on 7 December 2026, approved by Adrian with RR-8: a way to
+	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
 	// trim the gate's home.
 	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "enrol", "help", "run", "serve",
 		"standin", "status", "trim", "verdict-path", "verify-receipt", "version", "wait"}

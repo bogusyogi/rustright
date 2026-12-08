@@ -177,7 +177,7 @@ func TestAReceiptAskedOfAnUnenrolledMachineIsRefused(t *testing.T) {
 	}
 }
 
-// Owner ruling, 7 December 2026: with a key folder set at install, the key
+// DECISIONS.md G6: with a key folder set at install, the key
 // is there, not in the gate's home; the machine counts as enrolled; and a
 // folder this account can write is refused for signing.
 func TestAKeyFolderTheGateCanWriteIsNotSignedFrom(t *testing.T) {
