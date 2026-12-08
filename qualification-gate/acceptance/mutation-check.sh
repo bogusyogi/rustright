@@ -131,4 +131,9 @@ mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(int(pid))$/\t\t\t
 mutate owner-key-turns-commit-lists-off config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || exists(ownerKeyPath()) || exists(signedOnce) ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
 mutate signed-list-removed-falls-back config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || false ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
 mutate missing-named-key-falls-back config.go 's/|| (key != "" \&\& !isFile(key)) {/|| (key == "never") {/' ReviewRegressions.test_configured_owner_key_prevents_unsigned_commit_fallback test_review_regressions.py
+# G12: a second job for a busy workspace queues.
+mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(job, "commit") == sha$/ \&\& str(job, "to") == to/' MoreBehaviour.test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first test_gate.py
+# orthic #31: a check, workspace or step may name its systems.
+mutate other-system-kept config.go 's/^\treturn !mine$/\treturn false/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
+mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) {$/\tif false \&\& given {/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

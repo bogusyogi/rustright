@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -196,6 +197,9 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 			*problems = append(*problems, fmt.Sprintf("%s[%d] needs a 'cmd'", where, i))
 			continue
 		}
+		if otherSystem(obj, fmt.Sprintf("%s[%d]", where, i), problems) {
+			continue
+		}
 		outputs := []string{}
 		if rawOut := obj["outputs"]; truthy(rawOut) {
 			outList, ok := rawOut.([]any)
@@ -264,6 +268,22 @@ func stringList(raw any) ([]string, bool) {
 	return out, true
 }
 
+// otherSystem is true when a check, workspace or step names its systems
+// ("windows", "macos", "linux") and this is not one; it is then left out here.
+func otherSystem(item map[string]any, where string, problems *[]string) bool {
+	raw, given := item["systems"]
+	names, ok := stringList(raw)
+	here, mine := strings.Replace(runtime.GOOS, "darwin", "macos", 1), !given
+	for _, name := range names {
+		mine = mine || name == here
+		ok = ok && (name == "windows" || name == "macos" || name == "linux")
+	}
+	if given && (!ok || len(names) == 0) {
+		*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
+	}
+	return !mine
+}
+
 func listOf(raw any) []any {
 	list, _ := raw.([]any)
 	return list
@@ -314,6 +334,9 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+" needs an 'id' and a 'cmd'")
 			continue
 		}
+		if otherSystem(item, where, &problems) {
+			continue
+		}
 		dir := idAndDir(item, id, where, seen, &problems)
 		var files []string
 		if rawFiles, has := item["files"]; has && rawFiles != nil {
@@ -342,9 +365,12 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+" needs an 'id'")
 			continue
 		}
+		if otherSystem(item, where, &problems) {
+			continue
+		}
 		dir := idAndDir(item, id, where, seen, &problems)
-		var ignored []string
-		if len(parseSteps(item["b"], where+".b", &ignored, false)) == 0 {
+		b := parseSteps(item["b"], where+".b", &problems, false)
+		if len(b) == 0 {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")
 		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
@@ -352,7 +378,7 @@ func parseConfig(text, name string) (*Config, error) {
 			Reads:    parseReads(item["reads"], where, &problems),
 			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
 			Setup:    parseSteps(item["setup"], where+".setup", &problems, true),
-			B:        parseSteps(item["b"], where+".b", &problems, false),
+			B:        b,
 			Build:    parseSteps(item["build"], where+".build", &problems, false),
 			Package:  parseSteps(item["package"], where+".package", &problems, false),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems, false)})

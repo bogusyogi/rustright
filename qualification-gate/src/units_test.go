@@ -10,10 +10,12 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -788,6 +790,31 @@ func TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest(t *testing.T) {
 	other.write(configFile, `{"checks": [{"id": "c", "cmd": "echo"}]}`)
 	if _, source, err := resolveConfig(other.dir, other.commit()); err != nil || source != "commit: "+configFile {
 		t.Fatalf("another repository lost its gate.json: %q, %v", source, err)
+	}
+}
+
+// orthic #31, 9 December 2026: a step list had no way to say "Windows only"
+// or "Mac only", so apps left their native code out of the gate. A check, a
+// workspace or a step may now name its systems, and is left out elsewhere.
+func TestAStepListLeavesOutWhatIsForAnotherSystem(t *testing.T) {
+	here, other := strings.Replace(runtime.GOOS, "darwin", "macos", 1), "windows"
+	if here == "windows" {
+		other = "linux"
+	}
+	text := fmt.Sprintf(`{"checks": [{"id": "c", "cmd": "echo here", "systems": [%q, "linux"]}, {"id": "c", "cmd": "echo there", "systems": [%q]}],
+		"workspaces": [{"id": "w", "b": ["echo b", {"cmd": "echo native", "systems": [%q]}]},
+			{"id": "native", "systems": [%q], "b": ["echo b"]}]}`, here, other, other, other)
+	cfg, err := parseConfig(text, configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Checks) != 1 || cfg.Checks[0].Cmd != "echo here" || len(cfg.Workspaces) != 1 || len(cfg.Workspaces[0].B) != 1 {
+		t.Fatalf("what is for %s was kept on %s: %+v", other, here, cfg)
+	}
+	for _, systems := range []string{`[]`, `["beos"]`, `"windows"`} {
+		if _, err := parseConfig(`{"checks": [{"id": "a", "cmd": "echo"}, {"id": "c", "cmd": "echo", "systems": `+systems+`}]}`, configFile); err == nil {
+			t.Errorf("'systems': %s was taken", systems)
+		}
 	}
 }
 

@@ -139,6 +139,39 @@ is left as it is: a commit's `gate.json` may carry a `signs` pin (`RECEIPTS.md`,
 "Authority inside a job"), and an owner list may too. The question is with the
 owner (orthic #29).
 
+### G11. A running test never holds up a compile
+
+> if compile is not held up by test running, it's fine. And that can be
+> captured as my decision.
+
+(9 December 2026, 03:14 ICT, orchestration chat; G11 in the owner's record.)
+Confirmed, no change needed. A job hands the broker back before its tests
+run (`broker.go`, `execute`: `giveBack` is called first), and a job that is
+running only its tests holds its own workspace and nothing else. Compiles of
+every other workspace and repository go ahead
+(`TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run`,
+mutations `tests-hold-the-broker` and `tests-may-compile`). Tests are still
+compiled as a step under the compile allowance. The next job for the same
+workspace waits for those tests, because that job is still active there (G12).
+
+### G12. One job at a time per workspace, and a second one queues
+
+> 1 type per repo. It's because it locks the workspace here... But it can
+> enter the queue another job. That's what I meant.
+
+(9 December 2026, 03:14 ICT, orchestration chat; G12 in the owner's record.)
+Before this, `gate run` refused a second job for a workspace that already had
+one queued, running or testing for the same stage, whatever its commit, as
+`busy`. That was the rule of 5 December (contract line AA11): "a second run of
+the same thing is rejected, so the agent can decide to cancel and run again".
+G12 replaces it for a different commit, which now queues and runs after the
+first (`pipeline.go`, `holder`). The exact same request (same commit and stage)
+is still answered `busy` with the job that holds it: that is AA11's "same
+thing", and queuing it again would only repeat the first. Test
+`MoreBehaviour.test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first`,
+mutation `second-commit-refused`. If the owner meant the same request to queue
+too, that is a one-line change.
+
 ## The R2.2 rulings that bind the producer
 
 R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only

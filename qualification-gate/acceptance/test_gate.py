@@ -650,6 +650,23 @@ class MoreBehaviour(Base):
                          "its stored output is missing or no longer what was stored")
         self.assertTrue(os.path.isfile(stored[0]))
 
+    def test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first(self):
+        # 9 December 2026, G12: one job at a time per workspace, and a second
+        # job for it enters the queue. It was refused as "busy" before.
+        self.make_toy()
+        self.start_services(broker=False)
+        code, first = self.run_json("build", "--workspace", "ws1")
+        self.assertEqual(first["status"], "queued", first)
+        self.write("ws1/src.txt", "one, edited\n")
+        self.commit_all("second")
+        code, second = self.run_json("build", "--workspace", "ws1")
+        self.assertEqual((code, second["status"]), (0, "queued"), second)
+        self.assertEqual(len(os.listdir(util.p("queue"))), 2)
+        self.start_services(gate=False)
+        code, results = self.wait({"jobs": first["jobs"] + second["jobs"]})
+        self.assertEqual([r["status"] for r in results], ["pass", "pass"])
+        self.assertEqual(self.artifact("ws1", "ws1-build"), "one, edited\n")
+
     def test_a_second_overlapping_run_is_refused_and_names_the_first(self):
         # CHANGED FROM 0.4.0, which answered with the job already queued.
         # Adrian, 5 Dec: a second run of the same thing is rejected, so the

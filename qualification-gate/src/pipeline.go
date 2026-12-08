@@ -188,10 +188,11 @@ func outputsStored(k string, outputs []string) bool {
 	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k)))
 }
 
-// holder identifies an overlapping request so the caller can wait or cancel.
-func holder(rkey, wsID, to string) M {
+// holder is the same request, same commit, already waiting or running. Another
+// commit is not held: it queues behind the first (DECISIONS.md G12).
+func holder(rkey, wsID, to, sha string) M {
 	same := func(job M) bool {
-		return job != nil && str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "to") == to
+		return job != nil && str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "to") == to && str(job, "commit") == sha
 	}
 	for _, running := range runningJobs() {
 		if same(running) {
@@ -336,7 +337,7 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 					toRun = append(toRun, step.Name)
 				}
 			}
-			if held := holder(rkey, ws.ID, to); held != nil {
+			if held := holder(rkey, ws.ID, to, sha); held != nil {
 				busy = append(busy, held)
 				continue
 			}

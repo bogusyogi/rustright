@@ -183,6 +183,20 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   `resolveConfig`), with its two safeguards kept (a repository once under the
   key does not fall back; a named key that is missing refuses `gate.json`):
   +7 lines, **7,073**, leaving 27.
+- Not from this audit, 9 December, the orchestrator's second message:
+  - orthic #31, `"systems"` on a check, a workspace or a step (`config.go`,
+    `otherSystem`): +27 lines. Costed against the other way, one step list
+    per machine: about 10 lines to pick `gate.<system>.json` before
+    `gate.json`. That is cheaper, but each app would then keep two or three
+    lists that drift apart, and a crate shared by both machines would be
+    written twice. The field was chosen.
+  - G12, a second commit for a busy workspace queues (`pipeline.go`,
+    `holder`): +1.
+  - Saved: the workspace loop no longer reads `b` twice to see whether it is
+    empty (-1).
+  - Production Go is **7,100**, at the cap. RR-7 (c), the high case of 4b and
+    anything else now need lines found first (section 2, JUDGEMENT), or a
+    decision from the owner.
 - Not built: the high case of 4b (binding the lease's root by creation time),
   RR-7 (c) (waits for measurement), the JUDGEMENT cuts.
 - rustright#2 also asked for `serve` and `broker` to fail fast when macOS holds

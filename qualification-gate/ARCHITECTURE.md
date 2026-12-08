@@ -75,6 +75,10 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
   no owner list. An owner key governs the owner lists only. On the Dell and the
   Mac each app carries its list this way, unsigned, and the gate's own list is
   an owner list under the key (`DECISIONS.md`, G10).
+- A check, a workspace or a single step may name the systems it is for:
+  `"systems": ["windows"]`, `["macos"]`, `["linux"]` or several. On any other
+  system it is left out of the list when the list is read, so one `gate.json`
+  serves the Dell and the Mac. An item with no `systems` is for every system.
 - Every compile step must use the release profile. A list that asks for
   another profile is refused when it is loaded, and a script that tries is
   refused at the compiler.
