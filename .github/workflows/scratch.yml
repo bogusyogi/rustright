@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: bed80f9fcda37a15e3f3bdf3bc5b138b384555e7
+          ref: 8dfffc12278729461600c6579e6fbf9a54f5a380
       # RightKit's receipt verifier, read only, at the pinned commit the
       # qualification workflow uses.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: bed80f9fcda37a15e3f3bdf3bc5b138b384555e7
+          ref: 8dfffc12278729461600c6579e6fbf9a54f5a380
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: bed80f9fcda37a15e3f3bdf3bc5b138b384555e7
+          ref: 8dfffc12278729461600c6579e6fbf9a54f5a380
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -111,4 +111,4 @@ jobs:
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "bed80f9fcda37a15e3f3bdf3bc5b138b384555e7"
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "8dfffc12278729461600c6579e6fbf9a54f5a380"
