@@ -128,5 +128,7 @@ mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffer
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
 mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(int(pid))$/\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
 # G10: the owner key governs only the owner lists there are.
-mutate owner-key-turns-commit-lists-off config.go 's/^\tif ownerOnly() {$/\tif ownerOnly() || exists(ownerKeyPath()) {/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
+mutate owner-key-turns-commit-lists-off config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || exists(ownerKeyPath()) || exists(signedOnce) ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
+mutate signed-list-removed-falls-back config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || false ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
+mutate missing-named-key-falls-back config.go 's/|| (key != "" \&\& !isFile(key)) {/|| (key == "never") {/' ReviewRegressions.test_configured_owner_key_prevents_unsigned_commit_fallback test_review_regressions.py
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

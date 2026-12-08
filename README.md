@@ -26,7 +26,7 @@ them.
 
 | Path | What it is |
 | --- | --- |
-| `qualification-gate/src/` | The gate. 7,068 lines of Go, with a test that fails if it grows past the cap of 7,100. |
+| `qualification-gate/src/` | The gate. 7,073 lines of Go, with a test that fails if it grows past the cap of 7,100. |
 | `qualification-gate/acceptance/` | The acceptance tests. They drive the real program with real Cargo. |
 | `qualification-gate/sample-app/` | A small Rust workspace the gate must take through every stage on every push, cold and then warm. |
 | `qualification-gate/ARCHITECTURE.md` | How it is built and why. |

@@ -775,10 +775,19 @@ func TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest(t *testing.T) {
 	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "owner: "+list || cfg.Checks[0].ID != "from-the-owner" {
 		t.Fatalf("the signed owner list was not the one in force: %q, %v", source, err)
 	}
-	t.Setenv("GATE_OWNER_ONLY", "")
+	// Removing the signed list does not hand the repository to its gate.json.
 	_ = os.Remove(list)
-	if _, _, err := resolveConfig(r.dir, sha); err == nil || !strings.Contains(err.Error(), "owner step lists only") {
-		t.Fatalf("with owner-only on, gate.json was taken: %v", err)
+	_ = os.Remove(list + ".sig")
+	if _, source, err := resolveConfig(r.dir, sha); err == nil {
+		t.Fatalf("with its signed list removed, the repository fell back to %q", source)
+	}
+	other := newRepo(t)
+	renamed := filepath.Join(filepath.Dir(other.dir), "other")
+	_ = os.Rename(other.dir, renamed)
+	other.dir = renamed
+	other.write(configFile, `{"checks": [{"id": "c", "cmd": "echo"}]}`)
+	if _, source, err := resolveConfig(other.dir, other.commit()); err != nil || source != "commit: "+configFile {
+		t.Fatalf("another repository lost its gate.json: %q, %v", source, err)
 	}
 }
 

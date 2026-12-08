@@ -121,13 +121,18 @@ A commit's `gate.json` is read when the services are started with
 owner key installed it must carry the owner's signature (`src/sign.go`,
 `verifyOwnerList`). So the gate's own list stays under the key ("The only thing
 that should be built with the key is the gate") while every app uses its
-`gate.json`.
+`gate.json`. Two safeguards of the earlier code are kept. A repository whose
+list was once taken under the key never falls back to `gate.json` if the list
+is removed (the gate remembers it in `<GATE_HOME>/attestation/signed-<list
+name>`). While a key named by `GATE_OWNER_KEY` is missing, no `gate.json` is
+taken (`ReviewRegressions.test_configured_owner_key_prevents_unsigned_commit_fallback`).
 
 Until 9 December an installed owner key turned commit lists off for every
 repository, which left the gate unable to build itself with the key off. It is
 fixed in commit `d84ab75`, with test
 `TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest` and mutation
-`owner-key-turns-commit-lists-off`.
+`owner-key-turns-commit-lists-off`, `signed-list-removed-falls-back` and
+`missing-named-key-falls-back`.
 
 Not ruled: whether a step that signs a release stays under the owner's key. It
 is left as it is: a commit's `gate.json` may carry a `signs` pin (`RECEIPTS.md`,

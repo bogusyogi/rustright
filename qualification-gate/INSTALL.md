@@ -78,8 +78,14 @@ on the Mac the grant in 8); the install agent does the rest.
    account. The private key stays where G8 put it, so signing the gate's list
    takes a UAC click or the owner's sudo password.
    - A repository with a list in `<GATE_HOME>/owner` uses that list, which must
-     be signed. It never falls back to `gate.json`. Move every other owner
-     list and its `.sig` out of that folder, keeping them as evidence.
+     be signed. Once a list has been taken under the key, its repository
+     never falls back to `gate.json`, even if the list is removed. Move every
+     other owner list and its `.sig` out of that folder, keeping them as
+     evidence. For a repository whose signed list was ever used, also remove
+     `<GATE_HOME>/attestation/signed-<repository>.json`, because the gate
+     remembers it there.
+   - While a key named by `GATE_OWNER_KEY` is missing, no `gate.json` is
+     taken at all.
    - Any other repository uses the `gate.json` of the commit asked for.
 
    `gate doctor` then says "gate.json in a commit is accepted where there is no
