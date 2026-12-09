@@ -344,7 +344,7 @@ func linkGit(repo, sha, dest, indexFile string) {
 	}
 	gitDir := filepath.Join(dest, ".git") // a folder, as in a clone: build scripts name .git/HEAD
 	_ = os.Remove(gitDir)                 // the link file an earlier gate wrote; a folder with files in it stays
-	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs")} {
+	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs", "tags")} {
 		if os.MkdirAll(dir, 0o755) != nil {
 			return
 		}

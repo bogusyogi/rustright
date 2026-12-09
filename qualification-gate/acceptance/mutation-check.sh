@@ -98,8 +98,11 @@ mutate every-variable-keyed config.go 's/^\treturn ctx$/\tctx.Env = append(ctx.E
 mutate toolchain-not-in-the-context config.go 's/for _, cmd := range c.Fingerprints {/for _, cmd := range c.Fingerprints[:0] {/' SetupSteps.test_setup_runs_again_when_its_environment_changes test_gate.py
 # G.4: a build script watching the tags, with a tag added later.
 mutate copy-git-a-link-file-tags commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' RebuildsTheGateCauses.test_a_tag_added_later_compiles_nothing
-# H.2: cancelling a step ends what the step started, not only the step.
-mutate cancel-ends-only-the-step proc_unix.go 's/^func (t \*procTree) endAll(c \*exec.Cmd, finished bool) { endGroup(c.Process.Pid) }$/func (t *procTree) endAll(c *exec.Cmd, finished bool) { _ = c.Process.Kill() }/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
+# A clone has .git/refs/tags; a build script that watches it saw nothing in the copy, and ran on every build.
+mutate copy-git-without-a-tags-folder commit.go 's/filepath.Join(gitDir, "refs", "tags")} {/filepath.Join(gitDir, "refs")} {/' RebuildsTheGateCauses.test_a_tag_added_later_compiles_nothing
+# H.2: cancelling a step ends what the step started, not only the step. On Linux two
+# things end a child: the group, and the sweep of what was handed to the runner. Both go.
+mutate cancel-ends-only-the-step proc_unix.go 's/^func (t \*procTree) close() { endEscapees() }$/func (t *procTree) close() {}/;s/^func (t \*procTree) endAll(c \*exec.Cmd, finished bool) { endGroup(c.Process.Pid) }$/func (t *procTree) endAll(c *exec.Cmd, finished bool) { _ = c.Process.Kill() }/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
 # Trim judged by write time: a pass in daily use, answered from the store, was removed.
 mutate reuse-not-a-use cache.go 's/ \&\& touch(cachePath(k), p("artifacts", k), sumsFile(k))$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written
 mutate target-reuse-not-a-use pipeline.go 's/^\t\ttouch(marker) \/\/ .*$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written

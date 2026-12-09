@@ -2052,7 +2052,9 @@ class RebuildsTheGateCauses(t.Base):
         # leaves the same request with nothing to run, and the next commit
         # rebuilds only what any commit does.
         self.edits({"core/build.rs": 'fn main() {\n    println!("cargo:rerun-if-changed=../.git/HEAD");\n'
-                                     '    println!("cargo:rerun-if-changed=../.git/refs/tags");\n}\n'})
+                                     '    println!("cargo:rerun-if-changed=../.git/refs/tags");\n}\n'},
+                   steps={"b": ["cargo test --workspace --locked --release --no-run"],
+                          "tests": ["cargo test --workspace --locked --release --lib --bins --tests"]})
         t.sh(self.repo, "git", "tag", "v9.9.9")
         code, again = self.run_json("build")
         self.assertEqual((again["status"], again.get("jobs")), ("pass", []), again)
