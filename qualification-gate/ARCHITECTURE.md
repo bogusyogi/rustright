@@ -157,7 +157,11 @@ workspace can be rebuilt deliberately instead of by accident.
   while there are cores in the budget and at least 20% of memory is free.
 - **One pool of compile tokens.** Every running job's Cargo draws from the same
   jobserver pool, so two builds together use the machine's cores once, not
-  twice.
+  twice. Cargo itself runs through a stand-in (`bin/native/cargo`) that holds
+  one token for the compile Cargo runs without asking the pool, so the pool
+  and Cargo's own slots together never pass the budget. Each holder keeps an
+  OS lock on a note of its token; when a holder is killed with its step, the
+  broker gives the token back, and the pool stays whole while other jobs run.
 - **Checks and test runs hold no compile capacity.**
 - **Nothing is cancelled automatically.** Only `gate cancel <job>` stops a job.
 

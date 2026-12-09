@@ -1530,7 +1530,7 @@ class NativeBuildTools(t.Base):
         super().setUp()
         self.real = os.path.join(self.tmp, "realbin")             # where the real tools are
         os.makedirs(self.real)
-        for name in ("cmake", "clang", "swift"):
+        for name in ("cmake", "clang", "swift", "cargo"):
             if os.name == "nt":
                 tool = os.path.join(self.real, name + ".py")
                 with open(tool, "w") as fh:
@@ -1665,6 +1665,25 @@ class NativeBuildTools(t.Base):
         # the outermost tools never ran at once
         self.assertLessEqual(first[1], second[0], "two native builds ran at once on one token: %r" % [first, second])
 
+
+    def test_cargo_holds_a_token_for_its_own_compile(self):
+        # 9 December 2026: each cargo ran one compile outside the pool, so two
+        # jobs ran the pool's tokens plus two. A budget of two: one token in
+        # the pool, and two cargos may not both compile at once.
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
+        self.make(lambda ws: {"b": ["cargo build --release"]})
+        self.env.update(GATE_CORE_SHARE=str(2.01 / os.cpu_count()))
+        self.start_services()
+        code, reply = self.run_json("b")
+        self.assertEqual(len(reply["jobs"]), 2)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        runs = self.runs()
+        began = {r[3]: float(r[1]) for r in runs if r[0] == "start" and r[2] == "cargo"}
+        ended = {r[3]: float(r[1]) for r in runs if r[0] == "end" and r[2] == "cargo"}
+        first, second = sorted((began[pid], ended[pid]) for pid in began)
+        self.assertLessEqual(first[1], second[0], "two cargos compiled at once on one token: %r" % [first, second])
 
     def test_a_cancelled_native_tool_gives_its_token_back(self):
         # 9 December 2026: a native tool killed with its cancelled step never

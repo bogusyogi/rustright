@@ -24,7 +24,10 @@ func isNativeTool(name string) bool { return slices.Contains(nativeTools, name) 
 // outside the gate, in a Class A check, a setup or test step, or a step that
 // only signs; and while it runs it holds one token of the machine's one
 // allowance, unless cargo or another native tool already holds one for it.
-// A one-word question about the tool's version is not a build.
+// A one-word question about the tool's version is not a build. Cargo goes
+// through here too: it runs anywhere, and in a step that may compile it holds
+// a token for the compile it runs itself, which the pool it hands on to the
+// compilers does not count.
 func nativeMain(name string, args []string) int {
 	real := realTool(name)
 	if real == "" {
@@ -32,10 +35,11 @@ func nativeMain(name string, args []string) int {
 		return 127
 	}
 	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ")
+	cargo := name == "cargo" // runs anywhere; in a compile step it holds a token for its own compile slot
 	if !question {
 		lease, why := liveLease("compile")
 		root, _ := num(lease, "root")
-		if why != "" {
+		if why != "" && !cargo {
 			recordRefusal(name + ": " + why)
 			cwd, _ := os.Getwd()
 			_ = os.MkdirAll(p("logs"), 0o755)
@@ -43,7 +47,7 @@ func nativeMain(name string, args []string) int {
 			fmt.Fprintf(os.Stderr, "gate: %s is only allowed inside a gate step that may compile (%s).\n  Build:  gate run --to build\n", name, why)
 			return 1
 		}
-		if os.Getenv("CARGO_PKG_NAME") == "" && !inTree(int(root), true) {
+		if why == "" && os.Getenv("CARGO_PKG_NAME") == "" && !inTree(int(root), true) {
 			give, err := holdToken(os.Getenv("CARGO_MAKEFLAGS"))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "gate: %s was not run: no token could be taken from the machine's allowance (%v)\n", name, err)
@@ -109,7 +113,7 @@ func installNative() error {
 	if err := os.MkdirAll(nativeDir(), 0o755); err != nil {
 		return err
 	}
-	for _, tool := range nativeTools {
+	for _, tool := range append(nativeTools, "cargo") {
 		dest := filepath.Join(nativeDir(), tool+exeSuffix)
 		remove(dest)
 		if os.Link(standinInstalled(), dest) != nil {
