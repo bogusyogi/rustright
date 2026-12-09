@@ -1615,12 +1615,12 @@ func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
 		t.Skip("no links here:", err)
 	}
 	files, err := fileEvidence(root, false)
-	if err != nil || !targetIntact(root, M{"files": files}) {
+	if _, all := targetVoids(root, M{"files": files}); err != nil || all {
 		t.Fatalf("the target Cargo left was read as changed: %v %v", files, err)
 	}
 	_ = os.Remove(link)
 	_ = os.Symlink("elsewhere", link)
-	if targetIntact(root, M{"files": files}) {
+	if _, all := targetVoids(root, M{"files": files}); !all {
 		t.Fatal("a link pointed elsewhere was read as unchanged")
 	}
 }

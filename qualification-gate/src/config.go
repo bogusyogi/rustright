@@ -157,7 +157,7 @@ func parseTimeout(raw any, def int, where string, problems *[]string) int {
 	return int(n)
 }
 
-func parseSteps(raw any, where string, problems *[]string, withReads bool) []Step {
+func parseSteps(raw any, where string, problems *[]string) []Step {
 	steps := []Step{}
 	if raw == nil {
 		return steps
@@ -224,8 +224,8 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' pins no program", where, i))
 			}
 		}
-		if withReads {
-			step.Reads = parseReads(obj["reads"], fmt.Sprintf("%s[%d]", where, i), problems)
+		if reads, given := obj["reads"]; given || strings.HasSuffix(where, "setup") { // else the workspace's
+			step.Reads = parseReads(reads, fmt.Sprintf("%s[%d]", where, i), problems)
 		}
 		steps = append(steps, step)
 	}
@@ -352,7 +352,7 @@ func parseConfig(text, name string) (*Config, error) {
 			continue
 		}
 		dir := idAndDir(item, id, where, seen, &problems)
-		b := parseSteps(item["b"], where+".b", &problems, false)
+		b := parseSteps(item["b"], where+".b", &problems)
 		if len(b) == 0 {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")
 		}
@@ -360,13 +360,13 @@ func parseConfig(text, name string) (*Config, error) {
 			ID: id, Dir: dir,
 			Reads:    parseReads(item["reads"], where, &problems),
 			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
-			Setup:    parseSteps(item["setup"], where+".setup", &problems, true),
+			Setup:    parseSteps(item["setup"], where+".setup", &problems),
 			B:        b,
-			Build:    parseSteps(item["build"], where+".build", &problems, false),
-			Package:  parseSteps(item["package"], where+".package", &problems, false),
-			Tests:    parseSteps(item["tests"], where+".tests", &problems, false)})
+			Build:    parseSteps(item["build"], where+".build", &problems),
+			Package:  parseSteps(item["package"], where+".package", &problems),
+			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
 	}
-	cfg.Setup = parseSteps(raw["setup"], "setup", &problems, true)
+	cfg.Setup = parseSteps(raw["setup"], "setup", &problems)
 	if len(cfg.Checks) == 0 {
 		problems = append(problems, "the step list needs at least one Class A check; Class A is not optional")
 	}

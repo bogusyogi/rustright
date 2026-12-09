@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -106,4 +107,18 @@ func TestAParentIdTakenByALaterProcessIsNotFollowed(t *testing.T) {
 	if got := olderParent(later.Process.Pid, os.Getpid()); got != 0 {
 		t.Fatalf("a parent that has ended was followed: %d", got)
 	}
+}
+
+// holdUnreadable opens path with no sharing, as another process holding it
+// does, until release closes it.
+func holdUnreadable(t *testing.T, path string) (release func()) {
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() { _ = syscall.CloseHandle(h) }
 }

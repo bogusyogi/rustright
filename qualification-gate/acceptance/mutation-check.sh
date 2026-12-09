@@ -178,6 +178,10 @@ mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) 
 mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
 mutate cargo-copies-stamped-sample pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' "the identical second run did not answer pass" sample
 mutate cargo-links-unread pipeline.go 's/if "link to "+link != stamp {/if "link to "+link == stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
+mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' EachStepItsOwn.test_a_changed_product_reruns_only_the_step_that_made_it
+mutate package-commands-key-the-tests pipeline.go 's/for _, class := range classes\[:2\] {/for _, class := range classes[:3] {/' EachStepItsOwn.test_a_package_command_changed_does_not_rerun_the_tests
+mutate a-steps-reads-ignored pipeline.go 's/return either(len(s.Reads) > 0, s.Reads, ws.Reads)/return either(false, s.Reads, ws.Reads)/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it
+mutate tests-not-keyed-on-what-built-them pipeline.go 's/if class == "test" \&\& !slices.Contains(reads, path) {/if false \&\& !slices.Contains(reads, path) {/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it
 # coderight job 01796761994642236000-61ee92: a restart deleted a waiting request.
 mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$/\tpruneRequests(0)/' MoreBehaviour.test_a_request_waiting_when_the_service_restarts_is_still_answered test_gate.py
 # Doctests compile inside rustdoc: it is held to the lease like the compiler.

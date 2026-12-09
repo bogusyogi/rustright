@@ -110,10 +110,16 @@ commit asked for.
   file outside Cargo's `deps`, `build`, `incremental` and `.fingerprint`) still
   have the same SHA-256 (`DECISIONS.md` G3). Cargo's copies of what it built,
   the files beside `deps` and in `examples`, need only be there: any later
-  cargo command copies its own variant there again (rustright#5).
-- **A Class B or build step** is keyed on its inputs. Its stored pass is used
-  only if the outputs it produced are still there and still match their
-  recorded SHA-256 sums.
+  cargo command copies its own variant there again (rustright#5). The folder
+  is checked step by step: a file changed or gone voids only the step that
+  last wrote it, or every step when no step is on record for it.
+- **A Class B or build step** is keyed on its inputs: its command, and the
+  workspace's `reads`, or its own `reads` when it declares them. Its stored
+  pass is used only if the outputs it produced are still there and still
+  match their recorded SHA-256 sums.
+- **A test step** is keyed on its command and reads, and on the commands and
+  reads of the `b` and `build` steps that built what it tests. A package
+  step's command is not among them.
 - **An identical request that already passed** runs nothing and answers `pass`.
 - **Cargo's own reuse** does the rest, through the permanent build folder.
 - Nothing is invalidated because the gate's version or the commit ID changed.

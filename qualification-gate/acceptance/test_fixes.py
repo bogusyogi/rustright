@@ -1808,6 +1808,55 @@ class WaitingNotRefusing(t.Base):
         self.wait(second)
 
 
+class EachStepItsOwn(t.Base):
+    """A change voids only the steps it bears on (GPT-17; D11, D15)."""
+
+    def test_a_changed_product_reruns_only_the_step_that_made_it(self):
+        # G3 still checks every product reused; one step's product changed
+        # does not void the record of another step's.
+        self.make_toy()
+        self.start_services()
+        self.full_pass("build")
+        product = util.p("builds", t.commit.repo_key(self.repo), "target", "ws1", "ws1-b.out")
+        with open(product, "a") as fh:
+            fh.write("changed outside the gate\n")
+        code, reply = self.run_json("build", "--workspace", "ws1")
+        self.assertEqual([j["steps"] for j in reply["jobs"]], [["b:1"]], reply)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.assertEqual(self.read(product), "one\n")
+        code, reply = self.run_json("build", "--workspace", "ws1")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+
+    def config_with_tests(self, package="ws1-pack"):
+        cfg = t.toy_config()
+        ws = cfg["workspaces"][0]
+        ws["b"] = [{"cmd": ws["b"][0], "reads": ["ws1", "tools"]}]
+        ws["package"][0]["cmd"] = "%s ../tools/step.py %s src.txt" % (PY, package)
+        ws["tests"] = [{"cmd": "%s ../tools/step.py ws1-test src.txt" % PY, "reads": ["tools"]}]
+        cfg["workspaces"] = [ws]
+        return cfg
+
+    def test_a_package_command_changed_does_not_rerun_the_tests(self):
+        self.make_toy(self.config_with_tests())
+        self.start_services()
+        self.full_pass("build")
+        self.write("gate.json", json.dumps(self.config_with_tests("ws1-pack2")))
+        self.commit_all("another package command")
+        code, reply = self.run_json("build")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+
+    def test_a_file_one_step_does_not_read_does_not_rerun_it(self):
+        # b reads only ws1 and tools; the shared file is read by the build, so
+        # the test, though it declares only tools, runs on what was built again
+        self.make_toy(self.config_with_tests())
+        self.start_services()
+        self.full_pass("build")
+        self.write("shared/lib.txt", "shared, changed\n")
+        self.commit_all("a file b does not read")
+        code, reply = self.run_json("build")
+        self.assertEqual([j["steps"] for j in reply["jobs"]], [["build:1", "test:1"]], reply)
+
 if __name__ == "__main__":
     unittest.main()
 

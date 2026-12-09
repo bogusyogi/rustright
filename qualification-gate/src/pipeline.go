@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -30,10 +31,9 @@ type planStep struct {
 
 // Plan only necessary steps; output content and target-local markers validate reuse.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
-	inputs, err := objectIDs(repo, sha, ws.Reads)
-	if err != nil {
-		return nil, err
-	}
+	// A step that declares its own reads is keyed on them, not the workspace's
+	// (D11): a file only one step reads reruns only that step.
+	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
 	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID)
 	if err != nil {
 		return nil, err
@@ -47,22 +47,30 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
-		if !targetIntact(filepath.Dir(marker), lastBuilt) {
-			if runner && lastBuilt != nil {
-				if err := os.Remove(marker); err != nil {
+		// G3: a product changed or gone voids the step that made it, or the
+		// whole record when nothing says which step that was.
+		if void, all := targetVoids(filepath.Dir(marker), lastBuilt); lastBuilt != nil && (all || len(void) > 0) {
+			for _, name := range void {
+				delete(lastBuilt, name)
+			}
+			if lastBuilt = either(all, M{}, lastBuilt); runner {
+				if err := writeJSON(marker, lastBuilt); err != nil {
 					return nil, err
 				}
 			}
-			lastBuilt = nil
 		}
 	}
+	// Tests are keyed on what built what they test: the b and build steps'
+	// commands and reads. A package step's command is not theirs.
 	var steps []planStep
-	var builds []string
-	for _, class := range classes[:3] {
+	var builds, built []string
+	for _, class := range classes[:2] {
 		for _, step := range ws.steps(class) {
 			builds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"))
+			built = append(built, readsOf(step)...)
 		}
 	}
+	ids := map[string][][2]string{} // asked of git once for each set of reads
 	for _, class := range classes {
 		if class == "test" {
 			extra.Builds = digestOf(builds)
@@ -71,6 +79,18 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			continue
 		}
 		for n, step := range ws.steps(class) {
+			reads := readsOf(step)
+			for _, path := range built {
+				if class == "test" && !slices.Contains(reads, path) {
+					reads = append(reads[:len(reads):len(reads)], path)
+				}
+			}
+			if _, seen := ids[strings.Join(reads, "\x00")]; !seen {
+				if ids[strings.Join(reads, "\x00")], err = objectIDs(repo, sha, reads); err != nil {
+					return nil, err
+				}
+			}
+			inputs := ids[strings.Join(reads, "\x00")]
 			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build
@@ -167,26 +187,32 @@ func fileDigest(path string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func targetIntact(root string, marker M) bool {
-	files, ok := marker["files"].(map[string]any)
+// targetVoids names the steps whose products are no longer as they left
+// them, or says all when a changed file has no step on record.
+func targetVoids(root string, marker M) (void []string, all bool) {
+	files, ok := marker["files"].(M)
+	owners, _ := marker["owners"].(M)
 	if !ok {
-		return false
+		return nil, true
 	}
 	for rel, stamp := range files {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		info, err := os.Lstat(path)
-		if err != nil || info.IsDir() {
-			return false
-		}
-		if link, err := os.Readlink(path); err == nil { // as fileEvidence read it: Cargo links folders it makes
-			if "link to "+link != stamp {
-				return false
+		if err == nil && !info.IsDir() {
+			if link, err := os.Readlink(path); err == nil { // as fileEvidence read it: Cargo links folders it makes
+				if "link to "+link == stamp {
+					continue
+				}
+			} else if fileStamp(path, rel, info) == stamp {
+				continue
 			}
-		} else if fileStamp(path, rel, info) != stamp {
-			return false
 		}
+		if str(owners, rel) == "" {
+			return nil, true
+		}
+		void = append(void, str(owners, rel))
 	}
-	return true
+	return void, false
 }
 func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
 func outputSums(root string) M {
