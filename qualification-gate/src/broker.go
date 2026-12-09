@@ -317,6 +317,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				continue
 			}
 			bound := setLease(lease, job, step, src, want)
+			if bound != nil { // written with the step's root, before anything it starts may compile
+				bound["target"] = target
+			}
 			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, float64(ws.TimeoutS), func(pid int) {
 				if bound != nil {
 					bound["root"] = pid

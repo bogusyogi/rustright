@@ -156,7 +156,7 @@ func standinMain(args []string) int {
 		if !leased() {
 			return refuseCompile(crate)
 		}
-		if why := offPolicy(args); why != "" {
+		if why := offPolicy(args, str(readJSON(p("leases", os.Getenv("GATE_LEASE"))), "target")); why != "" {
 			recordRefusal(why)
 			fmt.Fprintf(os.Stderr, "gate: refused: %s. A script run by a step is held to the same rule as the step list.\n", why)
 			return 1
@@ -461,9 +461,10 @@ func lastBuilt(extern string) (time.Time, bool) {
 // offPolicy is the release-only rule on the compiler call itself. The step
 // list is read for it when it is loaded (cargoPolicy); this holds whatever
 // a step's scripts go on to run to the same rule. A compile must write into
-// the gate's target folder, in the release profile.
-func offPolicy(args []string) string {
-	target, out := os.Getenv("CARGO_TARGET_DIR"), readCompileLine(args).outDir
+// the gate's target folder (as the lease says, not the step's environment),
+// in the release profile.
+func offPolicy(args []string, target string) string {
+	out := readCompileLine(args).outDir
 	if target == "" || out == "" {
 		return ""
 	}

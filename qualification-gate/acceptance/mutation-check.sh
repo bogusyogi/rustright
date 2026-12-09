@@ -156,6 +156,10 @@ mutate unqueued-job-given-an-id pipeline.go 's/return either(err == nil, id, "")
 mutate dead-test-runner-settled-only-with-room broker.go 's/^\ttestsRunning() \/\/ settles/\t\/\/ settles/' TestADeadTestRunnerIsSettledWhileTheMachineIsFull unit
 mutate renamed-by-a-rebuilt-dependency-refused standin.go 's/^\t\tlast = since$/\t\tlast = time.Now()/' TestTheStandInAccountsForARebuildOrRefusesIt unit
 mutate late-audit-ignores-the-stand-in audit.go 's/^\t\tif !judged\[pkg\] {$/\t\tif true || !judged[pkg] {/' RebuildsTheGateCauses.test_a_build_script_added_to_a_dependency_is_let_through
+mutate setup-steps-not-policy-checked config.go 's/^\tcase "setup":$/\tcase "setup-never":/' TestOnlyTheReleaseProfileIsBuilt unit
+mutate cargo-global-flags-unread config.go 's/^\t} else if strings.HasPrefix(words\[1\], "-") {$/\t} else if false \&\& strings.HasPrefix(words[1], "-") {/' TestOnlyTheReleaseProfileIsBuilt unit
+mutate step-sets-its-own-target config.go 's/"CARGO_TARGET_DIR", "CARGO_BUILD_", "CARGO_PROFILE", "CARGO_HOME", "RUSTUP_TOOLCHAIN"/"NONE"/' TestOnlyTheReleaseProfileIsBuilt unit
+mutate stand-in-reads-the-steps-target standin.go 's/^\tout := readCompileLine(args).outDir$/\tout, target := readCompileLine(args).outDir, os.Getenv("CARGO_TARGET_DIR")/' TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit

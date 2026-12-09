@@ -702,19 +702,24 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 // owner list is used only with the owner's signature when a key is installed.
 func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
 	for cmd, wanted := range map[string]bool{
-		"cargo build --release":                       true,
-		"cargo test --workspace --locked -r --no-run": true,
-		"cargo check --profile release":               true,
-		"RUSTFLAGS=x cargo clippy --profile=release":  true,
-		"cargo fmt --check":                           true,
-		"npm run build":                               true,
-		"cargo build":                                 false,
-		"cargo test --no-run":                         false,
-		"cargo build --profile dev":                   false,
-		"cargo build --release --target-dir /tmp/x":   false,
-		"cargo build --release -j4":                   false,
-		"cargo +nightly build --release":              false,
-		"cargo build --release --config x=1":          false,
+		"cargo build --release":                                   true,
+		"cargo test --workspace --locked -r --no-run":             true,
+		"cargo check --profile release":                           true,
+		"RUSTFLAGS=x cargo clippy --profile=release":              true,
+		"cargo fmt --check":                                       true,
+		"npm run build":                                           true,
+		"cargo build":                                             false,
+		"cargo test --no-run":                                     false,
+		"cargo build --profile dev":                               false,
+		"cargo build --release --target-dir /tmp/x":               false,
+		"cargo build --release -j4":                               false,
+		"cargo +nightly build --release":                          false,
+		"cargo build --release --config x=1":                      false,
+		"cargo --locked build":                                    false,
+		"cargo -Zx build --release":                               false,
+		"CARGO_TARGET_DIR=/x cargo build --release":               false,
+		"CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --release": false,
+		"RUSTUP_TOOLCHAIN=nightly cargo build --release":          false,
 	} {
 		if got := cargoPolicy(cmd); (got == "") != wanted {
 			t.Errorf("%q: %q", cmd, got)
@@ -722,6 +727,12 @@ func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
 	}
 	if _, err := parseConfig(`{"checks": [], "workspaces": [{"id": "w", "b": ["cargo check"]}]}`, configFile); err == nil {
 		t.Fatal("a step list that builds another profile was accepted")
+	}
+	for _, list := range []string{`{"checks": [], "setup": ["cargo build"], "workspaces": []}`,
+		`{"checks": [], "workspaces": [{"id": "w", "setup": ["cargo build"]}]}`} {
+		if _, err := parseConfig(list, configFile); err == nil || !strings.Contains(err.Error(), "release profile") {
+			t.Fatalf("a setup step that builds another profile was accepted: %s %v", list, err)
+		}
 	}
 }
 
@@ -839,11 +850,15 @@ func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *test
 		filepath.Join(realPath(t.TempDir()), "release", "deps"):            false,
 	} {
 		_ = os.MkdirAll(out, 0o755)
-		if got := offPolicy(line(out)); (got == "") != wanted {
+		if got := offPolicy(line(out), target); (got == "") != wanted {
 			t.Errorf("%s: %q", out, got)
 		}
 	}
-	if got := offPolicy([]string{"rustc", "-vV"}); got != "" {
+	t.Setenv("CARGO_TARGET_DIR", t.TempDir()) // the step's own: not the gate's target
+	if got := offPolicy(line(filepath.Join(os.Getenv("CARGO_TARGET_DIR"), "release", "deps")), target); got == "" {
+		t.Fatal("a compile into the step's own target folder was let through")
+	}
+	if got := offPolicy([]string{"rustc", "-vV"}, target); got != "" {
 		t.Fatalf("a question to the compiler was refused: %q", got)
 	}
 }
@@ -1341,7 +1356,7 @@ func TestTheStandInReadsResponseFiles(t *testing.T) {
 		return "@" + path
 	}
 	debug := filepath.Join(target, "debug", "deps")
-	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}); !strings.Contains(got, "'debug' profile") {
+	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}, target); !strings.Contains(got, "'debug' profile") {
 		t.Fatalf("a debug compile in a response file was let through: %q", got)
 	}
 	deps := filepath.Join(target, "release", "deps")

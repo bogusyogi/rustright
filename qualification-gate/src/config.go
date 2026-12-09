@@ -70,6 +70,8 @@ type Workspace struct {
 
 func (w *Workspace) steps(class string) []Step {
 	switch class {
+	case "setup":
+		return w.Setup
 	case "b":
 		return w.B
 	case "build":
@@ -375,7 +377,7 @@ func parseConfig(text, name string) (*Config, error) {
 		problems = append(problems, "'env' must be a list of strings")
 	}
 	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
-	for _, ws := range cfg.Workspaces {
+	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
 				if why := cargoPolicy(step.Cmd); why != "" {
@@ -492,13 +494,21 @@ func ownerPath(repo string) (string, error) {
 func cargoPolicy(cmd string) string {
 	words := strings.Fields(cmd)
 	for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
-		words = words[1:] // NAME=value before the command
+		name := strings.ToUpper(words[0][:strings.Index(words[0], "=")]) // NAME=value before the command
+		for _, own := range []string{"CARGO_TARGET_DIR", "CARGO_BUILD_", "CARGO_PROFILE", "CARGO_HOME", "RUSTUP_TOOLCHAIN"} {
+			if strings.HasPrefix(name, own) {
+				return "a step must not set its own target folder, profile or toolchain (" + name + ")"
+			}
+		}
+		words = words[1:]
 	}
 	if len(words) < 2 || strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe") != "cargo" {
 		return ""
 	}
 	if strings.HasPrefix(words[1], "+") {
 		return "a step must not pick its own toolchain"
+	} else if strings.HasPrefix(words[1], "-") {
+		return "Cargo's options go after its subcommand, where the gate reads them (" + words[1] + ")"
 	}
 	compiles := map[string]bool{"build": true, "check": true, "clippy": true, "test": true, "bench": true,
 		"doc": true, "rustc": true, "run": true, "install": true}
