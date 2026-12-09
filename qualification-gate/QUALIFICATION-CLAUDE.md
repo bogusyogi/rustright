@@ -124,14 +124,36 @@ with no finding. Twelve kinds of event were also run alone, every step, on
 three seeds: no finding. Killing the runner mid-step gave 4 refusals in 16
 kills at the starting commit and none on this branch.
 
-**The time columns are not a win.** They are the seconds each side took for
-the same requests, and the gate is the slower one in every row. On two cores
-the budget is one compile at a time, where plain Cargo uses both cores. On
-the hosted runners the gate also copies the commit, takes SHA-256 sums and
-runs the checks before it compiles. The Windows row is the widest gap and
-has not been looked into. What the lab shows is that the gate compiles
-nothing plain Cargo would not, and stays inside the budget. It does not
-show the gate saving time on a real app; that needs an app.
+**Time against plain Cargo.** The two time columns above are totals, and a
+total hides what matters. Split by kind of request, seconds for one request
+on average, gate then plain Cargo:
+
+| Where | Nothing to compile | An edit to one crate | First build, cold |
+|---|---|---|---|
+| Linux runner, budget 3 of 4 cores | 0.15 / 0.63 | 1.8 / 1.4 | 2.4 / 2.0 |
+| macOS runner, budget 2 | 0.5 / 1.7 | 5.9 / 4.5 | 8.0 / 6.3 |
+| Windows runner, budget 3 of 4 cores | 1.1 / 1.4 | 6.4 / 3.4 | 7.2 / 4.5 |
+| Linux local, budget 1 of 2 cores | 0.15 / 0.91 | 4.0 / 2.4 | 6.4 / 3.7 |
+
+"Nothing to compile" is a commit that changes only documents, an empty
+commit, a tag, stray files in the build folder, and the gate replaced by a
+new build of itself.
+
+- Where nothing needs compiling the gate answers from what is stored, and is
+  the faster one on every system.
+- Where something must be compiled the gate is the slower one, by about the
+  same amount for an edit as for a cold build on the same system: about 0.4 s
+  on Linux, 1.5 s on macOS, 3 s on Windows. That reads as a cost for each
+  request and not a cost for each crate, but these workspaces compile in a
+  few seconds, so a cost that grows with the compile would not show here.
+- One request was taken apart on Linux, locally: the steps themselves took
+  about what plain Cargo took for the same commands. The rest was before the
+  jobs started (the checks, the copy of the commit, waiting to be picked up)
+  and about 0.1 s around each job. Windows and macOS were not taken apart.
+- On two cores the budget is one compile at a time (80% of two cores, D41),
+  where plain Cargo uses both. That is the wider gap in the last row.
+
+Not shown: any of this on a real app, where a compile takes minutes.
 
 **The rest.**
 
