@@ -1711,6 +1711,25 @@ class RebuildsTheGateCauses(t.Base):
         self.assertEqual(out, ["2", result["commit"]])
 
 
+class WaitingNotRefusing(t.Base):
+    """G12: a second request queues behind the first, also while the first
+    is still in Class A."""
+
+    def test_a_request_made_while_another_is_in_class_a_waits_and_queues(self):
+        cfg = t.toy_config()
+        cfg["checks"].append({"id": "slow", "cmd": "%s -c \"import time; time.sleep(2)\"" % t.PY, "reads": ["docs"]})
+        self.make_toy(cfg)
+        self.start_services()
+        first = subprocess.Popen([self.binary, "run", self.repo, "--to", "build", "--workspace", "ws1", "--json"],
+                                 env=self.env, stdout=subprocess.PIPE, text=True)
+        time.sleep(0.8)
+        code, second = self.run_json("build", "--workspace", "ws2")
+        out, _ = first.communicate(timeout=60)
+        self.assertEqual(json.loads(out)["status"], "queued")
+        self.assertEqual(second["status"], "queued", second)
+        self.wait(second)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -77,13 +77,10 @@ func dispatchRequest(req M) M {
 		if to == "" {
 			to = "check"
 		}
-		// One request at a time per repository. A second one is refused at
-		// once, not left waiting behind the first.
+		// One request at a time per repository: a second one waits for the
+		// first to answer, then queues behind it (DECISIONS.md G12).
 		lock := lockFor(path)
-		if !lock.TryLock() {
-			return M{"status": "busy", "busy": []M{},
-				"error": "another run of this repository is being checked right now; ask again when it has answered"}
-		}
+		lock.Lock()
 		defer lock.Unlock()
 		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"), str(req, "nonce"))
 	}
