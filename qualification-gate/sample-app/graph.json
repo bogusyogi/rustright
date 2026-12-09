@@ -7,7 +7,8 @@
    "l4_b",
    "shell"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "app_server": {
   "ws": "main",
@@ -17,7 +18,8 @@
    "l4_c",
    "l4_d"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "app_tools": {
   "ws": "main",
@@ -26,19 +28,22 @@
    "l3_a",
    "l3_e"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "codegen": {
   "ws": "main",
   "dir": "crates/codegen",
   "uses": [],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "envcfg": {
   "ws": "main",
   "dir": "crates/envcfg",
   "uses": [],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l1_a": {
   "ws": "main",
@@ -47,7 +52,8 @@
    "codegen",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l1_b": {
   "ws": "main",
@@ -57,7 +63,8 @@
    "envcfg",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l1_c": {
   "ws": "main",
@@ -66,7 +73,8 @@
    "envcfg",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l1_d": {
   "ws": "main",
@@ -75,7 +83,8 @@
    "codegen",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l1_e": {
   "ws": "main",
@@ -83,7 +92,8 @@
   "uses": [
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l2_a": {
   "ws": "main",
@@ -93,7 +103,8 @@
    "l1_b",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l2_b": {
   "ws": "main",
@@ -103,7 +114,8 @@
    "l1_c",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l2_c": {
   "ws": "main",
@@ -115,7 +127,8 @@
   ],
   "tests_use": [
    "l1_e"
-  ]
+  ],
+  "watches_commit": false
  },
  "l2_d": {
   "ws": "main",
@@ -125,7 +138,8 @@
    "l1_e",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l2_e": {
   "ws": "main",
@@ -135,7 +149,8 @@
    "l1_e",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l3_a": {
   "ws": "main",
@@ -145,7 +160,8 @@
    "l2_b",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l3_b": {
   "ws": "main",
@@ -155,7 +171,8 @@
    "l2_c",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l3_c": {
   "ws": "main",
@@ -165,7 +182,8 @@
    "l2_d",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l3_d": {
   "ws": "main",
@@ -175,7 +193,8 @@
    "l2_e",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l3_e": {
   "ws": "main",
@@ -185,7 +204,8 @@
    "l2_e",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l4_a": {
   "ws": "main",
@@ -195,7 +215,8 @@
    "l3_b",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l4_b": {
   "ws": "main",
@@ -205,7 +226,8 @@
    "l3_c",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l4_c": {
   "ws": "main",
@@ -215,7 +237,8 @@
    "l3_d",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "l4_d": {
   "ws": "main",
@@ -225,13 +248,15 @@
    "l3_e",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "macros": {
   "ws": "main",
   "dir": "crates/macros",
   "uses": [],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "shell": {
   "ws": "main",
@@ -242,7 +267,8 @@
   ],
   "tests_use": [
    "shell_core"
-  ]
+  ],
+  "watches_commit": false
  },
  "shell_core": {
   "ws": "main",
@@ -250,7 +276,8 @@
   "uses": [
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "tools_a": {
   "ws": "tools",
@@ -259,7 +286,8 @@
    "l2_b",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "tools_b": {
   "ws": "tools",
@@ -268,7 +296,8 @@
    "macros",
    "tools_a"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "tools_c": {
   "ws": "tools",
@@ -277,7 +306,8 @@
    "macros",
    "tools_a"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "tools_d": {
   "ws": "tools",
@@ -287,7 +317,8 @@
    "tools_b",
    "tools_c"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "tools_e": {
   "ws": "tools",
@@ -296,15 +327,27 @@
    "l2_b",
    "macros"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
  },
  "tools_f": {
   "ws": "tools",
   "dir": "tools/tools_f",
   "uses": [
    "tools_d",
-   "tools_e"
+   "tools_e",
+   "tools_g"
   ],
-  "tests_use": []
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_g": {
+  "ws": "tools",
+  "dir": "tools/tools_g",
+  "uses": [
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": true
  }
 }

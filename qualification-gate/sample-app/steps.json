@@ -29,11 +29,12 @@
       "id": "tools",
       "dir": "qualification-gate/sample-app/tools",
       "reads": ["qualification-gate/sample-app/tools", "qualification-gate/sample-app/crates"],
-      "b": [
-        "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
-        "cargo test --workspace --locked --release --no-run"
+      "b": ["cargo test --workspace --locked --release --no-run"],
+      "build": [
+        "cargo build --workspace --locked --release --all-targets",
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings"
       ],
-      "build": ["cargo build --workspace --locked --release --all-targets"],
+      "package": [{"cmd": "cmake -P package.cmake", "outputs": ["package"]}],
       "tests": ["cargo test --workspace --locked --release --no-fail-fast"]
     }
   ]

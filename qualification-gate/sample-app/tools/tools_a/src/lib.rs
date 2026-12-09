@@ -18,6 +18,15 @@ pub fn name() -> &'static str {
     ToolsA::describe()
 }
 
+/// Whether the crate weighs anything.
+///
+/// ```
+/// assert!(tools_a::positive());
+/// ```
+pub fn positive() -> bool {
+    weight() > 0
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

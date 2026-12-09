@@ -35,6 +35,7 @@ Usage: qualify.py <gate binary> <repository> <commit>
 The owner's step list is steps.json beside this file. Exit 0 means every run
 behaved; anything else prints why.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -46,9 +47,9 @@ import time
 
 
 def run_gate(gate, repo, commit, env):
-    """One request for the commit, to the release build and the tests."""
+    """One request for the commit, to the package and the tests."""
     started = time.time()
-    done = subprocess.run([gate, "ci", repo, "--to", "build", "--commit", commit, "--json"],
+    done = subprocess.run([gate, "ci", repo, "--to", "package", "--commit", commit, "--json"],
                           env=env, capture_output=True, text=True)
     seconds = time.time() - started
     try:
@@ -95,10 +96,16 @@ CRATES = {ws: reach([n for n, c in GRAPH.items() if c["ws"] == ws] +
           for ws in ("main", "tools")}
 
 
+# Crates whose build script watches the repository's HEAD: every new commit
+# rebuilds them, and what uses them, whatever it changed.
+ON_EVERY_COMMIT = [name for name, crate in GRAPH.items() if crate.get("watches_commit")]
+
+
 def affected(crate):
     """The crate an edit touches, every crate that uses it, and every crate whose
-    tests use one of those (its tests rebuild, not what uses it), in each workspace."""
-    hit = reach([crate], USED_BY)
+    tests use one of those (its tests rebuild, not what uses it), in each workspace.
+    A new commit also rebuilds the crates that watch HEAD, and what uses them."""
+    hit = reach([crate] + ON_EVERY_COMMIT, USED_BY)
     hit |= {t for name in hit for t in TESTS_OF.get(name, ())}
     return {ws: hit & crates for ws, crates in CRATES.items()}
 
@@ -194,6 +201,26 @@ def check_edit(what, expected, crates, job, done, home):
                     what, ws, step["name"], sorted(crates - built - fresh)), done, home)
 
 
+def package(home, jobs):
+    """The tools package a run made: what its binary prints, from the package's
+    weight.txt, after checking that the packaged binary still prints it."""
+    for job in jobs:
+        for step in job.get("steps", []):
+            if job.get("workspace") == "tools" and step.get("name") == "package:1":
+                folder = pathlib.Path(home, "artifacts", step["key"], "package")
+                said = (folder / "weight.txt").read_text().strip()
+                binary = [p for p in folder.iterdir() if p.name in ("tools_f", "tools_f.exe")]
+                if len(binary) != 1:
+                    fail("the tools package holds no tools binary: %r" % sorted(p.name for p in folder.iterdir()))
+                runs = subprocess.run([str(binary[0])], capture_output=True, text=True).stdout.strip()
+                if runs != said:
+                    fail("the packaged tools binary prints %r, but the package says %r" % (runs, said))
+                print("  package: %s (%s, sha256 %s)" % (said, binary[0].name,
+                                                        hashlib.sha256(binary[0].read_bytes()).hexdigest()[:16]))
+                return said
+    fail("no tools package was made: %r" % [(j.get("workspace"), [s.get("name") for s in j.get("steps", [])]) for j in jobs])
+
+
 def fail(message, done=None, home=None):
     print("FAILED: " + message)
     if done is not None:
@@ -218,6 +245,9 @@ def main():
         owner.mkdir(parents=True)
         (owner / (pathlib.Path(repo).name + ".json")).write_text((here / "steps.json").read_text())
         env = dict(os.environ, GATE_HOME=home, RUSTDOCFLAGS="-D warnings")
+        installed = subprocess.run([gate, "standin", "install"], env=env, capture_output=True, text=True)
+        if installed.returncode != 0:
+            fail("gate standin install: " + installed.stdout + installed.stderr)
 
         cold, reply, cold_s = run_gate(gate, repo, commit, env)
         rows = step_rows(home)
@@ -229,6 +259,7 @@ def main():
         for row in rows:
             print("  %s  %s  %s%s" % (row[0], row[2], row[3], "  (" + row[4] + ")" if row[4] else ""))
         jobs_after_cold = len(list(pathlib.Path(home, "jobs").glob("*/result.json")))
+        packaged = package(home, new_jobs(home, set()))
 
         warm, reply, warm_s = run_gate(gate, repo, commit, env)
         if warm.returncode != 0 or reply.get("status") != "pass":
@@ -256,6 +287,11 @@ def main():
                     fail("%s: workspace %s uses %s but ran nothing" % (what, ws, sorted(names)), done, home)
             for job in jobs:
                 check_edit(what, expected[job["workspace"]], CRATES[job["workspace"]], job, done, home)
+            # The package is made again for each commit, from that commit's build:
+            # what it prints changes exactly when the edit reaches the tools binary.
+            before, packaged = packaged, package(home, jobs)
+            if (packaged != before) != ("tools_f" in reach([crate], USED_BY)):
+                fail("%s: the package went from %r to %r" % (what, before, packaged), done, home)
             again, reply, seconds = run_gate(gate, repo, commit, env)
             if again.returncode != 0 or reply.get("status") != "pass" or reply.get("jobs") or new_jobs(home, known):
                 fail("%s: the same request again did not answer pass with nothing to run: %r" % (what, reply.get("status")), again, home)

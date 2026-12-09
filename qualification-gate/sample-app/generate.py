@@ -17,7 +17,11 @@ minutes. Two workspaces share crates, as RightKit's do:
                  the "extra" feature as well (rustright#5), and a test
     app_server   a binary with an example
     app_tools    two binaries in one package
-  tools (tools/Cargo.toml): 6 crates on main's macros and l2_b, by path
+  tools (tools/Cargo.toml): 7 crates on main's macros and l2_b, by path
+    tools_a      a library with a doctest
+    tools_g      a build script that watches the repository's .git/HEAD,
+                 and a test that writes to CARGO_TARGET_TMPDIR
+    tools_f      the binary; package.cmake packages it (a native tool step)
 
 Integration tests in five crates; l4_b's waits while the file named by
 SAMPLE_HOLD exists, so a test can keep the test lane busy.
@@ -49,9 +53,10 @@ def crates():
     """name -> (workspace, folder, normal deps, dev deps, extra manifest, files)."""
     out = {}
 
-    def add(name, deps, files, ws="main", dev=(), manifest="", folder=None):
+    def add(name, deps, files, ws="main", dev=(), manifest="", folder=None, watches_commit=False):
         out[name] = {"ws": ws, "dir": folder or ("crates/" + name if ws == "main" else "tools/" + name),
-                     "deps": list(deps), "dev": list(dev), "manifest": manifest, "files": files}
+                     "deps": list(deps), "dev": list(dev), "manifest": manifest, "files": files,
+                     "watches_commit": watches_commit}
 
     add("macros", [], {"src/lib.rs": MACROS}, manifest="[lib]\nproc-macro = true\n")
     add("codegen", [], {"build.rs": CODEGEN_BUILD, "src/lib.rs": CODEGEN_LIB,
@@ -87,7 +92,12 @@ def crates():
     for name, deps in (("tools_a", ["macros", "l2_b"]), ("tools_b", ["macros", "tools_a"]), ("tools_c", ["macros", "tools_a"]),
                        ("tools_d", ["macros", "tools_b", "tools_c"]), ("tools_e", ["macros", "l2_b"])):
         add(name, deps, {"src/lib.rs": layer_lib(name, deps, len(name))}, ws="tools")
-    add("tools_f", ["tools_d", "tools_e"], {"src/main.rs": TOOLS_MAIN, "tests/run.rs": INTEGRATION % ("tools_d", "tools_d")},
+    lib = out["tools_a"]["files"]["src/lib.rs"]
+    out["tools_a"]["files"]["src/lib.rs"] = lib.replace("\n#[cfg(test)]", DOCTEST + "\n#[cfg(test)]", 1)
+    add("tools_g", ["macros"], {"build.rs": GIT_WATCH, "src/lib.rs": layer_lib("tools_g", ["macros"], 1),
+                                "tests/scratch.rs": TMPDIR_TEST}, ws="tools", watches_commit=True)
+    add("tools_f", ["tools_d", "tools_e", "tools_g"], {"src/main.rs": TOOLS_MAIN,
+                                                       "tests/run.rs": INTEGRATION % ("tools_d", "tools_d")},
         ws="tools")
     return out
 
@@ -132,8 +142,9 @@ def main():
     tools_members = sorted(c["dir"][len("tools/"):] for c in all_crates.values() if c["ws"] == "tools")
     write(HERE / "tools" / "Cargo.toml", '[workspace]\nresolver = "2"\nmembers = [\n%s]\n%s' % (
         "".join('    "%s",\n' % m for m in tools_members), profile))
+    write(HERE / "tools" / "package.cmake", PACKAGE)
     graph = {name: {"ws": c["ws"], "dir": c["dir"], "uses": sorted(c["deps"]),
-                    "tests_use": sorted(d.split("+")[0] for d in c["dev"])}
+                    "tests_use": sorted(d.split("+")[0] for d in c["dev"]), "watches_commit": c["watches_commit"]}
              for name, c in sorted(all_crates.items())}
     write(HERE / "graph.json", json.dumps(graph, indent=1) + "\n")
     for ws in (HERE, HERE / "tools"):
@@ -391,8 +402,71 @@ TOOL = '''fn main() {
 TOOLS_MAIN = '''//! The tools workspace's binary.
 
 fn main() {
-    println!("tools {}", tools_d::weight() + tools_e::weight());
+    println!("tools {}", tools_d::weight() + tools_e::weight() + tools_g::weight());
 }
+'''
+
+DOCTEST = '''
+/// Whether the crate weighs anything.
+///
+/// ```
+/// assert!(tools_a::positive());
+/// ```
+pub fn positive() -> bool {
+    weight() > 0
+}
+'''
+
+GIT_WATCH = '''//! Watches the repository's HEAD, as a build script that stamps a version
+//! from git does. It reads nothing from it: the crate is the same for every
+//! commit, but Cargo runs the script again, and rebuilds the crate and those
+//! that use it, whenever HEAD changes.
+use std::{env, fs, path::PathBuf};
+
+fn main() {
+    let mut dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    loop {
+        let git = dir.join(".git");
+        if git.is_dir() {
+            println!("cargo:rerun-if-changed={}", git.join("HEAD").display());
+            return;
+        }
+        if git.is_file() {
+            let text = fs::read_to_string(&git).expect(".git");
+            if let Some(found) = text.trim().strip_prefix("gitdir: ") {
+                println!("cargo:rerun-if-changed={}", dir.join(found).join("HEAD").display());
+            }
+            return;
+        }
+        if !dir.pop() {
+            return;
+        }
+    }
+}
+'''
+
+TMPDIR_TEST = '''#[test]
+fn writes_its_scratch_file_where_cargo_says() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(dir.join("tools_g-scratch.txt"), "scratch").expect("write");
+    assert_eq!(tools_g::weight(), 1);
+}
+'''
+
+PACKAGE = '''# The tools workspace's package, made by a native build tool: the tools
+# binary and what it prints. The gate counts cmake under the machine's
+# allowance. Run by the package step with the gate's CARGO_TARGET_DIR.
+set(target "$ENV{CARGO_TARGET_DIR}")
+file(GLOB binary "${target}/release/tools_f" "${target}/release/tools_f.exe")
+if(NOT binary)
+  message(FATAL_ERROR "no tools_f in ${target}/release")
+endif()
+file(REMOVE_RECURSE "${target}/package")
+file(COPY ${binary} DESTINATION "${target}/package")
+execute_process(COMMAND ${binary} OUTPUT_FILE "${target}/package/weight.txt" RESULT_VARIABLE failed)
+if(failed)
+  message(FATAL_ERROR "tools_f failed: ${failed}")
+endif()
 '''
 
 if __name__ == "__main__":
