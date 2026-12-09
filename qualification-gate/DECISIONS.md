@@ -44,10 +44,12 @@ every step again on a real workspace (RightKit run 48146691818: 1,162 steps).
 That breaks the owner's rule that unchanged work is never repeated. The hashed
 originals in `deps` keep their size, time and mode, as before. Declared outputs,
 which the gate hands on, keep their SHA-256 check in its own store. What is
-narrower: a top-level copy replaced by hand, with the same size, time and mode,
-is no longer caught. A stricter check would compare each copy with the hashed
-original it came from, about 15 more lines (`LINE-AUDIT.md`, section 6), and the
-cap has 1 left. Test
+narrower: a top-level copy replaced by hand is no longer caught, whatever it
+holds. A stricter check would compare each copy with the hashed original it came
+from, about 15 more lines (`LINE-AUDIT.md`, section 6), and the cap has 1 left.
+On Windows (MSVC) Cargo keeps one variant of an executable in `deps`, so a
+second variant is compiled, never just copied: there the build steps must leave
+the variant the test lane needs, or the lane is refused for compiling. Test
 `StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again`,
 mutation `cargo-copies-stamped`.
 

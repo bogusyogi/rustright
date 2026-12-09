@@ -1544,6 +1544,11 @@ class StandInWithRealCargo(RealCargo):
         # command, a fresh one in the test lane included, copies its own
         # variant there again. The gate had stamped that copy, so the warm
         # repeat found the target changed and ran every step again.
+        if os.name == "nt":
+            # For MSVC, Cargo names a path package's executables without its
+            # hash, so deps holds one variant of an example, not two: another
+            # variant is compiled (and the test lane refused), never just copied.
+            self.skipTest("on Windows Cargo keeps one variant of an example")
         self.make_workspace()
         self.write("app/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n'
                    'edition = "2021"\n\n[features]\nextra = []\n\n[dependencies]\n'
