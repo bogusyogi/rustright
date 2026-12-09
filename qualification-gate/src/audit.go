@@ -211,7 +211,7 @@ func unexpectedRebuilds(seen cargoSeen, touched map[string]bool, src, wsDir stri
 		named := false
 		if hasReason && reason != "" {
 			for name := range names {
-				if name != "" && strings.Contains(reason, name) {
+				if name != "" && strings.Contains(strings.ReplaceAll(reason, "\\", "/"), name) {
 					named = true
 					break
 				}

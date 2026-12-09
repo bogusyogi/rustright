@@ -40,7 +40,7 @@ var gitCalls atomic.Int64
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
 	gitCalls.Add(1)
 	if env["GIT_INDEX_FILE"] != "" {
-		args = append([]string{"-c", "core.autocrlf=false"}, args...)
+		args = append([]string{"-c", "core.autocrlf=false", "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false"}, args...)
 	}
 	c := exec.Command("git", append([]string{"-C", repo}, args...)...)
 	c.Env = gitEnv(env)
@@ -343,10 +343,16 @@ func linkGit(repo, sha, dest, indexFile string) {
 			return
 		}
 	}
-	write := func(path, text string) { _ = os.WriteFile(path, []byte(text), 0o644) }
+	write := func(path, text string) { // only when it changes: build scripts watch these files
+		if readText(path) != text {
+			_ = os.WriteFile(path, []byte(text), 0o644)
+		}
+	}
 	write(filepath.Join(gitDir, "HEAD"), sha+"\n")
+	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	write(filepath.Join(gitDir, "packed-refs"), tags)
 	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n")
 	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
-	_ = copyFile(indexFile, filepath.Join(gitDir, "index"))
+	write(filepath.Join(gitDir, "index"), readText(indexFile))
 	write(filepath.Join(dest, ".git"), "gitdir: "+gitDir+"\n")
 }

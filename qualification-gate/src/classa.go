@@ -454,16 +454,6 @@ func restoreFiles(repo, dest, indexFile string, files []string) {
 	_, _ = gitRun(dest, env, strings.Join(files, "\x00")+"\x00", "checkout-index", "-f", "-z", "--stdin")
 }
 
-func minus(now []string, before map[string]bool) []string {
-	var out []string
-	for _, name := range now {
-		if !before[name] {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
 func setOf(names []string) map[string]bool {
 	out := map[string]bool{}
 	for _, name := range names {
@@ -528,10 +518,10 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run"}
 		}
 	} else if len(todo) > 0 {
-		// What a setup step changed is not held against the checks.
-		before := setOf(differs())
-		if before["<unverifiable checkout>"] || copyIdentity(sha, src, index) != "" {
-			return nil, fmt.Errorf("Class A checkout cannot be verified after setup")
+		// A setup step may not change the commit's files: the checks would
+		// judge other files under the commit's name.
+		if changed := differs(); len(changed) > 0 || copyIdentity(sha, src, index) != "" {
+			return nil, fmt.Errorf("Class A: a setup step changed the commit's files, or its checkout cannot be verified: %v", changed)
 		}
 		outcomes := make([]outcome, len(todo))
 		var wg sync.WaitGroup
@@ -550,7 +540,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		// not, find which: put the files back and run the checks again one
 		// at a time.
 		edited := map[string][]string{}
-		if changed := minus(differs(), before); len(changed) > 0 {
+		if changed := differs(); len(changed) > 0 {
 			if setOf(changed)["<unverifiable checkout>"] {
 				return nil, fmt.Errorf("Class A checkout cannot be verified after checks")
 			}
@@ -560,7 +550,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			} else {
 				for i, item := range todo {
 					outcomes[i] = runCheck(src, item, logDir, env)
-					if changed := minus(differs(), before); len(changed) > 0 {
+					if changed := differs(); len(changed) > 0 {
 						edited[item.check.ID] = changed
 						restoreFiles(repo, src, index, changed)
 					}

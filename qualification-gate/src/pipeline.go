@@ -63,16 +63,12 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		for n, step := range ws.steps(class) {
 			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"), inputs, extra)
 			passed := cacheGet(k)
-			// Reuse only intact stored outputs or the verified current target.
+			// Reuse only when the verified current target holds this step's build
+			// for this key (whichever commit was built there since), and its
+			// stored outputs are intact.
 			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
-			switch {
-			case class == "test": // tests reuse their verdict after compiler capacity is released
-			case len(step.Outputs) > 0:
-				hit = hit && outputsStored(k, step.Outputs)
-			case class == "b":
-				hit = hit && truthy(lastBuilt["b:"+k])
-			default:
-				hit = hit && str(lastBuilt, stepName(class, n)) == k
+			if class != "test" {     // tests reuse their verdict after compiler capacity is released
+				hit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			}
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
@@ -101,12 +97,17 @@ func fileEvidence(root string, content bool) (M, error) {
 		if err != nil {
 			return err
 		}
-		if info.IsDir() || (!content && path == filepath.Join(root, ".gate-last-built.json")) {
-			return nil
-		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
+		}
+		// Not products: the gate's marker, and Cargo's scratch folder for tests
+		// (CARGO_TARGET_TMPDIR) and its note of the compiler, both rewritten by tests.
+		if !content && info.IsDir() && rel == "tmp" {
+			return filepath.SkipDir
+		}
+		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {
+			return nil
 		}
 		value := fileStamp(path, rel, info)
 		if content {

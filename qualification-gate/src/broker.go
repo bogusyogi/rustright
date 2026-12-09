@@ -168,9 +168,15 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	src := filepath.Join(base, "src")
 	target := p("builds", rkey, "target", wsID)
 	_ = os.MkdirAll(target, 0o755)
+	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
+	// copy's git folder: what reads either rebuilds, and the audit expects it.
+	moved := strings.TrimSpace(readText(filepath.Join(base, "index.git", "HEAD"))) != sha
 	rewritten, known, err := syncCopy(repo, sha, src, filepath.Join(base, "index"))
 	if err != nil {
 		return failNow("could not move the build copy to the commit: " + err.Error())
+	}
+	if moved {
+		rewritten = append(rewritten, ".git/HEAD", "GATE_COMMIT")
 	}
 	noteSync(base, rewritten, known)
 	cwd := filepath.Join(src, filepath.FromSlash(ws.Dir))
@@ -282,7 +288,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				continue
 			}
-			if step.Class == "build" || step.Class == "package" {
+			if step.Class != "test" {
 				marker := filepath.Join(target, ".gate-last-built.json")
 				if last := readJSON(marker); last != nil {
 					delete(last, step.Name)
@@ -355,11 +361,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				if last == nil {
 					last = M{}
 				}
-				if step.Class == "b" {
-					last["b:"+step.Key] = true
-				} else {
-					last[step.Name] = step.Key
-				}
+				last[step.Name] = step.Key
 				files, err := fileEvidence(target, false)
 				if err == nil {
 					last["files"] = files

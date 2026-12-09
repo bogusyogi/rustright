@@ -1348,3 +1348,37 @@ func TestTheStandInReadsResponseFiles(t *testing.T) {
 		t.Fatalf("a dependency named in a response file was rebuilt, yet the compile was refused: %q", got)
 	}
 }
+
+// The gate's copy is the whole commit whatever the developer's own checkout
+// is set to (sparse), and git in the copy answers as in a real clone: tags
+// are there, and a sync to the same commit leaves the git files alone, since
+// build scripts watch them.
+func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
+	r := newRepo(t)
+	r.write("a/one.txt", "one\n")
+	r.write("b/two.txt", "two\n")
+	sha := r.commit()
+	r.git("tag", "-a", "v1.2.3", "-m", "release")
+	r.git("config", "core.sparseCheckout", "true")
+	_ = os.WriteFile(filepath.Join(r.dir, ".git", "info", "sparse-checkout"), []byte("/a/\n"), 0o644)
+	tmp := t.TempDir()
+	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
+	if _, _, err := syncCopy(r.dir, sha, dest, index); err != nil {
+		t.Fatal(err)
+	}
+	if !isFile(filepath.Join(dest, "b", "two.txt")) {
+		t.Fatal("the developer's sparse checkout made the gate's copy sparse too")
+	}
+	if out, err := git(dest, "describe", "--tags"); err != nil || strings.TrimSpace(out) != "v1.2.3" {
+		t.Fatalf("git describe in the copy: %q %v", out, err)
+	}
+	head := filepath.Join(index+".git", "HEAD")
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(head, old, old)
+	if _, _, err := syncCopy(r.dir, sha, dest, index); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(head); err != nil || !st.ModTime().Equal(old) {
+		t.Fatal("the same commit again rewrote the copy's HEAD")
+	}
+}

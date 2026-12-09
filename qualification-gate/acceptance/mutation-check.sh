@@ -32,7 +32,7 @@ mutate() { # name, file, sed expression, test names, test file (test_fixes.py un
 mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' Fixes.test_a_changed_policy_file_is_not_answered_with_a_stale_pass
 mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' Fixes.test_a_queued_job_is_not_refused_because_another_commit_was_checked
 mutate environment run.go 's/if ownEnv\[upper\] || (dropEnv\[upper\] \&\& !keep\[upper\]) {/if ownEnv[upper] \&\& false {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
-mutate check-edits classa.go 's/if changed := minus(differs(), before); len(changed) > 0 {/if changed := minus(differs(), before); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_is_named Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
+mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_is_named Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
 mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
 mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
 # The three rulings of 5 December 2026.
@@ -111,7 +111,7 @@ mutate any-descendant-of-the-signer-may-sign standin.go 's/case op == "sign" \&\
 mutate signing-step-run-by-a-shell run.go 's/if w := words(cmd); direct \&\& w != nil {/if w := words(cmd); false \&\& direct \&\& w != nil {/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
 mutate signing-step-may-be-any-command config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if false \&\& w == nil {/' CallerBoundAuthority.test_a_signing_step_is_plain_words_naming_the_sealed_program
 mutate interpreter-may-be-unpinned config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if w == nil || !strings.Contains(step.Cmd, program) {/' CallerBoundAuthority.test_an_interpreter_that_is_not_pinned_is_refused
-mutate ancestry-not-walked standin.go 's/^\t\tpid = parent$/\t\tpid = 0/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
+mutate ancestry-not-walked standin.go 's/^\t\tpid = parent$/\t\tpid, _ = 0, parent/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
 mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 # Item 3 of 7 December: what the receipt contract's consumers compare.
@@ -119,12 +119,23 @@ mutate receipt-in-the-gates-own-words receipt.go 's/"pass": "SUCCEEDED"/"pass": 
 mutate snapshot-said-unchanged-after-an-edit receipt.go 's/unchanged = unchanged \&\& str(step, "reason") != "edited-the-commit"/unchanged = true/' SignedReceipts.test_a_step_that_edits_the_commit_is_signed_as_having_changed_it
 mutate class-a-verdict-not-bound receipt.go 's/"classASha256": either(err == nil, digest, "")/"classASha256": either(err == nil, sha256Hex(raw[:0]), "")/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 # RR-7 (a) and (b): native build tools.
-mutate native-tool-without-a-lease native.go 's/if _, why := liveLease("compile"); why != "" {/if _, why := liveLease("compile"); false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
+mutate native-tool-without-a-lease native.go 's/^\t\tif why != "" {$/\t\tif false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
-mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if false {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
-mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if os.Getenv("CARGO_PKG_NAME") == "" {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if false \&\& root == 0 {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if os.Getenv("CARGO_PKG_NAME") == "" \&\& root == root {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
 mutate native-stand-ins-call-each-other native.go 's/ \&\& !isFile(standins) {/ \&\& standins != "" {/' TestNativeStandInsOfTwoHomesDoNotCallEachOther unit
 mutate response-files-not-read standin.go 's/^\targs = expanded(args)$/\t_ = expanded/' TestTheStandInReadsResponseFiles unit
+# The gate's copy is the commit, and the rebuilds the gate itself causes are expected.
+mutate copy-made-sparse commit.go 's/"-c", "core.sparseCheckout=false", //' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
+mutate copy-without-tags commit.go 's/^\twrite(filepath.Join(gitDir, "packed-refs"), tags)$/\t_ = tags/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
+mutate copy-git-files-rewritten commit.go 's/^\t\tif readText(path) != text {$/\t\tif true {/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
+mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_a_build_script_watching_head_rebuilds_on_each_commit_and_is_let_through
+mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env-dep:"+f+"=") {/ {/' RebuildsTheGateCauses.test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through
+mutate cargo-scratch-stamped pipeline.go 's/\&\& rel == "tmp" {/\&\& rel == "none" {/' "the identical second run did not answer pass" sample
+mutate setup-may-change-the-commit classa.go 's/if changed := differs(); len(changed) > 0 ||/if changed := differs(); false \&\& len(changed) > 0 ||/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
+# Reuse only what the target holds for this commit's step.
+mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
+mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\&/hit = hit \&\& truthy(lastBuilt[stepName(class, n)]) \&\&/' ReuseHoldsTheCommitsOwnBuild.test_a_class_b_record_is_replaced_when_another_commit_builds
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit

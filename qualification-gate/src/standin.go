@@ -515,9 +515,10 @@ func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched
 			return ""
 		}
 	}
-	read := depInfoFiles(readText(depFile), realPath(cwd))
+	text := readText(depFile)
+	read := depInfoFiles(text, realPath(cwd))
 	for _, f := range touched {
-		if read[filepath.Join(src, filepath.FromSlash(f))] {
+		if read[filepath.Join(src, filepath.FromSlash(f))] || strings.Contains(text, "# env-dep:"+f+"=") {
 			return ""
 		}
 	}

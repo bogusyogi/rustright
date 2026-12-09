@@ -1495,5 +1495,150 @@ class NativeBuildTools(t.Base):
         self.assertLessEqual(first[1], second[0], "two native builds ran at once on one token: %r" % [first, second])
 
 
+class TheCopyIsTheCommit(t.Base):
+    """The files the checks and builds see are the commit's."""
+
+    def test_a_setup_step_that_changes_a_committed_file_fails_class_a(self):
+        self.write("data.txt", "INVALID\n")
+        self.write("gate.json", json.dumps({
+            "setup": [{"cmd": "%s -c \"open('data.txt', 'w').write('VALID')\"" % t.PY, "reads": ["data.txt"]}],
+            "checks": [{"id": "no-invalid", "reads": ["data.txt"],
+                        "cmd": "%s -c \"import sys; sys.exit('INVALID' in open('data.txt').read())\"" % t.PY}]}, indent=1))
+        self.commit_all("setup rewrites data.txt")
+        self.start_services()
+        code, reply = self.run_json("check")
+        self.assertNotEqual((code, reply["status"]), (0, "pass"), reply)
+        self.assertIn("a setup step changed the commit's files", json.dumps(reply))
+        self.assertIn("data.txt", json.dumps(reply))
+
+
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
+class ReuseHoldsTheCommitsOwnBuild(t.Base):
+    """A step is reused only when the target holds that commit's build of it,
+    whichever commit was built there since."""
+
+    make_workspace = t.RealCargo.make_workspace
+
+    def setUp(self):
+        super().setUp()
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+
+    def configure(self, ws):
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["workspaces"][0].update(ws)
+        self.write("gate.json", json.dumps(cfg, indent=1))
+
+    def run_to(self, to, sha):
+        code, reply = self.run_json(to, "--commit", sha)
+        if reply["status"] == "queued":
+            code, results = self.wait(reply)
+            return results[0]
+        return reply
+
+    def test_a_package_of_one_commit_holds_that_commits_binary(self):
+        self.make_workspace()
+        app = "os.path.join(d, 'release', 'app' + ('.exe' if os.name == 'nt' else ''))"
+        self.configure({"build": [{"cmd": "cargo build --workspace --locked --release", "outputs": ["release/app" + t.EXE]}],
+                        "package": [{"cmd": "%s -c \"import os, subprocess; d = os.environ['GATE_TARGET_DIR']; "
+                                     "open(os.path.join(d, 'said.txt'), 'w').write(subprocess.run([%s], capture_output=True, "
+                                     "text=True).stdout)\"" % (t.PY, app), "outputs": ["said.txt"]}]})
+        first = self.commit_all("prints 2")
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    3\n}\n")
+        second = self.commit_all("prints 3")
+        self.start_services()
+        self.assertEqual(self.run_to("build", first)["status"], "pass")
+        self.assertEqual(self.run_to("build", second)["status"], "pass")
+        result = self.run_to("package", first)
+        self.assertEqual(result["status"], "pass", result)
+        step = [s for s in result["steps"] if s["name"] == "package:1"][0]
+        self.assertEqual(self.read(util.p("artifacts", step["key"], "said.txt")).strip(), "2",
+                         "the package of the first commit holds the second commit's binary")
+
+    def test_a_class_b_record_is_replaced_when_another_commit_builds(self):
+        self.make_workspace()
+        self.configure({"b": ["cargo test --workspace --locked --release --no-run"], "build": [],
+                        "tests": ["cargo test --workspace --locked --release"]})
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    3\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(two(), 2);\n}\n")
+        broken = self.commit_all("a failing test")
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(two(), 2);\n}\n")
+        fixed = self.commit_all("fixed")
+        self.start_services()
+        self.run_to("b", broken)
+        self.assertEqual(self.run_to("b", fixed)["status"], "pass")
+        result = self.run_to("b", broken)
+        steps = {s["name"]: s for s in result["steps"]}
+        self.assertNotEqual(steps["b:1"]["status"], "cached", "the target holds the other commit's test build")
+        self.assertNotIn("tried to compile", steps["test:1"].get("tail", ""))
+
+
+GIT_WATCH = r'''use std::{env, fs, path::PathBuf};
+
+fn main() {
+    let mut dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    loop {
+        let git = dir.join(".git");
+        if git.is_dir() {
+            println!("cargo:rerun-if-changed={}", git.join("HEAD").display());
+            return;
+        }
+        if git.is_file() {
+            let text = fs::read_to_string(&git).unwrap();
+            if let Some(found) = text.trim().strip_prefix("gitdir: ") {
+                println!("cargo:rerun-if-changed={}", dir.join(found).join("HEAD").display());
+            }
+            return;
+        }
+        if !dir.pop() {
+            return;
+        }
+    }
+}
+'''
+
+
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
+class RebuildsTheGateCauses(t.Base):
+    """The gate hands each build GATE_COMMIT and a git folder whose HEAD is
+    the commit. A crate that reads either rebuilds on every new commit; the
+    rebuild audit must let that through, and an identical request must still
+    run nothing."""
+
+    make_workspace = t.RealCargo.make_workspace
+
+    def edits(self, crate_files):
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+        self.make_workspace()
+        for path, text in crate_files.items():
+            self.write(path, text)
+        t.sh(self.repo, "cargo", "fmt", "--all", env=self.env)
+        self.commit_all("reads the commit")
+        self.start_services()
+        for n in range(3):
+            if n:  # app changes; core does not, except through the commit
+                self.write("app/src/main.rs", self.read(self.repo, "app/src/main.rs") + "// %d\n" % n)
+                self.commit_all("app %d" % n)
+            code, reply = self.run_json("build")
+            self.assertEqual(reply["status"], "queued", reply)
+            code, results = self.wait(reply)
+            self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+            code, again = self.run_json("build")
+            self.assertEqual((again["status"], again.get("jobs")), ("pass", []), again)
+        return results[0]
+
+    def test_a_build_script_watching_head_rebuilds_on_each_commit_and_is_let_through(self):
+        self.edits({"core/build.rs": GIT_WATCH})
+
+    def test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through(self):
+        result = self.edits({"core/src/lib.rs": 'pub fn two() -> u32 {\n    2\n}\n\npub fn commit() -> &\'static str {\n'
+                                                '    option_env!("GATE_COMMIT").unwrap_or("none")\n}\n',
+                             "app/src/main.rs": 'fn main() {\n    println!("{} {}", core_lib::two(), core_lib::commit());\n}\n'})
+        binary = os.path.join(result["target"], "release", "app" + t.EXE)
+        out = subprocess.run([binary], capture_output=True, text=True).stdout.split()
+        self.assertEqual(out, ["2", result["commit"]])
+
+
 if __name__ == "__main__":
     unittest.main()
+
