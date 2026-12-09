@@ -667,7 +667,7 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 		t.Fatalf("the signing step was refused: %s", why)
 	}
 	// Anything further down the signer's tree may not sign.
-	if grand := parentOf(os.Getppid()); grand > 1 {
+	if grand, _ := procOf(os.Getppid()); grand > 1 {
 		bound["root"] = grand
 		_ = writeJSON(p("leases", name), bound)
 		if _, why := liveLease("sign"); !strings.Contains(why, "only the sealed signing program") {
@@ -684,7 +684,7 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 		t.Fatalf("an ended lease was let through: %q", why)
 	}
 	// This process's parent is above it in its tree; a stranger is not.
-	if !inTree(os.Getppid()) || inTree(os.Getpid()+1000000) {
+	if !inTree(os.Getppid(), false) || inTree(os.Getpid()+1000000, false) {
 		t.Fatal("ancestry is not read right")
 	}
 }
@@ -1287,5 +1287,64 @@ func TestASigningCommandIsPlainWords(t *testing.T) {
 		if got := words(cmd); strings.Join(got, "\x00") != strings.Join(want, "\x00") || (got == nil) != (want == nil) {
 			t.Errorf("words(%q) = %q, want %q", cmd, got, want)
 		}
+	}
+}
+
+// Two gate homes' stand-ins on one PATH (INSTALL step 7 with `gate ci` makes
+// one) must not take each other for the real tool: each would start the other
+// without end.
+func TestNativeStandInsOfTwoHomesDoNotCallEachOther(t *testing.T) {
+	var dirs []string
+	for _, name := range []string{"a", "b"} {
+		t.Setenv("GATE_HOME", filepath.Join(t.TempDir(), name))
+		_ = os.MkdirAll(p("bin"), 0o755)
+		if err := os.WriteFile(standinInstalled(), []byte("stand-in "+name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := installNative(); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, nativeDir())
+	}
+	real := t.TempDir()
+	want := filepath.Join(real, "clang"+exeSuffix)
+	if err := os.WriteFile(want, []byte("the real one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", strings.Join(append(dirs, real), string(os.PathListSeparator)))
+	if got := realTool("clang"); got != want {
+		t.Fatalf("the real clang is %s, not %s", got, want)
+	}
+	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
+	if got := realTool("clang"); got != "" {
+		t.Fatalf("with no real clang, %s was taken for it", got)
+	}
+}
+
+// Cargo puts a long compiler line in a response file (@file, one argument a
+// line). What is in it is held to the same rules as what is not.
+func TestTheStandInReadsResponseFiles(t *testing.T) {
+	target := realPath(t.TempDir())
+	t.Setenv("CARGO_TARGET_DIR", target)
+	rsp := func(lines ...string) string {
+		path := filepath.Join(t.TempDir(), "args")
+		_ = os.WriteFile(path, []byte(strings.Join(lines, "\r\n")+"\n"), 0o644)
+		return "@" + path
+	}
+	debug := filepath.Join(target, "debug", "deps")
+	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}); !strings.Contains(got, "'debug' profile") {
+		t.Fatalf("a debug compile in a response file was let through: %q", got)
+	}
+	deps := filepath.Join(target, "release", "deps")
+	_ = os.MkdirAll(deps, 0o755)
+	extern := filepath.Join(deps, "libcore-aa.rmeta")
+	_ = os.WriteFile(extern, nil, 0o644)
+	_ = os.WriteFile(filepath.Join(deps, "app-bb.d"), nil, 0o644)
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(filepath.Join(deps, "app-bb.d"), old, old)
+	src := realPath(t.TempDir())
+	line := []string{"rustc", rsp("--crate-name", "app", "-C", "extra-filename=-bb", "--out-dir", deps, "--extern", "core="+extern)}
+	if got := accountedFor(line, filepath.Join(src, "app"), "", src, src, nil); got != "" {
+		t.Fatalf("a dependency named in a response file was rebuilt, yet the compile was refused: %q", got)
 	}
 }

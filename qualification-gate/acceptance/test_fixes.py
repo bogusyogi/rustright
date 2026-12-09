@@ -1452,6 +1452,28 @@ class NativeBuildTools(t.Base):
         with open(util.p("logs", "refused.log")) as fh:
             self.assertIn("tool=cmake", fh.read())
 
+    def test_the_stand_ins_of_two_homes_do_not_start_each_other(self):
+        # INSTALL step 7 with `gate ci` puts a second home's stand-ins on the
+        # PATH. Each took the other for the real tool, without end.
+        other = os.path.join(self.tmp, "other-home")
+        code = subprocess.run([t.GATE, "standin", "install"], env=dict(self.env, GATE_HOME=other),
+                              capture_output=True, text=True)
+        self.assertEqual(code.returncode, 0, code.stderr)
+        env = dict(self.env, PATH=os.pathsep.join([os.path.join(other, "bin", "native"), util.p("bin", "native"),
+                                                   self.real, os.environ["PATH"]]))
+        apart = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        proc = subprocess.Popen([self.cmake, "--version"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **apart)
+        try:
+            out, err = proc.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                os.killpg(proc.pid, 9)
+            proc.communicate()
+            self.fail("the stand-ins of the two homes were still starting each other after a minute")
+        self.assertEqual((proc.returncode, out.strip()), (0, "fake tool 1.0"), err)
+
     def test_native_tools_of_two_jobs_share_the_one_allowance(self):
         # a budget of two: one token in the pool, so the two tools cannot overlap;
         # the compiler that one starts takes no second token, or it would wait for ever

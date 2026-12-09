@@ -225,3 +225,19 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   about 8 lines, but it would not cover the repositories, which are on the same
   volume, and no hosted runner can reproduce the hold to test it. The grant is an
   install step instead (`INSTALL.md`, Phase 2 step 8).
+- 9 December, two stand-in defects, each with a unit test that failed first and
+  a mutation:
+  - Two gate homes' native stand-ins on one PATH started each other without
+    end: `realTool` skipped only its own file. It now skips any folder beside a
+    gate's `gate-rustc` (`native.go`): +1 (the comment; the test sits in the
+    existing condition). Test `TestNativeStandInsOfTwoHomesDoNotCallEachOther`,
+    mutation `native-stand-ins-call-each-other`.
+  - A compiler line in a response file (`@file`) was not read, so the
+    release-only rule and the rebuild audit saw no output folder and no
+    dependencies (`standin.go`, `expanded`): +13. Test
+    `TestTheStandInReadsResponseFiles`, mutation `response-files-not-read`.
+  - Found from the JUDGEMENT list: J3, one parent walk (`inTree`, with
+    `native`) in place of `inTree` and `underNativeTool`, `parentOf` gone; the
+    four mutations on them re-pointed (-11 net). J8, `objectIDs` (-3).
+  - Production Go is **7,100**. Of the JUDGEMENT list, J2 (6), J4 (3) and J6 (3)
+    are left (J1 went with the `b` change above).

@@ -39,7 +39,9 @@ func nativeMain(name string, args []string) int {
 	}
 	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ")
 	if !question {
-		if _, why := liveLease("compile"); why != "" {
+		lease, why := liveLease("compile")
+		root, _ := num(lease, "root")
+		if why != "" {
 			recordRefusal(name + ": " + why)
 			cwd, _ := os.Getwd()
 			_ = os.MkdirAll(p("logs"), 0o755)
@@ -47,7 +49,7 @@ func nativeMain(name string, args []string) int {
 			fmt.Fprintf(os.Stderr, "gate: %s is only allowed inside a gate step that may compile (%s).\n  Build:  gate run --to build\n", name, why)
 			return 1
 		}
-		if os.Getenv("CARGO_PKG_NAME") == "" && !underNativeTool() {
+		if os.Getenv("CARGO_PKG_NAME") == "" && !inTree(int(root), true) {
 			give, err := takeToken(os.Getenv("CARGO_MAKEFLAGS"))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "gate: %s was not run: no token could be taken from the machine's allowance (%v)\n", name, err)
@@ -59,27 +61,8 @@ func nativeMain(name string, args []string) int {
 	return passThrough("gate: "+name+":", real, args)
 }
 
-func parentOf(pid int) int { parent, _ := procOf(pid); return parent }
-
-// underNativeTool: a native tool started this one, inside this step, and
-// already holds the token for both.
-func underNativeTool() bool {
-	lease, _ := liveLease("compile")
-	root, _ := num(lease, "root")
-	for pid, hops := os.Getppid(), 0; pid > 1 && hops < 64; hops++ {
-		parent, name := procOf(pid)
-		if isNativeTool(strings.TrimSuffix(strings.ToLower(filepath.Base(name)), ".exe")) {
-			return true
-		}
-		if pid == int(root) {
-			return false
-		}
-		pid = parent
-	}
-	return false
-}
-
-// realTool is the first program of that name on PATH that is not a stand-in.
+// realTool is the first program of that name on PATH that is not a stand-in,
+// this one or another gate home's (<home>/bin/native, beside its gate-rustc).
 func realTool(name string) string {
 	self, _ := os.Executable()
 	me, _ := os.Stat(self)
@@ -89,8 +72,8 @@ func realTool(name string) string {
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		for _, ext := range exts {
-			candidate := filepath.Join(dir, name+ext)
-			if st, err := os.Stat(candidate); err == nil && !st.IsDir() && (me == nil || !os.SameFile(me, st)) {
+			candidate, standins := filepath.Join(dir, name+ext), filepath.Join(dir, "..", "gate-rustc"+exeSuffix)
+			if st, err := os.Stat(candidate); err == nil && !st.IsDir() && (me == nil || !os.SameFile(me, st)) && !isFile(standins) {
 				return candidate
 			}
 		}

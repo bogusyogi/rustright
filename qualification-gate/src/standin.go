@@ -41,13 +41,19 @@ func isLeaseName(s string) bool {
 
 func leased() bool { _, why := liveLease("compile"); return why == "" }
 
-// inTree is true when this process descends from root: the command a gate
-// step started, which the gate recorded itself.
-func inTree(root int) bool {
-	for pid, hops := os.Getpid(), 0; pid > 1 && hops < 64; pid, hops = parentOf(pid), hops+1 {
-		if pid == root {
+// inTree: this process descends from root, the command a gate step started
+// (the gate recorded it). With native, only when a native tool started this
+// one inside the step: that tool already holds the token for both.
+func inTree(root int, native bool) bool {
+	for pid, hops := os.Getpid(), 0; pid > 1 && hops < 64; hops++ {
+		parent, name := procOf(pid)
+		if native && pid != os.Getpid() && isNativeTool(strings.TrimSuffix(strings.ToLower(filepath.Base(name)), ".exe")) {
 			return true
 		}
+		if pid == root {
+			return !native
+		}
+		pid = parent
 	}
 	return false
 }
@@ -67,7 +73,7 @@ func liveLease(op string) (M, string) {
 	switch {
 	case !isLeaseName(name) || lease == nil:
 		return nil, "no live lease: only a running gate step may ask"
-	case !inTree(int(root)):
+	case !inTree(int(root), false):
 		return nil, "the asker is not inside the process tree of the step this lease was given to"
 	case !strings.Contains(" "+strings.Join(stringsOf(lease["ops"]), " ")+" ", " "+op+" "):
 		return nil, fmt.Sprintf("the step running now (%s) is not allowed to %s", str(lease, "stage"), op)
@@ -378,8 +384,22 @@ type compileLine struct {
 	externs              []string
 }
 
+// expanded is the compiler's arguments with each response file (@file) read
+// in, one argument a line, as the compiler reads them.
+func expanded(args []string) (out []string) {
+	for _, a := range args {
+		if name, ok := strings.CutPrefix(a, "@"); ok && isFile(name) {
+			out = append(out, strings.Split(strings.TrimRight(strings.ReplaceAll(readText(name), "\r\n", "\n"), "\n"), "\n")...)
+		} else {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func readCompileLine(args []string) compileLine {
 	var c compileLine
+	args = expanded(args)
 	for i, a := range args {
 		next := ""
 		if i+1 < len(args) {

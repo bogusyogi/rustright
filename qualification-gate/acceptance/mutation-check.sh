@@ -103,7 +103,7 @@ mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\&
 mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = sha256Hex(raw)/found[rel] = len(raw)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
 mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
 # RR-3: caller-bound authority.
-mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root)):$/\tcase false \&\& !inTree(int(root)):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
+mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root), false):$/\tcase false \&\& !inTree(int(root), false):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
 mutate any-step-may-sign standin.go 's/"ops": \[\]string{either(len(step.Signs) > 0, "sign", "compile")}}/"ops": []string{"sign", "compile"}}/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
 mutate signer-not-checked-before-it-runs broker.go 's/if got := sha256Hex(raw); err != nil || got != step.Signs\[i+1\] {/if got := sha256Hex(raw); err != nil \&\& got != step.Signs[i+1] {/' CallerBoundAuthority.test_a_signing_program_that_is_not_the_sealed_one_does_not_run
 mutate interpreter-not-checked broker.go 's/for i := 0; i+1 < len(step.Signs); i += 2 {/for i := len(step.Signs) - 2; i+1 < len(step.Signs); i += 2 {/' CallerBoundAuthority.test_an_interpreter_that_is_not_the_pinned_one_does_not_run
@@ -111,7 +111,7 @@ mutate any-descendant-of-the-signer-may-sign standin.go 's/case op == "sign" \&\
 mutate signing-step-run-by-a-shell run.go 's/if w := words(cmd); direct \&\& w != nil {/if w := words(cmd); false \&\& direct \&\& w != nil {/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
 mutate signing-step-may-be-any-command config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if false \&\& w == nil {/' CallerBoundAuthority.test_a_signing_step_is_plain_words_naming_the_sealed_program
 mutate interpreter-may-be-unpinned config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if w == nil || !strings.Contains(step.Cmd, program) {/' CallerBoundAuthority.test_an_interpreter_that_is_not_pinned_is_refused
-mutate ancestry-not-walked standin.go 's/pid, hops = parentOf(pid), hops+1 {/pid, hops = 0, hops+1 {/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
+mutate ancestry-not-walked standin.go 's/^\t\tpid = parent$/\t\tpid = 0/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
 mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 # Item 3 of 7 December: what the receipt contract's consumers compare.
@@ -121,8 +121,10 @@ mutate class-a-verdict-not-bound receipt.go 's/"classASha256": either(err == nil
 # RR-7 (a) and (b): native build tools.
 mutate native-tool-without-a-lease native.go 's/if _, why := liveLease("compile"); why != "" {/if _, why := liveLease("compile"); false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
-mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !underNativeTool() {/if false {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
-mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !underNativeTool() {/if os.Getenv("CARGO_PKG_NAME") == "" {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if false {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if os.Getenv("CARGO_PKG_NAME") == "" {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-stand-ins-call-each-other native.go 's/ \&\& !isFile(standins) {/ \&\& standins != "" {/' TestNativeStandInsOfTwoHomesDoNotCallEachOther unit
+mutate response-files-not-read standin.go 's/^\targs = expanded(args)$/\t_ = expanded/' TestTheStandInReadsResponseFiles unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit

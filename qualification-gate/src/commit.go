@@ -192,12 +192,9 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	result := make([][2]string, len(names))
 	for i, line := range out {
 		parts := strings.Fields(line)
-		if len(parts) >= 2 && parts[len(parts)-1] == "missing" {
-			result[i] = [2]string{names[i], "absent"}
-		} else if len(parts) > 0 {
-			result[i] = [2]string{names[i], parts[0]}
-		} else {
-			result[i] = [2]string{names[i], "absent"}
+		result[i] = [2]string{names[i], "absent"}
+		if len(parts) > 0 && parts[len(parts)-1] != "missing" {
+			result[i][1] = parts[0]
 		}
 	}
 	return result, nil
