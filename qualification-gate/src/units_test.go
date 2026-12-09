@@ -1540,3 +1540,14 @@ func TestAJobCancelledAsItIsChosenIsNotStarted(t *testing.T) {
 		t.Fatal("a queued job was not claimed")
 	}
 }
+
+// A job that could not be queued has no id to wait on.
+func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	_ = os.RemoveAll(p("queue"))
+	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
+	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "", "v"); err == nil || id != "" {
+		t.Fatalf("got %q, %v", id, err)
+	}
+}

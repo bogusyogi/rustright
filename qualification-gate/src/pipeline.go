@@ -231,11 +231,11 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string) string {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string) (string, error) {
 	id := newID()
-	_ = writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
+	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
 		"steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce, "class_a_sha256": verdict})
-	return id
+	return either(err == nil, id, ""), err
 }
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
@@ -385,7 +385,10 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 		return out
 	}
 	for _, item := range todo {
-		id := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict)
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict)
+		if err != nil {
+			return stop("could not queue the job", err)
+		}
 		jobs = append(jobs, M{"job": id, "workspace": item.ws, "steps": item.toRun, "new": true})
 	}
 	out["jobs"] = jobs
