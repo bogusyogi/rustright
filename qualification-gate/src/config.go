@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -92,6 +93,7 @@ type Config struct {
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
 	Repo         string      `json:"-"` // the repository's key: no two repositories share a result
+	repo, sha    string      // where the step list was resolved: fingerprints run in its toolchain
 }
 
 func (c *Config) workspace(id string) *Workspace {
@@ -432,29 +434,35 @@ type fingerprintEntry struct {
 	value string
 }
 
-// fingerprint is the output of a declared command such as `rustc --version`.
-// Kept for a minute so a burst of requests does not start it again and again.
-func fingerprint(cmd string) string {
+// fingerprint is the output of a declared command such as `rustc --version`,
+// run in folder where with env, as the step would run it. Kept for a minute
+// so a burst of requests does not start it again and again.
+func fingerprint(cmd, where string, env []string) string {
+	id := digestOf([]any{cmd, where, env})
 	fingerprintMu.Lock()
-	known, ok := fingerprintCache[cmd]
+	known, ok := fingerprintCache[id]
 	fingerprintMu.Unlock()
 	if ok && time.Since(known.at) < 60*time.Second {
 		return known.value
 	}
 	value := "error:could not run"
-	if code, out, ok := capture(shellCommand(cmd), 30*time.Second); ok {
+	c := shellCommand(cmd)
+	c.Dir, c.Env = where, env
+	if code, out, ok := capture(c, 30*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
 	fingerprintMu.Lock()
-	fingerprintCache[cmd] = fingerprintEntry{time.Now(), value}
+	fingerprintCache[id] = fingerprintEntry{time.Now(), value}
 	fingerprintMu.Unlock()
 	return value
 }
 
-func (c *Config) context() Context {
+// context is what can change a result of a step that runs in dir.
+func (c *Config) context(dir string) Context {
 	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}, Repo: c.Repo}
+	where, env := c.toolchainDir(dir), stepEnv(c.Env).list()
 	for _, cmd := range c.Fingerprints {
-		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
+		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd, where, env)})
 	}
 	for _, name := range append(append([]string{}, passEnv...), c.Env...) {
 		if value, set := os.LookupEnv(name); set {
@@ -464,6 +472,30 @@ func (c *Config) context() Context {
 		}
 	}
 	return ctx
+}
+
+// toolchainDir is a folder that holds the commit's rustup toolchain files
+// where they sit in it, from the root down to dir, and that folder's dir: a
+// tool started there picks the toolchain a step in dir picks.
+func (c *Config) toolchainDir(dir string) string {
+	files := map[string]string{}
+	for d := cleanOrDot(dir); c.repo != ""; d = path.Dir(d) {
+		for _, name := range []string{"rust-toolchain.toml", "rust-toolchain"} {
+			if text, ok := readCommitFile(c.repo, c.sha, path.Join(d, name)); ok {
+				files[path.Join(d, name)] = text
+			}
+		}
+		if d == "." || d == "/" {
+			break
+		}
+	}
+	root := p("state", "toolchains", digestOf(files)[:16])
+	for rel, text := range files {
+		_ = writeBytes(filepath.Join(root, filepath.FromSlash(rel)), []byte(text))
+	}
+	where := filepath.Join(root, filepath.FromSlash(cleanOrDot(dir)))
+	_ = os.MkdirAll(where, 0o755)
+	return where
 }
 
 // ownerOnly is true unless the gate was started with GATE_OWNER_ONLY=0.
@@ -562,6 +594,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 			return nil, "", err
 		}
 		cfg.Repo, err = repoKey(repo)
+		cfg.repo, cfg.sha = repo, sha
 		return cfg, "owner: " + path, err
 	}
 	if key := os.Getenv("GATE_OWNER_KEY"); ownerOnly() || exists(signedOnce) || (key != "" && !isFile(key)) {
@@ -576,6 +609,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	cfg, err := parseConfig(text, configFile)
 	if err == nil {
 		cfg.Repo, err = repoKey(repo)
+		cfg.repo, cfg.sha = repo, sha
 	}
 	if err != nil {
 		return nil, "", err

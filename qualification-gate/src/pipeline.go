@@ -34,17 +34,17 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
-	setup, err := setupKeys(repo, sha, ws.Setup, cfg.setupID("workspace:"+ws.ID))
+	setup, err := setupKeys(repo, sha, ws.Setup, cfg.setupID("workspace:"+ws.ID, ws.Dir))
 	if err != nil {
 		return nil, err
 	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context()}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context(ws.Dir)}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
 	if rkey, err := repoKey(repo); err == nil {
 		base := p("builds", rkey, "ws", ws.ID)
-		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), cfg.setupID("workspace:"+ws.ID))
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), cfg.setupID("workspace:"+ws.ID, ws.Dir))
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		touch(marker) // planning on a target is a use of it (gate trim)

@@ -72,7 +72,7 @@ func markValid(mark M, key, cwd string, outputs []string) bool {
 
 // setupID names whose setup it is, and in what toolchain and environment,
 // as every other key does.
-func (c *Config) setupID(owner string) string { return owner + "@" + digestOf(c.context()) }
+func (c *Config) setupID(owner, dir string) string { return owner + "@" + digestOf(c.context(dir)) }
 
 // setupKeys is one key per setup step. They go into the keys of the steps
 // that run in the copy, so a changed setup reruns what depends on it.

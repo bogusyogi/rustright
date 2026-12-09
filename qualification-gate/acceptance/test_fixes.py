@@ -138,6 +138,27 @@ class Fixes(t.Base):
         self.assertIn("build", {l["where"] for l in self.ledger_lines("env")},
                       "a system variable the step gets changed, and its pass was reused")
 
+    def test_a_fingerprint_is_taken_in_the_toolchain_the_step_runs(self):
+        # 9 December 2026: fingerprints ran in the service's own folder, so a
+        # commit that pinned another toolchain kept the old one's passes.
+        self.make_toy()
+        cfg = t.toy_config()
+        # as rustup does: the nearest rust-toolchain.toml at or above the folder
+        cfg["fingerprints"] = ["%s -c \"import pathlib; here = pathlib.Path.cwd(); print([(d / 'rust-toolchain.toml').read_text() "
+                               "for d in [here, *here.parents] if (d / 'rust-toolchain.toml').exists()][:1])\"" % PY]
+        self.write("gate.json", json.dumps(cfg))
+        self.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.80\"\n")
+        self.commit_all("pin a toolchain")
+        self.start_services()
+        self.full_pass("b")
+        self.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.81\"\n")
+        self.commit_all("another toolchain")
+        open(self.ledger, "w").close()
+        self.full_pass("b")
+        self.assertTrue(self.ledger_lines("step"), "a new toolchain reused the old one's passes")
+        code, reply = self.run_json("b")  # the identical request reuses everything
+        self.assertEqual(reply["status"], "pass", reply)
+
     def test_two_repositories_with_the_same_tree_share_no_result(self):
         # 9 December 2026: keys held no repository, so a second repository
         # with the same files was answered with the first one's passes.

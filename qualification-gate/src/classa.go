@@ -159,11 +159,11 @@ func compact(inputs [][2]string) [][2]string {
 }
 
 func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
-	setup, err := setupKeys(repo, sha, cfg.Setup, cfg.setupID("checks"))
+	setup, err := setupKeys(repo, sha, cfg.Setup, cfg.setupID("checks", "."))
 	if err != nil {
 		return nil, err
 	}
-	ctx := cfg.context()
+	ctx := cfg.context(".")
 	// One question to git for every whole check together, and one listing
 	// per distinct `reads` for the per-file checks. A git process per check
 	// is slow on a large step list, and slower on a busy machine.
@@ -232,7 +232,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
-	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), cfg.setupID("checks")) {
+	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), cfg.setupID("checks", ".")) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
 			item.hit, item.todo = false, nil
 			for _, pair := range item.listed {
@@ -282,7 +282,7 @@ func blueprintPlan(repo, sha string, cfg *Config) (*blueprintItem, error) {
 	if identity == "" {
 		return nil, fmt.Errorf("Blueprint tool identity unavailable")
 	}
-	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.context()}
+	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.context(".")}
 	item.key = cacheKey("blueprint", blueprintRow, strings.Join(cfg.Blueprint.Argv, " "), item.inputs, item.extra)
 	item.hit = cacheGet(item.key)
 	return item, nil
@@ -477,7 +477,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", cfg.setupID("checks"))); err != nil {
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", cfg.setupID("checks", "."))); err != nil {
 			return nil, err
 		}
 		if moved := copyIdentity(sha, src); moved != "" {
@@ -490,7 +490,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
-			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, cfg.setupID("checks"), nil)
+			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, cfg.setupID("checks", "."), nil)
 	}
 	differs := func() []string {
 		files, known := copyDiffers(repo, sha, src, index, true)
