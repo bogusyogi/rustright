@@ -51,7 +51,7 @@ func cacheSlot(kind, ident string) string {
 
 func cacheGet(k string) bool {
 	record := readJSON(cachePath(k))
-	return record != nil && str(record, "status") == "pass"
+	return record != nil && str(record, "status") == "pass" && used(cachePath(k))
 }
 
 func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {

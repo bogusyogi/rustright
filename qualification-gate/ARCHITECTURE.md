@@ -238,10 +238,12 @@ folder).
 | `state/`, `logs/`, `bin/` | What is running now, the service logs, and the stand-in binary. |
 | `attestation/` | The receipt key and the enrolment mark, unless the install set a key folder (below). |
 
-`gate trim [--days N]` (RR-8) removes what is older than N days, 14 by default:
-ended jobs, logs, stored outputs, Class A results and verdicts, and a
-workspace's copy and target that was not built in that time. Each is made
-again when next asked for. A receipt whose verdict was trimmed can no longer
+`gate trim [--days N]` (RR-8) removes what was last used more than N days ago,
+14 by default. A request marks what it relied on as used that day, so a
+workspace that is answered from what is stored is in use however long ago it
+was built. It removes ended jobs, logs, stored outputs, Class A results and
+verdicts, and a workspace's copy and target not asked for in that time. Each
+is made again when next asked for. A receipt whose verdict was trimmed can no longer
 have its Class A digest compared, so consumers check receipts when they are
 admitted. Trim is refused while any job is queued, running or testing. A job
 queued while trim runs can find its target gone and builds it again from cold.

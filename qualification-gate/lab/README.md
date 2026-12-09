@@ -70,6 +70,7 @@ Every world has, in small, the shapes the gate has met in real work:
 | noise | an edit while the caller's shell holds variables no step declares (`CARGO_PROFILE_RELEASE_OPT_LEVEL` among them) |
 | Class A | a commit that fails the format check, then the commit that repairs it |
 | swap | the gate is replaced by a new build of itself |
+| trim | everything the gate holds is three weeks old but asked for today; then `gate trim`, the same request, and an edit |
 | feature | a default feature is switched |
 | queue | a second commit while the first is building, and a check of a third (resident seeds) |
 | cancel, kill | a job is cancelled, or its runner killed, in the middle of its compiles, then asked again (resident seeds) |

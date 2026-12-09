@@ -12,9 +12,8 @@ import (
 
 // What a step gets from whoever started the gate: where programs and the
 // user's folders are, and nothing else. A shell, a login service and a CI
-// runner differ in everything beyond that, so nothing beyond it reaches a
-// step. A variable a build needs is named under "env" in the step list; its
-// value is then passed on and is part of every cache key.
+// runner differ beyond that, and a build must not. A variable a build needs is
+// named under "env" in the step list; its value is then part of every cache key.
 var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR TMP TEMP " +
 	"CARGO_HOME RUSTUP_HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_RUNTIME_DIR SSH_AUTH_SOCK " +
 	"HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR " +

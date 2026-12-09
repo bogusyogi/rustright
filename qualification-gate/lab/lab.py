@@ -28,7 +28,7 @@ Neither is the gate's own report.
 A seed that fails prints itself. `lab.py --gate <gate> --seed N` replays it.
 
 Usage: lab.py --gate <gate binary> [--seed N | --seeds A-B] [--events K]
-              [--work DIR] [--keep] [--report FILE]
+              [--event NAME] [--work DIR] [--keep] [--report FILE]
 Exit 0: every seed held. Exit 1: findings, listed. Exit 2: the lab itself broke.
 """
 import argparse
@@ -72,8 +72,8 @@ def must(cmd, cwd=None, env=None, shell=False):
 
 
 class Lab:
-    def __init__(self, seed, gate, work, events):
-        self.seed, self.gate, self.count = seed, str(pathlib.Path(gate).resolve()), events
+    def __init__(self, seed, gate, work, events, only=None):
+        self.seed, self.gate, self.count, self.only = seed, str(pathlib.Path(gate).resolve()), events, only
         self.rng = random.Random(seed)
         self.dir = pathlib.Path(work, "seed-%d" % seed)
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -551,6 +551,29 @@ class Lab:
         self.programs(got)
         self.again(sha)
 
+    def ev_trim(self):
+        """Everything the gate holds was last written three weeks ago, but it is asked for
+        today. gate trim removes what is old: not what is in use."""
+        self.what = "three weeks pass with the same commit asked for, then gate trim"
+        old = time.time() - 21 * 86400
+        for pattern in ("cache/*/*", "artifacts/*", "jobs/*", "logs/*", "builds/*/ws/*", "builds/*/target/*/.gate-last-built.json"):
+            for path in self.home.glob(pattern):
+                os.utime(path, (old, old))
+        sha = self.shas[-1]
+        want = self.referee(sha)
+        self.judge(sha, want, self.ask(sha), quiet=True)
+        if self.resident:
+            self.services(False)
+        done = run([self.gate, "trim"], env=self.genv())
+        if self.resident:
+            self.services(True)
+        if done.returncode != 0:
+            self.found("gate-failed", "gate trim: " + (done.stdout + done.stderr)[-300:])
+        self.both(sha, quiet=True)
+        name = self.rng.choice(sorted(self.world.crates))
+        self.world.bump(name)
+        self.both(self.commit("edit " + name))
+
     def ev_flavour(self):
         self.flavour += "b"
         self.what = "a declared variable changes (LAB_FLAVOUR=%s)" % self.flavour
@@ -703,7 +726,7 @@ class Lab:
         return self.stopped("its runner killed") if self.resident else self.ev_edit()
 
     EVENTS = (("edit", 6), ("docs", 2), ("empty", 1), ("tag", 1), ("back", 2), ("stray", 2), ("lost", 1), ("damaged", 1),
-              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1), ("cargo_damage", 1))
+              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1), ("cargo_damage", 1), ("trim", 1))
 
     def go(self):
         try:
@@ -721,7 +744,7 @@ class Lab:
         self.both(self.shas[-1])
         if self.budget >= 2 and self.peak < 2:
             self.found("needless-serial", "a first build of %d crates never had two compiles at once on a budget of %d" % (len(self.world.crates), self.budget))
-        names = [n for n, weight in self.EVENTS for _ in range(weight)]
+        names = [n for n, weight in self.EVENTS for _ in range(weight) if self.only in (None, n)]
         for self.step in range(1, self.count + 1):
             before = len(self.findings)
             started = (self.gate_s, self.ref_s)
@@ -740,6 +763,7 @@ def main():
     parser.add_argument("--seed", type=int)
     parser.add_argument("--seeds", default="1-3")
     parser.add_argument("--events", type=int, default=10)
+    parser.add_argument("--event", help="only this event, every step: " + ", ".join(n for n, _ in Lab.EVENTS))
     parser.add_argument("--work")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--report")
@@ -749,7 +773,7 @@ def main():
     work = args.work or tempfile.mkdtemp(prefix="gate-lab-")
     findings, table, broke = [], [], []
     for seed in seeds:
-        lab = Lab(seed, args.gate, work, args.events)
+        lab = Lab(seed, args.gate, work, args.events, args.event)
         try:
             findings += lab.go()
         except LabBroke as e:

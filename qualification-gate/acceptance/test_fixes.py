@@ -165,6 +165,27 @@ class Fixes(t.Base):
         self.full_pass("build")
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
 
+    def test_trim_keeps_what_is_answered_from_today(self):
+        # Trim goes by the last use, not the last write: a workspace answered from
+        # what is stored every day is in use, however long ago it was built.
+        self.make_toy()
+        self.start_services()
+        self.full_pass("package")
+        old = time.time() - 30 * 86400
+        import glob                      # everything trim goes by is a month old; the products themselves are as they were left
+        for pattern in ("jobs/*", "cache/*/*", "artifacts/*", "builds/*/ws/*", "builds/*/target/*/.gate-last-built.json"):
+            for path in glob.glob(util.p(*pattern.split("/"))):
+                os.utime(path, (old, old))
+        code, reply = self.run_json("package")              # asked for today, answered from what is stored
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+        code, out = self.gate("trim")
+        self.assertEqual(code, 0, out)
+        open(self.ledger, "w").close()
+        code, reply = self.run_json("package")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+        self.assertEqual(self.ledger_lines(), [])           # no check and no step ran again
+        self.assertEqual(self.artifact("ws1", "ws1-pack"), "one\n")
+
     def test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice(self):
         # G2: each check runs once in a request. When files were edited, every
         # check of that run fails and stores no pass; none is run again to

@@ -9,10 +9,10 @@ import (
 	"time"
 )
 
-// cmdTrim removes what is older than N days (14 unless --days says): ended
-// jobs, logs, stored outputs, Class A results and verdicts, and a workspace's
-// copy and target not built in that time. Each is made again when it is next
-// asked for. It is refused while any job is queued, running or testing.
+// cmdTrim removes what was last used more than N days ago (14 unless --days
+// says): ended jobs, logs, stored outputs, Class A results and verdicts, and
+// a workspace's copy and target not asked for in that time. Each is made again
+// when it is next asked for. It is refused while a job is queued, running or testing.
 func cmdTrim(args []string) int {
 	days := 14
 	if len(args) == 2 && args[0] == "--days" {

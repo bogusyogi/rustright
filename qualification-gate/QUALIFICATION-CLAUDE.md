@@ -20,15 +20,16 @@ gate is built, not by adding a case to it. `lab/README.md` has the details.
 
 ## What the lab found at the starting commit
 
-`58fb676`, 20 seeds of 10 events each, on Linux with two cores:
+`58fb676`, 20 seeds of 10 events each, on Linux with two cores, 219 findings:
 
 | Finding | Times | What it is |
 |---|---:|---|
-| more compiles at once than the budget | 161 | every event that compiled: two compiles on a budget of one |
-| the gate failed a request plain Cargo passes | 14 | an unexpected-rebuild stop that was the gate's own doing |
+| more compiles at once than the budget | 170 | every event that compiled: two compiles on a budget of one |
+| the gate failed a request plain Cargo passes | 25 | an unexpected-rebuild stop that was the gate's own doing |
 | compiled what plain Cargo did not | 21 | the full rebuilds that followed those stops |
+| ran steps again with nothing changed | 3 | after a tool rewrote its own scratch file in the build folder |
 
-Under those numbers were four causes.
+Under those numbers, and one more event added later, were five causes.
 
 1. **The allowance could be passed.** Every job drew from one shared pool, and
    each job's Cargo also runs one compiler without asking. A budget of one ran
@@ -46,6 +47,11 @@ Under those numbers were four causes.
 4. **A file no step wrote could void a step.** Every file in the build folder
    was on the gate's record, so a tool that rewrote or removed its own scratch
    file there sent steps round again.
+
+5. **`gate trim` removed what was in daily use.** It went by when a record was
+   written, not when it was last used. A workspace built three weeks ago and
+   answered from what was stored every day since was deleted whole, and its
+   next request ran every step and compiled everything again.
 
 Everything else the lab tried held at `58fb676`: edits, documents-only and
 empty commits, tags, going back and forward, a lost program, a damaged stored
@@ -67,8 +73,10 @@ Each is described in `ARCHITECTURE.md`.
    are Cargo's.** A step's products are checked by SHA-256 as before (G3).
 4. **What a setup step makes again is noted as rewritten,** so the rebuild of
    what embeds it is expected.
+5. **`gate trim` goes by the last use.** What a request relied on is marked as
+   used that day.
 
-Production Go is 7,095 lines of the 7,100 cap. No command, setting or
+Production Go is 7,099 lines of the 7,100 cap. No command, setting or
 step-list key was added or removed.
 
 ## What is shown, and where
@@ -78,7 +86,7 @@ step-list key was added or removed.
 | The lab, 20 seeds of 10 events, this branch | Linux, two cores, local | see "Results" below |
 | The lab, 12 seeds | Linux, Windows, macOS, hosted runners (CI job `lab`) | see "Results" below |
 | Unit tests | local, and CI | pass |
-| Acceptance suite, 148 cases | Linux local, and CI on three systems | see "Results" below |
+| Acceptance suite, 149 cases | Linux local, and CI on three systems | see "Results" below |
 | The repository's sample workspace (`sample-app/qualify.py`) | Linux local, and CI on three systems | see "Results" below |
 | Mutation check | Linux local, and CI | see "Results" below |
 
@@ -110,10 +118,10 @@ Said plainly, so nobody reads silence as a pass.
   branch does not answer it.
 - **Not looked at on this branch:** repository identity in cache keys, setup
   keys without toolchain identity, a declared output left by an earlier
-  commit, `gate trim` and what it counts as old, process ownership on Windows
-  and after a restart, and everything about receipts against a step that sets
-  out to deceive the gate. None of them showed in the lab. The first four can
-  be made into lab events.
+  commit, `gate trim` racing a job that is just starting, process ownership on
+  Windows and after a restart, and everything about receipts against a step
+  that sets out to deceive the gate. None of them showed in the lab. The first
+  three can be made into lab events.
 - **Not run on the Dell or the Mac.**
 
 ## For the owner
