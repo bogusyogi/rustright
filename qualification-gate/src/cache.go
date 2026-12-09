@@ -17,6 +17,7 @@ type Extra struct {
 	Dir     string   `json:"dir"`
 	Setup   []string `json:"setup"`
 	Context Context  `json:"context"`
+	Builds  string   `json:"builds,omitempty"` // tests: the commands that build what they test
 }
 
 func sortedPairs(inputs [][2]string) [][2]string {
@@ -74,7 +75,7 @@ func whyMissed(kind, ident, cmd string, inputs [][2]string, extra any) string {
 		return "its command changed"
 	}
 	if last.Extra != digestOf(extra) {
-		return "its folder, setup, toolchain or environment changed"
+		return "its folder, setup, toolchain, environment or build commands changed"
 	}
 	before := map[string]string{}
 	for _, pair := range last.Inputs {

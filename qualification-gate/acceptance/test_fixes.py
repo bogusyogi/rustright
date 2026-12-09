@@ -1572,6 +1572,28 @@ class ReuseHoldsTheCommitsOwnBuild(t.Base):
         self.assertNotIn("tried to compile", steps["test:1"].get("tail", ""))
 
 
+    def test_tests_run_again_when_the_steps_that_build_what_they_test_change(self):
+        made = "%s -c \"import os; open(os.path.join(os.environ['GATE_TARGET_DIR'], 'bin.txt'), 'w').write('%%s')\"" % t.PY
+        test = ("%s -c \"import os, sys; sys.exit(open(os.path.join(os.environ['GATE_TARGET_DIR'], 'bin.txt')).read() != 'good')\""
+                % t.PY)
+        cfg = {"checks": [{"id": "ok", "reads": ["ws1"], "cmd": "%s -c \"pass\"" % t.PY}],
+               "workspaces": [{"id": "ws1", "dir": "ws1", "reads": ["ws1"],
+                                             "b": [made % "good"], "tests": [test]}]}
+        self.write("ws1/src.txt", "one\n")
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("builds good")
+        self.start_services()
+        self.full_pass("b")
+        cfg["workspaces"][0]["b"] = [made % "bad"]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("builds bad, same files")
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        steps = {s["name"]: s["status"] for s in results[0]["steps"]}
+        self.assertEqual(steps, {"b:1": "pass", "test:1": "fail"},
+                         "the tests' pass was reused against what another command built")
+
+
 GIT_WATCH = r'''use std::{env, fs, path::PathBuf};
 
 fn main() {

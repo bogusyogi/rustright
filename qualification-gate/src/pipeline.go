@@ -56,7 +56,16 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		}
 	}
 	var steps []planStep
+	var builds []string
+	for _, class := range classes[:3] {
+		for _, step := range ws.steps(class) {
+			builds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"))
+		}
+	}
 	for _, class := range classes {
+		if class == "test" {
+			extra.Builds = digestOf(builds)
+		}
 		if class != "test" && stageIndex(class) > last {
 			continue
 		}
