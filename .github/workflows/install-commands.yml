@@ -41,7 +41,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             dst='C:\Program Files\RustRight\gate.exe'; mkdir -p '/c/Program Files/RustRight'
             echo old > '/c/Program Files/RustRight/gate.exe'
-            sha=$(sha256sum "$stage/gate.exe" | cut -d' ' -f1)
+            sha=$(sha256sum < "$stage/gate.exe" | cut -d' ' -f1)
             stagew=$(cygpath -w "$stage")
           else
             dst=/usr/local/libexec/rustright/gate; sudo mkdir -p /usr/local/libexec/rustright
@@ -80,7 +80,7 @@ jobs:
           if [ "${{ matrix.shell }}" = sh ]; then sh "$RUNNER_TEMP/right.sh"
           else ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RUNNER_TEMP/right.ps1")"; fi
           d="$DST"; [ "$RUNNER_OS" = Windows ] && d=$(cygpath -u "$DST")
-          got=$( (sha256sum "$d" 2>/dev/null || shasum -a 256 "$d") | cut -d' ' -f1)
+          got=$( (sha256sum < "$d" 2>/dev/null || shasum -a 256 < "$d") | cut -d' ' -f1)
           [ "$got" = "$SHA" ] && [ ! -e "$d.new" ] && echo "installed $got"
           if [ "$RUNNER_OS" != Windows ]; then ls -l "$d"; [ "$(stat -f %Su:%Sg:%Lp "$d")" = root:wheel:755 ]; fi
           "$d" doctor | tail -2
