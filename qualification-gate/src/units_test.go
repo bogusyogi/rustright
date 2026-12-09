@@ -226,6 +226,7 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 		put("builds", "one", "target", from, "release", "deps", "libnot_asked-1234.rlib")
 	}
 	put("builds", "one", "target", "busy", "release", "deps", "libonly_busy-5555.rlib")
+	put("builds", "one", "target", "app", "release", ".cargo-lock")
 	lock := put("lock", "src-tauri", "Cargo.lock") // one folder below the workspace's, as in a Tauri app
 	registry := "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
 	_ = os.WriteFile(lock, []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"+registry+

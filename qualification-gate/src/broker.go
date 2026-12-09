@@ -99,8 +99,11 @@ func seed(release, cwd string) {
 	}
 	others, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
 	for _, other := range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {
-		busy := &OsLock{path: filepath.Join(other, ".cargo-lock")}
-		if other == release || !busy.acquire() { // not from a folder Cargo is writing to now
+		if other == release || !isDir(filepath.Join(other, ".fingerprint")) {
+			continue
+		}
+		done, free := cargoLocked(filepath.Join(other, ".cargo-lock"))
+		if !free { // not from a folder Cargo is writing to now
 			continue
 		}
 		for _, area := range []string{".fingerprint", "build", "deps"} {
@@ -112,7 +115,7 @@ func seed(release, cwd string) {
 				}
 			}
 		}
-		busy.release()
+		done()
 	}
 }
 

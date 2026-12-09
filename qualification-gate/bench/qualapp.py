@@ -294,9 +294,8 @@ fn main() {
     put("gate.json", json.dumps(steps(), indent=1) + "\n")
 
 
-def steps(standard=False):
-    """The step list. `standard` is the list of the app standard (see STANDARD.md);
-    without it, the list a project usually starts from."""
+def steps():
+    """The step list, as STANDARD.md says an app writes it."""
     checks, spaces = [], []
     shared = ["app/crates/core", "app/crates/macros"]
     for ws, reads, at in (("app", ["app"], ""), ("tools", ["tools"] + shared, ""), ("desk", ["desk"] + shared, " --manifest-path src-tauri/Cargo.toml")):

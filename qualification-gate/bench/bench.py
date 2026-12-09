@@ -67,10 +67,10 @@ def must(cmd, cwd=None, env=None, shell=False):
 
 
 class Bench:
-    def __init__(self, gate, work, weight, standard=False):
+    def __init__(self, gate, work, weight):
         self.gate, self.work, self.weight = str(pathlib.Path(gate).resolve()), pathlib.Path(work), weight
         self.repo = self.work / "qual"
-        self.steps = qualapp.steps(standard)
+        self.steps = qualapp.steps()
         self.shas, self.procs, self.budget = {}, {}, 0
 
     def env(self, **more):
@@ -93,8 +93,20 @@ class Bench:
         must(["git", "commit", "-q", "--allow-empty", "-m", name], self.repo, self.env())
         self.shas[name] = must(["git", "rev-parse", "HEAD"], self.repo).strip()
 
+    breach = None
+
     def make(self):
         qualapp.write(self.repo, self.weight)
+        if self.breach == "reads-all":  # every workspace and check reads the whole repository
+            for item in self.steps["checks"] + self.steps["workspaces"]:
+                item["reads"] = ["."]
+        elif self.breach == "setup-unread":  # the frontend's build declares nothing it reads or makes
+            for space in self.steps["workspaces"]:
+                for step in space.get("setup", []):
+                    step.pop("reads", None)
+        elif self.breach == "own-profile":  # the second workspace keeps a release profile of its own
+            with open(self.repo / "tools" / "Cargo.toml", "a", newline="\n") as f:
+                f.write("\n[profile.release]\ncodegen-units = 4\n")
         (self.repo / "gate.json").write_text(json.dumps(self.steps, indent=1) + "\n", newline="\n")
         net = self.env()
         net.pop("CARGO_NET_OFFLINE")
@@ -163,13 +175,16 @@ class Bench:
             out.append({"workspace": job.get("workspace"), "status": job.get("status"),
                         "waited": round(job.get("started", 0) - int(name.split("-")[0]) / 1e9, 3) if job.get("started") else None,
                         "seconds": round(job.get("ended", 0) - job.get("started", 0), 3),
-                        "steps": [[s.get("name"), s.get("status"), round(s.get("seconds") or 0, 3)] for s in job.get("steps", [])]})
+                        "steps": [[s.get("name"), s.get("status"), round(s.get("seconds") or 0, 3)] for s in job.get("steps", [])],
+                        "failed": [(s.get("name"), s.get("tail") or s.get("reason")) for s in job.get("steps", []) if s.get("status") == "fail"]
+                        + ([("job", job["reason"])] if job.get("reason") else [])})
         return out
 
     def summed(self, done, started, jobs):
         ok = done.returncode == 0 and all(j["status"] == "pass" for j in jobs)
         if not ok:
-            raise SystemExit("the gate did not pass a request plain Cargo passes:\n%s%s\n%s" % (done.stdout[-3000:], done.stderr[-3000:], json.dumps(jobs, indent=1)))
+            why = "\n".join("  %s %s: %s" % (j["workspace"], name, tail) for j in jobs for name, tail in j["failed"])
+            raise SystemExit("the gate did not pass a request plain Cargo passes:\n%s\n%s%s" % (why, done.stdout[-1500:], done.stderr[-1500:]))
         return {"seconds": time.time() - started, "steps": sum(s[2] for j in jobs for s in j["steps"]), "jobs": jobs}
 
     def ci(self, side, sha, repo, alone=False):
@@ -242,7 +257,8 @@ def main():
     parser.add_argument("--work")
     parser.add_argument("--weight", type=int, default=24, help="record types in each library: the app's compile weight")
     parser.add_argument("--sides", default="ci,resident,plain,budget")
-    parser.add_argument("--standard", action="store_true", help="the app standard's step list")
+    parser.add_argument("--breach", choices=["reads-all", "own-profile", "setup-unread"],
+                        help="the app breaks one rule of STANDARD.md, to measure what that rule is worth")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--report")
     args = parser.parse_args()
@@ -250,7 +266,8 @@ def main():
     if work.exists() and any(work.iterdir()):
         raise SystemExit("%s is not empty" % work)
     work.mkdir(parents=True, exist_ok=True)
-    bench = Bench(args.gate, work, args.weight, args.standard)
+    bench = Bench(args.gate, work, args.weight)
+    bench.breach = args.breach
     bench.make()
     sides = [s for s in args.sides.split(",") if s]
     print("the qualification app, weight %d, %d cores" % (args.weight, os.cpu_count() or 1), flush=True)

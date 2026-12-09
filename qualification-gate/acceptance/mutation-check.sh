@@ -66,7 +66,7 @@ mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-
 mutate cold-folder-given-nothing broker.go 's/^\tseed(filepath.Join(target, "release"), cwd)$/\t_ = seed/' CompiledOnceForTheMachine.test_what_one_workspace_compiled_is_not_compiled_again_for_another
 mutate the-workspaces-own-crates-given broker.go 's/\\r?\\nversion = "\[^"\]+"\\r?\\nsource = `)$/`)/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate a-folder-that-has-compiled-given-more broker.go 's/range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {/range others {/' "TestAColdBuildFolderIsGivenWhatOthersCompiled" unit
-mutate copied-from-a-folder-cargo-writes-to broker.go 's/if other == release || !busy.acquire() {/if other == release {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
+mutate copied-from-a-folder-cargo-writes-to broker.go 's/^\t\tif !free { \/\/ not from a folder Cargo is writing to now$/\t\tif !free \&\& false {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py

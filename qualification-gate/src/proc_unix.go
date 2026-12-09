@@ -108,4 +108,18 @@ func (l *OsLock) release() {
 	}
 }
 
+// cargoLocked takes Cargo's own lock on a build folder as Cargo takes it (flock), so a Cargo that starts meanwhile
+// waits for it. false: Cargo holds it now, or the folder has none.
+func cargoLocked(path string) (func(), bool) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, false
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		f.Close()
+		return nil, false
+	}
+	return func() { f.Close() }, true
+}
+
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
