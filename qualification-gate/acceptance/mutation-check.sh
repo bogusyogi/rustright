@@ -88,6 +88,10 @@ mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\&
 mutate copy-git-a-link-file commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' RebuildsTheGateCauses.test_a_build_script_naming_dot_git_head_by_path_rebuilds_only_on_a_new_commit
 # The same, seen by the sample: tools_g's build script names .git/HEAD literally.
 mutate copy-git-a-link-file-sample commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' "the cold run did not pass" sample
+# D41: the share of the machine is never above 80%, whatever GATE_CORE_SHARE says.
+mutate core-share-above-eighty util.go 's/return math.Min(0.8, math.Max(0.05, v))/return math.Min(1.0, math.Max(0.05, v))/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
+# D.1: after three cancellations the pool is still whole.
+mutate killed-holders-token-kept-thrice broker.go 's/^\treclaimTokens()$//' NativeBuildTools.test_three_cancelled_native_tools_leave_the_pool_whole
 # Trim judged by write time: a pass in daily use, answered from the store, was removed.
 mutate reuse-not-a-use cache.go 's/ \&\& touch(cachePath(k), p("artifacts", k), sumsFile(k))$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written
 mutate target-reuse-not-a-use pipeline.go 's/^\t\ttouch(marker) \/\/ .*$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written

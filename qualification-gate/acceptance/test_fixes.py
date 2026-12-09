@@ -1777,6 +1777,29 @@ class NativeBuildTools(t.Base):
         self.assertEqual(result["status"], "pass", result)
         self.assertLess(time.time() - started, 20, "the other job's tool waited on a token the cancelled one kept")
 
+    def test_three_cancelled_native_tools_leave_the_pool_whole(self):
+        # ACCEPTANCE D.1: after N cancellations the pool is still whole. Each
+        # cancelled job held the pool's one token when it was cancelled.
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
+        self.make(lambda ws: {"b": ["cmake --build . long"] if ws == "ws1" else ["cmake --build ."], "timeout_s": 40})
+        self.env.update(GATE_CORE_SHARE=str(2.01 / os.cpu_count()))
+        self.start_services()
+        for n in range(1, 4):
+            code, reply = self.run_json("b", "--workspace", "ws1")
+            self.assertEqual(len(reply["jobs"]), 1, reply)
+            job = reply["jobs"][0]["job"]
+            self.wait_for(lambda: sum(r[0] == "start" for r in self.runs()) == n)
+            self.gate("cancel", job)
+            self.gate("wait", job, "--timeout", "30")
+            self.assertEqual(util.read_json(util.p("jobs", job, "result.json"))["status"], "cancelled")
+        started = time.time()
+        code, reply = self.run_json("b", "--workspace", "wb")
+        code, out = self.gate("wait", reply["jobs"][0]["job"], "--timeout", "60")
+        result = util.read_json(util.p("jobs", reply["jobs"][0]["job"], "result.json"))
+        self.assertEqual(result["status"], "pass", result)
+        self.assertLess(time.time() - started, 20, "after three cancellations the pool was not whole")
+
 class TheCopyIsTheCommit(t.Base):
     """The files the checks and builds see are the commit's."""
 
