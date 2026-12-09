@@ -1479,3 +1479,21 @@ func TestReadsThatTakeInASubmoduleAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A stored output that lost its executable bit is not what was stored.
+func TestAStoredOutputThatLostItsModeIsNotReused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no executable bit on Windows")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	target := t.TempDir()
+	_ = os.WriteFile(filepath.Join(target, "app"), []byte("binary"), 0o755)
+	step := planStep{Key: "0123456789abcdef", Outputs: []string{"app"}}
+	if problem := copyOutputs(target, step); problem != "" || !outputsStored(step.Key, step.Outputs) {
+		t.Fatalf("not stored: %q", problem)
+	}
+	_ = os.Chmod(p("artifacts", step.Key, "app"), 0o644)
+	if outputsStored(step.Key, step.Outputs) {
+		t.Fatal("an output that can no longer be run is reused")
+	}
+}

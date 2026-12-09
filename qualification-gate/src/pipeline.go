@@ -123,6 +123,7 @@ func fileEvidence(root string, content bool) (M, error) {
 			if value = fileDigest(path); value == "" {
 				return fmt.Errorf("%s could not be read", rel)
 			}
+			value += ":" + info.Mode().String()
 		}
 		files[filepath.ToSlash(rel)] = value
 		return nil
