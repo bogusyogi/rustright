@@ -1765,6 +1765,26 @@ class ReuseHoldsTheCommitsOwnBuild(t.Base):
         self.assertEqual(self.read(util.p("artifacts", step["key"], "said.txt")).strip(), "2",
                          "the package of the first commit holds the second commit's binary")
 
+    def test_an_output_left_by_an_earlier_commit_is_never_handed_on(self):
+        # 9 December 2026: a declared output still in the target from an
+        # earlier commit was stored and handed on as this commit's product.
+        self.make_workspace()
+        self.configure({"build": [{"cmd": "cargo build --workspace --locked --release", "outputs": ["release/app" + t.EXE]}]})
+        first = self.commit_all("app")
+        # Cargo leaves an unchanged binary as it is: still this commit's product
+        self.write("core/notes.txt", "not read by the compiler\n")
+        unchanged = self.commit_all("a note")
+        self.write("app/Cargo.toml", self.read(self.repo, "app/Cargo.toml") + '\n[[bin]]\nname = "app2"\npath = "src/main.rs"\n')
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    3\n}\n")
+        renamed = self.commit_all("the binary is app2 now")
+        self.start_services()
+        self.assertEqual(self.run_to("build", first)["status"], "pass")
+        result = self.run_to("build", unchanged)
+        self.assertEqual(result["status"], "pass", result)
+        result = self.run_to("build", renamed)
+        self.assertEqual(result["status"], "fail", "commit 1's app was handed on as the renamed commit's")
+        self.assertIn("left from an earlier build", json.dumps(result))
+
     def test_a_class_b_record_is_replaced_when_another_commit_builds(self):
         self.make_workspace()
         self.configure({"b": ["cargo test --workspace --locked --release --no-run"], "build": [],

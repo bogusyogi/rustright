@@ -105,6 +105,11 @@ mutate fingerprint-in-the-services-folder config.go 's/\tc.Dir, c.Env = where, e
 mutate killed-holders-token-kept broker.go 's/^\treclaimTokens()$//' NativeBuildTools.test_a_cancelled_native_tool_gives_its_token_back
 # Each cargo compiled once outside the pool: two jobs ran the pool plus two.
 mutate cargo-takes-no-token main.go 's/if isNativeTool(name) || name == "cargo" {/if isNativeTool(name) {/' NativeBuildTools.test_cargo_holds_a_token_for_its_own_compile
+# A declared output left in the target by an earlier commit was handed on as this one's.
+mutate output-of-an-earlier-commit-stored broker.go 's/return err == nil \&\& info.ModTime().Before(/return err == nil \&\& info == nil \&\& info.ModTime().Before(/' ReuseHoldsTheCommitsOwnBuild.test_an_output_left_by_an_earlier_commit_is_never_handed_on
+mutate unchanged-own-product-refused broker.go 's/ \&\& !products()\[productName(path)\]//' ReuseHoldsTheCommitsOwnBuild.test_an_output_left_by_an_earlier_commit_is_never_handed_on
+# A queued job was refused once a later commit's checks had moved the check copy on.
+mutate queued-job-judged-by-the-copy classa.go 's/repoKey(repo); there \&\& (err != nil/repoKey(repo); (err != nil/' MoreBehaviour.test_a_queued_job_still_runs_after_a_later_commit_is_checked test_gate.py
 mutate live-runner-read-as-dead broker.go 's/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate result-read-before-the-lock broker.go 's/^\t\tstarted, _ := num(state, "started")$/\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) { remove(runningFile(jobID)); continue }\n\t\tstarted, _ := num(state, "started")/;s/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit

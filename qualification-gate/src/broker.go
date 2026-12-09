@@ -2,9 +2,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -80,8 +82,39 @@ func copyTree(src, dest string) error {
 	})
 }
 
+// cargoProducts is the names of the targets the workspace in dir builds, as
+// productName gives them, from cargo metadata; none where it cannot say.
+func cargoProducts(dir string, env Env) map[string]bool {
+	c := exec.Command("cargo", "metadata", "--no-deps", "--offline", "--format-version", "1")
+	c.Dir, c.Env = dir, env.list()
+	quiet(c)
+	out, _ := c.Output()
+	var meta struct {
+		Packages []struct{ Targets []struct{ Name string } }
+	}
+	names := map[string]bool{}
+	if json.Unmarshal(out, &meta) == nil {
+		for _, pkg := range meta.Packages {
+			for _, t := range pkg.Targets {
+				names[productName(t.Name)], names["lib"+productName(t.Name)] = true, true
+			}
+		}
+	}
+	return names
+}
+
+// productName is a file's name without its extensions, with - read as _.
+func productName(path string) string {
+	name, _, _ := strings.Cut(filepath.Base(path), ".")
+	return strings.ReplaceAll(name, "-", "_")
+}
+
 // copyOutputs returns a problem, or "" when every declared output was stored.
-func copyOutputs(target string, step planStep) string {
+// An output this step did not write is stored only if it is one of the
+// commit's own Cargo products, which Cargo leaves as they are when nothing in
+// them changed: anything else was left by an earlier commit. A named output
+// of that kind fails the step; inside a declared folder it is left out.
+func copyOutputs(target string, step planStep, since time.Time, products func() map[string]bool) string {
 	if len(step.Outputs) == 0 {
 		return ""
 	}
@@ -91,10 +124,23 @@ func copyOutputs(target string, step planStep) string {
 	for _, rel := range step.Outputs {
 		src := filepath.Join(target, filepath.FromSlash(rel))
 		dest := filepath.Join(destRoot, filepath.FromSlash(rel))
+		left := func(path string) bool {
+			info, err := os.Stat(path)
+			return err == nil && info.ModTime().Before(since.Truncate(time.Second)) && !products()[productName(path)]
+		}
 		var err error
 		switch {
 		case isDir(src):
-			err = copyTree(src, dest)
+			if err = copyTree(src, dest); err == nil {
+				err = filepath.Walk(src, func(path string, info os.FileInfo, werr error) error {
+					if rel, _ := filepath.Rel(src, path); werr == nil && !info.IsDir() && left(path) {
+						return os.Remove(filepath.Join(dest, rel))
+					}
+					return werr
+				})
+			}
+		case left(src):
+			return "declared output " + rel + " was not written by this step and is not a product of this commit: it is left from an earlier build"
 		case isFile(src):
 			err = copyFile(src, dest)
 		default:
@@ -274,6 +320,13 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
 	ws *Workspace, sha, target, base, src string, notePid func(int)) []M {
 	report := []M{}
+	var known map[string]bool
+	products := func() map[string]bool { // the commit's own Cargo targets, asked once
+		if known == nil {
+			known = cargoProducts(cwd, env)
+		}
+		return known
+	}
 	for n, step := range steps {
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
 		if step.Why != "" {
@@ -320,6 +373,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"] = target
 			}
+			began := time.Now()
 			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, float64(ws.TimeoutS), func(pid int) {
 				if bound != nil {
 					bound["root"] = pid
@@ -364,7 +418,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					".\nIt was put back. What it built is not a build of the commit, so no pass was stored."
 			}
 			if ok {
-				problem = copyOutputs(target, step)
+				problem = copyOutputs(target, step, began, products)
 				ok = problem == ""
 			}
 			if ok && step.Class != "test" {
@@ -714,7 +768,7 @@ func (s *scheduler) dispatch(running []M) bool {
 	reclaimTokens()
 	if len(running) == 0 && s.used {
 		clearLeases()
-		_ = os.RemoveAll(p("state", "held")) // notes of the pool made anew below
+		_ = os.RemoveAll(p("state", "held"))           // notes of the pool made anew below
 		s.tokens = s.pool.fresh(max(budgetNow()-1, 1)) // a native tool needs one, also on a budget of one
 		s.used = false
 	}

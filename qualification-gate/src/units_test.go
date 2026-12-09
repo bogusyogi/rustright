@@ -524,7 +524,7 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	planned, err := planChecks(r.dir, sha, cfg)
+	planned, err := planChecks(r.dir, sha, cfg, true)
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}
@@ -1528,7 +1528,7 @@ func TestAStoredOutputThatLostItsModeIsNotReused(t *testing.T) {
 	target := t.TempDir()
 	_ = os.WriteFile(filepath.Join(target, "app"), []byte("binary"), 0o755)
 	step := planStep{Key: "0123456789abcdef", Outputs: []string{"app"}}
-	if problem := copyOutputs(target, step); problem != "" || !outputsStored(step.Key, step.Outputs) {
+	if problem := copyOutputs(target, step, time.Now(), func() map[string]bool { return nil }); problem != "" || !outputsStored(step.Key, step.Outputs) {
 		t.Fatalf("not stored: %q", problem)
 	}
 	_ = os.Chmod(p("artifacts", step.Key, "app"), 0o644)
@@ -1551,7 +1551,7 @@ func TestLinksInAStoredOutputStayLinks(t *testing.T) {
 	_ = os.Symlink("A", filepath.Join(fw, "Versions", "Current"))
 	_ = os.Symlink("Versions/Current/App", filepath.Join(fw, "App"))
 	step := planStep{Key: "fedcba9876543210", Outputs: []string{"App.framework"}}
-	if problem := copyOutputs(target, step); problem != "" || !outputsStored(step.Key, step.Outputs) {
+	if problem := copyOutputs(target, step, time.Now(), func() map[string]bool { return nil }); problem != "" || !outputsStored(step.Key, step.Outputs) {
 		t.Fatalf("not stored: %q", problem)
 	}
 	stored := p("artifacts", step.Key, "App.framework")

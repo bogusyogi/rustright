@@ -158,7 +158,11 @@ func compact(inputs [][2]string) [][2]string {
 	return [][2]string{{"(the other files it reads)", digestOf(sortedPairs(inputs))}}
 }
 
-func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
+// planChecks plans the commit's checks. With there, a check that stands on
+// what the checks' setup left in the copy runs again if that is not there;
+// without it (a queued job asking whether its commit passed) the copy, which
+// a later commit's checks may have moved on, does not count.
+func planChecks(repo, sha string, cfg *Config, there bool) ([]*planItem, error) {
 	setup, err := setupKeys(repo, sha, cfg.Setup, cfg.setupID("checks", "."))
 	if err != nil {
 		return nil, err
@@ -232,7 +236,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
-	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), cfg.setupID("checks", ".")) {
+	if rkey, err := repoKey(repo); there && (err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), cfg.setupID("checks", "."))) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
 			item.hit, item.todo = false, nil
 			for _, pair := range item.listed {
@@ -329,7 +333,7 @@ func classAPassed(repo, sha string, cfg *Config) bool {
 			return false
 		}
 	}
-	planned, err := planChecks(repo, sha, cfg)
+	planned, err := planChecks(repo, sha, cfg, false)
 	if err != nil {
 		return false
 	}
@@ -452,7 +456,7 @@ func setOf(names []string) map[string]bool {
 // committed files.
 func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 	started := time.Now()
-	planned, err := planChecks(repo, sha, cfg)
+	planned, err := planChecks(repo, sha, cfg, true)
 	if err != nil {
 		return nil, err
 	}

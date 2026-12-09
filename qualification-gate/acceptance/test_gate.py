@@ -677,6 +677,25 @@ class MoreBehaviour(Base):
         self.assertEqual([r["status"] for r in results], ["pass", "pass"])
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one, edited\n")
 
+    def test_a_queued_job_still_runs_after_a_later_commit_is_checked(self):
+        # 9 December 2026 (G12): a queued job was refused as "class-a-not-
+        # passed" once a later commit's checks had run their setup again.
+        cfg = toy_config()
+        cfg["setup"] = [{"cmd": "%s -c \"open('prepared.txt', 'w').write('x')\"" % PY, "reads": ["ws1"]}]
+        self.make_toy(cfg)
+        self.start_services(broker=False)
+        code, first = self.run_json("build", "--workspace", "ws1")
+        for n in ("second", "third"):
+            self.write("ws1/src.txt", "one, %s\n" % n)
+            self.commit_all(n)
+            code, reply = self.run_json("build" if n == "second" else "check", "--workspace", "ws1")
+            if n == "second":
+                second = reply
+        self.assertEqual(second["status"], "queued", second)
+        self.start_services(gate=False)
+        code, results = self.wait({"jobs": first["jobs"] + second["jobs"]})
+        self.assertEqual([r["status"] for r in results], ["pass", "pass"], results)
+
     def test_a_second_overlapping_run_is_refused_and_names_the_first(self):
         # CHANGED FROM 0.4.0, which answered with the job already queued.
         # Adrian, 5 Dec: a second run of the same thing is rejected, so the
