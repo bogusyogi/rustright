@@ -1631,28 +1631,39 @@ class CompiledOnceForTheMachine(t.Base):
         code, out = self.gate("standin", "install")
         self.assertEqual(code, 0, out)
 
-    def make_two(self):
+    def make_two(self, uses=None):
         # The registry is a folder beside the repository, at one place for every copy of the
-        # commit, as Cargo's own registry is. vend_a is the registry's; one and two are the commit's.
+        # commit, as Cargo's own registry is. vend_a and vend_c (on vend_a) are the registry's;
+        # the workspaces are the commit's.
+        uses = uses or {"one": "vend_a", "two": "vend_a"}
         registry = os.path.join(self.tmp, "registry").replace("\\", "/")
-        os.makedirs(os.path.join(registry, "vend_a-1.0.0", "src"))
-        with open(os.path.join(registry, "vend_a-1.0.0", "Cargo.toml"), "w") as fh:
-            fh.write('[package]\nname = "vend_a"\nversion = "1.0.0"\nedition = "2021"\n')
-        with open(os.path.join(registry, "vend_a-1.0.0", "src", "lib.rs"), "w") as fh:
-            fh.write("pub fn a() -> u32 {\n    1\n}\n")
-        with open(os.path.join(registry, "vend_a-1.0.0", ".cargo-checksum.json"), "w") as fh:
-            fh.write('{"files":{}}\n')
+        # vend_a includes what its build script writes into OUT_DIR, as serde_core does. The compiler
+        # writes that path, which is in the build folder, into the crate: compiled in two build folders,
+        # it is two different files, and a crate compiled against one cannot use the other.
+        for crate, deps, body in (("vend_a", "", 'include!(concat!(env!("OUT_DIR"), "/made.rs"));\n\npub fn a() -> u32 {\n    MADE\n}\n'),
+                                  ("vend_c", '\n[dependencies]\nvend_a = "1"\n', "pub fn a() -> u32 {\n    vend_a::a() + 1\n}\n")):
+            os.makedirs(os.path.join(registry, crate + "-1.0.0", "src"))
+            if crate == "vend_a":
+                with open(os.path.join(registry, crate + "-1.0.0", "build.rs"), "w") as fh:
+                    fh.write('fn main() {\n    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("made.rs");\n'
+                             '    std::fs::write(out, "pub const MADE: u32 = 1;\\n").unwrap();\n}\n')
+            with open(os.path.join(registry, crate + "-1.0.0", "Cargo.toml"), "w") as fh:
+                fh.write('[package]\nname = "%s"\nversion = "1.0.0"\nedition = "2021"\n%s' % (crate, deps))
+            with open(os.path.join(registry, crate + "-1.0.0", "src", "lib.rs"), "w") as fh:
+                fh.write(body)
+            with open(os.path.join(registry, crate + "-1.0.0", ".cargo-checksum.json"), "w") as fh:
+                fh.write('{"files":{}}\n')
         self.write(".cargo/config.toml", '[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "%s"\n' % registry)
-        for ws in ("one", "two"):
+        for ws, crate in uses.items():
             self.write(ws + "/Cargo.toml", '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n\n'
-                       '[dependencies]\nvend_a = "1"\n\n[workspace]\n' % ws)
-            self.write(ws + "/src/lib.rs", "pub fn f() -> u32 {\n    vend_a::a()\n}\n")
+                       '[dependencies]\n%s = "1"\n\n[workspace]\n' % (ws, crate))
+            self.write(ws + "/src/lib.rs", "pub fn f() -> u32 {\n    %s::a()\n}\n" % crate)
             t.sh(os.path.join(self.repo, ws), "cargo", "generate-lockfile", "--offline")
         self.write("gate.json", json.dumps({
             "checks": [{"id": "ok", "cmd": "%s -c pass" % t.PY}],
             "workspaces": [{"id": ws, "dir": ws, "reads": [ws, ".cargo"],
-                            "b": ["cargo build --locked --offline --release"]} for ws in ("one", "two")]}))
-        self.commit_all("two workspaces on one registry crate")
+                            "b": ["cargo build --locked --offline --release"]} for ws in uses]}))
+        self.commit_all("workspaces on registry crates")
 
     def built(self, ws):
         code, reply = self.run_json("b", "--workspace", ws)
@@ -1675,6 +1686,30 @@ class CompiledOnceForTheMachine(t.Base):
         self.assertEqual((here.st_size, here.st_mtime_ns), (there.st_size, there.st_mtime_ns), "a copy keeps the time of what it copies")
         # The workspace's own crate has no source in the lock file: it is not given, even under the same name.
         self.assertEqual([n for n in os.listdir(os.path.join(second, "release", "deps")) if n.startswith("libone-")], [])
+
+    def test_a_crate_and_its_dependency_come_from_the_same_folder(self):
+        # one and second each compile vend_a themselves, in folders of their own, so the two vend_a
+        # are not the same file. third needs vend_c, which only one holds: it is given one's vend_c
+        # with one's vend_a, never with second's. Cargo would take that pair as fresh (second's
+        # vend_a is the older), and the compiler cannot use it (E0460).
+        self.make_two({"one": "vend_c", "second": "vend_a", "third": "vend_c"})
+        manifest, source = self.read(self.repo, "one/Cargo.toml"), self.read(self.repo, "one/src/lib.rs")
+        self.write("one/Cargo.toml", manifest.split("[dependencies]")[0] + "[workspace]\n")
+        self.write("one/src/lib.rs", "pub fn f() -> u32 {\n    1\n}\n")
+        t.sh(os.path.join(self.repo, "one"), "cargo", "generate-lockfile", "--offline")
+        self.commit_all("one uses nothing yet")
+        self.start_services()
+        self.built("one")     # one has compiled: from now on it is given nothing
+        self.built("second")  # second compiles vend_a: nothing to be given from one
+        time.sleep(1.1)
+        self.write("one/Cargo.toml", manifest)
+        self.write("one/src/lib.rs", source)
+        t.sh(os.path.join(self.repo, "one"), "cargo", "generate-lockfile", "--offline")
+        self.commit_all("one uses vend_c")
+        _, compiled = self.built("one")
+        self.assertEqual(sorted(compiled), ["one", "vend_a", "vend_c"])
+        _, compiled = self.built("third")
+        self.assertEqual(compiled, ["third"], "what one compiled was compiled again for third")
 
     def test_a_folder_that_has_compiled_is_cargos_and_is_given_nothing(self):
         self.make_two()

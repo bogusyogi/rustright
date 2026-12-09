@@ -31,6 +31,7 @@ After each event the gate must have:
 | 6 | never had more compiles running at once than its budget, and on a budget of two or more had two at once in a first build | 3 |
 | 7 | queued a second commit and a third request, not refused them | 3 |
 | 8 | left no compile running after a job was cancelled or its runner killed | 3 |
+| 9 | compiled no crate from a registry twice in one request, and none for a build folder that had compiled nothing while another build folder held it | 1 |
 
 Nothing here is the gate's own report. Compiles are counted by a program named
 `rustc` that the lab puts in front of the real compiler (`shim.rs`), which
@@ -55,7 +56,16 @@ Every world has, in small, the shapes the gate has met in real work:
 - a doctest, a crate used only by another crate's tests, a feature, an example,
   an integration test;
 - a package made by a native build tool;
-- a folder of documents that no step reads.
+- a folder of documents that no step reads;
+- two crates from a registry (a folder beside the repository that stands in
+  for crates.io), used by both workspaces, one with a build script, and in
+  some seeds asked for with another feature by the second workspace.
+
+Holding 9 is checked by unit: the shim notes the file-name hash Cargo gives
+each compile (`-C extra-filename`), which is the unit's identity. A file that
+a build folder holds after a request and that another build folder held,
+with the same size and time, before it, was copied by the gate and not
+compiled; holding 1 does not count it as written.
 
 ## The events
 
@@ -78,6 +88,7 @@ Every world has, in small, the shapes the gate has met in real work:
 | feature | a default feature is switched |
 | queue | a second commit while the first is building, and a check of a third (resident seeds) |
 | cancel, kill | a job is cancelled, or its runner killed, in the middle of its compiles, then asked again (resident seeds) |
+| cold | one workspace is not asked for in three weeks and `gate trim` removes it; then an edit. Its build folder starts with nothing compiled |
 
 About four seeds in ten run the resident services (`gate serve`, `gate
 broker`); the rest use one process per request (`gate ci`).

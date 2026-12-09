@@ -227,10 +227,18 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 	}
 	put("builds", "one", "target", "busy", "release", "deps", "libonly_busy-5555.rlib")
 	put("builds", "one", "target", "app", "release", ".cargo-lock")
+	// Another free folder holds fewer of the crates, one of them under the same name as app's but compiled
+	// there, so not the same file. Nothing of it is taken: a crate fits only the build it was compiled with.
+	put("builds", "one", "target", "tools", "release", ".cargo-lock")
+	put("builds", "one", "target", "tools", "release", ".fingerprint", "only_tools-6666", "lib-only_tools")
+	for _, from := range []string{"app", "tools", "busy"} { // busy holds the most, and Cargo is writing there
+		_ = os.WriteFile(put("builds", "one", "target", from, "release", "deps", "libserde_core-7777.rlib"), []byte(from), 0o644)
+	}
 	lock := put("lock", "src-tauri", "Cargo.lock") // one folder below the workspace's, as in a Tauri app
 	registry := "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
 	_ = os.WriteFile(lock, []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"+registry+
-		"\n[[package]]\nname = \"libc\"\nversion = \"0.2.0\"\n"+registry+"\n[[package]]\nname = \"only-busy\"\nversion = \"1.0.0\"\n"+registry+
+		"\n[[package]]\nname = \"libc\"\nversion = \"0.2.0\"\n"+registry+"\n[[package]]\nname = \"serde_core\"\nversion = \"1.0.0\"\n"+registry+
+		"\n[[package]]\nname = \"only-tools\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"only-busy\"\nversion = \"1.0.0\"\n"+registry+
 		"\n[[package]]\nname = \"own_crate\"\nversion = \"0.1.0\"\ndependencies = [\n \"serde\",\n]\n"), 0o644)
 	writing := &OsLock{path: p("builds", "one", "target", "busy", "release", ".cargo-lock")}
 	if !writing.acquire() {
@@ -243,8 +251,9 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 		".fingerprint/serde-0a1b/lib-serde": true, "build/serde-77aa/out/made.rs": true, "deps/libserde-0a1b.rlib": true,
 		"deps/liblibc-4c4c.rlib":                    true,                                        // the crate is libc, the file liblibc
 		".fingerprint/own_crate-9f9f/lib-own_crate": false, "deps/libown_crate-9f9f.rlib": false, // the workspace's own: no source in the lock
-		"deps/libnot_asked-1234.rlib": false, // not in the lock at all
-		"deps/libonly_busy-5555.rlib": false, // only in the folder Cargo is writing to
+		"deps/libnot_asked-1234.rlib":                 false, // not in the lock at all
+		"deps/libonly_busy-5555.rlib":                 false, // only in the folder Cargo is writing to
+		".fingerprint/only_tools-6666/lib-only_tools": false, // only in a folder that holds less
 	} {
 		info, err := os.Stat(filepath.Join(release, filepath.FromSlash(rel)))
 		if (err == nil) != want {
@@ -252,6 +261,9 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 		} else if want && !info.ModTime().Equal(old) {
 			t.Errorf("%s: its time was not kept: %v", rel, info.ModTime())
 		}
+	}
+	if got := readText(filepath.Join(release, "deps", "libserde_core-7777.rlib")); got != "app" {
+		t.Errorf("a crate was taken from another folder than the rest: %q", got)
 	}
 	// A folder that has compiled something is Cargo's: nothing more is put there.
 	put("builds", "one", "target", "app", "release", "deps", "libserde-later.rlib")

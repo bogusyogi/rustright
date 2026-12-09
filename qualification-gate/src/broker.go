@@ -85,10 +85,12 @@ func copyTree(src, dest string) error {
 // A package Cargo.lock gives a source is not the workspace's own: a registry's or a git repository's, the same wherever it is built.
 var lockName = regexp.MustCompile(`(?m)^name = "([^"]+)"\r?\nversion = "[^"]+"\r?\nsource = `)
 
-// seed gives a build folder that has compiled nothing yet the compiled crates other build folders hold, where the
+// seed gives a build folder that has compiled nothing yet the compiled crates another build folder holds, where the
 // workspace's Cargo.lock names them: copies, with their times. Cargo's own fingerprints then decide which of them
 // it uses, so a crate compiled for one workspace or app is not compiled again for the next (D4, D32). The lock file
 // is the workspace folder's, or one folder below it (a Tauri app: the frontend's folder, with src-tauri in it).
+// Everything comes from one folder: the same crate compiled in two folders is not the same file (the compiler
+// writes the folder into it), and a crate fits only the build of its dependencies it was compiled against.
 func seed(release, cwd string) {
 	names := map[string]bool{}
 	below, _ := filepath.Glob(filepath.Join(cwd, "*", "Cargo.lock"))
@@ -97,7 +99,18 @@ func seed(release, cwd string) {
 			names[strings.ReplaceAll(m[1], "-", "_")] = true
 		}
 	}
+	wanted := func(other, area string) (out []string) {
+		entries, _ := os.ReadDir(filepath.Join(other, area))
+		for _, e := range entries {
+			name := strings.ReplaceAll(e.Name(), "-", "_")
+			if i := strings.LastIndex(name, "_"); i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], "lib")]) {
+				out = append(out, e.Name())
+			}
+		}
+		return out
+	}
 	others, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
+	sort.SliceStable(others, func(a, b int) bool { return len(wanted(others[a], "deps")) > len(wanted(others[b], "deps")) })
 	for _, other := range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {
 		if other == release || !isDir(filepath.Join(other, ".fingerprint")) {
 			continue
@@ -107,15 +120,12 @@ func seed(release, cwd string) {
 			continue
 		}
 		for _, area := range []string{".fingerprint", "build", "deps"} {
-			entries, _ := os.ReadDir(filepath.Join(other, area))
-			for _, e := range entries {
-				name := strings.ReplaceAll(e.Name(), "-", "_")
-				if i := strings.LastIndex(name, "_"); i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], "lib")]) {
-					_ = copyTree(filepath.Join(other, area, e.Name()), filepath.Join(release, area, e.Name()))
-				}
+			for _, name := range wanted(other, area) {
+				_ = copyTree(filepath.Join(other, area, name), filepath.Join(release, area, name))
 			}
 		}
 		done()
+		return // the one that holds the most of what the workspace needs, and only that one
 	}
 }
 
