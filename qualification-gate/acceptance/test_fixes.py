@@ -147,6 +147,14 @@ class Fixes(t.Base):
         self.full_pass("b")
         self.assertIn("build", {l["where"] for l in self.ledger_lines("env")},
                       "a system variable the step gets changed, and its pass was reused")
+        # ACCEPTANCE C.1, the other half: a variable that cannot reach a step
+        # (undeclared, not the system's) changed does not change any key
+        self.stop_services()
+        self.env.update(GATE_TEST_KEEP="changed", MAKEFLAGS="-j7")
+        self.start_services()
+        open(self.ledger, "w").close()
+        self.assertEqual(self.run_json("b")[1]["status"], "pass")
+        self.assertEqual(self.ledger_lines("env"), [], "a variable no step gets changed, and a pass was not reused")
 
     def test_a_fingerprint_is_taken_in_the_toolchain_the_step_runs(self):
         # 9 December 2026: fingerprints ran in the service's own folder, so a

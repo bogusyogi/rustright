@@ -1089,6 +1089,10 @@ class SetupSteps(Base):
         with open(os.path.join(self.repo, "gate.json")) as fh:
             cfg = json.load(fh)
         cfg["env"] = ["SETUP_FLAVOUR"]
+        toolchain = os.path.join(self.tmp, "toolchain-version.txt")
+        with open(toolchain, "w") as fh:
+            fh.write("1.0\n")
+        cfg["fingerprints"] = ['%s -c "print(open(r\'%s\').read())"' % (PY, toolchain)]
         self.write("gate.json", json.dumps(cfg))
         self.commit_all("declare SETUP_FLAVOUR")
         self.env["SETUP_FLAVOUR"] = "one"
@@ -1102,6 +1106,11 @@ class SetupSteps(Base):
         self.commit_all()
         code, results = self.wait(self.run_json("b")[1])
         self.assertEqual((code, self.setups()), (0, ["deps", "ws", "deps", "ws"]), results)
+        # ACCEPTANCE C.3, the toolchain half: the same commit, a new toolchain
+        with open(toolchain, "w") as fh:
+            fh.write("2.0\n")
+        code, results = self.wait(self.run_json("b")[1])
+        self.assertEqual((code, self.setups()), (0, ["deps", "ws", "deps", "ws", "deps", "ws"]), results)
 
     def test_setup_runs_again_after_the_copy_is_deleted(self):
         self.make()

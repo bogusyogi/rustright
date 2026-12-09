@@ -92,6 +92,10 @@ mutate copy-git-a-link-file-sample commit.go 's/^\tgitDir := filepath.Join(dest,
 mutate core-share-above-eighty util.go 's/return math.Min(0.8, math.Max(0.05, v))/return math.Min(1.0, math.Max(0.05, v))/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
 # D.1: after three cancellations the pool is still whole.
 mutate killed-holders-token-kept-thrice broker.go 's/^\treclaimTokens()$//' NativeBuildTools.test_three_cancelled_native_tools_leave_the_pool_whole
+# C.1: a variable no step gets is in no key.
+mutate every-variable-keyed config.go 's/^\treturn ctx$/\tctx.Env = append(ctx.Env, []any{"all", os.Environ()}); return ctx/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
+# C.3: a setup step's key changes with its toolchain.
+mutate toolchain-not-in-the-context config.go 's/for _, cmd := range c.Fingerprints {/for _, cmd := range c.Fingerprints[:0] {/' SetupSteps.test_setup_runs_again_when_its_environment_changes test_gate.py
 # Trim judged by write time: a pass in daily use, answered from the store, was removed.
 mutate reuse-not-a-use cache.go 's/ \&\& touch(cachePath(k), p("artifacts", k), sumsFile(k))$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written
 mutate target-reuse-not-a-use pipeline.go 's/^\t\ttouch(marker) \/\/ .*$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written
