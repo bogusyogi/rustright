@@ -20,6 +20,7 @@ minutes. Two workspaces share crates, as RightKit's do:
   tools (tools/Cargo.toml): 7 crates on main's macros and l2_b, by path
     tools_a      a library with a doctest
     tools_g      a build script that watches the repository's .git/HEAD,
+                 named literally (it does not follow a gitdir: link),
                  and a test that writes to CARGO_TARGET_TMPDIR
     tools_f      the binary; package.cmake packages it (a native tool step)
 
@@ -421,21 +422,18 @@ GIT_WATCH = '''//! Watches the repository's HEAD, as a build script that stamps 
 //! from git does. It reads nothing from it: the crate is the same for every
 //! commit, but Cargo runs the script again, and rebuilds the crate and those
 //! that use it, whenever HEAD changes.
-use std::{env, fs, path::PathBuf};
+//!
+//! It names the path `.git/HEAD` literally, beside the first `.git` it finds,
+//! and does not follow a `gitdir:` link: many build scripts assume a folder.
+//! Where `.git` is a file that path does not exist, and Cargo runs the script
+//! again on every build, not once per commit.
+use std::{env, path::PathBuf};
 
 fn main() {
     let mut dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     loop {
-        let git = dir.join(".git");
-        if git.is_dir() {
-            println!("cargo:rerun-if-changed={}", git.join("HEAD").display());
-            return;
-        }
-        if git.is_file() {
-            let text = fs::read_to_string(&git).expect(".git");
-            if let Some(found) = text.trim().strip_prefix("gitdir: ") {
-                println!("cargo:rerun-if-changed={}", dir.join(found).join("HEAD").display());
-            }
+        if dir.join(".git").exists() {
+            println!("cargo:rerun-if-changed={}", dir.join(".git/HEAD").display());
             return;
         }
         if !dir.pop() {
