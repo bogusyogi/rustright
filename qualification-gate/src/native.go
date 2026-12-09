@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-var nativeTools = []string{"xcodebuild", "gradle", "cmake", "clang", "clang++", "cl", "msbuild"}
+var nativeTools = []string{"xcodebuild", "gradle", "cmake", "clang", "clang++", "cl", "msbuild", "swift", "swiftc"}
 
 func nativeDir() string { return p("bin", "native") }
 

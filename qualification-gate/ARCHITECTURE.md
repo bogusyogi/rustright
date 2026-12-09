@@ -171,7 +171,7 @@ sign; anything it starts is refused. It must ask the gate itself, not through a
 shell.
 
 Native build tools (`xcodebuild`, `gradle`, `cmake`, `clang`, `clang++`,
-`cl`, `msbuild`) have stand-ins too. `gate standin install` puts them in
+`cl`, `msbuild`, SwiftPM's `swift` and `swiftc`) have stand-ins too. `gate standin install` puts them in
 `bin/native` in the gate's home, and every step the gate starts has that
 folder first on its `PATH`. A stand-in runs the real tool (the next one of
 that name on the `PATH`) only under a live compile lease, from inside the

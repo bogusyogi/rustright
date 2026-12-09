@@ -178,6 +178,7 @@ mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) 
 mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
 mutate cargo-copies-stamped-sample pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' "the identical second run did not answer pass" sample
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
+mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' NativeBuildTools.test_swiftpm_is_a_native_build_tool_too
 mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' EachStepItsOwn.test_a_changed_product_reruns_only_the_step_that_made_it
 mutate package-commands-key-the-tests pipeline.go 's/for _, class := range classes\[:2\] {/for _, class := range classes[:3] {/' EachStepItsOwn.test_a_package_command_changed_does_not_rerun_the_tests
 mutate a-steps-reads-ignored pipeline.go 's/return either(len(s.Reads) > 0, s.Reads, ws.Reads)/return either(false, s.Reads, ws.Reads)/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it

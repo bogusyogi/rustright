@@ -1444,7 +1444,7 @@ class NativeBuildTools(t.Base):
         super().setUp()
         self.real = os.path.join(self.tmp, "realbin")             # where the real tools are
         os.makedirs(self.real)
-        for name in ("cmake", "clang"):
+        for name in ("cmake", "clang", "swift"):
             if os.name == "nt":
                 tool = os.path.join(self.real, name + ".py")
                 with open(tool, "w") as fh:
@@ -1531,6 +1531,22 @@ class NativeBuildTools(t.Base):
             proc.communicate()
             self.fail("the stand-ins of the two homes were still starting each other after a minute")
         self.assertEqual((proc.returncode, out.strip()), (0, "fake tool 1.0"), err)
+
+    def test_swiftpm_is_a_native_build_tool_too(self):
+        # rightkit#2146: swift build compiles, and swiftc under it is started
+        # by full path, so swift itself is the door
+        env = dict(self.env, PATH=os.path.dirname(self.cmake) + os.pathsep + self.env["PATH"])
+        proc = subprocess.run(["swift", "build"], env=env, cwd=self.tmp, capture_output=True, text=True,
+                              shell=(os.name == "nt"))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("only allowed inside a gate step", proc.stderr)
+        self.assertEqual(self.runs(), [])
+        self.make(lambda ws: {"b": ["swift build"]} if ws == "ws1" else {})
+        self.start_services()
+        code, reply = self.run_json("b", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+        self.assertEqual([r[2] for r in self.runs() if r[0] == "start"], ["swift"])
 
     def test_a_native_tool_runs_on_a_budget_of_one(self):
         # one core in the budget: the pool still has the one token a native tool needs
