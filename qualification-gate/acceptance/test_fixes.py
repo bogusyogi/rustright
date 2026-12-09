@@ -1513,7 +1513,7 @@ if sys.argv[1:] == ["--version"]:
     print("fake tool 1.0"); sys.exit(0)
 name = os.path.splitext(os.path.basename(sys.argv[0]))[0]
 with open(log, "a") as fh: fh.write("start %r %s %d\\n" % (time.time(), name, os.getpid()))
-time.sleep(1.5)
+time.sleep(60 if "long" in sys.argv else 1.5)
 if "nested" in sys.argv:
     code = subprocess.run(["clang", "-c", "x.c"]).returncode
     if code: sys.exit(code)
@@ -1665,6 +1665,26 @@ class NativeBuildTools(t.Base):
         # the outermost tools never ran at once
         self.assertLessEqual(first[1], second[0], "two native builds ran at once on one token: %r" % [first, second])
 
+
+    def test_a_cancelled_native_tool_gives_its_token_back(self):
+        # 9 December 2026: a native tool killed with its cancelled step never
+        # gave back its token, and a job still running waited on the pool for
+        # ever. A budget of two has one token in the pool.
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
+        self.make(lambda ws: {"b": ["cmake --build . long"] if ws == "ws1" else
+                              ["%s -c \"import time; time.sleep(4)\"" % t.PY, "cmake --build ."], "timeout_s": 40})
+        self.env.update(GATE_CORE_SHARE=str(2.01 / os.cpu_count()))
+        self.start_services()
+        code, reply = self.run_json("b")
+        jobs = {j["workspace"]: j["job"] for j in reply["jobs"]}
+        self.wait_for(lambda: any(r[0] == "start" for r in self.runs()))
+        code, out = self.gate("cancel", jobs["ws1"])
+        started = time.time()
+        code, out = self.gate("wait", jobs["wb"], "--timeout", "60")
+        result = util.read_json(util.p("jobs", jobs["wb"], "result.json"))
+        self.assertEqual(result["status"], "pass", result)
+        self.assertLess(time.time() - started, 20, "the other job's tool waited on a token the cancelled one kept")
 
 class TheCopyIsTheCommit(t.Base):
     """The files the checks and builds see are the commit's."""

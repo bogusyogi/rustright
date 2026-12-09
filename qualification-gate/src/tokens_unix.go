@@ -60,6 +60,16 @@ func (t *tokenPool) hold(tokens []byte) string {
 	return "fifo:" + t.path
 }
 
+// giveToken puts one token back into the pool named in a jobserver flag.
+func giveToken(flags string) {
+	_, auth, _ := strings.Cut(flags, "--jobserver-auth=fifo:")
+	pool, _, _ := strings.Cut(strings.TrimSpace(auth), " ")
+	if fd, err := syscall.Open(pool, syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0); err == nil && pool != "" {
+		_, _ = syscall.Write(fd, []byte{'|'})
+		_ = syscall.Close(fd)
+	}
+}
+
 // takeToken takes one token from the pool named in a jobserver flag and
 // returns what puts it back. No pool named: nothing to take.
 func takeToken(flags string) (func(), error) {

@@ -44,7 +44,7 @@ func nativeMain(name string, args []string) int {
 			return 1
 		}
 		if os.Getenv("CARGO_PKG_NAME") == "" && !inTree(int(root), true) {
-			give, err := takeToken(os.Getenv("CARGO_MAKEFLAGS"))
+			give, err := holdToken(os.Getenv("CARGO_MAKEFLAGS"))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "gate: %s was not run: no token could be taken from the machine's allowance (%v)\n", name, err)
 				return 1
@@ -53,6 +53,34 @@ func nativeMain(name string, args []string) int {
 		}
 	}
 	return passThrough("gate: "+name+":", real, args)
+}
+
+// holdToken takes a token and, while this process holds it, holds a lock on
+// a note of the pool, so a token whose holder was killed (a cancelled or
+// capped step) is given back by reclaimTokens and the pool stays whole.
+func holdToken(flags string) (func(), error) {
+	give, err := takeToken(flags)
+	lock := &OsLock{path: p("state", "held", fmt.Sprintf("%d-%s", os.Getpid(), randomHex(4)))}
+	if err != nil || !lock.acquire() || os.WriteFile(lock.path+".pool", []byte(flags), 0o644) != nil {
+		return give, err
+	}
+	return func() { remove(lock.path + ".pool"); give(); lock.release(); remove(lock.path) }, nil
+}
+
+// reclaimTokens gives back each token whose holder ended without doing so.
+// A holder's note is removed before its token is given back, so a token is
+// never given back twice; at worst one is lost until the pool is made anew.
+func reclaimTokens() {
+	for _, name := range namesIn(p("state", "held"), ".pool") {
+		lock := &OsLock{path: p("state", "held", name)}
+		if lock.acquire() {
+			if flags := readText(lock.path + ".pool"); flags != "" && os.Remove(lock.path+".pool") == nil {
+				giveToken(flags)
+			}
+			lock.release()
+			remove(lock.path)
+		}
+	}
 }
 
 // realTool is the first program of that name on PATH that is not a stand-in,

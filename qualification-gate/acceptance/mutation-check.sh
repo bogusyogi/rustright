@@ -101,6 +101,8 @@ mutate setup-key-without-context setup.go 's/return owner + "@" + digestOf(c.con
 mutate keys-without-repository config.go 's/Env: \[\]\[\]any{}, Repo: c.Repo}/Env: [][]any{}}/' Fixes.test_two_repositories_with_the_same_tree_share_no_result
 # Fingerprints ran in the service's own folder, not in the toolchain the step runs.
 mutate fingerprint-in-the-services-folder config.go 's/\tc.Dir, c.Env = where, env$/\tc.Env = env/' Fixes.test_a_fingerprint_is_taken_in_the_toolchain_the_step_runs
+# A native tool killed with its step kept its token: the pool shrank while other jobs ran.
+mutate killed-holders-token-kept broker.go 's/^\treclaimTokens()$//' NativeBuildTools.test_a_cancelled_native_tool_gives_its_token_back
 mutate live-runner-read-as-dead broker.go 's/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate result-read-before-the-lock broker.go 's/^\t\tstarted, _ := num(state, "started")$/\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) { remove(runningFile(jobID)); continue }\n\t\tstarted, _ := num(state, "started")/;s/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit

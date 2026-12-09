@@ -49,6 +49,18 @@ var (
 	releaseSemaphore = syscall.NewLazyDLL("kernel32.dll").NewProc("ReleaseSemaphore")
 )
 
+// giveToken puts one token back into the pool named in a jobserver flag.
+func giveToken(flags string) {
+	_, name, _ := strings.Cut(flags, "--jobserver-auth=")
+	pool, _, _ := strings.Cut(strings.TrimSpace(name), " ")
+	if ptr, err := syscall.UTF16PtrFromString(pool); err == nil && pool != "" {
+		if h, _, _ := openSemaphore.Call(0x00100002, 0, uintptr(unsafe.Pointer(ptr))); h != 0 {
+			_, _, _ = releaseSemaphore.Call(h, 1, 0)
+			_ = syscall.CloseHandle(syscall.Handle(h))
+		}
+	}
+}
+
 // takeToken takes one token from the pool named in a jobserver flag and
 // returns what puts it back. No pool named: nothing to take.
 func takeToken(flags string) (func(), error) {
