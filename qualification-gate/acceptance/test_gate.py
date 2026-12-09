@@ -1661,6 +1661,27 @@ class StandInWithRealCargo(RealCargo):
         code, reply = self.run_json("build")
         self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
 
+    def test_debug_info_split_out_of_the_binaries_does_not_rerun_the_build(self):
+        # A release profile that keeps debug info beside the binaries: .dSYM
+        # bundles on macOS, .dwp files elsewhere. The same request runs nothing.
+        self.make_workspace()
+        self.write("Cargo.toml", self.read(self.repo, "Cargo.toml") +
+                   '\n[profile.release]\ndebug = true\nsplit-debuginfo = "packed"\n')
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo build --workspace --locked --release --all-targets",
+                                         "cargo test --workspace --locked --release --no-run"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("debug info split out")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        release = os.path.join(first["target"], "release")
+        split = [n for n in os.listdir(release) if n.endswith((".dSYM", ".dwp", ".pdb"))]
+        self.assertTrue(split, sorted(os.listdir(release)))
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+
     def test_a_changed_feature_list_is_not_called_unexpected(self):
         # One crate's manifest can make another rebuild under new settings
         # with no source change. That is expected, so nothing is checked.
