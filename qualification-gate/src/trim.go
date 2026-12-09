@@ -25,8 +25,13 @@ func cmdTrim(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: gate trim [--days N]")
 		return exitUsage
 	}
-	if len(namesIn(p("queue"), ".json"))+len(runningJobs())+len(namesIn(p("state", "testing"), ".json")) > 0 {
-		fmt.Fprintln(os.Stderr, "gate: not trimmed: a job is queued, running or testing. Try again when the gate is idle.")
+	// Held while trimming. A request checks it after its file is written, and
+	// trim counts request files after taking it, so one of the two always stops.
+	lock := &OsLock{path: trimLock()}
+	held := lock.acquire()
+	defer lock.release()
+	if !held || len(namesIn(p("queue"), ".json"))+len(runningJobs())+len(namesIn(p("state", "testing"), ".json"))+len(namesIn(p("requests"), ".req.json")) > 0 {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed: a job is queued, running or testing, or a request is being answered. Try again when the gate is idle.")
 		return 1
 	}
 	cutoff, removed := time.Now().AddDate(0, 0, -days), 0
@@ -83,3 +88,5 @@ func cmdTrim(args []string) int {
 	fmt.Printf("gate: removed %d entries older than %d days\n", removed, days)
 	return 0
 }
+
+func trimLock() string { return p("state", "trim.lock") }

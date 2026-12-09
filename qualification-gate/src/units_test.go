@@ -1682,3 +1682,27 @@ func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
 		}
 	}
 }
+
+// gate trim and a request never overlap: a request finds trim's lock held
+// and is refused before it reads anything, and trim finds a request's file
+// and does not start.
+func TestTrimAndARequestNeverRunTogether(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	lock := &OsLock{path: trimLock()}
+	if !lock.acquire() {
+		t.Fatal("could not take the trim lock")
+	}
+	if got := pipelineRun(t.TempDir(), "build", nil, "", ""); !strings.Contains(str(got, "error"), "gate trim is running") {
+		t.Fatalf("a request went ahead while trim ran: %v", got)
+	}
+	lock.release()
+	_ = writeJSON(p("requests", "r1.req.json"), M{})
+	if cmdTrim(nil) != 1 {
+		t.Fatal("trim started while a request was being answered")
+	}
+	remove(p("requests", "r1.req.json"))
+	if cmdTrim(nil) != 0 {
+		t.Fatal("trim did not run on an idle gate")
+	}
+}

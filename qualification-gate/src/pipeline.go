@@ -304,6 +304,8 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 func pipelineRun(path, to string, only []string, rev, nonce string) M {
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
+	} else if lockHeld(trimLock()) {
+		return M{"status": "error", "error": "gate trim is running; ask again when it has finished"}
 	}
 	fail := func(err error) M {
 		return M{"status": "error",
