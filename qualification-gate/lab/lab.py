@@ -84,7 +84,7 @@ class Lab:
         self.flavour, self.noise, self.swaps, self.tags = "a", None, 0, 0
         self.peak, self.budget, self.gate_s, self.ref_s, self.at_peak = 0, 0, 0.0, 0.0, []
         self.shas, self.step, self.what = [], 0, "start"
-        self.packages, self.procs, self.held = {}, {}, None
+        self.packages, self.procs, self.held, self.bad = {}, {}, None, set()
         self.resident = self.rng.random() < 0.4  # the resident services, or one process per request
 
     # -- setting up ----------------------------------------------------------
@@ -370,7 +370,11 @@ class Lab:
 
     # -- judging -------------------------------------------------------------
 
-    def judge(self, sha, want, got, programs=True):
+    def judge(self, sha, want, got, programs=True, quiet=False):
+        if quiet and got["ok"]:
+            ran = ["%s %s" % (j.get("workspace"), s.get("name")) for j in got["jobs"] for s in j.get("steps", []) if s.get("status") == "pass"]
+            if ran:
+                self.found("reran-unchanged", "nothing any step reads changed, and these ran again: %s" % ran)
         if not got["ok"]:
             self.found("gate-failed", self.why(got))
             again = self.ask(sha)
@@ -431,10 +435,12 @@ class Lab:
 
     # -- the events ----------------------------------------------------------
 
-    def both(self, sha):
+    def both(self, sha, quiet=False):
+        """The referee, then the gate, then the gate again. quiet: nothing a step
+        reads has changed, so no step may run at all."""
         want = self.referee(sha)
         got = self.ask(sha)
-        if self.judge(sha, want, got):
+        if self.judge(sha, want, got, quiet=quiet):
             self.again(sha)
         return got
 
@@ -448,20 +454,20 @@ class Lab:
         self.what = "a commit that changes only documents"
         with open(self.repo / "docs" / "notes.md", "a", newline="\n") as f:
             f.write("line %d\n" % self.rng.randint(0, 10 ** 6))
-        self.both(self.commit(self.what))
+        self.both(self.commit(self.what), quiet=True)
 
     def ev_empty(self):
         self.what = "an empty commit"
-        self.both(self.commit(self.what, empty=True))
+        self.both(self.commit(self.what, empty=True), quiet=True)
 
     def ev_tag(self):
         self.tags += 1
         self.what = "a tag on the commit already built"
         must(["git", "tag", "lab-%d" % self.tags, self.shas[-1]], self.repo, self.env())
-        self.both(self.shas[-1])
+        self.both(self.shas[-1], quiet=True)
 
     def ev_back(self):
-        earlier = [s for s in self.shas if s != self.shas[-1]]
+        earlier = [s for s in self.shas if s != self.shas[-1] and s not in self.bad]
         if not earlier:
             return self.ev_edit()
         sha = self.rng.choice(earlier[-3:])
@@ -488,7 +494,7 @@ class Lab:
                     else:
                         old.write_text("again" + str(self.rng.random()))
                 (base / "release" / ("scratch-%d.txt" % self.rng.randint(0, 10 ** 6))).write_text("s")
-        self.both(self.shas[-1])
+        self.both(self.shas[-1], quiet=True)
 
     def ev_lost(self):
         self.what = "the built program is deleted from the build folder"
@@ -515,6 +521,36 @@ class Lab:
         want = self.referee(self.shas[-1])
         self.judge(self.shas[-1], want, self.ask(self.shas[-1]))
 
+    def ev_cargo_damage(self):
+        """Files go missing from Cargo's own working folder. Cargo owns that folder: the gate
+        may go on answering from what it has stored, and when Cargo next runs there the gate
+        stops the unexpected rebuild once, says why, and lets the next request through."""
+        self.what = "files go missing from Cargo's working folder, then an edit"
+        name = self.rng.choice(self.world.layers[0] + self.world.layers[1])
+        for ws, target in list(self.targets.items()):
+            for base in (pathlib.Path(target), self.ref_target / ws):
+                for f in list((base / "release" / "deps").glob("lib%s-*" % name)) + list((base / "release" / "deps").glob("%s-*" % name)):
+                    f.unlink()
+        sha = self.shas[-1]
+        self.referee(sha)
+        got = self.ask(sha)
+        if not got["ok"]:
+            self.found("gate-failed", "the same commit, nothing a step reads changed: " + self.why(got))
+        self.programs(got)
+        self.world.bump("app")
+        sha = self.commit("edit app")
+        self.referee(sha)
+        got = self.ask(sha)
+        if not got["ok"]:
+            if "unexpected-rebuild" not in self.why(got):
+                self.found("gate-failed", self.why(got))
+            got = self.ask(sha)
+            if not got["ok"]:
+                return self.found("gate-failed-twice", "after the stop for the damaged folder: " + self.why(got))
+        self.common(got)
+        self.programs(got)
+        self.again(sha)
+
     def ev_flavour(self):
         self.flavour += "b"
         self.what = "a declared variable changes (LAB_FLAVOUR=%s)" % self.flavour
@@ -538,6 +574,7 @@ class Lab:
         path.write_bytes(good + b"pub   fn   odd( )   {}\n")
         self.world.bump(name)  # a real change too, so there is something to compile if the gate let it through
         sha = self.commit(self.what)
+        self.bad.add(sha)
         got = self.ask(sha)
         if got["ok"]:
             self.found("class-a-let-through", "a commit that fails the format check was answered pass")
@@ -563,7 +600,7 @@ class Lab:
         must([self.gate, "standin", "install"], env=self.env(GATE_HOME=str(self.home)))
         if self.resident:
             self.services(True)
-        self.both(self.shas[-1])
+        self.both(self.shas[-1], quiet=True)
 
     def ev_feature(self):
         self.what = "a default feature is switched"
@@ -666,7 +703,7 @@ class Lab:
         return self.stopped("its runner killed") if self.resident else self.ev_edit()
 
     EVENTS = (("edit", 6), ("docs", 2), ("empty", 1), ("tag", 1), ("back", 2), ("stray", 2), ("lost", 1), ("damaged", 1),
-              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1))
+              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1), ("cargo_damage", 1))
 
     def go(self):
         try:
@@ -682,6 +719,8 @@ class Lab:
                                                   "resident services" if self.resident else "one process per request"), flush=True)
         self.step, self.what = 0, "the first build"
         self.both(self.shas[-1])
+        if self.budget >= 2 and self.peak < 2:
+            self.found("needless-serial", "a first build of %d crates never had two compiles at once on a budget of %d" % (len(self.world.crates), self.budget))
         names = [n for n, weight in self.EVENTS for _ in range(weight)]
         for self.step in range(1, self.count + 1):
             before = len(self.findings)
