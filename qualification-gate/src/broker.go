@@ -584,6 +584,19 @@ func runnerUp(id string) bool {
 	return state != nil && truthy(state["runner_started"])
 }
 
+// claim moves a queued job to running. It is false when the job is no longer
+// queued (cancelled meanwhile), and then nothing of it says it runs. A job
+// is never without a file that says where it is.
+func claim(path, jobID string, state M) bool {
+	if writeJSON(runningFile(jobID), state) != nil {
+		return false
+	} else if !remove(path) {
+		remove(runningFile(jobID))
+		return false
+	}
+	return true
+}
+
 func dispatchJob(path, tokens string) {
 	jobID := strings.TrimSuffix(filepath.Base(path), ".json")
 	job := jobFile(path, jobID)
@@ -594,10 +607,9 @@ func dispatchJob(path, tokens string) {
 	state := copyMap(job)
 	state["started"] = started
 	state["runner_started"] = false
-	if writeJSON(runningFile(jobID), state) != nil {
-		return // still queued: a job is never without a file that says where it is
+	if !claim(path, jobID, state) {
+		return
 	}
-	remove(path)
 	commit := str(job, "commit")
 	logLine("broker", fmt.Sprintf("start %s %s %s", jobID, str(job, "workspace"), commit[:min(len(commit), 12)]))
 	resultPath := filepath.Join(jobDir, "result.json")

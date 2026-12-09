@@ -1525,3 +1525,18 @@ func TestLinksInAStoredOutputStayLinks(t *testing.T) {
 		t.Fatal("a changed link is reused")
 	}
 }
+
+// A job cancelled between the broker choosing it and starting it is not
+// started, and nothing of it is left saying it runs.
+func TestAJobCancelledAsItIsChosenIsNotStarted(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	path := p("queue", "job-9.json")
+	if claim(path, "job-9", M{}) || exists(runningFile("job-9")) {
+		t.Fatal("a job no longer queued was claimed")
+	}
+	_ = writeJSON(path, M{"id": "job-9"})
+	if !claim(path, "job-9", M{}) || exists(path) || !exists(runningFile("job-9")) {
+		t.Fatal("a queued job was not claimed")
+	}
+}
