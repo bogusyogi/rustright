@@ -1081,9 +1081,9 @@ class OneAnswer(t.Base):
         request = out.split("this request is ", 1)[1].split(",", 1)[0].strip()
         code, out = self.gate("status", request, "--json")
         self.assertEqual(json.loads(out)["status"], "checking", out)
-        # asking again meanwhile starts nothing a second time
+        # asking again meanwhile waits for the first answer and starts nothing a second time
         code, again = self.run_json("check")
-        self.assertEqual(again["status"], "busy", again)
+        self.assertEqual((again["status"], again["class_a"]["counts"]["ran"]), ("pass", 0), again)
         answer = self.wait_for(lambda: (lambda r: r if r.get("status") == "pass" else None)(
             json.loads(self.gate("status", request, "--json")[1])))
         self.assertEqual(answer["class_a"]["status"], "pass")

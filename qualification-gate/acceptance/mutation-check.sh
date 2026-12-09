@@ -136,7 +136,7 @@ mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& s
 mutate submodule-read-as-empty commit.go 's/parts\[1\] == "commit" {/parts[1] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
 mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_a_build_script_watching_head_rebuilds_on_each_commit_and_is_let_through
 mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env-dep:"+f+"=") {/ {/' RebuildsTheGateCauses.test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through
-mutate cargo-scratch-stamped pipeline.go 's/\&\& rel == "tmp" {/\&\& rel == "none" {/' "the identical second run did not answer pass" sample
+mutate cargo-scratch-stamped pipeline.go 's/\&\& rel == "tmp" {/\&\& rel == "none" {/' "did not answer pass" sample
 mutate setup-may-change-the-commit classa.go 's/if changed := differs(); len(changed) > 0 ||/if changed := differs(); false \&\& len(changed) > 0 ||/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
 # Reuse only what the target holds for this commit's step.
 mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary

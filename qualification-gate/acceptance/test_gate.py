@@ -860,7 +860,7 @@ class ReportedDefects(Base):
         self.assertEqual(reply["class_a"]["counts"]["ran"], 3)
         self.assertEqual(len(reply["jobs"]), 2)
         code, results = self.wait(reply)
-        self.assertIn("toolchain or environment changed",
+        self.assertIn("toolchain, environment",
                       results[0]["steps"][0]["why"])
         self.stop_services()
         open(self.ledger, "w").close()

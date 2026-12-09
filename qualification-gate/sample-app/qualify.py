@@ -28,6 +28,11 @@ affected crate that a step which sees every crate did not rebuild. The tests
 compile nothing. After each edit the same request is asked again and must run
 nothing.
 
+What Cargo reports is checked against the disk: the crates whose files in the
+target's deps folder were written are exactly the affected ones, every program
+of an unaffected crate keeps the same bytes, the packaged program prints what
+the commit says, and asking again writes nothing.
+
 The commits are made with git plumbing: no working tree is touched and no
 branch moves. They are loose objects in the repository and nothing refers to them.
 
@@ -124,6 +129,14 @@ EDITS = [
     ("feature change", SAMPLE + "crates/app_cli/Cargo.toml", b"default = []\n", b'default = ["loud"]\n', "app_cli"),
     ("edit a crate another uses in its tests", SAMPLE + "crates/l1_e/src/lib.rs", own("l1_e", 8), own("l1_e", 80), "l1_e"),
 ]
+# Each program the sample builds, by the name it has in the release folder
+# ("examples/<name>" for an example), and the crate it belongs to.
+_HERE = pathlib.Path(__file__).resolve().parent
+BINARIES = {p.parent.parent.name: p.parent.parent.name for p in _HERE.glob("*/*/src/main.rs")}
+BINARIES.update({p.stem: p.parent.parent.parent.name for p in _HERE.glob("*/*/src/bin/*.rs")})
+BINARIES.update({"examples/" + p.stem: p.parent.parent.name for p in _HERE.glob("*/*/examples/*.rs")})
+# A file the compiler wrote in deps: lib<crate>-<hash>.rlib, <crate>-<hash>[.exe], ...
+DEPS_FILE = re.compile(r"^(?:lib)?([a-z0-9_]+?)-[0-9a-f]{16}(?:\..*)?$")
 # cargo's verbose line for each package it looks at in a step
 CARGO_LINE = re.compile(r"^\s+(Fresh|Compiling|Checking|Documenting) (\S+) v\S+")
 
@@ -201,6 +214,39 @@ def check_edit(what, expected, crates, job, done, home):
                     what, ws, step["name"], sorted(crates - built - fresh)), done, home)
 
 
+def on_disk(target):
+    """Every file in a target's release folder, its deps and its examples: size,
+    time and SHA-256, read from the disk, not from anything Cargo or the gate reports."""
+    seen, release = {}, pathlib.Path(target, "release")
+    for folder in (release, release / "deps", release / "examples"):
+        for f in (folder.iterdir() if folder.is_dir() else ()):
+            if f.is_file():
+                st = f.stat()
+                seen[f.relative_to(release).as_posix()] = (st.st_size, st.st_mtime_ns, hashlib.sha256(f.read_bytes()).hexdigest())
+    return seen
+
+
+def check_disk(what, ws, expected, before, after, done, home):
+    """What the compiler really wrote: the crates with new or rewritten files in
+    deps must be exactly the affected ones, and every program of a crate the
+    edit does not affect must be the same bytes as before."""
+    changed = {rel for rel, seen in after.items() if before.get(rel) != seen}
+    wrote = {m.group(1) for rel in changed if rel.startswith("deps/") for m in [DEPS_FILE.match(rel[5:])] if m} & CRATES[ws]
+    if wrote != expected:
+        fail("%s: %s: the compiler wrote files for %s, not exactly the affected %s (more: %s, missing: %s)" % (
+            what, ws, sorted(wrote), sorted(expected), sorted(wrote - expected), sorted(expected - wrote)), done, home)
+    same, new = [], []
+    for rel in sorted(after):
+        name = rel[:-4] if rel.endswith(".exe") else rel
+        if BINARIES.get(name) is None or rel not in (name, name + ".exe"):
+            continue
+        if BINARIES[name] not in expected and rel in changed:
+            fail("%s: %s: %s changed, but the edit does not affect %s" % (what, ws, rel, BINARIES[name]), done, home)
+        (new if rel in changed else same).append(name if rel not in changed else "%s %s" % (name, after[rel][2][:12]))
+    print("  %-5s on disk: compiler output for %d crates; programs rewritten: %s; the same bytes: %d" % (
+        ws, len(wrote), ", ".join(new) or "none", len(same)))
+
+
 def package(home, jobs):
     """The tools package a run made: what its binary prints, from the package's
     weight.txt, after checking that the packaged binary still prints it."""
@@ -272,6 +318,8 @@ def main():
         print("identical second run: pass in %.1f s, nothing queued, nothing compiled" % warm_s)
 
         known = {p.parent.name for p in pathlib.Path(home, "jobs").glob("*/result.json")}
+        targets = {job["workspace"]: job["target"] for job in new_jobs(home, set())}
+        disk = {ws: on_disk(target) for ws, target in targets.items()}
         for what, path, find, put, crate in EDITS:
             commit = commit_with(repo, commit, what, path, find, put)
             done, reply, seconds = run_gate(gate, repo, commit, env)
@@ -287,6 +335,9 @@ def main():
                     fail("%s: workspace %s uses %s but ran nothing" % (what, ws, sorted(names)), done, home)
             for job in jobs:
                 check_edit(what, expected[job["workspace"]], CRATES[job["workspace"]], job, done, home)
+            for ws, target in sorted(targets.items()):
+                before, disk[ws] = disk[ws], on_disk(target)
+                check_disk(what, ws, expected[ws], before, disk[ws], done, home)
             # The package is made again for each commit, from that commit's build:
             # what it prints changes exactly when the edit reaches the tools binary.
             before, packaged = packaged, package(home, jobs)
@@ -295,7 +346,10 @@ def main():
             again, reply, seconds = run_gate(gate, repo, commit, env)
             if again.returncode != 0 or reply.get("status") != "pass" or reply.get("jobs") or new_jobs(home, known):
                 fail("%s: the same request again did not answer pass with nothing to run: %r" % (what, reply.get("status")), again, home)
-            print("  the same again: pass in %.1f s, nothing queued" % seconds)
+            for ws, target in sorted(targets.items()):
+                if on_disk(target) != disk[ws]:
+                    fail("%s: the same request again wrote to the %s target" % (what, ws), again, home)
+            print("  the same again: pass in %.1f s, nothing queued, nothing written" % seconds)
 
 
 if __name__ == "__main__":
