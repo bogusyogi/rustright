@@ -240,3 +240,19 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
     four mutations on them re-pointed (-11 net). J8, `objectIDs` (-3).
   - Production Go is **7,100**. Of the JUDGEMENT list, J2 (6), J4 (3) and J6 (3)
     are left (J1 went with the `b` change above).
+- 9 December, later: the batch that took the graph adapter out of the gate
+  (-354) and fixed what the review found was 12 lines over the cap. The cap was
+  not raised (G7: audit first). Cuts, no behaviour dropped:
+  - J2: `gate run` and `gate ci` read their options in one place (`runArgs`),
+    and doctor prints git and cargo with one loop (-11). `gate ci` now says
+    why it refuses a bad `--to` or `--timeout`, as `gate run` does.
+  - Three functions with one caller each, written where they are called:
+    `lastBuiltFile` (`pipeline.go`), `blockText` (`standin.go`) and
+    `commitExists` (`commit.go`, used in `broker.go`) (-14).
+  - Checked and not taken: `ownerPath` (a unit test calls it), `stepName`
+    (four mutations name its text), `giveSlot` (only by packing three
+    statements onto one line), the broker's three fail-and-continue blocks
+    (one shape moves the sealed-signer check ahead of the marker
+    invalidation, which changes what a refused step leaves), J4 and J6 (as
+    above).
+  - Production Go is **7,098**. J4 (3) and J6 (3) are left.
