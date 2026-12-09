@@ -379,11 +379,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "fail"
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
-				if problem != "" {
-					entry["tail"] = problem
-				} else {
-					entry["tail"] = logTail(logPath)
-				}
+				entry["tail"] = either(problem != "", problem, logTail(logPath))
 			}
 		}
 		report = append(report, entry)
@@ -404,12 +400,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 //	                an unexpected rebuild is one of these
 func outcomeOf(result M) string {
 	switch str(result, "status") {
-	case "pass":
-		return "pass"
-	case "refused":
-		return "refused"
-	case "cancelled":
-		return "cancelled"
+	case "pass", "refused", "cancelled":
+		return str(result, "status")
 	case "fail":
 		for _, step := range objs(result["steps"]) {
 			if str(step, "status") == "fail" {
@@ -589,10 +581,7 @@ func dispatchJob(path, tokens string) {
 	}
 	remove(path)
 	commit := str(job, "commit")
-	if len(commit) > 12 {
-		commit = commit[:12]
-	}
-	logLine("broker", fmt.Sprintf("start %s %s %s", jobID, str(job, "workspace"), commit))
+	logLine("broker", fmt.Sprintf("start %s %s %s", jobID, str(job, "workspace"), commit[:min(len(commit), 12)]))
 	resultPath := filepath.Join(jobDir, "result.json")
 	self, err := os.Executable()
 	var gone <-chan struct{}
@@ -652,13 +641,9 @@ func settle() []M {
 			continue
 		}
 		dropLeases(jobID)
-		leftRunning := false
-		if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-			leftRunning = true
-			endGroup(int(pid))
-		}
 		reason := "the runner stopped while this job was running"
-		if leftRunning {
+		if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
+			endGroup(int(pid))
 			reason += "; what it left running was ended"
 		}
 		if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {

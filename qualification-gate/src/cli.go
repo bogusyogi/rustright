@@ -127,18 +127,10 @@ func objs(v any) []M {
 
 func short(v any) string {
 	s, _ := v.(string)
-	if len(s) > 10 {
-		return s[:10]
-	}
-	return s
+	return s[:min(len(s), 10)]
 }
 
-func lastN(lines []string, n int) []string {
-	if len(lines) > n {
-		return lines[len(lines)-n:]
-	}
-	return lines
-}
+func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
 // ask drops a request for the gate service and waits for its reply.
 func ask(req M, timeoutS int) (M, int) {
@@ -660,12 +652,8 @@ func cmdDoctor() int {
 	fmt.Printf("owner step lists: %s%s\n", p("owner"), mode)
 	fmt.Printf("process ownership: %s\n", ownershipMode())
 	standin := standinPath()
-	if standin == "" {
-		standin = "not installed (gate standin install)"
-	}
-	fmt.Printf("compiler stand-in: %s\n", standin)
-	blocked := either(standinBlocking(), "refused", "not blocked (gate standin block)")
-	fmt.Printf("direct compiles outside the gate: %s\n", blocked)
+	fmt.Printf("compiler stand-in: %s\n", either(standin != "", standin, "not installed (gate standin install)"))
+	fmt.Printf("direct compiles outside the gate: %s\n", either(standinBlocking(), "refused", "not blocked (gate standin block)"))
 	c := exec.Command("git", "--version")
 	quiet(c)
 	if out, err := c.Output(); err == nil {
@@ -725,12 +713,8 @@ func cmdStandin(args []string) int {
 		return exitOK
 	case "status":
 		standin := standinPath()
-		if standin == "" {
-			standin = "not installed"
-		}
-		fmt.Printf("stand-in: %s\n", standin)
-		blocked := either(standinBlocking(), "refused", "not blocked")
-		fmt.Printf("direct compiles outside the gate: %s\n", blocked)
+		fmt.Printf("stand-in: %s\n", either(standin != "", standin, "not installed"))
+		fmt.Printf("direct compiles outside the gate: %s\n", either(standinBlocking(), "refused", "not blocked"))
 		fmt.Printf("Cargo config: %s\n", cargoConfig())
 		count, lines := standinRefused()
 		fmt.Printf("compiles refused so far: %d\n", count)

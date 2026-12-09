@@ -234,8 +234,7 @@ func requestDigest(job M) string {
 // contractStatus is a job's ending in the receipt contract's own words, the
 // ones its consumers compare. The gate's word is kept beside it as outcome.
 func contractStatus(status string) string {
-	words := map[string]string{"pass": "SUCCEEDED", "fail": "FAILED", "cancelled": "CANCELLED", "refused": "REJECTED", "interrupted": "FAILED"}
-	return words[status]
+	return map[string]string{"pass": "SUCCEEDED", "fail": "FAILED", "cancelled": "CANCELLED", "refused": "REJECTED", "interrupted": "FAILED"}[status]
 }
 
 // attest signs a job's result on an enrolled machine: the full envelope, and
@@ -274,10 +273,7 @@ func attest(job, result M) error {
 		}
 		return nil
 	}
-	exit := 1
-	if result["status"] == "pass" {
-		exit = 0
-	}
+	exit := either(result["status"] == "pass", 0, 1)
 	status := contractStatus(str(result, "status"))
 	payload := M{"keyId": key.id, "host": host, "broker": M{"brokerDigest": runtimeDigest(), "version": version},
 		"jobId": str(result, "job"), "nonce": str(job, "nonce"), "requestDigest": requestDigest(job),

@@ -365,10 +365,6 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 		jobs = append(jobs, M{"job": id, "workspace": item.ws, "steps": item.toRun, "new": true})
 	}
 	out["jobs"] = jobs
-	if len(jobs) > 0 {
-		out["status"] = "queued"
-	} else {
-		out["status"] = "pass"
-	}
+	out["status"] = either(len(jobs) > 0, "queued", "pass")
 	return out
 }

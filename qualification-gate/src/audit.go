@@ -54,10 +54,7 @@ func noteSync(base string, rewritten []string, known bool) int {
 	if known {
 		entry.Files = rewritten
 	}
-	j.Log = append(j.Log, entry)
-	if len(j.Log) > journalKeep {
-		j.Log = j.Log[len(j.Log)-journalKeep:]
-	}
+	j.Log = lastN(append(j.Log, entry), journalKeep)
 	_ = writeJSON(filepath.Join(base, "sync.json"), j)
 	return j.Seq
 }
@@ -134,10 +131,7 @@ func parseCargoLog(logPath string) cargoSeen {
 // wholeWorkspace is true when a rewritten file can make any crate rebuild.
 func wholeWorkspace(touched map[string]bool) bool {
 	for path := range touched {
-		name := path
-		if i := strings.LastIndex(path, "/"); i >= 0 {
-			name = path[i+1:]
-		}
+		name := path[strings.LastIndex(path, "/")+1:]
 		if name == "Cargo.lock" || name == "Cargo.toml" || strings.HasPrefix(name, "rust-toolchain") ||
 			strings.Contains("/"+path, "/.cargo/") {
 			return true
@@ -169,11 +163,7 @@ func unexpectedRebuilds(seen cargoSeen, touched map[string]bool, src, wsDir stri
 		if strings.HasPrefix(rel, "..") {
 			continue
 		}
-		if rel == "." {
-			folders[pkg] = ""
-		} else {
-			folders[pkg] = rel + "/"
-		}
+		folders[pkg] = either(rel == ".", "", rel+"/")
 	}
 	// Each rewritten file belongs to the deepest package folder holding it.
 	dirtyFolders := map[string]bool{}
@@ -188,10 +178,7 @@ func unexpectedRebuilds(seen cargoSeen, touched map[string]bool, src, wsDir stri
 			dirtyFolders[owner] = true
 		}
 	}
-	prefix := ""
-	if wsDir != "" && wsDir != "." {
-		prefix = wsDir + "/"
-	}
+	prefix := either(wsDir != "" && wsDir != ".", wsDir+"/", "")
 	names := map[string]bool{}
 	for path := range touched {
 		names[path] = true
@@ -200,25 +187,16 @@ func unexpectedRebuilds(seen cargoSeen, touched map[string]bool, src, wsDir stri
 		}
 	}
 	out := []M{}
+next:
 	for _, pkg := range seen.compiled {
-		reason, hasReason := seen.reasons[pkg]
-		if folder, ok := folders[pkg]; ok && dirtyFolders[folder] {
+		reason := seen.reasons[pkg]
+		if folder, ok := folders[pkg]; (ok && dirtyFolders[folder]) || strings.Contains(reason, "dependency") {
 			continue
 		}
-		if hasReason && strings.Contains(reason, "dependency") {
-			continue
-		}
-		named := false
-		if hasReason && reason != "" {
-			for name := range names {
-				if name != "" && strings.Contains(strings.ReplaceAll(reason, "\\", "/"), name) {
-					named = true
-					break
-				}
+		for name := range names {
+			if name != "" && strings.Contains(strings.ReplaceAll(reason, "\\", "/"), name) {
+				continue next
 			}
-		}
-		if named {
-			continue
 		}
 		if reason == "" {
 			reason = noReason

@@ -12,13 +12,12 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,14 +35,7 @@ var (
 	classes = []string{"b", "build", "package", "test"}
 )
 
-func stageIndex(name string) int {
-	for i, s := range stages {
-		if s == name {
-			return i
-		}
-	}
-	return -1
-}
+func stageIndex(name string) int { return slices.Index(stages, name) }
 
 type Step struct {
 	Cmd     string   `json:"cmd"`
@@ -118,15 +110,8 @@ func badPath(v any) bool {
 		return true
 	}
 	norm := strings.ReplaceAll(path, "\\", "/")
-	if strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') {
-		return true
-	}
-	for _, part := range strings.Split(norm, "/") {
-		if part == ".." {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') ||
+		slices.Contains(strings.Split(norm, "/"), "..")
 }
 
 func show(v any) string {
@@ -143,23 +128,19 @@ func parseReads(raw any, where string, problems *[]string) []string {
 		*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
 		return []string{"."}
 	}
-	seen := map[string]bool{}
+	out := make([]string, 0, len(list))
 	for _, path := range list {
 		if badPath(path) {
 			*problems = append(*problems, fmt.Sprintf("%s: 'reads' path %s must be inside the repository", where, show(path)))
 		}
-		if s, ok := path.(string); ok {
-			seen[s] = true
-		} else {
-			seen[show(path)] = true
+		s, ok := path.(string)
+		if !ok {
+			s = show(path)
 		}
-	}
-	out := make([]string, 0, len(seen))
-	for s := range seen {
 		out = append(out, s)
 	}
 	sort.Strings(out)
-	return out
+	return slices.Compact(out)
 }
 
 func parseTimeout(raw any, def int, where string, problems *[]string) int {
@@ -387,16 +368,11 @@ func parseConfig(text, name string) (*Config, error) {
 	if len(cfg.Checks) == 0 {
 		problems = append(problems, "the step list needs at least one Class A check; Class A is not optional")
 	}
-	for _, name := range []string{"fingerprints", "env"} {
-		value, ok := stringList(raw[name])
-		if !ok {
-			problems = append(problems, fmt.Sprintf("'%s' must be a list of strings", name))
-		}
-		if name == "env" {
-			cfg.Env = value
-		} else {
-			cfg.Fingerprints = value
-		}
+	if cfg.Fingerprints, ok = stringList(raw["fingerprints"]); !ok {
+		problems = append(problems, "'fingerprints' must be a list of strings")
+	}
+	if cfg.Env, ok = stringList(raw["env"]); !ok {
+		problems = append(problems, "'env' must be a list of strings")
 	}
 	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
 	for _, ws := range cfg.Workspaces {
@@ -427,8 +403,7 @@ func parseConfig(text, name string) (*Config, error) {
 
 func digestOf(v any) string {
 	b, _ := json.Marshal(v)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return sha256Hex(b)
 }
 
 // digest is one id for a whole step list. A queued job carries it, and the

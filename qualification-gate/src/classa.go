@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -94,10 +95,7 @@ func fnmatch(name, pattern string) bool {
 }
 
 func matchesAny(path string, patterns []string) bool {
-	name := path
-	if i := strings.LastIndex(path, "/"); i >= 0 {
-		name = path[i+1:]
-	}
+	name := path[strings.LastIndex(path, "/")+1:]
 	for _, pat := range patterns {
 		if fnmatch(path, pat) || fnmatch(name, pat) {
 			return true
@@ -134,24 +132,13 @@ const versionsKept = 32
 
 func filesPath(slot string) string { return p("cache", "files", slot+".json") }
 
-func (r *fileRecord) has(path, blob string) bool {
-	for _, b := range r.Passed[path] {
-		if b == blob {
-			return true
-		}
-	}
-	return false
-}
+func (r *fileRecord) has(path, blob string) bool { return slices.Contains(r.Passed[path], blob) }
 
 func (r *fileRecord) add(path, blob string) {
 	if r.has(path, blob) {
 		return
 	}
-	list := append(r.Passed[path], blob)
-	if len(list) > versionsKept {
-		list = list[len(list)-versionsKept:]
-	}
-	r.Passed[path] = list
+	r.Passed[path] = lastN(append(r.Passed[path], blob), versionsKept)
 }
 
 func readFileRecord(slot string) (*fileRecord, bool) {
@@ -392,11 +379,7 @@ func checkCommands(check *Check, todo []string, perFile bool) []string {
 	var out []string
 	for _, b := range batches {
 		files := strings.Join(b, " ")
-		if strings.Contains(check.Cmd, "{files}") {
-			out = append(out, strings.ReplaceAll(check.Cmd, "{files}", files))
-		} else {
-			out = append(out, check.Cmd+" "+files)
-		}
+		out = append(out, either(strings.Contains(check.Cmd, "{files}"), strings.ReplaceAll(check.Cmd, "{files}", files), check.Cmd+" "+files))
 	}
 	return out
 }
@@ -562,11 +545,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			ran++
 			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
 			passed := got.code == 0 && edited[check.ID] == nil
-			if passed {
-				entry["status"] = "pass"
-			} else {
-				entry["status"] = "fail"
-			}
+			entry["status"] = either(passed, "pass", "fail")
 			if item.mode == "files" {
 				entry["files"] = fmt.Sprintf("%d of %d", len(item.todo), len(item.listed))
 				done, known := readFileRecord(item.slot)

@@ -172,11 +172,7 @@ func serve() int {
 			lastPrune = time.Now()
 		}
 		// Answer quickly while busy; sleep longer when nothing is asked.
-		if time.Since(quietSince) < 30*time.Second {
-			time.Sleep(poll)
-		} else {
-			time.Sleep(poll * 4)
-		}
+		time.Sleep(either(time.Since(quietSince) < 30*time.Second, poll, poll*4))
 	}
 	logLine("gate", "down")
 	return 0

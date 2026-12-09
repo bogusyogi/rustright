@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -79,8 +80,8 @@ func newID() string {
 	return fmt.Sprintf("%020d-%s", stamp, randomHex(3))
 }
 
-// either is the first text when the condition holds, and the second otherwise.
-func either(holds bool, yes, no string) string {
+// either is the first value when the condition holds, and the second otherwise.
+func either[T any](holds bool, yes, no T) T {
 	if holds {
 		return yes
 	}
@@ -228,10 +229,7 @@ func logTail(path string) string {
 	if err != nil {
 		return ""
 	}
-	start := st.Size() - 64000
-	if start < 0 {
-		start = 0
-	}
+	start := max(0, st.Size()-64000)
 	buf := make([]byte, st.Size()-start)
 	n, _ := f.ReadAt(buf, start)
 	var kept []string
@@ -241,10 +239,7 @@ func logTail(path string) string {
 		}
 	}
 	out := strings.Join(lastN(kept, 30), "\n")
-	if len(out) > 8000 {
-		out = out[len(out)-8000:]
-	}
-	return out
+	return out[max(0, len(out)-8000):]
 }
 
 // -- the machine budget -------------------------------------------------------
@@ -257,24 +252,13 @@ func coreShare() float64 {
 	return math.Min(1.0, math.Max(0.05, v))
 }
 
-func cpuCount() int {
-	if n := runtime.NumCPU(); n > 0 {
-		return n
-	}
-	return 1
-}
-
 // jobsFor is the machine's budget: a share of the cores, 80% by default,
 // rounded down so it is never more than the share. A build gets all of it.
 func jobsFor(share float64, cores int) int {
-	n := int(float64(cores) * share)
-	if n < 1 {
-		return 1
-	}
-	return n
+	return max(1, int(float64(cores)*share))
 }
 
-func budgetNow() int { return jobsFor(coreShare(), cpuCount()) }
+func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 
 // memoryFloor is the share of the machine's memory that must be free before
 // another job is started beside the ones running.
@@ -300,7 +284,7 @@ func roomForAnother(running int) (bool, string) {
 // tokens. Nothing about the machine is measured: no reading can lower,
 // delay or fail a build.
 func cargoBudget(pooled bool) M {
-	return M{"cores": cpuCount(), "budget": budgetNow(), "jobs": budgetNow(),
+	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow(),
 		"shared_pool": pooled}
 }
 
@@ -368,10 +352,4 @@ func truthy(v any) bool {
 	return true
 }
 
-func copyMap(m M) M {
-	out := M{}
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
+func copyMap(m M) M { return maps.Clone(m) }

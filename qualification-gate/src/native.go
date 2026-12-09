@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -17,14 +18,7 @@ var nativeTools = []string{"xcodebuild", "gradle", "cmake", "clang", "clang++", 
 
 func nativeDir() string { return p("bin", "native") }
 
-func isNativeTool(name string) bool {
-	for _, tool := range nativeTools {
-		if name == tool {
-			return true
-		}
-	}
-	return false
-}
+func isNativeTool(name string) bool { return slices.Contains(nativeTools, name) }
 
 // nativeMain runs the real tool only for a step that may compile, so never
 // outside the gate, in a Class A check, a setup or test step, or a step that

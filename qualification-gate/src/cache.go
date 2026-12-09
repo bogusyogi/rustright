@@ -22,10 +22,7 @@ type Extra struct {
 func sortedPairs(inputs [][2]string) [][2]string {
 	out := append([][2]string{}, inputs...)
 	sort.Slice(out, func(i, j int) bool {
-		if out[i][0] != out[j][0] {
-			return out[i][0] < out[j][0]
-		}
-		return out[i][1] < out[j][1]
+		return out[i][0] < out[j][0] || (out[i][0] == out[j][0] && out[i][1] < out[j][1])
 	})
 	return out
 }
@@ -91,10 +88,7 @@ func whyMissed(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	}
 	if len(changed) > 0 {
 		sort.Strings(changed)
-		if len(changed) > 8 {
-			changed = changed[:8]
-		}
-		return "changed: " + strings.Join(changed, ", ")
+		return "changed: " + strings.Join(changed[:min(len(changed), 8)], ", ")
 	}
 	return "no pass stored for these inputs"
 }

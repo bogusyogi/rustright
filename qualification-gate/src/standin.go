@@ -195,12 +195,7 @@ func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 
 // standinPath is the stand-in in the gate's home, or "" if it is not
 // installed.
-func standinPath() string {
-	if isFile(standinInstalled()) {
-		return standinInstalled()
-	}
-	return ""
-}
+func standinPath() string { return either(isFile(standinInstalled()), standinInstalled(), "") }
 
 // standinInstall copies this program (or the one named) into the gate's
 // home under the stand-in's name.
@@ -256,11 +251,7 @@ func editConfig(text string, add bool) (string, bool) {
 		return text, true
 	}
 	rest := blockRe.ReplaceAllString(text, "")
-	if strings.TrimSpace(rest) != "" {
-		rest = strings.TrimRight(rest, " \t\r\n") + "\n"
-	} else {
-		rest = ""
-	}
+	rest = either(strings.TrimSpace(rest) != "", strings.TrimRight(rest, " \t\r\n")+"\n", "")
 	if !add {
 		return rest, true
 	}
@@ -489,10 +480,7 @@ func offPolicy(args []string) string {
 // it is not.
 func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched []string) string {
 	if folder, err := filepath.Rel(src, realPath(manifestDir)); err == nil && !strings.HasPrefix(folder, "..") {
-		prefix := filepath.ToSlash(folder) + "/"
-		if folder == "." {
-			prefix = ""
-		}
+		prefix := either(folder == ".", "", filepath.ToSlash(folder)+"/")
 		for _, f := range touched {
 			if strings.HasPrefix(f, prefix) {
 				return ""

@@ -239,8 +239,7 @@ func blueprintRun(b *Blueprint, repo, sha, copyDir string, paths []string, env E
 		case len(text) > 16<<20:
 			return "its answer is over 16 MB"
 		}
-		out := strings.NewReader(text)
-		d := json.NewDecoder(out)
+		d := json.NewDecoder(strings.NewReader(text))
 		if err := d.Decode(into); err != nil {
 			return fmt.Sprintf("'%s' did not answer in JSON: %v", args[0], err)
 		}

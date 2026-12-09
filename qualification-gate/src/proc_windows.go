@@ -185,10 +185,7 @@ func ownsTrees() bool {
 }
 
 func ownershipMode() string {
-	if ownsTrees() {
-		return "job object"
-	}
-	return "none: no job object, so jobs are refused"
+	return either(ownsTrees(), "job object", "none: no job object, so jobs are refused")
 }
 
 // On Windows the Job Object ends every child when the runner dies, so there

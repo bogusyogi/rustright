@@ -56,20 +56,13 @@ func ownsTrees() bool       { return true }
 func ownershipMode() string { return "process group" }
 
 // groupAlive: is anything left in the process group that pid led?
-func groupAlive(pid int) bool {
-	if pid <= 1 {
-		return false
-	}
-	err := syscall.Kill(-pid, 0)
-	return err == nil
-}
+func groupAlive(pid int) bool { return pid > 1 && syscall.Kill(-pid, 0) == nil }
 
 // endGroup ends whatever is left of that process group.
 func endGroup(pid int) {
-	if pid <= 1 {
-		return
+	if pid > 1 {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
 // spawnDetached starts a process that keeps running if its parent dies.

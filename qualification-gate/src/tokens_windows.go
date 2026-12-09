@@ -32,11 +32,7 @@ func (t *tokenPool) fresh(n int) string {
 	if err != nil {
 		return ""
 	}
-	most := n
-	if most < 1 {
-		most = 1
-	}
-	h, _, _ := createSemaphore.Call(0, uintptr(n), uintptr(most), uintptr(unsafe.Pointer(ptr)))
+	h, _, _ := createSemaphore.Call(0, uintptr(n), uintptr(max(n, 1)), uintptr(unsafe.Pointer(ptr)))
 	if h == 0 {
 		return ""
 	}

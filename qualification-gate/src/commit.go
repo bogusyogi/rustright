@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 )
@@ -203,16 +204,11 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 // lsFiles is every file under those paths at that commit, as (path, blob id).
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	args := []string{"ls-tree", "-r", "-z", sha}
-	whole := false
 	var names []string
 	for _, path := range paths {
-		name := cleanOrDot(path)
-		if name == "." {
-			whole = true
-		}
-		names = append(names, name)
+		names = append(names, cleanOrDot(path))
 	}
-	if !whole {
+	if !slices.Contains(names, ".") {
 		args = append(append(args, "--"), names...)
 	}
 	text, err := git(repo, args...)
@@ -237,10 +233,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 
 func readCommitFile(repo, sha, path string) (string, bool) {
 	out, err := git(repo, "show", sha+":"+cleanPath(path))
-	if err != nil {
-		return "", false
-	}
-	return out, true
+	return out, err == nil // gitRun answers "" with an error
 }
 
 func commitExists(repo, sha string) bool {
