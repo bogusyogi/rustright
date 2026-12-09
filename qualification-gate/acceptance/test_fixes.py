@@ -34,7 +34,7 @@ with open(os.environ["GATE_TEST_LEDGER"], "a") as fh:
     fh.write(json.dumps({"kind": "env", "where": sys.argv[1], "env": {
         name: os.environ.get(name) for name in (
             "RUSTFLAGS", "RUSTC_WRAPPER", "MAKEFLAGS", "CARGO_TARGET_DIR",
-            "GIT_DIR", "GATE_TEST_KEEP")}}) + "\\n")
+            "GIT_DIR", "GATE_TEST_KEEP", "PATH")}}) + "\\n")
 """
 
 FIXER_PY = """import sys
@@ -113,7 +113,10 @@ class Fixes(t.Base):
             self.assertIsNone(seen[where]["MAKEFLAGS"], where)
             self.assertIsNone(seen[where]["RUSTC_WRAPPER"], where)
             self.assertIsNone(seen[where]["GIT_DIR"], where)
-            self.assertEqual(seen[where]["GATE_TEST_KEEP"], "kept", where)
+            # 9 December 2026: a variable the step list does not name was
+            # passed on, and was in no key. Now only the system's few are.
+            self.assertIsNone(seen[where]["GATE_TEST_KEEP"], where)
+            self.assertTrue(seen[where]["PATH"], where)
         self.assertIsNone(seen["check"]["CARGO_TARGET_DIR"])
         self.assertTrue(seen["build"]["CARGO_TARGET_DIR"].startswith(util.home()))
         # the owner declares RUSTFLAGS: it is passed on, and it is in the keys
@@ -125,6 +128,15 @@ class Fixes(t.Base):
         seen = {l["where"]: l["env"] for l in self.ledger_lines("env")}
         self.assertEqual(seen["build"]["RUSTFLAGS"], "--cfg from_the_shell")
         self.assertIsNone(seen["build"]["MAKEFLAGS"])
+        # what a step gets from the system is in the keys too: a new value
+        # runs the step again
+        self.stop_services()
+        self.env["TZ"] = "UTC+3"
+        self.start_services()
+        open(self.ledger, "w").close()
+        self.full_pass("b")
+        self.assertIn("build", {l["where"] for l in self.ledger_lines("env")},
+                      "a system variable the step gets changed, and its pass was reused")
 
     # -- a check that edits what it checks ------------------------------------
     def test_trim_removes_only_what_is_old_and_never_while_a_job_waits(self):
@@ -384,7 +396,8 @@ class TestsOutsideTheBroker(t.Base):
                      "build": ["%s ../tools/step.py %s-build src.txt" % (PY, name)],
                      "tests": ["%s ../tools/test.py %s-test %s" % (PY, name, seconds)]},
                     {"id": "other", "dir": "ws", "reads": ["ws", "tools"],
-                     "b": ["%s ../tools/step.py %s-other-b src.txt" % (PY, name)]}]}
+                     "b": ["%s ../tools/step.py %s-other-b src.txt" % (PY, name)]}],
+                "env": list(t.TEST_ENV)}
 
     def make(self, repo, name, seconds):
         os.makedirs(repo, exist_ok=True)

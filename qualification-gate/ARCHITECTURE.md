@@ -128,6 +128,11 @@ commit asked for.
 - **A test step** is keyed on its command and reads, and on the commands and
   reads of the `b` and `build` steps that built what it tests. A package
   step's command is not among them.
+- **Every key** also holds the toolchain fingerprints and every variable a
+  step is given. A step gets only the system's few (`PATH`, `HOME`, the
+  temporary folder, `CARGO_HOME`, `RUSTUP_HOME`, and Windows' system folders;
+  `passEnv` in `run.go`) and the names the step list puts under `env`. Any
+  other variable in the gate's environment never reaches a step.
 - **An identical request that already passed** runs nothing and answers `pass`.
 - **Cargo's own reuse** does the rest, through the permanent build folder.
 - Nothing is invalidated because the gate's version or the commit ID changed.

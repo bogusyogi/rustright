@@ -10,19 +10,16 @@ import (
 	"time"
 )
 
-// Variables a caller's shell might carry that change what cargo builds, or
-// where. They are removed from every step the gate starts. An owner who
-// wants one passed on lists its name under "env" in the step list, which
-// also puts its value into every cache key.
-var dropEnv = map[string]bool{
-	"RUSTFLAGS": true, "RUSTDOCFLAGS": true, "CARGO_ENCODED_RUSTFLAGS": true,
-	"CARGO_ENCODED_RUSTDOCFLAGS": true, "RUSTC": true, "RUSTC_WRAPPER": true,
-	"RUSTC_WORKSPACE_WRAPPER": true, "CARGO_BUILD_RUSTFLAGS": true,
-	"CARGO_BUILD_RUSTC": true, "CARGO_BUILD_RUSTC_WRAPPER": true,
-	"CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": true, "CARGO_LOG": true,
-	"CARGO_TERM_QUIET": true, "MAKEFLAGS": true, "MFLAGS": true,
-	"CARGO_MAKEFLAGS": true, "RUSTDOC": true, "CARGO_BUILD_RUSTDOC": true,
-}
+// The variables a step gets from the gate's own environment: what finding a
+// program, a home, a temporary folder and the system needs. Every other
+// variable is removed, unless the step list names it under "env". All of
+// them, these and the named, are in every cache key (Config.context).
+var passEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE",
+	"TZ", "TMPDIR", "TMP", "TEMP", "CARGO_HOME", "RUSTUP_HOME", "USERPROFILE", "USERNAME",
+	"HOMEDRIVE", "HOMEPATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "OS",
+	"PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+	"COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "APPDATA", "LOCALAPPDATA",
+	"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
 
 // Variables the gate sets itself. They are always removed first, whatever
 // the step list declares.
@@ -39,11 +36,11 @@ var ownEnv = map[string]bool{
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
 
-// stepEnv is this process's environment without the variables above.
-// Names in declared (the step list's "env") are kept.
+// stepEnv is this process's environment, cut to passEnv and the names in
+// declared (the step list's "env"), less the gate's own.
 func stepEnv(declared []string) Env {
 	keep := map[string]bool{}
-	for _, name := range declared {
+	for _, name := range append(declared, passEnv...) {
 		keep[strings.ToUpper(name)] = true
 	}
 	env := Env{}
@@ -53,7 +50,7 @@ func stepEnv(declared []string) Env {
 			continue
 		}
 		upper := strings.ToUpper(name)
-		if ownEnv[upper] || (dropEnv[upper] && !keep[upper]) {
+		if ownEnv[upper] || !keep[upper] {
 			continue
 		}
 		env[name] = value

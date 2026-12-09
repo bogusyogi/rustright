@@ -193,6 +193,11 @@ def sh(cwd, *args, env=None):
     return proc.stdout
 
 
+# The variables the toy steps read. A step gets no variable the step list
+# does not name (beyond the system's few), so every toy step list names them.
+TEST_ENV = ["GATE_TEST_LEDGER", "GATE_TEST_SLEEP"]
+
+
 def toy_config():
     def ws(name):
         return {"id": name, "dir": name, "reads": [name, "shared", "tools"],
@@ -207,7 +212,7 @@ def toy_config():
          "reads": ["ws2", "tools"]},
         {"id": "docs", "cmd": "%s tools/check.py docs docs/readme.txt" % PY,
          "reads": ["docs", "tools"]}],
-        "workspaces": [ws("ws1"), ws("ws2")]}
+        "workspaces": [ws("ws1"), ws("ws2")], "env": list(TEST_ENV)}
 
 
 class Base(unittest.TestCase):
@@ -245,6 +250,10 @@ class Base(unittest.TestCase):
             return fh.read()
 
     def write(self, rel, text):
+        if rel == "gate.json":
+            cfg = json.loads(text)
+            cfg["env"] = cfg.get("env", []) + [n for n in TEST_ENV if n not in cfg.get("env", [])]
+            text = json.dumps(cfg, indent=1)
         path = os.path.join(self.repo, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", newline="\n") as fh:
@@ -947,7 +956,8 @@ class OwnerStepList(Base):
     def test_the_owners_list_wins_over_the_commits(self):
         self.make_toy()
         owner = {"checks": [{"id": "owner-rule", "reads": ["ws1"],
-                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}]}
+                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}],
+                 "env": list(TEST_ENV)}
         util.write_json(self.owner_file(), owner)
         self.start_services(broker=False)
         code, reply = self.run_json("check")
@@ -958,7 +968,8 @@ class OwnerStepList(Base):
     def test_a_commit_cannot_remove_the_owners_checks(self):
         self.make_toy()
         owner = {"checks": [{"id": "owner-rule", "reads": ["ws1"],
-                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}]}
+                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}],
+                 "env": list(TEST_ENV)}
         util.write_json(self.owner_file(), owner)
         self.write("ws1/src.txt", "BAD\n")
         self.write("gate.json", json.dumps({"checks": [], "workspaces": [

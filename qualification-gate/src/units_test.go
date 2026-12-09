@@ -442,11 +442,13 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 			t.Errorf("%s was passed on", name)
 		}
 	}
-	if env["GATE_TEST_OTHER"] != "kept" {
-		t.Error("an unrelated variable was dropped")
+	// 9 December 2026: any other variable was passed on, in no key. Now a
+	// step gets the system's few and what the step list names.
+	if _, has := env["GATE_TEST_OTHER"]; has || env["PATH"] == "" {
+		t.Error("an undeclared variable was passed on, or PATH was not")
 	}
-	env = stepEnv([]string{"RUSTFLAGS", "GATE_LEASE", "CARGO_TARGET_DIR"})
-	if env["RUSTFLAGS"] != "--cfg shell" {
+	env = stepEnv([]string{"RUSTFLAGS", "GATE_LEASE", "CARGO_TARGET_DIR", "GATE_TEST_OTHER"})
+	if env["RUSTFLAGS"] != "--cfg shell" || env["GATE_TEST_OTHER"] != "kept" {
 		t.Error("a declared variable was dropped")
 	}
 	if _, has := env["GATE_LEASE"]; has {

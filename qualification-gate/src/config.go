@@ -454,7 +454,7 @@ func (c *Config) context() Context {
 	for _, cmd := range c.Fingerprints {
 		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
 	}
-	for _, name := range c.Env {
+	for _, name := range append(append([]string{}, passEnv...), c.Env...) {
 		if value, set := os.LookupEnv(name); set {
 			ctx.Env = append(ctx.Env, []any{name, value})
 		} else {
