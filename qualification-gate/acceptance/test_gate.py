@@ -1305,6 +1305,16 @@ class RealCargo(Base):
 
 
 
+    def write_outside(self, text):
+        with open(os.path.join(self.tmp, "outside.txt"), "w") as f:
+            f.write(text)
+
+    def read_outside(self):
+        self.write_outside("first")
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    include_str!(r\"%s\").len() as u32 * 0 + 2\n}\n"
+                   % os.path.join(self.tmp, "outside.txt"))
+        self.commit_all("core reads a file outside the repository")
+
     def test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step(self):
         if type(self) is not RealCargo:
             self.skipTest("this is the case with no stand-in installed")
@@ -1314,9 +1324,13 @@ class RealCargo(Base):
         code, results = self.wait(reply)
         self.assertEqual(code, 0, results)
         self.assertFalse(results[0]["standin"])
-        deps = os.path.join(results[0]["target"], "release", "deps")
-        for name in [n for n in os.listdir(deps) if n.startswith("libcore_lib-")]:
-            os.remove(os.path.join(deps, name))
+        # a file outside the repository that core reads changes: a rebuild the
+        # gate cannot account for (a changed product it can, G3)
+        self.read_outside()
+        code, reply = self.run_json("build")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.write_outside("changed")
         self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
                    'core_lib::two() + 4);\n}\n')
         self.commit_all("app only")
@@ -1334,6 +1348,36 @@ class RealCargo(Base):
         code, results = self.wait(reply)
         self.assertEqual(code, 0, results)
         self.assertEqual([s["status"] for s in results[0]["steps"]], ["pass", "pass"])
+        code, reply = self.run_json("build")           # identical: nothing runs
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
+
+    def test_an_intermediate_edited_in_place_is_never_reused(self):
+        # G3: a product a reused step relies on is checked by content before
+        # it is reused, intermediates included. An edit that keeps the file's
+        # size and time is found, and the file is built again.
+        self.make_workspace()
+        self.start_services()
+        code, reply = self.run_json("build")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        code, reply = self.run_json("build")           # the service checks it, and answers
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
+        deps = os.path.join(results[0]["target"], "release", "deps")
+        rlib = [os.path.join(deps, n) for n in os.listdir(deps)
+                if n.startswith("libcore_lib-") and n.endswith(".rlib")][0]
+        with open(rlib, "rb") as f:
+            good = f.read()
+        stat = os.stat(rlib)
+        with open(rlib, "r+b") as f:
+            f.seek(len(good) // 2)
+            f.write(bytes([good[len(good) // 2] ^ 0xFF]))
+        os.utime(rlib, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        code, reply = self.run_json("build")           # identical, but the rlib changed
+        self.assertNotEqual(reply["jobs"], [], reply)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        with open(rlib, "rb") as f:
+            self.assertEqual(f.read(), good)
         code, reply = self.run_json("build")           # identical: nothing runs
         self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
 
@@ -1459,15 +1503,22 @@ class StandInWithRealCargo(RealCargo):
         # going back to the first commit rewrites files: expected, no alert
         found = cache_of(self.build("--commit", first))
         self.assertEqual(found, {"compiled": 2, "reused": 0})
-        found = cache_of(self.build("--commit", second))
+        result = self.build("--commit", second)
+        found = cache_of(result)
         self.assertNotIn("unexpected", found)
         self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
 
-        # damage the target folder: one crate's output goes missing
-        gone = [n for n in os.listdir(self.deps()) if n.startswith("libcore_lib-")]
-        self.assertTrue(gone)
-        for name in gone:
-            os.remove(os.path.join(self.deps(), name))
+        # Something the gate cannot see makes Cargo rebuild a crate: a file
+        # outside the repository that it reads changes. (A product changed
+        # in the target is checked before reuse, G3, so the gate removes it
+        # and expects its rebuild; a file of the commit it rewrites and notes.)
+        self.read_outside()
+        self.build()
+        self.write_outside("changed")
+        rlibs = lambda: {n: os.stat(os.path.join(self.deps(), n)).st_mtime_ns for n in os.listdir(self.deps())
+                         if n.startswith("libcore_lib-") and n.endswith(".rlib")}
+        before = rlibs()
+        self.assertTrue(before)
         self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
                    'core_lib::two() + 6);\n}\n')
         self.commit_all("app only, after the damage")
@@ -1485,9 +1536,8 @@ class StandInWithRealCargo(RealCargo):
                          ["core_lib v0.1.0"])
         self.assertEqual(step["cache"]["stopped"], "before compiling")
         self.assertIn("stopped before compiling", step["tail"])
-        # nothing compiled it: its library is still missing
-        self.assertEqual([n for n in os.listdir(self.deps())
-                          if n.startswith("libcore_lib-") and n.endswith(".rlib")], [])
+        # nothing compiled it: its library is as it was
+        self.assertEqual(rlibs(), before)
         lines = util.lines("logs", "cache-alerts.log")
         self.assertEqual(len(lines), 1)
         self.assertIn("crate=core_lib v0.1.0", lines[0])

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1617,13 +1618,66 @@ func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
 		t.Skip("no links here:", err)
 	}
 	files, err := fileEvidence(root, false)
-	if _, all := targetVoids(root, M{"files": files}); err != nil || all {
+	if _, all, _ := targetVoids(root, M{"files": files}, true); err != nil || all {
 		t.Fatalf("the target Cargo left was read as changed: %v %v", files, err)
 	}
 	_ = os.Remove(link)
 	_ = os.Symlink("elsewhere", link)
-	if _, all := targetVoids(root, M{"files": files}); !all {
+	if _, all, _ := targetVoids(root, M{"files": files}, true); !all {
 		t.Fatal("a link pointed elsewhere was read as unchanged")
+	}
+}
+
+// G3: a product a reused step relies on is checked by content, intermediates
+// included, before it is reused. An edit that keeps a file's size and time
+// voids the step that made it; a copy beside deps must be a file Cargo built,
+// however often a later cargo command writes it again.
+func TestAnIntermediateEditedInPlaceVoidsItsStep(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) string {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("release/deps/libapp-0123456789abcdef.rlib", "built")
+	write("release/build/app-0123456789abcdef/out/gen.rs", "made")
+	write("release/.fingerprint/app-0123456789abcdef/lib-app", "abcd")
+	write("release/libapp.rlib", "built")
+	write("release/.cargo-lock", "")
+	write("release/.cargo-build-lock", "")
+	write("release/app.d", "release/app: src/lib.rs")
+	files, err := fileEvidence(root, false)
+	owners := M{}
+	for rel := range files {
+		owners[rel] = "build:1"
+	}
+	marker := M{"files": files, "owners": owners}
+	if void, all, _ := targetVoids(root, marker, true); err != nil || all || len(void) > 0 {
+		t.Fatalf("an untouched target was read as changed: %v %v %v", void, all, err)
+	}
+	later := time.Now().Add(time.Hour)
+	copyAgain := write("release/libapp.rlib", "built") // as a later cargo command writes it
+	_ = os.Chtimes(copyAgain, later, later)
+	lock := write("release/.cargo-build-lock", "pid") // Cargo's own, rewritten by every cargo command
+	_ = os.Chtimes(lock, later, later)
+	if void, _, _ := targetVoids(root, marker, true); len(void) > 0 {
+		t.Fatalf("a copy or lock Cargo wrote again voided %v", void)
+	}
+	for _, rel := range []string{"release/deps/libapp-0123456789abcdef.rlib", "release/build/app-0123456789abcdef/out/gen.rs", "release/.fingerprint/app-0123456789abcdef/lib-app", "release/libapp.rlib"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		info, _ := os.Stat(path)
+		old, _ := os.ReadFile(path)
+		write(rel, strings.Repeat("X", len(old)))
+		_ = os.Chtimes(path, info.ModTime(), info.ModTime())
+		sums.Range(func(k, _ any) bool { sums.Delete(k); return true }) // a new request
+		if void, _, _ := targetVoids(root, marker, true); len(void) == 0 || slices.ContainsFunc(void, func(v string) bool { return v != "build:1" }) {
+			t.Fatalf("%s edited in place, same size and time, was reused: %v", rel, void)
+		}
+		write(rel, string(old))
+		_ = os.Chtimes(path, info.ModTime(), info.ModTime())
 	}
 }
 

@@ -499,6 +499,11 @@ func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched
 		}
 	}
 	line := readCompileLine(args)
+	for _, f := range touched { // a product of it that the gate removed (G3)
+		if line.extra != "" && strings.Contains(f, line.crate+line.extra) {
+			return ""
+		}
+	}
 	depFile := filepath.Join(line.outDir, line.crate+line.extra+".d")
 	last, built := modTime(depFile)
 	if !built { // never built under this name: only what this step rebuilt can have renamed it

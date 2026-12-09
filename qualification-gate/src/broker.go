@@ -237,7 +237,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(cwd) {
 		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 	}
-	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
+	steps, err := workspacePlan(repo, sha, cfg, ws, to, true, true)
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}

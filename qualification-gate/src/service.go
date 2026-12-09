@@ -95,6 +95,7 @@ func handleRequest(name string) {
 		req = M{}
 	}
 	var reply M
+	sums.Range(func(k, _ any) bool { sums.Delete(k); return true }) // each request hashes afresh
 	func() {
 		// one bad request must not stop the service
 		defer func() {

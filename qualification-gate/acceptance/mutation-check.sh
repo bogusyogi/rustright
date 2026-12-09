@@ -110,6 +110,18 @@ mutate output-of-an-earlier-commit-stored broker.go 's/return err == nil \&\& in
 mutate unchanged-own-product-refused broker.go 's/ \&\& !products()\[productName(path)\]//' ReuseHoldsTheCommitsOwnBuild.test_an_output_left_by_an_earlier_commit_is_never_handed_on
 # A queued job was refused once a later commit's checks had moved the check copy on.
 mutate queued-job-judged-by-the-copy classa.go 's/repoKey(repo); there \&\& (err != nil/repoKey(repo); (err != nil/' MoreBehaviour.test_a_queued_job_still_runs_after_a_later_commit_is_checked test_gate.py
+# G3: an intermediate edited in place, same size and time, was reused.
+mutate intermediates-by-stamp-only pipeline.go 's/return stamp, !slices.Contains/return stamp, false \&\& !slices.Contains/' TestAnIntermediateEditedInPlaceVoidsItsStep unit
+# G3: a copy beside deps needed only be there, whatever it held.
+mutate copy-need-only-be-there pipeline.go 's/now != "a copy Cargo makes" || slices.Contains(digests(copyOf(path)), digests(\[\]string{path})\[0\])/true/' TestAnIntermediateEditedInPlaceVoidsItsStep unit
+# G3: the changed product was left for Cargo, which trusts its time and kept it.
+mutate changed-product-left-for-cargo pipeline.go 's/^\t\t\t\t_ = os.Remove(path)$/\t\t\t\t_ = path/' RealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
+# G3: the service answered from reuse having checked by stamp only.
+mutate service-reuse-by-stamp pipeline.go 's/if content || len(toRun) > 0 || nonce != ""/if true/' RealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
+# G3: sums were kept from one request to the next.
+mutate sums-kept-across-requests service.go 's/^\tsums.Range(func(k, _ any) bool { sums.Delete(k); return true })/\t_ = sums.Delete/' RealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
+# G3: the stand-in refused the rebuild of a product the gate removed.
+mutate standin-refuses-gate-removal standin.go 's/line.extra != "" \&\& strings.Contains(f, line.crate+line.extra)/false \&\& f != ""/' StandInWithRealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
 mutate live-runner-read-as-dead broker.go 's/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate result-read-before-the-lock broker.go 's/^\t\tstarted, _ := num(state, "started")$/\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) { remove(runningFile(jobID)); continue }\n\t\tstarted, _ := num(state, "started")/;s/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit

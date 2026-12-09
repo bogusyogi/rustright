@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type planStep struct {
@@ -30,7 +32,7 @@ type planStep struct {
 }
 
 // Plan only necessary steps; output content and target-local markers validate reuse.
-func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
+func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner, content bool) ([]planStep, error) {
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
@@ -50,7 +52,14 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		touch(marker) // planning on a target is a use of it (gate trim)
 		// G3: a product changed or gone voids the step that made it, or the
 		// whole record when nothing says which step that was.
-		if void, all := targetVoids(filepath.Dir(marker), lastBuilt); lastBuilt != nil && (all || len(void) > 0) {
+		void, all, changed := targetVoids(filepath.Dir(marker), lastBuilt, content)
+		if runner && len(changed) > 0 { // the gate removes what changed, so the step's rebuild is expected
+			for _, path := range changed {
+				_ = os.Remove(path)
+			}
+			noteSync(base, changed, true)
+		}
+		if lastBuilt != nil && (all || len(void) > 0) {
 			for _, name := range void {
 				delete(lastBuilt, name)
 			}
@@ -123,7 +132,7 @@ func lastBuiltFile(rkey, wsID string) string {
 
 // fileEvidence shares one fail-closed walk for target metadata and sealed outputs.
 func fileEvidence(root string, content bool) (M, error) {
-	files := M{}
+	files, todo := M{}, []string{}
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -142,37 +151,101 @@ func fileEvidence(root string, content bool) (M, error) {
 			return nil
 		}
 		link, err := os.Readlink(path)
-		value := "link to " + link
+		value, hash := "link to "+link, false
 		if err != nil && content {
-			if value = fileDigest(path); value == "" {
-				return fmt.Errorf("%s could not be read", rel)
-			}
-			value += ":" + info.Mode().String()
+			value, hash = ":"+info.Mode().String(), true
 		} else if err != nil {
-			value = fileStamp(path, rel, info)
+			value, hash = fileStamp(path, rel, info)
 		}
 		files[filepath.ToSlash(rel)] = value
+		if hash {
+			todo = append(todo, filepath.ToSlash(rel))
+		}
 		return nil
 	})
+	paths := make([]string, len(todo))
+	for i, rel := range todo {
+		paths[i] = filepath.Join(root, filepath.FromSlash(rel))
+	}
+	for i, sum := range digests(paths) {
+		if sum == "" && err == nil {
+			err = fmt.Errorf("%s could not be read", todo[i])
+		}
+		files[todo[i]] = either(content, sum+str(files, todo[i]), str(files, todo[i])+":"+sum)
+	}
 	return files, err
 }
 
-// fileStamp is a target file's size, time and mode. The build's own
-// products, which a reused result hands on, are also checked by content;
-// Cargo's working files (deps, build, incremental, .fingerprint) are Cargo's.
-// So are its copies of what is in deps, beside deps and in examples, which a
-// later cargo command may write again: they need only be there (rustright#5).
-func fileStamp(path, rel string, info os.FileInfo) string {
-	if dir := filepath.Dir(path); isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
-		return "a copy Cargo makes"
+// fileStamp is a target file's size, time and mode, and whether its content
+// is checked too. Every product a reused step relies on is, intermediates in
+// deps, build and .fingerprint included. Cargo's incremental files are not
+// what a reused step relies on. Its copies beside deps and in examples, which
+// a later cargo command may write again (rustright#5), are checked when the
+// plan reads them: each must be a file Cargo built (copyOf).
+func fileStamp(path, rel string, info os.FileInfo) (string, bool) {
+	if from := copyOf(path); from != nil {
+		return either(len(from) > 0, "a copy Cargo makes", "Cargo's own"), false
 	}
 	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if part == "deps" || part == "build" || part == "incremental" || part == ".fingerprint" {
-			return stamp
+	return stamp, !slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), "incremental")
+}
+
+// copyOf names where Cargo built the file a copy of: beside deps, its deps;
+// in examples, the example files whose names Cargo hashed. nil: not a copy.
+// Empty: Cargo's own lock and dep-info files there, which need only be there.
+func copyOf(path string) (from []string) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	stem, _, _ := strings.Cut(base, ".")
+	deps := isDir(filepath.Join(dir, "deps"))
+	if !deps && (filepath.Base(dir) != "examples" || !isDir(filepath.Join(dir, "..", "deps")) || hashedName(stem)) {
+		return nil
+	} else if stem == "" || strings.HasSuffix(base, ".d") {
+		return []string{}
+	}
+	for _, name := range namesIn(either(deps, filepath.Join(dir, "deps"), dir), "") {
+		if n, _, _ := strings.Cut(name, "."); deps || hashedName(n) {
+			from = append(from, filepath.Join(either(deps, filepath.Join(dir, "deps"), dir), name))
 		}
 	}
-	return stamp + ":" + fileDigest(path)
+	return append(from, "") // a copy, even of nothing
+}
+
+func hashedName(stem string) bool {
+	i := strings.LastIndex(stem, "-")
+	_, err := hex.DecodeString(stem[i+1:])
+	return i >= 0 && len(stem)-i == 17 && err == nil
+}
+
+// digests hashes files in parallel, each once per request (G3): a file's
+// sum is kept while its size, time and mode stay as they were.
+var sums sync.Map
+
+func digests(paths []string) []string {
+	out, next, wg := make([]string, len(paths)), make(chan int), sync.WaitGroup{}
+	for n := 0; n < runtime.NumCPU(); n++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				info, err := os.Stat(paths[i])
+				if err != nil {
+					continue
+				}
+				key := fmt.Sprint(paths[i], info.Size(), info.ModTime().UnixNano(), info.Mode())
+				if sum, ok := sums.Load(key); ok {
+					out[i] = sum.(string)
+				} else if out[i] = fileDigest(paths[i]); out[i] != "" {
+					sums.Store(key, out[i])
+				}
+			}
+		}()
+	}
+	for i := range paths {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	return out
 }
 
 func fileDigest(path string) string {
@@ -189,12 +262,21 @@ func fileDigest(path string) string {
 }
 
 // targetVoids names the steps whose products are no longer as they left
-// them, or says all when a changed file has no step on record.
-func targetVoids(root string, marker M) (void []string, all bool) {
+// them, or says all when a changed file has no step on record, and what
+// changed. The runner, which holds the target, removes that: Cargo, which
+// trusts a file's time, would otherwise keep an intermediate edited in place.
+func targetVoids(root string, marker M, content bool) (void []string, all bool, changed []string) {
 	files, ok := marker["files"].(M)
 	owners, _ := marker["owners"].(M)
 	if !ok {
-		return nil, true
+		return nil, true, nil
+	}
+	var paths []string
+	for rel := range files {
+		paths = append(paths, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	if content {
+		digests(paths) // all at once, in parallel: the checks below find them kept
 	}
 	for rel, stamp := range files {
 		path := filepath.Join(root, filepath.FromSlash(rel))
@@ -204,16 +286,18 @@ func targetVoids(root string, marker M) (void []string, all bool) {
 				if "link to "+link == stamp {
 					continue
 				}
-			} else if fileStamp(path, rel, info) == stamp {
+			} else if now, hash := fileStamp(path, rel, info); !content || (!hash && (now != "a copy Cargo makes" || slices.Contains(digests(copyOf(path)), digests([]string{path})[0]))) {
+				if now == stamp || (!content && strings.HasPrefix(stamp.(string), now+":")) {
+					continue
+				}
+			} else if now+":"+digests([]string{path})[0] == stamp {
 				continue
 			}
 		}
-		if str(owners, rel) == "" {
-			return nil, true
-		}
+		all, changed = all || str(owners, rel) == "", append(changed, path)
 		void = append(void, str(owners, rel))
 	}
-	return void, false
+	return either(all, nil, void), all, changed
 }
 func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
 func outputSums(root string) M {
@@ -394,14 +478,21 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 			if len(wanted) > 0 && !wanted[ws.ID] {
 				continue
 			}
-			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
-			if err != nil {
-				return stop("could not read the workspace's inputs", err)
-			}
+			// By stamp; by content only before answering from reuse (G3): a job
+			// that runs checks content once, in its runner.
 			toRun := []string{}
-			for _, step := range steps {
-				if step.Run {
-					toRun = append(toRun, step.Name)
+			for content := false; ; content = true {
+				steps, err := workspacePlan(repo, sha, cfg, ws, to, false, content)
+				if err != nil {
+					return stop("could not read the workspace's inputs", err)
+				}
+				for _, step := range steps {
+					if step.Run {
+						toRun = append(toRun, step.Name)
+					}
+				}
+				if content || len(toRun) > 0 || nonce != "" {
+					break
 				}
 			}
 			if held := holder(rkey, ws.ID, to, sha); held != nil {
