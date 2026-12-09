@@ -280,17 +280,15 @@ func auditReview(base, src string, ws *Workspace, step planStep, want expectatio
 			f.Close()
 		}
 		problem = strings.Join(lines, "\n") + "\n" + how + "\n" + whatItMeans
-		if len(refused) > 0 {
-			// The target folder is still cold. Let the next run rebuild it.
-			delete(marks, ident)
-			_ = writeJSON(marksPath, marks)
-		}
+		// Let the next run through, for every step that shares the target.
+		_ = writeJSON(marksPath, M{})
 		return found, problem
 	}
-	if passed {
+	// A failed compile leaves the target in a state the journal does not say.
+	if delete(marks, ident); passed {
 		marks[ident] = readJournal(base).Seq
-		_ = writeJSON(marksPath, marks)
 	}
+	_ = writeJSON(marksPath, marks)
 	return found, ""
 }
 

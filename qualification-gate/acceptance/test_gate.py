@@ -761,7 +761,9 @@ class ReportedDefects(Base):
         self.full_pass("build")
         self.assertEqual(self.artifact("ws1", "ws1-build"), "two\n")
         code, reply = self.run_json("build", "--commit", first, "--workspace", "ws1")
-        self.assertEqual(reply["jobs"][0]["steps"], ["build:1"])
+        # Class B runs again too: the second commit rebuilt the target since
+        # it last passed for this commit, so its old pass proves nothing now.
+        self.assertEqual(reply["jobs"][0]["steps"], ["b:1", "build:1"])
         code, results = self.wait(reply)
         self.assertEqual(code, 0, results)
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
@@ -1273,16 +1275,14 @@ class RealCargo(Base):
         self.assertEqual([u["crate"] for u in step["cache"]["unexpected"]], ["core_lib v0.1.0"])
         self.assertIn("already happened", step["tail"])
         self.assertNotIn("stopped", step["cache"])
-        # Each step whose output was damaged fails once, then passes: the
-        # type check failed above, the build fails now, and then all is well.
-        code, reply = self.run_json("build")
-        code, results = self.wait(reply)
-        failed = [s["name"] for s in results[0]["steps"] if s["status"] == "fail"]
-        self.assertEqual((code, failed), (1, ["build:1"]))
+        # The next run is let through for every step that shares the target,
+        # so the damage costs one failed run, not one per step.
         code, reply = self.run_json("build")
         code, results = self.wait(reply)
         self.assertEqual(code, 0, results)
-        self.assertNotIn("Compiling", self.build_log(results[0]))
+        self.assertEqual([s["status"] for s in results[0]["steps"]], ["pass", "pass"])
+        code, reply = self.run_json("build")           # identical: nothing runs
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
 
 
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
@@ -1421,15 +1421,18 @@ class StandInWithRealCargo(RealCargo):
         code, result = self.attempt()
         self.assertEqual((code, result["status"], result["outcome"]),
                          (1, "fail", "infrastructure"))
-        step = self.step(result)
+        # The type check is the first step to need the crate, so it is the
+        # one stopped: it last passed here at this very commit (it no longer
+        # borrows a pass from another commit), so nothing it knows of
+        # rewrote core. The build behind it does not run.
+        step = self.step(result, "b:1")
         self.assertEqual((step["status"], step["reason"]), ("fail", "unexpected-rebuild"))
+        self.assertEqual(self.step(result)["status"], "not-run")
         self.assertEqual([u["crate"] for u in step["cache"]["unexpected"]],
                          ["core_lib v0.1.0"])
         self.assertEqual(step["cache"]["stopped"], "before compiling")
         self.assertIn("stopped before compiling", step["tail"])
-        # the build did not compile it: its library is still missing. (The
-        # type check before it did recheck the crate, rightly: its files had
-        # been rewritten since that step last passed here.)
+        # nothing compiled it: its library is still missing
         self.assertEqual([n for n in os.listdir(self.deps())
                           if n.startswith("libcore_lib-") and n.endswith(".rlib")], [])
         lines = util.lines("logs", "cache-alerts.log")
@@ -1470,10 +1473,7 @@ class StandInWithRealCargo(RealCargo):
         self.assertIn("never built here", failed["cache"]["unexpected"][0]["reason"])
         self.assertEqual(failed["cache"]["compiled"], 1)      # cargo got no further than the first crate
         self.assertEqual(results[0]["steps"][-1]["status"], "not-run")
-        # each step is let through once: b:1 now, build:1 on the run after
-        code, result = self.attempt()
-        self.assertEqual((code, self.step(result, "b:1")["status"],
-                          self.step(result)["reason"]), (1, "pass", "unexpected-rebuild"))
+        # the next run is let through, for b:1 and build:1 alike
         code, result = self.attempt()
         self.assertEqual((code, result["status"]), (0, "pass"))
         self.assertEqual(self.step(result)["cache"]["compiled"], 2)
@@ -1669,8 +1669,10 @@ class StandInWithRealCargo(RealCargo):
         seen.append(built("--commit", first))
         seen.append(built("--commit", last))
         # build:1 is the same release build the test build (b:2) has just
-        # made, so it finds everything fresh; it compiles only when it runs
-        # alone, on the way back to a commit whose Class B pass is stored.
+        # made, so it finds everything fresh. Going back to a commit reruns
+        # Class B as well: another commit has rebuilt the target since its
+        # pass was stored. On the way back to the last commit b:2 also
+        # rebuilds lone's test, which the first commit does not have.
         self.assertEqual(seen, [
             {"b:1": (5, 0), "b:2": (5, 0), "build:1": (0, 5)},   # cold
             {"b:1": (3, 2), "b:2": (3, 2), "build:1": (0, 5)},   # base, and the two that depend on it
@@ -1678,8 +1680,8 @@ class StandInWithRealCargo(RealCargo):
             {"b:1": (1, 4), "b:2": (1, 4), "build:1": (0, 5)},   # the one crate that includes the file
             {"b:1": (0, 5), "b:2": (0, 5), "build:1": (0, 5)},   # a file no crate reads
             {"b:1": (2, 3), "b:2": (3, 2), "build:1": (0, 5)},   # mid and top; the test build also has lone's new test
-            {"build:1": (4, 1)},                                 # back to the first commit: b has a stored pass
-            {"build:1": (4, 1)}])
+            {"b:1": (4, 1), "b:2": (4, 1), "build:1": (0, 5)},   # back to the first commit
+            {"b:1": (4, 1), "b:2": (5, 0), "build:1": (0, 5)}])  # and to the last
         self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
 
 
@@ -2106,7 +2108,8 @@ class TheSampleWorkspaces(Base):
         self.assertEqual(self.compiled(results["main"]),
                          {"l2_b", "l3_a", "l3_b", "l4_a", "l4_b", "app_cli", "app_tools"})
         self.assertEqual(self.compiled(results["tools"]),
-                         {"l2_b", "tools_a", "tools_b", "tools_c", "tools_d", "tools_e", "tools_f"})
+                         {"l2_b", "tools_a", "tools_b", "tools_c", "tools_d", "tools_e", "tools_f",
+                          "tools_g"})   # tools_g watches .git/HEAD, which the new commit moved
         code, reply = self.run_json("build")
         self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
 

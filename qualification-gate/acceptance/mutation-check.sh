@@ -55,6 +55,8 @@ mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif fals
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
 mutate same-output-dependency standin.go 's/ok \&\& (!found || when.After(latest)) {/ok \&\& false \&\& (!found || when.After(latest)) {/' TestACrateRecompiledToTheSameBytesStillCountsAsRebuilt unit
 mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
+mutate failed-compile-keeps-its-mark audit.go 's/^\tif delete(marks, ident); passed {$/\tif passed {/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
+mutate surprise-keeps-the-other-marks audit.go 's/_ = writeJSON(marksPath, M{})/delete(marks, ident); _ = writeJSON(marksPath, marks)/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
 mutate one-job-at-a-time broker.go 's/^\t\troom, _ = roomForAnother(len(running))$/\t\troom = false/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py

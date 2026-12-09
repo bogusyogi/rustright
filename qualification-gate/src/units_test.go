@@ -1382,3 +1382,39 @@ func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
 		t.Fatal("the same commit again rewrote the copy's HEAD")
 	}
 }
+
+// A step that failed, or a run that found a surprise, leaves no mark to
+// check the next run against: a broken compile leaves the target in a state
+// the journal does not describe, and a surprise lets the next run through for
+// every step sharing the target, not just the one stopped.
+func TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	_ = os.MkdirAll(p("logs"), 0o755)
+	base, src := t.TempDir(), t.TempDir()
+	ws := &Workspace{ID: "main", Dir: "ws"}
+	check, build := planStep{Name: "b:1", Class: "b", Cmd: "check"}, planStep{Name: "build:1", Class: "build", Cmd: "build"}
+	compiled := writeLog(t, "   Compiling lost v0.3.0\n")
+	noteSync(base, nil, false)
+	for _, step := range []planStep{check, build} {
+		if _, problem := auditReview(base, src, ws, step, expectation{Note: "first"}, compiled, "", true, "j"); problem != "" {
+			t.Fatal(problem)
+		}
+	}
+	marked := func(step planStep) bool {
+		_, ok := num(readJSON(marksFile(base, ws.ID)), stepIdentity(ws.ID, step))
+		return ok
+	}
+	if !marked(check) || !marked(build) {
+		t.Fatal("a pass leaves a mark")
+	}
+	_, _ = auditReview(base, src, ws, build, expectation{Note: "first"}, compiled, "", false, "j")
+	if !marked(check) || marked(build) {
+		t.Fatal("a failed compile keeps its mark")
+	}
+	if _, problem := auditReview(base, src, ws, check, expected(base, ws, check), compiled, "", true, "j"); problem == "" {
+		t.Fatal("a rebuild nothing accounts for went unnoticed")
+	}
+	if marked(check) || marked(build) {
+		t.Fatal("a surprise leaves marks, so the next run is not let through")
+	}
+}
