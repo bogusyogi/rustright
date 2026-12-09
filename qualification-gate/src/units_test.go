@@ -1497,3 +1497,31 @@ func TestAStoredOutputThatLostItsModeIsNotReused(t *testing.T) {
 		t.Fatal("an output that can no longer be run is reused")
 	}
 }
+
+// Links in a stored output stay links, to the same place (a macOS framework
+// is made of them), and a changed link is not what was stored.
+func TestLinksInAStoredOutputStayLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need privileges on Windows")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	target := t.TempDir()
+	fw := filepath.Join(target, "App.framework")
+	_ = os.MkdirAll(filepath.Join(fw, "Versions", "A"), 0o755)
+	_ = os.WriteFile(filepath.Join(fw, "Versions", "A", "App"), []byte("binary"), 0o755)
+	_ = os.Symlink("A", filepath.Join(fw, "Versions", "Current"))
+	_ = os.Symlink("Versions/Current/App", filepath.Join(fw, "App"))
+	step := planStep{Key: "fedcba9876543210", Outputs: []string{"App.framework"}}
+	if problem := copyOutputs(target, step); problem != "" || !outputsStored(step.Key, step.Outputs) {
+		t.Fatalf("not stored: %q", problem)
+	}
+	stored := p("artifacts", step.Key, "App.framework")
+	if link, err := os.Readlink(filepath.Join(stored, "App")); err != nil || link != "Versions/Current/App" {
+		t.Fatalf("the link was not stored as a link: %q %v", link, err)
+	}
+	_ = os.Remove(filepath.Join(stored, "Versions", "Current"))
+	_ = os.Symlink("B", filepath.Join(stored, "Versions", "Current"))
+	if outputsStored(step.Key, step.Outputs) {
+		t.Fatal("a changed link is reused")
+	}
+}

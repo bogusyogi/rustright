@@ -118,12 +118,15 @@ func fileEvidence(root string, content bool) (M, error) {
 		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {
 			return nil
 		}
-		value := fileStamp(path, rel, info)
-		if content {
+		link, err := os.Readlink(path)
+		value := "link to " + link
+		if err != nil && content {
 			if value = fileDigest(path); value == "" {
 				return fmt.Errorf("%s could not be read", rel)
 			}
 			value += ":" + info.Mode().String()
+		} else if err != nil {
+			value = fileStamp(path, rel, info)
 		}
 		files[filepath.ToSlash(rel)] = value
 		return nil

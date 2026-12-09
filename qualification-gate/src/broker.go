@@ -66,6 +66,13 @@ func copyTree(src, dest string) error {
 		if info.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
+		if info.Mode()&os.ModeSymlink != 0 { // a link stays a link, to the same place
+			link, err := os.Readlink(path)
+			if err == nil {
+				err = os.Symlink(link, target)
+			}
+			return err
+		}
 		if !info.Mode().IsRegular() {
 			return nil
 		}

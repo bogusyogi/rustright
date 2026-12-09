@@ -144,6 +144,7 @@ mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt,
 mutate tests-blind-to-build-commands pipeline.go 's/^\t\t\textra.Builds = digestOf(builds)$/\t\t\t_ = builds/' ReuseHoldsTheCommitsOwnBuild.test_tests_run_again_when_the_steps_that_build_what_they_test_change
 mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(last, other.Name)$/\t\t\t\t\t\t\t\t_ = v/' ReuseHoldsTheCommitsOwnBuild.test_a_step_that_rewrites_another_steps_output_takes_away_its_record
 mutate stored-output-mode-ignored pipeline.go 's/^\t\t\tvalue += ":" + info.Mode().String()$/\t\t\t_ = info/' TestAStoredOutputThatLostItsModeIsNotReused unit
+mutate output-links-dropped broker.go 's/^\t\t\t\terr = os.Symlink(link, target)$/\t\t\t\terr = copyFile(path, target+link[:0])/' TestLinksInAStoredOutputStayLinks unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
