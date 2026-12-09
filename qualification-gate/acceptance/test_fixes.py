@@ -113,17 +113,19 @@ class Fixes(t.Base):
             self.assertIsNone(seen[where]["MAKEFLAGS"], where)
             self.assertIsNone(seen[where]["RUSTC_WRAPPER"], where)
             self.assertIsNone(seen[where]["GIT_DIR"], where)
-            self.assertEqual(seen[where]["GATE_TEST_KEEP"], "kept", where)
+            # Nothing of the caller's shell reaches a step unless the step list names it.
+            self.assertIsNone(seen[where]["GATE_TEST_KEEP"], where)
         self.assertIsNone(seen["check"]["CARGO_TARGET_DIR"])
         self.assertTrue(seen["build"]["CARGO_TARGET_DIR"].startswith(util.home()))
         # the owner declares RUSTFLAGS: it is passed on, and it is in the keys
-        cfg["env"] = ["RUSTFLAGS"]
+        cfg["env"] = ["RUSTFLAGS", "GATE_TEST_KEEP"]
         self.write("gate.json", json.dumps(cfg))
         self.commit_all("declare RUSTFLAGS")
         open(self.ledger, "w").close()
         self.full_pass("b")
         seen = {l["where"]: l["env"] for l in self.ledger_lines("env")}
         self.assertEqual(seen["build"]["RUSTFLAGS"], "--cfg from_the_shell")
+        self.assertEqual(seen["build"]["GATE_TEST_KEEP"], "kept")
         self.assertIsNone(seen["build"]["MAKEFLAGS"])
 
     # -- a check that edits what it checks ------------------------------------
@@ -368,7 +370,7 @@ class TestsOutsideTheBroker(t.Base):
             t.sh(repo, "git", "config", "user.name", "test")
         for rel, text in (("tools/check.py", t.CHECK_PY), ("tools/step.py", t.STEP_PY),
                           ("tools/test.py", TEST_PY), ("ws/src.txt", name + "\n"),
-                          ("gate.json", json.dumps(self.config(name, seconds)))):
+                          ("gate.json", json.dumps(t.declared(self.config(name, seconds))))):
             path = os.path.join(repo, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as fh:
@@ -1549,7 +1551,7 @@ class NativeBuildTools(t.Base):
         self.assertEqual([r[2] for r in self.runs() if r[0] == "start"], ["swift"])
 
     def test_a_native_tool_runs_on_a_budget_of_one(self):
-        # one core in the budget: the pool still has the one token a native tool needs
+        # one core in the budget: the job's own place is all a native tool needs
         self.make(lambda ws: {"b": ["cmake --build ."], "timeout_s": 20})
         self.env.update(GATE_CORE_SHARE=str(1.01 / os.cpu_count()))
         self.start_services()
@@ -1558,8 +1560,9 @@ class NativeBuildTools(t.Base):
         self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
 
     def test_native_tools_of_two_jobs_share_the_one_allowance(self):
-        # a budget of two: one token in the pool, so the two tools cannot overlap;
-        # the compiler that one starts takes no second token, or it would wait for ever
+        # a budget of two and two jobs: each tool runs on its own job's place, so the
+        # two may run at once and nothing waits; the compiler that one of them
+        # starts runs on the same place, or it would wait for ever
         if int((os.cpu_count() or 1) * 0.8) < 2:
             self.skipTest("a budget of two needs three cores at 80%")
         self.make(lambda ws: {"b": ["cmake --build . %s" % ("nested" if ws == "ws1" else "")]})
@@ -1575,9 +1578,8 @@ class NativeBuildTools(t.Base):
         self.assertEqual(sorted(r[2] for r in runs if r[0] == "start"), ["clang", "cmake", "cmake"], runs)
         began = {r[3]: float(r[1]) for r in runs if r[0] == "start" and r[2] == "cmake"}
         ended = {r[3]: float(r[1]) for r in runs if r[0] == "end" and r[2] == "cmake"}
-        first, second = sorted((began[pid], ended[pid]) for pid in began)
-        # the outermost tools never ran at once
-        self.assertLessEqual(first[1], second[0], "two native builds ran at once on one token: %r" % [first, second])
+        # one outermost tool for each of the two jobs, and no third: the budget is two
+        self.assertEqual((len(began), len(ended)), (2, 2), runs)
 
 
 class TheCopyIsTheCommit(t.Base):
@@ -1855,6 +1857,41 @@ class EachStepItsOwn(t.Base):
         self.assertEqual(self.read(product), "one\n")
         code, reply = self.run_json("build", "--workspace", "ws1")
         self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+
+    def test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing(self):
+        # Only what a step itself wrote is its product (G3 checks those). A file
+        # anything else left in the target, and Cargo's working folders, which
+        # Cargo judges whenever it runs, void nothing: changed, rewritten or gone.
+        made = ("%s -c \"import os; t = os.environ['GATE_TARGET_DIR']; os.makedirs(os.path.join(t, 'release', 'deps'), exist_ok=True); "
+                "open(os.path.join(t, 'release', 'deps', 'libx-0123456789abcdef.rlib'), 'w').write('x'); "
+                "open(os.path.join(t, 'bundle.bin'), 'w').write('app')\"" % t.PY)
+        self.write("src.txt", "one\n")
+        self.write("gate.json", json.dumps({"checks": [{"id": "ok", "cmd": "%s -c pass" % t.PY}],
+                                            "workspaces": [{"id": "ws", "dir": ".", "b": [made]}]}))
+        self.commit_all("a step that leaves a product and a file in deps")
+        self.start_services()
+        target = util.p("builds", t.commit.repo_key(self.repo), "target", "ws")
+        stray = os.path.join(target, "release", "left-by-a-tool.txt")
+        self.full_pass("build")
+        for round_ in range(2):
+            # a file a tool leaves, rewrites and takes away; a file in deps changed and one added
+            if round_ == 0:
+                open(stray, "w").write("left here by something that is not a step")
+            else:
+                os.remove(stray)
+            with open(os.path.join(target, "release", "deps", "libx-0123456789abcdef.rlib"), "a") as fh:
+                fh.write("changed")
+            open(os.path.join(target, "release", "deps", "tmp%d.o" % round_), "w").write("scratch")
+            code, reply = self.run_json("build")
+            self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+            # a commit that changes what the step reads runs it again, with the stray file there
+            self.write("src.txt", "round %d\n" % round_)
+            self.commit_all("round %d" % round_)
+            self.full_pass("build")
+        # the step's own product, changed, is still caught
+        open(os.path.join(target, "bundle.bin"), "w").write("not what the step wrote")
+        code, reply = self.run_json("build")
+        self.assertEqual([j["steps"] for j in reply["jobs"]], [["b:1"]], reply)
 
     def config_with_tests(self, package="ws1-pack"):
         cfg = t.toy_config()

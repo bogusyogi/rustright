@@ -10,50 +10,39 @@ import (
 	"time"
 )
 
-// Variables a caller's shell might carry that change what cargo builds, or
-// where. They are removed from every step the gate starts. An owner who
-// wants one passed on lists its name under "env" in the step list, which
-// also puts its value into every cache key.
-var dropEnv = map[string]bool{
-	"RUSTFLAGS": true, "RUSTDOCFLAGS": true, "CARGO_ENCODED_RUSTFLAGS": true,
-	"CARGO_ENCODED_RUSTDOCFLAGS": true, "RUSTC": true, "RUSTC_WRAPPER": true,
-	"RUSTC_WORKSPACE_WRAPPER": true, "CARGO_BUILD_RUSTFLAGS": true,
-	"CARGO_BUILD_RUSTC": true, "CARGO_BUILD_RUSTC_WRAPPER": true,
-	"CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": true, "CARGO_LOG": true,
-	"CARGO_TERM_QUIET": true, "MAKEFLAGS": true, "MFLAGS": true,
-	"CARGO_MAKEFLAGS": true, "RUSTDOC": true, "CARGO_BUILD_RUSTDOC": true,
-}
+// What a step gets from whoever started the gate: where programs and the
+// user's folders are, and nothing else. A shell, a login service and a CI
+// runner differ in everything beyond that, so nothing beyond it reaches a
+// step. A variable a build needs is named under "env" in the step list; its
+// value is then passed on and is part of every cache key.
+var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR TMP TEMP " +
+	"CARGO_HOME RUSTUP_HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_RUNTIME_DIR SSH_AUTH_SOCK " +
+	"HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR " +
+	"SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA ALLUSERSPROFILE PUBLIC " +
+	"PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 COMMONPROGRAMFILES COMMONPROGRAMFILES(X86) COMMONPROGRAMW6432 " +
+	"COMPUTERNAME OS NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE"))
 
-// Variables the gate sets itself. They are always removed first, whatever
-// the step list declares.
-var ownEnv = map[string]bool{
-	"CARGO_TARGET_DIR": true, "CARGO_BUILD_TARGET_DIR": true,
-	"CARGO_BUILD_JOBS": true, "CARGO_TERM_VERBOSE": true,
-	"CARGO_TERM_COLOR": true, "GIT_DIR": true, "GIT_WORK_TREE": true,
-	"GIT_INDEX_FILE": true, "GATE_LEASE": true, "GATE_JOBS": true,
-	"GATE_LANE": true, "GATE_COMMIT": true, "GATE_WORKSPACE": true,
-	"GATE_TARGET_DIR": true, "GATE_TOKENS": true, "GATE_REFUSAL_WITNESS": true,
-	"CARGO_PKG_NAME": true, // a native tool started under cargo takes no token
-}
+// Variables the gate sets itself. They are never taken from the caller,
+// whatever the step list declares.
+var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
+	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR " +
+	"GATE_TOKENS GATE_REFUSAL_WITNESS CARGO_MAKEFLAGS MAKEFLAGS MFLAGS RUSTC_WRAPPER RUSTDOC"))
 
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
 
-// stepEnv is this process's environment without the variables above.
-// Names in declared (the step list's "env") are kept.
+// stepEnv is what a step is given of this process's environment: the
+// machine's own variables and the ones the step list declares.
 func stepEnv(declared []string) Env {
-	keep := map[string]bool{}
+	keep := setOf(nil)
 	for _, name := range declared {
 		keep[strings.ToUpper(name)] = true
 	}
 	env := Env{}
 	for _, kv := range os.Environ() {
 		name, value, ok := strings.Cut(kv, "=")
-		if !ok || name == "" {
-			continue
-		}
 		upper := strings.ToUpper(name)
-		if ownEnv[upper] || (dropEnv[upper] && !keep[upper]) {
+		if !ok || name == "" || ownEnv[upper] || !(machineEnv[upper] || keep[upper]) {
 			continue
 		}
 		env[name] = value

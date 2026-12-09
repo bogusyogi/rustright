@@ -22,9 +22,9 @@ func isNativeTool(name string) bool { return slices.Contains(nativeTools, name) 
 
 // nativeMain runs the real tool only for a step that may compile, so never
 // outside the gate, in a Class A check, a setup or test step, or a step that
-// only signs; and while it runs it holds one token of the machine's one
-// allowance, unless cargo or another native tool already holds one for it.
-// A one-word question about the tool's version is not a build.
+// only signs. It runs on its job's own place in the machine's allowance: the
+// one every running job has, or the one cargo gave the build script that
+// started it. A one-word question about the tool's version is not a build.
 func nativeMain(name string, args []string) int {
 	real := realTool(name)
 	if real == "" {
@@ -33,23 +33,13 @@ func nativeMain(name string, args []string) int {
 	}
 	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ")
 	if !question {
-		lease, why := liveLease("compile")
-		root, _ := num(lease, "root")
-		if why != "" {
+		if _, why := liveLease("compile"); why != "" {
 			recordRefusal(name + ": " + why)
 			cwd, _ := os.Getwd()
 			_ = os.MkdirAll(p("logs"), 0o755)
 			appendLine(p("logs", "refused.log"), fmt.Sprintf("%s  tool=%s  lane=%s  folder=%s", time.Now().Format("2006-01-02 15:04:05"), name, os.Getenv("GATE_LANE"), cwd))
 			fmt.Fprintf(os.Stderr, "gate: %s is only allowed inside a gate step that may compile (%s).\n  Build:  gate run --to build\n", name, why)
 			return 1
-		}
-		if os.Getenv("CARGO_PKG_NAME") == "" && !inTree(int(root), true) {
-			give, err := takeToken(os.Getenv("CARGO_MAKEFLAGS"))
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "gate: %s was not run: no token could be taken from the machine's allowance (%v)\n", name, err)
-				return 1
-			}
-			defer give()
 		}
 	}
 	return passThrough("gate: "+name+":", real, args)

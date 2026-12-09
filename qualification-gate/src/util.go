@@ -262,24 +262,18 @@ func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 // another job is started beside the ones running.
 const memoryFloor = 0.20
 
-// roomForAnother says whether another job may start beside those running.
-// It is never asked when nothing is running: one job always may. A reading
-// only ever delays the start of an additional job; it never stops, slows or
-// fails one that is running.
-func roomForAnother(running int) (bool, string) {
-	if running >= budgetNow() {
-		return false, "every core in the budget already has a job"
-	}
+// roomForAnother says whether memory allows another job beside those
+// running, once the broker has found a free place in the budget. It is never
+// asked when nothing is running. A reading only ever delays the start of an
+// additional job; it never stops, slows or fails one that is running.
+func roomForAnother() bool {
 	total, free, ok := memoryMB()
-	if ok && free < memoryFloor*total {
-		return false, fmt.Sprintf("%.0f MB of %.0f MB memory is free, under the %d%% kept for the jobs running", free, total, int(memoryFloor*100))
-	}
-	return true, ""
+	return !ok || free >= memoryFloor*total
 }
 
 // cargoBudget is the jobs number for one build: the whole budget. When
-// several jobs run, they divide it between them through the shared pool of
-// tokens. Nothing about the machine is measured: no reading can lower,
+// several jobs run, the broker divides it between them through their pools
+// of tokens. Nothing about the machine is measured: no reading can lower,
 // delay or fail a build.
 func cargoBudget(pooled bool) M {
 	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow(),

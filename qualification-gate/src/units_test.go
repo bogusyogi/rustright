@@ -120,9 +120,64 @@ func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
 	if budget["jobs"] != budget["budget"] || budget["shared_pool"] != true {
 		t.Fatalf("a job is offered the whole budget from the pool: %v", budget)
 	}
-	// Admission is by what is free, not by a fixed number of jobs.
-	if ok, why := roomForAnother(budgetNow()); ok {
-		t.Fatalf("a job was admitted with every core in the budget taken: %q", why)
+}
+
+// The allowance is a sum the broker keeps (D41): one compiler for each
+// running job and the tokens in its pool, never more than the budget
+// together. A job that ends holding tokens takes none of them with it.
+func TestTheAllowanceIsASumTheBrokerKeeps(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the pools are read here as files; the acceptance tests cover Windows")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	s := newScheduler()
+	s.budget = 6
+	total := func() (sum int) {
+		for id := range s.held {
+			n, _ := num(s.held, id)
+			sum += 1 + int(n)
+		}
+		return sum
+	}
+	one, two := M{"id": "job-1"}, M{"id": "job-2"}
+	for _, id := range []string{"job-1", "job-2"} {
+		s.pools[id], _ = openPool(id, true)
+		s.held[id] = 0.0
+	}
+	s.dispatch([]M{one, two})
+	if total() != 6 {
+		t.Fatalf("two jobs on a budget of six hold %d places: %v", total(), s.held)
+	}
+	// job-1's compilers take every token it has; job-2 uses none of its own.
+	n, _ := num(s.held, "job-1")
+	if got := s.pools["job-1"].idle(int(n)); got != int(n) {
+		t.Fatalf("job-1 could take %d of its %d tokens", got, int(n))
+	}
+	s.held["job-1"] = n // the broker took none back: they are in use
+	for i := 0; i < 4; i++ {
+		s.dispatch([]M{one, two})
+		if total() > 6 {
+			t.Fatalf("the allowance was passed: %d places for a budget of six: %v", total(), s.held)
+		}
+		s.pools["job-1"].idle(6) // job-1's compilers take what it is given
+	}
+	// What job-2 left unused went to job-1, which uses it.
+	if n1, _ := num(s.held, "job-1"); int(n1) != 4 || total() != 6 {
+		t.Fatalf("the tokens job-2 left unused did not go to job-1: %v", s.held)
+	}
+	// job-1 is killed with its tokens in use. Nothing comes back by itself,
+	// and job-2 still gets the whole budget.
+	s.dispatch([]M{two})
+	if n, _ := num(s.held, "job-2"); int(n) != 5 || total() != 6 {
+		t.Fatalf("after job-1 ended, job-2 holds %v of the 5 tokens there are: %v", n, s.held)
+	}
+	// With job-2's compilers using all of it, there is no place for another job.
+	n, _ = num(s.held, "job-2")
+	s.pools["job-2"].idle(int(n))
+	s.held["job-2"] = n
+	if free := s.share([]M{two}); free != 0 {
+		t.Fatalf("%d places were counted free with the whole budget in use", free)
 	}
 }
 
@@ -435,15 +490,21 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	t.Setenv("GIT_DIR", "/nowhere")
 	t.Setenv("GATE_LEASE", "abc")
 	t.Setenv("CARGO_TARGET_DIR", "/nowhere/target")
-	t.Setenv("GATE_TEST_OTHER", "kept")
+	t.Setenv("GATE_TEST_OTHER", "not declared")
+	t.Setenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", "1")
+	t.Setenv("CC", "some-compiler")
 	env := stepEnv(nil)
-	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_LEASE", "CARGO_TARGET_DIR"} {
+	// Nothing of the caller's shell reaches a step but the machine's own variables.
+	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_LEASE", "CARGO_TARGET_DIR", "GATE_TEST_OTHER", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "CC"} {
 		if _, has := env[name]; has {
 			t.Errorf("%s was passed on", name)
 		}
 	}
-	if env["GATE_TEST_OTHER"] != "kept" {
-		t.Error("an unrelated variable was dropped")
+	if env["PATH"] == "" && env["Path"] == "" {
+		t.Error("PATH was dropped")
+	}
+	if env = stepEnv([]string{"gate_test_other"}); env["GATE_TEST_OTHER"] != "not declared" {
+		t.Error("a declared variable was dropped")
 	}
 	env = stepEnv([]string{"RUSTFLAGS", "GATE_LEASE", "CARGO_TARGET_DIR"})
 	if env["RUSTFLAGS"] != "--cfg shell" {
@@ -713,7 +774,7 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 		t.Fatalf("an ended lease was let through: %q", why)
 	}
 	// This process's parent is above it in its tree; a stranger is not.
-	if !inTree(os.Getppid(), false) || inTree(os.Getpid()+1000000, false) {
+	if !inTree(os.Getppid()) || inTree(os.Getpid()+1000000) {
 		t.Fatal("ancestry is not read right")
 	}
 }
@@ -1595,7 +1656,7 @@ func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	_ = writeJSON(testingPath("job-7"), M{"id": "job-7", "repo_key": "rk", "workspace": "ws"})
-	(&scheduler{tokens: "x"}).dispatch(make([]M, budgetNow()))
+	newScheduler().dispatch([]M{{"id": "job-8"}})
 	if !isFile(p("jobs", "job-7", "result.json")) || exists(testingPath("job-7")) {
 		t.Fatal("the dead test runner was left holding its workspace")
 	}

@@ -82,6 +82,14 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
 - Every compile step must use the release profile. A list that asks for
   another profile is refused when it is loaded, and a script that tries is
   refused at the compiler.
+- **What a step is given of the environment.** A step gets the machine's own
+  variables (where programs, the user's folders and the temporary folder are,
+  `CARGO_HOME`, `RUSTUP_HOME`, proxy and certificate settings) and what the
+  gate sets itself. Nothing else of whoever started the gate reaches it: a
+  shell, a login service and a CI runner differ in everything beyond that, and
+  a build must not. A variable a build needs is named under `"env"` in the step
+  list. Its value is then passed on, and it is part of every cache key, so a
+  change to it is a planned rebuild and not a surprise.
 
 ## The exact commit, in the gate's own copy
 
@@ -107,14 +115,22 @@ commit asked for.
   reads. If none of those changed, its earlier pass stands. When it does run, it
   runs once. Deterministic means pinned tools on the exact files of the commit,
   not a second run (`DECISIONS.md` G2).
-- **A permanent build folder** is reused only if every file in it still has the
-  size, time and mode it was left with, and the build's own products (every
-  file outside Cargo's `deps`, `build`, `incremental` and `.fingerprint`) still
-  have the same SHA-256 (`DECISIONS.md` G3). Cargo's copies of what it built,
-  the files beside `deps` and in `examples`, need only be there: any later
-  cargo command copies its own variant there again (rustright#5). The folder
-  is checked step by step: a file changed or gone voids only the step that
-  last wrote it, or every step when no step is on record for it.
+- **A permanent build folder** belongs to Cargo. The gate keeps a record of
+  what each of its steps wrote there outside Cargo's working folders: the
+  step's products. A product is reused only if it still has the size, time,
+  mode and SHA-256 it was left with (`DECISIONS.md` G3). Cargo's copies of what
+  it built, the files beside `deps` and in `examples`, need only be there: any
+  later cargo command copies its own variant there again (rustright#5). A
+  product changed or gone voids only the step that wrote it.
+  - **Cargo's working folders** (`deps`, and `build`, `incremental` and
+    `.fingerprint` beside it) are not on record. Cargo judges them whenever it
+    runs, and the rebuild stop below judges what Cargo then does.
+  - **A file no step wrote** is nobody's product: a tool's report, an editor's
+    scratch file, something left by hand. It can change, be rewritten or
+    disappear, and nothing is run again for it.
+  - What is given up: a file inside Cargo's working folders that is changed by
+    hand is not noticed until Cargo next runs there. What the gate hands on is
+    not taken from those folders but from its own store, checked by SHA-256.
 - **A Class B or build step** is keyed on its inputs: its command, and the
   workspace's `reads`, or its own `reads` when it declares them. Its stored
   pass is used only if the outputs it produced are still there and still
@@ -139,14 +155,27 @@ workspace can be rebuilt deliberately instead of by accident.
 
 ## Sharing the machine
 
-- **One job per workspace.** A second request for the same repository,
-  workspace and stage is refused as `busy`, and the answer names the job that
-  holds it. Nothing is queued. The caller waits, or cancels that job by name.
+- **One job per workspace.** Another commit for a workspace that has a job
+  queued, running or testing queues behind it (`DECISIONS.md` G12). The same
+  request again, same commit and stage, is answered `busy` with the job that
+  holds it: the caller waits for that job, or cancels it by name.
 - **Different workspaces run side by side.** The broker starts another job
   while there are cores in the budget and at least 20% of memory is free.
-- **One pool of compile tokens.** Every running job's Cargo draws from the same
-  jobserver pool, so two builds together use the machine's cores once, not
-  twice.
+- **The allowance is a sum the broker keeps.** The budget is 80% of the cores,
+  rounded down (D41). Every running job has one compiler of its own, the one
+  Cargo runs without asking, and a pool of tokens (a jobserver) that only the
+  broker fills. A job's own compiler and its tokens, added up over the jobs
+  running, are never more than the budget. A job alone is given all of it.
+  - **Nothing has to be handed back.** The broker counts what it gave each job.
+    When a job ends, however it ends (finished, cancelled, its runner killed),
+    it is no longer counted, and all it held goes to the others at once.
+  - **Unused tokens move on.** At every pass the broker takes back the tokens a
+    job has lying unused and deals them out again in turn, so a job with
+    nothing to compile does not keep capacity from one that has.
+  - **Another job starts** only when a place in the budget is free, and at least
+    20% of memory is.
+  - **Native build tools** run on their job's own place, or on the place Cargo
+    gave the build script that started them. They take no token of their own.
 - **Checks and test runs hold no compile capacity.**
 - **Nothing is cancelled automatically.** Only `gate cancel <job>` stops a job.
 
@@ -252,7 +281,7 @@ end on it until it has a result.
 | `service.go` | The gate service. |
 | `classa.go`, `blueprint.go` | The Class A checks and the optional Blueprint check. |
 | `pipeline.go`, `cache.go` | Admission of a request, and what may be reused. |
-| `broker.go` | Starting jobs, workspace ownership, runners, the token pool. |
+| `broker.go` | Starting jobs, workspace ownership, runners, the machine's allowance. |
 | `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |
 | `commit.go`, `setup.go` | The gate's copies of a commit. |
 | `config.go`, `sign.go` | Step lists and their signatures. |
@@ -264,6 +293,9 @@ end on it until it has a result.
 
 ## Tests
 
+- `lab/`: the referee. The gate against plain Cargo on random repositories and
+  random events, with nothing expected by hand; `lab/README.md` says what it
+  holds the gate to and how a failing seed is replayed.
 - `src/*_test.go`: unit tests, and a scope test that pins the commands, the
   settings and the size of the source.
 - `acceptance/`: tests that drive the built program with real Git and real

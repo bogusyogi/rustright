@@ -70,6 +70,8 @@ class util:
 
     @staticmethod
     def write_json(path, obj):
+        if os.path.basename(os.path.dirname(path)) == "owner":
+            obj = declared(obj)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = "%s.tmp.%d" % (path, os.getpid())
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -143,6 +145,27 @@ class commit:
 
 PY = '"%s"' % sys.executable
 
+
+def declared(cfg):
+    """A step list with the tests' ledger named under "env". A step is given
+    only the machine's own variables and the ones its step list declares, and
+    the tests' steps write to the ledger."""
+    if isinstance(cfg, dict) and "GATE_TEST_LEDGER" not in cfg.get("env", []):
+        cfg = dict(cfg, env=list(cfg.get("env", [])) + ["GATE_TEST_LEDGER"])
+    return cfg
+
+
+class TestEnv(dict):
+    """The tests' environment. How long a toy step sleeps is not a variable a
+    step list declares (its value would be part of every key): setting it here
+    writes it to a file beside the ledger, which the toy step reads."""
+
+    def __setitem__(self, name, value):
+        if name == "GATE_TEST_SLEEP":
+            with open(self["GATE_TEST_LEDGER"] + ".sleep", "w") as fh:
+                fh.write(value)
+        super().__setitem__(name, value)
+
 # The ledger is the independent concurrent-execution witness. Windows append
 # streams do not guarantee atomic records across processes.
 LEDGER_PY = """import json, os, sys, time
@@ -170,7 +193,8 @@ if bad:
 STEP_PY = LEDGER_PY + """label, src = sys.argv[1], sys.argv[2]
 start = time.time()
 text = open(src).read()
-time.sleep(float(os.environ.get("GATE_TEST_SLEEP", "0.4")))
+asked = os.environ["GATE_TEST_LEDGER"] + ".sleep"
+time.sleep(float(open(asked).read() if os.path.exists(asked) else "0.4"))
 target = os.environ["CARGO_TARGET_DIR"]
 os.makedirs(target, exist_ok=True)
 open(os.path.join(target, label + ".out"), "w").write(text)
@@ -220,9 +244,9 @@ class Base(unittest.TestCase):
         open(self.ledger, "w").close()
         # Most tests keep the step list in the commit, which the gate only
         # accepts when it is started with GATE_OWNER_ONLY=0.
-        self.env = dict(os.environ, GATE_HOME=self.home,
-                        GATE_TEST_LEDGER=self.ledger, GATE_OWNER_ONLY="0",
-                        CARGO_NET_OFFLINE="true")
+        self.env = TestEnv(os.environ, GATE_HOME=self.home,
+                           GATE_TEST_LEDGER=self.ledger, GATE_OWNER_ONLY="0",
+                           CARGO_NET_OFFLINE="true")
         self.procs = {}
         self.binary = GATE
         os.environ["GATE_HOME"] = self.home
@@ -245,6 +269,11 @@ class Base(unittest.TestCase):
             return fh.read()
 
     def write(self, rel, text):
+        if rel == "gate.json":
+            try:
+                text = json.dumps(declared(json.loads(text)), indent=1)
+            except ValueError:
+                pass  # a list broken on purpose is written as it is
         path = os.path.join(self.repo, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", newline="\n") as fh:
@@ -552,11 +581,12 @@ class TheFiveTests(Base):
         self.assertGreaterEqual(after[0]["started"], results[0]["ended"])
         self.assertEqual(len([s for s in steps if s["label"] == "ws1-b"]), 1)
         self.assertEqual(len([s for s in steps if s["label"] == "ws1-pack"]), 1)
-        # one pool for every job, and each job may use the whole budget from it
+        # each job has a pool of its own, which the broker fills from the one
+        # budget, and a job alone may be given all of it
         self.assertTrue(results[0]["budget"]["shared_pool"])
         pools = {s["tokens"] for s in steps}
-        self.assertEqual(len(pools), 1)
-        self.assertTrue(pools.pop().startswith("--jobserver-auth="))
+        self.assertGreaterEqual(len(pools), 2)
+        self.assertTrue(all(pool and pool.startswith("--jobserver-auth=") for pool in pools), pools)
         self.assertEqual({s["jobs"] for s in steps}, {"2"})
         self.assertNotEqual(first[0]["target"], second[0]["target"])
 
@@ -1848,7 +1878,7 @@ fn main() {
             "workspaces": [{"id": ws, "dir": ws, "reads": [ws],
                             "b": ["cargo check --workspace --offline --release"]} for ws in ("wa", "wb")]}))
         self.commit_all("two workspaces of six crates each")
-        # a budget of two: one token in the pool, and one compiler of its own per job
+        # a budget of two and two jobs: one compiler of its own for each, and no token to spare
         self.env.update(RUSTC_WRAPPER=wrapper, WRAPLOG=log,
                         GATE_CORE_SHARE=str(2.01 / os.cpu_count()))
         self.start_services()
@@ -1867,10 +1897,10 @@ fn main() {
             now += change
             peak = max(peak, now)
         self.assertEqual(len(events), 24)                 # twelve crates, each compiled once
-        # Without the pool each job would run two compilers: four at once.
-        # With it: one each, plus the single token they share.
-        self.assertGreaterEqual(peak, 2)
-        self.assertLessEqual(peak, 3)
+        # Without the pools each job would run two compilers: four at once.
+        # With them: one each while both jobs run, two for the one that is
+        # left when the other has ended. Never more than the budget (D41).
+        self.assertEqual(peak, 2)
         spans = [(r["started"], r["ended"]) for r in results]
         self.assertTrue(spans[0][0] < spans[1][1] and spans[1][0] < spans[0][1],
                         "the two jobs did not run at the same time")

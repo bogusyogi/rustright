@@ -42,18 +42,13 @@ func isLeaseName(s string) bool {
 func leased() bool { _, why := liveLease("compile"); return why == "" }
 
 // inTree: this process descends from root, the command a gate step started
-// (the gate recorded it). With native, only when a native tool started this
-// one inside the step: that tool already holds the token for both.
-func inTree(root int, native bool) bool {
+// (the gate recorded it).
+func inTree(root int) bool {
 	for pid, hops := os.Getpid(), 0; pid > 1 && hops < 64; hops++ {
-		parent, name := procOf(pid)
-		if native && pid != os.Getpid() && isNativeTool(strings.TrimSuffix(strings.ToLower(filepath.Base(name)), ".exe")) {
+		if pid == root {
 			return true
 		}
-		if pid == root {
-			return !native
-		}
-		pid = parent
+		pid, _ = procOf(pid)
 	}
 	return false
 }
@@ -73,7 +68,7 @@ func liveLease(op string) (M, string) {
 	switch {
 	case !isLeaseName(name) || lease == nil:
 		return nil, "no live lease: only a running gate step may ask"
-	case !inTree(int(root), false):
+	case !inTree(int(root)):
 		return nil, "the asker is not inside the process tree of the step this lease was given to"
 	case !strings.Contains(" "+strings.Join(stringsOf(lease["ops"]), " ")+" ", " "+op+" "):
 		return nil, fmt.Sprintf("the step running now (%s) is not allowed to %s", str(lease, "stage"), op)

@@ -629,6 +629,7 @@ func cmdCI(args []string) int {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	scheduler.share(nil) // closes the pools of the jobs that have ended
 	if cancelled {
 		return final(exitTimeout, "timeout")
 	}

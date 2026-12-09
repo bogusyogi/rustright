@@ -3,72 +3,50 @@
 package main
 
 import (
-	"fmt"
-	"os"
-	"strings"
 	"syscall"
 	"unsafe"
 )
 
 // The same pool as tokens_unix.go, as a named semaphore, which is the form
-// cargo reads on Windows.
-type tokenPool struct {
-	handle syscall.Handle
-	count  int
-}
-
-var createSemaphore = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateSemaphoreW")
-
-func newTokenPool() *tokenPool { return &tokenPool{} }
-
-func (t *tokenPool) fresh(n int) string {
-	if t.handle != 0 {
-		_ = syscall.CloseHandle(t.handle)
-		t.handle = 0
-	}
-	t.count++
-	name := fmt.Sprintf("simple-gate-tokens-%d-%d", os.Getpid(), t.count)
-	ptr, err := syscall.UTF16PtrFromString(name)
-	if err != nil {
-		return ""
-	}
-	h, _, _ := createSemaphore.Call(0, uintptr(n), uintptr(max(n, 1)), uintptr(unsafe.Pointer(ptr)))
-	if h == 0 {
-		return ""
-	}
-	t.handle = syscall.Handle(h)
-	return name
-}
-
-// adopt: a restarted broker does not know the old pool's name. Jobs already
-// running keep it; new jobs wait until none is running and a new pool is made.
-func (t *tokenPool) adopt() string { return "" }
+// cargo reads on Windows. The name is the job's, so a broker that starts
+// again finds the pools of the jobs still running.
+type jobPool struct{ handle syscall.Handle }
 
 var (
-	openSemaphore    = syscall.NewLazyDLL("kernel32.dll").NewProc("OpenSemaphoreW")
+	createSemaphore  = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateSemaphoreW")
 	releaseSemaphore = syscall.NewLazyDLL("kernel32.dll").NewProc("ReleaseSemaphore")
 )
 
-// takeToken takes one token from the pool named in a jobserver flag and
-// returns what puts it back. No pool named: nothing to take.
-func takeToken(flags string) (func(), error) {
-	_, name, named := strings.Cut(flags, "--jobserver-auth=")
-	if !named {
-		return func() {}, nil
-	}
-	pool, _, _ := strings.Cut(strings.TrimSpace(name), " ")
-	ptr, err := syscall.UTF16PtrFromString(pool)
+// openPool opens a job's pool, empty when the job is new. CreateSemaphore
+// opens the one of that name when it is already there.
+func openPool(job string, fresh bool) (*jobPool, string) {
+	name := "simple-gate-tokens-" + job
+	ptr, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
-		return nil, err
+		return nil, ""
 	}
-	// SYNCHRONIZE | SEMAPHORE_MODIFY_STATE
-	h, _, err := openSemaphore.Call(0x00100002, 0, uintptr(unsafe.Pointer(ptr)))
+	h, _, _ := createSemaphore.Call(0, 0, 4096, uintptr(unsafe.Pointer(ptr)))
 	if h == 0 {
-		return nil, err
+		return nil, ""
 	}
-	if got, _ := syscall.WaitForSingleObject(syscall.Handle(h), syscall.INFINITE); got != 0 {
-		_ = syscall.CloseHandle(syscall.Handle(h))
-		return nil, fmt.Errorf("the pool could not be waited on")
-	}
-	return func() { _, _, _ = releaseSemaphore.Call(h, 1, 0); _ = syscall.CloseHandle(syscall.Handle(h)) }, nil
+	return &jobPool{syscall.Handle(h)}, name
 }
+
+func (t *jobPool) give(n int) {
+	if n > 0 {
+		_, _, _ = releaseSemaphore.Call(uintptr(t.handle), uintptr(n), 0)
+	}
+}
+
+// idle takes back up to n tokens no compiler is using, and says how many.
+func (t *jobPool) idle(n int) (got int) {
+	for got < n {
+		if event, _ := syscall.WaitForSingleObject(t.handle, 0); event != 0 {
+			break
+		}
+		got++
+	}
+	return got
+}
+
+func (t *jobPool) close() { _ = syscall.CloseHandle(t.handle) }

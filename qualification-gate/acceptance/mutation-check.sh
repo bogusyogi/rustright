@@ -31,7 +31,7 @@ mutate() { # name, file, sed expression, test names, test file (test_fixes.py un
 }
 mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' Fixes.test_a_changed_policy_file_is_not_answered_with_a_stale_pass
 mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' Fixes.test_a_queued_job_is_not_refused_because_another_commit_was_checked
-mutate environment run.go 's/if ownEnv\[upper\] || (dropEnv\[upper\] \&\& !keep\[upper\]) {/if ownEnv[upper] \&\& false {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
+mutate environment run.go 's/ || ownEnv\[upper\] || !(machineEnv\[upper\] || keep\[upper\]) {/ {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
 mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
 mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.check.ID\] = changed$/\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)/' Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice
 mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
@@ -60,7 +60,7 @@ mutate failed-compile-keeps-its-mark audit.go 's/^\tif delete(marks, ident); pas
 mutate surprise-keeps-the-other-marks audit.go 's/_ = writeJSON(marksPath, M{})/delete(marks, ident); _ = writeJSON(marksPath, marks)/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
-mutate one-job-at-a-time broker.go 's/^\t\troom, _ = roomForAnother(len(running))$/\t\troom = false/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
+mutate one-job-at-a-time broker.go 's/^\tif free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served
 mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' Integrity.test_a_build_step_that_changes_the_commits_files_fails
@@ -109,7 +109,7 @@ mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\&
 mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = sha256Hex(raw)/found[rel] = len(raw)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
 mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
 # RR-3: caller-bound authority.
-mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root), false):$/\tcase false \&\& !inTree(int(root), false):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
+mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root)):$/\tcase false \&\& !inTree(int(root)):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
 mutate any-step-may-sign standin.go 's/"ops": \[\]string{either(len(step.Signs) > 0, "sign", "compile")}}/"ops": []string{"sign", "compile"}}/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
 mutate signer-not-checked-before-it-runs broker.go 's/if got := sha256Hex(raw); err != nil || got != step.Signs\[i+1\] {/if got := sha256Hex(raw); err != nil \&\& got != step.Signs[i+1] {/' CallerBoundAuthority.test_a_signing_program_that_is_not_the_sealed_one_does_not_run
 mutate interpreter-not-checked broker.go 's/for i := 0; i+1 < len(step.Signs); i += 2 {/for i := len(step.Signs) - 2; i+1 < len(step.Signs); i += 2 {/' CallerBoundAuthority.test_an_interpreter_that_is_not_the_pinned_one_does_not_run
@@ -127,8 +127,10 @@ mutate class-a-verdict-not-bound receipt.go 's/"classA": verdict, "classASha256"
 # RR-7 (a) and (b): native build tools.
 mutate native-tool-without-a-lease native.go 's/^\t\tif why != "" {$/\t\tif false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
-mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if false \&\& root == 0 {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
-mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if os.Getenv("CARGO_PKG_NAME") == "" \&\& root == root {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+# The allowance is a sum the broker keeps (D41): a job's own compiler is counted, an ended job is not, and unused tokens move on.
+mutate own-place-not-counted broker.go 's/^\t\tfree -= 1 + int(n)$/\t\tfree -= int(n)/' TestTheAllowanceIsASumTheBrokerKeeps unit
+mutate ended-job-still-counted broker.go 's/^\t\t\tdelete(s.held, id)$/\t\t\t_ = id/' TestTheAllowanceIsASumTheBrokerKeeps unit
+mutate unused-tokens-not-taken-back broker.go 's/^\t\t\tn -= float64(s.pools\[id\].idle(int(n)))$/\t\t\t_ = n/' TestTheAllowanceIsASumTheBrokerKeeps unit
 mutate native-stand-ins-call-each-other native.go 's/ \&\& !isFile(standins) {/ \&\& standins != "" {/' TestNativeStandInsOfTwoHomesDoNotCallEachOther unit
 mutate response-files-not-read standin.go 's/^\targs = expanded(args)$/\t_ = expanded/' TestTheStandInReadsResponseFiles unit
 # The gate's copy is the commit, and the rebuilds the gate itself causes are expected.
@@ -155,7 +157,6 @@ mutate receipt-signed-without-its-tree receipt.go 's/^\t\treturn fmt.Errorf("the
 mutate receipt-signed-without-its-verdict receipt.go 's/err != nil || digest == "" || sha256Hex(raw) != digest {/false \&\& (err != nil || digest == "" || sha256Hex(raw) != digest) {/' TestAReceiptIsNotSignedWithoutItsTreeOrItsVerdict unit
 mutate cancelled-job-still-started broker.go 's/^\t} else if !remove(path) {$/\t} else if remove(path) \&\& false {/' TestAJobCancelledAsItIsChosenIsNotStarted unit
 mutate second-request-refused-during-class-a service.go 's/^\t\tlock.Lock()$/\t\tif !lock.TryLock() { return M{"status": "busy"} }/' WaitingNotRefusing.test_a_request_made_while_another_is_in_class_a_waits_and_queues
-mutate empty-pool-on-a-budget-of-one broker.go 's/s.pool.fresh(max(budgetNow()-1, 1))/s.pool.fresh(budgetNow()-1)/' NativeBuildTools.test_a_native_tool_runs_on_a_budget_of_one
 mutate unqueued-job-given-an-id pipeline.go 's/return either(err == nil, id, ""), err/_ = err; return id, nil/' TestAJobThatCannotBeQueuedIsNotGivenAnID unit
 mutate dead-test-runner-settled-only-with-room broker.go 's/^\ttestsRunning() \/\/ settles/\t\/\/ settles/' TestADeadTestRunnerIsSettledWhileTheMachineIsFull unit
 mutate renamed-by-a-rebuilt-dependency-refused standin.go 's/^\t\tlast = since$/\t\tlast = time.Now()/' TestTheStandInAccountsForARebuildOrRefusesIt unit
@@ -183,6 +184,9 @@ mutate cargo-copies-stamped-sample pipeline.go 's/^\t\treturn "a copy Cargo make
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
 mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' NativeBuildTools.test_swiftpm_is_a_native_build_tool_too
 mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' EachStepItsOwn.test_a_changed_product_reruns_only_the_step_that_made_it
+# Only what a step itself wrote is its product; Cargo's working folders are Cargo's.
+mutate what-was-there-before-is-a-product broker.go 's/^\t\t\tbefore, _ := fileEvidence(target, false) .*$/\t\t\tbefore := M{}/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
+mutate cargos-working-files-on-record pipeline.go 's/ || name == "deps" ||$/ ||/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
 mutate package-commands-key-the-tests pipeline.go 's/for _, class := range classes\[:2\] {/for _, class := range classes[:3] {/' EachStepItsOwn.test_a_package_command_changed_does_not_rerun_the_tests
 mutate a-steps-reads-ignored pipeline.go 's/return either(len(s.Reads) > 0, s.Reads, ws.Reads)/return either(false, s.Reads, ws.Reads)/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it
 mutate tests-not-keyed-on-what-built-them pipeline.go 's/if class == "test" \&\& !slices.Contains(reads, path) {/if false \&\& !slices.Contains(reads, path) {/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -204,8 +205,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target,
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never")
 	if tokens != "" {
-		// Every compiler this job starts draws from the one pool all
-		// running jobs share.
+		// Cargo runs one compiler of its own and one more for each token in this job's pool.
 		env["CARGO_MAKEFLAGS"] = "--jobserver-auth=" + tokens
 	}
 	wrapper := standinPath()
@@ -222,6 +222,20 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
 			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, "workspace:"+wsID, notePid)
 		failed = !ok
+		// What a setup step made again is rewritten too: a crate that embeds it rebuilds, as expected.
+		made := []string{}
+		for n, entry := range report {
+			outs, _ := stringList(readJSON(filepath.Join(base, "setup", wsID, fmt.Sprintf("%d.json", n+1)))["produced"])
+			for _, rel := range append(outs, ws.Setup[n].Outputs...) {
+				_ = filepath.Walk(filepath.Join(cwd, filepath.FromSlash(rel)), func(path string, info os.FileInfo, err error) error {
+					if rel, rerr := filepath.Rel(src, path); err == nil && rerr == nil && !info.IsDir() && entry["status"] == "pass" {
+						made = append(made, filepath.ToSlash(rel))
+					}
+					return nil
+				})
+			}
+		}
+		noteSync(base, made, true)
 	}
 	// The lease is what lets the compiler stand-in compile. It exists only
 	// while this job's steps run.
@@ -309,6 +323,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			remove(cachePath(step.Key))
+			before, _ := fileEvidence(target, false) // what is there before the step: not its products
 			want, lease := expected(base, ws, step), env["GATE_LEASE"]
 			if why := sealedSigner(step); why != "" {
 				entry["status"], entry["reason"], entry["tail"] = "fail", "not-the-sealed-signer", why
@@ -373,23 +388,28 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					last = M{}
 				}
 				last[step.Name] = step.Key
-				files, err := fileEvidence(target, false)
-				before, _ := last["files"].(M)
+				after, err := fileEvidence(target, false)
+				files, _ := last["files"].(M)
 				owners, _ := last["owners"].(M)
-				owners = either(owners == nil, M{}, owners)
-				for rel, v := range files { // what this step wrote is its own
-					if !reflect.DeepEqual(before[rel], v) {
-						owners[rel] = step.Name
+				files, owners = either(files == nil, M{}, files), either(owners == nil, M{}, owners)
+				for rel := range files { // a record of Cargo's working files, from an older gate, goes; so does what is gone
+					if _, there := after[rel]; !there {
+						delete(files, rel)
+						delete(owners, rel)
 					}
 				}
-				for _, other := range steps { // a step whose output this one rewrote is no longer built here
-					for _, out := range other.Outputs {
-						for rel, v := range files {
-							if other.Name != step.Name && (rel == out || strings.HasPrefix(rel, out+"/")) && !reflect.DeepEqual(before[rel], v) {
+				for rel, v := range after { // what this step wrote is its own, and only that is on record
+					if reflect.DeepEqual(before[rel], v) {
+						continue
+					}
+					for _, other := range steps { // a step whose output this one rewrote is no longer built here
+						for _, out := range other.Outputs {
+							if other.Name != step.Name && (rel == out || strings.HasPrefix(rel, out+"/")) {
 								delete(last, other.Name)
 							}
 						}
 					}
+					files[rel], owners[rel] = v, step.Name
 				}
 				if err == nil {
 					last["files"], last["owners"] = files, owners
@@ -408,6 +428,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
 				entry["tail"] = either(problem != "", problem, logTail(logPath))
+				if marker := filepath.Join(target, ".gate-last-built.json"); step.Class == "test" && strings.Contains(str(entry, "tail"), "compiler admission refused") {
+					last := readJSON(marker) // what the tests needed is not built: the next request asks Cargo again
+					_ = writeJSON(marker, M{"files": last["files"], "owners": last["owners"]})
+				}
 			}
 		}
 		report = append(report, entry)
@@ -696,39 +720,93 @@ func settle() []M {
 }
 
 // One dispatcher for resident and one-shot operation. No CI-only scheduling rules.
+// The allowance is a sum the broker keeps: each running job has one compiler
+// of its own (cargo runs it without asking) and the tokens the broker put in
+// its pool, never more than the budget together (D41). A job that ends,
+// however it ends, is no longer counted: nothing has to be handed back.
 type scheduler struct {
-	pool   *tokenPool
-	tokens string
-	used   bool
+	budget int
+	pools  map[string]*jobPool
+	held   M // job: the tokens the broker gave it and has not taken back
+	turn   int
 }
 
 func newScheduler() *scheduler {
-	s := &scheduler{pool: newTokenPool(), used: true}
-	if len(settle()) > 0 {
-		s.tokens = s.pool.adopt()
-	}
-	return s
+	held := readJSON(p("state", "grants.json"))
+	return &scheduler{budget: budgetNow(), pools: map[string]*jobPool{}, held: either(held == nil, M{}, held)}
 }
-func (s *scheduler) dispatch(running []M) bool {
-	testsRunning() // settles a test runner that died, also when there is no room
-	if len(running) == 0 && s.used {
-		clearLeases()
-		s.tokens = s.pool.fresh(max(budgetNow()-1, 1)) // a native tool needs one, also on a budget of one
-		s.used = false
-	}
-	room := len(running) == 0
-	if !room && s.tokens != "" {
-		room, _ = roomForAnother(len(running))
-	}
-	if room {
-		if q := nextJob(running); q != "" {
-			dispatchJob(q, s.tokens)
-			s.used = true
-			return true
+
+// share counts what the running jobs hold, after taking back every token
+// that lies unused, and answers what is free.
+func (s *scheduler) share(running []M) int {
+	live := map[string]bool{}
+	for _, job := range running {
+		id := str(job, "id")
+		live[id] = true
+		if _, known := s.pools[id]; !known { // running since before this broker started
+			s.pools[id], _ = openPool(id, false)
+			if _, counted := s.held[id]; s.pools[id] == nil || !counted {
+				s.held[id] = either(s.pools[id] == nil, float64(s.budget-1), 0) // no pool: its cargo counts for itself, to the whole budget
+			}
 		}
 	}
-	return false
+	free := s.budget
+	for id := range s.held {
+		if !live[id] {
+			if s.pools[id] != nil {
+				s.pools[id].close()
+			}
+			delete(s.pools, id)
+			delete(s.held, id)
+			continue
+		}
+		n, _ := num(s.held, id)
+		if s.pools[id] != nil {
+			n -= float64(s.pools[id].idle(int(n)))
+		}
+		s.held[id] = n
+		free -= 1 + int(n)
+	}
+	return free
 }
+
+func (s *scheduler) dispatch(running []M) bool {
+	testsRunning() // settles a test runner that died, also when there is no room
+	was := digestOf(s.held)
+	free, started := s.share(running), false
+	if free > 0 && (len(running) == 0 || roomForAnother()) {
+		if q := nextJob(running); q != "" {
+			id := strings.TrimSuffix(filepath.Base(q), ".json")
+			pool, auth := openPool(id, true)
+			if pool != nil || len(running) == 0 {
+				s.pools[id], s.held[id] = pool, either(pool == nil, float64(s.budget-1), 0)
+				free -= 1 + int(s.held[id].(float64))
+				dispatchJob(q, auth)
+				started = true
+			}
+		}
+	}
+	// What is free goes to the running jobs in turn; unused, it is taken back at the next pass.
+	ids := []string{}
+	for id, pool := range s.pools {
+		if pool != nil {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for ; free > 0 && len(ids) > 0; free-- {
+		id := ids[s.turn%len(ids)]
+		s.turn++
+		n, _ := num(s.held, id)
+		s.pools[id].give(1)
+		s.held[id] = n + 1
+	}
+	if digestOf(s.held) != was {
+		_ = writeJSON(p("state", "grants.json"), s.held)
+	}
+	return started
+}
+
 func brokerServe() int {
 	ensureHome()
 	lock := &OsLock{path: p("state", "broker.lock")}
@@ -743,7 +821,7 @@ func brokerServe() int {
 	scheduler := newScheduler()
 	for !stopping.Load() {
 		if !scheduler.dispatch(settle()) {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	// Jobs in hand keep running in their runners and write their own results.

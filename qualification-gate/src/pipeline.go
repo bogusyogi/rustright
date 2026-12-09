@@ -131,10 +131,13 @@ func fileEvidence(root string, content bool) (M, error) {
 		if err != nil {
 			return err
 		}
-		// Not products: the gate's marker, and Cargo's scratch folder for tests
+		// Not products: the gate's marker, and what is Cargo's own. Its working
+		// folders (deps, and build, incremental and .fingerprint beside it) are
+		// for Cargo to judge whenever it runs; its scratch folder for tests
 		// (CARGO_TARGET_TMPDIR), its --timings report and its note of the
-		// compiler, all rewritten by the test step's own cargo command.
-		if !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings") {
+		// compiler are rewritten by any cargo command.
+		if name := info.Name(); !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings" || name == "deps" ||
+			((name == "build" || name == "incremental" || name == ".fingerprint") && isDir(filepath.Join(filepath.Dir(path), "deps")))) {
 			return filepath.SkipDir
 		}
 		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {
@@ -156,11 +159,12 @@ func fileEvidence(root string, content bool) (M, error) {
 	return files, err
 }
 
-// fileStamp is a target file's size, time and mode. The build's own
-// products, which a reused result hands on, are also checked by content;
-// Cargo's working files (deps, build, incremental, .fingerprint) are Cargo's.
-// So are its copies of what is in deps, beside deps and in examples, which a
-// later cargo command may write again: they need only be there (rustright#5).
+// fileStamp is what is recorded of a file a step wrote in the target: its
+// size, time, mode and content (G3). Cargo's copies of what is in deps, beside
+// deps and in examples, are written again by any later cargo command: they
+// need only be there (rustright#5). A record made before Cargo's working
+// folders were left to Cargo holds their files by size, time and mode; it is
+// still read, so a new gate reruns nothing an older one passed.
 func fileStamp(path, rel string, info os.FileInfo) string {
 	if dir := filepath.Dir(path); isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
 		return "a copy Cargo makes"
@@ -188,7 +192,9 @@ func fileDigest(path string) string {
 }
 
 // targetVoids names the steps whose products are no longer as they left
-// them, or says all when a changed file has no step on record.
+// them, or says all when a changed file has no step on record. Only what a
+// step itself wrote is on record: a file anything else left in the target is
+// nobody's product, and changing it or taking it away voids nothing.
 func targetVoids(root string, marker M) (void []string, all bool) {
 	files, ok := marker["files"].(M)
 	owners, _ := marker["owners"].(M)
