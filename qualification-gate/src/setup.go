@@ -70,6 +70,10 @@ func markValid(mark M, key, cwd string, outputs []string) bool {
 		(len(now) == 0 || reflect.DeepEqual(map[string]any(now), mark["outputs"]))
 }
 
+// setupID names whose setup it is, and in what toolchain and environment,
+// as every other key does.
+func (c *Config) setupID(owner string) string { return owner + "@" + digestOf(c.context()) }
+
 // setupKeys is one key per setup step. They go into the keys of the steps
 // that run in the copy, so a changed setup reruns what depends on it.
 func setupKeys(repo, sha string, steps []Step, ownerID string) ([]string, error) {

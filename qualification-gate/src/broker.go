@@ -179,7 +179,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.
 	moved := strings.TrimSpace(readText(filepath.Join(src, ".git", "HEAD"))) != sha
-	rewritten, known, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), setupKeep(repo, sha, ws.Setup, filepath.Join(base, "setup", wsID), ws.Dir, "workspace:"+wsID))
+	rewritten, known, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), setupKeep(repo, sha, ws.Setup, filepath.Join(base, "setup", wsID), ws.Dir, cfg.setupID("workspace:"+wsID)))
 	if err != nil {
 		return failNow("could not move the build copy to the commit: " + err.Error())
 	}
@@ -220,7 +220,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, "workspace:"+wsID, notePid)
+			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, cfg.setupID("workspace:"+wsID), notePid)
 		failed = !ok
 	}
 	// The lease is what lets the compiler stand-in compile. It exists only

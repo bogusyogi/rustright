@@ -159,7 +159,7 @@ func compact(inputs [][2]string) [][2]string {
 }
 
 func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
-	setup, err := setupKeys(repo, sha, cfg.Setup, "checks")
+	setup, err := setupKeys(repo, sha, cfg.Setup, cfg.setupID("checks"))
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +232,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
-	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks") {
+	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), cfg.setupID("checks")) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
 			item.hit, item.todo = false, nil
 			for _, pair := range item.listed {
@@ -477,7 +477,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks")); err != nil {
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", cfg.setupID("checks"))); err != nil {
 			return nil, err
 		}
 		if moved := copyIdentity(sha, src); moved != "" {
@@ -490,7 +490,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
-			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", nil)
+			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, cfg.setupID("checks"), nil)
 	}
 	differs := func() []string {
 		files, known := copyDiffers(repo, sha, src, index, true)

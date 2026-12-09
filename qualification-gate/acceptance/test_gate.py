@@ -1063,6 +1063,27 @@ class SetupSteps(Base):
         self.assertEqual(reply["class_a"]["counts"]["ran"], 1)
         self.assertEqual(self.setups(), ["deps", "ws", "deps", "ws"])
 
+    def test_setup_runs_again_when_its_environment_changes(self):
+        # 9 December 2026: a setup step's key held only its command and
+        # reads, so a new toolchain or variable reused what it had left.
+        self.make()
+        with open(os.path.join(self.repo, "gate.json")) as fh:
+            cfg = json.load(fh)
+        cfg["env"] = ["SETUP_FLAVOUR"]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("declare SETUP_FLAVOUR")
+        self.env["SETUP_FLAVOUR"] = "one"
+        self.start_services()
+        code, results = self.wait(self.run_json("b")[1])
+        self.assertEqual((code, self.setups()), (0, ["deps", "ws"]), results)
+        self.stop_services()
+        self.env["SETUP_FLAVOUR"] = "two"
+        self.start_services()
+        self.write("ws1/src.txt", "one, edited\n")
+        self.commit_all()
+        code, results = self.wait(self.run_json("b")[1])
+        self.assertEqual((code, self.setups()), (0, ["deps", "ws", "deps", "ws"]), results)
+
     def test_setup_runs_again_after_the_copy_is_deleted(self):
         self.make()
         self.start_services(broker=False)
