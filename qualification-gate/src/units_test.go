@@ -171,7 +171,7 @@ func cratesOf(found []M) []string {
 
 func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "src")
-	for _, dir := range []string{"core", "app", "util"} {
+	for _, dir := range []string{"core", "app", "util", "win"} {
 		_ = os.MkdirAll(filepath.Join(src, "ws", dir), 0o755)
 	}
 	s := filepath.ToSlash(src)
@@ -186,16 +186,19 @@ func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
 			"   Compiling app v0.1.0 (SRC/ws/app)\n"+
 			"       Dirty util v0.1.0 (SRC/ws/util): the file `shared/data.txt` has changed\n"+
 			"   Compiling util v0.1.0 (SRC/ws/util)\n"+
+			// Cargo on Windows names the file with backslashes
+			"       Dirty win v0.1.0 (SRC/ws/win): the file `shared\\win.txt` has changed\n"+
+			"   Compiling win v0.1.0 (SRC/ws/win)\n"+
 			"   Compiling lost v0.3.0 (SRC/ws/lost)\n"+
 			"test result: ok. 3 passed\n", "SRC", s)))
-	want := []string{"serde v1.0.0", "core_lib v0.1.0", "app v0.1.0", "util v0.1.0", "lost v0.3.0"}
+	want := []string{"serde v1.0.0", "core_lib v0.1.0", "app v0.1.0", "util v0.1.0", "win v0.1.0", "lost v0.3.0"}
 	if !reflect.DeepEqual(seen.compiled, want) {
 		t.Fatalf("compiled: %v", seen.compiled)
 	}
 	if !reflect.DeepEqual(seen.fresh, map[string]bool{"libc v0.2.1": true}) {
 		t.Fatalf("fresh: %v", seen.fresh)
 	}
-	touched := map[string]bool{"ws/core/src/lib.rs": true, "ws/shared/data.txt": true}
+	touched := map[string]bool{"ws/core/src/lib.rs": true, "ws/shared/data.txt": true, "ws/shared/win.txt": true}
 	found := unexpectedRebuilds(seen, touched, src, "ws")
 	if !reflect.DeepEqual(cratesOf(found), []string{"serde v1.0.0", "lost v0.3.0"}) {
 		t.Fatalf("unexpected: %v", found)
@@ -205,8 +208,8 @@ func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
 	}
 	// with nothing rewritten, every compile is a surprise except the one
 	// cargo puts down to a rebuilt dependency
-	if found := unexpectedRebuilds(seen, map[string]bool{}, src, "ws"); len(found) != 4 {
-		t.Fatalf("got %d, want 4: %v", len(found), found)
+	if found := unexpectedRebuilds(seen, map[string]bool{}, src, "ws"); len(found) != 5 {
+		t.Fatalf("got %d, want 5: %v", len(found), found)
 	}
 }
 

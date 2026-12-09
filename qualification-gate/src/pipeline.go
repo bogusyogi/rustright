@@ -112,8 +112,9 @@ func fileEvidence(root string, content bool) (M, error) {
 			return err
 		}
 		// Not products: the gate's marker, and Cargo's scratch folder for tests
-		// (CARGO_TARGET_TMPDIR) and its note of the compiler, both rewritten by tests.
-		if !content && info.IsDir() && rel == "tmp" {
+		// (CARGO_TARGET_TMPDIR), its --timings report and its note of the
+		// compiler, all rewritten by the test step's own cargo command.
+		if !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings") {
 			return filepath.SkipDir
 		}
 		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {

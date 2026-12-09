@@ -181,4 +181,8 @@ mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$
 # Doctests compile inside rustdoc: it is held to the lease like the compiler.
 mutate rustdoc-not-behind-standin broker.go 's/^\t\tenv\["RUSTC_WRAPPER"\], env\["RUSTDOC"\] = wrapper, wrapper$/\t\tenv["RUSTC_WRAPPER"] = wrapper/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
 mutate rustdoc-needs-no-lease standin.go 's/compile \&\& !leased() {$/compile \&\& false {/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
+# Cargo's own reports and notes in the target are not products (G3).
+mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings")/(rel == "tmp")/' StandInWithRealCargo.test_a_timings_report_written_by_the_tests_does_not_rerun_the_build test_gate.py
+mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
+mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

@@ -1627,6 +1627,40 @@ class StandInWithRealCargo(RealCargo):
         self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
         self.assertEqual(reply["cached"], ["main"])
 
+    def test_a_timings_report_written_by_the_tests_does_not_rerun_the_build(self):
+        # `--timings` writes Cargo's report into the target at the end of each
+        # cargo command, the test step's too, after the build was recorded. It
+        # is Cargo's report, not a product: the same request runs nothing again.
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["b"] = ["cargo test --workspace --locked --release --no-run --timings"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests --timings"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("timings in the b step and the tests")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        self.assertTrue(os.path.isdir(os.path.join(first["target"], "cargo-timings")))
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+
+    def test_clippy_as_the_last_compile_step_does_not_rerun_the_build(self):
+        # Cargo notes the compiler it was last run with in .rustc_info.json:
+        # clippy, then the test step's plain cargo, each write it again.
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo test --workspace --locked --release --no-run",
+                                         "cargo clippy --workspace --all-targets --locked --release -- -D warnings"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("clippy last")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        self.assertTrue(os.path.isfile(os.path.join(first["target"], ".rustc_info.json")))
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+
     def test_a_changed_feature_list_is_not_called_unexpected(self):
         # One crate's manifest can make another rebuild under new settings
         # with no source change. That is expected, so nothing is checked.
