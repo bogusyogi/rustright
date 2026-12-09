@@ -314,7 +314,7 @@ func TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched(t *testing.T) {
 	tmp := t.TempDir()
 	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
 	sync := func(sha string) ([]string, bool) {
-		rewritten, known, err := syncCopy(r.dir, sha, dest, index)
+		rewritten, known, err := syncCopy(r.dir, sha, dest, index, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1363,7 +1363,7 @@ func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(r.dir, ".git", "info", "sparse-checkout"), []byte("/a/\n"), 0o644)
 	tmp := t.TempDir()
 	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
-	if _, _, err := syncCopy(r.dir, sha, dest, index); err != nil {
+	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !isFile(filepath.Join(dest, "b", "two.txt")) {
@@ -1375,7 +1375,7 @@ func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
 	head := filepath.Join(index+".git", "HEAD")
 	old := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(head, old, old)
-	if _, _, err := syncCopy(r.dir, sha, dest, index); err != nil {
+	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := os.Stat(head); err != nil || !st.ModTime().Equal(old) {
@@ -1416,5 +1416,46 @@ func TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise(t *testing.T) {
 	}
 	if marked(check) || marked(build) {
 		t.Fatal("a surprise leaves marks, so the next run is not let through")
+	}
+}
+
+// Files the commit does not have, ignored ones included, do not survive a
+// move to another commit, except what setup declared it leaves: setup's own
+// marks decide whether that is reused. The same commit again keeps them.
+func TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave(t *testing.T) {
+	r := newRepo(t)
+	r.write(".gitignore", "*.log\n")
+	r.write("ws/src/lib.rs", "one\n")
+	first := r.commit()
+	r.write("ws/src/lib.rs", "two\n")
+	second := r.commit()
+	tmp := t.TempDir()
+	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
+	keep := []string{"ws/vendor"}
+	sync := func(sha string) {
+		if _, _, err := syncCopy(r.dir, sha, dest, index, keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(first)
+	for _, rel := range []string{"ws/src/generated.rs", "ws/build.log", "ws/vendor/dep.rs", "stray/nested/x"} {
+		_ = os.MkdirAll(filepath.Dir(filepath.Join(dest, rel)), 0o755)
+		_ = os.WriteFile(filepath.Join(dest, rel), []byte("x"), 0o644)
+	}
+	sync(first)
+	if !isFile(filepath.Join(dest, "ws", "src", "generated.rs")) {
+		t.Fatal("the same commit again removed a file")
+	}
+	sync(second)
+	for _, rel := range []string{"ws/src/generated.rs", "ws/build.log", "stray"} {
+		if exists(filepath.Join(dest, rel)) {
+			t.Fatalf("%s survived the move to another commit", rel)
+		}
+	}
+	if !isFile(filepath.Join(dest, "ws", "vendor", "dep.rs")) || readText(filepath.Join(dest, "ws", "src", "lib.rs")) != "two\n" {
+		t.Fatal("the move took away what setup left, or the commit's own file")
+	}
+	if copyIdentity(second, dest, index) != "" {
+		t.Fatal(copyIdentity(second, dest, index))
 	}
 }

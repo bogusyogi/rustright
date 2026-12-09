@@ -474,7 +474,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		if _, _, err := syncCopy(repo, sha, src, index); err != nil {
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks")); err != nil {
 			return nil, err
 		}
 		if moved := copyIdentity(sha, src, index); moved != "" {

@@ -286,9 +286,11 @@ func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []strin
 // fetched. Only files that differ are rewritten, which leaves every other
 // file's timestamp alone and so keeps cargo's reuse working.
 //
-// Returns the files it rewrote; known is false when the copy was filled
-// afresh.
-func syncCopy(repo, sha, dest, indexFile string) (rewritten []string, known bool, err error) {
+// A move to another commit also removes every file the commit does not have,
+// ignored ones included, except keep: the outputs setup declared, which
+// setup's own marks reuse or redo. Returns the files it rewrote; known is
+// false when the copy was filled afresh.
+func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []string, known bool, err error) {
 	if err = os.MkdirAll(dest, 0o755); err != nil {
 		return nil, false, err
 	}
@@ -301,6 +303,15 @@ func syncCopy(repo, sha, dest, indexFile string) (rewritten []string, known bool
 	rewritten, known = copyDiffers(repo, sha, dest, indexFile, false)
 	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
 		return nil, false, err
+	}
+	if strings.TrimSpace(readText(indexFile+".git/HEAD")) != sha {
+		args := []string{"clean", "-ffdxq", "-e", "/.git"}
+		for _, k := range keep {
+			args = append(args, "-e", "/"+cleanPath(k))
+		}
+		if _, err = gitRun(dest, env, "", args...); err != nil {
+			return nil, false, err
+		}
 	}
 	linkGit(repo, sha, dest, indexFile)
 	return rewritten, known, nil

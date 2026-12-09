@@ -131,6 +131,8 @@ mutate response-files-not-read standin.go 's/^\targs = expanded(args)$/\t_ = exp
 mutate copy-made-sparse commit.go 's/"-c", "core.sparseCheckout=false", //' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
 mutate copy-without-tags commit.go 's/^\twrite(filepath.Join(gitDir, "packed-refs"), tags)$/\t_ = tags/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
 mutate copy-git-files-rewritten commit.go 's/^\t\tif readText(path) != text {$/\t\tif true {/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
+mutate untracked-files-survive-a-move commit.go 's|if strings.TrimSpace(readText(indexFile+".git/HEAD")) != sha {|if false \&\& strings.TrimSpace(readText(indexFile+".git/HEAD")) != sha {|' TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave unit
+mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& str(mark, "key") == keys\[n\] {/if false \&\& err == nil \&\& mark != nil \&\& str(mark, "key") == keys[n] {/' SetupSteps.test_setup_reruns_only_when_what_it_reads_changes test_gate.py
 mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_a_build_script_watching_head_rebuilds_on_each_commit_and_is_let_through
 mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env-dep:"+f+"=") {/ {/' RebuildsTheGateCauses.test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through
 mutate cargo-scratch-stamped pipeline.go 's/\&\& rel == "tmp" {/\&\& rel == "none" {/' "the identical second run did not answer pass" sample

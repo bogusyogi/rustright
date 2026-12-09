@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 )
 
 // setupOutputs is what a setup step declared it leaves, as it is now: a file
@@ -19,6 +20,33 @@ func setupOutputs(cwd string, outputs []string) M {
 		} else if raw, err := os.ReadFile(path); err == nil {
 			found[rel] = sha256Hex(raw)
 		}
+	}
+	return found
+}
+
+// setupKeep is what setup left in a copy that a move to sha keeps: what
+// each step whose inputs sha leaves alone produced or declared, from the
+// copy's root. The rest goes, and the steps that made it run again.
+func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string) (out []string) {
+	keys, err := setupKeys(repo, sha, steps, ownerID)
+	for n, step := range steps {
+		mark := readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1)))
+		if err == nil && mark != nil && str(mark, "key") == keys[n] {
+			made, _ := stringList(mark["produced"])
+			for _, rel := range append(made, step.Outputs...) {
+				out = append(out, filepath.ToSlash(filepath.Join(dir, rel)))
+			}
+		}
+	}
+	return out
+}
+
+// untracked is the files and folders in a copy that its commit does not have.
+func untracked(cwd string) map[string]bool {
+	out, _ := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
+	found := map[string]bool{}
+	for _, name := range strings.Split(out, "\x00") {
+		found[strings.TrimSuffix(name, "/")] = name != ""
 	}
 	return found
 }
@@ -75,10 +103,17 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		remove(mark)
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
+		before := untracked(cwd)
 		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, float64(timeoutS), onStart)
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		if code == 0 {
-			_ = writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": setupOutputs(cwd, step.Outputs)})
+			made := []string{}
+			for name, ok := range untracked(cwd) {
+				if ok && !before[name] {
+					made = append(made, name)
+				}
+			}
+			_ = writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": setupOutputs(cwd, step.Outputs), "produced": made})
 			entry["status"] = "pass"
 			report = append(report, entry)
 			continue
