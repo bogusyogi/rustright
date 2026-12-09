@@ -794,6 +794,9 @@ func brokerServe() int {
 	}
 	defer lock.release()
 	watchStopSignals()
+	if raw, err := json.Marshal(os.Environ()); err == nil { // the service keys with it; before it says it is up
+		_ = os.WriteFile(p("state", "broker-env.json"), raw, 0o600) // it may hold secrets
+	}
 	startHeartbeat("broker")
 	logLine("broker", fmt.Sprintf("up pid=%d budget=%d", os.Getpid(), budgetNow()))
 	scheduler := newScheduler()

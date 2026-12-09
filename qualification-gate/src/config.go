@@ -426,24 +426,19 @@ type Context struct {
 
 var (
 	fingerprintMu    sync.Mutex
-	fingerprintCache = map[string]fingerprintEntry{}
+	fingerprintCache = map[string]string{}
 )
 
-type fingerprintEntry struct {
-	at    time.Time
-	value string
-}
-
 // fingerprint is the output of a declared command such as `rustc --version`,
-// run in folder where with env, as the step would run it. Kept for a minute
-// so a burst of requests does not start it again and again.
+// run in folder where with env, as the step would run it. Kept for the
+// request, so a tool changed between two requests is seen by the second.
 func fingerprint(cmd, where string, env []string) string {
 	id := digestOf([]any{cmd, where, env})
 	fingerprintMu.Lock()
 	known, ok := fingerprintCache[id]
 	fingerprintMu.Unlock()
-	if ok && time.Since(known.at) < 60*time.Second {
-		return known.value
+	if ok {
+		return known
 	}
 	value := "error:could not run"
 	c := shellCommand(cmd)
@@ -452,7 +447,7 @@ func fingerprint(cmd, where string, env []string) string {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
 	fingerprintMu.Lock()
-	fingerprintCache[id] = fingerprintEntry{time.Now(), value}
+	fingerprintCache[id] = value
 	fingerprintMu.Unlock()
 	return value
 }
@@ -465,7 +460,7 @@ func (c *Config) context(dir string) Context {
 		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd, where, env)})
 	}
 	for _, name := range append(append([]string{}, passEnv...), c.Env...) {
-		if value, set := os.LookupEnv(name); set {
+		if value, set := lookupEnv(name); set {
 			ctx.Env = append(ctx.Env, []any{name, value})
 		} else {
 			ctx.Env = append(ctx.Env, []any{name, nil})

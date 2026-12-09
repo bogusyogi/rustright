@@ -168,6 +168,51 @@ class Fixes(t.Base):
         code, reply = self.run_json("b")  # the identical request reuses everything
         self.assertEqual(reply["status"], "pass", reply)
 
+    def test_a_tool_changed_between_two_requests_is_seen_by_the_second(self):
+        # 9 December 2026 (Gemini's review, finding 17): a fingerprint was kept
+        # for a minute, so a toolchain changed within it reused the old passes.
+        self.make_toy()
+        version = os.path.join(self.tmp, "tool-version.txt")
+        with open(version, "w") as f:
+            f.write("1.80\n")
+        cfg = t.toy_config()
+        cfg["fingerprints"] = ["%s -c \"print(open(r'%s').read())\"" % (PY, version)]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("fingerprint a tool")
+        self.start_services()
+        self.full_pass("b")
+        code, reply = self.run_json("b")  # the service now holds the fingerprint
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+        with open(version, "w") as f:
+            f.write("1.81\n")
+        code, reply = self.run_json("b")
+        self.assertEqual(reply["status"], "queued", ("a tool changed seconds ago reused the old tool's passes", reply))
+
+    def test_a_broker_started_with_other_values_is_not_answered_from_the_services(self):
+        # 9 December 2026 (Gemini's review, finding 17): the service keyed with
+        # its own environment, while steps run with the broker's.
+        self.make_toy()
+        cfg = t.toy_config()
+        cfg["env"] = cfg.get("env", []) + ["GATE_TEST_FLAVOUR"]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("a declared variable")
+        self.env["GATE_TEST_FLAVOUR"] = "a"
+        self.start_services()
+        self.full_pass("b")
+        code, reply = self.run_json("b")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+        self.procs.pop("broker").terminate()
+        time.sleep(1)
+        os.remove(util.p("state", "broker.alive")) if os.path.exists(util.p("state", "broker.alive")) else None
+        self.env["GATE_TEST_FLAVOUR"] = "b"
+        self.start_services(gate=False)
+        code, reply = self.run_json("b")
+        self.assertEqual(reply["status"], "queued", "steps that will see b were answered from a pass made with a")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        code, reply = self.run_json("b")  # the identical request reuses everything
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+
     def test_two_repositories_with_the_same_tree_share_no_result(self):
         # 9 December 2026: keys held no repository, so a second repository
         # with the same files was answered with the first one's passes.
@@ -1784,6 +1829,27 @@ class ReuseHoldsTheCommitsOwnBuild(t.Base):
         result = self.run_to("build", renamed)
         self.assertEqual(result["status"], "fail", "commit 1's app was handed on as the renamed commit's")
         self.assertIn("left from an earlier build", json.dumps(result))
+
+    def test_a_build_relinked_by_another_commits_step_is_not_answered_as_held(self):
+        # Claude's review, finding 3: X --to build, then Y --to b, which relinks
+        # the binary for Y, then X --to build again.
+        self.make_workspace()
+        app = "release/app" + t.EXE
+        self.configure({"b": ["cargo build --workspace --locked --release"],
+                        "build": ["cargo build --workspace --locked --release --bins"]})
+        first = self.commit_all("prints 2")
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    3\n}\n")
+        second = self.commit_all("prints 3")
+        self.start_services()
+        result = self.run_to("build", first)
+        self.assertEqual(result["status"], "pass", result)
+        target = result["target"]
+        self.assertEqual(self.run_to("b", second)["status"], "pass")
+        self.assertEqual(t.sh(self.repo, os.path.join(target, app)).strip(), "3")
+        result = self.run_to("build", first)
+        self.assertEqual(result["status"], "pass", result)
+        self.assertEqual(t.sh(self.repo, os.path.join(target, app)).strip(), "2",
+                         "a pass was answered for a build the target no longer holds")
 
     def test_a_class_b_record_is_replaced_when_another_commit_builds(self):
         self.make_workspace()

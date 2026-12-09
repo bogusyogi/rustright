@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -36,6 +38,20 @@ var ownEnv = map[string]bool{
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
 
+// environ is the environment steps start from: the broker's, which its
+// runners inherit. The service keys with what the broker recorded, so a
+// broker started with other values is not answered from the service's.
+var environ = os.Environ
+
+func lookupEnv(name string) (string, bool) {
+	for _, kv := range environ() {
+		if n, v, ok := strings.Cut(kv, "="); ok && (n == name || (runtime.GOOS == "windows" && strings.EqualFold(n, name))) {
+			return v, true
+		}
+	}
+	return "", false
+}
+
 // stepEnv is this process's environment, cut to passEnv and the names in
 // declared (the step list's "env"), less the gate's own.
 func stepEnv(declared []string) Env {
@@ -44,7 +60,7 @@ func stepEnv(declared []string) Env {
 		keep[strings.ToUpper(name)] = true
 	}
 	env := Env{}
-	for _, kv := range os.Environ() {
+	for _, kv := range environ() {
 		name, value, ok := strings.Cut(kv, "=")
 		if !ok || name == "" {
 			continue
@@ -79,6 +95,7 @@ func (e Env) list() []string {
 	for k, v := range e {
 		out = append(out, k+"="+v)
 	}
+	sort.Strings(out) // in order: it is part of a fingerprint's identity
 	return out
 }
 

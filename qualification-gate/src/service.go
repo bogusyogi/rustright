@@ -96,6 +96,12 @@ func handleRequest(name string) {
 	}
 	var reply M
 	sums.Range(func(k, _ any) bool { sums.Delete(k); return true }) // each request hashes afresh
+	fingerprintMu.Lock()
+	fingerprintCache = map[string]string{} // and takes fingerprints afresh
+	fingerprintMu.Unlock()
+	var broker []string // and keys with the broker's environment
+	readJSONInto(p("state", "broker-env.json"), &broker)
+	environ = either(len(broker) > 0, func() []string { return broker }, os.Environ)
 	func() {
 		// one bad request must not stop the service
 		defer func() {
