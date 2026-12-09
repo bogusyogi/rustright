@@ -283,20 +283,26 @@ func printRun(reply M) {
 
 func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
-func cmdRun(args []string) int {
+// runArgs reads the options `gate run` and `gate ci` share, or says why not.
+func runArgs(cmd string, args []string, timeout string) (*parsed, string, int, bool) {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--nonce N] [--json] [--timeout S]")
-		return exitUsage
+		eprint("usage: gate " + cmd + " [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--nonce N] [--json] [--timeout S]")
+		return nil, "", 0, false
 	}
 	to := a.one("to", "check")
+	seconds, err := strconv.Atoi(a.one("timeout", timeout))
 	if stageIndex(to) < 0 {
-		eprint("gate run: --to must be one of: " + strings.Join(stages, ", "))
-		return exitUsage
+		eprint("gate " + cmd + ": --to must be one of: " + strings.Join(stages, ", "))
+	} else if err != nil || seconds <= 0 {
+		eprint("gate " + cmd + ": --timeout must be a number of seconds")
 	}
-	timeout, err := strconv.Atoi(a.one("timeout", "600"))
-	if err != nil {
-		eprint("gate run: --timeout must be a number of seconds")
+	return a, to, seconds, stageIndex(to) >= 0 && err == nil && seconds > 0
+}
+
+func cmdRun(args []string) int {
+	a, to, timeout, ok := runArgs("run", args, "600")
+	if !ok {
 		return exitUsage
 	}
 	abs, _ := filepath.Abs(pathArg(a.pos))
@@ -523,17 +529,8 @@ func cmdCI(args []string) int {
 		eprint("gate ci needs GATE_HOME set to a folder that is this run's own")
 		return exitUsage
 	}
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [path] [--to check|b|build|package] [--commit SHA] [--workspace ID] [--timeout S]")
-		return exitUsage
-	}
-	to := a.one("to", "check")
-	if stageIndex(to) < 0 {
-		return exitUsage
-	}
-	timeout, err := strconv.Atoi(a.one("timeout", "86400"))
-	if err != nil || timeout <= 0 {
+	a, to, timeout, ok := runArgs("ci", args, "86400")
+	if !ok {
 		return exitUsage
 	}
 	ensureHome()
@@ -654,19 +651,11 @@ func cmdDoctor() int {
 	standin := standinPath()
 	fmt.Printf("compiler stand-in: %s\n", either(standin != "", standin, "not installed (gate standin install)"))
 	fmt.Printf("direct compiles outside the gate: %s\n", either(standinBlocking(), "refused", "not blocked (gate standin block)"))
-	c := exec.Command("git", "--version")
-	quiet(c)
-	if out, err := c.Output(); err == nil {
-		fmt.Println(strings.TrimSpace(string(out)))
-	} else {
-		fmt.Println("git: NOT FOUND")
-	}
 	// Steps run `cargo` from the PATH the services were started with. A
 	// wrapper from another build system first on that PATH would take them.
-	if cargo, err := exec.LookPath("cargo"); err == nil {
-		fmt.Printf("cargo on this PATH: %s\n", cargo)
-	} else {
-		fmt.Println("cargo on this PATH: NOT FOUND")
+	for _, tool := range []string{"git", "cargo"} {
+		found, err := exec.LookPath(tool)
+		fmt.Printf("%s on this PATH: %s\n", tool, either(err == nil, found, "NOT FOUND"))
 	}
 	if self, err := os.Executable(); err == nil {
 		fmt.Printf("this program: %s\n", self)
