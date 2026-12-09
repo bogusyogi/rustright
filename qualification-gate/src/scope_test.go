@@ -78,7 +78,12 @@ func TestScopeSize(t *testing.T) {
 	// 6,097): signed receipts and publication claims made and checked in Go,
 	// remembered enrolment, caller-bound authorisation, a final result from
 	// `gate ci`, validated reuse, and waiting on the same job. 7,100.
-	const limit = 7100
+	// 10 December 2026, Adrian, to the agent of the branch qualification/claude,
+	// when told that reusing compiled crates between build folders was 28 lines
+	// over: "Don't worry about the cap. Just get the goal met without looping".
+	// Set to 7,200 for that work (DECISIONS.md, "The branch qualification/claude");
+	// it is still a cap.
+	const limit = 7200
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

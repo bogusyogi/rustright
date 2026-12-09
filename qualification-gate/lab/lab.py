@@ -171,7 +171,7 @@ class Lab:
         for line in lines:
             part = line.split()
             if part and part[0] == "S" and len(part) >= 6:
-                starts.append({"crate": part[3], "kind": part[4], "lane": part[5]})
+                starts.append({"crate": part[3], "kind": part[4], "lane": part[5], "unit": part[6] if len(part) > 6 else "-"})
                 marks.append((float(part[2]), 1, part[1], "%s(%s)" % (part[3], part[5])))
             elif part and part[0] == "E" and len(part) >= 3:
                 marks.append((float(part[2]), -1, part[1], ""))
@@ -328,15 +328,32 @@ class Lab:
             if job.get("target"):
                 self.targets[job["workspace"]] = job["target"]
             self.budget = max(self.budget, (job.get("budget") or {}).get("budget", 0))
-        wrote = {ws: self.wrote(before.get(ws, {}), self.snap(target)) for ws, target in self.targets.items()}
+        after = {ws: self.snap(target) for ws, target in self.targets.items()}
+        wrote = {ws: self.wrote(before.get(ws, {}), after[ws]) for ws in after}
+        # What the gate gave a build folder that had compiled nothing: a file another build folder
+        # held before the request, there now with the same size and time. A copy, not a compile.
+        given = {ws: self.wrote({}, {rel: stamp for rel, stamp in files.items() if rel not in before.get(ws, {})
+                                     and any(o != ws and held.get(rel) == stamp for o, held in before.items())}) for ws, files in after.items()}
         starts, most = self.compiles(since)
+        held = {rel for files in before.values() for rel in files}
+        cold = [ws for ws in after if not before.get(ws)]
+        seen = set()
+        for start in starts:
+            if not start["crate"].startswith("vend_"):
+                continue
+            unit = (start["crate"], start["kind"], start["unit"])
+            if unit in seen:
+                self.found("compiled-twice", "a registry crate was compiled twice in one request: %s" % (unit,))
+            elif cold and before and any(rel.startswith("deps/lib%s%s." % (start["crate"], start["unit"])) for rel in held):
+                self.found("compiled-what-was-there", "%s was compiled for a build folder that had compiled nothing (%s), while another held it" % (unit, cold))
+            seen.add(unit)
         self.peak = max(self.peak, most)
         for job in jobs:  # what each workspace last handed on
             for step in job.get("steps", []):
                 if step.get("artifacts") and step.get("status") in ("pass", "cached"):
                     self.packages[job.get("workspace")] = pathlib.Path(step["artifacts"], "package")
         ok = done.returncode == 0 and reply.get("status") in ("pass", "queued") and all(j.get("status") == "pass" for j in jobs)
-        return {"ok": ok, "code": done.returncode, "reply": reply, "jobs": jobs, "wrote": wrote, "starts": starts, "most": most,
+        return {"ok": ok, "code": done.returncode, "reply": reply, "jobs": jobs, "wrote": wrote, "given": given, "starts": starts, "most": most,
                 "peak": list(self.at_peak), "seconds": seconds, "out": done.stdout[-3000:] + done.stderr[-3000:]}
 
     def alive(self, since):
@@ -382,14 +399,15 @@ class Lab:
                 self.found("gate-failed-twice", self.why(again))
                 return False
             got = {**again, "wrote": {ws: got["wrote"].get(ws, set()) | again["wrote"].get(ws, set()) for ws in again["wrote"]},
+                   "given": {ws: got["given"].get(ws, set()) | again["given"].get(ws, set()) for ws in again["given"]},
                    "starts": got["starts"] + again["starts"]}
-        self.compare(want, got["wrote"])
+        self.compare(want, got["wrote"], got["given"])
         self.common(got)
         if programs:
             self.programs(got)
         return True
 
-    def compare(self, want, wrote):
+    def compare(self, want, wrote, given={}):
         """What the gate had written against what plain Cargo wrote, workspace by workspace."""
         theirs = set()
         if self.world.watches_commit:
@@ -399,7 +417,7 @@ class Lab:
             theirs = self.world.users("stamp") | {"it", "show", "build_script_build"}
         for ws in sorted(want):
             ours = wrote.get(ws, set())
-            extra = {u for u in ours - want[ws] if u[1] not in theirs}
+            extra = {u for u in ours - want[ws] - given.get(ws, set()) if u[1] not in theirs}
             if extra:
                 self.found("extra-compile", "%s: the gate had these written and plain Cargo did not: %s" % (ws, sorted(extra)))
             if want[ws] - ours:
@@ -515,6 +533,27 @@ class Lab:
                 if (base / "release" / name).is_file():
                     (base / "release" / name).unlink()
         self.both(self.shas[-1])
+
+    def ev_cold(self):
+        """One workspace was not asked for in three weeks and gate trim removed it; the other
+        was. Its next build starts with nothing compiled: the gate gives it what the other
+        build folder holds, where plain Cargo compiles all of it."""
+        ws = self.rng.choice(sorted(self.targets))
+        name = self.rng.choice(sorted(self.world.crates))
+        self.what = "gate trim removes %s after three weeks unused, then edit %s" % (ws, name)
+        old = time.time() - 21 * 86400
+        for path in list(self.home.glob("builds/*/ws/" + ws)) + list(self.home.glob("builds/*/target/%s/.gate-last-built.json" % ws)):
+            os.utime(path, (old, old))
+        if self.resident:
+            self.services(False)
+        done = run([self.gate, "trim"], env=self.genv())
+        if self.resident:
+            self.services(True)
+        if done.returncode != 0 or pathlib.Path(self.targets[ws]).exists():
+            self.found("gate-failed", "gate trim left %s: %s" % (ws, (done.stdout + done.stderr)[-300:]))
+        shutil.rmtree(self.ref_target / ws, ignore_errors=True)
+        self.world.bump(name)
+        self.both(self.commit("edit " + name))
 
     def ev_damaged(self):
         self.what = "a stored package is damaged, same size"
@@ -733,7 +772,7 @@ class Lab:
         return self.stopped("its runner killed") if self.resident else self.ev_edit()
 
     EVENTS = (("edit", 6), ("docs", 2), ("empty", 1), ("tag", 1), ("back", 2), ("stray", 2), ("lost", 1), ("damaged", 1),
-              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1), ("cargo_damage", 1), ("trim", 1))
+              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1), ("cargo_damage", 1), ("trim", 1), ("cold", 2))
 
     def go(self):
         try:

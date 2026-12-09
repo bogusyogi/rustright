@@ -28,7 +28,7 @@ fn main() {
     let real = lines.next().expect("lab.conf: no compiler").trim().to_string();
     let log = lines.next().expect("lab.conf: no log").trim().to_string();
     let args: Vec<String> = env::args().skip(1).collect();
-    let (mut name, mut kind, mut test, mut source) = (String::new(), String::new(), false, false);
+    let (mut name, mut kind, mut test, mut source, mut unit) = (String::new(), String::new(), false, false, String::from("-"));
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -41,6 +41,7 @@ fn main() {
                 i += 1;
             }
             "--test" => test = true,
+            a if a.starts_with("extra-filename=") => unit = a["extra-filename=".len()..].to_string(),
             a if a.ends_with(".rs") => source = true,
             _ => {}
         }
@@ -52,7 +53,7 @@ fn main() {
     let lane = env::var("GATE_LANE").unwrap_or_default();
     if compile {
         let kind = if test { "test".to_string() } else if kind.is_empty() { "bin".to_string() } else { kind };
-        note(&log, format!("S {} {:.6} {} {} {}\n", pid, now(), name, kind, if lane.is_empty() { "-" } else { &lane }));
+        note(&log, format!("S {} {:.6} {} {} {} {}\n", pid, now(), name, kind, if lane.is_empty() { "-" } else { &lane }, unit));
     }
     let code = match Command::new(&real).args(&args).status() {
         Ok(status) => status.code().unwrap_or(1),

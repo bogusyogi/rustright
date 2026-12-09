@@ -1621,6 +1621,78 @@ class TheCopyIsTheCommit(t.Base):
 
 
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
+class CompiledOnceForTheMachine(t.Base):
+    """A crate from a registry that one workspace has compiled is not compiled
+    again for another: a build folder that has compiled nothing is given what
+    the other build folders hold, and Cargo decides what it uses."""
+
+    def setUp(self):
+        super().setUp()
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+
+    def make_two(self):
+        # The registry is a folder beside the repository, at one place for every copy of the
+        # commit, as Cargo's own registry is. vend_a is the registry's; one and two are the commit's.
+        registry = os.path.join(self.tmp, "registry").replace("\\", "/")
+        os.makedirs(os.path.join(registry, "vend_a-1.0.0", "src"))
+        with open(os.path.join(registry, "vend_a-1.0.0", "Cargo.toml"), "w") as fh:
+            fh.write('[package]\nname = "vend_a"\nversion = "1.0.0"\nedition = "2021"\n')
+        with open(os.path.join(registry, "vend_a-1.0.0", "src", "lib.rs"), "w") as fh:
+            fh.write("pub fn a() -> u32 {\n    1\n}\n")
+        with open(os.path.join(registry, "vend_a-1.0.0", ".cargo-checksum.json"), "w") as fh:
+            fh.write('{"files":{}}\n')
+        self.write(".cargo/config.toml", '[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "%s"\n' % registry)
+        for ws in ("one", "two"):
+            self.write(ws + "/Cargo.toml", '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                       '[dependencies]\nvend_a = "1"\n\n[workspace]\n' % ws)
+            self.write(ws + "/src/lib.rs", "pub fn f() -> u32 {\n    vend_a::a()\n}\n")
+            t.sh(os.path.join(self.repo, ws), "cargo", "generate-lockfile", "--offline")
+        self.write("gate.json", json.dumps({
+            "checks": [{"id": "ok", "cmd": "%s -c pass" % t.PY}],
+            "workspaces": [{"id": ws, "dir": ws, "reads": [ws, ".cargo"],
+                            "b": ["cargo build --locked --offline --release"]} for ws in ("one", "two")]}))
+        self.commit_all("two workspaces on one registry crate")
+
+    def built(self, ws):
+        code, reply = self.run_json("b", "--workspace", ws)
+        self.assertEqual(reply["status"], "queued", reply)
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+        log = self.read(results[0]["steps"][0]["log"])
+        return results[0]["target"], [line.split()[1] for line in log.splitlines() if line.strip().startswith("Compiling ")]
+
+    def test_what_one_workspace_compiled_is_not_compiled_again_for_another(self):
+        self.make_two()
+        self.start_services()
+        first, compiled = self.built("one")
+        self.assertEqual(sorted(compiled), ["one", "vend_a"])
+        second, compiled = self.built("two")
+        self.assertEqual(compiled, ["two"], "the registry crate was compiled again for the second workspace")
+        unit = [n for n in os.listdir(os.path.join(first, "release", "deps")) if n.startswith("libvend_a-") and n.endswith(".rlib")]
+        self.assertEqual(len(unit), 1)
+        here, there = (os.stat(os.path.join(d, "release", "deps", unit[0])) for d in (first, second))
+        self.assertEqual((here.st_size, here.st_mtime_ns), (there.st_size, there.st_mtime_ns), "a copy keeps the time of what it copies")
+        # The workspace's own crate has no source in the lock file: it is not given, even under the same name.
+        self.assertEqual([n for n in os.listdir(os.path.join(second, "release", "deps")) if n.startswith("libone-")], [])
+
+    def test_a_folder_that_has_compiled_is_cargos_and_is_given_nothing(self):
+        self.make_two()
+        self.start_services()
+        self.built("one")
+        second, _ = self.built("two")
+        # Something lands in the first folder that the lock file names. The second has compiled: nothing is copied.
+        first = os.path.join(os.path.dirname(second), "one", "release", "deps")
+        with open(os.path.join(first, "libvend_a-0000000000000000.rlib"), "w") as fh:
+            fh.write("not a library\n")
+        self.write("two/src/lib.rs", "pub fn f() -> u32 {\n    vend_a::a() + 1\n}\n")
+        self.commit_all("an edit to two")
+        _, compiled = self.built("two")
+        self.assertEqual(compiled, ["two"])
+        self.assertFalse(os.path.exists(os.path.join(second, "release", "deps", "libvend_a-0000000000000000.rlib")))
+
+
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class ReuseHoldsTheCommitsOwnBuild(t.Base):
     """A step is reused only when the target holds that commit's build of it,
     whichever commit was built there since."""

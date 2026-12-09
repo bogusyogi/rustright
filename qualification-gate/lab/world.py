@@ -63,6 +63,12 @@ class World:
             self._add("t_lib", "tools", "lib", [self.shared, "mac"])
             self._add("t_bin", "tools", "bin", ["t_lib"])
         self.layers = layers
+        # Two crates that come from a registry, not from the repository: the same
+        # compiled unit wherever they are built, unless the features asked differ.
+        self.vendored = {layers[0][0]: ['vend_a = "1"', 'vend_b = "1"']}
+        if self.two:
+            more = rng.random() < 0.3
+            self.vendored["t_lib"] = ['vend_a = "1"', 'vend_b = { version = "1", features = ["more"] }' if more else 'vend_b = "1"']
 
     def members(self, ws):
         return [n for n, c in self.crates.items() if c["ws"] == ws]
@@ -90,12 +96,23 @@ class World:
         put("app/web/src/one.txt", "screen %d\n" % rng.randint(0, 999))
         put("app/web/src/two.txt", "panel\n")
         put("app/web/bundle.py", BUNDLE)
+        # The registry stands beside the repository, at one place for every copy of the commit, as
+        # Cargo's own registry folder does. Cargo compiles a crate again when the path to its source differs.
+        put(".cargo/config.toml", '[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "%s"\n' % (root.parent / "registry").as_posix())
+        for vend, extra in (("vend_a", ""), ("vend_b", '\n[features]\nmore = []\n')):
+            put("../registry/%s-1.0.0/Cargo.toml" % vend, '[package]\nname = "%s"\nversion = "1.0.0"\nedition = "2021"\n%s' % (vend, extra))
+            put("../registry/%s-1.0.0/.cargo-checksum.json" % vend, '{"files":{}}\n')
+        put("../registry/vend_a-1.0.0/src/lib.rs", "pub fn weight() -> u64 {\n    %d\n}\n" % rng.randint(1, 9))
+        put("../registry/vend_b-1.0.0/build.rs", VEND_BUILD)
+        put("../registry/vend_b-1.0.0/src/lib.rs", 'include!(concat!(env!("OUT_DIR"), "/made.rs"));\n\npub fn weight() -> u64 {\n'
+            '    if cfg!(feature = "more") {\n        MADE + 100\n    } else {\n        MADE\n    }\n}\n')
         for ws in ("app", "tools") if self.two else ("app",):
             put(ws + "/Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n\n[profile.release]\ndebug = false\n')
         for name, crate in self.crates.items():
             base, kind = self.folder(name), crate["kind"]
             own = rng.randint(2, 90)
             deps = "".join('%s = { path = "%s" }\n' % (d, self._path(name, d)) for d in crate["uses"])
+            deps += "".join(line + "\n" for line in self.vendored.get(name, []))
             dev = "".join('%s = { path = "%s" }\n' % (d, self._path(name, d)) for d in crate["tests_use"])
             manifest = '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n' % name
             if kind == "macro":
@@ -107,7 +124,7 @@ class World:
             if dev:
                 manifest += "\n[dev-dependencies]\n" + dev
             put(base + "/Cargo.toml", manifest)
-            total = " + ".join(["OWN"] + [self._term(d) for d in crate["uses"]])
+            total = " + ".join(["OWN"] + [self._term(d) for d in crate["uses"]] + (["vend_a::weight()", "vend_b::weight()"] if name in self.vendored else []))
             if kind == "macro":
                 put(base + "/src/lib.rs", "use proc_macro::TokenStream;\n\nconst OWN: u64 = %d;\n\n#[proc_macro]\npub fn seed(_input: TokenStream) -> TokenStream {\n"
                     '    format!("{OWN}u64").parse().unwrap()\n}\n' % own)
@@ -155,7 +172,7 @@ class World:
         flags = "--workspace --locked --offline --release"
         checks, spaces = [], []
         for ws in ("app", "tools") if self.two else ("app",):
-            reads = [ws] if ws == "app" else ["tools", "app/crates"]
+            reads = ([ws] if ws == "app" else ["tools", "app/crates"]) + [".cargo"]
             checks.append({"id": ws + "-format", "cmd": "cargo fmt --all -- --check", "dir": ws, "reads": reads})
             checks.append({"id": ws + "-lock", "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps", "dir": ws, "reads": reads})
             space = {"id": ws, "dir": ws, "reads": reads,
@@ -189,6 +206,14 @@ class World:
         assert OWN.search(raw), name
         path.write_bytes(OWN.sub(lambda m: m.group(1) + b"%d;" % (int(m.group(2)) + 1), raw, count=1))
 
+
+VEND_BUILD = """use std::{env, fs, path::Path};
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("made.rs"), "pub const MADE: u64 = 7;\\n").unwrap();
+}
+"""
 
 GEN_BUILD = """use std::{env, fs, path::Path};
 

@@ -234,6 +234,40 @@ installation sees:
   variables to drop became a list of variables to keep. An app whose build
   needs another variable names it under `"env"`, which is G14.
 
+**10 December 2026, to the same agent.** Two more of the owner's messages
+govern what the branch does after its first results.
+
+> Keep going [...] till you have the perfect build pipeline, along with the
+> perfect settings for the apps side. Use HeardRight or create a separate
+> qualification app [...] Faster than plain cargo, cache reused [...] Compare
+> against ssot every step of the way
+
+> Don't worry about the cap. Just get the goal met without looping
+
+(02:20 and 02:52 IST. The second was his answer on being told that reusing
+compiled crates between build folders was 28 lines over the cap.) What follows
+from them on this branch:
+
+- **The cap is 7,200 for this work** (`src/scope_test.go`). G7 stands
+  otherwise: it is still a cap, and the figure is stated. Production Go is
+  7,130 lines.
+- **A build folder that has compiled nothing is given the registry crates
+  other build folders hold** (`ARCHITECTURE.md`, "Compiled once for the
+  machine"). This is how the branch reads D4 ("One per app") and D32 ("1
+  compiled per cargo lock unless multiple cargo locks [...] same directory")
+  together with the ruling of 5 December that workspaces are not run one after
+  the other: each workspace keeps its own build folder, so workspaces still
+  build side by side, and the crates they share are compiled once where the
+  folder that holds them is free to copy from. Nothing an app or an
+  installation sees changes: no key, no setting, no command.
+- **Not built, because a ruling stands against it:** letting a repository's
+  very first build go alone, so that its other workspaces start with the
+  first one's crates. On a first build today, workspaces that are all new
+  start together and each compiles the shared crates itself. The owner ruled
+  on 5 December: "why would we run them one after the other? [...] It should
+  be token based". The cost of that is measured in
+  `QUALIFICATION-CLAUDE.md`; changing it is his to say.
+
 ## The R2.2 rulings that bind the producer
 
 R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only

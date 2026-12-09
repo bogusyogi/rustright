@@ -136,3 +136,35 @@ jobs:
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
           python3 qualification-gate/lab/lab.py --gate "$RUNNER_TEMP/gate$ext" --seeds "${{ matrix.os == 'ubuntu-24.04' && '1-40' || '1-12' }}" --events 10 --work "$RUNNER_TEMP/lab"
+
+  bench:
+    name: A fair race with plain Cargo (qualification app)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: clippy, rustfmt
+      # The same commits and the same commands under plain Cargo and through
+      # the gate, on an app with real dependencies. It fails only if the gate
+      # does not pass a request plain Cargo passes; the times are printed.
+      - name: Race the Gate against plain Cargo on the qualification app
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
+          python3 qualification-gate/bench/bench.py --gate "$RUNNER_TEMP/gate$ext" --work "$RUNNER_TEMP/bench" --sides ci,alone,resident,plain,budget

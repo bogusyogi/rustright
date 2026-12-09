@@ -62,6 +62,12 @@ mutate failed-compile-keeps-its-mark audit.go 's/^\tif delete(marks, ident); pas
 mutate surprise-keeps-the-other-marks audit.go 's/_ = writeJSON(marksPath, M{})/delete(marks, ident); _ = writeJSON(marksPath, marks)/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
+# A build folder that has compiled nothing is given what the others hold: registry crates only, with their times, never from a folder Cargo is writing to, and never once it has compiled.
+mutate cold-folder-given-nothing broker.go 's/^\tseed(filepath.Join(target, "release"), cwd)$/\t_ = seed/' CompiledOnceForTheMachine.test_what_one_workspace_compiled_is_not_compiled_again_for_another
+mutate the-workspaces-own-crates-given broker.go 's/\\r?\\nversion = "\[^"\]+"\\r?\\nsource = `)$/`)/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
+mutate a-folder-that-has-compiled-given-more broker.go 's/range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {/range others {/' "TestAColdBuildFolderIsGivenWhatOthersCompiled" unit
+mutate copied-from-a-folder-cargo-writes-to broker.go 's/if other == release || !busy.acquire() {/if other == release {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
+mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served

@@ -143,6 +143,35 @@ commit asked for.
 - Nothing is invalidated because the gate's version or the commit ID changed.
   Only a change to something a step actually reads does that.
 
+### Compiled once for the machine
+
+Each workspace has a build folder of its own, so two workspaces never wait for
+each other's Cargo lock. Left at that, a crate from a registry that five
+workspaces use is compiled five times, once in each folder.
+
+When a job starts and its build folder has compiled nothing (a new workspace,
+a new app, or one `gate trim` removed), the gate first copies into it what the
+other build folders on the machine hold, of any repository:
+
+- only crates the workspace's `Cargo.lock` takes from a registry or a git
+  repository (a `source` line). The workspace's own crates are never copied;
+- the compiled files, Cargo's fingerprints for them and what their build
+  scripts wrote, each with the time it had;
+- not from a folder Cargo is writing to at that moment. The gate holds that
+  folder's Cargo lock while it copies, so Cargo cannot start there meanwhile.
+
+Cargo then does what it always does: it compares each unit's fingerprint with
+what the build needs, uses the ones that match and compiles the rest. The gate
+decides nothing about freshness. A unit built with other features, another
+profile or another compiler has another name and is simply not used. A folder
+that has compiled anything is Cargo's from then on and is given nothing more.
+
+What this needs from an app is in `STANDARD.md`: the same release profile and
+the same toolchain across workspaces, and dependencies from the registry and
+not vendored inside the repository (Cargo compiles a crate again when the
+path to its source differs, and each workspace's copy of the commit is at a
+path of its own).
+
 ## The rebuild stop
 
 Before each compile step the gate works out which crates have a reason to be

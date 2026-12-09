@@ -200,6 +200,66 @@ func TestTheAllowanceIsASumTheBrokerKeeps(t *testing.T) {
 	}
 }
 
+// What another build folder compiled is given to one that has compiled
+// nothing: the crates the lock file takes from a registry, with their times,
+// and not from a folder Cargo is writing to.
+func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	put := func(parts ...string) string {
+		path := p(parts...)
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(path, old, old)
+		return path
+	}
+	for _, from := range []string{"app", "busy"} {
+		put("builds", "one", "target", from, "release", ".fingerprint", "serde-0a1b", "lib-serde")
+		put("builds", "one", "target", from, "release", ".fingerprint", "own_crate-9f9f", "lib-own_crate")
+		put("builds", "one", "target", from, "release", "build", "serde-77aa", "out", "made.rs")
+		put("builds", "one", "target", from, "release", "deps", "libserde-0a1b.rlib")
+		put("builds", "one", "target", from, "release", "deps", "liblibc-4c4c.rlib")
+		put("builds", "one", "target", from, "release", "deps", "libown_crate-9f9f.rlib")
+		put("builds", "one", "target", from, "release", "deps", "libnot_asked-1234.rlib")
+	}
+	put("builds", "one", "target", "busy", "release", "deps", "libonly_busy-5555.rlib")
+	lock := put("lock", "src-tauri", "Cargo.lock") // one folder below the workspace's, as in a Tauri app
+	registry := "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+	_ = os.WriteFile(lock, []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"+registry+
+		"\n[[package]]\nname = \"libc\"\nversion = \"0.2.0\"\n"+registry+"\n[[package]]\nname = \"only-busy\"\nversion = \"1.0.0\"\n"+registry+
+		"\n[[package]]\nname = \"own_crate\"\nversion = \"0.1.0\"\ndependencies = [\n \"serde\",\n]\n"), 0o644)
+	writing := &OsLock{path: p("builds", "one", "target", "busy", "release", ".cargo-lock")}
+	if !writing.acquire() {
+		t.Fatal("could not hold the busy folder's lock")
+	}
+	defer writing.release()
+	release := p("builds", "two", "target", "tools", "release")
+	seed(release, p("lock"))
+	for rel, want := range map[string]bool{
+		".fingerprint/serde-0a1b/lib-serde": true, "build/serde-77aa/out/made.rs": true, "deps/libserde-0a1b.rlib": true,
+		"deps/liblibc-4c4c.rlib":                    true,                                        // the crate is libc, the file liblibc
+		".fingerprint/own_crate-9f9f/lib-own_crate": false, "deps/libown_crate-9f9f.rlib": false, // the workspace's own: no source in the lock
+		"deps/libnot_asked-1234.rlib": false, // not in the lock at all
+		"deps/libonly_busy-5555.rlib": false, // only in the folder Cargo is writing to
+	} {
+		info, err := os.Stat(filepath.Join(release, filepath.FromSlash(rel)))
+		if (err == nil) != want {
+			t.Errorf("%s: given %v, want %v", rel, err == nil, want)
+		} else if want && !info.ModTime().Equal(old) {
+			t.Errorf("%s: its time was not kept: %v", rel, info.ModTime())
+		}
+	}
+	// A folder that has compiled something is Cargo's: nothing more is put there.
+	put("builds", "one", "target", "app", "release", "deps", "libserde-later.rlib")
+	seed(release, p("lock"))
+	if exists(filepath.Join(release, "deps", "libserde-later.rlib")) {
+		t.Error("a build folder that had compiled something was given more")
+	}
+}
+
 func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	added, ok := editConfig("", true)

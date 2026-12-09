@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,6 +80,40 @@ func copyTree(src, dest string) error {
 		}
 		return copyFile(path, target)
 	})
+}
+
+// A package Cargo.lock gives a source is not the workspace's own: a registry's or a git repository's, the same wherever it is built.
+var lockName = regexp.MustCompile(`(?m)^name = "([^"]+)"\r?\nversion = "[^"]+"\r?\nsource = `)
+
+// seed gives a build folder that has compiled nothing yet the compiled crates other build folders hold, where the
+// workspace's Cargo.lock names them: copies, with their times. Cargo's own fingerprints then decide which of them
+// it uses, so a crate compiled for one workspace or app is not compiled again for the next (D4, D32). The lock file
+// is the workspace folder's, or one folder below it (a Tauri app: the frontend's folder, with src-tauri in it).
+func seed(release, cwd string) {
+	names := map[string]bool{}
+	below, _ := filepath.Glob(filepath.Join(cwd, "*", "Cargo.lock"))
+	for _, lock := range append(below, filepath.Join(cwd, "Cargo.lock")) {
+		for _, m := range lockName.FindAllStringSubmatch(readText(lock), -1) {
+			names[strings.ReplaceAll(m[1], "-", "_")] = true
+		}
+	}
+	others, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
+	for _, other := range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {
+		busy := &OsLock{path: filepath.Join(other, ".cargo-lock")}
+		if other == release || !busy.acquire() { // not from a folder Cargo is writing to now
+			continue
+		}
+		for _, area := range []string{".fingerprint", "build", "deps"} {
+			entries, _ := os.ReadDir(filepath.Join(other, area))
+			for _, e := range entries {
+				name := strings.ReplaceAll(e.Name(), "-", "_")
+				if i := strings.LastIndex(name, "_"); i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], "lib")]) {
+					_ = copyTree(filepath.Join(other, area, e.Name()), filepath.Join(release, area, e.Name()))
+				}
+			}
+		}
+		busy.release()
+	}
 }
 
 // copyOutputs returns a problem, or "" when every declared output was stored.
@@ -196,6 +231,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}
+	seed(filepath.Join(target, "release"), cwd)
 
 	tokens := os.Getenv("GATE_TOKENS")
 	budget := cargoBudget(tokens != "")

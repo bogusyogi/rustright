@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""A fair race: the same commit, the same commands, under plain Cargo and
+through the gate, on the qualification app (qualapp.py).
+
+  python3 bench.py --gate /path/to/gate [--work DIR] [--sides plain,budget,ci,resident]
+
+Sides
+  plain     an ordinary checkout moved to the commit with git, then the
+            checks and every step, one workspace after the other, Cargo with
+            all the machine's cores. What a person or a CI script does.
+  budget    the same with Cargo held to the gate's budget of compiles
+            (CARGO_BUILD_JOBS), to tell the cost of the 80% rule (D41) from
+            the cost of the gate.
+  ci        `gate ci`: one process, no services.
+  alone     `gate ci`, with the first build asked one workspace at a time.
+            Only the cold request differs from ci: it shows what a
+            repository's first build would cost if it went alone (not built
+            into the gate: DECISIONS.md, "The branch qualification/claude").
+  resident  `gate run`, then `gate wait`, with the two services running.
+
+Each side keeps its own build folders from one request to the next, as it
+would in use. Nothing is timed but the commands themselves.
+
+Requests, in order
+  cold      the first build
+  again     the same commit again
+  docs      a commit that changes only a file no workspace reads
+  leaf      an edit to the program's own source (little to rebuild)
+  root      an edit to the library everything uses (both workspaces rebuild)
+  tools     an edit in the second workspace only
+  front     an edit to the frontend's source in the third (its setup step runs)
+  both      an edit in each of the first two workspaces
+  second    a second app with the same dependencies, built for the first
+            time on this machine (its own repository, its own build folders)
+"""
+import argparse
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import qualapp  # noqa: E402
+
+REQUESTS = ("cold", "again", "docs", "leaf", "root", "tools", "front", "both", "second")
+CLEAN = {"RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC_WRAPPER", "RUSTC", "CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "CARGO_INCREMENTAL",
+         "CARGO_ENCODED_RUSTFLAGS", "MAKEFLAGS", "CARGO_MAKEFLAGS", "GATE_HOME"}
+OWN = re.compile(r"(const OWN: u64 = )(\d+);")
+
+
+def run(cmd, cwd=None, env=None, shell=False):
+    return subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env, shell=shell, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, encoding="utf-8", errors="replace")
+
+
+def must(cmd, cwd=None, env=None, shell=False):
+    done = run(cmd, cwd, env, shell)
+    if done.returncode != 0:
+        raise SystemExit("failed: %s\n%s%s" % (cmd, done.stdout[-4000:], done.stderr[-4000:]))
+    return done.stdout
+
+
+class Bench:
+    def __init__(self, gate, work, weight, standard=False):
+        self.gate, self.work, self.weight = str(pathlib.Path(gate).resolve()), pathlib.Path(work), weight
+        self.repo = self.work / "qual"
+        self.steps = qualapp.steps(standard)
+        self.shas, self.procs, self.budget = {}, {}, 0
+
+    def env(self, **more):
+        env = {k: v for k, v in os.environ.items() if k.upper() not in CLEAN and not k.upper().startswith("CARGO_PROFILE_")}
+        env.update(CARGO_NET_OFFLINE="true", GIT_AUTHOR_NAME="bench", GIT_AUTHOR_EMAIL="bench@example.invalid",
+                   GIT_COMMITTER_NAME="bench", GIT_COMMITTER_EMAIL="bench@example.invalid", GIT_CONFIG_NOSYSTEM="1")
+        env.update(more)
+        return env
+
+    # -- the app and its commits ------------------------------------------
+
+    def bump(self, rel):
+        path = self.repo / rel
+        text = path.read_text()
+        assert OWN.search(text), rel
+        path.write_text(OWN.sub(lambda m: "%s%d;" % (m.group(1), int(m.group(2)) + 1), text, count=1), newline="\n")
+
+    def commit(self, name):
+        must(["git", "add", "-A"], self.repo, self.env())
+        must(["git", "commit", "-q", "--allow-empty", "-m", name], self.repo, self.env())
+        self.shas[name] = must(["git", "rev-parse", "HEAD"], self.repo).strip()
+
+    def make(self):
+        qualapp.write(self.repo, self.weight)
+        (self.repo / "gate.json").write_text(json.dumps(self.steps, indent=1) + "\n", newline="\n")
+        net = self.env()
+        net.pop("CARGO_NET_OFFLINE")
+        qualapp.prepare(self.repo, net)
+        must(["git", "init", "-q", "-b", "main", str(self.repo)])
+        must(["git", "config", "core.autocrlf", "false"], self.repo)
+        self.commit("cold")
+        self.shas["again"] = self.shas["cold"]
+        with open(self.repo / "docs" / "README.md", "a", newline="\n") as f:
+            f.write("More words.\n")
+        self.commit("docs")
+        self.bump("app/crates/cli/src/main.rs")
+        self.commit("leaf")
+        self.bump("app/crates/core/src/lib.rs")
+        self.commit("root")
+        self.bump("tools/tool/src/main.rs")
+        self.commit("tools")
+        with open(self.repo / "desk" / "web" / "index.src", "a", newline="\n") as f:
+            f.write("and a panel\n")
+        self.commit("front")
+        self.bump("app/crates/cli/src/main.rs")
+        self.bump("tools/tool/src/main.rs")
+        self.commit("both")
+        self.shas["second"] = self.shas["both"]
+        self.second = self.work / "second" / "qual-two"  # another repository: the same commit, somewhere else
+        must(["git", "clone", "-q", str(self.repo), str(self.second)], env=self.env())
+
+    # -- plain Cargo ---------------------------------------------------------
+
+    def plain(self, side, sha, jobs=None, second=False):
+        ref = self.work / side / ("checkout-two" if second else "checkout")
+        if not ref.is_dir():  # getting the repository is not part of any request
+            must(["git", "clone", "-q", str(self.second if second else self.repo), str(ref)], env=self.env())
+        more = {"CARGO_BUILD_JOBS": str(jobs)} if jobs else {}
+        started, work = time.time(), 0.0
+        must(["git", "fetch", "-q", "origin"], ref, self.env())
+        must(["git", "checkout", "-q", "--detach", sha], ref, self.env())
+        for check in self.steps["checks"]:
+            must(check["cmd"], ref / check["dir"], self.env(**more), shell=True)
+        for space in self.steps["workspaces"]:
+            env = self.env(CARGO_TARGET_DIR=str(self.work / side / ("target-two" if second else "target") / space["id"]), **more)
+            for kind in ("setup", "b", "build", "package", "tests"):
+                for step in space.get(kind, []):
+                    at = time.time()
+                    must(step if isinstance(step, str) else step["cmd"], ref / space["dir"], env, shell=True)
+                    work += time.time() - at
+        return {"seconds": time.time() - started, "steps": work}
+
+    # -- the gate --------------------------------------------------------------
+
+    def home(self, side):
+        home = self.work / side / "home"
+        if not home.is_dir():
+            (home / "owner").mkdir(parents=True)
+            for repo in (self.repo, self.second):
+                (home / "owner" / (repo.name + ".json")).write_text(json.dumps(self.steps, indent=1))
+            must([self.gate, "standin", "install"], env=self.env(GATE_HOME=str(home)))
+        return home
+
+    def jobs_of(self, home, names):
+        out = []
+        for name in sorted(names):
+            path = home / "jobs" / name / "result.json"
+            job = json.loads(path.read_text()) if path.is_file() else {"status": "no result", "steps": []}
+            self.budget = max(self.budget, (job.get("budget") or {}).get("budget", 0))
+            out.append({"workspace": job.get("workspace"), "status": job.get("status"),
+                        "waited": round(job.get("started", 0) - int(name.split("-")[0]) / 1e9, 3) if job.get("started") else None,
+                        "seconds": round(job.get("ended", 0) - job.get("started", 0), 3),
+                        "steps": [[s.get("name"), s.get("status"), round(s.get("seconds") or 0, 3)] for s in job.get("steps", [])]})
+        return out
+
+    def summed(self, done, started, jobs):
+        ok = done.returncode == 0 and all(j["status"] == "pass" for j in jobs)
+        if not ok:
+            raise SystemExit("the gate did not pass a request plain Cargo passes:\n%s%s\n%s" % (done.stdout[-3000:], done.stderr[-3000:], json.dumps(jobs, indent=1)))
+        return {"seconds": time.time() - started, "steps": sum(s[2] for j in jobs for s in j["steps"]), "jobs": jobs}
+
+    def ci(self, side, sha, repo, alone=False):
+        home = self.home(side)
+        known = {p.parent.name for p in (home / "jobs").glob("*/result.json")}
+        started = time.time()
+        for ws in [s["id"] for s in self.steps["workspaces"]][:-1] if alone else []:
+            must([self.gate, "ci", str(repo), "--to", "package", "--commit", sha, "--workspace", ws, "--json"], env=self.env(GATE_HOME=str(home)))
+        done = run([self.gate, "ci", str(repo), "--to", "package", "--commit", sha, "--json"], env=self.env(GATE_HOME=str(home)))
+        new = {p.parent.name for p in (home / "jobs").glob("*/result.json")} - known
+        return self.summed(done, started, self.jobs_of(home, new))
+
+    def resident(self, side, sha, repo):
+        home = self.home(side)
+        env = self.env(GATE_HOME=str(home))
+        if not self.procs:
+            for name in ("serve", "broker"):
+                self.procs[name] = subprocess.Popen([self.gate, name], env=env, cwd=str(self.work), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.time() + 20
+            while time.time() < deadline and not all((home / "state" / (n + ".alive")).exists() for n in ("gate", "broker")):
+                time.sleep(0.05)
+        started = time.time()
+        done = run([self.gate, "run", str(repo), "--to", "package", "--commit", sha, "--json"], env=env)
+        try:
+            reply = json.loads(done.stdout[done.stdout.index("{"):])
+        except ValueError:
+            reply = {}
+        names = [j["job"] for j in reply.get("jobs", [])]
+        if names:
+            done = run([self.gate, "wait"] + names, env=env)
+        return self.summed(done, started, self.jobs_of(home, names))
+
+    def stop(self):
+        for proc in self.procs.values():
+            proc.terminate()
+        for proc in self.procs.values():
+            try:
+                proc.wait(20)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        self.procs = {}
+
+    # -- the race --------------------------------------------------------------
+
+    def race(self, sides):
+        table = {}
+        try:
+            for side in sides:
+                for name in REQUESTS:
+                    sha, second = self.shas[name], name == "second"
+                    repo = self.second if second else self.repo
+                    if side == "plain":
+                        got = self.plain(side, sha, second=second)
+                    elif side == "budget":
+                        got = self.plain(side, sha, self.budget or max(1, int((os.cpu_count() or 1) * 0.8)), second)
+                    elif side in ("ci", "alone"):
+                        got = self.ci(side, sha, repo, alone=side == "alone" and name == "cold")
+                    else:
+                        got = self.resident(side, sha, repo)
+                    table.setdefault(name, {})[side] = got
+                    print("  %-9s %-6s %7.2f s   in the steps %7.2f s" % (side, name, got["seconds"], got["steps"]), flush=True)
+        finally:
+            self.stop()
+        return table
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--gate", required=True)
+    parser.add_argument("--work")
+    parser.add_argument("--weight", type=int, default=24, help="record types in each library: the app's compile weight")
+    parser.add_argument("--sides", default="ci,resident,plain,budget")
+    parser.add_argument("--standard", action="store_true", help="the app standard's step list")
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--report")
+    args = parser.parse_args()
+    work = pathlib.Path(args.work or tempfile.mkdtemp(prefix="gate-bench-"))
+    if work.exists() and any(work.iterdir()):
+        raise SystemExit("%s is not empty" % work)
+    work.mkdir(parents=True, exist_ok=True)
+    bench = Bench(args.gate, work, args.weight, args.standard)
+    bench.make()
+    sides = [s for s in args.sides.split(",") if s]
+    print("the qualification app, weight %d, %d cores" % (args.weight, os.cpu_count() or 1), flush=True)
+    table = bench.race(sides)
+    print("\nbudget %d of %d cores. Seconds for each request:\n" % (bench.budget, os.cpu_count() or 1))
+    print("  %-7s" % "" + "".join("%10s" % s for s in sides))
+    for name in REQUESTS:
+        print("  %-7s" % name + "".join("%10.2f" % table[name][s]["seconds"] for s in sides))
+    print("  %-7s" % "all" + "".join("%10.2f" % sum(table[n][s]["seconds"] for n in REQUESTS) for s in sides))
+    if args.report:
+        pathlib.Path(args.report).write_text(json.dumps({"cores": os.cpu_count(), "budget": bench.budget, "weight": args.weight,
+                                                         "sides": sides, "requests": table}, indent=1))
+    if not args.keep and not args.work:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
