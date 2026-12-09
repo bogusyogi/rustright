@@ -1459,3 +1459,23 @@ func TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave(t *testing.T) {
 		t.Fatal(copyIdentity(second, dest, index))
 	}
 }
+
+// A submodule is not part of the commit's own files: the copy would hold an
+// empty folder. Reads that take one in are refused with the reason.
+func TestReadsThatTakeInASubmoduleAreRefused(t *testing.T) {
+	r := newRepo(t)
+	r.write("lib/a.rs", "a\n")
+	r.write("other/b.rs", "b\n")
+	sha := r.commit()
+	r.git("update-index", "--add", "--cacheinfo", "160000,"+sha+",lib/vendored")
+	r.git("commit", "-q", "-m", "a submodule")
+	sha = r.git("rev-parse", "HEAD")
+	for _, reads := range [][]string{{"lib"}, {"."}, {"lib/vendored"}} {
+		if _, err := objectIDs(r.dir, sha, reads); err == nil || !strings.Contains(err.Error(), "lib/vendored is a submodule") {
+			t.Fatalf("%v: %v", reads, err)
+		}
+	}
+	if _, err := objectIDs(r.dir, sha, []string{"other", "lib/a.rs"}); err != nil {
+		t.Fatal(err)
+	}
+}

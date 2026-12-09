@@ -171,6 +171,8 @@ func cleanOrDot(path string) string {
 func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
+	} else if _, err := lsFiles(repo, sha, paths); err != nil {
+		return nil, err
 	}
 	names := make([]string, len(paths))
 	var query strings.Builder
@@ -202,6 +204,7 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 }
 
 // lsFiles is every file under those paths at that commit, as (path, blob id).
+// A submodule under them is an error.
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	args := []string{"ls-tree", "-r", "-z", sha}
 	var names []string
@@ -223,6 +226,9 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 			continue
 		}
 		parts := strings.Fields(meta)
+		if len(parts) == 3 && parts[1] == "commit" {
+			return nil, fmt.Errorf("%s is a submodule: the gate copies only the commit's own files, so it cannot be read", path)
+		}
 		if len(parts) == 3 && parts[1] == "blob" && !seen[path] {
 			seen[path] = true
 			out = append(out, [2]string{path, parts[2]})
