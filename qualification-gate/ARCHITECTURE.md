@@ -260,13 +260,38 @@ end on it until it has a result.
   settings and the size of the source.
 - `acceptance/`: tests that drive the built program with real Git and real
   Cargo, including a 100-crate workspace.
-- `sample-app/`: a four-crate workspace with a procedural macro, a build script,
-  a feature and an end-to-end test. `sample-app/qualify.py` takes it through
-  `gate ci` with the step list in `sample-app/steps.json`, then asks for the same
-  thing again and fails if anything is queued or compiled. Then it makes three
-  commits, one after the other: an edit to a crate's source, an edit to a file
-  only a build script reads, and a changed default feature. Each must rebuild
-  exactly the crates it affects, in every step; one crate more or one fewer
-  fails the run.
+- `sample-app/`: the sample, written by `sample-app/generate.py`, which also
+  records its crate graph in `graph.json`. It has two workspaces that share
+  crates, as RightKit's do: `main`, with 27 crates, and `tools`, with 6, which
+  uses two of `main`'s by path. It has:
+  - a proc macro;
+  - a build script that watches a folder, and one that reads a file and a
+    variable;
+  - four layers of libraries;
+  - examples, one built a second time with a feature (rustright#5);
+  - three binary crates, one with two binaries;
+  - CodeRight's Tauri shape (coderight `928dc407`): a cdylib whose
+    dev-dependency turns on a feature, so the test and release builds differ
+    in feature set;
+  - integration tests.
+
+  It builds cold in seconds on a hosted runner. `sample-app/qualify.py` takes
+  it through `gate ci` with the step list in `sample-app/steps.json`, then asks
+  for the same again and fails if anything is queued or compiled. Then it makes
+  six commits, one after the other:
+  - a leaf edit;
+  - an edit to a crate both workspaces use;
+  - a file in the watched folder;
+  - a file a build script reads;
+  - a default feature;
+  - a crate another uses only in its tests.
+
+  Each edit must rebuild exactly the crates the graph says it affects, in each
+  workspace, and the tests compile nothing. `acceptance` class
+  `TheSampleWorkspaces` runs the same workspaces with the services for:
+  - the two workspaces at once;
+  - tests that hold up no other workspace's compile (G11);
+  - a second commit that queues (G12);
+  - CodeRight's step list before `928dc407`, whose tests are refused.
 - `acceptance/mutation-check.sh`: breaks the gate on purpose, one rule at a
   time, and checks that a test fails each time. It is a job of the CI workflow.

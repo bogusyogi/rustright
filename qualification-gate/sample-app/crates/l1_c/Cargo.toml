@@ -1,0 +1,9 @@
+[package]
+name = "l1_c"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+macros = { path = "../../crates/macros" }
+envcfg = { path = "../../crates/envcfg" }

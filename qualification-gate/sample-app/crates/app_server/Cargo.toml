@@ -1,0 +1,10 @@
+[package]
+name = "app_server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+l4_c = { path = "../../crates/l4_c" }
+l4_d = { path = "../../crates/l4_d" }
+envcfg = { path = "../../crates/envcfg" }

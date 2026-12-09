@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "tools_a",
+    "tools_b",
+    "tools_c",
+    "tools_d",
+    "tools_e",
+    "tools_f",
+]
+
+[profile.release]
+opt-level = 1
+debug = false

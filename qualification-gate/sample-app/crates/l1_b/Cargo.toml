@@ -1,0 +1,10 @@
+[package]
+name = "l1_b"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+macros = { path = "../../crates/macros" }
+codegen = { path = "../../crates/codegen" }
+envcfg = { path = "../../crates/envcfg" }

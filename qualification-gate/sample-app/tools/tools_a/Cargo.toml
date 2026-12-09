@@ -1,0 +1,9 @@
+[package]
+name = "tools_a"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+macros = { path = "../../crates/macros" }
+l2_b = { path = "../../crates/l2_b" }

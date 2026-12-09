@@ -64,7 +64,7 @@ with the owner's GitHub account in place of `OWNER`:
 /.github/                                   @OWNER
 /qualification-gate/src/scope_test.go       @OWNER
 /qualification-gate/acceptance/             @OWNER
-/qualification-gate/sample-app/qualify.py   @OWNER
+/qualification-gate/sample-app/            @OWNER
 /qualification-gate/RECEIPTS.md             @OWNER
 /qualification-gate/HANDOFF.md              @OWNER
 ```

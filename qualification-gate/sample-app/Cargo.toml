@@ -1,8 +1,36 @@
 [workspace]
 resolver = "2"
-members = ["crates/sample-core", "crates/sample-macros", "crates/sample-built", "crates/sample-app"]
+exclude = ["tools"]
+members = [
+    "crates/app_cli",
+    "crates/app_server",
+    "crates/app_tools",
+    "crates/codegen",
+    "crates/envcfg",
+    "crates/l1_a",
+    "crates/l1_b",
+    "crates/l1_c",
+    "crates/l1_d",
+    "crates/l1_e",
+    "crates/l2_a",
+    "crates/l2_b",
+    "crates/l2_c",
+    "crates/l2_d",
+    "crates/l2_e",
+    "crates/l3_a",
+    "crates/l3_b",
+    "crates/l3_c",
+    "crates/l3_d",
+    "crates/l3_e",
+    "crates/l4_a",
+    "crates/l4_b",
+    "crates/l4_c",
+    "crates/l4_d",
+    "crates/macros",
+    "crates/shell",
+    "crates/shell_core",
+]
 
-[workspace.package]
-version = "0.1.0"
-edition = "2021"
-publish = false
+[profile.release]
+opt-level = 1
+debug = false

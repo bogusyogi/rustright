@@ -2022,5 +2022,129 @@ class HundredCrates(StandInWithRealCargo):
         self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
 
 
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
+class TheSampleWorkspaces(Base):
+    """The sample (sample-app/generate.py: two workspaces, 33 crates) with the
+    stand-in, for what needs the services: the two workspaces at once, tests
+    that hold up no other compile (G11), a second commit that queues (G12), and
+    CodeRight's step list before 928dc407. sample-app/qualify.py takes the same
+    workspaces through cold, identical and six edits."""
+
+    SAMPLE = os.path.join(ROOT, "sample-app")
+
+    def setUp(self):
+        super().setUp()
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+        for name in ("Cargo.toml", "Cargo.lock", "crates", "tools"):
+            source = os.path.join(self.SAMPLE, name)
+            target = os.path.join(self.repo, name)
+            if os.path.isdir(source):
+                shutil.copytree(source, target, ignore=shutil.ignore_patterns("target"))
+            else:
+                shutil.copy(source, target)
+        cfg = json.loads(self.read(self.SAMPLE, "steps.json").replace("qualification-gate/sample-app/", "")
+                         .replace('"qualification-gate/sample-app"', '"."'))
+        cfg["env"] = cfg["env"] + ["SAMPLE_HOLD"]
+        self.cfg = cfg
+        self.hold = os.path.join(self.tmp, "hold")
+        self.env["SAMPLE_HOLD"] = self.hold
+        self.env["RUSTDOCFLAGS"] = "-D warnings"
+        self.write(".gitignore", "target/\n")
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.first = self.commit_all("the sample")
+
+    def ask(self, *extra):
+        code, reply = self.run_json("build", *extra)
+        self.assertIn(reply["status"], ("queued", "pass"), reply)
+        return reply
+
+    def result(self, job, seconds=600):
+        return self.wait_for(lambda: util.read_json(util.p("jobs", job, "result.json")), seconds)
+
+    def in_tests(self, job):
+        return os.path.exists(util.p("state", "testing", job + ".json"))
+
+    def compiled(self, result):
+        """The crates cargo compiled in a job's steps, from their logs."""
+        names = set()
+        for step in result["steps"]:
+            for line in self.read(step["log"]).splitlines():
+                words = line.split()
+                if len(words) > 2 and words[0] == "Compiling":
+                    names.add(words[1])
+        return names
+
+    def test_tests_hold_up_no_other_compile_and_the_two_workspaces_build_at_once(self):
+        open(self.hold, "w").close()
+        self.start_services()
+        (main,) = [j["job"] for j in self.ask("--workspace", "main")["jobs"]]
+        self.wait_for(lambda: self.in_tests(main), 600)
+        # main's tests now wait on the hold file. tools, asked for only now,
+        # compiles from cold and finishes while they wait (G11).
+        (tools,) = [j["job"] for j in self.ask("--workspace", "tools")["jobs"]]
+        done = self.result(tools)
+        self.assertEqual(done["status"], "pass", done)
+        self.assertIn("tools_f", self.compiled(done))
+        self.assertTrue(self.in_tests(main), "main's tests ended before tools compiled")
+        self.assertIsNone(util.read_json(util.p("jobs", main, "result.json")))
+        os.remove(self.hold)
+        self.assertEqual(self.result(main)["status"], "pass")
+        # The identical request for both: nothing runs.
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+        self.assertEqual(sorted(reply["cached"]), ["main", "tools"])
+        # An edit to a crate both use: both workspaces build at once and each
+        # rebuilds it and what uses it there, and nothing else.
+        path = os.path.join(self.repo, "crates", "l2_b", "src", "lib.rs")
+        self.write("crates/l2_b/src/lib.rs", self.read(path).replace("const OWN: u64 = 6;", "const OWN: u64 = 66;"))
+        self.commit_all("a crate both use")
+        jobs = {j["workspace"]: j["job"] for j in self.ask()["jobs"]}
+        self.assertEqual(sorted(jobs), ["main", "tools"])
+        results = {ws: self.result(job) for ws, job in jobs.items()}
+        self.assertEqual([r["status"] for r in results.values()], ["pass", "pass"], results)
+        self.assertEqual(self.compiled(results["main"]),
+                         {"l2_b", "l3_a", "l3_b", "l4_a", "l4_b", "app_cli", "app_tools"})
+        self.assertEqual(self.compiled(results["tools"]),
+                         {"l2_b", "tools_a", "tools_b", "tools_c", "tools_d", "tools_e", "tools_f"})
+        code, reply = self.run_json("build")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+
+    def test_a_second_commit_for_a_busy_workspace_queues_and_runs_after(self):
+        open(self.hold, "w").close()
+        self.start_services()
+        (first,) = [j["job"] for j in self.ask("--workspace", "main")["jobs"]]
+        self.wait_for(lambda: self.in_tests(first), 600)
+        path = os.path.join(self.repo, "crates", "l2_c", "src", "lib.rs")
+        self.write("crates/l2_c/src/lib.rs", self.read(path).replace("const OWN: u64 = 7;", "const OWN: u64 = 77;"))
+        self.commit_all("a second commit")
+        code, reply = self.run_json("build", "--workspace", "main")
+        self.assertEqual(reply["status"], "queued", reply)  # G12: not refused
+        (second,) = [j["job"] for j in reply["jobs"]]
+        code, again = self.run_json("build", "--workspace", "main")
+        self.assertEqual(again["status"], "busy", again)  # the identical request
+        time.sleep(2)
+        self.assertIsNone(util.read_json(util.p("jobs", second, "result.json")))
+        os.remove(self.hold)
+        one, two = self.result(first), self.result(second)
+        self.assertEqual((one["status"], two["status"]), ("pass", "pass"))
+        self.assertGreaterEqual(two["started"], one["ended"])
+        self.assertEqual(self.compiled(two), {"l2_c", "l3_b", "l3_c", "l4_a", "l4_b", "l4_c", "app_cli", "app_server"})
+
+    def test_coderights_step_list_before_928dc407_has_its_tests_refused(self):
+        # A plain release build after `cargo test --no-run` rebuilds the cdylib
+        # without its dev-dependency's feature, so the tests would compile it again.
+        self.cfg["workspaces"][0]["build"] = ["cargo build --workspace --locked --release"]
+        self.write("gate.json", json.dumps(self.cfg, indent=1))
+        self.commit_all("the step list before coderight 928dc407")
+        self.start_services()
+        (job,) = [j["job"] for j in self.ask("--workspace", "main")["jobs"]]
+        done = self.result(job)
+        (test,) = [s for s in done["steps"] if s["name"] == "test:1"]
+        self.assertEqual((done["status"], test["status"]), ("fail", "fail"), done)
+        self.assertIn("this test step tried to compile Rust", test["tail"])
+        self.assertIn("shell", test["tail"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,9 @@
+[package]
+name = "app_tools"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+l3_a = { path = "../../crates/l3_a" }
+l3_e = { path = "../../crates/l3_e" }

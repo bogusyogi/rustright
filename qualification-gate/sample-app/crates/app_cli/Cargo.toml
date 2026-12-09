@@ -1,0 +1,15 @@
+[package]
+name = "app_cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+loud = []
+extra = []
+
+[dependencies]
+l4_a = { path = "../../crates/l4_a" }
+l4_b = { path = "../../crates/l4_b" }
+shell = { path = "../../crates/shell" }
