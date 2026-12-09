@@ -811,14 +811,20 @@ class CancelByName(t.Base):
 
     def test_a_running_job_is_cancelled_by_name_and_the_next_one_runs(self):
         self.write("ws/src.txt", "slow\n")
+        # ACCEPTANCE H.2: the step starts a child of its own, which must end too
+        child_pid = os.path.join(self.tmp, "child.pid")
+        slow = ("%s -c \"import subprocess, sys, time; slow = open('src.txt').read().startswith('slow'); "
+                "c = slow and subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "slow and open(r'%s', 'w').write(str(c.pid)); time.sleep(60 if slow else 0)\"" % (PY, child_pid))
         self.write("gate.json", json.dumps({
             "checks": [{"id": "ok", "cmd": "%s -c pass" % PY}],
-            "workspaces": [{"id": "ws", "dir": "ws", "reads": ["ws"], "b": [self.SLOW]}]}))
+            "workspaces": [{"id": "ws", "dir": "ws", "reads": ["ws"], "b": [slow]}]}))
         self.commit_all("slow")
         self.start_services()
         code, first = self.run_json("b")
         job = first["jobs"][0]["job"]
         running = self.wait_for(lambda: self.running().get("step_pid") and self.running())
+        child = int(self.wait_for(lambda: os.path.exists(child_pid) and pathlib.Path(child_pid).read_text()))
         code, again = self.run_json("b")
         self.assertEqual((again["status"], again["busy"][0]["job"], again["busy"][0]["state"]),
                          ("busy", job, "running"))
@@ -832,6 +838,7 @@ class CancelByName(t.Base):
         result = util.read_json(util.p("jobs", job, "result.json"))
         self.assertEqual((result["status"], result["outcome"]), ("cancelled", "cancelled"))
         self.assertFalse(t.pid_alive(running["step_pid"]))
+        self.assertFalse(t.pid_alive(child), "the cancelled step's child is still running")
         code, out = self.gate("wait", job, "--timeout", "5")
         self.assertEqual(code, 1)                      # never read as a pass
         code, out = self.gate("cancel", job)
@@ -2038,6 +2045,24 @@ class RebuildsTheGateCauses(t.Base):
         self.edits({"core/build.rs": 'fn main() {\n    println!("cargo:rerun-if-changed=../.git/HEAD");\n}\n'},
                    steps={"b": ["cargo test --workspace --locked --release --no-run"],
                           "tests": ["cargo test --workspace --locked --release --lib --bins --tests"]})
+
+    def test_a_tag_added_later_compiles_nothing(self):
+        # ACCEPTANCE G.4: a build script that watches the tags, as one that
+        # runs `git describe` does. A tag added to a commit already built
+        # leaves the same request with nothing to run, and the next commit
+        # rebuilds only what any commit does.
+        self.edits({"core/build.rs": 'fn main() {\n    println!("cargo:rerun-if-changed=../.git/HEAD");\n'
+                                     '    println!("cargo:rerun-if-changed=../.git/refs/tags");\n}\n'})
+        t.sh(self.repo, "git", "tag", "v9.9.9")
+        code, again = self.run_json("build")
+        self.assertEqual((again["status"], again.get("jobs")), ("pass", []), again)
+        self.write("app/src/main.rs", self.read(self.repo, "app/src/main.rs") + "// tagged\n")
+        self.commit_all("after the tag")
+        code, reply = self.run_json("build")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+        code, again = self.run_json("build")
+        self.assertEqual((again["status"], again.get("jobs")), ("pass", []), again)
 
     def test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too(self):
         # With the stand-in, each compile is judged as it starts and the audit
