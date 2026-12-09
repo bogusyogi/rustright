@@ -179,6 +179,25 @@ func TestTheAllowanceIsASumTheBrokerKeeps(t *testing.T) {
 	if free := s.share([]M{two}); free != 0 {
 		t.Fatalf("%d places were counted free with the whole budget in use", free)
 	}
+	// Another workspace's job waits while job-2 uses everything. The next token
+	// to come back to job-2 is kept, so the two build side by side.
+	_ = writeJSON(p("queue", "job-3.json"), M{"repo_key": "rk", "workspace": "other"})
+	s.dispatch([]M{two})
+	if s.asked != "job-2" {
+		t.Fatalf("no token was claimed for the job that waits: %q", s.asked)
+	}
+	s.pools["job-2"].give(1) // one of job-2's compilers ends and hands its token back
+	select {
+	case id := <-s.back:
+		s.back <- id
+	case <-time.After(5 * time.Second):
+		t.Fatal("the token that came back was not kept for the job that waits")
+	}
+	remove(p("queue", "job-3.json")) // the job is withdrawn; the place goes back to job-2
+	s.dispatch([]M{two})
+	if n, _ := num(s.held, "job-2"); int(n) != 5 || s.asked != "" || total() != 6 {
+		t.Fatalf("after the claim: job-2 holds %v, claiming from %q: %v", n, s.asked, s.held)
+	}
 }
 
 func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {

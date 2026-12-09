@@ -222,20 +222,11 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
 			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, "workspace:"+wsID, notePid)
 		failed = !ok
-		// What a setup step made again is rewritten too: a crate that embeds it rebuilds, as expected.
-		made := []string{}
-		for n, entry := range report {
-			outs, _ := stringList(readJSON(filepath.Join(base, "setup", wsID, fmt.Sprintf("%d.json", n+1)))["produced"])
-			for _, rel := range append(outs, ws.Setup[n].Outputs...) {
-				_ = filepath.Walk(filepath.Join(cwd, filepath.FromSlash(rel)), func(path string, info os.FileInfo, err error) error {
-					if rel, rerr := filepath.Rel(src, path); err == nil && rerr == nil && !info.IsDir() && entry["status"] == "pass" {
-						made = append(made, filepath.ToSlash(rel))
-					}
-					return nil
-				})
+		for _, entry := range report { // what a setup step made again no journal describes: this job's rebuilds are not judged by it
+			if entry["status"] == "pass" {
+				noteSync(base, nil, false)
 			}
 		}
-		noteSync(base, made, true)
 	}
 	// The lease is what lets the compiler stand-in compile. It exists only
 	// while this job's steps run.
@@ -724,20 +715,21 @@ func settle() []M {
 }
 
 // One dispatcher for resident and one-shot operation. No CI-only scheduling rules.
-// The allowance is a sum the broker keeps: each running job has one compiler
-// of its own (cargo runs it without asking) and the tokens the broker put in
-// its pool, never more than the budget together (D41). A job that ends,
-// however it ends, is no longer counted: nothing has to be handed back.
+// The allowance is a sum the broker keeps: a running job has one compiler of its
+// own and the tokens the broker put in its pool, never more than the budget
+// together (D41). A job that ends, however it ends, is no longer counted.
 type scheduler struct {
 	budget int
 	pools  map[string]*jobPool
 	held   M // job: the tokens the broker gave it and has not taken back
 	turn   int
+	back   chan string // a token claimed from this job has come back
+	asked  string      // the job a token is being claimed from
 }
 
 func newScheduler() *scheduler {
 	held := readJSON(p("state", "grants.json"))
-	return &scheduler{budget: budgetNow(), pools: map[string]*jobPool{}, held: either(held == nil, M{}, held)}
+	return &scheduler{budget: budgetNow(), pools: map[string]*jobPool{}, held: either(held == nil, M{}, held), back: make(chan string, 64)}
 }
 
 // share counts what the running jobs hold, after taking back every token
@@ -762,6 +754,7 @@ func (s *scheduler) share(running []M) int {
 			}
 			delete(s.pools, id)
 			delete(s.held, id)
+			s.asked = either(s.asked == id, "", s.asked)
 			continue
 		}
 		n, _ := num(s.held, id)
@@ -777,20 +770,31 @@ func (s *scheduler) share(running []M) int {
 func (s *scheduler) dispatch(running []M) bool {
 	testsRunning() // settles a test runner that died, also when there is no room
 	was := digestOf(s.held)
+	for ; len(s.back) > 0; s.asked = "" { // a token claimed from a job is the broker's again
+		id := <-s.back
+		n, _ := num(s.held, id)
+		s.held[id] = max(n-1, 0)
+	}
 	free, started := s.share(running), false
-	if free > 0 && (len(running) == 0 || roomForAnother()) {
-		if q := nextJob(running); q != "" {
-			id := strings.TrimSuffix(filepath.Base(q), ".json")
-			pool, auth := openPool(id, true)
-			if pool != nil || len(running) == 0 {
-				s.pools[id], s.held[id] = pool, either(pool == nil, float64(s.budget-1), 0)
-				free -= 1 + int(s.held[id].(float64))
-				dispatchJob(q, auth)
-				started = true
-			}
+	q := nextJob(running)
+	if q != "" && free > 0 && (len(running) == 0 || roomForAnother()) {
+		id := strings.TrimSuffix(filepath.Base(q), ".json")
+		pool, auth := openPool(id, true)
+		if pool != nil || len(running) == 0 {
+			s.pools[id], s.held[id] = pool, either(pool == nil, float64(s.budget-1), 0)
+			free -= 1 + int(s.held[id].(float64))
+			dispatchJob(q, auth)
+			started, q = true, ""
 		}
 	}
-	// What is free goes to the running jobs in turn; unused, it is taken back at the next pass.
+	// A job waits and every place is in use: the next token to come back to a job that holds some is kept for it.
+	for id, pool := range s.pools {
+		if n, _ := num(s.held, id); q != "" && free <= 0 && s.asked == "" && pool != nil && n > 0 {
+			s.asked = id
+			pool.claim(id, s.back)
+		}
+	}
+	// What is free goes to the running jobs in turn, less a place for a job that waits; unused, it is taken back at the next pass.
 	ids := []string{}
 	for id, pool := range s.pools {
 		if pool != nil {
@@ -798,7 +802,7 @@ func (s *scheduler) dispatch(running []M) bool {
 		}
 	}
 	sort.Strings(ids)
-	for ; free > 0 && len(ids) > 0; free-- {
+	for keep := either(q != "", 1, 0); free > keep && len(ids) > 0; free-- {
 		id := ids[s.turn%len(ids)]
 		s.turn++
 		n, _ := num(s.held, id)
@@ -820,7 +824,7 @@ func brokerServe() int {
 	}
 	defer lock.release()
 	watchStopSignals()
-	startHeartbeat("broker")
+	_ = writeJSON(p("state", "broker.alive"), M{"pid": os.Getpid(), "at": now()})
 	logLine("broker", fmt.Sprintf("up pid=%d budget=%d", os.Getpid(), budgetNow()))
 	scheduler := newScheduler()
 	for !stopping.Load() {

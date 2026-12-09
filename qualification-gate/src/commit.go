@@ -116,16 +116,7 @@ func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse"
 // how many changes are not part of the run.
 func dirty(repo string) ([]string, error) {
 	out, err := git(repo, "status", "--porcelain")
-	if err != nil {
-		return nil, err
-	}
-	var lines []string
-	for _, line := range splitLines(out) {
-		if strings.TrimSpace(line) != "" {
-			lines = append(lines, line)
-		}
-	}
-	return lines, nil
+	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }), err
 }
 
 // repoKey is sixteen hex characters naming this repository on this machine.

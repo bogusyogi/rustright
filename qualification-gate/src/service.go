@@ -130,7 +130,7 @@ func serve() int {
 	// A request left from before this start may have an asker still waiting:
 	// it is answered. Only those older than any wait are removed.
 	pruneRequests(time.Hour)
-	startHeartbeat("gate")
+	_ = writeJSON(p("state", "gate.alive"), M{"pid": os.Getpid(), "at": now()})
 	logLine("gate", fmt.Sprintf("up pid=%d version=%s", os.Getpid(), version))
 	const poll = 50 * time.Millisecond
 	seen := map[string]bool{}

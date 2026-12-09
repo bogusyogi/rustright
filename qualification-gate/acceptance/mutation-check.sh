@@ -62,7 +62,7 @@ mutate failed-compile-keeps-its-mark audit.go 's/^\tif delete(marks, ident); pas
 mutate surprise-keeps-the-other-marks audit.go 's/_ = writeJSON(marksPath, M{})/delete(marks, ident); _ = writeJSON(marksPath, marks)/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
-mutate one-job-at-a-time broker.go 's/^\tif free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
+mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served
 mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' Integrity.test_a_build_step_that_changes_the_commits_files_fails
@@ -132,6 +132,7 @@ mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(nam
 # The allowance is a sum the broker keeps (D41): a job's own compiler is counted, an ended job is not, and unused tokens move on.
 mutate own-place-not-counted broker.go 's/^\t\tfree -= 1 + int(n)$/\t\tfree -= int(n)/' TestTheAllowanceIsASumTheBrokerKeeps unit
 mutate ended-job-still-counted broker.go 's/^\t\t\tdelete(s.held, id)$/\t\t\t_ = id/' TestTheAllowanceIsASumTheBrokerKeeps unit
+mutate no-token-claimed-for-a-job-that-waits broker.go 's/^\t\t\tpool.claim(id, s.back)$/\t\t\t_ = pool/' TestTheAllowanceIsASumTheBrokerKeeps unit
 mutate unused-tokens-not-taken-back broker.go 's/^\t\t\tn -= float64(s.pools\[id\].idle(int(n)))$/\t\t\t_ = n/' TestTheAllowanceIsASumTheBrokerKeeps unit
 mutate native-stand-ins-call-each-other native.go 's/ \&\& !isFile(standins) {/ \&\& standins != "" {/' TestNativeStandInsOfTwoHomesDoNotCallEachOther unit
 mutate response-files-not-read standin.go 's/^\targs = expanded(args)$/\t_ = expanded/' TestTheStandInReadsResponseFiles unit

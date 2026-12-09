@@ -132,9 +132,8 @@ func fileEvidence(root string, content bool) (M, error) {
 		if err != nil {
 			return err
 		}
-		// Not products: the gate's marker, and what is Cargo's own: its working
-		// folders (deps, and build, incremental and .fingerprint beside it), its scratch
-		// folder for tests, its --timings report and its note of the compiler.
+		// Not products: the gate's marker, and Cargo's own: its working folders (deps, and build, incremental
+		// and .fingerprint beside it), its scratch folder for tests, its --timings report, its note of the compiler.
 		if name := info.Name(); !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings" || name == "deps" ||
 			((name == "build" || name == "incremental" || name == ".fingerprint") && isDir(filepath.Join(filepath.Dir(path), "deps")))) {
 			return filepath.SkipDir

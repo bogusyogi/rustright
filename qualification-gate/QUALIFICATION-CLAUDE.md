@@ -71,21 +71,26 @@ Each is described in `ARCHITECTURE.md`.
    its own that only the broker fills. A job's own compiler and its tokens,
    added over the running jobs, never pass the budget. The broker counts what
    it gave, so a job that is cancelled or killed takes no capacity with it,
-   and tokens a job leaves unused are dealt to the others at every pass.
+   and tokens a job leaves unused are dealt to the others at every pass. When
+   a job of another workspace waits and every place is in use, the broker
+   keeps the next token that comes back, and the waiting job starts on it.
 2. **A step gets only the machine's own variables and the ones its step list
    declares.** A shell, a login service and a CI runner give the same build.
 3. **Only what a step itself wrote is on record, and Cargo's working folders
    are Cargo's.** A step's products are checked by SHA-256 as before (G3).
-4. **What a setup step makes again is noted as rewritten,** so the rebuild of
-   what embeds it is expected.
+4. **A job in which a setup step ran again is not judged by the rebuild audit.**
+   What the setup step made again is something the audit's record of rewritten
+   files does not describe.
 5. **`gate trim` goes by the last use.** What a request relied on is marked as
    used that day.
 6. **A step that never ends leaves no audit mark.** The mark of what a step
    last passed with is taken away when the step starts and written when it
    passes, so a retry after a killed runner is not judged by it.
 
-Production Go is 7,098 lines of the 7,100 cap. No command, setting or
-step-list key was added or removed.
+Production Go is 7,099 lines of the 7,100 cap. No command, setting or
+step-list key was added or removed. To stay inside the cap, the services no
+longer rewrite a file every second to say they are alive: a service holds its
+lock for as long as it lives, and that is what is asked.
 
 ## What is shown, and where
 

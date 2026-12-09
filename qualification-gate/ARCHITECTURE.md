@@ -173,7 +173,11 @@ workspace can be rebuilt deliberately instead of by accident.
     job has lying unused and deals them out again in turn, so a job with
     nothing to compile does not keep capacity from one that has.
   - **Another job starts** only when a place in the budget is free, and at least
-    20% of memory is.
+    20% of memory is. When a job waits and the jobs running use every place,
+    the broker keeps the next token that comes back to one of them, and the
+    waiting job starts on the place that frees. So jobs of different
+    workspaces build side by side, and a long build does not hold the whole
+    machine until it ends.
   - **Native build tools** run on their job's own place, or on the place Cargo
     gave the build script that started them. They take no token of their own.
 - **Checks and test runs hold no compile capacity.**

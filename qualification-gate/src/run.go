@@ -10,10 +10,9 @@ import (
 	"time"
 )
 
-// What a step gets from whoever started the gate: where programs and the
-// user's folders are, and nothing else. A shell, a login service and a CI
-// runner differ beyond that, and a build must not. A variable a build needs is
-// named under "env" in the step list; its value is then part of every cache key.
+// What a step gets from whoever started the gate: where programs and the user's folders are, and
+// nothing else. A shell, a login service and a CI runner differ beyond that, and a build must not.
+// A variable a build needs is named under "env" in the step list; its value is then part of every key.
 var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR TMP TEMP " +
 	"CARGO_HOME RUSTUP_HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_RUNTIME_DIR SSH_AUTH_SOCK " +
 	"HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR " +
@@ -21,8 +20,7 @@ var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LAN
 	"PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 COMMONPROGRAMFILES COMMONPROGRAMFILES(X86) COMMONPROGRAMW6432 " +
 	"COMPUTERNAME OS NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE"))
 
-// Variables the gate sets itself. They are never taken from the caller,
-// whatever the step list declares.
+// Variables the gate sets itself: never taken from the caller, whatever the step list declares.
 var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
 	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR " +
 	"GATE_TOKENS GATE_REFUSAL_WITNESS"))

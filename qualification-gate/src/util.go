@@ -25,11 +25,6 @@ type M = map[string]any
 var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
 	"artifacts", "logs", "state", "owner", "leases", "bin", filepath.Join("state", "testing"), filepath.Join("state", "running")}
 
-const (
-	heartbeatS   = 1.0
-	aliveWithinS = 5.0
-)
-
 func home() string {
 	path := os.Getenv("GATE_HOME")
 	if path == "" {
@@ -262,8 +257,7 @@ func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 // another job is started beside the ones running.
 const memoryFloor = 0.20
 
-// roomForAnother: does memory allow another job beside those running? A
-// reading only delays the start of an additional job, never one that runs.
+// roomForAnother: does memory allow another job beside those running? It only ever delays a start.
 func roomForAnother() bool {
 	total, free, ok := memoryMB()
 	return !ok || free >= memoryFloor*total
@@ -284,31 +278,9 @@ func cargoBudget(pooled bool) M {
 		"shared_pool": pooled}
 }
 
-// -- the heartbeat ------------------------------------------------------------
-
-// startHeartbeat touches a file every second so clients can tell the
-// service is up.
-func startHeartbeat(name string) {
-	path := p("state", name+".alive")
-	beat := func() { _ = writeJSON(path, M{"pid": os.Getpid(), "at": now()}) }
-	beat()
-	go func() {
-		for {
-			time.Sleep(time.Duration(heartbeatS * float64(time.Second)))
-			beat()
-		}
-	}()
-}
-
-// alive: is that service running? A recent heartbeat says yes. A stale one
-// does not say no: a service too busy to write its heartbeat still holds its
-// OS lock, and the lock is released only when the process is gone.
+// alive: is that service running? It holds its OS lock for as long as it lives, however
+// busy it is. The .alive file it writes when it starts says only that it started.
 func alive(name string) bool {
-	if data := readJSON(p("state", name+".alive")); data != nil {
-		if at, _ := data["at"].(float64); now()-at <= aliveWithinS {
-			return true
-		}
-	}
 	lock := p("state", name+".lock")
 	return exists(lock) && lockHeld(lock)
 }

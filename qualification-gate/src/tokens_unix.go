@@ -8,17 +8,15 @@ import (
 	"syscall"
 )
 
-// jobPool is one running job's compile tokens, in the form cargo and make
-// already understand (a jobserver). Cargo runs one compiler without asking;
-// each token lets it run one more. Only the broker puts tokens in and takes
-// unused ones out, and it counts what each job holds.
+// jobPool is one running job's compile tokens, in the form cargo and make already understand (a
+// jobserver). Cargo runs one compiler without asking; each token lets it run one more. Only the
+// broker puts tokens in and takes unused ones out, and it counts what each job holds.
 type jobPool struct {
 	fd   int
 	path string
 }
 
-// openPool opens a job's pool, making it empty first when the job is new.
-// It answers the pool and what cargo is told (--jobserver-auth).
+// openPool opens a job's pool, empty when the job is new, and answers what cargo is told.
 func openPool(job string, fresh bool) (*jobPool, string) {
 	path := p("state", "tokens-"+job)
 	if fresh {
@@ -48,4 +46,21 @@ func (t *jobPool) idle(n int) int {
 func (t *jobPool) close() {
 	_ = syscall.Close(t.fd)
 	_ = os.Remove(t.path)
+}
+
+// claim keeps the next token to come back, however busy the job, and names the job on got.
+func (t *jobPool) claim(id string, got chan<- string) {
+	go func() {
+		fd, err := syscall.Open(t.path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+		for err == nil {
+			n, failed := syscall.Read(fd, make([]byte, 1))
+			if failed == syscall.EINTR {
+				continue
+			}
+			if _ = syscall.Close(fd); n == 1 {
+				got <- id
+			}
+			return
+		}
+	}()
 }
