@@ -1508,6 +1508,15 @@ class NativeBuildTools(t.Base):
             self.fail("the stand-ins of the two homes were still starting each other after a minute")
         self.assertEqual((proc.returncode, out.strip()), (0, "fake tool 1.0"), err)
 
+    def test_a_native_tool_runs_on_a_budget_of_one(self):
+        # one core in the budget: the pool still has the one token a native tool needs
+        self.make(lambda ws: {"b": ["cmake --build ."], "timeout_s": 20})
+        self.env.update(GATE_CORE_SHARE=str(1.01 / os.cpu_count()))
+        self.start_services()
+        code, reply = self.run_json("b", "--workspace", "ws1")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+
     def test_native_tools_of_two_jobs_share_the_one_allowance(self):
         # a budget of two: one token in the pool, so the two tools cannot overlap;
         # the compiler that one starts takes no second token, or it would wait for ever

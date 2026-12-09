@@ -702,7 +702,7 @@ func newScheduler() *scheduler {
 func (s *scheduler) dispatch(running []M) bool {
 	if len(running) == 0 && s.used {
 		clearLeases()
-		s.tokens = s.pool.fresh(budgetNow() - 1)
+		s.tokens = s.pool.fresh(max(budgetNow()-1, 1)) // a native tool needs one, also on a budget of one
 		s.used = false
 	}
 	room := len(running) == 0
