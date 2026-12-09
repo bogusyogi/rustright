@@ -21,7 +21,7 @@ var dropEnv = map[string]bool{
 	"CARGO_BUILD_RUSTC": true, "CARGO_BUILD_RUSTC_WRAPPER": true,
 	"CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": true, "CARGO_LOG": true,
 	"CARGO_TERM_QUIET": true, "MAKEFLAGS": true, "MFLAGS": true,
-	"CARGO_MAKEFLAGS": true,
+	"CARGO_MAKEFLAGS": true, "RUSTDOC": true, "CARGO_BUILD_RUSTDOC": true,
 }
 
 // Variables the gate sets itself. They are always removed first, whatever

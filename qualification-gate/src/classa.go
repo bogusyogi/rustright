@@ -487,7 +487,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		// With the stand-in in place and no lease, a check that tries to
 		// compile Rust is refused: Class A must compile nothing.
 		if wrapper := standinPath(); wrapper != "" {
-			env["RUSTC_WRAPPER"] = wrapper
+			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
 			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", nil)

@@ -210,7 +210,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	}
 	wrapper := standinPath()
 	if wrapper != "" {
-		env["RUSTC_WRAPPER"] = wrapper
+		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 	}
 	report, failed := []M{}, false
 	anyRun := false

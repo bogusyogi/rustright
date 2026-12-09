@@ -1540,6 +1540,38 @@ class StandInWithRealCargo(RealCargo):
         self.assertIn("lane=test", " ".join(util.lines("logs", "refused.log")))
         self.assertFalse(os.path.exists(os.path.join(results[0]["target"], "release", "app" + EXE)))
 
+    def test_a_doctest_compiles_only_where_compiling_is_allowed(self):
+        # `cargo test --no-run` builds no doctest, and rustdoc compiles one
+        # itself: no compiler is started for it. Under the stand-in, a test
+        # step that reaches a doctest is refused; a 'b' step runs it.
+        self.make_workspace()
+        self.write("core/src/lib.rs", "/// ```\n/// assert_eq!(core_lib::two(), 2);\n/// ```\n"
+                   "pub fn two() -> u32 {\n    2\n}\n")
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["b"] = ["cargo test --workspace --locked --release --no-run"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a doctest left to the test step")
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (1, "fail"))
+        last = results[0]["steps"][-1]
+        self.assertEqual((last["name"], last["status"]), ("test:1", "fail"))
+        self.assertIn("this test step tried to compile Rust", last["tail"])
+        self.assertIn("crate=core_lib  package=core_lib  lane=test", " ".join(util.lines("logs", "refused.log")))
+        cfg["workspaces"][0]["b"].append("cargo test --workspace --locked --release --doc")
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("the doctest runs where compiling is allowed")
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        doc = [s for s in results[0]["steps"] if s["name"] == "b:2"][0]
+        self.assertIn("1 passed", self.read(doc["log"]))
+        # and the gate's own check of the docs still answers: probes pass
+        self.assertNotIn("lane=build", " ".join(util.lines("logs", "refused.log")))
+
     def test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed(self):
         # Release profile only: `--target <triple>` puts it under
         # <target>/<triple>/release, which is still the release profile.
@@ -1574,6 +1606,9 @@ class StandInWithRealCargo(RealCargo):
         self.write("app/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n'
                    'edition = "2021"\n\n[features]\nextra = []\n\n[dependencies]\n'
                    'core_lib = { path = "../core" }\n')
+        # a library with no doctests says so: rustdoc is then not run in the test lane
+        self.write("core/Cargo.toml", '[package]\nname = "core_lib"\nversion = "0.1.0"\n'
+                   'edition = "2021"\n\n[lib]\ndoctest = false\n')
         self.write("app/examples/demo.rs", 'fn main() {\n    println!("{}", '
                    'cfg!(feature = "extra"));\n}\n')
         cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))

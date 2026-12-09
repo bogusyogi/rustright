@@ -1601,7 +1601,7 @@ class ReuseHoldsTheCommitsOwnBuild(t.Base):
     def test_a_class_b_record_is_replaced_when_another_commit_builds(self):
         self.make_workspace()
         self.configure({"b": ["cargo test --workspace --locked --release --no-run"], "build": [],
-                        "tests": ["cargo test --workspace --locked --release"]})
+                        "tests": ["cargo test --workspace --locked --release --lib --bins --tests"]})
         self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    3\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(two(), 2);\n}\n")
         broken = self.commit_all("a failing test")
         self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(two(), 2);\n}\n")

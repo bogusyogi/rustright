@@ -138,7 +138,7 @@ func refuseCompile(crate string) int {
 		crate, os.Getenv("CARGO_PKG_NAME"), os.Getenv("GATE_LANE"), cwd))
 	switch os.Getenv("GATE_LANE") {
 	case "test":
-		fmt.Fprintln(os.Stderr, "gate: this test step tried to compile Rust. Tests are built by the broker and run outside it; build them in a 'b' step, for example: cargo test --no-run")
+		fmt.Fprintln(os.Stderr, "gate: this test step tried to compile Rust. Tests are built by the broker and run outside it; build them in a 'b' step, for example: cargo test --no-run (doctests: cargo test --doc)")
 	case "check", "setup":
 		fmt.Fprintln(os.Stderr, "gate: this step tried to compile Rust. Class A checks and setup steps must not compile; move the command to a workspace's 'b' or 'build' steps.")
 	default:
@@ -151,6 +151,14 @@ func standinMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "gate-rustc: this program is run by Cargo, not by hand")
 		return 2
+	}
+	// Run as RUSTDOC, Cargo names no compiler first: rustdoc compiles
+	// doctests itself, so it is held to the lease too.
+	if strings.HasPrefix(args[0], "-") {
+		if crate, compile := compileAsked(args); compile && !leased() {
+			return refuseCompile(crate)
+		}
+		return passThrough("gate-rustc:", realTool("rustdoc"), args)
 	}
 	if crate, compile := compileAsked(args); compile {
 		if !leased() {
