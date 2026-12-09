@@ -122,3 +122,31 @@ func holdUnreadable(t *testing.T, path string) (release func()) {
 	}
 	return func() { _ = syscall.CloseHandle(h) }
 }
+
+// 9 December 2026. A step was put in its Job Object only after it had started, so what
+// it started first was outside the job and outlived it. Now it starts
+// suspended and runs only once the job owns it.
+func TestAStepStartsNothingBeforeItsJobOwnsIt(t *testing.T) {
+	dir := t.TempDir()
+	c := shellCommand(`echo began> began.txt & start /b cmd /d /c "ping -n 5 127.0.0.1 >nul & echo late> late.txt" & ping -n 30 127.0.0.1 >nul`)
+	c.Dir = dir
+	tree := ownTree(c)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second) // time for the step to start something before it is adopted
+	if !tree.adopt(c) {
+		t.Fatal("the step could not be put in its job")
+	}
+	time.Sleep(2 * time.Second)
+	if !exists(filepath.Join(dir, "began.txt")) {
+		t.Fatal("the step never ran after it was put in its job")
+	}
+	tree.endAll(c, false)
+	_ = c.Wait()
+	tree.close()
+	time.Sleep(6 * time.Second) // what the process it started needs to get to the end
+	if exists(filepath.Join(dir, "late.txt")) {
+		t.Fatal("a process the step started before its job owned it outlived the job")
+	}
+}
