@@ -157,7 +157,7 @@ mutate refused-list-problems-not-printed service.go 's/^\tout, _ := v.(\[\]strin
 mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.pos\[0\]+".req.json")) {/if false {/' OneAnswer.test_a_request_that_outlasts_its_asker_is_observed_not_asked_again
 mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\& setupOK/hit := passed/' WhatSetupLeftIsChecked.test_a_removed_setup_output_stops_the_whole_request_being_reused
 mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = sha256Hex(raw)/found[rel] = len(raw)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
-mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
+mutate checks-reused-without-their-setup classa.go 's/there \&\& (err != nil || !setupIntact(/there \&\& (err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
 # RR-3: caller-bound authority.
 mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root), false):$/\tcase false \&\& !inTree(int(root), false):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
 mutate any-step-may-sign standin.go 's/"ops": \[\]string{either(len(step.Signs) > 0, "sign", "compile")}}/"ops": []string{"sign", "compile"}}/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
@@ -175,9 +175,9 @@ mutate receipt-in-the-gates-own-words receipt.go 's/"pass": "SUCCEEDED"/"pass": 
 mutate snapshot-said-unchanged-after-an-edit receipt.go 's/unchanged = unchanged \&\& str(step, "reason") != "edited-the-commit"/unchanged = true/' SignedReceipts.test_a_step_that_edits_the_commit_is_signed_as_having_changed_it
 mutate class-a-verdict-not-bound receipt.go 's/"classA": verdict, "classASha256": digest}/"classA": verdict, "classASha256": sha256Hex(nil)}/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 # RR-7 (a) and (b): native build tools.
-mutate native-tool-without-a-lease native.go 's/^\t\tif why != "" {$/\t\tif false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
+mutate native-tool-without-a-lease native.go 's/^\t\tif why != "" \&\& !cargo {$/\t\tif false \&\& why != "" \&\& !cargo {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
-mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if false \&\& root == 0 {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-tool-not-counted native.go 's/if why == "" \&\& os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if false \&\& root == 0 {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
 mutate native-tool-counted-twice native.go 's/if why == "" \&\& os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if why == "" \&\& os.Getenv("CARGO_PKG_NAME") == "" \&\& root == root {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
 mutate native-stand-ins-call-each-other native.go 's/ \&\& !isFile(standins) {/ \&\& standins != "" {/' TestNativeStandInsOfTwoHomesDoNotCallEachOther unit
 mutate response-files-not-read standin.go 's/^\targs = expanded(args)$/\t_ = expanded/' TestTheStandInReadsResponseFiles unit
@@ -197,7 +197,7 @@ mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& st
 mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\&/hit = hit \&\& truthy(lastBuilt[stepName(class, n)]) \&\&/' ReuseHoldsTheCommitsOwnBuild.test_a_class_b_record_is_replaced_when_another_commit_builds
 mutate tests-blind-to-build-commands pipeline.go 's/^\t\t\textra.Builds = digestOf(builds)$/\t\t\t_ = builds/' ReuseHoldsTheCommitsOwnBuild.test_tests_run_again_when_the_steps_that_build_what_they_test_change
 mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(last, other.Name)$/\t\t\t\t\t\t\t\t_ = v/' ReuseHoldsTheCommitsOwnBuild.test_a_step_that_rewrites_another_steps_output_takes_away_its_record
-mutate stored-output-mode-ignored pipeline.go 's/^\t\t\tvalue += ":" + info.Mode().String()$/\t\t\t_ = info/' TestAStoredOutputThatLostItsModeIsNotReused unit
+mutate stored-output-mode-ignored pipeline.go 's/value, hash = ":"+info.Mode().String(), true/value, hash = "", true/' TestAStoredOutputThatLostItsModeIsNotReused unit
 mutate output-links-dropped broker.go 's/^\t\t\t\terr = os.Symlink(link, target)$/\t\t\t\terr = copyFile(path, target+link[:0])/' TestLinksInAStoredOutputStayLinks unit
 mutate per-file-check-skipped-after-setup classa.go 's/^\t\t\t\titem.todo = append(item.todo, pair\[0\])$/\t\t\t\t_ = pair/' WhatSetupLeftIsChecked.test_a_per_file_check_runs_on_every_file_again_when_its_setup_runs_again
 mutate verdict-read-at-completion receipt.go 's|^\tdigest := str(job, "class_a_sha256")$|\tdigest := sha256Hex([]byte(readText(p("verdicts", str(job, "repo_key"), str(job, "commit")+".json"))))|' SignedReceipts.test_a_receipt_names_the_class_a_verdict_its_job_was_admitted_on
@@ -217,7 +217,7 @@ mutate stand-in-reads-the-steps-target standin.go 's/^\tout := readCompileLine(a
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
-mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(int(pid))$/\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
+mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(pid)$/\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
 # G10: the owner key governs only the owner lists there are.
 mutate owner-key-turns-commit-lists-off config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || exists(ownerKeyPath()) || exists(signedOnce) ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
 mutate signed-list-removed-falls-back config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || false ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
@@ -228,11 +228,11 @@ mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(
 mutate other-system-kept config.go 's/^\treturn !mine$/\treturn false/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) {$/\tif false \&\& given {/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
-mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
-mutate cargo-copies-stamped-sample pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' "the identical second run did not answer pass" sample
+mutate cargo-copies-stamped pipeline.go 's/if from := copyOf(path); from != nil {/if from := copyOf(path); false \&\& from != nil {/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
+mutate cargo-copies-stamped-sample pipeline.go 's/if from := copyOf(path); from != nil {/if from := copyOf(path); false \&\& from != nil {/' "the identical second run did not answer pass" sample
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
 mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' NativeBuildTools.test_swiftpm_is_a_native_build_tool_too
-mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' EachStepItsOwn.test_a_changed_product_reruns_only_the_step_that_made_it
+mutate one-product-voids-every-step pipeline.go 's/all, changed = all || str(owners, rel) == "", /all, changed = true, /' EachStepItsOwn.test_a_changed_product_reruns_only_the_step_that_made_it
 mutate package-commands-key-the-tests pipeline.go 's/for _, class := range classes\[:2\] {/for _, class := range classes[:3] {/' EachStepItsOwn.test_a_package_command_changed_does_not_rerun_the_tests
 mutate a-steps-reads-ignored pipeline.go 's/return either(len(s.Reads) > 0, s.Reads, ws.Reads)/return either(false, s.Reads, ws.Reads)/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it
 mutate tests-not-keyed-on-what-built-them pipeline.go 's/if class == "test" \&\& !slices.Contains(reads, path) {/if false \&\& !slices.Contains(reads, path) {/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it
