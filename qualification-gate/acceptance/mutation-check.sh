@@ -86,6 +86,8 @@ mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\&
 # 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
 # A build script that names .git/HEAD by path watched nothing in the gate's copy, whose .git was a link file.
 mutate copy-git-a-link-file commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' RebuildsTheGateCauses.test_a_build_script_naming_dot_git_head_by_path_rebuilds_only_on_a_new_commit
+# The same, seen by the sample: tools_g's build script names .git/HEAD literally.
+mutate copy-git-a-link-file-sample commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' "the cold run did not pass" sample
 # Trim judged by write time: a pass in daily use, answered from the store, was removed.
 mutate reuse-not-a-use cache.go 's/ \&\& touch(cachePath(k), p("artifacts", k), sumsFile(k))$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written
 mutate target-reuse-not-a-use pipeline.go 's/^\t\ttouch(marker) \/\/ .*$//' Fixes.test_trim_keeps_what_was_reused_lately_however_old_it_was_written
