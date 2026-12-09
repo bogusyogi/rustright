@@ -178,7 +178,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	_ = os.MkdirAll(target, 0o755)
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.
-	moved := strings.TrimSpace(readText(filepath.Join(base, "index.git", "HEAD"))) != sha
+	moved := strings.TrimSpace(readText(filepath.Join(src, ".git", "HEAD"))) != sha
 	rewritten, known, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), setupKeep(repo, sha, ws.Setup, filepath.Join(base, "setup", wsID), ws.Dir, "workspace:"+wsID))
 	if err != nil {
 		return failNow("could not move the build copy to the commit: " + err.Error())
@@ -289,7 +289,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
 		default:
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
-			if moved := copyIdentity(sha, src, filepath.Join(base, "index")); moved != "" {
+			if moved := copyIdentity(sha, src); moved != "" {
 				entry["status"], entry["reason"] = "fail", "edited-the-commit"
 				entry["tail"] = "before this step ran, the gate's copy was no longer the commit: " + moved
 				report = append(report, entry)
@@ -345,7 +345,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			// own files has built something else: put them back and fail.
 			index := filepath.Join(base, "index")
 			edited, known := copyDiffers(str(job, "repo"), sha, src, index, true)
-			moved := copyIdentity(sha, src, index)
+			moved := copyIdentity(sha, src)
 			switch {
 			case !known:
 				// Fail closed: what cannot be verified is not a pass.

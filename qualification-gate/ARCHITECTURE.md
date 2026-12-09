@@ -95,7 +95,9 @@ commit asked for.
   between jobs.
 - The copy has a small Git folder of its own, so a build script that asks Git
   about the commit gets the right answer. Nothing is written to the
-  developer's repository.
+  developer's repository. It is a real `.git` folder in the copy, as in a
+  clone, so a build script that names `.git/HEAD` by path watches a file
+  that is there.
 - A step that changes the commit's files, or moves its HEAD, fails with the
   reason `edited-the-commit`.
 

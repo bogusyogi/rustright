@@ -305,7 +305,7 @@ func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []str
 	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
 		return nil, false, err
 	}
-	if strings.TrimSpace(readText(indexFile+".git/HEAD")) != sha {
+	if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {
 		args := []string{"clean", "-ffdxq", "-e", "/.git"}
 		for _, k := range keep {
 			args = append(args, "-e", "/"+cleanPath(k))
@@ -319,12 +319,12 @@ func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []str
 }
 
 // copyIdentity returns "" when a gate-owned copy still says it is the
-// commit: its git link is the gate's and its HEAD is the commit. A step that
+// commit: its git folder is there and its HEAD is the commit. A step that
 // moves HEAD, even to a commit with the same files, has left the commit.
-func copyIdentity(sha, dest, indexFile string) string {
-	gitDir := indexFile + ".git"
-	if got := strings.TrimSpace(readText(filepath.Join(dest, ".git"))); got != "gitdir: "+gitDir {
-		return "the copy's git link was changed or removed"
+func copyIdentity(sha, dest string) string {
+	gitDir := filepath.Join(dest, ".git")
+	if !isDir(gitDir) {
+		return "the copy's git folder was changed or removed"
 	}
 	if got := strings.TrimSpace(readText(filepath.Join(gitDir, "HEAD"))); got != sha {
 		return "the copy's HEAD was moved off the commit (it now reads " + got + ")"
@@ -342,7 +342,8 @@ func linkGit(repo, sha, dest, indexFile string) {
 	if err != nil {
 		return
 	}
-	gitDir := indexFile + ".git"
+	gitDir := filepath.Join(dest, ".git") // a folder, as in a clone: build scripts name .git/HEAD
+	_ = os.Remove(gitDir)                 // the link file an earlier gate wrote; a folder with files in it stays
 	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs")} {
 		if os.MkdirAll(dir, 0o755) != nil {
 			return
@@ -359,5 +360,4 @@ func linkGit(repo, sha, dest, indexFile string) {
 	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n")
 	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
 	write(filepath.Join(gitDir, "index"), readText(indexFile))
-	write(filepath.Join(dest, ".git"), "gitdir: "+gitDir+"\n")
 }

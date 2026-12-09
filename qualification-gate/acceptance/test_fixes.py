@@ -1729,13 +1729,17 @@ class RebuildsTheGateCauses(t.Base):
 
     make_workspace = t.RealCargo.make_workspace
 
-    def edits(self, crate_files, standin=True):
+    def edits(self, crate_files, standin=True, steps=None):
         if standin:
             code, out = self.gate("standin", "install")
             self.assertEqual(code, 0, out)
         self.make_workspace()
         for path, text in crate_files.items():
             self.write(path, text)
+        if steps:
+            cfg = json.loads(self.read(self.repo, "gate.json"))
+            cfg["workspaces"][0].update(steps)
+            self.write("gate.json", json.dumps(cfg, indent=1))
         t.sh(self.repo, "cargo", "fmt", "--all", env=self.env)
         self.commit_all("reads the commit")
         self.start_services()
@@ -1753,6 +1757,14 @@ class RebuildsTheGateCauses(t.Base):
 
     def test_a_build_script_watching_head_rebuilds_on_each_commit_and_is_let_through(self):
         self.edits({"core/build.rs": GIT_WATCH})
+
+    def test_a_build_script_naming_dot_git_head_by_path_rebuilds_only_on_a_new_commit(self):
+        # Many build scripts hard-code the path. In a plain clone `.git` is a
+        # folder; in the gate's copy it must be one too, or Cargo watches a
+        # file that is never there and runs the script on every build.
+        self.edits({"core/build.rs": 'fn main() {\n    println!("cargo:rerun-if-changed=../.git/HEAD");\n}\n'},
+                   steps={"b": ["cargo test --workspace --locked --release --no-run"],
+                          "tests": ["cargo test --workspace --locked --release --lib --bins --tests"]})
 
     def test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too(self):
         # With the stand-in, each compile is judged as it starts and the audit

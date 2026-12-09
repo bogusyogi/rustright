@@ -480,7 +480,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks")); err != nil {
 			return nil, err
 		}
-		if moved := copyIdentity(sha, src, index); moved != "" {
+		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check")
@@ -506,7 +506,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 	} else if len(todo) > 0 {
 		// A setup step may not change the commit's files: the checks would
 		// judge other files under the commit's name.
-		if changed := differs(); len(changed) > 0 || copyIdentity(sha, src, index) != "" {
+		if changed := differs(); len(changed) > 0 || copyIdentity(sha, src) != "" {
 			return nil, fmt.Errorf("Class A: a setup step changed the commit's files, or its checkout cannot be verified: %v", changed)
 		}
 		outcomes := make([]outcome, len(todo))
@@ -519,7 +519,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			}(i, item)
 		}
 		wg.Wait()
-		if moved := copyIdentity(sha, src, index); moved != "" {
+		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		// A check must leave the files it checks as they are. If one did
