@@ -523,24 +523,16 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		// A check must leave the files it checks as they are. If one did
-		// not, find which: put the files back and run the checks again one
-		// at a time.
+		// not, put the files back and fail every check that ran beside it:
+		// each runs once (G2), so none is run again to find which.
 		edited := map[string][]string{}
 		if changed := differs(); len(changed) > 0 {
 			if setOf(changed)["<unverifiable checkout>"] {
 				return nil, fmt.Errorf("Class A checkout cannot be verified after checks")
 			}
 			restoreFiles(repo, src, index, changed)
-			if len(todo) == 1 {
-				edited[todo[0].check.ID] = changed
-			} else {
-				for i, item := range todo {
-					outcomes[i] = runCheck(src, item, logDir, env)
-					if changed := differs(); len(changed) > 0 {
-						edited[item.check.ID] = changed
-						restoreFiles(repo, src, index, changed)
-					}
-				}
+			for _, item := range todo {
+				edited[item.check.ID] = changed
 			}
 		}
 		for i, item := range todo {
@@ -569,8 +561,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 				}
 			}
 			if files := edited[check.ID]; files != nil {
-				note := "this check changed files it was given to check: " + strings.Join(files, ", ") +
-					"\nA Class A check must leave tracked files as they are. No pass was stored."
+				note := "tracked files changed while the checks of this request ran: " + strings.Join(files, ", ") +
+					"\nA Class A check must leave tracked files as they are. No pass was stored for any of them."
 				appendLine(got.logPath, "\n"+note)
 				entry["exit"] = got.code
 				entry["timed_out"] = false

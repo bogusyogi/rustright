@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,6 +111,11 @@ func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
 	if want := []int{1, 1, 6, 12, 25}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("budget: got %v, want %v", got, want)
 	}
+	t.Setenv("GATE_CORE_SHARE", "1")
+	if coreShare() != 0.8 {
+		t.Fatalf("a share of %v was taken, above 80%% of the cores", coreShare())
+	}
+	t.Setenv("GATE_CORE_SHARE", "")
 	budget := cargoBudget(true)
 	if budget["jobs"] != budget["budget"] || budget["shared_pool"] != true {
 		t.Fatalf("a job is offered the whole budget from the pool: %v", budget)
@@ -505,12 +509,25 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		cfg.Checks = append(cfg.Checks, Check{ID: "each" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, Files: []string{"*.txt"}, TimeoutS: 60})
 	}
 	sha := r.commit()
-	before := gitCalls.Load()
+	if runtime.GOOS == "windows" {
+		t.Skip("counted through a shell script that stands in for git")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho >> '%s'\nexec '%s' \"$@\"\n", calls, real)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	planned, err := planChecks(r.dir, sha, cfg)
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}
-	if used := gitCalls.Load() - before; used > 25 {
+	log, _ := os.ReadFile(calls)
+	if used := strings.Count(string(log), "\n"); used > 25 {
 		t.Fatalf("planning 400 checks started %d git processes; it should be one for the whole checks and one per distinct folder listed", used)
 	}
 }
@@ -1143,15 +1160,8 @@ func TestOneFailedReadIsNotAMissingFile(t *testing.T) {
 	if err := writeJSON(path, M{"id": "j"}); err != nil {
 		t.Fatal(err)
 	}
-	failures := 1
-	readFile = func(name string) ([]byte, error) {
-		if failures > 0 {
-			failures--
-			return nil, errors.New("being used by another process")
-		}
-		return os.ReadFile(name)
-	}
-	defer func() { readFile = os.ReadFile }()
+	release := holdUnreadable(t, path) // for a moment, as another process holding it would
+	go func() { time.Sleep(150 * time.Millisecond); release() }()
 	if got := readJSON(path); str(got, "id") != "j" {
 		t.Fatalf("one failed read made the file look absent: %v", got)
 	}
@@ -1591,26 +1601,26 @@ func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
 	}
 }
 
-// Cargo copies what it builds in deps to beside deps, and again on a later
-// command. A .dSYM bundle (macOS debug info) is such a copy, with its files
-// deeper inside: they need only be there, like the bundle's own binary.
-func TestFilesInsideABundleCargoCopiesAreCargos(t *testing.T) {
+// Cargo puts a folder it makes beside deps, such as a .dSYM bundle on
+// macOS, there as a link. The target holding that link is still intact.
+func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
 	root := t.TempDir()
-	for _, rel := range []string{"release/deps/app-0123456789abcdef", "release/app",
-		"release/app.dSYM/Contents/Resources/DWARF/app", "release/notes/app.dSYM/inside"} {
-		_ = os.MkdirAll(filepath.Join(root, filepath.Dir(rel)), 0o755)
-		if err := os.WriteFile(filepath.Join(root, rel), []byte(rel), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files, err := fileEvidence(root, false)
-	if err != nil {
+	bundle := filepath.Join(root, "release", "deps", "app-0123456789abcdef.dSYM", "Contents")
+	_ = os.MkdirAll(bundle, 0o755)
+	if err := os.WriteFile(filepath.Join(bundle, "Info.plist"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for rel, want := range map[string]bool{"release/app": true, "release/app.dSYM/Contents/Resources/DWARF/app": true,
-		"release/notes/app.dSYM/inside": false} {
-		if got := files[rel] == "a copy Cargo makes"; got != want {
-			t.Errorf("%s: %v", rel, files[rel])
-		}
+	link := filepath.Join(root, "release", "app.dSYM")
+	if err := os.Symlink(filepath.Join("deps", "app-0123456789abcdef.dSYM"), link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	files, err := fileEvidence(root, false)
+	if err != nil || !targetIntact(root, M{"files": files}) {
+		t.Fatalf("the target Cargo left was read as changed: %v %v", files, err)
+	}
+	_ = os.Remove(link)
+	_ = os.Symlink("elsewhere", link)
+	if targetIntact(root, M{"files": files}) {
+		t.Fatal("a link pointed elsewhere was read as unchanged")
 	}
 }

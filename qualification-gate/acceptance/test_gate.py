@@ -338,14 +338,12 @@ class Base(unittest.TestCase):
             self.fail("missing terminal result: %s; jobs=%s; wait exit=%s" % (out, ids, code))
         return code, results
 
-    def inspect(self, sha=None):
-        """What the gate would decide for a commit, without running anything."""
-        args = ["_inspect", self.repo] + (["--commit", sha] if sha else [])
-        code, out = self.gate(*args)
-        return json.loads(out)
-
-    def steps_digest(self, sha):
-        return self.inspect(sha)["steps_digest"]
+    def steps_digest(self, ws="ws1"):
+        """The step list's id, as a real request carries it to the broker: taken
+        from the job a passing request queued, not from the gate's reporting (D20)."""
+        code, reply = self.run_json("b", "--workspace", ws)
+        self.wait(reply)
+        return util.read_json(util.p("jobs", reply["jobs"][0]["job"], "job.json"))["steps_digest"]
 
     def artifact(self, ws, label):
         return self.read(util.p("builds", commit.repo_key(self.repo), "target",
@@ -375,19 +373,20 @@ class TheFiveTests(Base):
 
     def test_1_broker_refuses_a_job_whose_class_a_has_not_passed(self):
         self.make_toy()
+        self.start_services()
+        digest = self.steps_digest()                                      # the same step list, at a commit that passed
         self.write("ws1/src.txt", "BAD\n")
         sha = self.commit_all()
-        self.start_services()
         forged = {"repo": self.repo, "commit": sha, "workspace": "ws1",
                   "to": "build", "repo_key": "x",
-                  "steps_digest": self.steps_digest(sha),
+                  "steps_digest": digest,
                   "cmd": "echo this field is ignored"}
         util.write_json(util.p("queue", "0000-forged.json"), forged)
         code, out = self.gate("wait", "0000-forged", "--timeout", "60")
         result = util.read_json(util.p("jobs", "0000-forged", "result.json"))
         self.assertEqual(result["status"], "refused")
         self.assertIn("class-a-not-passed", result["reason"])
-        self.assertEqual(self.labels(), [])
+        self.assertEqual(self.labels(), ["ws1-b"])                        # only the real request's step ran
 
     def test_1b_a_forged_job_runs_only_what_the_commit_declares(self):
         sha = self.make_toy()
@@ -396,13 +395,13 @@ class TheFiveTests(Base):
         self.assertEqual(reply["status"], "pass")
         forged = {"repo": self.repo, "commit": sha, "workspace": "ws1",
                   "to": "b", "cmd": "echo injected", "steps": ["echo injected"],
-                  "steps_digest": self.steps_digest(sha)}
+                  "steps_digest": self.steps_digest("ws2")}
         util.write_json(util.p("queue", "0000-forged.json"), forged)
         self.gate("wait", "0000-forged", "--timeout", "60")
         result = util.read_json(util.p("jobs", "0000-forged", "result.json"))
         self.assertEqual(result["status"], "pass")
         self.assertEqual([s["name"] for s in result["steps"]], ["b:1"])
-        self.assertEqual(self.labels(), ["ws1-b"])
+        self.assertEqual(self.labels(), ["ws2-b", "ws1-b"])               # the real request, then the forged job
 
     def test_1c_nothing_runs_when_the_gate_service_is_down(self):
         self.make_toy()
@@ -525,6 +524,8 @@ class TheFiveTests(Base):
         # workspace at a time. Now different workspaces build side by side,
         # every compiler drawing from one shared pool of tokens, and one
         # workspace still never has two jobs at once.
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
         self.make_toy()
         self.env["GATE_TEST_SLEEP"] = "1.0"
         self.env["GATE_CORE_SHARE"] = str(2.01 / (os.cpu_count() or 1))    # a budget of two
@@ -930,7 +931,8 @@ sys.exit(1 if any("BAD" in open(f).read() for f in sys.argv[1:]) else 0)
         self.start_services(broker=False)
         code, reply = self.run_json("check")
         self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
-        self.assertFalse(self.inspect()["class_a_passed"])
+        code, reply = self.run_json("check")                              # no pass was stored: it fails again
+        self.assertEqual(reply["status"], "class-a-failed")
         self.write("src/f1.rs", "fn f1() {}\n")
         self.commit_all()
         code, reply = self.run_json("check")
@@ -1828,6 +1830,8 @@ fn main() {
         return wrapper
 
     def test_two_real_builds_share_one_pool_of_compile_tokens(self):
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
         for ws in ("wa", "wb"):
             names = ["k%s%d" % (ws, n) for n in range(6)]
             self.write(ws + "/Cargo.toml", '[workspace]\nmembers = [%s]\nresolver = "2"\n'

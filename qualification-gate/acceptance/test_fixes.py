@@ -163,23 +163,28 @@ class Fixes(t.Base):
         self.full_pass("build")
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
 
-    def test_a_check_that_edits_a_tracked_file_fails_and_is_named(self):
+    def test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice(self):
+        # G2: each check runs once in a request. When files were edited, every
+        # check of that run fails and stores no pass; none is run again to
+        # find which check did it.
         self.make_toy()
         cfg = t.toy_config()
+        runs = os.path.join(self.tmp, "runs.txt")
         cfg["checks"].append({"id": "fixer", "reads": ["ws1", "tools"],
                               "cmd": "%s tools/fixer.py ws1/src.txt" % PY})
+        cfg["checks"].append({"id": "counted", "reads": ["docs"],
+                              "cmd": "%s -c \"open(r'%s', 'a').write('ran\\n')\"" % (PY, runs)})
         self.write("tools/fixer.py", FIXER_PY)
         self.write("gate.json", json.dumps(cfg))
-        sha = self.commit_all("add a check that rewrites a tracked file")
+        self.commit_all("add a check that rewrites a tracked file")
         self.start_services()
         code, reply = self.run_json("build")
         self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
+        self.assertEqual(self.read(runs), "ran\n")                        # once, not again to name the editor
         by_id = {c["id"]: c for c in reply["class_a"]["checks"]}
-        self.assertEqual(by_id["fixer"]["status"], "fail")
-        self.assertEqual(by_id["fixer"]["edited"], ["ws1/src.txt"])
+        for check in ("fixer", "counted", "ws1-clean", "ws2-clean", "docs"):
+            self.assertEqual((by_id[check]["status"], by_id[check]["edited"]), ("fail", ["ws1/src.txt"]), check)
         self.assertIn("must leave tracked files", by_id["fixer"]["tail"])
-        for other in ("ws1-clean", "ws2-clean", "docs"):
-            self.assertEqual(by_id[other]["status"], "pass", other)
         self.assertEqual(reply["jobs"], [])
         self.assertEqual(self.labels(), [])
         # the copy was put back, and the developer's repository never touched
@@ -187,11 +192,10 @@ class Fixes(t.Base):
         self.assertEqual(self.read(copy, "ws1", "src.txt"), "one\n")
         self.assertEqual(self.read(self.repo, "ws1", "src.txt"), "one\n")
         self.assertEqual(t.commit.dirty(self.repo), [])
-        # no pass was stored for it, so it fails again; the others are cached
+        # no pass was stored for any of them, so all run and fail again
         code, reply = self.run_json("check")
-        self.assertEqual(reply["status"], "class-a-failed")
-        self.assertEqual(reply["class_a"]["counts"]["cached"], 3)
-        self.assertFalse(self.inspect(sha)["class_a_passed"])
+        self.assertEqual((reply["status"], reply["class_a"]["counts"]["cached"]), ("class-a-failed", 0))
+        self.assertEqual(self.read(runs), "ran\nran\n")
         code, out = self.gate("run", self.repo)
         self.assertIn("changed tracked files", out)
 
@@ -217,7 +221,6 @@ class Fixes(t.Base):
         self.assertEqual((code, reply["status"]), (2, "no-config"))
         self.assertIn("owner step lists only", reply["error"])
         self.assertEqual(self.ledger_lines(), [])
-        self.assertTrue(self.inspect()["owner_only"])
         util.write_json(util.p("owner", "repo.json"), t.toy_config())
         code, reply = self.run_json("check")
         self.assertEqual((code, reply["status"]), (0, "pass"))
@@ -1541,6 +1544,8 @@ class NativeBuildTools(t.Base):
     def test_native_tools_of_two_jobs_share_the_one_allowance(self):
         # a budget of two: one token in the pool, so the two tools cannot overlap;
         # the compiler that one starts takes no second token, or it would wait for ever
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
         self.make(lambda ws: {"b": ["cmake --build . %s" % ("nested" if ws == "ws1" else "")]})
         self.env.update(GATE_CORE_SHARE=str(2.01 / os.cpu_count()))
         self.start_services()

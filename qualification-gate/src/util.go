@@ -112,11 +112,9 @@ func words(cmd string) []string {
 	return out
 }
 
-var readFile = os.ReadFile // a test makes one read fail
-
 func readJSONInto(path string, v any) bool {
 	var b []byte
-	if settled(func() (err error) { b, err = readFile(path); return }) != nil {
+	if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {
 		return false
 	}
 	return json.Unmarshal(b, v) == nil
@@ -249,7 +247,7 @@ func coreShare() float64 {
 	if err != nil {
 		v = 0.8
 	}
-	return math.Min(1.0, math.Max(0.05, v))
+	return math.Min(0.8, math.Max(0.05, v)) // never above D41's 80%
 }
 
 // jobsFor is the machine's budget: a share of the cores, 80% by default,

@@ -141,13 +141,8 @@ func fileEvidence(root string, content bool) (M, error) {
 // Cargo's working files (deps, build, incremental, .fingerprint) are Cargo's.
 // So are its copies of what is in deps, beside deps and in examples, which a
 // later cargo command may write again: they need only be there (rustright#5).
-// A .dSYM bundle is one copy, its files deeper: judged by the bundle's folder.
 func fileStamp(path, rel string, info os.FileInfo) string {
-	dir := filepath.Dir(path)
-	if i := strings.Index(filepath.ToSlash(path), ".dSYM/"); i >= 0 {
-		dir = filepath.Dir(path[:i])
-	}
-	if isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
+	if dir := filepath.Dir(path); isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
 		return "a copy Cargo makes"
 	}
 	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
@@ -180,7 +175,14 @@ func targetIntact(root string, marker M) bool {
 	for rel, stamp := range files {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		info, err := os.Lstat(path)
-		if err != nil || info.IsDir() || fileStamp(path, rel, info) != stamp {
+		if err != nil || info.IsDir() {
+			return false
+		}
+		if link, err := os.Readlink(path); err == nil { // as fileEvidence read it: Cargo links folders it makes
+			if "link to "+link != stamp {
+				return false
+			}
+		} else if fileStamp(path, rel, info) != stamp {
 			return false
 		}
 	}

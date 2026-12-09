@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 )
 
 // Variables that would point git at some other repository. The gate's own
@@ -35,11 +34,7 @@ func gitEnv(extra map[string]string) []string {
 	return env
 }
 
-// gitCalls counts the git processes this program has started.
-var gitCalls atomic.Int64
-
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
-	gitCalls.Add(1)
 	if env["GIT_INDEX_FILE"] != "" {
 		args = append([]string{"-c", "core.autocrlf=false", "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false"}, args...)
 	}

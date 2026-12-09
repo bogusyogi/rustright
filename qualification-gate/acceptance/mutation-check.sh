@@ -32,7 +32,8 @@ mutate() { # name, file, sed expression, test names, test file (test_fixes.py un
 mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' Fixes.test_a_changed_policy_file_is_not_answered_with_a_stale_pass
 mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' Fixes.test_a_queued_job_is_not_refused_because_another_commit_was_checked
 mutate environment run.go 's/if ownEnv\[upper\] || (dropEnv\[upper\] \&\& !keep\[upper\]) {/if ownEnv[upper] \&\& false {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
-mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_is_named Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
+mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
+mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.check.ID\] = changed$/\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)/' Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice
 mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
 mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
 # The three rulings of 5 December 2026.
@@ -84,7 +85,7 @@ mutate ci-refuses-what-a-killed-run-left cli.go 's/^\talive := settle()$/\talive
 mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
 # Found on Windows runners: a state file that could not be read for an instant was a job that did not exist.
-mutate one-failed-read-is-a-missing-file util.go 's/if settled(func() (err error) { b, err = readFile(path); return }) != nil {/var err error; if b, err = readFile(path); err != nil {/' TestOneFailedReadIsNotAMissingFile unit
+mutate one-failed-read-is-a-missing-file util.go 's/if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {/var err error; if b, err = os.ReadFile(path); err != nil {/' TestOneFailedReadIsNotAMissingFile unit
 mutate a-started-job-read-as-unknown cli.go 's/if state\["status"\] == "unknown" \&\& isDir(p("jobs", jobID)) {/if false \&\& isDir(p("jobs", jobID)) {/' TestAStartedJobIsNeverUnknown unit
 mutate queue-file-removed-without-a-running-file broker.go 's/^\tif writeJSON(runningFile(jobID), state) != nil {$/\tif writeJSON(runningFile(jobID), state) != nil \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
 mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, result, state\["started"\]) {$/\tif !finishJob(job, result, state["started"]) \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
@@ -176,7 +177,7 @@ mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) 
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
 mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
 mutate cargo-copies-stamped-sample pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' "the identical second run did not answer pass" sample
-mutate debug-bundle-stamped pipeline.go 's/\.dSYM\//.none\//' TestFilesInsideABundleCargoCopiesAreCargos unit
+mutate cargo-links-unread pipeline.go 's/if "link to "+link != stamp {/if "link to "+link == stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
 # coderight job 01796761994642236000-61ee92: a restart deleted a waiting request.
 mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$/\tpruneRequests(0)/' MoreBehaviour.test_a_request_waiting_when_the_service_restarts_is_still_answered test_gate.py
 # Doctests compile inside rustdoc: it is held to the lease like the compiler.
