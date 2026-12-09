@@ -1,0 +1,32 @@
+name: GPT-38 before and after, Windows
+on:
+  push:
+    branches: [claude/qualification-gate-windows-macos-6ev4jp]
+permissions:
+  contents: read
+jobs:
+  gpt38:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: gpt38/src
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: With the fix, the Windows ownership tests pass (three times)
+        run: go test -count=3 -v -run 'TestAStepStartsNothingBeforeItsJobOwnsIt|TestACommandThatCannotBePutInItsJobIsEndedAtOnce|TestWithNoJobObjectNothingIsStartedAndJobsAreRefused' .
+      - name: Before the fix, the new test fails for the reason it names
+        run: |
+          set +e
+          cp ../proc_windows.go.before proc_windows.go
+          go test -count=1 -v -run TestAStepStartsNothingBeforeItsJobOwnsIt . > before.log 2>&1
+          code=$?
+          cat before.log
+          [ "$code" -ne 0 ] && grep -q "outlived the job" before.log

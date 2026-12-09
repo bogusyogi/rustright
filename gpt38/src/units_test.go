@@ -1,0 +1,1708 @@
+package main
+
+// Unit tests. These are simple-gate 0.4.0's unit tests, written again in Go,
+// plus tests for the rules this gate changed. The tests that drive the real
+// program are in ../acceptance.
+
+import (
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTheKeyHasNoGateVersionHostOrTimeInIt(t *testing.T) {
+	inputs := [][2]string{{"src", "abc"}, {"Cargo.lock", "def"}}
+	first := cacheKey("build", "ws", "cargo build", inputs, nil)
+	old := version
+	version = "99.0"
+	again := cacheKey("build", "ws", "cargo build", [][2]string{inputs[1], inputs[0]}, nil)
+	version = old
+	if first != again {
+		t.Fatal("the key moved with the gate's version or the order of the inputs")
+	}
+	for name, other := range map[string]string{
+		"command": cacheKey("build", "ws", "cargo build -q", inputs, nil),
+		"input":   cacheKey("build", "ws", "cargo build", [][2]string{{"src", "abd"}, {"Cargo.lock", "def"}}, nil),
+		"class":   cacheKey("b", "ws", "cargo build", inputs, nil),
+	} {
+		if other == first {
+			t.Fatalf("a changed %s did not change the key", name)
+		}
+	}
+}
+
+func TestJobsAreEightyPercentOfTheCores(t *testing.T) {
+	var got []int
+	for _, cores := range []int{1, 2, 4, 8, 10, 16, 32} {
+		got = append(got, jobsFor(0.8, cores))
+	}
+	if want := []int{1, 1, 3, 6, 8, 12, 25}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func problemsOf(t *testing.T, text string) []string {
+	t.Helper()
+	_, err := parseConfig(text, configFile)
+	bad, ok := err.(*ConfigError)
+	if !ok {
+		t.Fatalf("expected a ConfigError, got %v", err)
+	}
+	return bad.Problems
+}
+
+func TestConfigReportsEveryProblem(t *testing.T) {
+	problems := problemsOf(t, `{"checks": [
+		{"id": "a", "cmd": "x", "reads": ["/etc"]},
+		{"id": "a", "cmd": "y", "dir": "../up"},
+		{"cmd": "no id"}],
+		"workspaces": [{"id": "w", "b": [{"nocmd": 1}], "timeout_s": -1}]}`)
+	if len(problems) != 7 {
+		t.Fatalf("got %d problems, want 7: %v", len(problems), problems)
+	}
+}
+
+func TestConfigDefaults(t *testing.T) {
+	cfg, err := parseConfig(`{"checks": [{"id": "a", "cmd": " x "}], "workspaces": `+
+		`[{"id": "w", "b": ["cargo clippy --release"], "build": ["cargo build --release"]}]}`, configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Check{ID: "a", Cmd: "x", Dir: ".", Reads: []string{"."}, Files: nil, TimeoutS: 600}
+	if !reflect.DeepEqual(cfg.Checks[0], want) {
+		t.Fatalf("got %+v", cfg.Checks[0])
+	}
+	if got := cfg.Workspaces[0].Build; !reflect.DeepEqual(got, []Step{{Cmd: "cargo build --release", Outputs: []string{}}}) {
+		t.Fatalf("got %+v", got)
+	}
+	if cfg.digest() == "" || cfg.digest() != cfg.digest() {
+		t.Fatal("the step list's id is not stable")
+	}
+}
+
+func TestClassAAndClassBAreNotOptional(t *testing.T) {
+	for text, needle := range map[string]string{
+		`{"checks": [], "workspaces": []}`:                                                             "Class A is not optional",
+		`{"workspaces": [{"id": "w", "b": ["x"]}]}`:                                                    "Class A is not optional",
+		`{"checks": [{"id": "a", "cmd": "x"}], "workspaces": [{"id": "w", "build": ["cargo build"]}]}`: "Class B is not optional",
+	} {
+		if joined := strings.Join(problemsOf(t, text), "; "); !strings.Contains(joined, needle) {
+			t.Fatalf("%s: %q not in %q", text, needle, joined)
+		}
+	}
+}
+
+func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
+	t.Setenv("GATE_CORE_SHARE", "")
+	var got []int
+	for _, cores := range []int{1, 2, 8, 16, 32} {
+		got = append(got, jobsFor(0.8, cores))
+	}
+	if want := []int{1, 1, 6, 12, 25}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("budget: got %v, want %v", got, want)
+	}
+	t.Setenv("GATE_CORE_SHARE", "1")
+	if coreShare() != 0.8 {
+		t.Fatalf("a share of %v was taken, above 80%% of the cores", coreShare())
+	}
+	t.Setenv("GATE_CORE_SHARE", "")
+	budget := cargoBudget(true)
+	if budget["jobs"] != budget["budget"] || budget["shared_pool"] != true {
+		t.Fatalf("a job is offered the whole budget from the pool: %v", budget)
+	}
+	// Admission is by what is free, not by a fixed number of jobs.
+	if ok, why := roomForAnother(budgetNow()); ok {
+		t.Fatalf("a job was admitted with every core in the budget taken: %q", why)
+	}
+}
+
+func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	added, ok := editConfig("", true)
+	if !ok || !strings.Contains(added, "[build]") || !strings.Contains(added, "rustc-wrapper = ") {
+		t.Fatalf("got %q", added)
+	}
+	if removed, _ := editConfig(added, false); removed != "" {
+		t.Fatalf("got %q", removed)
+	}
+	mine := "[net]\noffline = true\n"
+	both, ok := editConfig(mine, true)
+	if !ok || !strings.HasPrefix(both, mine) {
+		t.Fatalf("got %q", both)
+	}
+	if again, _ := editConfig(both, true); again != both {
+		t.Fatal("adding twice changed the text")
+	}
+	if back, _ := editConfig(both, false); strings.TrimSpace(back) != strings.TrimSpace(mine) {
+		t.Fatalf("got %q", back)
+	}
+	for _, theirs := range []string{"[build]\njobs = 4\n", "build.jobs = 4\n", "[net]\n\n  [build]\n"} {
+		if _, ok := editConfig(theirs, true); ok {
+			t.Fatalf("edited a config that has its own build section: %q", theirs)
+		}
+		if same, _ := editConfig(theirs, false); same != theirs {
+			t.Fatalf("removing changed %q", theirs)
+		}
+	}
+}
+
+func writeLog(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "step.log")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func cratesOf(found []M) []string {
+	var out []string
+	for _, item := range found {
+		out = append(out, item["crate"].(string))
+	}
+	return out
+}
+
+func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	for _, dir := range []string{"core", "app", "util", "win"} {
+		_ = os.MkdirAll(filepath.Join(src, "ws", dir), 0o755)
+	}
+	s := filepath.ToSlash(src)
+	seen := parseCargoLog(writeLog(t, strings.ReplaceAll(
+		"       Fresh libc v0.2.1\n"+
+			"       Dirty serde v1.0.0: the env variable FOO changed\n"+
+			"   Compiling serde v1.0.0\n"+
+			"       Dirty core_lib v0.1.0 (SRC/ws/core): the file `core/src/lib.rs` has changed (1.2s after)\n"+
+			"   Compiling core_lib v0.1.0 (SRC/ws/core)\n"+
+			"     Running `rustc --crate-name core_lib --edition=2021 core/src/lib.rs`\n"+
+			"       Dirty app v0.1.0 (SRC/ws/app): the dependency core_lib was rebuilt\n"+
+			"   Compiling app v0.1.0 (SRC/ws/app)\n"+
+			"       Dirty util v0.1.0 (SRC/ws/util): the file `shared/data.txt` has changed\n"+
+			"   Compiling util v0.1.0 (SRC/ws/util)\n"+
+			// Cargo on Windows names the file with backslashes
+			"       Dirty win v0.1.0 (SRC/ws/win): the file `shared\\win.txt` has changed\n"+
+			"   Compiling win v0.1.0 (SRC/ws/win)\n"+
+			"   Compiling lost v0.3.0 (SRC/ws/lost)\n"+
+			"test result: ok. 3 passed\n", "SRC", s)))
+	want := []string{"serde v1.0.0", "core_lib v0.1.0", "app v0.1.0", "util v0.1.0", "win v0.1.0", "lost v0.3.0"}
+	if !reflect.DeepEqual(seen.compiled, want) {
+		t.Fatalf("compiled: %v", seen.compiled)
+	}
+	if !reflect.DeepEqual(seen.fresh, map[string]bool{"libc v0.2.1": true}) {
+		t.Fatalf("fresh: %v", seen.fresh)
+	}
+	touched := map[string]bool{"ws/core/src/lib.rs": true, "ws/shared/data.txt": true, "ws/shared/win.txt": true}
+	found := unexpectedRebuilds(seen, touched, src, "ws")
+	if !reflect.DeepEqual(cratesOf(found), []string{"serde v1.0.0", "lost v0.3.0"}) {
+		t.Fatalf("unexpected: %v", found)
+	}
+	if !strings.Contains(found[0]["reason"].(string), "FOO") || found[1]["reason"] != noReason {
+		t.Fatalf("reasons: %v", found)
+	}
+	// with nothing rewritten, every compile is a surprise except the one
+	// cargo puts down to a rebuilt dependency
+	if found := unexpectedRebuilds(seen, map[string]bool{}, src, "ws"); len(found) != 5 {
+		t.Fatalf("got %d, want 5: %v", len(found), found)
+	}
+}
+
+func TestJournalKnowsWhatWasRewrittenSinceAStepLastPassed(t *testing.T) {
+	base := t.TempDir()
+	steps := []struct {
+		files []string
+		known bool
+		want  int
+	}{{nil, false, 1}, {[]string{}, true, 1}, {[]string{"a.rs"}, true, 2}, {[]string{"b.rs", "a.rs"}, true, 3}}
+	for _, step := range steps {
+		if got := noteSync(base, step.files, step.known); got != step.want {
+			t.Fatalf("noteSync(%v) = %d, want %d", step.files, got, step.want)
+		}
+	}
+	if touched, ok := touchedSince(base, 3); !ok || len(touched) != 0 {
+		t.Fatalf("since 3: %v %v", touched, ok)
+	}
+	if touched, ok := touchedSince(base, 1); !ok || !reflect.DeepEqual(touched, map[string]bool{"a.rs": true, "b.rs": true}) {
+		t.Fatalf("since 1: %v %v", touched, ok)
+	}
+	if _, ok := touchedSince(base, 0); ok {
+		t.Fatal("since 0 should be unknown: everything was rewritten")
+	}
+	if _, ok := touchedSince(base, 9); ok {
+		t.Fatal("since 9 should be unknown")
+	}
+	for path, want := range map[string]bool{"ws/Cargo.lock": true, "ws/Cargo.toml": true,
+		"rust-toolchain.toml": true, "ws/core/Cargo.toml": true, ".cargo/config.toml": true,
+		"ws/core/src/lib.rs": false, "README.md": false} {
+		if got := wholeWorkspace(map[string]bool{path: true}); got != want {
+			t.Fatalf("wholeWorkspace(%s) = %v", path, got)
+		}
+	}
+}
+
+func TestAFailureReportLeavesOutCargoBookkeeping(t *testing.T) {
+	text := logTail(writeLog(t,
+		"       Fresh libc v0.2.1\n"+
+			"       Dirty app v0.1.0 (/x): the file changed\n"+
+			"   Compiling app v0.1.0 (/x)\n"+
+			"     Running `rustc --crate-name app --edition=2021 src/main.rs`\n"+
+			"error[E0308]: mismatched types\n"+
+			" --> src/main.rs:2:5\n"+
+			"  process didn't exit successfully: `rustc --crate-name app x`\n"))
+	want := []string{"   Compiling app v0.1.0 (/x)", "error[E0308]: mismatched types", " --> src/main.rs:2:5"}
+	if !reflect.DeepEqual(splitLines(text), want) {
+		t.Fatalf("got %q", text)
+	}
+}
+
+// -- tests that need git --------------------------------------------------------
+
+type testRepo struct {
+	t   *testing.T
+	dir string
+}
+
+func newRepo(t *testing.T) *testRepo {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed here")
+	}
+	r := &testRepo{t, filepath.Join(t.TempDir(), "repo")}
+	_ = os.MkdirAll(r.dir, 0o755)
+	r.git("init", "-q")
+	r.git("config", "user.email", "t@example.com")
+	r.git("config", "user.name", "test")
+	r.git("config", "core.autocrlf", "false")
+	return r
+}
+
+func (r *testRepo) git(args ...string) string {
+	r.t.Helper()
+	out, err := git(r.dir, args...)
+	if err != nil {
+		r.t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func (r *testRepo) write(rel, text string) {
+	path := filepath.Join(r.dir, filepath.FromSlash(rel))
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *testRepo) commit() string {
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "change")
+	return r.git("rev-parse", "HEAD")
+}
+
+func TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched(t *testing.T) {
+	r := newRepo(t)
+	r.write("a/keep.txt", "keep\n")
+	r.write("a/change.txt", "v1\n")
+	first := r.commit()
+	r.write("a/change.txt", "v2\n")
+	r.write("a/new.txt", "new\n")
+	second := r.commit()
+	r.git("config", "core.autocrlf", "true")
+	tmp := t.TempDir()
+	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
+	sync := func(sha string) ([]string, bool) {
+		rewritten, known, err := syncCopy(r.dir, sha, dest, index, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rewritten, known
+	}
+	if _, known := sync(first); known {
+		t.Fatal("a copy filled afresh should not claim to know what it rewrote")
+	}
+	keep := filepath.Join(dest, "a", "keep.txt")
+	stamp := func() time.Time { st, _ := os.Stat(keep); return st.ModTime() }
+	before := stamp()
+	time.Sleep(50 * time.Millisecond)
+	rewritten, known := sync(second)
+	if !known || !reflect.DeepEqual(rewritten, []string{"a/change.txt", "a/new.txt"}) {
+		t.Fatalf("rewritten: %v %v", rewritten, known)
+	}
+	if !stamp().Equal(before) {
+		t.Fatal("an unchanged file was rewritten")
+	}
+	if readText(filepath.Join(dest, "a", "change.txt")) != "v2\n" || !exists(filepath.Join(dest, "a", "new.txt")) {
+		t.Fatal("the copy is not at the second commit")
+	}
+	_ = os.WriteFile(filepath.Join(dest, "a", "change.txt"), []byte("tampered\n"), 0o644)
+	if differs, _ := copyDiffers(r.dir, second, dest, index, true); !reflect.DeepEqual(differs, []string{"a/change.txt"}) {
+		t.Fatalf("differs: %v", differs)
+	}
+	restoreFiles(r.dir, dest, index, []string{"a/change.txt"})
+	if readText(filepath.Join(dest, "a", "change.txt")) != "v2\n" {
+		t.Fatal("the tampered file was not put back")
+	}
+	_ = os.WriteFile(filepath.Join(dest, "a", "change.txt"), []byte("tampered\n"), 0o644)
+	sync(first)
+	if readText(filepath.Join(dest, "a", "change.txt")) != "v1\n" || exists(filepath.Join(dest, "a", "new.txt")) {
+		t.Fatal("the copy is not back at the first commit")
+	}
+	if !stamp().Equal(before) {
+		t.Fatal("an unchanged file was rewritten on the way back")
+	}
+	if head, _ := headOf(r.dir); head != second {
+		t.Fatal("the repository's HEAD moved")
+	}
+	if changes, _ := dirty(r.dir); len(changes) != 0 {
+		t.Fatalf("the repository was touched: %v", changes)
+	}
+}
+
+func TestRepoKeyIsStableAcrossPathAliases(t *testing.T) {
+	r := newRepo(t)
+	r.write("data.txt", "original\n")
+	r.commit()
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(r.dir, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	want, err := repoKey(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repoKey(link)
+	if err != nil || got != want {
+		t.Fatalf("aliased repository key = %q, err = %v, want %q", got, err, want)
+	}
+}
+
+func TestIdsComeFromGitAndAMissingPathIsAbsent(t *testing.T) {
+	r := newRepo(t)
+	r.write("a/f.txt", "x\n")
+	sha := r.commit()
+	pairs, err := objectIDs(r.dir, sha, []string{"a", "./a/f.txt", "nope", "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, pair := range pairs {
+		ids[pair[0]] = pair[1]
+	}
+	tree, _ := treeOf(r.dir, sha)
+	if ids["nope"] != "absent" || ids["."] != tree || len(ids["a"]) != 40 || len(ids["a/f.txt"]) != 40 {
+		t.Fatalf("ids: %v", ids)
+	}
+}
+
+// -- the rules this gate changed ---------------------------------------------------
+
+func TestTheStandInTreatsOnlyQuestionsAsQuestions(t *testing.T) {
+	cases := []struct {
+		args    string
+		crate   string
+		compile bool
+	}{
+		{"rustc -vV", "", false},
+		{"rustc --version", "", false},
+		{"rustc --print=sysroot", "", false},
+		{"rustc - --crate-name ___ --print=file-names --crate-type bin", "___", false},
+		{"rustc --crate-name app --edition=2021 src/main.rs", "app", true},
+		{"rustc --crate-name app --print=file-names src/main.rs", "app", true},
+		{"rustc main.rs", "", true}, // 0.4.0 let this one through
+		{"clippy-driver rustc --crate-name app src/lib.rs", "app", true},
+	}
+	for _, c := range cases {
+		crate, compile := compileAsked(strings.Fields(c.args))
+		if crate != c.crate || compile != c.compile {
+			t.Errorf("%q: got (%q, %v), want (%q, %v)", c.args, crate, compile, c.crate, c.compile)
+		}
+	}
+}
+
+func TestStepsGetAScrubbedEnvironment(t *testing.T) {
+	t.Setenv("RUSTFLAGS", "--cfg shell")
+	t.Setenv("MAKEFLAGS", "-j99")
+	t.Setenv("GIT_DIR", "/nowhere")
+	t.Setenv("GATE_LEASE", "abc")
+	t.Setenv("CARGO_TARGET_DIR", "/nowhere/target")
+	t.Setenv("GATE_TEST_OTHER", "kept")
+	env := stepEnv(nil)
+	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_LEASE", "CARGO_TARGET_DIR"} {
+		if _, has := env[name]; has {
+			t.Errorf("%s was passed on", name)
+		}
+	}
+	if env["GATE_TEST_OTHER"] != "kept" {
+		t.Error("an unrelated variable was dropped")
+	}
+	env = stepEnv([]string{"RUSTFLAGS", "GATE_LEASE", "CARGO_TARGET_DIR"})
+	if env["RUSTFLAGS"] != "--cfg shell" {
+		t.Error("a declared variable was dropped")
+	}
+	if _, has := env["GATE_LEASE"]; has {
+		t.Error("declaring GATE_LEASE passed it on; the gate's own variables are never inherited")
+	}
+	if _, has := env["CARGO_TARGET_DIR"]; has {
+		t.Error("declaring CARGO_TARGET_DIR passed it on")
+	}
+}
+
+func TestOwnerListsOnlyUnlessSwitchedOff(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "1": true, "yes": true, "0": false, "false": false} {
+		t.Setenv("GATE_OWNER_ONLY", value)
+		if ownerOnly() != want {
+			t.Errorf("GATE_OWNER_ONLY=%q: got %v", value, !want)
+		}
+	}
+}
+
+func TestPatternsMatchAsTheStepListSays(t *testing.T) {
+	for _, c := range []struct {
+		path, pattern string
+		want          bool
+	}{
+		{"src/a.rs", "*.rs", true}, {"src/deep/a.rs", "*.rs", true}, {"src/a.rs.bak", "*.rs", false},
+		{"src/deep/a.rs", "src/*.rs", true}, {"other/a.rs", "src/*.rs", false},
+		{"a.ts", "*.[jt]s", true}, {"a.cs", "*.[jt]s", false}, {"a.cs", "*.[!jt]s", true},
+		{"Cargo.toml", "Cargo.toml", true}, {"x/Cargo.toml", "Cargo.toml", true}, {"a+b.rs", "a+b.rs", true},
+	} {
+		if got := matchesAny(c.path, []string{c.pattern}); got != c.want {
+			t.Errorf("%s ~ %s: got %v", c.path, c.pattern, got)
+		}
+	}
+}
+
+func TestPerFileRecordKeepsSeveralVersions(t *testing.T) {
+	rec := &fileRecord{Passed: map[string][]string{}}
+	rec.add("a.rs", "v1")
+	rec.add("a.rs", "v2")
+	rec.add("a.rs", "v2")
+	if !rec.has("a.rs", "v1") || !rec.has("a.rs", "v2") || len(rec.Passed["a.rs"]) != 2 {
+		t.Fatalf("got %v", rec.Passed)
+	}
+	if rec.has("b.rs", "v1") {
+		t.Fatal("a pass for one path answered for another")
+	}
+}
+
+// SSOT L25: every compile run started 545 separate git processes to read
+// file ids, three minutes on a busy machine. Planning Class A here asks git
+// a fixed number of questions, however many checks the step list has.
+func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
+	r := newRepo(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	cfg := &Config{}
+	for i := 0; i < 200; i++ {
+		dir := "d" + string(rune('a'+i%20))
+		r.write(dir+"/f.txt", "x\n")
+		cfg.Checks = append(cfg.Checks, Check{ID: "whole" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, TimeoutS: 60})
+		cfg.Checks = append(cfg.Checks, Check{ID: "each" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, Files: []string{"*.txt"}, TimeoutS: 60})
+	}
+	sha := r.commit()
+	if runtime.GOOS == "windows" {
+		t.Skip("counted through a shell script that stands in for git")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho >> '%s'\nexec '%s' \"$@\"\n", calls, real)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	planned, err := planChecks(r.dir, sha, cfg)
+	if err != nil || len(planned) != 400 {
+		t.Fatalf("plan: %d items, %v", len(planned), err)
+	}
+	log, _ := os.ReadFile(calls)
+	if used := strings.Count(string(log), "\n"); used > 25 {
+		t.Fatalf("planning 400 checks started %d git processes; it should be one for the whole checks and one per distinct folder listed", used)
+	}
+}
+
+// SSOT L100: a status probe read a busy broker as silent and refused runs.
+// Here a service whose heartbeat has gone stale is still up while it holds
+// its lock, and a lock file nobody holds does not make it up.
+func TestABusyServiceIsNotReadAsDown(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	if alive("gate") {
+		t.Fatal("up with no heartbeat and no lock")
+	}
+	_ = writeJSON(p("state", "gate.alive"), M{"pid": 1, "at": now() - 3600})
+	_ = os.WriteFile(p("state", "gate.lock"), nil, 0o644)
+	if alive("gate") {
+		t.Fatal("up on a stale heartbeat and a lock file nobody holds")
+	}
+	lock := &OsLock{path: p("state", "gate.lock")}
+	if !lock.acquire() {
+		t.Fatal("could not take the lock")
+	}
+	if !alive("gate") {
+		t.Fatal("a service holding its lock was read as down because its heartbeat was an hour old")
+	}
+	lock.release()
+	if alive("gate") {
+		t.Fatal("still up after the lock was released")
+	}
+}
+
+// Adrian, 5 Dec: an unexpected rebuild fails, before the compile is paid
+// for. These are the stand-in's rules for what is expected.
+func TestTheStandInAccountsForARebuildOrRefusesIt(t *testing.T) {
+	src := realPath(t.TempDir())
+	deps := filepath.Join(src, "target", "deps")
+	script := filepath.Join(src, "target", "build", "app-1")
+	for _, dir := range []string{deps, filepath.Join(script, "out"), filepath.Join(src, "core", "src"), filepath.Join(src, "app", "src")} {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	at := func(path string, minutes int, text string) {
+		_ = os.WriteFile(path, []byte(text), 0o644)
+		when := time.Now().Add(time.Duration(minutes) * time.Minute)
+		_ = os.Chtimes(path, when, when)
+	}
+	extern := filepath.Join(deps, "libcore-aa.rmeta")
+	at(extern, -10, "")
+	at(filepath.Join(deps, "app-bb.d"), -5, "x: app/src/main.rs app/src/../../shared/a\\ b.txt\n\napp/src/main.rs:\n")
+	args := []string{"rustc", "--crate-name", "app", "app/src/main.rs", "-C", "extra-filename=-bb",
+		"--out-dir", deps, "--extern", "core=" + extern, "--extern", "proc_macro"}
+	app := filepath.Join(src, "app")
+	why := func(touched ...string) string { return accountedFor(args, app, "", src, src, touched, time.Now()) }
+
+	if got := why(); !strings.Contains(got, "nothing it depends on was rebuilt") {
+		t.Fatalf("nothing changed, yet the compile was let through: %q", got)
+	}
+	if got := why("core/src/lib.rs", "README.md"); got == "" {
+		t.Fatal("another package's file changed and its output was not rebuilt, yet the compile was let through")
+	}
+	if got := why("app/src/main.rs"); got != "" {
+		t.Fatalf("a file of the package changed: %q", got)
+	}
+	if got := why("app/tests/new.rs"); got != "" {
+		t.Fatalf("a new file of the package: %q", got)
+	}
+	if got := why("shared/a b.txt"); got != "" {
+		t.Fatalf("a file the crate includes from outside its package changed: %q", got)
+	}
+	at(extern, -1, "")
+	if got := why(); got != "" {
+		t.Fatalf("a dependency was rebuilt after the crate: %q", got)
+	}
+	at(extern, -10, "")
+	// Found on the real RustRight workspace: a recompile that produces the
+	// same metadata leaves that file's time alone. Its dependency file moves.
+	at(filepath.Join(deps, "core-aa.d"), -1, "")
+	if got := why(); got != "" {
+		t.Fatalf("a dependency was recompiled to the same metadata: %q", got)
+	}
+	at(filepath.Join(deps, "core-aa.d"), -10, "")
+	if got := why(); got == "" {
+		t.Fatal("an old dependency was read as rebuilt")
+	}
+	at(filepath.Join(script, "invoked.timestamp"), -1, "")
+	if got := accountedFor(args, app, filepath.Join(script, "out"), src, src, nil, time.Now()); got != "" {
+		t.Fatalf("its build script ran after the crate was built: %q", got)
+	}
+	// A changed flag or toolchain gives every crate a new name: never built.
+	renamed := append([]string{}, args...)
+	renamed[5] = "extra-filename=-cc"
+	if got := accountedFor(renamed, app, "", src, src, []string{"core/src/lib.rs"}, time.Now()); !strings.Contains(got, "never built here") {
+		t.Fatalf("a crate under a new name in an unchanged package was let through: %q", got)
+	}
+	// Under a new name because a dependency rebuilt in this step has a new
+	// one (a build script was added to it): that dependency accounts for it.
+	at(extern, -1, "")
+	if got := accountedFor(renamed, app, "", src, src, nil, time.Now().Add(-2*time.Minute)); got != "" {
+		t.Fatalf("a crate renamed by a dependency rebuilt in this step: %q", got)
+	}
+	if got := accountedFor(renamed, app, "", src, src, nil, time.Now()); !strings.Contains(got, "never built here") {
+		t.Fatalf("a crate renamed by a dependency rebuilt before this step: %q", got)
+	}
+	// A crate from the registry lives outside the build copy.
+	if got := accountedFor(renamed, filepath.Join(t.TempDir(), "serde-1.0.0"), "", src, src, []string{"app/src/main.rs"}, time.Now()); got == "" {
+		t.Fatal("a registry crate under a new name was let through")
+	}
+}
+
+func TestTheLeaseCarriesWhatMayRebuildAndRefusalsAreReadOnce(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	name := newLease("job1")
+	if got := readJSON(p("leases", name)); str(got, "src") != "" {
+		t.Fatalf("a new lease already limits rebuilds: %v", got)
+	}
+	setLease(name, M{"id": "job1"}, planStep{Class: "build"}, t.TempDir(), expectation{Note: "first pass"})
+	if got := readJSON(p("leases", name)); str(got, "src") != "" {
+		t.Fatalf("a first pass must not be held to anything: %v", got)
+	}
+	setLease(name, M{"id": "job1"}, planStep{Class: "build"}, t.TempDir(), expectation{Touched: map[string]bool{"a.rs": true}})
+	got := readJSON(p("leases", name))
+	if str(got, "src") == "" || !reflect.DeepEqual(stringsOf(got["touched"]), []string{"a.rs"}) {
+		t.Fatalf("lease: %v", got)
+	}
+	_ = os.WriteFile(refusedFile(name), []byte(`{"crate":"a v1","reason":"r"}`+"\n"+`{"crate":"a v1","reason":"r"}`+"\n"+`{"crate":"b v2"}`+"\n"), 0o644)
+	if found, judged := takeRefused(name); len(found) != 1 || str(found[0], "crate") != "a v1" || !judged["b v2"] || judged["a v1"] {
+		t.Fatalf("refusals: %v %v", found, judged)
+	}
+	if found, judged := takeRefused(name); len(found) != 0 || len(judged) != 0 {
+		t.Fatalf("refusals were read twice: %v", found)
+	}
+	endLease(name)
+	if entries, _ := os.ReadDir(p("leases")); len(entries) != 0 {
+		t.Fatalf("the lease was not removed: %v", entries)
+	}
+}
+
+// RR-3. A lease is bound to the process tree of the step it was given to,
+// to that step's stage and to one operation. Its name alone is nothing.
+func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	name := newLease("job1")
+	t.Setenv("GATE_LEASE", name)
+	bound := setLease(name, M{"id": "job1", "workspace": "ws", "commit": "c"}, planStep{Class: "build"}, t.TempDir(), expectation{Note: "first"})
+	bound["root"] = os.Getpid() // this test stands for the step's command
+	_ = writeJSON(p("leases", name), bound)
+	if lease, why := liveLease("compile"); why != "" || str(lease, "stage") != "build" {
+		t.Fatalf("the step itself was refused: %s", why)
+	}
+	if _, why := liveLease("sign"); !strings.Contains(why, "not allowed to sign") {
+		t.Fatalf("a compile lease was let sign: %q", why)
+	}
+	// The same lease name held by a process outside that step's tree.
+	bound["root"] = os.Getppid() + 1000000
+	_ = writeJSON(p("leases", name), bound)
+	if _, why := liveLease("compile"); !strings.Contains(why, "process tree") {
+		t.Fatalf("a copied lease was let through: %q", why)
+	}
+	// A signing step's lease signs and does not compile. This test stands
+	// for `gate authorize`; the process that started it, for the signer.
+	bound = setLease(name, M{"id": "job1"}, planStep{Class: "package", Signs: []string{"/x", "y"}}, t.TempDir(), expectation{Note: "first"})
+	bound["root"] = os.Getppid()
+	_ = writeJSON(p("leases", name), bound)
+	if _, why := liveLease("sign"); why != "" {
+		t.Fatalf("the signing step was refused: %s", why)
+	}
+	// Anything further down the signer's tree may not sign.
+	if grand, _ := procOf(os.Getppid()); grand > 1 {
+		bound["root"] = grand
+		_ = writeJSON(p("leases", name), bound)
+		if _, why := liveLease("sign"); !strings.Contains(why, "only the sealed signing program") {
+			t.Fatalf("a process the signer started was let sign: %q", why)
+		}
+		bound["root"] = os.Getppid()
+		_ = writeJSON(p("leases", name), bound)
+	}
+	if _, why := liveLease("compile"); why == "" {
+		t.Fatal("a signing step's lease was let compile")
+	}
+	endLease(name)
+	if _, why := liveLease("sign"); !strings.Contains(why, "no live lease") {
+		t.Fatalf("an ended lease was let through: %q", why)
+	}
+	// This process's parent is above it in its tree; a stranger is not.
+	if !inTree(os.Getppid(), false) || inTree(os.Getpid()+1000000, false) {
+		t.Fatal("ancestry is not read right")
+	}
+}
+
+// Ported guarantees (5 December): only the release profile is built, and an
+// owner list is used only with the owner's signature when a key is installed.
+func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
+	for cmd, wanted := range map[string]bool{
+		"cargo build --release":                                   true,
+		"cargo test --workspace --locked -r --no-run":             true,
+		"cargo check --profile release":                           true,
+		"RUSTFLAGS=x cargo clippy --profile=release":              true,
+		"cargo fmt --check":                                       true,
+		"npm run build":                                           true,
+		"cargo build":                                             false,
+		"cargo test --no-run":                                     false,
+		"cargo build --profile dev":                               false,
+		"cargo build --release --target-dir /tmp/x":               false,
+		"cargo build --release -j4":                               false,
+		"cargo +nightly build --release":                          false,
+		"cargo build --release --config x=1":                      false,
+		"cargo --locked build":                                    false,
+		"cargo -Zx build --release":                               false,
+		"CARGO_TARGET_DIR=/x cargo build --release":               false,
+		"CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --release": false,
+		"RUSTUP_TOOLCHAIN=nightly cargo build --release":          false,
+	} {
+		if got := cargoPolicy(cmd); (got == "") != wanted {
+			t.Errorf("%q: %q", cmd, got)
+		}
+	}
+	if _, err := parseConfig(`{"checks": [], "workspaces": [{"id": "w", "b": ["cargo check"]}]}`, configFile); err == nil {
+		t.Fatal("a step list that builds another profile was accepted")
+	}
+	for _, list := range []string{`{"checks": [], "setup": ["cargo build"], "workspaces": []}`,
+		`{"checks": [], "workspaces": [{"id": "w", "setup": ["cargo build"]}]}`} {
+		if _, err := parseConfig(list, configFile); err == nil || !strings.Contains(err.Error(), "release profile") {
+			t.Fatalf("a setup step that builds another profile was accepted: %s %v", list, err)
+		}
+	}
+}
+
+func TestASignedOwnerListIsRequiredOnceAKeyIsInstalled(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	list := filepath.Join(p("owner"), "repo.json")
+	raw := []byte(`{"checks": []}`)
+	_ = os.WriteFile(list, raw, 0o644)
+	if err := verifyOwnerList(list, raw); err != nil {
+		t.Fatalf("no key installed, yet: %v", err)
+	}
+	public, private, _ := ed25519.GenerateKey(nil)
+	der, _ := x509.MarshalPKIXPublicKey(public)
+	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("an unsigned list was accepted with a key installed")
+	}
+	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
+	if err := verifyOwnerList(list, raw); err != nil {
+		t.Fatalf("a correctly signed list was refused: %v", err)
+	}
+	if err := verifyOwnerList(list, []byte(`{"checks": [], "workspaces": []}`)); err == nil {
+		t.Fatal("a list changed after signing was accepted")
+	}
+	// The key and the signature both lost: this machine has had a key, and
+	// does not go back to taking lists unsigned.
+	_ = os.Remove(ownerKeyPath())
+	_ = os.Remove(list + ".sig")
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("a machine that lost its owner key and the signature took the list unsigned")
+	}
+}
+
+// 9 December 2026 (G10). An owner key turned commit lists off for every
+// repository, so the gate's own signed list and the apps' gate.json could not
+// both be used on one machine. With owner-only off, the key now governs the
+// owner lists there are, and only those.
+func TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("GATE_OWNER_ONLY", "0")
+	ensureHome()
+	public, private, _ := ed25519.GenerateKey(nil)
+	der, _ := x509.MarshalPKIXPublicKey(public)
+	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
+	r := newRepo(t)
+	r.write(configFile, `{"checks": [{"id": "from-the-commit", "cmd": "echo"}]}`)
+	sha := r.commit()
+	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "commit: "+configFile || cfg.Checks[0].ID != "from-the-commit" {
+		t.Fatalf("a repository with no owner list did not get its gate.json: %q, %v", source, err)
+	}
+	list, _ := ownerPath(r.dir)
+	raw := []byte(`{"checks": [{"id": "from-the-owner", "cmd": "echo"}]}`)
+	_ = os.WriteFile(list, raw, 0o644)
+	if _, source, err := resolveConfig(r.dir, sha); err == nil {
+		t.Fatalf("an unsigned owner list was passed over or taken, from %q", source)
+	}
+	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
+	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "owner: "+list || cfg.Checks[0].ID != "from-the-owner" {
+		t.Fatalf("the signed owner list was not the one in force: %q, %v", source, err)
+	}
+	// Removing the signed list does not hand the repository to its gate.json.
+	_ = os.Remove(list)
+	_ = os.Remove(list + ".sig")
+	if _, source, err := resolveConfig(r.dir, sha); err == nil {
+		t.Fatalf("with its signed list removed, the repository fell back to %q", source)
+	}
+	other := newRepo(t)
+	renamed := filepath.Join(filepath.Dir(other.dir), "other")
+	_ = os.Rename(other.dir, renamed)
+	other.dir = renamed
+	other.write(configFile, `{"checks": [{"id": "c", "cmd": "echo"}]}`)
+	if _, source, err := resolveConfig(other.dir, other.commit()); err != nil || source != "commit: "+configFile {
+		t.Fatalf("another repository lost its gate.json: %q, %v", source, err)
+	}
+}
+
+// orthic #31, 9 December 2026: a step list had no way to say "Windows only"
+// or "Mac only", so apps left their native code out of the gate. A check, a
+// workspace or a step may now name its systems, and is left out elsewhere.
+func TestAStepListLeavesOutWhatIsForAnotherSystem(t *testing.T) {
+	here, other := strings.Replace(runtime.GOOS, "darwin", "macos", 1), "windows"
+	if here == "windows" {
+		other = "linux"
+	}
+	text := fmt.Sprintf(`{"checks": [{"id": "c", "cmd": "echo here", "systems": [%q, "linux"]}, {"id": "c", "cmd": "echo there", "systems": [%q]}],
+		"workspaces": [{"id": "w", "b": ["echo b", {"cmd": "echo native", "systems": [%q]}]},
+			{"id": "native", "systems": [%q], "b": ["echo b"]}]}`, here, other, other, other)
+	cfg, err := parseConfig(text, configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Checks) != 1 || cfg.Checks[0].Cmd != "echo here" || len(cfg.Workspaces) != 1 || len(cfg.Workspaces[0].B) != 1 {
+		t.Fatalf("what is for %s was kept on %s: %+v", other, here, cfg)
+	}
+	for _, systems := range []string{`[]`, `["beos"]`, `"windows"`} {
+		if _, err := parseConfig(`{"checks": [{"id": "a", "cmd": "echo"}, {"id": "c", "cmd": "echo", "systems": `+systems+`}]}`, configFile); err == nil {
+			t.Errorf("'systems': %s was taken", systems)
+		}
+	}
+}
+
+// The release-only rule on the compiler call itself, so that a script
+// cannot get round the rule the step list is held to.
+func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *testing.T) {
+	target := realPath(t.TempDir())
+	t.Setenv("CARGO_TARGET_DIR", target)
+	line := func(out string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", out} }
+	for out, wanted := range map[string]bool{
+		filepath.Join(target, "release", "deps"):                           true,
+		filepath.Join(target, "release", "build", "x-1"):                   true,
+		filepath.Join(target, "x86_64-pc-windows-msvc", "release", "deps"): true,
+		filepath.Join(target, "debug", "deps"):                             false,
+		filepath.Join(target, "x86_64-pc-windows-msvc", "debug", "deps"):   false,
+		filepath.Join(realPath(t.TempDir()), "release", "deps"):            false,
+	} {
+		_ = os.MkdirAll(out, 0o755)
+		if got := offPolicy(line(out), target); (got == "") != wanted {
+			t.Errorf("%s: %q", out, got)
+		}
+	}
+	t.Setenv("CARGO_TARGET_DIR", t.TempDir()) // the step's own: not the gate's target
+	if got := offPolicy(line(filepath.Join(os.Getenv("CARGO_TARGET_DIR"), "release", "deps")), target); got == "" {
+		t.Fatal("a compile into the step's own target folder was let through")
+	}
+	if got := offPolicy([]string{"rustc", "-vV"}, target); got != "" {
+		t.Fatalf("a question to the compiler was refused: %q", got)
+	}
+}
+
+func TestALostOwnerKeyNeverTurnsTheCheckOff(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("GATE_OWNER_KEY", "")
+	ensureHome()
+	list := filepath.Join(p("owner"), "repo.json")
+	raw := []byte(`{"checks": []}`)
+	_ = os.WriteFile(list, raw, 0o644)
+	// a signature beside the list, and no key: the key was removed
+	_ = os.WriteFile(list+".sig", []byte("AAAA"), 0o644)
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("a signed list was accepted after its key was removed")
+	}
+	_ = os.Remove(list + ".sig")
+	// a key that exists and cannot be read as a key
+	_ = os.Mkdir(ownerKeyPath(), 0o755)
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("an unreadable key turned the check off")
+	}
+	_ = os.Remove(ownerKeyPath())
+	// a key the services were told to use, which is not there
+	t.Setenv("GATE_OWNER_KEY", filepath.Join(t.TempDir(), "gone.pub"))
+	if err := verifyOwnerList(list, raw); err == nil {
+		t.Fatal("a named key that is missing turned the check off")
+	}
+}
+
+func TestJobObservationAcrossTransitions(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	id := "transition"
+	queue := p("queue", id+".json")
+	result := p("jobs", id, "result.json")
+	for i := 0; i < 30; i++ {
+		remove(result)
+		if err := writeJSON(queue, M{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			for _, path := range []string{runningFile(id), testingPath(id), result} {
+				if err := writeJSON(path, M{"id": id, "status": "pass"}); err != nil {
+					done <- err
+					return
+				}
+				switch path {
+				case runningFile(id):
+					remove(queue)
+				case testingPath(id):
+					remove(runningFile(id))
+				case result:
+					remove(testingPath(id))
+				}
+			}
+			done <- nil
+		}()
+		observing := true
+		for observing {
+			if state := jobState(id); str(state, "status") == "unknown" {
+				t.Error("known job became unknown during handover")
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+				observing = false
+			default:
+				time.Sleep(time.Microsecond)
+			}
+		}
+		if str(jobState(id), "status") != "pass" {
+			t.Fatal("durable result not visible")
+		}
+	}
+}
+
+// 6 December 2026, found by the sample workspace on Windows. `gate ci`
+// answered as soon as the result file was there. Its runner writes that file
+// first and lets go last: for some milliseconds more it still held its tests
+// lock and its marker was still in the home, so the same request asked again
+// at once was refused with "unfinished jobs in this home".
+func TestAJobIsOverOnlyWhenItsRunnerHasLetGo(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id := "0001-job"
+	if over(id) {
+		t.Fatal("a job with no result was called over")
+	}
+	for _, path := range []string{runLock(id), testsLock(id)} {
+		runner := &OsLock{path: path}
+		if !runner.acquire() {
+			t.Fatalf("could not take %s", path)
+		}
+		if err := writeJSON(p("jobs", id, "result.json"), M{"status": "pass", "job": id}); err != nil {
+			t.Fatal(err)
+		}
+		if over(id) {
+			t.Fatalf("the result is written and the runner still holds %s: the job is not over", filepath.Base(path))
+		}
+		if code := cmdWait([]string{id, "--timeout", "1"}); code != exitTimeout {
+			t.Fatalf("gate wait answered %d while the runner still held %s", code, filepath.Base(path))
+		}
+		runner.release()
+		if !over(id) {
+			t.Fatal("the result is written and the runner has let go: the job is over")
+		}
+		if code := cmdWait([]string{id, "--timeout", "1"}); code != exitOK {
+			t.Fatalf("gate wait answered %d for a passed job whose runner has let go", code)
+		}
+	}
+	// A job nobody knows is still answered at once, and not as a pass.
+	if code := cmdWait([]string{"no-such-job", "--timeout", "1"}); code != exitFailed {
+		t.Fatalf("gate wait answered %d for an unknown job", code)
+	}
+	if exists(p("jobs", "no-such-job")) {
+		t.Fatal("asking about an unknown job left a folder for it")
+	}
+}
+
+// 6 December 2026. A runner hands the broker back before its tests by removing
+// its state file and releasing its run lock. Windows refuses to remove a file
+// another process has open, and the removal was not tried again: the file
+// stayed, the broker found it with no lock held and wrote "interrupted" for a
+// job whose tests were still running. Two things hold now. A file that is held
+// for a moment is removed all the same; and a job that has its testing marker
+// has handed back, whatever is left of its running file.
+//
+// The locks alone do not say that. A runner that is killed lets go of its
+// locks one after the other, and for an instant holds only the tests lock:
+// read as "handed back", its job lost its file and never got a result
+// (seen once in nine runs of the suite on Windows).
+func TestALiveRunnerIsNeverSettledAsADeadOne(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id := "0001-job"
+	runner := &OsLock{path: testsLock(id)} // held by a runner to its end; its run lock is given back
+	if !runner.acquire() {
+		t.Fatal("could not take the tests lock")
+	}
+	_ = writeJSON(testingPath(id), M{"id": id, "started": now()})
+	// The second file is one the runner could not even write its start into.
+	for _, wrote := range []bool{true, false} {
+		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": wrote, "started": now() - 60})
+		if alive := settle(); len(alive) != 0 {
+			t.Fatalf("a job that has handed the broker back still counts as building: %v", alive)
+		}
+		if exists(p("jobs", id, "result.json")) {
+			t.Fatalf("a job whose runner is alive was given a result: %v", readJSON(p("jobs", id, "result.json")))
+		}
+		if exists(runningFile(id)) {
+			t.Fatal("the state file the runner could not remove was left in place")
+		}
+	}
+	// A runner that may still be taking its locks is left alone: its file stays.
+	remove(testingPath(id))
+	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": false, "started": now()})
+	if alive := settle(); len(alive) != 1 || !exists(runningFile(id)) {
+		t.Fatalf("a job whose runner is starting was not left alone: %v", alive)
+	}
+	// A runner killed while building, seen at the instant it still holds its
+	// tests lock: it never handed back, so its job is a dead runner's.
+	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
+	settle()
+	if got := str(readJSON(p("jobs", id, "result.json")), "status"); got != "interrupted" {
+		t.Fatalf("the job of a runner dying with one lock still held was settled as %q", got)
+	}
+	if exists(runningFile(id)) {
+		t.Fatal("the dead runner's state file was left in place")
+	}
+	runner.release()
+}
+
+// A broker killed between writing a job's running file and starting its
+// runner left a job that never ran; it was recorded as interrupted. It goes
+// back to the queue, once: a runner that cannot start at all is not retried
+// for ever.
+func TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id := "0001-job"
+	job := M{"id": id, "workspace": "ws", "to": "b"}
+	_ = writeJSON(p("jobs", id, "job.json"), job)
+	for round, wantQueued := range []bool{true, false} {
+		state := jobFile(p("queue", id+".json"), id)
+		if round == 0 {
+			state = copyMap(job)
+		}
+		state["started"], state["runner_started"] = now()-60, false
+		_ = writeJSON(runningFile(id), state)
+		remove(p("queue", id+".json"))
+		settle()
+		queued := readJSON(p("queue", id+".json"))
+		if (queued != nil) != wantQueued || exists(runningFile(id)) {
+			t.Fatalf("round %d: queued %v, running file left %v", round, queued, exists(runningFile(id)))
+		}
+		if got := str(readJSON(p("jobs", id, "result.json")), "status"); (got == "interrupted") == wantQueued {
+			t.Fatalf("round %d: result %q", round, got)
+		}
+	}
+}
+
+func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path) // on Windows the file cannot be removed while this is open
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		reader.Close()
+	}()
+	if !remove(path) || exists(path) {
+		t.Fatal("a file that was open for a moment was not removed")
+	}
+	// A file that is not there is not waited for: most removals are of those.
+	started := time.Now()
+	if remove(path) {
+		t.Fatal("removing a missing file was reported as done")
+	}
+	if took := time.Since(started); took > 200*time.Millisecond {
+		t.Fatalf("removing a missing file took %v", took)
+	}
+}
+
+// Found on Windows runners: for an instant while a file is replaced, Windows
+// refuses to open it. A job whose runner was rewriting its state file was
+// read as a job that does not exist, and gate wait gave up on it.
+func TestAFileBeingReplacedIsStillRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := writeJSON(path, M{"n": 0}); err != nil {
+		t.Fatal(err)
+	}
+	stop := time.Now().Add(time.Second)
+	replaced := make(chan int)
+	go func() { // stands for the runner, which is another process
+		n := 0
+		for ; time.Now().Before(stop); n++ {
+			_ = os.WriteFile(path+".next", encodeJSON(M{"n": n}), 0o644)
+			for os.Rename(path+".next", path) != nil && time.Now().Before(stop) {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		replaced <- n
+	}()
+	for reads := 1; time.Now().Before(stop); reads++ {
+		if readJSON(path) == nil {
+			t.Fatalf("read %d found nothing in a file that was only being replaced", reads)
+		}
+	}
+	if n := <-replaced; n < 10 {
+		t.Fatalf("the file was replaced only %d times: this proved nothing", n)
+	}
+	// A file that is not there is not waited for.
+	started := time.Now()
+	if readJSON(path+".absent") != nil || time.Since(started) > 200*time.Millisecond {
+		t.Fatalf("a missing file was read, or waited for (%v)", time.Since(started))
+	}
+}
+
+// A runner started by a test that broke the gate on purpose must not run the
+// tests again.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "_runner" {
+		os.Exit(3)
+	}
+	os.Exit(m.Run())
+}
+
+// The same on every system: one read that fails for a reason other than
+// "not there" is not an absent file.
+func TestOneFailedReadIsNotAMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := writeJSON(path, M{"id": "j"}); err != nil {
+		t.Fatal(err)
+	}
+	release := holdUnreadable(t, path) // for a moment, as another process holding it would
+	go func() { time.Sleep(150 * time.Millisecond); release() }()
+	if got := readJSON(path); str(got, "id") != "j" {
+		t.Fatalf("one failed read made the file look absent: %v", got)
+	}
+}
+
+// A job that was started has a folder. Whatever else cannot be read at the
+// moment, it is not a job the gate has never heard of.
+func TestAStartedJobIsNeverUnknown(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	if got := str(jobState("never-asked-for"), "status"); got != "unknown" {
+		t.Fatalf("a job nobody asked for is %q", got)
+	}
+	if err := os.MkdirAll(p("jobs", "started"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := str(jobState("started"), "status"); got != "running" {
+		t.Fatalf("a started job with no readable state is %q", got)
+	}
+}
+
+// At each handover the old file goes only after the new one is written.
+func TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	// From the queue to running: the running file cannot be written.
+	queued := p("queue", "a.json")
+	if err := writeJSON(queued, M{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(p("state"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p("state", "running"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dispatchJob(queued, "")
+	if !exists(queued) {
+		t.Fatal("the job left the queue though its running file could not be written")
+	}
+	if exists(p("jobs", "a", "result.json")) {
+		t.Fatal("a job that is still queued was given a result")
+	}
+	// From running to its result: the result cannot be written.
+	if err := os.Remove(p("state", "running")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(p("jobs", "b", "result.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := runJob("b"); code != 3 {
+		t.Fatalf("the runner ended with %d though its result could not be written", code)
+	}
+	if !exists(runningFile("b")) {
+		t.Fatal("the running file was removed though no result was written")
+	}
+}
+
+// Found on the real RustRight workspace (the acceptance test of the same
+// name builds it with cargo): the compiler can leave a crate's metadata file
+// untouched when a recompile gives the same bytes, and whether it does
+// depends on the toolchain and the machine. This holds the rule itself: the
+// dependency file beside it, which every compile rewrites, says when.
+func TestACrateRecompiledToTheSameBytesStillCountsAsRebuilt(t *testing.T) {
+	dir := t.TempDir()
+	extern, depFile := filepath.Join(dir, "libcore_lib-0123abcd.rmeta"), filepath.Join(dir, "core_lib-0123abcd.d")
+	first, again := time.Now().Add(-time.Hour).Truncate(time.Second), time.Now().Add(-time.Minute).Truncate(time.Second)
+	for path, when := range map[string]time.Time{extern: first, depFile: again} {
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if when, ok := lastBuilt(extern); !ok || !when.Equal(again) {
+		t.Fatalf("the recompile that left the metadata file untouched was not seen: %v, want %v", when, again)
+	}
+	_ = os.Chtimes(depFile, first.Add(-time.Hour), first.Add(-time.Hour))
+	if when, ok := lastBuilt(extern); !ok || !when.Equal(first) {
+		t.Fatalf("the metadata file's own time was lost: %v, want %v", when, first)
+	}
+}
+
+// 6 December 2026, found on Windows by the killed-runner test failing once in
+// five runs. A job's id starts with the time it was made, and the broker takes
+// the queue in the order of the ids. The clock there stands still for up to
+// some milliseconds, so the two jobs of one request got the same time and
+// their order was left to the random end of the id: the broker could start
+// the second before the first.
+func TestIdsSortInTheOrderTheyWereMade(t *testing.T) {
+	last := ""
+	for n := 0; n < 20000; n++ {
+		id := newID()
+		if id[:20] <= last {
+			t.Fatalf("id %d does not sort after the one made before it: %s then %s", n, last, id[:20])
+		}
+		last = id[:20]
+	}
+	// The same with a clock that has not moved, or has stepped back, since the last id.
+	stood := time.Now().Add(time.Hour).UnixNano()
+	lastStamp.Store(stood)
+	defer lastStamp.Store(0)
+	if first, second := newID()[:20], newID()[:20]; first <= last || second <= first || lastStamp.Load() != stood+2 {
+		t.Fatalf("ids made while the clock stood still do not sort in order: %s, %s", first, second)
+	}
+}
+
+// Recovery must keep its marker when a terminal result cannot be persisted.
+func TestRecoveryRetainsStateUntilResultIsWritten(t *testing.T) {
+	for _, testingLane := range []bool{false, true} {
+		t.Setenv("GATE_HOME", t.TempDir())
+		id := "blocked-result"
+		state := runningFile(id)
+		if testingLane {
+			state = testingPath(id)
+		}
+		job := M{"id": id, "repo_key": "repo", "workspace": "ws", "runner_started": true, "started": now() - 60}
+		if err := writeJSON(state, job); err != nil {
+			t.Fatal(err)
+		}
+		result := p("jobs", id, "result.json")
+		if err := os.MkdirAll(result, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if testingLane {
+			testsRunning()
+		} else {
+			settle()
+		}
+		if !exists(state) {
+			t.Fatalf("state lost despite unwritable result (testing=%v)", testingLane)
+		}
+		if err := os.Remove(result); err != nil {
+			t.Fatal(err)
+		}
+		if testingLane {
+			testsRunning()
+		} else {
+			settle()
+		}
+		if exists(state) || str(readJSON(result), "status") != "interrupted" {
+			t.Fatalf("recovery failed after storage restored (testing=%v)", testingLane)
+		}
+	}
+}
+
+// A step that signs runs without a shell, so its command must mean the same
+// words to the gate as it would to a reader.
+func TestASigningCommandIsPlainWords(t *testing.T) {
+	for cmd, want := range map[string][]string{
+		`/s/sign a b`:                  {"/s/sign", "a", "b"},
+		`py "C:\Program Files\s.py" x`: {"py", `C:\Program Files\s.py`, "x"},
+		`"/a b/sign"`:                  {"/a b/sign"},
+		`sign a; evil`:                 nil,
+		`sign $(evil)`:                 nil,
+		`sign a"b c"`:                  nil,
+		`sign "a`:                      nil,
+		`sign a | tee x`:               nil,
+		`   `:                          nil,
+	} {
+		if got := words(cmd); strings.Join(got, "\x00") != strings.Join(want, "\x00") || (got == nil) != (want == nil) {
+			t.Errorf("words(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+// Two gate homes' stand-ins on one PATH (INSTALL step 7 with `gate ci` makes
+// one) must not take each other for the real tool: each would start the other
+// without end.
+func TestNativeStandInsOfTwoHomesDoNotCallEachOther(t *testing.T) {
+	var dirs []string
+	for _, name := range []string{"a", "b"} {
+		t.Setenv("GATE_HOME", filepath.Join(t.TempDir(), name))
+		_ = os.MkdirAll(p("bin"), 0o755)
+		if err := os.WriteFile(standinInstalled(), []byte("stand-in "+name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := installNative(); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, nativeDir())
+	}
+	real := t.TempDir()
+	want := filepath.Join(real, "clang"+exeSuffix)
+	if err := os.WriteFile(want, []byte("the real one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", strings.Join(append(dirs, real), string(os.PathListSeparator)))
+	if got := realTool("clang"); got != want {
+		t.Fatalf("the real clang is %s, not %s", got, want)
+	}
+	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
+	if got := realTool("clang"); got != "" {
+		t.Fatalf("with no real clang, %s was taken for it", got)
+	}
+}
+
+// Cargo puts a long compiler line in a response file (@file, one argument a
+// line). What is in it is held to the same rules as what is not.
+func TestTheStandInReadsResponseFiles(t *testing.T) {
+	target := realPath(t.TempDir())
+	t.Setenv("CARGO_TARGET_DIR", target)
+	rsp := func(lines ...string) string {
+		path := filepath.Join(t.TempDir(), "args")
+		_ = os.WriteFile(path, []byte(strings.Join(lines, "\r\n")+"\n"), 0o644)
+		return "@" + path
+	}
+	debug := filepath.Join(target, "debug", "deps")
+	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}, target); !strings.Contains(got, "'debug' profile") {
+		t.Fatalf("a debug compile in a response file was let through: %q", got)
+	}
+	deps := filepath.Join(target, "release", "deps")
+	_ = os.MkdirAll(deps, 0o755)
+	extern := filepath.Join(deps, "libcore-aa.rmeta")
+	_ = os.WriteFile(extern, nil, 0o644)
+	_ = os.WriteFile(filepath.Join(deps, "app-bb.d"), nil, 0o644)
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(filepath.Join(deps, "app-bb.d"), old, old)
+	src := realPath(t.TempDir())
+	line := []string{"rustc", rsp("--crate-name", "app", "-C", "extra-filename=-bb", "--out-dir", deps, "--extern", "core="+extern)}
+	if got := accountedFor(line, filepath.Join(src, "app"), "", src, src, nil, time.Now()); got != "" {
+		t.Fatalf("a dependency named in a response file was rebuilt, yet the compile was refused: %q", got)
+	}
+}
+
+// The gate's copy is the whole commit whatever the developer's own checkout
+// is set to (sparse), and git in the copy answers as in a real clone: tags
+// are there, and a sync to the same commit leaves the git files alone, since
+// build scripts watch them.
+func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
+	r := newRepo(t)
+	r.write("a/one.txt", "one\n")
+	r.write("b/two.txt", "two\n")
+	sha := r.commit()
+	r.git("tag", "-a", "v1.2.3", "-m", "release")
+	r.git("config", "core.sparseCheckout", "true")
+	_ = os.WriteFile(filepath.Join(r.dir, ".git", "info", "sparse-checkout"), []byte("/a/\n"), 0o644)
+	tmp := t.TempDir()
+	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
+	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !isFile(filepath.Join(dest, "b", "two.txt")) {
+		t.Fatal("the developer's sparse checkout made the gate's copy sparse too")
+	}
+	if out, err := git(dest, "describe", "--tags"); err != nil || strings.TrimSpace(out) != "v1.2.3" {
+		t.Fatalf("git describe in the copy: %q %v", out, err)
+	}
+	head := filepath.Join(dest, ".git", "HEAD")
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(head, old, old)
+	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(head); err != nil || !st.ModTime().Equal(old) {
+		t.Fatal("the same commit again rewrote the copy's HEAD")
+	}
+}
+
+// A step that failed, or a run that found a surprise, leaves no mark to
+// check the next run against: a broken compile leaves the target in a state
+// the journal does not describe, and a surprise lets the next run through for
+// every step sharing the target, not just the one stopped.
+func TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	_ = os.MkdirAll(p("logs"), 0o755)
+	base, src := t.TempDir(), t.TempDir()
+	ws := &Workspace{ID: "main", Dir: "ws"}
+	check, build := planStep{Name: "b:1", Class: "b", Cmd: "check"}, planStep{Name: "build:1", Class: "build", Cmd: "build"}
+	compiled := writeLog(t, "   Compiling lost v0.3.0\n")
+	noteSync(base, nil, false)
+	for _, step := range []planStep{check, build} {
+		if _, problem := auditReview(base, src, ws, step, expectation{Note: "first"}, compiled, "", true, "j"); problem != "" {
+			t.Fatal(problem)
+		}
+	}
+	marked := func(step planStep) bool {
+		_, ok := num(readJSON(marksFile(base, ws.ID)), stepIdentity(ws.ID, step))
+		return ok
+	}
+	if !marked(check) || !marked(build) {
+		t.Fatal("a pass leaves a mark")
+	}
+	_, _ = auditReview(base, src, ws, build, expectation{Note: "first"}, compiled, "", false, "j")
+	if !marked(check) || marked(build) {
+		t.Fatal("a failed compile keeps its mark")
+	}
+	if _, problem := auditReview(base, src, ws, check, expected(base, ws, check), compiled, "", true, "j"); problem == "" {
+		t.Fatal("a rebuild nothing accounts for went unnoticed")
+	}
+	if marked(check) || marked(build) {
+		t.Fatal("a surprise leaves marks, so the next run is not let through")
+	}
+}
+
+// Files the commit does not have, ignored ones included, do not survive a
+// move to another commit, except what setup declared it leaves: setup's own
+// marks decide whether that is reused. The same commit again keeps them.
+func TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave(t *testing.T) {
+	r := newRepo(t)
+	r.write(".gitignore", "*.log\n")
+	r.write("ws/src/lib.rs", "one\n")
+	first := r.commit()
+	r.write("ws/src/lib.rs", "two\n")
+	second := r.commit()
+	tmp := t.TempDir()
+	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
+	keep := []string{"ws/vendor"}
+	sync := func(sha string) {
+		if _, _, err := syncCopy(r.dir, sha, dest, index, keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(first)
+	for _, rel := range []string{"ws/src/generated.rs", "ws/build.log", "ws/vendor/dep.rs", "stray/nested/x"} {
+		_ = os.MkdirAll(filepath.Dir(filepath.Join(dest, rel)), 0o755)
+		_ = os.WriteFile(filepath.Join(dest, rel), []byte("x"), 0o644)
+	}
+	sync(first)
+	if !isFile(filepath.Join(dest, "ws", "src", "generated.rs")) {
+		t.Fatal("the same commit again removed a file")
+	}
+	sync(second)
+	for _, rel := range []string{"ws/src/generated.rs", "ws/build.log", "stray"} {
+		if exists(filepath.Join(dest, rel)) {
+			t.Fatalf("%s survived the move to another commit", rel)
+		}
+	}
+	if !isFile(filepath.Join(dest, "ws", "vendor", "dep.rs")) || readText(filepath.Join(dest, "ws", "src", "lib.rs")) != "two\n" {
+		t.Fatal("the move took away what setup left, or the commit's own file")
+	}
+	if copyIdentity(second, dest) != "" {
+		t.Fatal(copyIdentity(second, dest))
+	}
+}
+
+// A submodule is not part of the commit's own files: the copy would hold an
+// empty folder. Reads that take one in are refused with the reason.
+func TestReadsThatTakeInASubmoduleAreRefused(t *testing.T) {
+	r := newRepo(t)
+	r.write("lib/a.rs", "a\n")
+	r.write("other/b.rs", "b\n")
+	sha := r.commit()
+	r.git("update-index", "--add", "--cacheinfo", "160000,"+sha+",lib/vendored")
+	r.git("commit", "-q", "-m", "a submodule")
+	sha = r.git("rev-parse", "HEAD")
+	for _, reads := range [][]string{{"lib"}, {"."}, {"lib/vendored"}} {
+		if _, err := objectIDs(r.dir, sha, reads); err == nil || !strings.Contains(err.Error(), "lib/vendored is a submodule") {
+			t.Fatalf("%v: %v", reads, err)
+		}
+	}
+	if _, err := objectIDs(r.dir, sha, []string{"other", "lib/a.rs"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A stored output that lost its executable bit is not what was stored.
+func TestAStoredOutputThatLostItsModeIsNotReused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no executable bit on Windows")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	target := t.TempDir()
+	_ = os.WriteFile(filepath.Join(target, "app"), []byte("binary"), 0o755)
+	step := planStep{Key: "0123456789abcdef", Outputs: []string{"app"}}
+	if problem := copyOutputs(target, step); problem != "" || !outputsStored(step.Key, step.Outputs) {
+		t.Fatalf("not stored: %q", problem)
+	}
+	_ = os.Chmod(p("artifacts", step.Key, "app"), 0o644)
+	if outputsStored(step.Key, step.Outputs) {
+		t.Fatal("an output that can no longer be run is reused")
+	}
+}
+
+// Links in a stored output stay links, to the same place (a macOS framework
+// is made of them), and a changed link is not what was stored.
+func TestLinksInAStoredOutputStayLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need privileges on Windows")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	target := t.TempDir()
+	fw := filepath.Join(target, "App.framework")
+	_ = os.MkdirAll(filepath.Join(fw, "Versions", "A"), 0o755)
+	_ = os.WriteFile(filepath.Join(fw, "Versions", "A", "App"), []byte("binary"), 0o755)
+	_ = os.Symlink("A", filepath.Join(fw, "Versions", "Current"))
+	_ = os.Symlink("Versions/Current/App", filepath.Join(fw, "App"))
+	step := planStep{Key: "fedcba9876543210", Outputs: []string{"App.framework"}}
+	if problem := copyOutputs(target, step); problem != "" || !outputsStored(step.Key, step.Outputs) {
+		t.Fatalf("not stored: %q", problem)
+	}
+	stored := p("artifacts", step.Key, "App.framework")
+	if link, err := os.Readlink(filepath.Join(stored, "App")); err != nil || link != "Versions/Current/App" {
+		t.Fatalf("the link was not stored as a link: %q %v", link, err)
+	}
+	_ = os.Remove(filepath.Join(stored, "Versions", "Current"))
+	_ = os.Symlink("B", filepath.Join(stored, "Versions", "Current"))
+	if outputsStored(step.Key, step.Outputs) {
+		t.Fatal("a changed link is reused")
+	}
+}
+
+// A job cancelled between the broker choosing it and starting it is not
+// started, and nothing of it is left saying it runs.
+func TestAJobCancelledAsItIsChosenIsNotStarted(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	path := p("queue", "job-9.json")
+	if claim(path, "job-9", M{}) || exists(runningFile("job-9")) {
+		t.Fatal("a job no longer queued was claimed")
+	}
+	_ = writeJSON(path, M{"id": "job-9"})
+	if !claim(path, "job-9", M{}) || exists(path) || !exists(runningFile("job-9")) {
+		t.Fatal("a queued job was not claimed")
+	}
+}
+
+// A job that could not be queued has no id to wait on.
+func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	_ = os.RemoveAll(p("queue"))
+	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
+	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "", "v"); err == nil || id != "" {
+		t.Fatalf("got %q, %v", id, err)
+	}
+}
+
+// A test runner that died is settled at the next tick, also while every
+// core in the budget has a job: its workspace is not held for ever.
+func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	_ = writeJSON(testingPath("job-7"), M{"id": "job-7", "repo_key": "rk", "workspace": "ws"})
+	(&scheduler{tokens: "x"}).dispatch(make([]M, budgetNow()))
+	if !isFile(p("jobs", "job-7", "result.json")) || exists(testingPath("job-7")) {
+		t.Fatal("the dead test runner was left holding its workspace")
+	}
+}
+
+// Cargo puts a folder it makes beside deps, such as a .dSYM bundle on
+// macOS, there as a link. The target holding that link is still intact.
+func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "release", "deps", "app-0123456789abcdef.dSYM", "Contents")
+	_ = os.MkdirAll(bundle, 0o755)
+	if err := os.WriteFile(filepath.Join(bundle, "Info.plist"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "release", "app.dSYM")
+	if err := os.Symlink(filepath.Join("deps", "app-0123456789abcdef.dSYM"), link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	files, err := fileEvidence(root, false)
+	if _, all := targetVoids(root, M{"files": files}); err != nil || all {
+		t.Fatalf("the target Cargo left was read as changed: %v %v", files, err)
+	}
+	_ = os.Remove(link)
+	_ = os.Symlink("elsewhere", link)
+	if _, all := targetVoids(root, M{"files": files}); !all {
+		t.Fatal("a link pointed elsewhere was read as unchanged")
+	}
+}
+
+// A runner that ends while the broker settles keeps its own result: the
+// broker reads the result only after it finds the run lock free, and the
+// runner writes it before letting the lock go.
+func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
+	// The runner's handover is two steps, its result renamed into place and
+	// its lock released; a settle that reads the result before the lock can
+	// fall between them. Several settlers race each round to make that likely,
+	// for twenty seconds rather than a count of rounds, so a slow machine tries as long.
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	// The test lane's folder is reached through a chain of links, so asking
+	// whether a job is testing takes a while: a settle that asks between its
+	// two reads leaves a wide gap for the handover to fall into.
+	if runtime.GOOS != "windows" {
+		to := p("state", "testing")
+		for n := 0; n < 20; n++ {
+			link := p("state", fmt.Sprintf("testing-%02d", n))
+			_ = os.Symlink(to, link)
+			to = link
+		}
+		_ = os.Rename(p("state", "testing"), p("state", "testing-real"))
+		_ = os.Remove(p("state", "testing-00"))
+		_ = os.Symlink(p("state", "testing-real"), p("state", "testing-00"))
+		_ = os.Symlink(to, p("state", "testing"))
+	}
+	for i, end := 0, time.Now().Add(20*time.Second); time.Now().Before(end); i++ {
+		id := fmt.Sprintf("%05d-job", i)
+		_ = os.MkdirAll(p("jobs", id), 0o755)
+		lock := &OsLock{path: runLock(id)}
+		if !lock.acquire() {
+			t.Fatal("could not take the run lock")
+		}
+		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
+		result := p("jobs", id, "result.json")
+		_ = writeJSON(result+".ready", M{"status": "pass"})
+		start, done := make(chan struct{}), make(chan struct{}, 4)
+		for g := 0; g < 4; g++ {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				<-start
+				for j := 0; j < 50 && exists(runningFile(id)); j++ {
+					settle()
+				}
+			}()
+		}
+		close(start)
+		_ = os.Rename(result+".ready", result)
+		lock.release()
+		remove(runningFile(id))
+		for g := 0; g < 4; g++ {
+			<-done
+		}
+		if got := str(readJSON(result), "status"); got != "pass" {
+			t.Fatalf("round %d: a runner's own result was replaced with %q", i, got)
+		}
+	}
+}
+
+// gate trim and a request never overlap: a request finds trim's lock held
+// and is refused before it reads anything, and trim finds a request's file
+// and does not start.
+func TestTrimAndARequestNeverRunTogether(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	lock := &OsLock{path: trimLock()}
+	if !lock.acquire() {
+		t.Fatal("could not take the trim lock")
+	}
+	if got := pipelineRun(t.TempDir(), "build", nil, "", ""); !strings.Contains(str(got, "error"), "gate trim is running") {
+		t.Fatalf("a request went ahead while trim ran: %v", got)
+	}
+	lock.release()
+	_ = writeJSON(p("requests", "r1.req.json"), M{})
+	if cmdTrim(nil) != 1 {
+		t.Fatal("trim started while a request was being answered")
+	}
+	remove(p("requests", "r1.req.json"))
+	if cmdTrim(nil) != 0 {
+		t.Fatal("trim did not run on an idle gate")
+	}
+}
