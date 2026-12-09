@@ -1624,3 +1624,36 @@ func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
 		t.Fatal("a link pointed elsewhere was read as unchanged")
 	}
 }
+
+// A runner that ends while the broker settles keeps its own result: the
+// broker reads the result only after it finds the run lock free, and the
+// runner writes it before letting the lock go.
+func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	for i := 0; i < 2000; i++ {
+		id := fmt.Sprintf("%04d-job", i)
+		_ = os.MkdirAll(p("jobs", id), 0o755)
+		lock := &OsLock{path: runLock(id)}
+		if !lock.acquire() {
+			t.Fatal("could not take the run lock")
+		}
+		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
+		start, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			<-start
+			for j := 0; j < 20 && exists(runningFile(id)); j++ {
+				settle()
+			}
+		}()
+		close(start)
+		_ = writeJSON(p("jobs", id, "result.json"), M{"status": "pass"})
+		remove(runningFile(id))
+		lock.release()
+		<-done
+		if got := str(readJSON(p("jobs", id, "result.json")), "status"); got != "pass" {
+			t.Fatalf("round %d: a runner's own result was replaced with %q", i, got)
+		}
+	}
+}

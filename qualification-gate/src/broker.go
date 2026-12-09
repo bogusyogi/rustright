@@ -659,15 +659,15 @@ func settle() []M {
 	alive := []M{}
 	for _, state := range runningJobs() {
 		jobID := str(state, "id")
-		resultPath := p("jobs", jobID, "result.json")
-		// Only durable markers prove handover; a dying runner releases locks in sequence.
-		if isFile(resultPath) || exists(testingPath(jobID)) {
-			remove(runningFile(jobID))
-			continue
-		}
 		started, _ := num(state, "started")
 		if lockHeld(runLock(jobID)) || (!truthy(state["runner_started"]) && now()-started < 20) {
 			alive = append(alive, state)
+			continue
+		}
+		// Only durable markers prove handover, read once the lock is free: a
+		// runner writes them before it lets go, so one ending now is not dead.
+		if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {
+			remove(runningFile(jobID))
 			continue
 		}
 		// Its runner never started: the broker that was starting it died first.
