@@ -1107,6 +1107,21 @@ class WhatSetupLeftIsChecked(t.Base):
         self.assertEqual(self.setups(), ["deps", "ws", "ws"])                # the setup step ran again
         self.assertEqual([s["status"] for s in results[0]["steps"] if s["name"].startswith("setup")], ["pass"])
 
+    def test_a_per_file_check_runs_on_every_file_again_when_its_setup_runs_again(self):
+        self.make()
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["checks"].append({"id": "each", "reads": ["ws1"], "files": ["*.txt"], "cmd": "%s tools/check.py each" % t.PY})
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a per-file check")
+        self.start_services(broker=False)
+        self.assertEqual(self.run_json("check")[1]["status"], "pass")
+        os.remove(os.path.join(util.p("builds", t.commit.repo_key(self.repo)), "check-src", "deps-installed.txt"))
+        code, reply = self.run_json("check")
+        self.assertEqual(reply["status"], "pass", reply)
+        self.assertEqual(self.setups(), ["deps", "deps"])
+        self.assertEqual([l["name"] for l in self.ledger_lines("check")].count("each"), 2,
+                         "the per-file check passed without running on what the new setup left")
+
     def test_a_setup_output_with_other_content_is_not_what_was_left(self):
         builds = self.passed_once()
         path = os.path.join(builds, "ws", "ws1", "src", "ws1", "ws-installed.txt")
