@@ -267,5 +267,5 @@ mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timi
 mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 # SSOT D10: a reused step names the job that passed it, for admission to follow.
-mutate reused-step-names-no-job receipt.go 's/^\t\t\tsteps\[len(steps)-1\].(M)\["passedIn"\] = in$/\t\t\t_ = in/' SignedReceipts.test_a_receipt_names_the_job_that_passed_each_step_it_reused
+mutate reused-step-names-no-job receipt.go 's/^\t\t\tsteps\[len(steps)-1\].(M)\["passedIn"\], steps\[len(steps)-1\].(M)\["passedBy"\] = in, /\t\t\t_, steps[len(steps)-1].(M)["passedBy"] = in, /' SignedReceipts.test_a_receipt_names_the_job_that_passed_each_step_it_reused
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }
