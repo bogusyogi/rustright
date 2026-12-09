@@ -218,16 +218,21 @@ goes into the lab, fails there, and only then is the gate changed).
 (9 December 2026, 20:32 ICT, to the agent of this branch, one of three branches
 that start from the same commit, `58fb676`.) What the branch decides is in
 `QUALIFICATION-CLAUDE.md`. Two of its choices change what an app or an
-installation sees, and are the owner's to confirm when the branches are
-brought together:
+installation sees:
 
-- **G3 is kept for what a step wrote, and Cargo's working folders are left to
-  Cargo.** A step's products are checked by size, time, mode and SHA-256, as G3
-  says. The files in `deps`, `build`, `incremental` and `.fingerprint` are no
-  longer on the gate's record. Before, they were held by size and time only.
-- **A step is given only the machine's own variables and the ones its step
-  list declares.** An app whose build needs a variable from the environment
-  names it under `"env"`.
+- **Narrower than G3 as built, and the owner's to confirm: Cargo's working
+  folders are left to Cargo.** A step's products are checked by size, time,
+  mode and SHA-256, as G3 says. The files in `deps`, `build`, `incremental`
+  and `.fingerprint` are no longer on the gate's record. Before, they were
+  held by size, time and mode. What is given up: a file in `deps` replaced by
+  hand is no longer noticed by the gate; Cargo notices it only by its own
+  fingerprints. Why: a tool that rewrote its own scratch file there made the
+  gate run every step again with nothing changed.
+- **No ruling needed: a step is given only the machine's own variables and
+  the ones its step list declares.** The step list's `"env"` key and the rule
+  that compiler settings are not inherited were already here. The list of
+  variables to drop became a list of variables to keep. An app whose build
+  needs another variable names it under `"env"`, which is G14.
 
 ## The R2.2 rulings that bind the producer
 

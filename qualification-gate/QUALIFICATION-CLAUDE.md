@@ -200,10 +200,11 @@ Said plainly, so nobody reads silence as a pass.
 
 ## For the owner
 
-Two choices on this branch change what an app or an installation sees. They
-are recorded in `DECISIONS.md` under "The branch `qualification/claude`":
+One choice on this branch is narrower than a ruling as built, and is recorded
+in `DECISIONS.md` under "The branch `qualification/claude`": Cargo's working
+folders are no longer on the gate's record. G3 is kept for what a step wrote
+and for what the gate hands on. A file in `deps` replaced by hand is no longer
+noticed by the gate.
 
-1. Cargo's working folders are no longer on the gate's record (G3 is kept for
-   what a step wrote and for what the gate hands on).
-2. A step is given only declared variables. An app whose build needs one from
-   the environment names it under `"env"` in its step list.
+The declared-only step environment needs no ruling. It follows the `"env"`
+key that was already here, and G14.
