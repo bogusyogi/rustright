@@ -15,11 +15,20 @@ run_tests() { # name, test names, test file; or "sample" for the sample workspac
   elif [ "${3:-}" = unit ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" .)
   else GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${3:-test_fixes.py}" $2; fi
 }
+end_tree() { # a process and everything under it
+  for child in $(pgrep -P "$1" 2>/dev/null); do end_tree "$child"; done
+  kill -KILL "$1" 2>/dev/null
+}
+end_mutant() { # what a mutant left running: a mutant that deadlocks by design leaves its runner waiting
+  for pid in $(pgrep -f "^$WORK/gate-$1( |\$)" 2>/dev/null); do end_tree "$pid"; done
+}
 mutate() { # name, file, sed expression, test names, test file (test_fixes.py unless given)
   rm -rf "$WORK/src" && cp -r "$ROOT/src" "$WORK/src" && sed -i.bak "$3" "$WORK/src/$2"
   if cmp -s "$WORK/src/$2" "$ROOT/src/$2"; then echo "NOT APPLIED  $1 (the source moved; update this script)"; bad=1; return; fi
   if ! (cd "$WORK/src" && go build -o "$WORK/gate-$1" . 2>"$WORK/build.log"); then echo "NO BUILD     $1"; bad=1; return; fi
-  if (cd "$ROOT" && run_tests "$1" "$4" "${5:-}" >"$WORK/test.log" 2>&1); then
+  (cd "$ROOT" && run_tests "$1" "$4" "${5:-}" >"$WORK/test.log" 2>&1); passed=$?
+  end_mutant "$1"
+  if [ "$passed" = 0 ]; then
     echo "NOT CAUGHT   $1"; bad=1
   elif [ "${5:-}" = sample ] && ! grep -q "^FAILED: .*$4" "$WORK/test.log"; then
     echo "NOT CAUGHT   $1 (the sample failed, but not with: $4)"; bad=1
@@ -173,7 +182,7 @@ mutate class-a-verdict-not-bound receipt.go 's/"classA": verdict, "classASha256"
 mutate native-tool-without-a-lease native.go 's/^\t\tif why != "" {$/\t\tif false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-tool-not-counted native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if false \&\& root == 0 {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
-mutate native-tool-counted-twice native.go 's/if os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if os.Getenv("CARGO_PKG_NAME") == "" \&\& root == root {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
+mutate native-tool-counted-twice native.go 's/if why == "" \&\& os.Getenv("CARGO_PKG_NAME") == "" \&\& !inTree(int(root), true) {/if why == "" \&\& os.Getenv("CARGO_PKG_NAME") == "" \&\& root == root {/' NativeBuildTools.test_native_tools_of_two_jobs_share_the_one_allowance
 mutate native-stand-ins-call-each-other native.go 's/ \&\& !isFile(standins) {/ \&\& standins != "" {/' TestNativeStandInsOfTwoHomesDoNotCallEachOther unit
 mutate response-files-not-read standin.go 's/^\targs = expanded(args)$/\t_ = expanded/' TestTheStandInReadsResponseFiles unit
 # The gate's copy is the commit, and the rebuilds the gate itself causes are expected.
