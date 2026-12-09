@@ -2,8 +2,8 @@
 
 Written 7 December 2026 at `717764d`; updated 8 December with the owner's
 decisions of that day and the Dell agent's install notes (`b8d04ea`, merged),
-and 9 December with G10 (step lists in each repository) and the Mac's privacy
-grant (rustright#2).
+and 9 December with G10 (step lists in each repository), the Mac's privacy
+grant (rustright#2) and the return install.
 These are instructions for the owner and the agent that installs the gate on
 the Dell and the Mac. The commands are the gate's own, each covered by the tests
 named in `CONTRACT-AUDIT.md`.
@@ -11,8 +11,8 @@ named in `CONTRACT-AUDIT.md`.
 The owner took the gate live on 8 December and had the old broker deleted, with
 no archive and no rollback to it; a failure of the gate is fixed forward
 (`DECISIONS.md`, "Also recorded by the owner on 8 December": G1 and G9). Phase 1
-is kept for a trial on another machine. Phase 2 is the install. Phase 3 is what
-is left of a rollback.
+is kept for a trial on another machine. Phase 2 is the install, and the return
+install replaces the program installed then. Phase 3 is what is left of a rollback.
 
 ## Phase 1: an isolated trial beside the old installation
 
@@ -135,6 +135,101 @@ on the Mac the grant in 8); the install agent does the rest.
     `ca84ba6`. Delete only the old broker's own parts: on the Dell,
     `D:\.rightkit-managed` stays, because it also holds RightKit's agent-policy
     hooks and LLVM tools.
+
+## The return install: 0.5.0 to the candidate
+
+On their return, the Dell and the Mac replace the gate installed on 8 December
+(0.5.0, at `bed80f9` or earlier) with the requalified candidate `8a3d572`. The
+key folder, the key and the gate's home stay as they are. First comes the
+closing report on orthic #9, before anything is installed. The owner runs one
+elevated command on each machine (B). The install agent does the rest (A and C),
+as the build account, without elevation. The candidate still calls itself 0.5.0,
+so the program is known by its SHA-256.
+
+**A. Before (install agent, each machine).**
+
+1. Build the candidate with the installed program's flags. `go version -m <installed
+   gate>` shows its `-ldflags` (the `main.keyDir` of Phase 2 step 1). Then, from
+   `8a3d572`, run `cd qualification-gate/src && go build -trimpath -ldflags "<the
+   same>" -o <stage>/gate[.exe] .`. `<stage>` is a folder of the build account,
+   outside the gate's home. Record the program's SHA-256, `<sha>`.
+2. Stop both services. On the Dell, stop the two scheduled tasks
+   (`Get-ScheduledTask | ? { "$($_.Actions.Execute) $($_.Actions.Arguments)" -match 'gate' }`),
+   then check that no `gate.exe` is left running. On the Mac, run
+   `launchctl bootout gui/$(id -u) <plist>` for each agent
+   (`grep -l rustright/gate ~/Library/LaunchAgents/*.plist`). Also end any
+   gate started from an SSH session: `pkill -f 'rustright/gate (serve|broker)'`.
+3. Give both services `GATE_OWNER_KEY` again, with `GATE_OWNER_ONLY=0` as
+   before. On the 0.5.0 it had to be left unset (orthic #25). The candidate
+   needs it to take the gate's own signed list. On the Dell, take out of each
+   launcher the line that drops `GATE_OWNER_KEY`, so the services get the
+   user-level value. On the Mac, run
+   `plutil -replace EnvironmentVariables.GATE_OWNER_KEY -string <public key> <plist>`
+   on each plist. Check that each also sets `GATE_HOME` and
+   `GATE_OWNER_ONLY` (`-string 0`). The public key's path is the one
+   `mac-admin.sh` used.
+4. In `<GATE_HOME>/owner` keep only `rustright.json` and its `.sig`. Move
+   every other list and its `.sig` out, keeping them as evidence. Delete
+   `<GATE_HOME>/attestation/signed-<repository>.json` for every repository
+   but rustright. The 0.5.0 writes no such marker, so normally there is none.
+   The candidate writes one the first time it takes a signed list, and from
+   then on that repository never uses its `gate.json`. This is why the moves
+   come before the first start. Keep `owner-key-seen`.
+
+**B. The one elevated command (the owner).** The agent fills in `<stage>` and
+`<sha>`, and `<installed>` if the launchers or plists start another path. It
+posts the command in a needs:adrian issue. Each command copies the program into
+the protected folder, checks the SHA-256 of that copy, and only then puts it in
+place. A different program is removed and nothing changes.
+
+Dell, in PowerShell run as administrator:
+
+```powershell
+& { $new = '<stage>\gate.exe'; $sha = '<sha>'; $dst = 'C:\Program Files\RustRight\gate.exe'
+    Copy-Item $new "$dst.new" -Force
+    if ((Get-FileHash "$dst.new" -Algorithm SHA256).Hash -ne $sha) { Remove-Item "$dst.new"; throw 'not the program that was built' }
+    Move-Item "$dst.new" $dst -Force; (Get-FileHash $dst -Algorithm SHA256).Hash }
+```
+
+Mac, in Terminal:
+
+```sh
+sudo sh -c 'set -e; new=<stage>/gate; sha=<sha>; dst=/usr/local/libexec/rustright/gate
+  install -o root -g wheel -m 0755 "$new" "$dst.new"
+  [ "$(shasum -a 256 "$dst.new" | cut -d" " -f1)" = "$sha" ] || { rm -f "$dst.new"; echo "not the program that was built"; exit 1; }
+  mv -f "$dst.new" "$dst"; shasum -a 256 "$dst"'
+```
+
+On the Mac, the program is unsigned, so the new one needs the privacy grant
+again before the agents are loaded (Phase 2 step 8, orthic #24): in Full Disk
+Access, remove the old `gate` and add `/usr/local/libexec/rustright/gate`. No
+command does this.
+
+**C. After (install agent).**
+
+1. Start both services: on the Dell, `Start-ScheduledTask` for each task; on the
+   Mac, `launchctl bootstrap gui/$(id -u) <plist>` for each agent.
+2. `gate doctor` prints the mode of the shell that runs it, not the services'.
+   So run it with the services' `GATE_HOME`, `GATE_OWNER_ONLY=0` and
+   `GATE_OWNER_KEY`. It must show:
+   - both services up;
+   - "gate.json in a commit is accepted where there is no owner list";
+   - process ownership available;
+   - compiles outside the gate refused;
+   - `this program:` the installed path, whose SHA-256 is `<sha>`.
+3. One build of an app at a commit with `gate.json`. Its `result.json` names
+   `commit: gate.json`. Run it again on the same commit: nothing runs
+   (rustright#5). One build of rustright, whose source reads
+   `owner: <GATE_HOME>/owner/rustright.json`. If that list does not fit
+   rustright's tree, re-signing it is the owner's (orthic #20).
+4. A second commit for a busy workspace queues and runs after the first (G12,
+   orthic #9 check 8).
+5. `<sha>` is the new `brokerDigest`. The key, its `keyId`, the public key and
+   the host do not change. A consumer pinned to the old digest refuses the new
+   receipts until `<sha>` is added to its pins. Receipts made before keep
+   verifying against the old digest.
+6. Report on orthic #9 for each machine: `<sha>`, the doctor lines, and the job
+   ids.
 
 ## Phase 3: if the gate must be stopped
 
