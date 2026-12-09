@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -363,6 +364,16 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 				last[step.Name] = step.Key
 				files, err := fileEvidence(target, false)
+				before, _ := last["files"].(M)
+				for _, other := range steps { // a step whose output this one rewrote is no longer built here
+					for _, out := range other.Outputs {
+						for rel, v := range files {
+							if other.Name != step.Name && (rel == out || strings.HasPrefix(rel, out+"/")) && !reflect.DeepEqual(before[rel], v) {
+								delete(last, other.Name)
+							}
+						}
+					}
+				}
 				if err == nil {
 					last["files"] = files
 					err = writeJSON(filepath.Join(target, ".gate-last-built.json"), last)

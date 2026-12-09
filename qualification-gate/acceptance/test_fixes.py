@@ -1594,6 +1594,22 @@ class ReuseHoldsTheCommitsOwnBuild(t.Base):
                          "the tests' pass was reused against what another command built")
 
 
+    def test_a_step_that_rewrites_another_steps_output_takes_away_its_record(self):
+        made = "%s -c \"import os; open(os.path.join(os.environ['GATE_TARGET_DIR'], 'out.txt'), 'w').write('%%s')\"" % t.PY
+        cfg = {"checks": [{"id": "ok", "reads": ["ws1"], "cmd": "%s -c \"pass\"" % t.PY}],
+               "workspaces": [{"id": "ws1", "dir": "ws1", "reads": ["ws1"], "b": ["%s -c \"pass\"" % t.PY], "build": [
+                   {"cmd": made % "one", "outputs": ["out.txt"]}, {"cmd": made % "two", "outputs": ["out.txt"]}]}]}
+        self.write("ws1/src.txt", "one\n")
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("two steps, one file")
+        self.start_services()
+        self.full_pass("build")
+        # The target now holds the second step's file, so it does not hold
+        # the first step's build: that step is not reused.
+        code, reply = self.run_json("build")
+        self.assertEqual([j["steps"] for j in reply["jobs"]], [["build:1"]], reply)
+
+
 GIT_WATCH = r'''use std::{env, fs, path::PathBuf};
 
 fn main() {
