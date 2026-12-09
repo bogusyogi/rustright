@@ -40,7 +40,7 @@ mutate() { # name, file, sed expression, test names, test file (test_fixes.py un
 }
 mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' Fixes.test_a_changed_policy_file_is_not_answered_with_a_stale_pass
 mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' Fixes.test_a_queued_job_is_not_refused_because_another_commit_was_checked
-mutate environment run.go 's/if ownEnv\[upper\] || (dropEnv\[upper\] \&\& !keep\[upper\]) {/if ownEnv[upper] \&\& false {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
+mutate environment run.go 's/if ownEnv\[upper\] || !keep\[upper\] {/if ownEnv[upper] \&\& false {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
 mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
 mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.check.ID\] = changed$/\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)/' Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice
 mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
@@ -52,8 +52,8 @@ mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ 
 mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
 mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
 # The owner's decisions G3 to G6 in DECISIONS.md.
-mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDigest(path)/return stamp/' ReviewRegressions.test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused test_review_regressions.py
-mutate trim-while-a-job-waits trim.go 's/len(namesIn(p("state", "testing"), ".json")) > 0 {/len(namesIn(p("state", "testing"), ".json")) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
+mutate products-checked-by-stamp-only pipeline.go 's/return stamp, !slices.Contains/return stamp, false \&\& !slices.Contains/' ReviewRegressions.test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused test_review_regressions.py
+mutate trim-while-a-job-waits trim.go 's/len(namesIn(p("requests"), ".req.json")) > 0 {/len(namesIn(p("requests"), ".req.json")) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
 mutate key-folder-the-gate-can-write receipt.go 's/if f, err := os.CreateTemp(keyDir, ".probe"); err == nil {/if f, err := os.CreateTemp(keyDir, ".probe"); false \&\& err == nil {/' TestAKeyFolderTheGateCanWriteIsNotSignedFrom unit
 mutate key-folder-not-enrolled receipt.go 's/return keyDir != "" || exists(enrolledPath())/return exists(enrolledPath())/' TestAKeyFolderTheGateCanWriteIsNotSignedFrom unit
 mutate receipt-names-the-rewritten-verdict receipt.go 's/verdict := p("verdicts", str(job, "repo_key"), str(job, "commit"), digest+".json")/verdict := p("verdicts", str(job, "repo_key"), str(job, "commit")+".json")/' SignedReceipts.test_a_receipt_still_verifies_after_another_request_and_a_trim
