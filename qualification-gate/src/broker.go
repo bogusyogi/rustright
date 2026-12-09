@@ -793,8 +793,7 @@ func (s *scheduler) dispatch(running []M) bool {
 			pool.claim(id, s.back)
 		}
 	}
-	// What is free goes to the running jobs in turn, less a place for a job that waits, and not in the pass that
-	// starts a job: Cargo keeps a token while it has work for it. Unused, it is taken back at the next pass.
+	// What is free goes to the running jobs in turn, less a place for a job that waits; unused, it is taken back at the next pass.
 	ids := []string{}
 	for id, pool := range s.pools {
 		if pool != nil {
@@ -802,7 +801,7 @@ func (s *scheduler) dispatch(running []M) bool {
 		}
 	}
 	sort.Strings(ids)
-	for keep := either(q != "", 1, 0); !started && free > keep && len(ids) > 0; free-- {
+	for keep := either(q != "", 1, 0); free > keep && len(ids) > 0; free-- {
 		id := ids[s.turn%len(ids)]
 		s.turn++
 		n, _ := num(s.held, id)

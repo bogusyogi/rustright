@@ -1866,9 +1866,15 @@ fn main() {
             names = ["k%s%d" % (ws, n) for n in range(6)]
             self.write(ws + "/Cargo.toml", '[workspace]\nmembers = [%s]\nresolver = "2"\n'
                        % ", ".join('"%s"' % n for n in names))
+            # One crate first and the other five on it. While a build has one
+            # crate ready it uses its own place only, so the second job has a
+            # place whenever it arrives in that second. (Cargo keeps a token
+            # for as long as it has a crate ready for it: a job that arrives
+            # while a wide build holds every place starts when it narrows.)
             for name in names:
+                needs = "" if name == names[0] else '\n[dependencies]\n%s = { path = "../%s" }\n' % (names[0], names[0])
                 self.write("%s/%s/Cargo.toml" % (ws, name),
-                           '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' % name)
+                           '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n%s' % (name, needs))
                 self.write("%s/%s/src/lib.rs" % (ws, name), "pub fn f() -> u32 {\n    1\n}\n")
         wrapper = self.make_wrapper()
         log = os.path.join(self.tmp, "wrap.log")
@@ -1901,8 +1907,7 @@ fn main() {
         # With them: one each while both jobs run, two for the one that is
         # left when the other has ended. Never more than the budget (D41).
         self.assertEqual(peak, 2)
-        # Both waited together, so each has its place from the start: they
-        # build side by side for most of the time either of them takes.
+        # They build side by side for most of the time either of them takes.
         spans = [(r["started"], r["ended"]) for r in results]
         both = min(end for _, end in spans) - max(start for start, _ in spans)
         self.assertGreater(both, 0.5 * min(end - start for start, end in spans),

@@ -176,8 +176,10 @@ workspace can be rebuilt deliberately instead of by accident.
     20% of memory is. When a job waits and the jobs running use every place,
     the broker keeps the next token that comes back to one of them, and the
     waiting job starts on the place that frees. So jobs of different
-    workspaces build side by side, and a long build does not hold the whole
-    machine until it ends.
+    workspaces build side by side. Cargo keeps a token for as long as it has
+    a crate ready for it, so a job that arrives while a wide build holds
+    every place starts when that build narrows, not before; the machine is
+    fully used in the meantime.
   - **Native build tools** run on their job's own place, or on the place Cargo
     gave the build script that started them. They take no token of their own.
 - **Checks and test runs hold no compile capacity.**

@@ -115,6 +115,12 @@ Said plainly, so nobody reads silence as a pass.
   It needs a budget of two, which needs three cores; the machine this was
   written on has two. The unit test holds the sum for a budget of six, and the
   hosted runners run the real thing.
+- **A job that arrives late can wait for a wide build.** Cargo keeps a token
+  for as long as it has a crate ready for it, and the broker cannot take one
+  out of Cargo's hands. A job that arrives while one build holds every place
+  starts when that build has fewer crates ready than tokens. The machine is
+  fully used while it waits, so nothing is lost in total; the late job only
+  starts later than it could. The lab has no event for it yet.
 - **The Windows pool was written without a Windows machine.** It is a named
   semaphore for each job. Only CI has run it.
 - **Processor use is not measured.** The lab counts compiles at once against
