@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 8a3d572a00b3d89213ba4098a2ac07e039f5db8b
+          ref: 8d650c11ebe09a4130936a4f2633c8aa8ab123e5
       # RightKit's receipt verifier, read only, at the pinned commit the
       # qualification workflow uses.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 8a3d572a00b3d89213ba4098a2ac07e039f5db8b
+          ref: 8d650c11ebe09a4130936a4f2633c8aa8ab123e5
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 8a3d572a00b3d89213ba4098a2ac07e039f5db8b
+          ref: 8d650c11ebe09a4130936a4f2633c8aa8ab123e5
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.24.4'
@@ -111,4 +111,43 @@ jobs:
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "8a3d572a00b3d89213ba4098a2ac07e039f5db8b"
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "8d650c11ebe09a4130936a4f2633c8aa8ab123e5"
+  # Once, not per round: the sample must fail on the gate from before the
+  # rustright#5 fix (39fbd8c), with RightKit's reason, where Cargo keeps both
+  # variants of an example (Linux and macOS; on Windows it keeps one).
+  before-the-fix:
+    name: The sample fails on 39fbd8c
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 8d650c11ebe09a4130936a4f2633c8aa8ab123e5
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: clippy, rustfmt
+      - name: Build 39fbd8c's gate and expect the sample to fail at the identical request
+        run: |
+          set -uo pipefail
+          git worktree add --detach "$RUNNER_TEMP/old" 39fbd8cf7f2d8137806ef26a5f6e4106dcbc937b
+          (cd "$RUNNER_TEMP/old/qualification-gate/src" && go build -trimpath -o "$RUNNER_TEMP/gate-old" .)
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate-old" "$GITHUB_WORKSPACE" \
+            "8d650c11ebe09a4130936a4f2633c8aa8ab123e5" > "$RUNNER_TEMP/old.log" 2>&1
+          code=$?
+          grep -E "^(cold run|identical|FAILED)" "$RUNNER_TEMP/old.log"
+          grep -m3 '"why"' "$RUNNER_TEMP/old.log"
+          [ "$code" -ne 0 ] && grep -q "^FAILED: the identical second run did not answer pass" "$RUNNER_TEMP/old.log" \
+            && grep -q "its stored output is missing or no longer what was stored" "$RUNNER_TEMP/old.log"
