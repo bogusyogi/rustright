@@ -87,7 +87,7 @@ Each is described in `ARCHITECTURE.md`.
    last passed with is taken away when the step starts and written when it
    passes, so a retry after a killed runner is not judged by it.
 
-Production Go is 7,099 lines of the 7,100 cap. No command, setting or
+Production Go is 7,098 lines of the 7,100 cap. No command, setting or
 step-list key was added or removed. To stay inside the cap, the services no
 longer rewrite a file every second to say they are alive: a service holds its
 lock for as long as it lives, and that is what is asked.
@@ -96,8 +96,8 @@ lock for as long as it lives, and that is what is asked.
 
 | What | Where | Result |
 |---|---|---|
-| The lab, 20 seeds of 10 events, this branch | Linux, two cores, local | see "Results" below |
-| The lab, 12 seeds | Linux, Windows, macOS, hosted runners (CI job `lab`) | see "Results" below |
+| The lab, 30 seeds of 10 events, this branch | Linux, two cores, local | see "Results" below |
+| The lab, 40 seeds on Linux, 12 on Windows and macOS | hosted runners (CI job `lab`) | see "Results" below |
 | Unit tests | local, and CI | pass |
 | Acceptance suite, 150 cases | Linux local, and CI on three systems | see "Results" below |
 | The repository's sample workspace (`sample-app/qualify.py`) | Linux local, and CI on three systems | see "Results" below |
@@ -105,7 +105,62 @@ lock for as long as it lives, and that is what is asked.
 
 ## Results
 
-RESULTS-PLACEHOLDER
+Gate source as of `5dab3df` (the commits after it change this file only).
+
+**The lab.** A finding is a place where the gate did something plain Cargo
+would not have, or passed the budget.
+
+| Where | Budget | Seeds | Findings | Most compiles at once | Gate | Plain Cargo |
+|---|---:|---:|---:|---|---:|---:|
+| Starting commit `58fb676`, Linux, two cores, local | 1 | 20 | 219 | 2 of 1 | 598 s | 469 s |
+| This branch, Linux, two cores, local | 1 | 30 | 0 | 1 of 1 | 1,040 s | 734 s |
+| This branch, Linux, hosted runner | 3 | 40 | 0 | 3 of 3 | 641 s | 596 s |
+| This branch, Windows, hosted runner | 3 | 12 | 0 | 3 of 3 | 689 s | 416 s |
+| This branch, macOS, hosted runner | 2 | 12 | 0 | 2 of 2 | 613 s | 531 s |
+
+The local run of 30 seeds was on `70fdd4b`, two lines of gate source
+before the last; 12 seeds were run again locally on the last gate source,
+with no finding. Twelve kinds of event were also run alone, every step, on
+three seeds: no finding. Killing the runner mid-step gave 4 refusals in 16
+kills at the starting commit and none on this branch.
+
+**The time columns are not a win.** They are the seconds each side took for
+the same requests, and the gate is the slower one in every row. On two cores
+the budget is one compile at a time, where plain Cargo uses both cores. On
+the hosted runners the gate also copies the commit, takes SHA-256 sums and
+runs the checks before it compiles. The Windows row is the widest gap and
+has not been looked into. What the lab shows is that the gate compiles
+nothing plain Cargo would not, and stays inside the budget. It does not
+show the gate saving time on a real app; that needs an app.
+
+**The rest.**
+
+| What | Linux | Windows | macOS |
+|---|---|---|---|
+| Unit tests and acceptance suite, 150 cases | pass (1 skipped) | pass (2 skipped) | not run on this source |
+| Sample workspace (`sample-app/qualify.py`) | pass | pass | pass |
+| Mutation check, 147 fixes each broken in turn | 147 caught | not run there | not run there |
+
+macOS: no hosted runner took the unit-and-acceptance job for `5dab3df` in
+two tries of fifteen minutes each, and a third was still waiting when this
+was written. It last passed there at `4108800`; the
+gate source has since gained the token kept for a job that waits, and
+liveness by lock. The lab and the sample workspace did run on macOS at
+`5dab3df` and pass. The job can be run again from the Actions page.
+
+Locally on Linux: 150 cases pass with 6 skipped, among them the cases that
+need a budget of two, and the sample workspace passes.
+
+Two runs on the way here failed and are worth knowing about. On run 5 the
+mutation check found a fix no test held (a dead test runner settled only
+when the machine had room); the code was simplified so that one call does
+both jobs. On run 6 the test of two builds side by side failed on Linux:
+the two builds did not overlap. The log of that run does not hold the
+times, so the cause is read from the code and not seen: the second job
+arrived after the first build had taken every token, and waited until that
+build had nearly ended. That is how Cargo holds tokens, it is listed under
+"What is not done", and the test no longer depends on it. The test passed
+on Linux and Windows in the run after.
 
 ## What is not done
 
