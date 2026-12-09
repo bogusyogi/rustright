@@ -71,7 +71,7 @@ mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ 
 # The review of the consolidated candidate.
 mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' Consolidation.test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes test_gate.py
 mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\& moved != "":/' Integrity.test_a_step_that_moves_head_to_another_commit_with_the_same_files_fails
-mutate script-builds-another-profile standin.go 's/if why := offPolicy(args); why != "" {/if why := offPolicy(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
+mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"target")); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
 mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py
 mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' ReportedDefects.test_an_identical_request_runs_nothing test_gate.py
 # 6 December 2026, found by the sample workspace on Windows: a job is over when its runner has let go.
