@@ -34,7 +34,7 @@ with open(os.environ["GATE_TEST_LEDGER"], "a") as fh:
     fh.write(json.dumps({"kind": "env", "where": sys.argv[1], "env": {
         name: os.environ.get(name) for name in (
             "RUSTFLAGS", "RUSTC_WRAPPER", "MAKEFLAGS", "CARGO_TARGET_DIR",
-            "GIT_DIR", "GATE_TEST_KEEP", "PATH")}}) + "\\n")
+            "GIT_DIR", "GATE_TEST_KEEP", "PATH", "CARGO_PROFILE_RELEASE_OPT_LEVEL")}}) + "\\n")
 """
 
 FIXER_PY = """import sys
@@ -104,7 +104,8 @@ class Fixes(t.Base):
         self.commit_all()
         self.env.update(RUSTFLAGS="--cfg from_the_shell", MAKEFLAGS="-j99",
                         RUSTC_WRAPPER="/nowhere/some-wrapper", GIT_DIR="/nowhere/.git",
-                        CARGO_TARGET_DIR="/nowhere/target", GATE_TEST_KEEP="kept")
+                        CARGO_TARGET_DIR="/nowhere/target", GATE_TEST_KEEP="kept",
+                        CARGO_PROFILE_RELEASE_OPT_LEVEL="0")
         self.start_services()
         self.full_pass("b")
         seen = {l["where"]: l["env"] for l in self.ledger_lines("env")}
@@ -116,17 +117,25 @@ class Fixes(t.Base):
             # 9 December 2026: a variable the step list does not name was
             # passed on, and was in no key. Now only the system's few are.
             self.assertIsNone(seen[where]["GATE_TEST_KEEP"], where)
+            self.assertIsNone(seen[where]["CARGO_PROFILE_RELEASE_OPT_LEVEL"], where)
             self.assertTrue(seen[where]["PATH"], where)
         self.assertIsNone(seen["check"]["CARGO_TARGET_DIR"])
         self.assertTrue(seen["build"]["CARGO_TARGET_DIR"].startswith(util.home()))
         # the owner declares RUSTFLAGS: it is passed on, and it is in the keys
-        cfg["env"] = ["RUSTFLAGS"]
+        cfg["env"] = ["RUSTFLAGS", "CARGO_PROFILE_RELEASE_OPT_LEVEL"]
         self.write("gate.json", json.dumps(cfg))
         self.commit_all("declare RUSTFLAGS")
         open(self.ledger, "w").close()
         self.full_pass("b")
         seen = {l["where"]: l["env"] for l in self.ledger_lines("env")}
         self.assertEqual(seen["build"]["RUSTFLAGS"], "--cfg from_the_shell")
+        # a declared profile setting changed is a miss, not a reused binary
+        self.stop_services()
+        self.env["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = "1"
+        self.start_services()
+        open(self.ledger, "w").close()
+        self.full_pass("b")
+        self.assertEqual({l["where"]: l["env"] for l in self.ledger_lines("env")}["build"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"], "1")
         self.assertIsNone(seen["build"]["MAKEFLAGS"])
         # what a step gets from the system is in the keys too: a new value
         # runs the step again
