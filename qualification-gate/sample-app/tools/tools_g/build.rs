@@ -3,10 +3,10 @@
 //! commit, but Cargo runs the script again, and rebuilds the crate and those
 //! that use it, whenever HEAD changes.
 //!
-//! It names the path `.git/HEAD` literally, beside the first `.git` it finds,
-//! and does not follow a `gitdir:` link: many build scripts assume a folder.
-//! Where `.git` is a file that path does not exist, and Cargo runs the script
-//! again on every build, not once per commit.
+//! It names `.git/HEAD` and `.git/refs/tags` literally, beside the first `.git`
+//! it finds, as a script that runs `git describe` does, and does not follow a
+//! `gitdir:` link. Where either path is missing, Cargo runs the script again
+//! on every build, not once per commit.
 use std::{env, path::PathBuf};
 
 fn main() {
@@ -14,6 +14,10 @@ fn main() {
     loop {
         if dir.join(".git").exists() {
             println!("cargo:rerun-if-changed={}", dir.join(".git/HEAD").display());
+            println!(
+                "cargo:rerun-if-changed={}",
+                dir.join(".git/refs/tags").display()
+            );
             return;
         }
         if !dir.pop() {
