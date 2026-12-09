@@ -191,6 +191,7 @@ func ownershipMode() string {
 // On Windows the Job Object ends every child when the runner dies, so there
 // is no group left to find or end.
 func groupAlive(pid int) bool { return false }
+func bootID() string          { return "" } // Job Objects end a step's processes; nothing is killed by number
 func endGroup(pid int)        {}
 
 // spawnDetached starts a process that keeps running if its parent dies.

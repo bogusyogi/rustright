@@ -109,3 +109,12 @@ func (l *OsLock) release() {
 }
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
+
+// bootID names this boot of the machine.
+func bootID() string {
+	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		return strings.TrimSpace(string(raw))
+	}
+	out, _ := exec.Command("sysctl", "-n", "kern.boottime").Output()
+	return strings.TrimSpace(string(out))
+}

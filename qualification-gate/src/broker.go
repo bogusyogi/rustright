@@ -258,7 +258,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		delete(testEnv, "CARGO_MAKEFLAGS")
 		delete(testEnv, "GATE_LEASE")
 		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, func(pid int) {
-			marker["step_pid"] = pid
+			marker["step_pid"], marker["boot"] = pid, bootID()
 			_ = writeJSON(testingPath(id), marker)
 		})...)
 	} else {
@@ -515,7 +515,7 @@ func runJob(jobID string) int {
 	}
 	notePid := func(pid int) {
 		if !given {
-			state["step_pid"] = pid
+			state["step_pid"], state["boot"] = pid, bootID()
 			_ = writeJSON(runningFile(jobID), state)
 		}
 	}
@@ -559,8 +559,8 @@ func testsRunning() map[string]bool {
 			continue
 		}
 		if !isFile(p("jobs", id, "result.json")) {
-			if pid, ok := num(marker, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-				endGroup(int(pid))
+			if pid := stepGroup(marker); pid > 0 {
+				endGroup(pid)
 			}
 			if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
 				busy[held(marker)] = true
@@ -682,8 +682,8 @@ func settle() []M {
 		}
 		dropLeases(jobID)
 		reason := "the runner stopped while this job was running"
-		if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-			endGroup(int(pid))
+		if pid := stepGroup(state); pid > 0 {
+			endGroup(pid)
 			reason += "; what it left running was ended"
 		}
 		if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
@@ -749,4 +749,11 @@ func brokerServe() int {
 	// Jobs in hand keep running in their runners and write their own results.
 	logLine("broker", "down")
 	return 0
+}
+
+// stepGroup is the process group a dead runner's step left, if it is still
+// there and of this boot: after a restart its number can belong to anything.
+func stepGroup(state M) int {
+	pid, _ := num(state, "step_pid")
+	return either(pid > 0 && str(state, "boot") == bootID() && groupAlive(int(pid)), int(pid), 0)
 }
