@@ -1590,3 +1590,27 @@ func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
 		t.Fatal("the dead test runner was left holding its workspace")
 	}
 }
+
+// Cargo copies what it builds in deps to beside deps, and again on a later
+// command. A .dSYM bundle (macOS debug info) is such a copy, with its files
+// deeper inside: they need only be there, like the bundle's own binary.
+func TestFilesInsideABundleCargoCopiesAreCargos(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"release/deps/app-0123456789abcdef", "release/app",
+		"release/app.dSYM/Contents/Resources/DWARF/app", "release/notes/app.dSYM/inside"} {
+		_ = os.MkdirAll(filepath.Join(root, filepath.Dir(rel)), 0o755)
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(rel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := fileEvidence(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]bool{"release/app": true, "release/app.dSYM/Contents/Resources/DWARF/app": true,
+		"release/notes/app.dSYM/inside": false} {
+		if got := files[rel] == "a copy Cargo makes"; got != want {
+			t.Errorf("%s: %v", rel, files[rel])
+		}
+	}
+}

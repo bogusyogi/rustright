@@ -141,8 +141,13 @@ func fileEvidence(root string, content bool) (M, error) {
 // Cargo's working files (deps, build, incremental, .fingerprint) are Cargo's.
 // So are its copies of what is in deps, beside deps and in examples, which a
 // later cargo command may write again: they need only be there (rustright#5).
+// A .dSYM bundle is one copy, its files deeper: judged by the bundle's folder.
 func fileStamp(path, rel string, info os.FileInfo) string {
-	if dir := filepath.Dir(path); isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
+	dir := filepath.Dir(path)
+	if i := strings.Index(filepath.ToSlash(path), ".dSYM/"); i >= 0 {
+		dir = filepath.Dir(path[:i])
+	}
+	if isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
 		return "a copy Cargo makes"
 	}
 	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())

@@ -136,7 +136,7 @@ mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& s
 mutate submodule-read-as-empty commit.go 's/parts\[1\] == "commit" {/parts[1] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
 mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too
 mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env-dep:"+f+"=") {/ {/' RebuildsTheGateCauses.test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through
-mutate cargo-scratch-stamped pipeline.go 's/\&\& rel == "tmp" {/\&\& rel == "none" {/' "did not answer pass" sample
+mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings")/(rel == "none" || rel == "cargo-timings")/' "did not answer pass" sample
 mutate setup-may-change-the-commit classa.go 's/if changed := differs(); len(changed) > 0 ||/if changed := differs(); false \&\& len(changed) > 0 ||/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
 # Reuse only what the target holds for this commit's step.
 mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
@@ -176,6 +176,7 @@ mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) 
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
 mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
 mutate cargo-copies-stamped-sample pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' "the identical second run did not answer pass" sample
+mutate debug-bundle-stamped pipeline.go 's/\.dSYM\//.none\//' TestFilesInsideABundleCargoCopiesAreCargos unit
 # coderight job 01796761994642236000-61ee92: a restart deleted a waiting request.
 mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$/\tpruneRequests(0)/' MoreBehaviour.test_a_request_waiting_when_the_service_restarts_is_still_answered test_gate.py
 # Doctests compile inside rustdoc: it is held to the lease like the compiler.
