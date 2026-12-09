@@ -1720,6 +1720,22 @@ class RebuildsTheGateCauses(t.Base):
         self.assertEqual(out, ["2", result["commit"]])
 
 
+    def test_a_build_script_added_to_a_dependency_is_let_through(self):
+        # A build script gives core a new name, and so app too: app was
+        # never built under its new name, and core, rebuilt in this very
+        # step, accounts for it.
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+        self.make_workspace()
+        self.start_services()
+        for edit in ({}, {"core/build.rs": "fn main() {}\n"}):
+            for path, text in edit.items():
+                self.write(path, text)
+                self.commit_all("a build script")
+            code, reply = self.run_json("build")
+            code, results = self.wait(reply)
+            self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+
 class WaitingNotRefusing(t.Base):
     """G12: a second request queues behind the first, also while the first
     is still in Class A."""

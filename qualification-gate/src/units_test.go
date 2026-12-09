@@ -559,7 +559,7 @@ func TestTheStandInAccountsForARebuildOrRefusesIt(t *testing.T) {
 	args := []string{"rustc", "--crate-name", "app", "app/src/main.rs", "-C", "extra-filename=-bb",
 		"--out-dir", deps, "--extern", "core=" + extern, "--extern", "proc_macro"}
 	app := filepath.Join(src, "app")
-	why := func(touched ...string) string { return accountedFor(args, app, "", src, src, touched) }
+	why := func(touched ...string) string { return accountedFor(args, app, "", src, src, touched, time.Now()) }
 
 	if got := why(); !strings.Contains(got, "nothing it depends on was rebuilt") {
 		t.Fatalf("nothing changed, yet the compile was let through: %q", got)
@@ -592,17 +592,26 @@ func TestTheStandInAccountsForARebuildOrRefusesIt(t *testing.T) {
 		t.Fatal("an old dependency was read as rebuilt")
 	}
 	at(filepath.Join(script, "invoked.timestamp"), -1, "")
-	if got := accountedFor(args, app, filepath.Join(script, "out"), src, src, nil); got != "" {
+	if got := accountedFor(args, app, filepath.Join(script, "out"), src, src, nil, time.Now()); got != "" {
 		t.Fatalf("its build script ran after the crate was built: %q", got)
 	}
 	// A changed flag or toolchain gives every crate a new name: never built.
 	renamed := append([]string{}, args...)
 	renamed[5] = "extra-filename=-cc"
-	if got := accountedFor(renamed, app, "", src, src, []string{"core/src/lib.rs"}); !strings.Contains(got, "never built here") {
+	if got := accountedFor(renamed, app, "", src, src, []string{"core/src/lib.rs"}, time.Now()); !strings.Contains(got, "never built here") {
 		t.Fatalf("a crate under a new name in an unchanged package was let through: %q", got)
 	}
+	// Under a new name because a dependency rebuilt in this step has a new
+	// one (a build script was added to it): that dependency accounts for it.
+	at(extern, -1, "")
+	if got := accountedFor(renamed, app, "", src, src, nil, time.Now().Add(-2*time.Minute)); got != "" {
+		t.Fatalf("a crate renamed by a dependency rebuilt in this step: %q", got)
+	}
+	if got := accountedFor(renamed, app, "", src, src, nil, time.Now()); !strings.Contains(got, "never built here") {
+		t.Fatalf("a crate renamed by a dependency rebuilt before this step: %q", got)
+	}
 	// A crate from the registry lives outside the build copy.
-	if got := accountedFor(renamed, filepath.Join(t.TempDir(), "serde-1.0.0"), "", src, src, []string{"app/src/main.rs"}); got == "" {
+	if got := accountedFor(renamed, filepath.Join(t.TempDir(), "serde-1.0.0"), "", src, src, []string{"app/src/main.rs"}, time.Now()); got == "" {
 		t.Fatal("a registry crate under a new name was let through")
 	}
 }
@@ -623,11 +632,11 @@ func TestTheLeaseCarriesWhatMayRebuildAndRefusalsAreReadOnce(t *testing.T) {
 	if str(got, "src") == "" || !reflect.DeepEqual(stringsOf(got["touched"]), []string{"a.rs"}) {
 		t.Fatalf("lease: %v", got)
 	}
-	_ = os.WriteFile(refusedFile(name), []byte(`{"crate":"a v1","reason":"r"}`+"\n"+`{"crate":"a v1","reason":"r"}`+"\n"), 0o644)
-	if found := takeRefused(name); len(found) != 1 || str(found[0], "crate") != "a v1" {
-		t.Fatalf("refusals: %v", found)
+	_ = os.WriteFile(refusedFile(name), []byte(`{"crate":"a v1","reason":"r"}`+"\n"+`{"crate":"a v1","reason":"r"}`+"\n"+`{"crate":"b v2"}`+"\n"), 0o644)
+	if found, judged := takeRefused(name); len(found) != 1 || str(found[0], "crate") != "a v1" || !judged["b v2"] || judged["a v1"] {
+		t.Fatalf("refusals: %v %v", found, judged)
 	}
-	if found := takeRefused(name); len(found) != 0 {
+	if found, judged := takeRefused(name); len(found) != 0 || len(judged) != 0 {
 		t.Fatalf("refusals were read twice: %v", found)
 	}
 	endLease(name)
@@ -1344,7 +1353,7 @@ func TestTheStandInReadsResponseFiles(t *testing.T) {
 	_ = os.Chtimes(filepath.Join(deps, "app-bb.d"), old, old)
 	src := realPath(t.TempDir())
 	line := []string{"rustc", rsp("--crate-name", "app", "-C", "extra-filename=-bb", "--out-dir", deps, "--extern", "core="+extern)}
-	if got := accountedFor(line, filepath.Join(src, "app"), "", src, src, nil); got != "" {
+	if got := accountedFor(line, filepath.Join(src, "app"), "", src, src, nil, time.Now()); got != "" {
 		t.Fatalf("a dependency named in a response file was rebuilt, yet the compile was refused: %q", got)
 	}
 }

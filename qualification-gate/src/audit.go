@@ -245,12 +245,19 @@ const (
 // cargo; problem is not empty when the step must fail.
 func auditReview(base, src string, ws *Workspace, step planStep, want expectation,
 	logPath, lease string, passed bool, jobID string) (found M, problem string) {
-	refused := takeRefused(lease)
+	refused, judged := takeRefused(lease)
 	seen := parseCargoLog(logPath)
 	if len(seen.compiled) == 0 && len(seen.fresh) == 0 && len(refused) == 0 {
 		return nil, ""
 	}
 	found = M{"compiled": len(seen.compiled), "reused": len(seen.fresh)}
+	unjudged := []string{}
+	for _, pkg := range seen.compiled {
+		if !judged[pkg] {
+			unjudged = append(unjudged, pkg)
+		}
+	}
+	seen.compiled = unjudged
 	surprises, how := refused, stoppedEarly
 	if len(refused) > 0 {
 		found["stopped"] = "before compiling"

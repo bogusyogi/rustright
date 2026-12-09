@@ -339,22 +339,24 @@ func endLease(name string) {
 	remove(refusedFile(name))
 }
 
-// takeRefused is the compiles the stand-in refused in the step just run.
-func takeRefused(lease string) []M {
-	out := []M{}
+// takeRefused is the compiles the stand-in refused in the step just run, and
+// the packages it judged and let through.
+func takeRefused(lease string) (out []M, judged map[string]bool) {
+	out, judged = []M{}, map[string]bool{}
 	if lease == "" {
-		return out
+		return out, judged
 	}
-	seen := map[string]bool{}
 	for _, line := range splitLines(readText(refusedFile(lease))) {
 		var item M
-		if json.Unmarshal([]byte(line), &item) == nil && !seen[str(item, "crate")] {
-			seen[str(item, "crate")] = true
+		if json.Unmarshal([]byte(line), &item) == nil && str(item, "reason") == "" {
+			judged[str(item, "crate")] = true
+		} else if item != nil && !judged["refused "+str(item, "crate")] {
+			judged["refused "+str(item, "crate")] = true
 			out = append(out, item)
 		}
 	}
 	remove(refusedFile(lease))
-	return out
+	return out, judged
 }
 
 // -- the cheap stop: a rebuild nothing accounts for ---------------------------------
@@ -478,7 +480,7 @@ func offPolicy(args []string) string {
 
 // accountedFor returns "" when this compile is expected, and otherwise why
 // it is not.
-func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched []string) string {
+func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched []string, since time.Time) string {
 	if folder, err := filepath.Rel(src, realPath(manifestDir)); err == nil && !strings.HasPrefix(folder, "..") {
 		prefix := either(folder == ".", "", filepath.ToSlash(folder)+"/")
 		for _, f := range touched {
@@ -490,8 +492,8 @@ func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched
 	line := readCompileLine(args)
 	depFile := filepath.Join(line.outDir, line.crate+line.extra+".d")
 	last, built := modTime(depFile)
-	if line.outDir == "" || !built {
-		return "it was never built here with these settings, and no file of its package changed"
+	if !built { // never built under this name: only what this step rebuilt can have renamed it
+		last = since
 	}
 	for _, extern := range line.externs {
 		if when, ok := lastBuilt(extern); ok && when.After(last) {
@@ -502,6 +504,9 @@ func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched
 		if when, ok := modTime(filepath.Join(filepath.Dir(buildOut), "invoked.timestamp")); ok && when.After(last) {
 			return ""
 		}
+	}
+	if line.outDir == "" || !built {
+		return "it was never built here with these settings, and no file of its package changed"
 	}
 	text := readText(depFile)
 	read := depInfoFiles(text, realPath(cwd))
@@ -523,7 +528,13 @@ func unaccounted(args []string) string {
 		return ""
 	}
 	cwd, _ := os.Getwd()
-	return accountedFor(args, os.Getenv("CARGO_MANIFEST_DIR"), os.Getenv("OUT_DIR"), cwd, src, stringsOf(lease["touched"]))
+	since, _ := modTime(p("leases", os.Getenv("GATE_LEASE")))
+	why := accountedFor(args, os.Getenv("CARGO_MANIFEST_DIR"), os.Getenv("OUT_DIR"), cwd, src, stringsOf(lease["touched"]), since)
+	if why == "" { // judged here, where what it links against is known: the audit after the step defers to this
+		line, _ := json.Marshal(M{"crate": os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")})
+		appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
+	}
+	return why
 }
 
 func refuseRebuild(why string) int {
