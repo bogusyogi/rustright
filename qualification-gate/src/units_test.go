@@ -1551,3 +1551,15 @@ func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
 		t.Fatalf("got %q, %v", id, err)
 	}
 }
+
+// A test runner that died is settled at the next tick, also while every
+// core in the budget has a job: its workspace is not held for ever.
+func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	_ = writeJSON(testingPath("job-7"), M{"id": "job-7", "repo_key": "rk", "workspace": "ws"})
+	(&scheduler{tokens: "x"}).dispatch(make([]M, budgetNow()))
+	if !isFile(p("jobs", "job-7", "result.json")) || exists(testingPath("job-7")) {
+		t.Fatal("the dead test runner was left holding its workspace")
+	}
+}

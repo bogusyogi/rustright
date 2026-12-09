@@ -700,6 +700,7 @@ func newScheduler() *scheduler {
 	return s
 }
 func (s *scheduler) dispatch(running []M) bool {
+	testsRunning() // settles a test runner that died, also when there is no room
 	if len(running) == 0 && s.used {
 		clearLeases()
 		s.tokens = s.pool.fresh(max(budgetNow()-1, 1)) // a native tool needs one, also on a budget of one
