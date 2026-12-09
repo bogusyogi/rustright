@@ -1736,6 +1736,25 @@ class RebuildsTheGateCauses(t.Base):
             code, results = self.wait(reply)
             self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
 
+    def test_a_build_script_watching_a_folder_outside_its_package_is_let_through(self):
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+        self.make_workspace()
+        self.write("core/build.rs", 'fn main() {\n    println!("cargo:rerun-if-changed=../shared");\n}\n')
+        self.write("shared/data.txt", "one\n")
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["workspaces"][0]["reads"].append("shared")
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("watches a folder")
+        self.start_services()
+        for n in range(2):
+            if n:
+                self.write("shared/data.txt", "two\n")
+                self.commit_all("a file in the watched folder")
+            code, reply = self.run_json("build")
+            code, results = self.wait(reply)
+            self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+
 class WaitingNotRefusing(t.Base):
     """G12: a second request queues behind the first, also while the first
     is still in Class A."""
