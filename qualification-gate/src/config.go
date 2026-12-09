@@ -91,6 +91,7 @@ type Config struct {
 	Setup        []Step      `json:"setup"`
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
+	Repo         string      `json:"-"` // the repository's key: no two repositories share a result
 }
 
 func (c *Config) workspace(id string) *Workspace {
@@ -418,6 +419,7 @@ func (c *Config) digest() string { return digestOf(c) }
 type Context struct {
 	Fingerprints [][2]string `json:"fingerprints"`
 	Env          [][]any     `json:"env"`
+	Repo         string      `json:"repo"`
 }
 
 var (
@@ -450,7 +452,7 @@ func fingerprint(cmd string) string {
 }
 
 func (c *Config) context() Context {
-	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}, Repo: c.Repo}
 	for _, cmd := range c.Fingerprints {
 		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
 	}
@@ -559,7 +561,8 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		return cfg, "owner: " + path, nil
+		cfg.Repo, err = repoKey(repo)
+		return cfg, "owner: " + path, err
 	}
 	if key := os.Getenv("GATE_OWNER_KEY"); ownerOnly() || exists(signedOnce) || (key != "" && !isFile(key)) {
 		return nil, "", fmt.Errorf("this gate runs owner step lists only, and there is none at %s. "+
@@ -571,6 +574,9 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		return nil, "", fmt.Errorf("no owner step list at %s and no %s in the commit", path, configFile)
 	}
 	cfg, err := parseConfig(text, configFile)
+	if err == nil {
+		cfg.Repo, err = repoKey(repo)
+	}
 	if err != nil {
 		return nil, "", err
 	}

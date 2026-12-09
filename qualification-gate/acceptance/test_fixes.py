@@ -138,6 +138,23 @@ class Fixes(t.Base):
         self.assertIn("build", {l["where"] for l in self.ledger_lines("env")},
                       "a system variable the step gets changed, and its pass was reused")
 
+    def test_two_repositories_with_the_same_tree_share_no_result(self):
+        # 9 December 2026: keys held no repository, so a second repository
+        # with the same files was answered with the first one's passes.
+        self.make_toy()
+        self.start_services()
+        self.full_pass("b")
+        other = os.path.join(self.tmp, "other")
+        t.sh(self.tmp, "git", "clone", "-q", self.repo, other)
+        open(self.ledger, "w").close()
+        code, out = self.gate("run", other, "--to", "b", "--json")
+        reply = json.loads(out)
+        self.assertEqual(reply["status"], "queued", reply)
+        self.assertGreater(reply["class_a"]["counts"]["ran"], 0, "the other repository's checks were reused")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.assertTrue(self.ledger_lines("step"), "the other repository's steps were reused")
+
     # -- a check that edits what it checks ------------------------------------
     def test_trim_removes_only_what_is_old_and_never_while_a_job_waits(self):
         # RR-8, DECISIONS.md G5.
