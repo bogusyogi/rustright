@@ -243,10 +243,6 @@ func cargoConfig() string {
 
 func tomlString(s string) string { return strings.TrimSpace(string(encodeJSON(s))) }
 
-func blockText() string {
-	return fmt.Sprintf("%s\n[build]\nrustc-wrapper = %s\n%s\n", blockBegin, tomlString(standinInstalled()), blockEnd)
-}
-
 var (
 	blockRe    = regexp.MustCompile(`(?s)` + regexp.QuoteMeta(blockBegin) + `.*?` + regexp.QuoteMeta(blockEnd) + `\n?`)
 	ownBuildRe = regexp.MustCompile(`(?m)^\s*(\[build\]|build\s*[.=])`)
@@ -269,7 +265,7 @@ func editConfig(text string, add bool) (string, bool) {
 	if rest != "" {
 		rest += "\n"
 	}
-	return rest + blockText(), true
+	return rest + fmt.Sprintf("%s\n[build]\nrustc-wrapper = %s\n%s\n", blockBegin, tomlString(standinInstalled()), blockEnd), true
 }
 
 func readText(path string) string {

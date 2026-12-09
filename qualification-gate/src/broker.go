@@ -183,7 +183,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if repo == "" || sha == "" || wsID == "" || to == "" || stageIndex(to) < 1 {
 		return refuse("the job file is incomplete")
 	}
-	if !isDir(repo) || !commitExists(repo, sha) {
+	if kind, err := gitLine(repo, "cat-file", "-t", sha); !isDir(repo) || err != nil || kind != "commit" {
 		return refuse("the commit is not in that repository")
 	}
 	if _, err := signingKey(); err != nil && (enrolled() || str(job, "nonce") != "") {

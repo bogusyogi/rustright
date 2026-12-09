@@ -237,11 +237,6 @@ func readCommitFile(repo, sha, path string) (string, bool) {
 	return out, err == nil // gitRun answers "" with an error
 }
 
-func commitExists(repo, sha string) bool {
-	out, err := gitLine(repo, "cat-file", "-t", sha)
-	return err == nil && out == "commit"
-}
-
 func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
 	gitDir, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
 	if err != nil {

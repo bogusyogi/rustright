@@ -47,7 +47,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	if rkey, err := repoKey(repo); err == nil {
 		base := p("builds", rkey, "ws", ws.ID)
 		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), cfg.setupID("workspace:"+ws.ID, ws.Dir))
-		marker := lastBuiltFile(rkey, ws.ID)
+		marker := p("builds", rkey, "target", ws.ID, ".gate-last-built.json") // in the target: removed with it
 		lastBuilt = readJSON(marker)
 		touch(marker) // planning on a target is a use of it (gate trim)
 		// G3: a product changed or gone voids the step that made it, or the
@@ -123,11 +123,6 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		}
 	}
 	return steps, nil
-}
-
-// Target-local markers disappear when a target is removed.
-func lastBuiltFile(rkey, wsID string) string {
-	return p("builds", rkey, "target", wsID, ".gate-last-built.json")
 }
 
 // fileEvidence shares one fail-closed walk for target metadata and sealed outputs.
