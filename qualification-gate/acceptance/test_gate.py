@@ -711,6 +711,27 @@ class MoreBehaviour(Base):
         self.assertEqual(check["status"], "fail")
         self.assertTrue(check["timed_out"])
 
+    def test_a_request_waiting_when_the_service_restarts_is_still_answered(self):
+        # coderight job 01796761994642236000-61ee92 (orthic#17): a `--to check`
+        # got no answer for its whole 3,600 s and `gate status` said unknown,
+        # while the Mac's service ran under a loop that restarts it. A started
+        # service deleted every request it found, a waiting one included.
+        cfg = {"checks": [{"id": "slow", "cmd": '%s -c "import time; time.sleep(4)"' % PY}]}
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all()
+        self.start_services(broker=False)
+        started = time.time()
+        asker = subprocess.Popen([self.binary, "run", self.repo, "--to", "check", "--json",
+                                  "--timeout", "60"], env=self.env, cwd=self.repo,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.wait_for(lambda: [n for n in os.listdir(util.p("requests")) if n.endswith(".req.json")])
+        time.sleep(1)  # the check is running
+        self.procs.pop("serve").kill()
+        self.start_services(broker=False)
+        out, _ = asker.communicate(timeout=90)
+        self.assertEqual((asker.returncode, json.loads(out)["status"]), (0, "pass"), out)
+        self.assertLess(time.time() - started, 40, "the asker waited for its time-out")
+
     def test_a_broker_restart_reports_the_interrupted_job_and_keeps_the_queue(self):
         self.make_toy()
         self.start_services(broker=False)

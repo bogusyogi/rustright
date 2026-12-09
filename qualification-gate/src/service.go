@@ -130,8 +130,9 @@ func serve() int {
 	}
 	defer lock.release()
 	watchStopSignals()
-	// Requests left from before this start belong to clients that gave up.
-	pruneRequests(0)
+	// A request left from before this start may have an asker still waiting:
+	// it is answered. Only those older than any wait are removed.
+	pruneRequests(time.Hour)
 	startHeartbeat("gate")
 	logLine("gate", fmt.Sprintf("up pid=%d version=%s", os.Getpid(), version))
 	const poll = 50 * time.Millisecond

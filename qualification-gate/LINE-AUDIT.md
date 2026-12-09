@@ -210,6 +210,14 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
     hashed original it came from (G3 at full strength for top-level copies),
     about 15 lines. It needs J2 (6), J3 (3) and J4 (3) as well, and that is
     still short.
+- The one-hour hang on the Mac (coderight job `01796761994642236000-61ee92`),
+  9 December: a started service deleted every request it found, a waiting one
+  included, so its asker waited out its whole time-out and `gate status`
+  said unknown. Now it removes only requests older than an hour, and answers
+  the rest (`service.go`, `serve`): +1 line, a comment. Test
+  `MoreBehaviour.test_a_request_waiting_when_the_service_restarts_is_still_answered`,
+  mutation `startup-drops-waiting-requests`. Production Go is **7,100**, at
+  the cap.
 - Not built: the high case of 4b (binding the lease's root by creation time),
   RR-7 (c) (waits for measurement), the JUDGEMENT cuts.
 - rustright#2 also asked for `serve` and `broker` to fail fast when macOS holds
