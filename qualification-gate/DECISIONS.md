@@ -35,6 +35,22 @@ folders, are reused only if size, modification time, mode and SHA-256 all match.
 Test `test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused`,
 mutation `products-checked-by-stamp-only`.
 
+9 December (rustright#5). Cargo's copies of what it built are now treated as
+Cargo's: the files directly beside `deps` (`release/app`) and those in
+`examples`. They are checked only to be there. Any later cargo command, a fresh
+one in the test lane included, copies its own variant of an example there
+again. The stamp therefore broke after every such build, and a warm repeat ran
+every step again on a real workspace (RightKit run 48146691818: 1,162 steps).
+That breaks the owner's rule that unchanged work is never repeated. The hashed
+originals in `deps` keep their size, time and mode, as before. Declared outputs,
+which the gate hands on, keep their SHA-256 check in its own store. What is
+narrower: a top-level copy replaced by hand, with the same size, time and mode,
+is no longer caught. A stricter check would compare each copy with the hashed
+original it came from, about 15 more lines (`LINE-AUDIT.md`, section 6), and the
+cap has 1 left. Test
+`StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again`,
+mutation `cargo-copies-stamped`.
+
 ### G4. The verdict a receipt names is written once
 
 > 3. The verdict a receipt names is written once at a path keyed by its digest,

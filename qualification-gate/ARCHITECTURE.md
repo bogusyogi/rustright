@@ -108,7 +108,9 @@ commit asked for.
 - **A permanent build folder** is reused only if every file in it still has the
   size, time and mode it was left with, and the build's own products (every
   file outside Cargo's `deps`, `build`, `incremental` and `.fingerprint`) still
-  have the same SHA-256 (`DECISIONS.md` G3).
+  have the same SHA-256 (`DECISIONS.md` G3). Cargo's copies of what it built,
+  the files beside `deps` and in `examples`, need only be there: any later
+  cargo command copies its own variant there again (rustright#5).
 - **A Class B or build step** is keyed on its inputs. Its stored pass is used
   only if the outputs it produced are still there and still match their
   recorded SHA-256 sums.

@@ -123,7 +123,12 @@ func fileEvidence(root string, content bool) (M, error) {
 // fileStamp is a target file's size, time and mode. The build's own
 // products, which a reused result hands on, are also checked by content;
 // Cargo's working files (deps, build, incremental, .fingerprint) are Cargo's.
+// So are its copies of what is in deps, beside deps and in examples, which a
+// later cargo command may write again: they need only be there (rustright#5).
 func fileStamp(path, rel string, info os.FileInfo) string {
+	if dir := filepath.Dir(path); isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
+		return "a copy Cargo makes"
+	}
 	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
 		if part == "deps" || part == "build" || part == "incremental" || part == ".fingerprint" {

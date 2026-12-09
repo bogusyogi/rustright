@@ -16,11 +16,13 @@ var (
 )
 
 // takeSlot is one shared limit for every Class A check of every request, so
-// checks and a running build draw on the same machine budget.
+// checks and a running build draw on the same machine budget: the core
+// budget, with no fixed reserve. Scans are short, and compilers are held to
+// the budget by the token pool.
 func takeSlot() {
 	for {
 		slotMu.Lock()
-		if slotActive < checkSlots() {
+		if slotActive < budgetNow() {
 			slotActive++
 			slotMu.Unlock()
 			return

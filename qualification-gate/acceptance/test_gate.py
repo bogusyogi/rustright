@@ -1538,6 +1538,34 @@ class StandInWithRealCargo(RealCargo):
         self.assertIn("core_lib", log)
         self.assertEqual(util.lines("logs", "refused.log"), [])
 
+    def test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again(self):
+        # rustright#5, 9 December 2026 (RightKit run 48146691818): Cargo copies
+        # each example from deps to release/examples, and any later cargo
+        # command, a fresh one in the test lane included, copies its own
+        # variant there again. The gate had stamped that copy, so the warm
+        # repeat found the target changed and ran every step again.
+        self.make_workspace()
+        self.write("app/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n'
+                   'edition = "2021"\n\n[features]\nextra = []\n\n[dependencies]\n'
+                   'core_lib = { path = "../core" }\n')
+        self.write("app/examples/demo.rs", 'fn main() {\n    println!("{}", '
+                   'cfg!(feature = "extra"));\n}\n')
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo test --workspace --locked --release --no-run",
+                                         "cargo build --workspace --locked --release --examples --features app/extra"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("an example built two ways")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        demo = os.path.join(first["target"], "release", "examples", "demo" + EXE)
+        self.assertEqual(subprocess.run([demo], capture_output=True, text=True).stdout.strip(),
+                         "false", "the test lane did not copy its own variant over the example")
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+        self.assertEqual(reply["cached"], ["main"])
+
     def test_a_changed_feature_list_is_not_called_unexpected(self):
         # One crate's manifest can make another rebuild under new settings
         # with no source change. That is expected, so nothing is checked.

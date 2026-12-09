@@ -276,11 +276,6 @@ func jobsFor(share float64, cores int) int {
 
 func budgetNow() int { return jobsFor(coreShare(), cpuCount()) }
 
-// checkSlots is how many Class A checks may run at once, across every
-// request: the core budget. There is no fixed reserve: scans are short, and
-// compilers are held to the budget by the token pool.
-func checkSlots() int { return budgetNow() }
-
 // memoryFloor is the share of the machine's memory that must be free before
 // another job is started beside the ones running.
 const memoryFloor = 0.20

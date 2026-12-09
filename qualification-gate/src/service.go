@@ -116,7 +116,7 @@ func pruneRequests(maxAge time.Duration) {
 	entries, _ := os.ReadDir(p("requests"))
 	for _, e := range entries {
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > maxAge {
-			_ = os.Remove(p("requests", e.Name()))
+			remove(p("requests", e.Name()))
 		}
 	}
 }
@@ -131,10 +131,7 @@ func serve() int {
 	defer lock.release()
 	watchStopSignals()
 	// Requests left from before this start belong to clients that gave up.
-	entries, _ := os.ReadDir(p("requests"))
-	for _, e := range entries {
-		remove(p("requests", e.Name()))
-	}
+	pruneRequests(0)
 	startHeartbeat("gate")
 	logLine("gate", fmt.Sprintf("up pid=%d version=%s", os.Getpid(), version))
 	const poll = 50 * time.Millisecond

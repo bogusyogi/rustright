@@ -197,6 +197,19 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   - Production Go is **7,100**, at the cap. RR-7 (c), the high case of 4b and
     anything else now need lines found first (section 2, JUDGEMENT), or a
     decision from the owner.
+- rustright#5, 9 December: Cargo's copies (beside `deps`, in `examples`) are
+  checked only to be there (`pipeline.go`, `fileStamp`): +5 lines. Found from
+  the JUDGEMENT list:
+  - J7: the gate service's startup loop is `pruneRequests(0)`, and
+    `pruneRequests` now uses the Windows-retrying `remove` (-3).
+  - J5: `checkSlots` is gone. `takeSlot` uses `budgetNow()`, and the ruling it
+    carried (no fixed reserve) moved to `takeSlot`'s comment (-3 net). Its
+    unit assertion `checkSlots() != budgetNow()` went with it, since the limit
+    is now `budgetNow()` by construction.
+  - Production Go is **7,099**. Not built: comparing each copy with the
+    hashed original it came from (G3 at full strength for top-level copies),
+    about 15 lines. It needs J2 (6), J3 (3) and J4 (3) as well, and that is
+    still short.
 - Not built: the high case of 4b (binding the lease's root by creation time),
   RR-7 (c) (waits for measurement), the JUDGEMENT cuts.
 - rustright#2 also asked for `serve` and `broker` to fail fast when macOS holds

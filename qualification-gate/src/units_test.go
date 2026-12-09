@@ -120,9 +120,6 @@ func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
 	if ok, why := roomForAnother(budgetNow()); ok {
 		t.Fatalf("a job was admitted with every core in the budget taken: %q", why)
 	}
-	if checkSlots() != budgetNow() {
-		t.Fatal("Class A checks have the core budget; there is no fixed reserve")
-	}
 }
 
 func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {
