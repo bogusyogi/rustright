@@ -74,12 +74,8 @@ mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_
 mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served
 mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' Integrity.test_a_build_step_that_changes_the_commits_files_fails
 # The consolidation of 5 December 2026: guarantees ported from GPT's and Gemini's gates.
-mutate blueprint-stale-graph-passes blueprint.go 's/case s.State != "fresh" || !yes(s.Fresh) || f.Freshness != "fresh" || /case false \&\& f.Freshness != "fresh" || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
-mutate blueprint-wrong-commit-passes blueprint.go 's/case s.SourceObservation.Head != commit || /case false \&\& s.SourceObservation.Head != commit || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
-mutate blueprint-finding-passes blueprint.go 's/if n := len(\*found.Findings); n > 0 {/if n := len(*found.Findings); false \&\& n > 0 {/' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
 mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ = linkGit/' Consolidation.test_the_gates_copy_answers_git_questions_about_the_commit test_gate.py
 # The review of the consolidated candidate.
-mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' Consolidation.test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes test_gate.py
 mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\& moved != "":/' Integrity.test_a_step_that_moves_head_to_another_commit_with_the_same_files_fails
 mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"target")); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
 mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py

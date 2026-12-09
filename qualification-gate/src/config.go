@@ -86,7 +86,6 @@ func (w *Workspace) steps(class string) []Step {
 }
 
 type Config struct {
-	Blueprint    *Blueprint  `json:"blueprint,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
 	Setup        []Step      `json:"setup"`
@@ -379,7 +378,6 @@ func parseConfig(text, name string) (*Config, error) {
 	if cfg.Env, ok = stringList(raw["env"]); !ok {
 		problems = append(problems, "'env' must be a list of strings")
 	}
-	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
 	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
@@ -389,7 +387,7 @@ func parseConfig(text, name string) (*Config, error) {
 			}
 		}
 	}
-	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "blueprint": true}
+	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true}
 	var unknown []string
 	for key := range raw {
 		if !known[key] {

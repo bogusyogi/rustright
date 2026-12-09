@@ -265,7 +265,7 @@ end on it until it has a result.
 | --- | --- |
 | `main.go`, `cli.go` | The commands and their exit codes. |
 | `service.go` | The gate service. |
-| `classa.go`, `blueprint.go` | The Class A checks and the optional Blueprint check. |
+| `classa.go` | The Class A checks. A graph tool such as Membrane is declared as an ordinary check. |
 | `pipeline.go`, `cache.go` | Admission of a request, and what may be reused. |
 | `broker.go` | Starting jobs, workspace ownership, runners, the token pool. |
 | `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |

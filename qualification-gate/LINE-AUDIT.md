@@ -29,7 +29,7 @@ RR-7 (c) waits for measurement (R2.2, `DECISIONS.md` R1).
 |---|---:|---|
 | cli.go | 853 | `gate` command: arg parsing, request/reply with the service, printing, status/wait/cancel/ci/doctor/standin/verdict-path/_inspect, dispatch |
 | broker.go | 726 | Job execution in the runner (execute, runSteps), output storing, outcome/finishJob, runner lifecycle, settle/requeue, scheduler, broker loop |
-| classa.go | 649 | Class A: check slots, fnmatch, planning (whole/per-file), Blueprint plan, classAPassed, check batching, running checks, edit detection |
+| classa.go | 649 | Class A: check slots, fnmatch, planning (whole/per-file), classAPassed, check batching, running checks, edit detection |
 | config.go | 556 | Step-list types, parsing/validation, digest, fingerprints/context, owner-only, cargoPolicy, resolveConfig |
 | standin.go | 554 | gate-rustc stand-in, leases and caller-bound authorisation, Cargo config block/unblock, rebuild accounting, refusal logs |
 | receipt.go | 429 | Canonical JSON, receipt key/enrolment, signing (provenance + publication claim), offline verify, enrol/verify-receipt |
@@ -37,7 +37,6 @@ RR-7 (c) waits for measurement (R2.2, `DECISIONS.md` R1).
 | pipeline.go | 367 | Workspace planning with validated reuse, target/output evidence, overlap holder, enqueue, Class A verdict write, pipelineRun |
 | commit.go | 359 | Everything asked of git: toplevel/HEAD/rev, repoKey, object ids, ls-tree, gate-owned copy sync/diff/identity/linkGit |
 | audit.go | 319 | Sync journal, cargo log parsing, unexpected-rebuild audit and alert log |
-| blueprint.go | 275 | Blueprint (Membrane/Pulse) row: config, status/findings schema checks, run |
 | run.go | 245 | Step environment scrub, refusal witness, runLogged (the one place a step ends), capture |
 | proc_windows.go | 226 | Windows: procOf (Toolhelp32), Job Object ownership, shell, spawnDetached, OsLock |
 | service.go | 185 | Gate service: request loop, per-repo lock, dispatchRequest |
@@ -84,7 +83,7 @@ Mutation column: "none" means no `mutation-check.sh` sed expression targets that
 | S11 | run.go:221-226 | `captureShell`, single caller config.go:430 | One-line wrapper over `capture(shellCommand(cmd), timeout)`. Keep its return-value sentence by adding it to capture's comment (+1). `Process.Kill()` count in run.go (scope test) unchanged | 5 | G test_declared_toolchain_and_environment_are_in_the_key | none |
 | S12 | lock.go:3-9 | `dirOf` = `filepath.Dir` | Callers only proc_unix.go:97, proc_windows.go:205. Use `filepath.Dir` there (+1 import line each); lock.go's import block collapses to `import "time"` (-3) and loses dirOf + blank (-2) | 3 | unit TestABusyServiceIsNotReadAsDown, TestAJobIsOverOnlyWhenItsRunnerHasLetGo (any OsLock use); Windows CI build | none |
 | S13 | broker.go:122 | `// execute runs one job's commands in order. Called inside the runner.` | Stale duplicate: sits on `testingPath`; `execute` has its real doc at 126-127 | 1 | - | none |
-| S14 | blueprint.go:184-187 | cleanAt's `gitRun(... "rev-parse", "HEAD")` + TrimSpace | Same as `headOf` (commit.go:89, trims). `if head, err := headOf(dir); err != nil \|\| head != sha` | 1 | G Consolidation.test_blueprint_reads_the_gates_copy_when_the_folder_has_unsaved_edits and the other two blueprint tests | none (blueprint.go mutations at 127/135/271) |
+| S14 | blueprint.go:184-187 | (obsolete: blueprint.go left the gate on 9 December 2026) cleanAt's `gitRun(... "rev-parse", "HEAD")` + TrimSpace | Same as `headOf` (commit.go:89, trims). `if head, err := headOf(dir); err != nil \|\| head != sha` | 1 | G Consolidation.test_blueprint_reads_the_gates_copy_when_the_folder_has_unsaved_edits and the other two blueprint tests | none (blueprint.go mutations at 127/135/271) |
 | S15 | config.go:412-418, 434-437 | Anonymous struct `{at time.Time; value string}` written out twice | Name it once (`fingerprintEntry`); 11 lines -> 10 | 1 | G test_declared_toolchain_and_environment_are_in_the_key | none |
 
 **SAFE total: 55 lines.**

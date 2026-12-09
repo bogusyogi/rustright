@@ -1979,71 +1979,44 @@ fn main() {
 
 class Consolidation(Base):
     """What was ported in on 5 December from GPT's RustRight 0.8.0 and
-    Gemini's gate: a git folder for the copies, `gate ci`, and the Blueprint
-    row with its refusals (GPT's nine bad answers, as recorded there)."""
+    Gemini's gate: a git folder for the copies and `gate ci`. The Blueprint
+    row left the gate on 9 December 2026: Membrane answers for the graph, and a step list
+    declares that answer as an ordinary check. The cases below show such a
+    check refuses what the row refused, and is reused as the row was."""
 
+    # Stands in for Membrane's freshness command: it exits non-zero, naming
+    # the guarantee, on each answer the in-gate row refused.
     PROVIDER = r"""#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys
+import os, pathlib, sys
 me = pathlib.Path(__file__)
-root = sys.argv[sys.argv.index('--repo-root') + 1]
 mode = me.with_suffix('.mode').read_text().strip()
 with me.with_suffix('.calls').open('a') as f:
-    f.write(sys.argv[2] + ' ' + root + '\n')
-sha = subprocess.check_output(['git', '-C', root, 'rev-parse', 'HEAD'], text=True).strip()
-paths = subprocess.check_output(['git', '-C', root, 'ls-files'], text=True).splitlines()
-files = [p for p in paths if p.endswith('.ts')]
-gen = 'xxh128:fixture'
-if sys.argv[2] == 'status':
-    print(json.dumps({'schema': 'membrane.blueprint.v1', 'operation': 'status', 'state': 'fresh', 'fresh': True,
-        'complete': True, 'generationId': gen, 'sourceHash': 'xxh128:fixturehash', 'repoRoot': root,
-        'sourceObservation': {'head': sha if mode != 'wrong' else 'bad', 'dirty': False},
-        'truncationReasonCount': 0, 'truncationReasonsOmitted': 0,
-        'freshnessReceipt': {'schema': 'BlueprintFreshnessReceiptV1',
-            'freshness': 'stale' if mode == 'stale' else 'fresh', 'generationId': gen,
-            'observationMode': 'live_observation', 'liveSourceObserved': mode != 'unobserved',
-            'current': {'available': True, 'dirty': False, 'vcs_revision': sha},
-            'generation': {'indexed_revision': sha}}}))
-else:
-    findings = [{'message': 'fixture unresolved reference'}] if mode == 'finding' else []
-    omissions = [{'path': p, 'reason': 'unsupported_language'} for p in paths if p not in files]
-    if mode == 'omission':
-        omissions.append({'path': files[0], 'reason': 'unsupported_language'})
-    report = {'schema': 'membrane.blueprint.v1', 'kind': 'findings.get', 'freshness': 'current',
-        'generationId': gen if mode != 'different' else 'different', 'root': root,
-        'coverage': {'filesParsed': len(files), 'filesScanned': len(paths), 'omissionCount': len(omissions)},
-        'findings': findings, 'omissions': omissions, 'perFileContentHashes': {p: 'xxh128:fixture' for p in paths}}
-    if mode == 'missing':
-        report.pop('findings')
-    if mode == 'partial':
-        report['perFileContentHashes'].pop(files[0])
-    if mode == 'garbage':
-        print('not json'); sys.exit(0)
-    print(json.dumps(report))
+    f.write('check ' + os.getcwd() + '\n')
+why = {'wrong': 'freshness: the graph is of another commit', 'stale': 'freshness: stale',
+       'unobserved': 'freshness: the tree was not observed', 'different': 'freshness: two generations',
+       'omission': 'coverage: a file it must cover is omitted', 'missing': 'findings: not reported',
+       'partial': 'coverage: a file has no content hash', 'garbage': 'answer: not readable',
+       'finding': 'findings: fixture unresolved reference'}.get(mode)
+if why:
+    print('blueprint: ' + why)
+    sys.exit(1)
+print('blueprint: fresh, complete, clean, no findings')
 """
 
     def blueprint_repo(self):
-        self.provider = os.path.join(self.tmp, "membrane" + (".py" if os.name == "nt" else ""))
+        self.provider = os.path.join(self.tmp, "membrane.py")
         with open(self.provider, "w") as fh:
             fh.write(self.PROVIDER)
-        os.chmod(self.provider, 0o755)
-        program, tool_files = self.provider, [self.provider]
-        if os.name == "nt":
-            # Windows starts a program, not a script with a first line naming
-            # its interpreter. A one-line command file starts the same recorded
-            # provider, and both files are what decides its answer.
-            program = os.path.join(self.tmp, "membrane.cmd")
-            with open(program, "w") as fh:
-                fh.write('@"%s" "%s" %%*\n' % (sys.executable, self.provider))
-            tool_files = [program, self.provider]
         self.mode = os.path.join(self.tmp, "membrane.mode")
         self.calls = os.path.join(self.tmp, "membrane.calls")
         self.set_mode("ok")
         self.write("app/a.ts", "export const a = 1;\n")
         self.write("README.md", "hello\n")
         self.write("gate.json", json.dumps({
-            "blueprint": {"argv": [program, "blueprint"], "tool_files": tool_files,
-                          "extensions": [".ts"], "timeout_s": 20},
-            "checks": [{"id": "ok", "cmd": "%s -c pass" % PY}],
+            "fingerprints": ["%s -c \"import hashlib; print(hashlib.sha256(open(r'%s', 'rb').read()).hexdigest())\""
+                             % (PY, self.provider)],
+            "checks": [{"id": "ok", "cmd": "%s -c pass" % PY},
+                       {"id": "blueprint", "reads": ["."], "cmd": '%s "%s"' % (PY, self.provider)}],
             "workspaces": [{"id": "ws", "dir": "app", "reads": ["app"],
                             "b": ['%s -c "open(\'../../../compiled\', \'a\').write(\'x\')"' % PY]}]}))
         return self.commit_all("blueprint fixture")
@@ -2056,35 +2029,34 @@ else:
         return [l.split()[0] for l in self.read(self.calls).splitlines()] if os.path.exists(self.calls) else []
 
     def row(self, reply):
-        return [c for c in reply["class_a"]["checks"] if c["id"] == "blueprint:structural"][0]
+        return [c for c in reply["class_a"]["checks"] if c["id"] == "blueprint"][0]
 
-    def test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes(self):
+    def test_a_declared_graph_check_passes_is_reused_and_is_asked_again_when_a_file_changes(self):
         sha = self.blueprint_repo()
         self.start_services(broker=False)
         code, reply = self.run_json("check")
         self.assertEqual((code, self.row(reply)["status"]), (0, "pass"), reply)
-        self.assertEqual(self.asked(), ["status", "findings"])
+        self.assertEqual(self.asked(), ["check"])
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "cached")
-        self.assertEqual(self.asked(), ["status", "findings"])          # not asked again
+        self.assertEqual(self.asked(), ["check"])                       # not asked again
         code, out = self.gate("verdict-path", self.repo)
         scans = util.read_json(out.strip().replace("{commit}", sha))["scans"]
-        self.assertIn({"id": "blueprint:structural", "status": "pass"}, scans)
-        # The review's finding: a changed tsconfig.json changes Blueprint's
-        # answer, so a stored pass must not outlive it. Any change to the
-        # commit asks again, covered file or not.
+        self.assertIn({"id": "blueprint", "status": "pass"}, scans)
+        # A changed tsconfig.json changes the graph's answer, so a stored pass
+        # must not outlive it: the check reads the whole commit.
         self.write("tsconfig.json", '{"compilerOptions": {"strict": true}}\n')
         self.commit_all("configuration")
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")
-        self.assertEqual(self.asked(), ["status", "findings"] * 2)
+        self.assertEqual(self.asked(), ["check"] * 2)
         self.write("app/a.ts", "export const a = 2;\n")
         self.commit_all("a covered file")
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")
-        self.assertEqual(self.asked(), ["status", "findings"] * 3)
+        self.assertEqual(self.asked(), ["check"] * 3)
 
-    def test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built(self):
+    def test_a_declared_graph_check_refuses_what_the_row_refused_and_nothing_is_built(self):
         self.blueprint_repo()
         self.start_services()
         for mode in ("wrong", "stale", "unobserved", "different", "omission", "missing",
@@ -2096,7 +2068,7 @@ else:
                 code, reply = self.run_json("b")
                 self.assertEqual((code, reply["status"], reply["jobs"]), (1, "class-a-failed", []), mode)
                 self.assertEqual(self.row(reply)["status"], "fail")
-                self.assertIn("Blueprint:", self.row(reply)["tail"])
+                self.assertIn("blueprint:", self.row(reply)["tail"])
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "compiled")))
         self.assertEqual(os.listdir(util.p("queue")), [])
         # a changed tool is a changed answer: the stored pass is not reused
@@ -2108,14 +2080,14 @@ else:
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")              # asked again, not "cached"
 
-    def test_blueprint_reads_the_gates_copy_when_the_folder_has_unsaved_edits(self):
+    def test_a_declared_graph_check_reads_the_gates_copy_when_the_folder_has_unsaved_edits(self):
         self.blueprint_repo()
         self.start_services(broker=False)
         with open(os.path.join(self.repo, "app", "a.ts"), "w") as fh:
             fh.write("an unsaved edit\n")
         code, reply = self.run_json("check")
         self.assertEqual((code, self.row(reply)["status"]), (0, "pass"), reply)
-        roots = {l.split()[1] for l in self.read(self.calls).splitlines()}
+        roots = {l.split(None, 1)[1] for l in self.read(self.calls).splitlines()}
         self.assertEqual(len(roots), 1)
         self.assertNotEqual(os.path.realpath(roots.pop()), os.path.realpath(self.repo))
         self.assertEqual(self.read(os.path.join(self.repo, "app", "a.ts")), "an unsaved edit\n")

@@ -30,7 +30,7 @@ func sortedPairs(inputs [][2]string) [][2]string {
 
 func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	schema := keySchema
-	if kind == "check" || kind == "files" || kind == "blueprint" || kind == "setup" || kind == "test" {
+	if kind == "check" || kind == "files" || kind == "setup" || kind == "test" {
 		schema = 4
 	}
 	return digestOf(struct {

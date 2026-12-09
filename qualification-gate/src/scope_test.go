@@ -166,8 +166,8 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 		// the broker, for what a dead runner left behind: once for its
 		// build step, once for its test step
 		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
-		// a short question to a tool (a version command, a Blueprint
-		// query) that gives no answer in its time
+		// a short question to a tool (a version command) that gives no
+		// answer in its time
 		"run.go kills a process": {count("run.go", "Process.Kill()"), 1},
 		// the cancel file is looked for in one place, and honoured in one
 		"run.go asks whether the job was cancelled":    {count("run.go", "if cancelAsked()"), 1},
