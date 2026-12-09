@@ -285,8 +285,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		switch {
 		case failed:
 			entry["status"] = "not-run"
-		case !step.Run:
-			entry["status"] = "cached"
+		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
+			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
 		default:
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
 			if moved := copyIdentity(sha, src, filepath.Join(base, "index")); moved != "" {
@@ -393,7 +393,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			if ok {
-				cachePut(step.Key, step.Class, ws.ID, sha, seconds, step.Cmd, step.Inputs, step.Extra)
+				cachePut(step.Key, step.Class, ws.ID, sha, str(job, "id"), seconds, step.Cmd, step.Inputs, step.Extra)
 				entry["status"] = "pass"
 			} else {
 				failed = true

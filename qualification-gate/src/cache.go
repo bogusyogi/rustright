@@ -54,8 +54,8 @@ func cacheGet(k string) bool {
 	return record != nil && str(record, "status") == "pass"
 }
 
-func cachePut(k, kind, ident, commit string, seconds float64, cmd string, inputs [][2]string, extra any) {
-	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident,
+func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
+	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident, "job": job,
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
 	cacheNote(kind, ident, cmd, inputs, extra)
 }

@@ -827,6 +827,27 @@ class SignedReceipts(t.Base):
         code, answer = self.verify(pins, job, nonce="ab" * 32)
         self.assertEqual((code, answer["ok"]), (0, True), answer)
 
+    def test_a_receipt_names_the_job_that_passed_each_step_it_reused(self):
+        # SSOT D10: the gate checks no signature itself. A reused step is
+        # named with the job whose receipt passed it, so admission can follow
+        # the chain to a signed run of that step.
+        self.make_toy()
+        pins = self.enrol()
+        self.start_services()
+        code, reply = self.run_json("b", "--workspace", "ws1", "--nonce", "ab" * 32)
+        first = reply["jobs"][0]["job"]
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", "ba" * 32)
+        second = reply["jobs"][0]["job"]
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        steps = {s["name"]: s for s in results[0]["provenance"]["payload"]["result"]["steps"]}
+        self.assertEqual((steps["b:1"]["status"], steps["b:1"].get("passedIn")), ("cached", first))
+        self.assertEqual([s.get("passedIn") for s in steps.values() if s["status"] != "cached"], [None] * (len(steps) - 1))
+        code, answer = self.verify(pins, second, nonce="ba" * 32)
+        self.assertEqual((code, answer["ok"]), (0, True), answer)
+
     def test_a_receipt_still_verifies_after_another_request_and_a_trim(self):
         # DECISIONS.md G4, on the cross-check with RightKit's
         # shadow consumer: the Class A verdict a receipt names is written once,

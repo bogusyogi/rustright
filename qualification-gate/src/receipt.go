@@ -255,6 +255,9 @@ func attest(job, result M) error {
 	steps, unchanged := []any{}, str(result, "snapshot") != ""
 	for _, step := range objs(result["steps"]) {
 		steps = append(steps, M{"name": str(step, "name"), "status": str(step, "status"), "inputs": str(step, "key")})
+		if in := str(step, "passed_in"); in != "" {
+			steps[len(steps)-1].(M)["passedIn"] = in
+		}
 		unchanged = unchanged && str(step, "reason") != "edited-the-commit"
 	}
 	// The copy every step ran in, and whether each step left it as the

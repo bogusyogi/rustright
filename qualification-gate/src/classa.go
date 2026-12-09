@@ -565,7 +565,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			} else {
 				entry["why"] = whyMissed("check", check.ID, check.Cmd, item.inputs, item.extra)
 				if passed {
-					cachePut(item.key, "check", check.ID, sha, got.seconds, check.Cmd, item.inputs, item.extra)
+					cachePut(item.key, "check", check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
 				}
 			}
 			if files := edited[check.ID]; files != nil {
@@ -602,7 +602,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			if why != "" {
 				row["status"], row["tail"] = "fail", "Blueprint: "+why
 			} else {
-				cachePut(bp.key, "blueprint", blueprintRow, sha, seconds, strings.Join(cfg.Blueprint.Argv, " "), bp.inputs, bp.extra)
+				cachePut(bp.key, "blueprint", blueprintRow, sha, "", seconds, strings.Join(cfg.Blueprint.Argv, " "), bp.inputs, bp.extra)
 			}
 		}
 		ordered = append(ordered, row)
