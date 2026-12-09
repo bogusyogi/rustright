@@ -1901,9 +1901,12 @@ fn main() {
         # With them: one each while both jobs run, two for the one that is
         # left when the other has ended. Never more than the budget (D41).
         self.assertEqual(peak, 2)
+        # Both waited together, so each has its place from the start: they
+        # build side by side for most of the time either of them takes.
         spans = [(r["started"], r["ended"]) for r in results]
-        self.assertTrue(spans[0][0] < spans[1][1] and spans[1][0] < spans[0][1],
-                        "the two jobs did not run at the same time")
+        both = min(end for _, end in spans) - max(start for start, _ in spans)
+        self.assertGreater(both, 0.5 * min(end - start for start, end in spans),
+                           "the two jobs did not build side by side: %s" % spans)
 
 
 class Consolidation(Base):
