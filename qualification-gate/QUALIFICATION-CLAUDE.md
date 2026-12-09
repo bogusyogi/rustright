@@ -29,7 +29,7 @@ gate is built, not by adding a case to it. `lab/README.md` has the details.
 | compiled what plain Cargo did not | 21 | the full rebuilds that followed those stops |
 | ran steps again with nothing changed | 3 | after a tool rewrote its own scratch file in the build folder |
 
-Under those numbers, and one more event added later, were five causes.
+Under those numbers, and two found later by running one event many times, were six causes.
 
 1. **The allowance could be passed.** Every job drew from one shared pool, and
    each job's Cargo also runs one compiler without asking. A budget of one ran
@@ -53,10 +53,15 @@ Under those numbers, and one more event added later, were five causes.
    answered from what was stored every day since was deleted whole, and its
    next request ran every step and compiled everything again.
 
+6. **A job whose runner was killed was refused once when asked again.** The
+   compile that was cut off had left its notes newer than what it was built
+   from, so the audit saw a rebuild with no reason. Four of sixteen killed
+   jobs were refused on the retry.
+
 Everything else the lab tried held at `58fb676`: edits, documents-only and
 empty commits, tags, going back and forward, a lost program, a damaged stored
 package, a declared variable, a failing Class A, a new build of the gate,
-queueing, cancelling and a killed runner.
+queueing and cancelling.
 
 ## What changed in the gate
 
@@ -75,8 +80,11 @@ Each is described in `ARCHITECTURE.md`.
    what embeds it is expected.
 5. **`gate trim` goes by the last use.** What a request relied on is marked as
    used that day.
+6. **A step that never ends leaves no audit mark.** The mark of what a step
+   last passed with is taken away when the step starts and written when it
+   passes, so a retry after a killed runner is not judged by it.
 
-Production Go is 7,099 lines of the 7,100 cap. No command, setting or
+Production Go is 7,098 lines of the 7,100 cap. No command, setting or
 step-list key was added or removed.
 
 ## What is shown, and where
@@ -86,7 +94,7 @@ step-list key was added or removed.
 | The lab, 20 seeds of 10 events, this branch | Linux, two cores, local | see "Results" below |
 | The lab, 12 seeds | Linux, Windows, macOS, hosted runners (CI job `lab`) | see "Results" below |
 | Unit tests | local, and CI | pass |
-| Acceptance suite, 149 cases | Linux local, and CI on three systems | see "Results" below |
+| Acceptance suite, 150 cases | Linux local, and CI on three systems | see "Results" below |
 | The repository's sample workspace (`sample-app/qualify.py`) | Linux local, and CI on three systems | see "Results" below |
 | Mutation check | Linux local, and CI | see "Results" below |
 

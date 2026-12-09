@@ -57,6 +57,7 @@ mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif fals
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
 mutate same-output-dependency standin.go 's/ok \&\& (!found || when.After(latest)) {/ok \&\& false \&\& (!found || when.After(latest)) {/' TestACrateRecompiledToTheSameBytesStillCountsAsRebuilt unit
 mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
+mutate unfinished-step-keeps-its-mark broker.go 's/^\t\t\t\tdelete(marks, stepIdentity(ws.ID, step))$/\t\t\t\t_ = marks/' AStepThatNeverEnds.test_a_step_has_no_audit_mark_while_it_runs
 mutate failed-compile-keeps-its-mark audit.go 's/^\tif delete(marks, ident); passed {$/\tif passed {/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
 mutate surprise-keeps-the-other-marks audit.go 's/_ = writeJSON(marksPath, M{})/delete(marks, ident); _ = writeJSON(marksPath, marks)/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs

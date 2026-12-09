@@ -325,6 +325,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			remove(cachePath(step.Key))
 			before, _ := fileEvidence(target, false) // what is there before the step: not its products
 			want, lease := expected(base, ws, step), env["GATE_LEASE"]
+			if marks := readJSON(marksFile(base, ws.ID)); marks != nil { // a step that never ends leaves no mark: the next run is not judged by it
+				delete(marks, stepIdentity(ws.ID, step))
+				_ = writeJSON(marksFile(base, ws.ID), marks)
+			}
 			if why := sealedSigner(step); why != "" {
 				entry["status"], entry["reason"], entry["tail"] = "fail", "not-the-sealed-signer", why
 				report = append(report, entry)

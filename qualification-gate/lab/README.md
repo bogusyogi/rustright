@@ -46,7 +46,11 @@ Every world has, in small, the shapes the gate has met in real work:
 - two workspaces that share a crate by path (most seeds);
 - a procedural macro;
 - a build script that reads a folder and a declared variable;
-- a build script that watches the commit (some seeds);
+- a build script that watches the commit (some seeds). Such a crate, and what
+  is built from it, rebuilds whenever the gate's copy moves to another commit,
+  also for a commit no step reads. That is the app's doing (`DECISIONS.md`,
+  G14), and the lab does not count those rebuilds against the gate; it still
+  holds that nothing stale is kept and that the gate does not refuse them;
 - a setup step that generates a file a crate embeds, as a frontend build does;
 - a doctest, a crate used only by another crate's tests, a feature, an example,
   an integration test;

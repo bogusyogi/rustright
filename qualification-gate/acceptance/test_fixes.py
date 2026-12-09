@@ -1859,6 +1859,42 @@ class WaitingNotRefusing(t.Base):
         self.wait(second)
 
 
+class AStepThatNeverEnds(t.Base):
+    """A runner killed in the middle of a step never reports on it. What the
+    step last passed with must not be what the next run is judged by: an
+    interrupted compile leaves the target as the audit's record does not say,
+    and the retry was refused as an unexpected rebuild (found by the lab)."""
+
+    STEP = t.LEDGER_PY + """print("       Fresh thing v0.1.0 (/somewhere/thing)")
+append_event({"kind": "step", "label": "started"})
+hold = os.environ["GATE_TEST_LEDGER"] + ".hold"
+while os.path.exists(hold):
+    time.sleep(0.05)
+"""
+
+    def test_a_step_has_no_audit_mark_while_it_runs(self):
+        self.write("tools/fresh.py", self.STEP)
+        self.write("src.txt", "one\n")
+        self.write("gate.json", json.dumps({"checks": [{"id": "ok", "cmd": "%s -c pass" % t.PY}],
+                                            "workspaces": [{"id": "ws", "dir": ".", "b": ["%s tools/fresh.py" % t.PY]}]}))
+        self.commit_all("a step that reports what cargo would")
+        self.start_services()
+        self.full_pass("b")
+        marks = util.p("builds", t.commit.repo_key(self.repo), "ws", "ws", "audit", "ws.json")
+        self.assertEqual(len(util.read_json(marks)), 1)          # it passed: its mark is there
+        self.write("src.txt", "two\n")
+        self.commit_all("another commit")
+        open(self.ledger + ".hold", "w").close()
+        open(self.ledger, "w").close()
+        code, reply = self.run_json("b")
+        self.wait_for(lambda: self.ledger_lines("step"))         # the step is running
+        self.assertEqual(util.read_json(marks), {})              # and nothing says it passed
+        os.remove(self.ledger + ".hold")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
+        self.assertEqual(len(util.read_json(marks)), 1)
+
+
 class EachStepItsOwn(t.Base):
     """A change voids only the steps it bears on (GPT-17; D11, D15)."""
 

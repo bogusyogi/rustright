@@ -383,16 +383,27 @@ class Lab:
                 return False
             got = {**again, "wrote": {ws: got["wrote"].get(ws, set()) | again["wrote"].get(ws, set()) for ws in again["wrote"]},
                    "starts": got["starts"] + again["starts"]}
-        for ws in sorted(want):
-            ours = got["wrote"].get(ws, set())
-            if ours - want[ws]:
-                self.found("extra-compile", "%s: the gate had these written and plain Cargo did not: %s" % (ws, sorted(ours - want[ws])))
-            if want[ws] - ours:
-                self.found("stale-kept", "%s: plain Cargo wrote these and the gate did not: %s" % (ws, sorted(want[ws] - ours)))
+        self.compare(want, got["wrote"])
         self.common(got)
         if programs:
             self.programs(got)
         return True
+
+    def compare(self, want, wrote):
+        """What the gate had written against what plain Cargo wrote, workspace by workspace."""
+        theirs = set()
+        if self.world.watches_commit:
+            # A crate whose build script watches the commit, and what is built from it, rebuilds
+            # whenever the gate's copy moves to another commit. That is the app's doing (G14): a
+            # commit no step reads still moves what such a script watches. Not counted as the gate's.
+            theirs = self.world.users("stamp") | {"it", "show", "build_script_build"}
+        for ws in sorted(want):
+            ours = wrote.get(ws, set())
+            extra = {u for u in ours - want[ws] if u[1] not in theirs}
+            if extra:
+                self.found("extra-compile", "%s: the gate had these written and plain Cargo did not: %s" % (ws, sorted(extra)))
+            if want[ws] - ours:
+                self.found("stale-kept", "%s: plain Cargo wrote these and the gate did not: %s" % (ws, sorted(want[ws] - ours)))
 
     def common(self, got):
         in_tests = sorted({s["crate"] for s in got["starts"] if s["lane"] == "test"})
@@ -709,12 +720,7 @@ class Lab:
                 return
             merged = {**again2, "wrote": {ws: merged["wrote"].get(ws, set()) | again2["wrote"].get(ws, set()) for ws in again2["wrote"]},
                       "starts": merged["starts"] + again2["starts"]}
-        for ws in sorted(want):
-            ours = merged["wrote"].get(ws, set())
-            if ours - want[ws]:
-                self.found("extra-compile", "%s: the gate had these written and plain Cargo did not: %s" % (ws, sorted(ours - want[ws])))
-            if want[ws] - ours:
-                self.found("stale-kept", "%s: plain Cargo wrote these and the gate did not: %s" % (ws, sorted(want[ws] - ours)))
+        self.compare(want, merged["wrote"])
         self.common(merged)
         self.programs(merged)
         self.again(sha)
