@@ -351,3 +351,11 @@ func truthy(v any) bool {
 }
 
 func copyMap(m M) M { return maps.Clone(m) }
+
+// touch marks paths as used now; it is true so it can end a condition.
+func touch(paths ...string) bool {
+	for _, path := range paths {
+		_ = os.Chtimes(path, time.Now(), time.Now())
+	}
+	return true
+}

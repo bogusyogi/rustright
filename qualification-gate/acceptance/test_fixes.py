@@ -163,6 +163,32 @@ class Fixes(t.Base):
         self.full_pass("build")
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
 
+    def test_trim_keeps_what_was_reused_lately_however_old_it_was_written(self):
+        # A pass answered from the store is a use: trim judges by last use,
+        # so a build in daily use is never removed for having been written long ago.
+        self.make_toy()
+        self.start_services()
+        self.full_pass("build")
+        # Everything the gate keeps is made a month old, except what is in the
+        # targets and copies themselves, whose times are part of what reuse checks.
+        old = time.time() - 30 * 86400
+        for root in ("jobs", "cache", "verdicts", "artifacts"):
+            for folder, dirs, files in os.walk(util.p(root)):
+                for name in dirs + files:
+                    os.utime(os.path.join(folder, name), (old, old))
+        rkey = t.commit.repo_key(self.repo)
+        for ws in ("ws1", "ws2"):
+            for path in (util.p("builds", rkey, "target", ws, ".gate-last-built.json"), util.p("builds", rkey, "ws", ws)):
+                os.utime(path, (old, old))
+        code, again = self.run_json("build")
+        self.assertEqual((again["status"], again.get("jobs")), ("pass", []), again)
+        self.stop_services()
+        code, out = self.gate("trim")
+        self.assertEqual(code, 0, out)
+        self.start_services()
+        code, again = self.run_json("build")
+        self.assertEqual((again["status"], again.get("jobs")), ("pass", []), again)
+
     def test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice(self):
         # G2: each check runs once in a request. When files were edited, every
         # check of that run fails and stores no pass; none is run again to
