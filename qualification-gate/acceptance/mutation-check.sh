@@ -89,6 +89,9 @@ mutate request-ignores-trim pipeline.go 's/} else if lockHeld(trimLock()) {/} el
 mutate trim-ignores-requests trim.go 's/+len(namesIn(p("requests"), ".req.json"))//' TestTrimAndARequestNeverRunTogether unit
 # A dead runner's process group was killed by number alone; after a restart the number can be anyone's.
 mutate group-killed-on-any-boot broker.go 's/pid > 0 \&\& str(state, "boot") == bootID() \&\& groupAlive/pid > 0 \&\& groupAlive/' TestAGroupNumberFromAnotherBootIsNeverKilled unit
+# A process that left its step's group (setsid) outlived the step.
+mutate escapees-outlive-the-step proc_unix.go 's/^func (t \*procTree) close() { endEscapees() }$/func (t *procTree) close() {}/' TestAProcessThatLeavesItsStepsGroupEndsWithTheStep unit
+mutate runner-helpers-ended-too proc_linux.go 's/ \&\& f\[3\] != self\[3\]//' TestAProcessThatLeavesItsStepsGroupEndsWithTheStep unit
 mutate live-runner-read-as-dead broker.go 's/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate result-read-before-the-lock broker.go 's/^\t\tstarted, _ := num(state, "started")$/\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) { remove(runningFile(jobID)); continue }\n\t\tstarted, _ := num(state, "started")/;s/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit

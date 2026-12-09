@@ -200,6 +200,7 @@ func ownershipMode() string {
 func groupAlive(pid int) bool { return false }
 func bootID() string          { return "" } // Job Objects end a step's processes; nothing is killed by number
 func endGroup(pid int)        {}
+func becomeReaper()           {} // the Job Object holds every descendant
 
 // spawnDetached starts a process that keeps running if its parent dies.
 // The returned channel is closed when it exits.

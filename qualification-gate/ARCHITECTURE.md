@@ -34,7 +34,13 @@ record, and jobs whose runner is gone are recorded as `interrupted`. It refuses
 the home only while a runner is still alive in it.
 
 Every command the gate starts belongs to it with everything that command
-starts: a process group on Linux and macOS, a Job Object on Windows. When the
+starts, with one gap on macOS. On Windows it is a Job Object, and a step runs
+only once the job owns it. On Linux and macOS it is a process group; on Linux
+the runner is also its steps' subreaper, so a process that leaves the group
+(a new session, a daemon) is still the runner's and is ended with the step
+while the runner lives.
+macOS has no subreaper: there a process that leaves the group and outlives
+its parent is not ended, and the receipt's `contained` says so. When the
 command ends, hits its time cap or is cancelled, or when its runner dies,
 whatever is left of it is ended. Where Windows gives no Job Object, nothing is
 started and jobs are refused (`no-process-ownership`).

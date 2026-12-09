@@ -159,6 +159,10 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 	for what, pair := range map[string][2]int{
 		// runLogged, after a step has exited or hit its cap
 		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 1},
+		// on Linux, when the step's tree is closed, after the step has
+		// ended: what left the step's group and is now the runner's
+		"proc_unix.go ends escapees on close": {count("proc_unix.go", "close() { endEscapees() }"), 1},
+		"proc_linux.go kills a process":       {count("proc_linux.go", "syscall.Kill("), 1},
 		// the broker, for what a dead runner left behind: once for its
 		// build step, once for its test step
 		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
@@ -175,7 +179,7 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 		}
 	}
 	for name, text := range files {
-		if name == "proc_unix.go" || name == "proc_windows.go" || name == "run.go" || name == "broker.go" {
+		if name == "proc_unix.go" || name == "proc_linux.go" || name == "proc_windows.go" || name == "run.go" || name == "broker.go" {
 			continue
 		}
 		for _, needle := range []string{"endGroup(", "endAll(", "Process.Kill", "syscall.Kill", "taskkill", "os.Exit(1)"} {

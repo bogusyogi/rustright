@@ -816,6 +816,7 @@ func cliMain(args []string) int {
 		if len(rest) != 1 {
 			return exitUsage
 		}
+		becomeReaper()
 		return runJob(rest[0])
 	case "_inspect":
 		return cmdInspect(rest)
