@@ -67,8 +67,15 @@ func signedJob(t *testing.T) (M, pins, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := M{"id": "job-1", "repo": t.TempDir(), "repo_key": "abc", "commit": strings.Repeat("c", 40), "workspace": "ws", "to": "build",
-		"steps_digest": "dd", "nonce": strings.Repeat("n", 64)}
+	r := newRepo(t)
+	r.write("a.txt", "a\n")
+	sha := r.commit()
+	verdict, err := writeVerdict("abc", sha, r.git("rev-parse", sha+"^{tree}"), "dd", M{"status": "pass", "checks": []M{{"id": "c", "status": "pass"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := M{"id": "job-1", "repo": r.dir, "repo_key": "abc", "commit": sha, "workspace": "ws", "to": "build",
+		"steps_digest": "dd", "nonce": strings.Repeat("n", 64), "class_a_sha256": verdict}
 	if !finishJob(job, M{"status": "pass", "steps": []M{{"name": "build:1", "status": "pass", "key": "k1"}}}, now()) {
 		t.Fatal("no result written")
 	}
@@ -198,5 +205,27 @@ func TestAKeyFolderTheGateCanWriteIsNotSignedFrom(t *testing.T) {
 	}
 	if err := attest(M{"id": "j"}, M{"status": "pass"}); err == nil {
 		t.Fatal("a result was attested from a writable key folder")
+	}
+}
+
+// A receipt is not signed with empty Class A fields: a commit whose tree
+// cannot be read, or a job without the verdict it was admitted on, fails.
+func TestAReceiptIsNotSignedWithoutItsTreeOrItsVerdict(t *testing.T) {
+	signedJob(t) // enrols this home
+	r := newRepo(t)
+	r.write("a.txt", "a\n")
+	sha := r.commit()
+	verdict, _ := writeVerdict("abc", sha, "t", "dd", M{"status": "pass", "checks": []M{}})
+	for name, job := range map[string]M{
+		"no tree":         {"id": "j2", "repo": t.TempDir(), "repo_key": "abc", "commit": sha, "class_a_sha256": verdict},
+		"no verdict":      {"id": "j3", "repo": r.dir, "repo_key": "abc", "commit": sha},
+		"another verdict": {"id": "j4", "repo": r.dir, "repo_key": "abc", "commit": sha, "class_a_sha256": strings.Repeat("0", 64)},
+	} {
+		if err := attest(job, M{"status": "pass"}); err == nil {
+			t.Errorf("%s: signed", name)
+		}
+	}
+	if err := attest(M{"id": "j5", "repo": r.dir, "repo_key": "abc", "commit": sha, "class_a_sha256": verdict}, M{"status": "pass"}); err != nil {
+		t.Fatal(err)
 	}
 }

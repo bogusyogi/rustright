@@ -119,7 +119,7 @@ mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_st
 # Item 3 of 7 December: what the receipt contract's consumers compare.
 mutate receipt-in-the-gates-own-words receipt.go 's/"pass": "SUCCEEDED"/"pass": "pass"/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 mutate snapshot-said-unchanged-after-an-edit receipt.go 's/unchanged = unchanged \&\& str(step, "reason") != "edited-the-commit"/unchanged = true/' SignedReceipts.test_a_step_that_edits_the_commit_is_signed_as_having_changed_it
-mutate class-a-verdict-not-bound receipt.go 's/"classASha256": either(err == nil, digest, "")/"classASha256": either(err == nil, sha256Hex(raw[:0]), "")/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
+mutate class-a-verdict-not-bound receipt.go 's/"classA": verdict, "classASha256": digest}/"classA": verdict, "classASha256": sha256Hex(nil)}/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 # RR-7 (a) and (b): native build tools.
 mutate native-tool-without-a-lease native.go 's/^\t\tif why != "" {$/\t\tif false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
@@ -146,6 +146,9 @@ mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(la
 mutate stored-output-mode-ignored pipeline.go 's/^\t\t\tvalue += ":" + info.Mode().String()$/\t\t\t_ = info/' TestAStoredOutputThatLostItsModeIsNotReused unit
 mutate output-links-dropped broker.go 's/^\t\t\t\terr = os.Symlink(link, target)$/\t\t\t\terr = copyFile(path, target+link[:0])/' TestLinksInAStoredOutputStayLinks unit
 mutate per-file-check-skipped-after-setup classa.go 's/^\t\t\t\titem.todo = append(item.todo, pair\[0\])$/\t\t\t\t_ = pair/' WhatSetupLeftIsChecked.test_a_per_file_check_runs_on_every_file_again_when_its_setup_runs_again
+mutate verdict-read-at-completion receipt.go 's|^\tdigest := str(job, "class_a_sha256")$|\tdigest := sha256Hex([]byte(readText(p("verdicts", str(job, "repo_key"), str(job, "commit")+".json"))))|' SignedReceipts.test_a_receipt_names_the_class_a_verdict_its_job_was_admitted_on
+mutate receipt-signed-without-its-tree receipt.go 's/^\t\treturn fmt.Errorf("the commit.s tree cannot be read: %v", err)$/\t\t_ = err/' TestAReceiptIsNotSignedWithoutItsTreeOrItsVerdict unit
+mutate receipt-signed-without-its-verdict receipt.go 's/err != nil || digest == "" || sha256Hex(raw) != digest {/false \&\& (err != nil || digest == "" || sha256Hex(raw) != digest) {/' TestAReceiptIsNotSignedWithoutItsTreeOrItsVerdict unit
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit

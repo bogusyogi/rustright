@@ -248,7 +248,10 @@ func attest(job, result M) error {
 		return fmt.Errorf("this machine is enrolled and its receipt key cannot be used: %v", err)
 	}
 	host, _ := os.Hostname()
-	tree, _ := treeOf(str(job, "repo"), str(job, "commit"))
+	tree, err := treeOf(str(job, "repo"), str(job, "commit"))
+	if err != nil {
+		return fmt.Errorf("the commit's tree cannot be read: %v", err)
+	}
 	steps, unchanged := []any{}, str(result, "snapshot") != ""
 	for _, step := range objs(result["steps"]) {
 		steps = append(steps, M{"name": str(step, "name"), "status": str(step, "status"), "inputs": str(step, "key")})
@@ -256,17 +259,14 @@ func attest(job, result M) error {
 	}
 	// The copy every step ran in, and whether each step left it as the
 	// commit (checked after each step that ran); and the Class A verdict
-	// the job was admitted on, by its digest. The receipt names a copy kept
-	// at a path keyed by that digest: written once, never rewritten, and kept
-	// by gate trim while this receipt is.
-	raw, err := os.ReadFile(p("verdicts", str(job, "repo_key"), str(job, "commit")+".json"))
-	digest := either(err == nil, sha256Hex(raw), "")
+	// the job was admitted on, by the digest it carries (writeVerdict).
+	digest := str(job, "class_a_sha256")
 	verdict := p("verdicts", str(job, "repo_key"), str(job, "commit"), digest+".json")
-	if err == nil && !exists(verdict) {
-		err = writeBytes(verdict, raw)
+	if raw, err := os.ReadFile(verdict); err != nil || digest == "" || sha256Hex(raw) != digest {
+		return fmt.Errorf("the Class A verdict the job was admitted on cannot be read")
 	}
 	gate := M{"commit": str(job, "commit"), "tree": tree, "snapshot": str(result, "snapshot"), "snapshotUnchanged": unchanged,
-		"classA": either(err == nil, verdict, ""), "classASha256": either(err == nil, digest, "")}
+		"classA": verdict, "classASha256": digest}
 	ms := func(v any) any {
 		if f, ok := v.(float64); ok {
 			return int64(f * 1000)

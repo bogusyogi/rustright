@@ -4,6 +4,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -230,24 +231,33 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce string) string {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string) string {
 	id := newID()
-	_ = writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha,
-		"workspace": wsID, "to": to, "steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce})
+	_ = writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
+		"steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce, "class_a_sha256": verdict})
 	return id
 }
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
-// reads as R0.
-func writeVerdict(rkey, sha, tree, policy string, classA M) error {
+// reads as R0, and a copy at a path keyed by its digest: written once, never
+// rewritten, and kept by gate trim while a receipt names it. Returns the
+// digest, which the jobs admitted on it carry to their receipts.
+func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	scans := []M{}
 	for _, check := range classA["checks"].([]M) {
 		scans = append(scans, M{"id": check["id"], "status": either(check["status"] == "pass" || check["status"] == "cached", "pass", "fail")})
 	}
 	status := either(classA["status"] == "pass", "pass", "fail")
-	return writeJSON(p("verdicts", rkey, sha+".json"), M{
+	raw, _ := json.MarshalIndent(M{
 		"schema": "rightkit.class-a-verdict/1", "scanCount": len(scans), "policyDigest": policy, "producer": "simple-gate", "commit": sha, "tree": tree, "repoKey": rkey,
-		"workspace": ".", "status": status, "scans": scans, "written_at": now()})
+		"workspace": ".", "status": status, "scans": scans, "written_at": now()}, "", " ")
+	digest, kept := sha256Hex(raw), p("verdicts", rkey, sha, sha256Hex(raw)+".json")
+	if !exists(kept) {
+		if err := writeBytes(kept, raw); err != nil {
+			return "", err
+		}
+	}
+	return digest, writeBytes(p("verdicts", rkey, sha+".json"), raw)
 }
 
 // pipelineRun is one request: check the commit, then queue what still has
@@ -327,7 +337,8 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 	if err != nil {
 		return stop("could not bind Class A to the tree", err)
 	}
-	if err := writeVerdict(rkey, sha, tree, cfg.digest(), classA); err != nil {
+	verdict, err := writeVerdict(rkey, sha, tree, cfg.digest(), classA)
+	if err != nil {
 		return stop("could not persist Class A verdict", err)
 	}
 	if classA["status"] != "pass" {
@@ -374,7 +385,7 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 		return out
 	}
 	for _, item := range todo {
-		id := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce)
+		id := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict)
 		jobs = append(jobs, M{"job": id, "workspace": item.ws, "steps": item.toRun, "new": true})
 	}
 	out["jobs"] = jobs

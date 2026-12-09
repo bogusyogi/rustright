@@ -808,6 +808,25 @@ class SignedReceipts(t.Base):
         code, out = self.gate("verify-receipt", *flat)
         return code, json.loads(out)
 
+    def test_a_receipt_names_the_class_a_verdict_its_job_was_admitted_on(self):
+        sha = self.make_toy()
+        pins = self.enrol()
+        self.start_services(broker=False)
+        verdict = util.p("verdicts", t.commit.repo_key(self.repo), sha + ".json")
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", "ab" * 32)
+        with open(verdict, "rb") as fh:
+            admitted = hashlib.sha256(fh.read()).hexdigest()
+        job = reply["jobs"][0]["job"]
+        time.sleep(0.01)
+        self.run_json("build", "--workspace", "ws2", "--nonce", "ba" * 32)   # writes the commit's verdict again
+        self.start_services(gate=False)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        signed = results[0]["provenance"]["payload"]["gate"]
+        self.assertEqual(signed["classASha256"], admitted, "the receipt names a verdict written after its job was admitted")
+        code, answer = self.verify(pins, job, nonce="ab" * 32)
+        self.assertEqual((code, answer["ok"]), (0, True), answer)
+
     def test_a_receipt_still_verifies_after_another_request_and_a_trim(self):
         # DECISIONS.md G4, on the cross-check with RightKit's
         # shadow consumer: the Class A verdict a receipt names is written once,
