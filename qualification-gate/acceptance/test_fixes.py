@@ -1687,9 +1687,10 @@ class RebuildsTheGateCauses(t.Base):
 
     make_workspace = t.RealCargo.make_workspace
 
-    def edits(self, crate_files):
-        code, out = self.gate("standin", "install")
-        self.assertEqual(code, 0, out)
+    def edits(self, crate_files, standin=True):
+        if standin:
+            code, out = self.gate("standin", "install")
+            self.assertEqual(code, 0, out)
         self.make_workspace()
         for path, text in crate_files.items():
             self.write(path, text)
@@ -1710,6 +1711,13 @@ class RebuildsTheGateCauses(t.Base):
 
     def test_a_build_script_watching_head_rebuilds_on_each_commit_and_is_let_through(self):
         self.edits({"core/build.rs": GIT_WATCH})
+
+    def test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too(self):
+        # With the stand-in, each compile is judged as it starts and the audit
+        # after the step defers to it. Without it, that audit alone must know
+        # the gate rewrote HEAD and GATE_COMMIT.
+        result = self.edits({"core/build.rs": GIT_WATCH}, standin=False)
+        self.assertFalse(result["standin"])
 
     def test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through(self):
         result = self.edits({"core/src/lib.rs": 'pub fn two() -> u32 {\n    2\n}\n\npub fn commit() -> &\'static str {\n'

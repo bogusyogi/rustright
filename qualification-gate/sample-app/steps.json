@@ -24,7 +24,8 @@
         "cargo build --workspace --locked --release --all-targets",
         {"cmd": "cargo build --workspace --locked --release --examples --features app_cli/extra", "systems": ["linux", "macos"]}
       ],
-      "tests": ["cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"]
+      "tests": ["cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests",
+                "cargo build --workspace --locked --release --examples"]
     },
     {
       "id": "tools",

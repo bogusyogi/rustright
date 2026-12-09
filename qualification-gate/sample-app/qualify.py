@@ -8,6 +8,10 @@ built a second time with a feature, as RightKit's are: rustright#5), several
 binaries, and CodeRight's Tauri shape (a cdylib whose dev-dependency changes a
 feature set between the test build and the release build, coderight 928dc407).
 
+The main workspace's last test step builds the examples again without the
+feature: everything is built, so it compiles nothing, but Cargo copies each
+example into place again over the one built with the feature (rustright#5).
+
 The first run is cold: checks, lints, docs, test builds, release builds, tests,
 for both workspaces. The second asks for exactly the same and must run nothing.
 
