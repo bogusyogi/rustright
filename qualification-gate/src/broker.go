@@ -339,7 +339,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		case failed:
 			entry["status"] = "not-run"
 		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
-			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
+			stored := readJSON(cachePath(step.Key)) // the job and the gate that passed it, kept across gate versions (test 4d)
+			entry["status"], entry["passed_in"], entry["passed_by"] = "cached", str(stored, "job"), str(stored, "gate")
 		default:
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
 			if moved := copyIdentity(sha, src); moved != "" {

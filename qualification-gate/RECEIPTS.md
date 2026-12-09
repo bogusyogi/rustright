@@ -98,7 +98,7 @@ The provenance payload:
 | `policy.digest` | The step list in force (the digest the job was queued with) |
 | `policy.toolchain` | Digest of the toolchain fingerprints and declared environment the steps were keyed on |
 | `result.status`, `result.outcome`, `result.exitCode`, `result.reason` | The ending (below): `status` in the contract's words, `outcome` in the gate's |
-| `result.steps[]` | Each step's `name`, `status` (`pass`, `fail`, `cached`, `not-run`) and `inputs` (its cache key). A `cached` step also has `passedIn`: the job that last ran and passed that key on this machine. The gate checks no signature itself (SSOT D10): admission follows `passedIn` to that job's own receipt. A pass stored by a run that signed nothing leads to no receipt |
+| `result.steps[]` | Each step's `name`, `status` (`pass`, `fail`, `cached`, `not-run`) and `inputs` (its cache key). A `cached` step also has `passedIn`: the job that last ran and passed that key on this machine, and `passedBy`: the SHA-256 of the gate program that ran it (empty for a pass stored before 9 December 2026). A pass stays reusable when the gate changes; this names which gate made it. The gate checks no signature itself (SSOT D10): admission follows `passedIn` to that job's own receipt. A pass stored by a run that signed nothing leads to no receipt |
 | `contained` | How the steps' processes were owned: on Linux `process group, and the runner as subreaper`; on macOS `process group: a process that leaves it and outlives its parent is not ended`; on Windows `job object` |
 | `startedMs`, `endedMs` | Times, in integer milliseconds |
 

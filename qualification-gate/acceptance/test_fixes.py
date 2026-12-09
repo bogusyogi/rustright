@@ -9,6 +9,7 @@ Run:  python3 -m unittest discover -s acceptance -v
 import hashlib
 import json
 import os
+import pathlib
 import shutil
 import signal
 import subprocess
@@ -981,6 +982,32 @@ class SignedReceipts(t.Base):
         self.assertEqual([s.get("passedIn") for s in steps.values() if s["status"] != "cached"], [None] * (len(steps) - 1))
         code, answer = self.verify(pins, second, nonce="ba" * 32)
         self.assertEqual((code, answer["ok"]), (0, True), answer)
+
+    def test_a_reused_step_names_the_gate_that_passed_it_after_the_gate_changed(self):
+        # ACCEPTANCE J: a pass stays reusable when the gate changes (test 4d),
+        # and the receipt names, for each reused step, the gate that ran it.
+        # Another build of the gate makes the first pass; the gate under test reuses it.
+        self.make_toy()
+        self.enrol()
+        digest = lambda path: hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+        first, other, self.binary = digest(t.GATE_ALT), digest(self.binary), t.GATE_ALT
+        self.assertNotEqual(first, other)
+        self.start_services()
+        code, reply = self.run_json("b", "--workspace", "ws1", "--nonce", "ab" * 32)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.stop_services()
+        self.binary = t.GATE
+        self.start_services()
+        code, reply = self.run_json("build", "--workspace", "ws1", "--nonce", "ba" * 32)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        payload = results[0]["provenance"]["payload"]
+        steps = {s["name"]: s for s in payload["result"]["steps"]}
+        self.assertEqual((steps["b:1"]["status"], steps["b:1"]["passedBy"]), ("cached", first))
+        self.assertEqual(payload["broker"]["brokerDigest"], other)
+        stored = [util.read_json(os.path.join(d, f)) for d, _, fs in os.walk(util.p("cache")) for f in fs if f.endswith(".json")]
+        self.assertEqual({r.get("gate") for r in stored if r.get("status") == "pass"}, {first, other})
 
     def test_a_receipt_still_verifies_after_another_request_and_a_trim(self):
         # DECISIONS.md G4, on the cross-check with RightKit's
