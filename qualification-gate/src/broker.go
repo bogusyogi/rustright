@@ -768,7 +768,6 @@ func (s *scheduler) share(running []M) int {
 }
 
 func (s *scheduler) dispatch(running []M) bool {
-	testsRunning() // settles a test runner that died, also when there is no room
 	was := digestOf(s.held)
 	for ; len(s.back) > 0; s.asked = "" { // a token claimed from a job is the broker's again
 		id := <-s.back
@@ -776,7 +775,7 @@ func (s *scheduler) dispatch(running []M) bool {
 		s.held[id] = max(n-1, 0)
 	}
 	free, started := s.share(running), false
-	q := nextJob(running)
+	q := nextJob(running) // asked at every pass: it also settles a test runner that died, when there is no room too
 	if q != "" && free > 0 && (len(running) == 0 || roomForAnother()) {
 		id := strings.TrimSuffix(filepath.Base(q), ".json")
 		pool, auth := openPool(id, true)

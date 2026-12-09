@@ -707,7 +707,8 @@ class Lab:
         left = self.alive(since)
         if left:
             self.found("process-left", "after the job was %s these compiles were still running: %s" % (how, left))
-        first = self.seen(done, {"status": "queued", "cached": []}, [], before, since, started)
+        # A job that ended before the stop reached it has passed: what it handed on counts.
+        first = self.seen(done, {"status": "queued", "cached": []}, [e for e in ended if e.get("steps")], before, since, started)
         again = self.ask(sha)
         merged = {**again, "wrote": {ws: first["wrote"].get(ws, set()) | again["wrote"].get(ws, set()) for ws in again["wrote"]},
                   "starts": first["starts"] + again["starts"], "most": max(first["most"], again["most"]),

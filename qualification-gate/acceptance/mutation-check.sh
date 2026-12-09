@@ -161,7 +161,7 @@ mutate receipt-signed-without-its-verdict receipt.go 's/err != nil || digest == 
 mutate cancelled-job-still-started broker.go 's/^\t} else if !remove(path) {$/\t} else if remove(path) \&\& false {/' TestAJobCancelledAsItIsChosenIsNotStarted unit
 mutate second-request-refused-during-class-a service.go 's/^\t\tlock.Lock()$/\t\tif !lock.TryLock() { return M{"status": "busy"} }/' WaitingNotRefusing.test_a_request_made_while_another_is_in_class_a_waits_and_queues
 mutate unqueued-job-given-an-id pipeline.go 's/return either(err == nil, id, ""), err/_ = err; return id, nil/' TestAJobThatCannotBeQueuedIsNotGivenAnID unit
-mutate dead-test-runner-settled-only-with-room broker.go 's/^\ttestsRunning() \/\/ settles/\t\/\/ settles/' TestADeadTestRunnerIsSettledWhileTheMachineIsFull unit
+mutate dead-test-runner-settled-only-with-room broker.go 's/^\tq := nextJob(running) .*$/\tq := ""; if free > 0 { q = nextJob(running) }/' TestADeadTestRunnerIsSettledWhileTheMachineIsFull unit
 mutate renamed-by-a-rebuilt-dependency-refused standin.go 's/^\t\tlast = since$/\t\tlast = time.Now()/' TestTheStandInAccountsForARebuildOrRefusesIt unit
 mutate late-audit-ignores-the-stand-in audit.go 's/^\t\tif !judged\[pkg\] {$/\t\tif true || !judged[pkg] {/' RebuildsTheGateCauses.test_a_build_script_added_to_a_dependency_is_let_through
 mutate setup-steps-not-policy-checked config.go 's/^\tcase "setup":$/\tcase "setup-never":/' TestOnlyTheReleaseProfileIsBuilt unit
