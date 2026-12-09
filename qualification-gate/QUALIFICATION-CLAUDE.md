@@ -1,0 +1,127 @@
+# The branch `qualification/claude`
+
+One of three branches that start from the same commit, `58fb676` (9 December
+2026), each made by a different model without sight of the others. This page
+says what this one did, what is shown and where, and what is not done.
+
+## The approach
+
+The gate is for three things (`DECISIONS.md`, G13): less compile time, no
+compile used to find what a cheap check finds, and the most parallel work
+inside the allowance. Until now it was qualified by cases written one at a
+time, each after a real workspace had shown a fault. That list has no end.
+
+This branch adds a referee instead: `lab/`. It makes random repositories and
+random events, does each event with plain Cargo and with the gate, and
+compares what was compiled, what was handed on and how many compiles ran at
+once. Nothing is expected by hand, and no app is involved (G14). A fault is
+fixed in the gate only after the lab fails on it, and then by changing how the
+gate is built, not by adding a case to it. `lab/README.md` has the details.
+
+## What the lab found at the starting commit
+
+`58fb676`, 20 seeds of 10 events each, on Linux with two cores:
+
+| Finding | Times | What it is |
+|---|---:|---|
+| more compiles at once than the budget | 161 | every event that compiled: two compiles on a budget of one |
+| the gate failed a request plain Cargo passes | 14 | an unexpected-rebuild stop that was the gate's own doing |
+| compiled what plain Cargo did not | 21 | the full rebuilds that followed those stops |
+
+Under those numbers were four causes.
+
+1. **The allowance could be passed.** Every job drew from one shared pool, and
+   each job's Cargo also runs one compiler without asking. A budget of one ran
+   two compiles; with several jobs it ran one more for each job after the
+   first. Three acceptance tests expected exactly that: "three at once on a
+   budget of two".
+2. **Variables of the caller's shell reached Cargo.** With
+   `CARGO_PROFILE_RELEASE_OPT_LEVEL` set where the gate was started, Cargo
+   rebuilt, the gate refused the rebuild as unexpected, and the next run
+   rebuilt everything. When the variable went away, the same again.
+3. **A return to an earlier commit was refused** when its setup inputs
+   differed: the setup step regenerated its output, the crate that embeds it
+   rebuilt, and the audit knew no reason for it. This is the shape of an app
+   whose frontend is embedded in a crate.
+4. **A file no step wrote could void a step.** Every file in the build folder
+   was on the gate's record, so a tool that rewrote or removed its own scratch
+   file there sent steps round again.
+
+Everything else the lab tried held at `58fb676`: edits, documents-only and
+empty commits, tags, going back and forward, a lost program, a damaged stored
+package, a declared variable, a failing Class A, a new build of the gate,
+queueing, cancelling and a killed runner.
+
+## What changed in the gate
+
+Each is described in `ARCHITECTURE.md`.
+
+1. **The allowance is a sum the broker keeps.** Each running job has a pool of
+   its own that only the broker fills. A job's own compiler and its tokens,
+   added over the running jobs, never pass the budget. The broker counts what
+   it gave, so a job that is cancelled or killed takes no capacity with it,
+   and tokens a job leaves unused are dealt to the others at every pass.
+2. **A step gets only the machine's own variables and the ones its step list
+   declares.** A shell, a login service and a CI runner give the same build.
+3. **Only what a step itself wrote is on record, and Cargo's working folders
+   are Cargo's.** A step's products are checked by SHA-256 as before (G3).
+4. **What a setup step makes again is noted as rewritten,** so the rebuild of
+   what embeds it is expected.
+
+Production Go is 7,095 lines of the 7,100 cap. No command, setting or
+step-list key was added or removed.
+
+## What is shown, and where
+
+| What | Where | Result |
+|---|---|---|
+| The lab, 20 seeds of 10 events, this branch | Linux, two cores, local | see "Results" below |
+| The lab, 12 seeds | Linux, Windows, macOS, hosted runners (CI job `lab`) | see "Results" below |
+| Unit tests | local, and CI | pass |
+| Acceptance suite, 148 cases | Linux local, and CI on three systems | see "Results" below |
+| The repository's sample workspace (`sample-app/qualify.py`) | Linux local, and CI on three systems | see "Results" below |
+| Mutation check | Linux local, and CI | see "Results" below |
+
+## Results
+
+RESULTS-PLACEHOLDER
+
+## What is not done
+
+Said plainly, so nobody reads silence as a pass.
+
+- **Two jobs compiling at once has not been run on this branch outside CI.**
+  It needs a budget of two, which needs three cores; the machine this was
+  written on has two. The unit test holds the sum for a budget of six, and the
+  hosted runners run the real thing.
+- **The Windows pool was written without a Windows machine.** It is a named
+  semaphore for each job. Only CI has run it.
+- **Processor use is not measured.** The lab counts compiles at once against
+  the budget. It does not sample how busy the machine is.
+- **Nothing here makes compiling itself faster.** No compiler cache shared
+  between apps, no faster linker. With the lab in place a wrong reuse by such
+  a cache would be caught without anyone writing a case for it; that work is a
+  second round.
+- **A crate that embeds the commit.** A build script that watches `.git/HEAD`
+  rebuilds on every commit that reaches its workspace, under the gate as under
+  plain Cargo, and a commit that touches nothing the workspace reads is
+  answered from what is stored, with the earlier commit's identity in the
+  program. Whether an app may embed the commit is the owner's question; this
+  branch does not answer it.
+- **Not looked at on this branch:** repository identity in cache keys, setup
+  keys without toolchain identity, a declared output left by an earlier
+  commit, `gate trim` and what it counts as old, process ownership on Windows
+  and after a restart, and everything about receipts against a step that sets
+  out to deceive the gate. None of them showed in the lab. The first four can
+  be made into lab events.
+- **Not run on the Dell or the Mac.**
+
+## For the owner
+
+Two choices on this branch change what an app or an installation sees. They
+are recorded in `DECISIONS.md` under "The branch `qualification/claude`":
+
+1. Cargo's working folders are no longer on the gate's record (G3 is kept for
+   what a step wrote and for what the gate hands on).
+2. A step is given only declared variables. An app whose build needs one from
+   the environment names it under `"env"` in its step list.

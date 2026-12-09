@@ -190,6 +190,45 @@ thing", and queuing it again would only repeat the first. Test
 mutation `second-commit-refused`. If the owner meant the same request to queue
 too, that is a one-line change.
 
+### G13. What the gate is for
+
+> The gate is there to reduce compilation time, avoid using compile for finding
+> bugs and max parallelisation within limit.
+
+(9 December 2026, 20:01 ICT, orchestration chat; G13 in the owner's record.)
+Building through the gate was never the test. These three are what the gate is
+held to, and `lab/README.md` says how each is measured from outside the gate.
+
+### G14. Apps are standardised to the gate
+
+> why are we fitting the gate to apps again when apps are supposed to be
+> standardized to the gate
+
+(9 December 2026, 20:11 ICT, orchestration chat; G14 in the owner's record.)
+The gate is not changed to suit one app. A fault an app shows is first sorted:
+the app does something no step list or build script should (then the app is
+changed), or the lab lacks a case every Rust project can meet (then the case
+goes into the lab, fails there, and only then is the gate changed).
+
+### The branch `qualification/claude`
+
+> Go ahead and fix the gate and tests on your branch. [...] Do whatever you
+> proposed and better and get it done
+
+(9 December 2026, 20:32 ICT, to the agent of this branch, one of three branches
+that start from the same commit, `58fb676`.) What the branch decides is in
+`QUALIFICATION-CLAUDE.md`. Two of its choices change what an app or an
+installation sees, and are the owner's to confirm when the branches are
+brought together:
+
+- **G3 is kept for what a step wrote, and Cargo's working folders are left to
+  Cargo.** A step's products are checked by size, time, mode and SHA-256, as G3
+  says. The files in `deps`, `build`, `incremental` and `.fingerprint` are no
+  longer on the gate's record. Before, they were held by size and time only.
+- **A step is given only the machine's own variables and the ones its step
+  list declares.** An app whose build needs a variable from the environment
+  names it under `"env"`.
+
 ## The R2.2 rulings that bind the producer
 
 R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only

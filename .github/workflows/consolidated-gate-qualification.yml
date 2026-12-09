@@ -135,4 +135,4 @@ jobs:
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/lab/lab.py --gate "$RUNNER_TEMP/gate$ext" --seeds 1-12 --events 10 --work "$RUNNER_TEMP/lab"
+          python3 qualification-gate/lab/lab.py --gate "$RUNNER_TEMP/gate$ext" --seeds "${{ matrix.os == 'ubuntu-24.04' && '1-40' || '1-12' }}" --events 10 --work "$RUNNER_TEMP/lab"

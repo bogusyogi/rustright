@@ -31,7 +31,7 @@ mutate() { # name, file, sed expression, test names, test file (test_fixes.py un
 }
 mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' Fixes.test_a_changed_policy_file_is_not_answered_with_a_stale_pass
 mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' Fixes.test_a_queued_job_is_not_refused_because_another_commit_was_checked
-mutate environment run.go 's/ || ownEnv\[upper\] || !(machineEnv\[upper\] || keep\[upper\]) {/ {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
+mutate environment run.go 's/ || !(machineEnv\[upper\] || keep\[upper\]) {/ {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
 mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
 mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.check.ID\] = changed$/\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)/' Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice
 mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
@@ -117,7 +117,7 @@ mutate any-descendant-of-the-signer-may-sign standin.go 's/case op == "sign" \&\
 mutate signing-step-run-by-a-shell run.go 's/if w := words(cmd); direct \&\& w != nil {/if w := words(cmd); false \&\& direct \&\& w != nil {/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
 mutate signing-step-may-be-any-command config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if false \&\& w == nil {/' CallerBoundAuthority.test_a_signing_step_is_plain_words_naming_the_sealed_program
 mutate interpreter-may-be-unpinned config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if w == nil || !strings.Contains(step.Cmd, program) {/' CallerBoundAuthority.test_an_interpreter_that_is_not_pinned_is_refused
-mutate ancestry-not-walked standin.go 's/^\t\tpid = parent$/\t\tpid, _ = 0, parent/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
+mutate ancestry-not-walked standin.go 's/^\t\tpid, _ = procOf(pid)$/\t\tpid = 0/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
 mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 # Item 3 of 7 December: what the receipt contract's consumers compare.
@@ -125,7 +125,7 @@ mutate receipt-in-the-gates-own-words receipt.go 's/"pass": "SUCCEEDED"/"pass": 
 mutate snapshot-said-unchanged-after-an-edit receipt.go 's/unchanged = unchanged \&\& str(step, "reason") != "edited-the-commit"/unchanged = true/' SignedReceipts.test_a_step_that_edits_the_commit_is_signed_as_having_changed_it
 mutate class-a-verdict-not-bound receipt.go 's/"classA": verdict, "classASha256": digest}/"classA": verdict, "classASha256": sha256Hex(nil)}/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 # RR-7 (a) and (b): native build tools.
-mutate native-tool-without-a-lease native.go 's/^\t\tif why != "" {$/\t\tif false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
+mutate native-tool-without-a-lease native.go 's/^\t\tif _, why := liveLease("compile"); why != "" {$/\t\tif _, why := liveLease("compile"); false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 # The allowance is a sum the broker keeps (D41): a job's own compiler is counted, an ended job is not, and unused tokens move on.
 mutate own-place-not-counted broker.go 's/^\t\tfree -= 1 + int(n)$/\t\tfree -= int(n)/' TestTheAllowanceIsASumTheBrokerKeeps unit
@@ -142,7 +142,7 @@ mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& s
 mutate submodule-read-as-empty commit.go 's/parts\[1\] == "commit" {/parts[1] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
 mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too
 mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env-dep:"+f+"=") {/ {/' RebuildsTheGateCauses.test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through
-mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings")/(rel == "none" || rel == "cargo-timings")/' "did not answer pass" sample
+mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
 mutate setup-may-change-the-commit classa.go 's/if changed := differs(); len(changed) > 0 ||/if changed := differs(); false \&\& len(changed) > 0 ||/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
 # Reuse only what the target holds for this commit's step.
 mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
@@ -196,7 +196,7 @@ mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$
 mutate rustdoc-not-behind-standin broker.go 's/^\t\tenv\["RUSTC_WRAPPER"\], env\["RUSTDOC"\] = wrapper, wrapper$/\t\tenv["RUSTC_WRAPPER"] = wrapper/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
 mutate rustdoc-needs-no-lease standin.go 's/compile \&\& !leased() {$/compile \&\& false {/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
 # Cargo's own reports and notes in the target are not products (G3).
-mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings")/(rel == "tmp")/' StandInWithRealCargo.test_a_timings_report_written_by_the_tests_does_not_rerun_the_build test_gate.py
+mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "tmp" || name == "deps" ||/' StandInWithRealCargo.test_a_timings_report_written_by_the_tests_does_not_rerun_the_build test_gate.py
 mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 # SSOT D10: a reused step names the job that passed it, for admission to follow.

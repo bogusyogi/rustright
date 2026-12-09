@@ -1864,6 +1864,7 @@ class EachStepItsOwn(t.Base):
         # Cargo judges whenever it runs, void nothing: changed, rewritten or gone.
         made = ("%s -c \"import os; t = os.environ['GATE_TARGET_DIR']; os.makedirs(os.path.join(t, 'release', 'deps'), exist_ok=True); "
                 "open(os.path.join(t, 'release', 'deps', 'libx-0123456789abcdef.rlib'), 'w').write('x'); "
+                "os.makedirs(os.path.join(t, 'tmp'), exist_ok=True); open(os.path.join(t, 'tmp', 'scratch.txt'), 'w').write('s'); "
                 "open(os.path.join(t, 'bundle.bin'), 'w').write('app')\"" % t.PY)
         self.write("src.txt", "one\n")
         self.write("gate.json", json.dumps({"checks": [{"id": "ok", "cmd": "%s -c pass" % t.PY}],
@@ -1882,6 +1883,8 @@ class EachStepItsOwn(t.Base):
             with open(os.path.join(target, "release", "deps", "libx-0123456789abcdef.rlib"), "a") as fh:
                 fh.write("changed")
             open(os.path.join(target, "release", "deps", "tmp%d.o" % round_), "w").write("scratch")
+            # Cargo's scratch folder for tests, which the step itself wrote to and a test run rewrites
+            open(os.path.join(target, "tmp", "scratch.txt"), "w").write("rewritten by a test, round %d" % round_)
             code, reply = self.run_json("build")
             self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
             # a commit that changes what the step reads runs it again, with the stray file there
