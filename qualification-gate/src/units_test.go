@@ -1409,7 +1409,7 @@ func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
 	if out, err := git(dest, "describe", "--tags"); err != nil || strings.TrimSpace(out) != "v1.2.3" {
 		t.Fatalf("git describe in the copy: %q %v", out, err)
 	}
-	head := filepath.Join(index+".git", "HEAD")
+	head := filepath.Join(dest, ".git", "HEAD")
 	old := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(head, old, old)
 	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
@@ -1492,8 +1492,8 @@ func TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave(t *testing.T) {
 	if !isFile(filepath.Join(dest, "ws", "vendor", "dep.rs")) || readText(filepath.Join(dest, "ws", "src", "lib.rs")) != "two\n" {
 		t.Fatal("the move took away what setup left, or the commit's own file")
 	}
-	if copyIdentity(second, dest, index) != "" {
-		t.Fatal(copyIdentity(second, dest, index))
+	if copyIdentity(second, dest) != "" {
+		t.Fatal(copyIdentity(second, dest))
 	}
 }
 
@@ -1629,30 +1629,55 @@ func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
 // broker reads the result only after it finds the run lock free, and the
 // runner writes it before letting the lock go.
 func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
+	// The runner's handover is two steps, its result renamed into place and
+	// its lock released; a settle that reads the result before the lock can
+	// fall between them. Several settlers race each round to make that likely,
+	// for twenty seconds rather than a count of rounds, so a slow machine tries as long.
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	for i := 0; i < 2000; i++ {
-		id := fmt.Sprintf("%04d-job", i)
+	// The test lane's folder is reached through a chain of links, so asking
+	// whether a job is testing takes a while: a settle that asks between its
+	// two reads leaves a wide gap for the handover to fall into.
+	if runtime.GOOS != "windows" {
+		to := p("state", "testing")
+		for n := 0; n < 20; n++ {
+			link := p("state", fmt.Sprintf("testing-%02d", n))
+			_ = os.Symlink(to, link)
+			to = link
+		}
+		_ = os.Rename(p("state", "testing"), p("state", "testing-real"))
+		_ = os.Remove(p("state", "testing-00"))
+		_ = os.Symlink(p("state", "testing-real"), p("state", "testing-00"))
+		_ = os.Symlink(to, p("state", "testing"))
+	}
+	for i, end := 0, time.Now().Add(20*time.Second); time.Now().Before(end); i++ {
+		id := fmt.Sprintf("%05d-job", i)
 		_ = os.MkdirAll(p("jobs", id), 0o755)
 		lock := &OsLock{path: runLock(id)}
 		if !lock.acquire() {
 			t.Fatal("could not take the run lock")
 		}
 		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
-		start, done := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(done)
-			<-start
-			for j := 0; j < 20 && exists(runningFile(id)); j++ {
-				settle()
-			}
-		}()
+		result := p("jobs", id, "result.json")
+		_ = writeJSON(result+".ready", M{"status": "pass"})
+		start, done := make(chan struct{}), make(chan struct{}, 4)
+		for g := 0; g < 4; g++ {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				<-start
+				for j := 0; j < 50 && exists(runningFile(id)); j++ {
+					settle()
+				}
+			}()
+		}
 		close(start)
-		_ = writeJSON(p("jobs", id, "result.json"), M{"status": "pass"})
-		remove(runningFile(id))
+		_ = os.Rename(result+".ready", result)
 		lock.release()
-		<-done
-		if got := str(readJSON(p("jobs", id, "result.json")), "status"); got != "pass" {
+		remove(runningFile(id))
+		for g := 0; g < 4; g++ {
+			<-done
+		}
+		if got := str(readJSON(result), "status"); got != "pass" {
 			t.Fatalf("round %d: a runner's own result was replaced with %q", i, got)
 		}
 	}
