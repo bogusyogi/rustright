@@ -14,9 +14,9 @@ run_tests() { # name, test names, test file; or "sample" for the sample workspac
   if [ "${3:-}" = sample ]; then python3 sample-app/qualify.py "$WORK/gate-$1" "$REPO" "$HEAD"
   elif [ "${3:-}" = unit ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" .)
   elif [ "${3:-}" = e2e ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" ./e2e)
-  else GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${3:-test_fixes.py}" $2; fi
+  else GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${3:-test_gate.py}" $2; fi
 }
-mutate() { # name, file, sed expression, test names, test file (test_fixes.py unless given)
+mutate() { # name, file, sed expression, test names, and where they are: unit, e2e, sample, or a Python file (test_gate.py unless given)
   case " ${ONLY:-$1} " in *" $1 "*) ;; *) return ;; esac # ONLY="a b": run only those (CI runs there the ones that need three cores)
   rm -rf "$WORK/src" && cp -r "$ROOT/src" "$WORK/src" && sed -i.bak "$3" "$WORK/src/$2"
   if cmp -s "$WORK/src/$2" "$ROOT/src/$2"; then echo "NOT APPLIED  $1 (the source moved; update this script)"; bad=1; return; fi
@@ -99,7 +99,7 @@ mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id
 mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo e2e
 # 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
 # A build script that names .git/HEAD by path watched nothing in the gate's copy, whose .git was a link file.
-mutate copy-git-a-link-file commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' RebuildsTheGateCauses.test_a_build_script_naming_dot_git_head_by_path_rebuilds_only_on_a_new_commit
+mutate copy-git-a-link-file commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' TestRebuildsABuildScriptNamingDotGitHeadByPathRebuildsOnlyOnANewCommit e2e
 mutate live-runner-read-as-dead broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif isFile(p("jobs", jobID, "result.json")) {/' TestLetGoARecordLeftBehindByALiveRunnerIsNotADeadRunner e2e
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate result-read-before-the-lock broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit
@@ -150,10 +150,10 @@ mutate submodule-read-as-empty commit.go 's/} else if entry\[0\] == "commit" {/}
 mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing e2e
 mutate setup-may-change-the-commit setup.go 's/if !known || len(edited) != 0 || moved != "" {/if false \&\& (!known || len(edited) != 0 || moved != "") {/' TestSetupAStepThatChangesACommittedFileFailsClassA e2e
 # Reuse only what the target holds for this commit's step.
-mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
-mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\&/hit = hit \&\& truthy(lastBuilt[stepName(class, n)]) \&\&/' ReuseHoldsTheCommitsOwnBuild.test_a_class_b_record_is_replaced_when_another_commit_builds
-mutate tests-blind-to-build-commands pipeline.go 's/^\t\t\textra.Builds = digestOf(builds)$/\t\t\t_ = builds/' ReuseHoldsTheCommitsOwnBuild.test_tests_run_again_when_the_steps_that_build_what_they_test_change
-mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(last, other.Name)$/\t\t\t\t\t\t\t\t_ = v/' ReuseHoldsTheCommitsOwnBuild.test_a_step_that_rewrites_another_steps_output_takes_away_its_record
+mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' TestReuseAPackageOfOneCommitHoldsThatCommitsBinary e2e
+mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\&/hit = hit \&\& truthy(lastBuilt[stepName(class, n)]) \&\&/' TestReuseAClassBRecordIsReplacedWhenAnotherCommitBuilds e2e
+mutate tests-blind-to-build-commands pipeline.go 's/^\t\t\textra.Builds = digestOf(builds)$/\t\t\t_ = builds/' TestReuseTestsRunAgainWhenTheStepsThatBuildWhatTheyTestChange e2e
+mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(last, other.Name)$/\t\t\t\t\t\t\t\t_ = v/' TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord e2e
 mutate stored-output-mode-ignored pipeline.go 's/^\t\t\tvalue += ":" + info.Mode().String()$/\t\t\t_ = info/' TestAStoredOutputThatLostItsModeIsNotReused unit
 mutate output-links-dropped broker.go 's/^\t\t\t\terr = os.Symlink(link, target)$/\t\t\t\terr = copyFile(path, target+link[:0])/' TestLinksInAStoredOutputStayLinks unit
 mutate per-file-check-skipped-after-setup classa.go 's/^\t\t\t\titem.todo = append(item.todo, pair\[0\])$/\t\t\t\t_ = pair/' TestSetupAPerFileCheckRunsOnEveryFileAgainWhenItsSetupRunsAgain e2e

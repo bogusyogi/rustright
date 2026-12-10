@@ -10,6 +10,10 @@ a copy of the source and the named test catches it; that script runs on every
 push. "Gap" means no executable evidence yet. Written 7 December 2026, at
 `219a27a`; the test-lane and `--target` rows were closed by the commit that added this file.
 
+> 11 December 2026: the F and R files are ported to Go and deleted. A name
+> below marked F or R is now a Go test in `src/e2e/`; `CROSS-CHECK.md` section
+> 3 has the table of which Python class went to which Go file.
+
 ## Binding behavior
 
 | Clause | Evidence | Gap |

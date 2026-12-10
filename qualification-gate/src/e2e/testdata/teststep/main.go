@@ -197,6 +197,33 @@ func main() {
 		ask(args[0], args[1], args[2])
 		_ = exec.Command(selfPath, "ask", args[0], args[1], args[2]).Run()
 		return
+	case "made":
+		// made <name> <text>: writes a file into the step's build folder
+		if err := os.WriteFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0]), []byte(args[1]), 0o644); err != nil {
+			os.Exit(1)
+		}
+		return
+	case "wants":
+		// wants <name> <text>: a test that passes only if that file of the build folder says that
+		if got, _ := os.ReadFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0])); string(got) != args[1] {
+			fmt.Printf("%s says %q, not %q\n", args[0], got, args[1])
+			os.Exit(1)
+		}
+		return
+	case "capture":
+		// capture <program> <name>: runs a program of the build folder's release folder and keeps what it
+		// printed, as a packager that wraps the binary would
+		dir := os.Getenv("GATE_TARGET_DIR")
+		program := filepath.Join(dir, "release", args[0])
+		if _, err := os.Stat(program + ".exe"); err == nil {
+			program += ".exe"
+		}
+		out, err := exec.Command(program).Output()
+		if err != nil || os.WriteFile(filepath.Join(dir, args[1]), out, 0o644) != nil {
+			fmt.Println("could not run", program, err)
+			os.Exit(1)
+		}
+		return
 	case "say":
 		// say <word> [anything...]: a compiler that prints one word
 		fmt.Println(args[0])

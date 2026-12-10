@@ -93,23 +93,32 @@ own branch. Read from commit subjects and the code they name; not run here.
   none reused, and nothing is noted. Under row 1 this costs a line in the log,
   not a wrong build, but the log is now the only signal: for Gemini's review.
   The mutation is taken out of the script and named here.
-- **Python still to port to Go:** `acceptance/test_fixes.py` and
-  `test_gate.py` (72 cases). Ported and deleted so far:
-  `test_review_regressions.py` (`src/e2e/regressions_test.go`), the floor
-  and commit-list classes of `test_gate.py` (`src/e2e/floor_test.go`), and
-  `OneAnswer`, `WaitingNotRefusing`, `EachStepItsOwn`, `Integrity`,
-  `LoopCauses`, `WhatSetupLeftIsChecked` and `TheCopyIsTheCommit` of
-  `test_fixes.py` (`src/e2e/answers_test.go`, `steps_test.go`,
-  `integrity_test.go`, `loops_test.go`, `setup_test.go`), and
-  `AfterAKilledRun` with two of the three cases of `TestsOutsideTheBroker`
-  (`killed_test.go`), and `OverWhenTheRunnerHasLetGo` and
-  `AStateFileThatCouldNotBeRemoved` (`letgo_test.go`), and the last case of
-  `TestsOutsideTheBroker` with `CancelByName` and `AStepThatNeverEnds`
-  (`outside_test.go`), `Fixes` (`fixes_test.go`), and `CallerBoundAuthority`
-  (`authority_test.go`), and `NativeBuildTools` (`native_test.go`; the
-  two-jobs case, which Python skipped below three cores, now runs on a
-  two-core cloud machine), and `CompiledOnceForTheMachine` (`once_test.go`,
-  real Cargo).
+- **Python still to port to Go:** `acceptance/test_gate.py` (62 cases).
+  `test_fixes.py` and `test_review_regressions.py` are ported whole and
+  deleted (11 December): every case passes in Go against the merged gate
+  and every mutation that named one now names its Go test. Where each
+  class went, in `src/e2e/`:
+
+  | Python class | Go file |
+  |---|---|
+  | `test_review_regressions.py` | `regressions_test.go` |
+  | `TheStandardCheckFloor`, `TheCommitsStepList` (of `test_gate.py`) | `floor_test.go` |
+  | `OneAnswer`, `WaitingNotRefusing` | `answers_test.go` |
+  | `EachStepItsOwn` | `steps_test.go` |
+  | `Integrity` | `integrity_test.go` |
+  | `LoopCauses` | `loops_test.go` |
+  | `WhatSetupLeftIsChecked`, `TheCopyIsTheCommit` | `setup_test.go` |
+  | `AfterAKilledRun`, two cases of `TestsOutsideTheBroker` | `killed_test.go` |
+  | `OverWhenTheRunnerHasLetGo`, `AStateFileThatCouldNotBeRemoved` | `letgo_test.go` |
+  | last case of `TestsOutsideTheBroker`, `CancelByName`, `AStepThatNeverEnds` | `outside_test.go` |
+  | `Fixes` | `fixes_test.go` |
+  | `CallerBoundAuthority` | `authority_test.go` |
+  | `NativeBuildTools` | `native_test.go` |
+  | `CompiledOnceForTheMachine` | `once_test.go` |
+  | `ReuseHoldsTheCommitsOwnBuild`, `RebuildsTheGateCauses` | `reuse_test.go` |
+
+  Two cases that Python skipped below three cores (two jobs on a budget of
+  two) now run on a two-core cloud machine, where the share is 100%.
   Also
   `mutation-check.sh` (about 160 mutations; Gemini's `e2e/mutation_test.go`
   holds 12). `checks/class_a.py`, `standard/check.py`, the lab, the race and
