@@ -57,6 +57,12 @@ The two Windows requests the gate lost in this run it won in the run before
 both here (23.2 s, 4.76 s against 4.62 s). Hosted runners vary from run to
 run by more than these differences; read those two as even.
 
+At `5f4764c` (one git process after each step instead of two), every job
+green again. All requests: Windows 144.9 s through the gate against 256.7 s
+plain, with every request the gate's but the frontend edit (4.37 s against
+4.33 s); macOS 148.1 s against 217.8 s, with the library edit 24.9 s
+against 21.9 s through `gate ci` and 19.0 s with the services running.
+
 On this machine (Linux, two cores, so a budget of one), at `f8f9b21`: all
 requests 210.6 s through the gate, 237.8 s plain, 424.8 s held to one
 compile; cold 120.2 s against 92.6 s plain, and the library edit 34.9 s
@@ -239,7 +245,7 @@ asked.
 
 ## Results
 
-The last full run is at gate source `424845d`: every job green on Linux,
+The last full run is at gate source `5f4764c`: every job green on Linux,
 Windows and macOS. The lab's table below is from `5dab3df` and earlier; at
 `424845d` the lab ran 40 seeds on Linux (budget 3), 12 on Windows (budget 3)
 and 12 on macOS (budget 2), with registry crates in every world and the
