@@ -18,6 +18,40 @@ once. Nothing is expected by hand, and no app is involved (G14). A fault is
 fixed in the gate only after the lab fails on it, and then by changing how the
 gate is built, not by adding a case to it. `lab/README.md` has the details.
 
+## Faster than plain Cargo, the merged gate after the review (11 December)
+
+Gate source `5bf9a74` (Gemini's base, the agreed rows, and the fixes to the
+three blocking findings of the review on rustright#15), CI run 48655379652,
+one job on each system. `ci` is the gate in one process (`gate ci`),
+`resident` the gate's services, `plain` plain Cargo with every core, `budget`
+plain Cargo held to the gate's budget. A hosted runner is a cloud machine, so
+the budget is every core (the owner, 10 December; on the Dell and the Mac it
+is 80%). The app is held to the app standard by `gate-standard`, pinned as
+the floor. Seconds for each request:
+
+| Request | Windows (4 cores): ci | resident | plain | budget | macOS (3 cores): ci | resident | plain | budget |
+|---|---|---|---|---|---|---|---|---|
+| cold | 46.24 | 47.10 | 64.74 | 65.80 | 31.06 | 31.61 | 45.18 | 45.50 |
+| again | 0.19 | 0.14 | 4.15 | 3.91 | 0.06 | 0.10 | 2.74 | 3.46 |
+| docs | 0.40 | 0.40 | 3.89 | 3.99 | 0.12 | 0.16 | 2.79 | 3.36 |
+| leaf | 3.29 | 3.47 | 5.31 | 5.30 | 1.82 | 1.84 | 3.59 | 4.20 |
+| root | 13.40 | 13.73 | 18.37 | 17.73 | 8.83 | 9.09 | 12.71 | 13.06 |
+| tools | 3.68 | 3.84 | 5.93 | 5.68 | 2.22 | 2.32 | 4.72 | 4.61 |
+| front | 3.00 | 3.09 | 3.98 | 3.73 | 1.97 | 1.89 | 3.41 | 3.28 |
+| both | 4.79 | 4.81 | 7.19 | 6.81 | 2.67 | 2.76 | 5.42 | 5.49 |
+| second | 13.82 | 13.81 | 66.46 | 65.06 | 10.10 | 10.07 | 44.79 | 44.85 |
+| **all** | **88.82** | 90.38 | **180.03** | 178.01 | **58.86** | 59.86 | **125.35** | 127.80 |
+
+The gate is faster than plain Cargo on every request on both systems, cold
+included, and about twice as fast over the series. `second` is a second
+checkout of the same repository: plain Cargo compiles everything again
+there, and the gate gives the new build folder what the first one holds.
+The lab on the same run: 12 seeds on each system, no findings. The
+end-to-end tests passed on Windows inside the gate's own build step; on
+macOS one failed after its assertions had passed, for a fault of the test
+harness (a job it left was still writing when its folder was removed),
+fixed in `86b063a`.
+
 ## Faster than plain Cargo (10 December)
 
 On the owner's words of 10 December ("Faster than plain cargo, cache reused,
