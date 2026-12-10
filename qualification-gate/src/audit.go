@@ -298,5 +298,3 @@ func auditReview(base, src string, ws *Workspace, step planStep, want expectatio
 	_ = writeJSON(marksPath, marks)
 	return found, ""
 }
-
-func auditAlerts() (int, []string) { return lastLines(p("logs", "cache-alerts.log"), 5) }

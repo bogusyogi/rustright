@@ -67,6 +67,7 @@ type Workspace struct {
 	Build    []Step   `json:"build"`
 	Package  []Step   `json:"package"`
 	Tests    []Step   `json:"tests"`
+	Target   string   `json:"target"` // a Cargo target folder it shares with the workspaces that name the same
 }
 
 func (w *Workspace) steps(class string) []Step {
@@ -366,7 +367,10 @@ func parseConfig(text, name string) (*Config, error) {
 			B:        b,
 			Build:    parseSteps(item["build"], where+".build", &problems),
 			Package:  parseSteps(item["package"], where+".package", &problems),
-			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
+			Tests:    parseSteps(item["tests"], where+".tests", &problems), Target: str(item, "target")})
+		if t := str(item, "target"); t != "" && (badPath(t) || filepath.Base(t) != t) {
+			problems = append(problems, where+": 'target' must be a plain name")
+		}
 	}
 	cfg.Setup = parseSteps(raw["setup"], "setup", &problems)
 	if len(cfg.Checks) == 0 {
@@ -422,21 +426,15 @@ type Context struct {
 	Repo         string      `json:"repo"`
 }
 
-var (
-	fingerprintMu    sync.Mutex
-	fingerprintCache = map[string]string{}
-)
+var fingerprintCache sync.Map // for the request: what each command printed
 
 // fingerprint is the output of a declared command such as `rustc --version`,
 // run in folder where with env, as the step would run it. Kept for the
 // request, so a tool changed between two requests is seen by the second.
 func fingerprint(cmd, where string, env []string) string {
 	id := digestOf([]any{cmd, where, env})
-	fingerprintMu.Lock()
-	known, ok := fingerprintCache[id]
-	fingerprintMu.Unlock()
-	if ok {
-		return known
+	if known, ok := fingerprintCache.Load(id); ok {
+		return known.(string)
 	}
 	value := "error:could not run"
 	c := shellCommand(cmd)
@@ -444,9 +442,7 @@ func fingerprint(cmd, where string, env []string) string {
 	if code, out, ok := capture(c, 30*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
-	fingerprintMu.Lock()
-	fingerprintCache[id] = value
-	fingerprintMu.Unlock()
+	fingerprintCache.Store(id, value)
 	return value
 }
 

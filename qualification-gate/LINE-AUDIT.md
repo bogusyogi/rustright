@@ -283,3 +283,30 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   - Paid for by `refuseRebuild` (`standin.go`), which had one caller and is
     now written there (-4).
   - Production Go is **7,096**. J6 (3) is left.
+- 10 December, later: a Class A pass is stored only if the tools its key names
+  are the same after the checks as before them. Fingerprints were taken once,
+  before the checks, so a tool swapped while they ran had its pass stored under
+  the old tool's key. The gate now asks every fingerprint command again after
+  the checks and, if any answer changed, stores no pass and reports why (+4,
+  `classARun`). Test `Fixes.test_a_tool_changed_while_the_checks_ran_stores_no_pass`;
+  mutations `tool-swapped-mid-check-stored` and `tools-not-asked-again-after-checks`.
+  - Paid for by the fingerprint cache, now a `sync.Map` as the file-hash cache
+    already is, in place of a map and its own mutex (-10). The mutation
+    `fingerprint-kept-across-requests` is re-pointed to the new line.
+  - Production Go is **7,090**. J6 (3) is left.
+- 10 December, later: workspaces that name one target folder share it. Each
+  workspace had its own Cargo target folder, so separate Cargo workspaces of
+  one repository compiled the same registry packages once each. A workspace
+  may now name a folder with `"target"`. Jobs in a shared folder build one at
+  a time; each workspace records only what its own steps wrote, so a build of
+  one never voids another; trim keeps the folder while any sharer uses it (+34:
+  `folder` and `record`, the name check, the snapshot and filter in
+  `runSteps`, the folder lock, trim). Tests `SharedBuildFolder` (six cases);
+  mutations `shared-folder-ignored`, `shared-records-one-file`,
+  `shared-record-takes-others-files`, `shared-folder-not-held`,
+  `shared-folder-trimmed-while-in-use`, `shared-folder-name-unchecked`.
+  - Paid for by three counters and locks written with the standard library's
+    own types: the Class A slot count is an `atomic.Int64` and `giveSlot` is
+    gone (-14); the per-repository request locks are a `sync.Map` (-7); and
+    `auditAlerts`, with one caller, is written there (-2). Plus 1 comment line.
+  - Production Go is **7,100**. J6 (3) is left.

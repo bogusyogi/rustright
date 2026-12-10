@@ -197,6 +197,34 @@ class Fixes(t.Base):
         code, reply = self.run_json("b")
         self.assertEqual(reply["status"], "queued", ("a tool changed seconds ago reused the old tool's passes", reply))
 
+    def test_a_tool_changed_while_the_checks_ran_stores_no_pass(self):
+        # 10 December 2026: fingerprints were taken once, before the checks, so
+        # a tool swapped while they ran had its pass stored under the old one's key.
+        self.make_toy()
+        version = os.path.join(self.tmp, "tool-version.txt")
+        with open(version, "w") as f:
+            f.write("1.80\n")
+        cfg = t.toy_config()
+        cfg["fingerprints"] = ["%s -c \"print(open(r'%s').read())\"" % (PY, version)]
+        swap = "%s -c \"open(r'%s', 'w').write('1.81')\"" % (PY, version)
+        cfg["checks"].append({"id": "swap", "cmd": swap, "reads": ["tools"]})
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("a check that swaps the tool")
+        self.start_services(broker=False)
+        for _ in range(2):  # nothing was stored the first time, so it all runs again
+            code, reply = self.run_json("check")
+            self.assertNotEqual(reply["status"], "pass", reply)
+            self.assertIn("changed while they ran; no pass was stored", json.dumps(reply))
+            with open(version, "w") as f:
+                f.write("1.80\n")
+        cfg["checks"] = [c for c in cfg["checks"] if c["id"] != "swap"]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("the same tool throughout")
+        code, reply = self.run_json("check")
+        self.assertEqual((reply["status"], reply["class_a"]["counts"]["cached"]), ("pass", 0), reply)
+        code, reply = self.run_json("check")
+        self.assertEqual((reply["status"], reply["class_a"]["counts"]["ran"]), ("pass", 0), reply)
+
     def test_a_broker_started_with_other_values_is_not_answered_from_the_services(self):
         # 9 December 2026: the service keyed with
         # its own environment, while steps run with the broker's.
@@ -2238,9 +2266,9 @@ class SetupAboveTheWorkspace(t.Base):
 
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class GeneratedSources(t.Base):
-    """A step that writes a Rust source file and then compiles (FAULT-LIST row
-    11). Written into the source tree by the step, the file is new to Cargo on
-    every run, and a crate the commit did not change rebuilds: the gate stops
+    """A step that writes a Rust source file and then compiles. Written into
+    the source tree by the step, the file is new to Cargo on every run, and a
+    crate the commit did not change rebuilds: the gate stops
     that as an unexpected rebuild. That is the app's to fix. Generated into
     OUT_DIR by a build script, it is Cargo's own product, and a commit compiles
     only the crates it changed (10 December 2026)."""
@@ -2297,3 +2325,139 @@ class GeneratedSources(t.Base):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
+class SharedBuildFolder(t.Base):
+    """Two Cargo workspaces of one repository that name one build folder share
+    the registry packages they both compile: the second compiles only its own
+    crates (10 December 2026). Each workspace keeps its own record of what it
+    built, and a build of one does not void the other's."""
+
+    def setUp(self):
+        super().setUp()
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+
+    def make_repo(self, shared=True, target="release", names=("one", "two")):
+        for name in names:
+            dep = '{ version = "=2.0.1", default-features = false }' if name == "three" else '"=2.0.1"'
+            self.write(name + "/Cargo.toml", '[package]\nname = "%s_app"\nversion = "0.1.0"\n'
+                       'edition = "2021"\n\n[dependencies]\nadler2 = %s\n' % (name, dep))
+            self.write(name + "/src/main.rs", 'fn main() {\n    let mut a = adler2::Adler32::new();\n'
+                       '    a.write_slice(b"%s");\n    println!("{}", a.checksum());\n}\n' % name)
+            t.sh(os.path.join(self.repo, name), "cargo", "generate-lockfile", "--offline", env=self.env)
+        self.write(".gitignore", "target/\n")
+
+        def ws(name):
+            entry = {"id": name, "dir": name, "reads": [name],
+                     "b": ["cargo check --locked --release"],
+                     "build": ["cargo build --locked --release"]}
+            return dict(entry, target=target) if shared else entry
+        self.write("gate.json", json.dumps({"checks": [
+            {"id": "manifest", "reads": list(names), "cmd": '%s -c "pass"' % PY}],
+            "workspaces": [ws(name) for name in names]}, indent=1))
+        return self.commit_all("workspaces")
+
+    def shared(self, *parts):
+        return util.p("builds", t.commit.repo_key(self.repo), "shared", "release", *parts)
+
+    def edit(self, name):
+        self.write(name + "/src/main.rs", self.read(self.repo, name, "src", "main.rs").replace("println", "print!(\"> \"); println"))
+        self.commit_all("an edit to " + name)
+
+    def build(self, ws):
+        code, reply = self.run_json("build", "--workspace", ws)
+        self.assertIn(reply["status"], ("queued", "pass"), reply)
+        if reply["status"] == "pass":
+            return ""
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        return "".join(self.read(s["log"]) for s in results[0]["steps"] if s.get("log"))
+
+    def test_the_second_workspace_compiles_only_its_own_crate(self):
+        self.make_repo()
+        self.start_services()
+        self.assertIn("Compiling adler2", self.build("one"))
+        log = self.build("two")
+        self.assertIn("Compiling two_app", log)
+        self.assertNotIn("Compiling adler2", log, "two compiled what one had already compiled")
+        self.assertEqual(self.build("one"), "", "one's pass was voided by two's build")
+
+    def test_workspaces_that_name_no_folder_keep_their_own(self):
+        self.make_repo(shared=False)
+        self.start_services()
+        self.assertIn("Compiling adler2", self.build("one"))
+        self.assertIn("Compiling adler2", self.build("two"))
+
+    def test_a_build_in_one_workspace_never_voids_another(self):
+        # Each records only what its own steps wrote. Had one taken two's
+        # files as its own, two's rebuild would void one's pass and remove them.
+        self.make_repo()
+        self.start_services()
+        self.build("one")
+        self.build("two")
+        self.edit("one")
+        log = self.build("one")
+        self.assertIn("Compiling one_app", log)
+        self.assertNotIn("Compiling adler2", log)
+        self.edit("two")
+        log = self.build("two")
+        self.assertIn("Compiling two_app", log)
+        self.assertNotIn("Compiling adler2", log)
+        self.assertEqual(self.build("one"), "", "two's rebuild voided one's pass")
+        self.assertEqual(self.build("two"), "")
+
+    def test_other_features_compile_their_own_copy_and_both_programs_are_right(self):
+        import zlib
+        self.make_repo(names=("one", "three"))
+        self.start_services()
+        self.build("one")
+        self.assertIn("Compiling adler2", self.build("three"), "three asked for other features")
+        self.assertEqual(self.build("one"), "")
+        for name in ("one", "three"):
+            out = subprocess.run([self.shared("release", name + "_app" + t.EXE)], capture_output=True, text=True).stdout
+            self.assertEqual(out.strip(), str(zlib.adler32(name.encode())), name)
+
+    @unittest.skipIf(os.name == "nt", "the lock is held here with flock")
+    def test_workspaces_that_share_a_folder_build_in_it_one_at_a_time(self):
+        import fcntl
+        self.make_repo()
+        self.start_services()
+        os.makedirs(os.path.dirname(self.shared()), exist_ok=True)
+        with open(self.shared() + ".lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            code, reply = self.run_json("build", "--workspace", "one")
+            self.assertEqual(reply["status"], "queued", reply)
+            time.sleep(6)
+            self.assertFalse(os.path.exists(self.shared("release", "one_app" + t.EXE)), "one built while the folder was held")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.assertTrue(os.path.exists(self.shared("release", "one_app" + t.EXE)))
+
+    def test_trim_keeps_a_shared_folder_while_any_workspace_that_shares_it_builds_there(self):
+        self.make_repo()
+        self.start_services()
+        self.build("one")
+        self.build("two")
+        self.stop_services()
+        old = time.time() - 30 * 86400
+        for path in (self.shared(), self.shared(".gate-last-built.one.json")):
+            os.utime(path, (old, old))
+        code, out = self.gate("trim")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.isdir(self.shared()), "removed while two still builds there")
+        os.utime(self.shared(".gate-last-built.two.json"), (old, old))
+        os.utime(self.shared(), (old, old))
+        code, out = self.gate("trim")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(self.shared()))
+
+    def test_a_folder_name_that_is_a_path_is_refused(self):
+        for bad in ("../elsewhere", "a/b", "/tmp/x"):
+            self.make_repo(target=bad)
+            self.start_services(broker=False)
+            code, reply = self.run_json("build", "--workspace", "one")
+            self.assertEqual(reply["status"], "bad-config", reply)
+            self.assertIn("'target' must be a plain name", " ".join(reply["problems"]))
+            self.stop_services()

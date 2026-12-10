@@ -47,7 +47,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	if rkey, err := repoKey(repo); err == nil {
 		base := p("builds", rkey, "ws", ws.ID)
 		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), cfg.setupID("workspace:"+ws.ID, ws.Dir))
-		marker := p("builds", rkey, "target", ws.ID, ".gate-last-built.json") // in the target: removed with it
+		marker := filepath.Join(ws.folder(rkey), ws.record()) // in the target: removed with it
 		lastBuilt = readJSON(marker)
 		touch(marker) // planning on a target is a use of it (gate trim)
 		// G3: a product changed or gone voids the step that made it, or the
@@ -142,7 +142,7 @@ func fileEvidence(root string, content bool) (M, error) {
 		if !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings") {
 			return filepath.SkipDir
 		}
-		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {
+		if info.IsDir() || (!content && (strings.HasPrefix(rel, ".gate-last-built") || rel == ".rustc_info.json")) {
 			return nil
 		}
 		link, err := os.Readlink(path)
@@ -293,6 +293,14 @@ func targetVoids(root string, marker M, content bool) (void []string, all bool, 
 		void = append(void, str(owners, rel))
 	}
 	return either(all, nil, void), all, changed
+}
+
+// folder and record: a workspace's Cargo target folder, its own or one it shares, and its record there.
+func (w *Workspace) folder(rkey string) string {
+	return either(w.Target == "", p("builds", rkey, "target", w.ID), p("builds", rkey, "shared", w.Target))
+}
+func (w *Workspace) record() string {
+	return ".gate-last-built" + either(w.Target == "", "", "."+w.ID) + ".json"
 }
 func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
 func sumsFile(k string) string            { return p("artifacts", k+".sums.json") }

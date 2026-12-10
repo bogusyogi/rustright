@@ -49,7 +49,9 @@ mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate !=
 # The testing marker is what hands the broker back: without it the job still counts as building.
 mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
-mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
+# The test lane gets no lease. The broker also clears every lease once no job is running, which can happen
+# while tests run: with the lease kept, that clear alone refuses some compiles and not others, so both go.
+mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/; s/^\t\tclearLeases()$/\t\t_ = 0/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
 mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
 # The owner's decisions G3 to G6 in DECISIONS.md.
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp, !slices.Contains/return stamp, false \&\& !slices.Contains/' ReviewRegressions.test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused test_review_regressions.py
@@ -148,9 +150,12 @@ mutate service-reuse-by-stamp pipeline.go 's/if content || len(toRun) > 0 || non
 mutate sums-kept-across-requests service.go 's/^\tsums.Range(func(k, _ any) bool { sums.Delete(k); return true })/\t_ = sums.Delete/' RealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
 # G3: the stand-in refused the rebuild of a product the gate removed.
 mutate standin-refuses-gate-removal standin.go 's/line.extra != "" \&\& strings.Contains(f, line.crate+line.extra)/false \&\& f != ""/' StandInWithRealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
-# Gemini 17: a fingerprint was kept past its request, so a tool changed between two requests went unseen.
-mutate fingerprint-kept-across-requests service.go 's/^\tfingerprintCache = map\[string\]string{} \/\/ and takes fingerprints afresh$/\t_ = fingerprintCache/' Fixes.test_a_tool_changed_between_two_requests_is_seen_by_the_second
-# Gemini 17: the service keyed with its own environment, not the one steps run with.
+# 9 December 2026: a fingerprint was kept past its request, so a tool changed between two requests went unseen.
+mutate fingerprint-kept-across-requests service.go 's/^\tfingerprintCache.Range(.*\/\/ and takes fingerprints afresh$/\t_ = 0/' Fixes.test_a_tool_changed_between_two_requests_is_seen_by_the_second
+# A tool swapped while the checks ran must not have their passes stored under the old tool's key.
+mutate tool-swapped-mid-check-stored classa.go 's/if digestOf(cfg.context(".")) != digestOf(todo\[0\].extra.Context) {/if false {/' Fixes.test_a_tool_changed_while_the_checks_ran_stores_no_pass
+mutate tools-not-asked-again-after-checks classa.go 's/^\t\tfingerprintCache.Range(.*\/\/ the tools are asked again$/\t\t_ = 0/' Fixes.test_a_tool_changed_while_the_checks_ran_stores_no_pass
+# 9 December 2026: the service keyed with its own environment, not the one steps run with.
 mutate service-keys-with-its-own-env service.go 's/environ = either(len(broker) > 0, func() \[\]string { return broker }, os.Environ)/environ = os.Environ/' Fixes.test_a_broker_started_with_other_values_is_not_answered_from_the_services
 # ACCEPTANCE J, 9 December 2026: each pass names the gate that made it, and keeps being reused across gates.
 mutate pass-names-no-gate cache.go 's/"gate": runtimeDigest(),/"gate": "",/' SignedReceipts.test_a_reused_step_names_the_gate_that_passed_it_after_the_gate_changed
@@ -272,4 +277,11 @@ mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/'
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 # SSOT D10: a reused step names the job that passed it, for admission to follow.
 mutate reused-step-names-no-job receipt.go 's/^\t\t\tsteps\[len(steps)-1\].(M)\["passedIn"\], steps\[len(steps)-1\].(M)\["passedBy"\] = in, /\t\t\t_, steps[len(steps)-1].(M)["passedBy"] = in, /' SignedReceipts.test_a_receipt_names_the_job_that_passed_each_step_it_reused
+# Workspaces that name one target folder share it, each recording only what its own steps wrote.
+mutate shared-folder-ignored pipeline.go 's/return either(w.Target == "", p("builds", rkey, "target", w.ID), p("builds", rkey, "shared", w.Target))/return p("builds", rkey, "target", w.ID)/' SharedBuildFolder.test_the_second_workspace_compiles_only_its_own_crate
+mutate shared-records-one-file pipeline.go 's/either(w.Target == "", "", "."+w.ID)/""/' SharedBuildFolder.test_the_second_workspace_compiles_only_its_own_crate
+mutate shared-record-takes-others-files broker.go 's/if pre != nil \&\& reflect.DeepEqual(pre\[rel\], v) \&\& before\[rel\] == nil {/if false \&\& reflect.DeepEqual(pre[rel], v) {/' SharedBuildFolder.test_a_build_in_one_workspace_never_voids_another
+mutate shared-folder-not-held broker.go 's/^\tfor !held.acquire() {$/\tfor false {/' SharedBuildFolder.test_workspaces_that_share_a_folder_build_in_it_one_at_a_time
+mutate shared-folder-trimmed-while-in-use trim.go 's/func(r string) bool { return !older(r) })/func(r string) bool { return r == \"\" })/' SharedBuildFolder.test_trim_keeps_a_shared_folder_while_any_workspace_that_shares_it_builds_there
+mutate shared-folder-name-unchecked config.go 's/(badPath(t) || filepath.Base(t) != t)/false/' SharedBuildFolder.test_a_folder_name_that_is_a_path_is_refused
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

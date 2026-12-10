@@ -426,7 +426,7 @@ func cmdStatus(args []string) int {
 	for _, state := range recent {
 		printJob(state)
 	}
-	if count, lines := auditAlerts(); count > 0 {
+	if count, lines := lastLines(p("logs", "cache-alerts.log"), 5); count > 0 {
 		fmt.Printf("unexpected rebuilds recorded: %d. Latest:\n", count)
 		printLines(lines)
 	}

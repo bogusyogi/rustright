@@ -29,10 +29,7 @@ func watchStopSignals() {
 	}()
 }
 
-var (
-	repoLocks      = map[string]*sync.Mutex{}
-	repoLocksGuard sync.Mutex
-)
+var repoLocks sync.Map // repository key to its request lock
 
 // lockFor: one request at a time per repository, because its checks share
 // one check copy. A second request for the same commit then finds every
@@ -46,12 +43,8 @@ func lockFor(path string) *sync.Mutex {
 	} else if abs, err := filepath.Abs(path); err == nil {
 		key = abs
 	}
-	repoLocksGuard.Lock()
-	defer repoLocksGuard.Unlock()
-	if repoLocks[key] == nil {
-		repoLocks[key] = &sync.Mutex{}
-	}
-	return repoLocks[key]
+	lock, _ := repoLocks.LoadOrStore(key, &sync.Mutex{})
+	return lock.(*sync.Mutex)
 }
 
 func stringsOf(v any) []string {
@@ -95,11 +88,9 @@ func handleRequest(name string) {
 		req = M{}
 	}
 	var reply M
-	sums.Range(func(k, _ any) bool { sums.Delete(k); return true }) // each request hashes afresh
-	fingerprintMu.Lock()
-	fingerprintCache = map[string]string{} // and takes fingerprints afresh
-	fingerprintMu.Unlock()
-	var broker []string // and keys with the broker's environment
+	sums.Range(func(k, _ any) bool { sums.Delete(k); return true })                         // each request hashes afresh
+	fingerprintCache.Range(func(k, _ any) bool { fingerprintCache.Delete(k); return true }) // and takes fingerprints afresh
+	var broker []string                                                                     // and keys with the broker's environment
 	readJSONInto(p("state", "broker-env.json"), &broker)
 	environ = either(len(broker) > 0, func() []string { return broker }, os.Environ)
 	func() {

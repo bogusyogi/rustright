@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -82,6 +83,12 @@ func cmdTrim(args []string) int {
 				if os.RemoveAll(target) == nil && os.RemoveAll(ws) == nil {
 					removed++
 				}
+			}
+		}
+		for _, folder := range in(filepath.Join(repo, "shared")) { // kept while any workspace that shares it builds there
+			records, _ := filepath.Glob(filepath.Join(folder, ".gate-last-built.*.json"))
+			if !slices.ContainsFunc(records, func(r string) bool { return !older(r) }) && older(folder) && os.RemoveAll(folder) == nil {
+				removed++
 			}
 		}
 	}
