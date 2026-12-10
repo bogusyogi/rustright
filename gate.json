@@ -30,7 +30,7 @@
     "qualification-gate/src"
    ],
    "b": [
-    "go build -o gate-built ."
+    "go build -buildvcs=false -o gate-built ."
    ],
    "build": [
     "go test -count=1 ./..."
