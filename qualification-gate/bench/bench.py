@@ -147,7 +147,7 @@ class Bench:
         must(["git", "fetch", "-q", "origin"], ref, self.env())
         must(["git", "checkout", "-q", "--detach", sha], ref, self.env())
         for check in self.steps["checks"]:
-            must(check["cmd"], ref / check["dir"], self.env(**more), shell=True)
+            must(check["cmd"], ref / check.get("dir", "."), self.env(**more), shell=True)
         for space in self.steps["workspaces"]:
             env = self.env(CARGO_TARGET_DIR=str(self.work / side / ("target-two" if second else "target") / space["id"]), **more)
             for kind in ("setup", "b", "build", "package", "tests"):
