@@ -119,6 +119,10 @@ jobs:
           compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
           echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
           echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
+      # The sample's hub workspace is a Tauri 2 app: on Linux it links GTK and WebKitGTK.
+      - name: Tauri's system libraries for the sample's hub workspace
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
@@ -163,6 +167,10 @@ jobs:
           compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
           echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
           echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
+      # The sample's hub workspace is a Tauri 2 app: on Linux it links GTK and WebKitGTK.
+      - name: Tauri's system libraries for the sample's hub workspace
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
