@@ -257,7 +257,7 @@ func coreShare() float64 { return coreShareOn(cloud()) }
 func coreShareOn(cloud bool) float64 {
 	top := either(cloud, 1.0, 0.8) // on the Dell and the Mac never above D41's 80%
 	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		v = top
 	}
 	return math.Min(top, math.Max(0.05, v))

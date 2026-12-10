@@ -25,7 +25,17 @@ func cmdTrim(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: gate trim [--days N]")
 		return exitUsage
 	}
-	if len(namesIn(p("queue"), ".json"))+len(runningJobs())+len(namesIn(p("state", "testing"), ".json")) > 0 {
+	testing, err := scanLane("testing")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed: the testing lane cannot be read:", err)
+		return 1
+	}
+	queued, err := scanDir(p("queue"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed: the queue cannot be read:", err)
+		return 1
+	}
+	if len(queued)+len(runningJobs())+len(testing) > 0 {
 		fmt.Fprintln(os.Stderr, "gate: not trimmed: a job is queued, running or testing. Try again when the gate is idle.")
 		return 1
 	}

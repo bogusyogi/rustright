@@ -48,7 +48,7 @@ mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len
 # The owner's decisions G3 to G6 in DECISIONS.md.
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDigest(path)/return stamp/' ReviewRegressions.test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused test_review_regressions.py
 mutate trim-by-last-write util.go 's/^\t\t_ = os.Chtimes(path, time.Now(), time.Now())$/\t\t_ = path/' Fixes.test_trim_keeps_what_is_answered_from_today
-mutate trim-while-a-job-waits trim.go 's/len(namesIn(p("state", "testing"), ".json")) > 0 {/len(namesIn(p("state", "testing"), ".json")) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
+mutate trim-while-a-job-waits trim.go 's/if len(queued)+len(runningJobs())+len(testing) > 0 {/if len(queued)+len(runningJobs())+len(testing) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif false \&\& surprise != "" {/' RealCargo.test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step test_gate.py
@@ -118,7 +118,7 @@ mutate ci-json-answers-before-the-jobs-end cli.go 's/^\tif !a.flag\["json"\] {\n
 mutate refused-list-problems-not-printed service.go 's/^\tout, _ := v.(\[\]string) .*$/\tvar out []string/' OneAnswer.test_plain_gate_ci_says_what_is_wrong_with_a_refused_list
 mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.pos\[0\]+".req.json")) {/if false {/' OneAnswer.test_a_request_that_outlasts_its_asker_is_observed_not_asked_again
 mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\& setupOK/hit := passed/' WhatSetupLeftIsChecked.test_a_removed_setup_output_stops_the_whole_request_being_reused
-mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = sha256Hex(raw)/found[rel] = len(raw)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
+mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = digestOf(files)/found[rel] = len(files)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
 mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
 # RR-3: caller-bound authority.
 mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root)):$/\tcase false \&\& !inTree(int(root)):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
@@ -153,7 +153,7 @@ mutate submodule-read-as-empty commit.go 's/} else if entry\[0\] == "commit" {/}
 mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too
 mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env-dep:"+f+"=") {/ {/' RebuildsTheGateCauses.test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through
 mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
-mutate setup-may-change-the-commit classa.go 's/if changed := differs(); len(changed) > 0 ||/if changed := differs(); false \&\& len(changed) > 0 ||/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
+mutate setup-may-change-the-commit setup.go 's/if !known || len(edited) != 0 || moved != "" {/if false \&\& (!known || len(edited) != 0 || moved != "") {/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
 # Reuse only what the target holds for this commit's step.
 mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
 mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\&/hit = hit \&\& truthy(lastBuilt[stepName(class, n)]) \&\&/' ReuseHoldsTheCommitsOwnBuild.test_a_class_b_record_is_replaced_when_another_commit_builds
@@ -208,6 +208,16 @@ mutate cloud-held-to-80 util.go 's/top := either(cloud, 1.0, 0.8)/top := 0.8/' T
 mutate miss-not-noted broker.go 's/^\t\t\t\tnoteMiss(.*$//' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate miss-not-sent-to-github dispatch.go 's/^\tknown := p("state", "miss-issue.json")$/\tknown := ""; if true { return }/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
 mutate machine-name-sent-out dispatch.go 's/str(miss, "step"), runtime.GOOS, str(miss, "job")/str(miss, "step"), host, str(miss, "job")/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
+# Fail-closed fixes taken from the other branches (CROSS-CHECK.md); their witnesses are GPT's.
+mutate mode-only-change-keeps-the-id commit.go 's/result\[i\]\[1\] = either(entry\[0\] == "blob", entry\[2\]+":"+entry\[1\], entry\[1\])/result[i][1] = entry[1]/' TestGitFileModeChangesObjectIDsAndLsFiles unit
+mutate failed-probe-keys-a-step config.go 's/if !strings.HasPrefix(pair\[1\], "0:") {/if false {/' TestFingerprintCheckFailsClosed unit
+mutate probe-leaves-its-children run.go 's/^\ttree.endAll(c, finished)$/\tif !finished { _ = c.Process.Kill() }/' TestCaptureTimeoutEndsDescendants unit
+mutate unreadable-lane-is-idle broker.go 's/^\t\treturn map\[string\]bool{"": true}$/\t\treturn busy/' TestBrokenLaneDirectoryDefersDispatch unit
+mutate unreadable-running-lane-is-idle broker.go 's/^\t\treturn \[\]M{{"_unreadable": true}}$/\t\treturn out/' TestBrokenLaneDirectoryDefersDispatch unit
+mutate marker-without-identity-is-idle broker.go 's/^\t\t\tbusy\[""\] = true \/\/ a marker/\t\t\t_ = busy \/\/ a marker/' TestIncompleteTestingMarkersHoldTheirLaneWithoutFabricatingResults unit
+mutate unreadable-queue-is-trimmed trim.go 's/^\tqueued, err := scanDir(p("queue"))$/\tqueued, err := namesIn(p("queue"), ".json"), error(nil)/' TestBrokenQueueDirectoryDefersTrim unit
+mutate setup-output-missing-passes setup.go 's/if problem == "" \&\& len(outputs) != len(step.Outputs) {/if false {/' TestSetupFailsWhenDeclaredOutputMissing unit
+mutate failed-replacement-loses-old-outputs broker.go 's/^\tbackup := filepath.Join(stage, "previous")$/\tbackup := filepath.Join(stage, "previous"); _ = os.RemoveAll(destRoot)/' TestIncompleteOutputReplacementPreservesPreviousEvidence\|TestOutputDigestWriteFailureRestoresPreviousArtifacts unit
 # Rev 5, F3: the standard check floor.
 mutate floor-not-required config.go 's/^\tif std == nil {$/\tif false \&\& std == nil {/' TheStandardCheckFloor.test_a_list_without_the_floor_is_refused_before_anything_runs test_gate.py
 mutate floor-given-its-own-scope config.go 's/|| hasCmd || files || reads || given \&\& dir != "." {/|| hasCmd || false \&\& files \&\& reads \&\& given \&\& dir != "." {/' TheStandardCheckFloor.test_the_list_cannot_give_the_floor_its_own_command_or_scope test_gate.py

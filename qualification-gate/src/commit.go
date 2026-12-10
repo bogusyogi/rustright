@@ -193,8 +193,8 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 			if id, err := gitLine(repo, "rev-parse", sha+"^{tree}"); err == nil {
 				result[i][1] = id
 			}
-		} else if entry, ok := entries[name]; ok {
-			result[i][1] = entry[1]
+		} else if entry, ok := entries[name]; ok { // a file is its mode and its content: a commit that only makes it executable changed it
+			result[i][1] = either(entry[0] == "blob", entry[2]+":"+entry[1], entry[1])
 		}
 	}
 	return result, nil
@@ -238,7 +238,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 		} else if entry[0] == "commit" {
 			return nil, fmt.Errorf("%s is a submodule: the gate copies only the commit's own files, so it cannot be read", path)
 		} else if entry[0] == "blob" {
-			out = append(out, [2]string{path, entry[1]})
+			out = append(out, [2]string{path, entry[2] + ":" + entry[1]})
 		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a][0] < out[b][0] })

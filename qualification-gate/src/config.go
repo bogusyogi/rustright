@@ -89,6 +89,9 @@ type Config struct {
 	Setup        []Step      `json:"setup"`
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
+
+	ctxOnce sync.Once
+	ctx     Context
 }
 
 // CI is the repository's CI, which `gate ci --to ci` starts for a commit that has just passed Class A and its local
@@ -451,48 +454,45 @@ type Context struct {
 	Env          [][]any     `json:"env"`
 }
 
-var (
-	fingerprintMu    sync.Mutex
-	fingerprintCache = map[string]fingerprintEntry{}
-)
-
-type fingerprintEntry struct {
-	at    time.Time
-	value string
-}
-
 // fingerprint is the output of a declared command such as `rustc --version`.
-// Kept for a minute so a burst of requests does not start it again and again.
 func fingerprint(cmd string) string {
-	fingerprintMu.Lock()
-	known, ok := fingerprintCache[cmd]
-	fingerprintMu.Unlock()
-	if ok && time.Since(known.at) < 60*time.Second {
-		return known.value
-	}
-	value := "error:could not run"
 	if code, out, ok := capture(shellCommand(cmd), 30*time.Second); ok {
-		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+		return fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
-	fingerprintMu.Lock()
-	fingerprintCache[cmd] = fingerprintEntry{time.Now(), value}
-	fingerprintMu.Unlock()
-	return value
+	return "error:could not run"
 }
 
+// context is taken once for each step list resolved, so one request judges
+// every key by the same answers, and the next request asks again: a tool
+// replaced between two requests is seen by the second. (Kept for a minute
+// across requests until 10 December 2026; GPT's branch showed a changed tool
+// answered from the old value.)
 func (c *Config) context() Context {
-	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
-	for _, cmd := range c.Fingerprints {
-		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
-	}
-	for _, name := range c.Env {
-		if value, set := os.LookupEnv(name); set {
-			ctx.Env = append(ctx.Env, []any{name, value})
-		} else {
-			ctx.Env = append(ctx.Env, []any{name, nil})
+	c.ctxOnce.Do(func() {
+		c.ctx = Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+		for _, cmd := range c.Fingerprints {
+			c.ctx.Fingerprints = append(c.ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
+		}
+		for _, name := range c.Env {
+			if value, set := os.LookupEnv(name); set {
+				c.ctx.Env = append(c.ctx.Env, []any{name, value})
+			} else {
+				c.ctx.Env = append(c.ctx.Env, []any{name, nil})
+			}
+		}
+	})
+	return c.ctx
+}
+
+// checkContext refuses a step list one of whose declared commands failed:
+// a tool that cannot say what it is keys nothing.
+func (c *Config) checkContext() error {
+	for _, pair := range c.context().Fingerprints {
+		if !strings.HasPrefix(pair[1], "0:") {
+			return &ConfigError{[]string{fmt.Sprintf("the fingerprint command %q failed (%s): what it names cannot be told apart, so nothing is keyed on it", pair[0], pair[1])}}
 		}
 	}
-	return ctx
+	return nil
 }
 
 // cargoPolicy is the owner's rule that only the release profile is ever
@@ -560,6 +560,9 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	cfg, err := parseConfig(text, configFile)
 	if err == nil {
 		err = applyFloor(cfg)
+	}
+	if err == nil {
+		err = cfg.checkContext()
 	}
 	if err != nil {
 		return nil, "", err

@@ -233,7 +233,7 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 	// A folder a running job of the gate builds in, which holds the most, with no lock of Cargo's in it
 	// (Cargo may not have started, or names its locks otherwise): nothing is taken from it. A running job's
 	// folder whose Cargo lock can be taken (between two of its steps) could be; the acceptance tests hold that.
-	_ = writeJSON(runningFile("job-9"), M{"repo_key": "one", "workspace": "running"})
+	_ = writeJSON(runningFile("job-9"), M{"id": "job-9", "repo_key": "one", "workspace": "running"})
 	for _, name := range []string{"libserde-0a1b.rlib", "liblibc-4c4c.rlib", "libserde_core-7777.rlib", "libonly_running-8888.rlib"} {
 		_ = os.WriteFile(put("builds", "one", "target", "running", "release", "deps", name), []byte("running"), 0o644)
 	}
@@ -625,7 +625,7 @@ func TestIdsComeFromGitAndAMissingPathIsAbsent(t *testing.T) {
 		ids[pair[0]] = pair[1]
 	}
 	tree, _ := treeOf(r.dir, sha)
-	if ids["nope"] != "absent" || ids["."] != tree || len(ids["a"]) != 40 || len(ids["a/f.txt"]) != 40 {
+	if ids["nope"] != "absent" || ids["."] != tree || len(ids["a"]) != 40 || len(ids["a/f.txt"]) != 47 || !strings.HasPrefix(ids["a/f.txt"], "100644:") { // a file: its mode, then its content
 		t.Fatalf("ids: %v", ids)
 	}
 }

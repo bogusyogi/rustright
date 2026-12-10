@@ -3,32 +3,42 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 )
 
-// setupOutputs is what a setup step declared it leaves, as it is now: a file
-// by its content, a folder by the size, time and mode of every file in it.
+// Setup outputs are not Cargo targets: do not apply Cargo's scratch/copy
+// exclusions to arbitrary generated files. A missing or unreadable output
+// has no evidence. Use Lstat-based fileEvidence so FIFOs are never opened.
 func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
 		path := filepath.Join(cwd, filepath.FromSlash(rel))
-		if files, err := fileEvidence(path, false); err == nil && isDir(path) {
+		// A file by its content; a folder by the size, time and mode of every file in it (reading a large
+		// folder's every byte on each request would cost more than it guards).
+		if files, err := fileEvidence(path, !isDir(path)); err == nil {
 			found[rel] = digestOf(files)
-		} else if raw, err := os.ReadFile(path); err == nil {
-			found[rel] = sha256Hex(raw)
 		}
 	}
 	return found
 }
 
+// Check before another setup or compilation can consume a changed checkout.
+func setupCopyProblem(repo, sha, src, index string) string {
+	edited, known := copyDiffers(repo, sha, src, index, true)
+	moved := copyIdentity(sha, src)
+	if !known || len(edited) != 0 || moved != "" {
+		return fmt.Sprintf("a setup step changed the commit's files, or its checkout cannot be verified: %v %s", edited, moved)
+	}
+	return ""
+}
+
 // setupKeep is what setup left in a copy that a move to sha keeps: what
 // each step whose inputs sha leaves alone produced or declared, from the
 // copy's root. The rest goes, and the steps that made it run again.
-func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string) (out []string) {
-	keys, err := setupKeys(repo, sha, steps, ownerID)
+func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string, ctx Context) (out []string) {
+	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	for n, step := range steps {
 		mark := readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1)))
 		if err == nil && mark != nil && str(mark, "key") == keys[n] {
@@ -54,8 +64,8 @@ func untracked(cwd string) map[string]bool {
 // setupIntact is true when every setup step passed for these inputs and
 // every output it declared is still there and still what it left. A key
 // that matches is not proof that the files are there.
-func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string) bool {
-	keys, err := setupKeys(repo, sha, steps, ownerID)
+func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string, ctx Context) bool {
+	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	for n, step := range steps {
 		if err != nil || !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs) {
 			return false
@@ -65,38 +75,43 @@ func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string) 
 }
 
 func markValid(mark M, key, cwd string, outputs []string) bool {
+	if mark == nil || str(mark, "key") != key {
+		return false
+	}
 	now := setupOutputs(cwd, outputs)
-	return mark != nil && str(mark, "key") == key && len(now) == len(outputs) &&
-		(len(now) == 0 || reflect.DeepEqual(map[string]any(now), mark["outputs"]))
+	return len(now) == len(outputs) && (len(now) == 0 || reflect.DeepEqual(map[string]any(now), mark["outputs"]))
 }
 
 // setupKeys is one key per setup step. They go into the keys of the steps
 // that run in the copy, so a changed setup reruns what depends on it.
-func setupKeys(repo, sha string, steps []Step, ownerID string) ([]string, error) {
+func setupKeys(repo, sha string, steps []Step, ownerID string, ctx Context) ([]string, error) {
 	keys := []string{}
 	for _, step := range steps {
 		ids, err := objectIDs(repo, sha, step.Reads)
 		if err != nil {
 			return nil, err
 		}
-		keys = append(keys, cacheKey("setup", ownerID, step.Cmd, ids, nil))
+		// Setup is ordered: later commands may consume generated outputs of earlier ones.
+		keys = append(keys, cacheKey("setup", ownerID, step.Cmd, ids, M{"context": ctx, "prior": keys, "outputs": step.Outputs}))
 	}
 	return keys, nil
 }
 
 // setupRun returns (report, ok). It stops at the first failing step.
 func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, logDir string,
-	timeoutS int, ownerID string, onStart func(int)) ([]M, bool) {
+	timeoutS int, ownerID string, ctx Context, onStart func(int), verifyCopy func() string) ([]M, bool) {
 	report := []M{}
-	keys, err := setupKeys(repo, sha, steps, ownerID)
+	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	if err != nil {
 		return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false,
 			"tail": err.Error()}}, false
 	}
+	upstreamChanged := false
 	for n, step := range steps {
 		name := fmt.Sprintf("setup:%d", n+1)
 		mark := filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))
-		if markValid(readJSON(mark), keys[n], cwd, step.Outputs) {
+		previous := readJSON(mark)
+		if !upstreamChanged && markValid(previous, keys[n], cwd, step.Outputs) {
 			report = append(report, M{"name": name, "cmd": step.Cmd, "status": "cached"})
 			continue
 		}
@@ -106,22 +121,40 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		before := untracked(cwd)
 		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, float64(timeoutS), onStart)
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
+		problem := ""
 		if code == 0 {
-			made := []string{}
-			for name, ok := range untracked(cwd) {
-				if ok && !before[name] {
-					made = append(made, name)
+			if verifyCopy != nil {
+				problem = verifyCopy()
+			}
+			outputs := setupOutputs(cwd, step.Outputs)
+			if problem == "" && len(outputs) != len(step.Outputs) {
+				problem = "setup did not produce every declared output, or an output could not be read"
+			}
+			if problem == "" {
+				made := []string{}
+				for name, ok := range untracked(cwd) {
+					if ok && !before[name] {
+						made = append(made, name)
+					}
+				}
+				if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made}); err != nil {
+					problem = "could not persist setup evidence: " + err.Error()
+				} else {
+					// A rerun with no declared outputs cannot prove that downstream
+					// generated inputs stayed identical.
+					upstreamChanged = upstreamChanged || len(outputs) == 0 ||
+						!reflect.DeepEqual(map[string]any(outputs), previous["outputs"])
+					entry["status"] = "pass"
+					report = append(report, entry)
+					continue
 				}
 			}
-			_ = writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": setupOutputs(cwd, step.Outputs), "produced": made})
-			entry["status"] = "pass"
-			report = append(report, entry)
-			continue
+			code = 1
 		}
 		entry["status"] = "fail"
 		entry["exit"] = code
 		entry["timed_out"] = timedOut
-		entry["tail"] = logTail(logPath)
+		entry["tail"] = either(problem != "", problem, logTail(logPath))
 		report = append(report, entry)
 		return report, false
 	}

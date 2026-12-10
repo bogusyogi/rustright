@@ -369,7 +369,12 @@ func printJob(state M) {
 }
 
 func namesIn(dir, suffix string) []string {
-	entries, _ := os.ReadDir(dir)
+	names, _ := listNames(dir, suffix)
+	return names
+}
+
+func listNames(dir, suffix string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
 	names := []string{}
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), suffix) {
@@ -377,7 +382,7 @@ func namesIn(dir, suffix string) []string {
 		}
 	}
 	sort.Strings(names)
-	return names
+	return names, err
 }
 
 func up(name string) string { return either(alive(name), "up", "DOWN") }

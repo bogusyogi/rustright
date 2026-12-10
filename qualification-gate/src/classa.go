@@ -160,11 +160,11 @@ func compact(inputs [][2]string) [][2]string {
 }
 
 func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
-	setup, err := setupKeys(repo, sha, cfg.Setup, "checks")
+	ctx := cfg.context()
+	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", ctx)
 	if err != nil {
 		return nil, err
 	}
-	ctx := cfg.context()
 	// One question to git for every whole check together, and one listing
 	// per distinct `reads` for the per-file checks. A git process per check
 	// is slow on a large step list, and slower on a busy machine.
@@ -233,7 +233,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
-	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks") {
+	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", ctx) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
 			item.hit, item.todo = false, nil
 			for _, pair := range item.listed {
@@ -486,7 +486,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks")); err != nil {
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks", cfg.context())); err != nil {
 			return nil, err
 		}
 		if moved := copyIdentity(sha, src); moved != "" {
@@ -499,7 +499,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
-			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", nil)
+			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", cfg.context(), nil,
+			func() string { return setupCopyProblem(repo, sha, src, index) })
 	}
 	differs := func() []string {
 		files, known := copyDiffers(repo, sha, src, index, true)
@@ -513,11 +514,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run"}
 		}
 	} else if len(todo) > 0 {
-		// A setup step may not change the commit's files: the checks would
-		// judge other files under the commit's name.
-		if changed := differs(); len(changed) > 0 || copyIdentity(sha, src) != "" {
-			return nil, fmt.Errorf("Class A: a setup step changed the commit's files, or its checkout cannot be verified: %v", changed)
-		}
+		// A setup step that changes the commit's files has failed by now (setupRun looks after each one):
+		// the checks judge the commit's files and no others.
 		outcomes := make([]outcome, len(todo))
 		var wg sync.WaitGroup
 		for i, item := range todo {

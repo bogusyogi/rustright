@@ -88,7 +88,9 @@ func TestScopeSize(t *testing.T) {
 	// the build signing his design drops comes out.
 	// 10 December 2026: that signing taken out (receipts, enrolment, signed
 	// step lists; 6,890 lines), and the cap brought down to 7,000.
-	const limit = 7000
+	// 11 December 2026: the other branches' fail-closed fixes taken in after the owner lifted the
+	// rule against reading them (CROSS-CHECK.md): 7,400. "the gate cap doesn't apply to you" (10 December).
+	const limit = 7400
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -170,13 +172,13 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 	count := func(name, needle string) int { return strings.Count(files[name], needle) }
 	for what, pair := range map[string][2]int{
 		// runLogged, after a step has exited or hit its cap
-		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 1},
+		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 2},
 		// the broker, for what a dead runner left behind: once for its
 		// build step, once for its test step
 		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
 		// a short question to a tool (a version command, a Blueprint
-		// query) that gives no answer in its time
-		"run.go kills a process": {count("run.go", "Process.Kill()"), 1},
+		// query) that gives no answer in its time: its whole tree is ended
+		"run.go kills a process": {count("run.go", "Process.Kill()"), 0},
 		// the cancel file is looked for in one place, and honoured in one
 		"run.go asks whether the job was cancelled":    {count("run.go", "if cancelAsked()"), 1},
 		"broker.go asks whether the job was cancelled": {count("broker.go", "cancelAsked()"), 1},
