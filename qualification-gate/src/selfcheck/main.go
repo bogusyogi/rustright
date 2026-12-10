@@ -97,17 +97,30 @@ func classA(src string) bool {
 	say("gofmt", err == nil && strings.TrimSpace(out) == "", "not formatted: "+out)
 	out, err = run(src, "go", "vet", "./...")
 	say("go vet", err == nil, out)
+	// the tests there are, by where they are: a mutation that names one that has gone would never be caught
+	tests := map[string]string{}
+	for where, pattern := range map[string]string{"unit": "*_test.go", "e2e": filepath.Join("e2e", "*_test.go")} {
+		files, _ := filepath.Glob(filepath.Join(src, pattern))
+		for _, file := range files {
+			raw, _ := os.ReadFile(file)
+			tests[where] += string(raw)
+		}
+	}
 	var stale []string
 	for _, m := range mutations() {
 		raw, err := os.ReadFile(filepath.Join(src, m.File))
 		if err == nil {
 			_, err = m.apply(string(raw))
 		}
-		if err != nil || len(m.Tests) == 0 || (m.Where != "unit" && m.Where != "e2e") {
+		named := len(m.Tests) > 0
+		for _, test := range m.Tests {
+			named = named && strings.Contains(tests[m.Where], "\nfunc "+test+"(")
+		}
+		if err != nil || !named {
 			stale = append(stale, m.Name)
 		}
 	}
-	say("mutations", len(stale) == 0, "these no longer change the source they name, or name no test: "+strings.Join(stale, ", "))
+	say("mutations", len(stale) == 0, "these no longer change the source they name, or name a test that is not there: "+strings.Join(stale, ", "))
 	return ok
 }
 

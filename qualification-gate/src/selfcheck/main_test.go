@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,17 @@ func TestEveryMutationChangesTheSourceItNamesAndNamesItsTests(t *testing.T) {
 		}
 		if seen[m.Name] || len(m.Tests) == 0 || (m.Where != "unit" && m.Where != "e2e") {
 			t.Fatalf("%s: named twice, or names no test, or does not say where its tests are", m.Name)
+		}
+		for _, test := range m.Tests { // found 11 December: a test was renamed and its mutation still named the old one
+			files, _ := filepath.Glob(filepath.Join("..", map[string]string{"unit": "", "e2e": "e2e"}[m.Where], "*_test.go"))
+			found := false
+			for _, file := range files {
+				text, _ := os.ReadFile(file)
+				found = found || strings.Contains(string(text), "\nfunc "+test+"(")
+			}
+			if !found {
+				t.Fatalf("%s names the test %s, and there is none of that name", m.Name, test)
+			}
 		}
 		seen[m.Name] = true
 	}

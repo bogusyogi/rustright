@@ -2050,7 +2050,7 @@
   ],
   "where": "unit",
   "tests": [
-   "TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise"
+   "TestTheAuditNotesARebuildThatKeepsHappeningEveryTime"
   ],
   "why": "The owner's row 1 (10 December): a rebuild nothing accounts for is logged and noted on GitHub; the build goes on."
  },
