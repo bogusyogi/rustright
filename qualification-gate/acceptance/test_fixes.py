@@ -1449,12 +1449,14 @@ log = os.environ["TOOLLOG"]
 if sys.argv[1:] == ["--version"]:
     print("fake tool 1.0"); sys.exit(0)
 name = os.path.splitext(os.path.basename(sys.argv[0]))[0]
-with open(log, "a") as fh: fh.write("start %r %s %d\\n" % (time.time(), name, os.getpid()))
+def note(kind):  # a file for each line: two tools that start together cannot write over each other (Windows appends are not atomic)
+    with open(os.path.join(log, "%s-%d" % (kind, os.getpid())), "w") as fh: fh.write("%s %r %s %d\\n" % (kind, time.time(), name, os.getpid()))
+note("start")
 time.sleep(1.5)
 if "nested" in sys.argv:
     code = subprocess.run(["clang", "-c", "x.c"]).returncode
     if code: sys.exit(code)
-with open(log, "a") as fh: fh.write("end %r %s %d\\n" % (time.time(), name, os.getpid()))
+note("end")
 """
 
 
@@ -1480,15 +1482,18 @@ class NativeBuildTools(t.Base):
                     fh.write("#!%s\n" % sys.executable + TOOL_PY)
                 os.chmod(path, 0o755)
         self.log = os.path.join(self.tmp, "tool.log")
-        open(self.log, "w").close()
+        os.makedirs(self.log)
         self.env.update(PATH=self.real + os.pathsep + self.env.get("PATH", os.environ["PATH"]), TOOLLOG=self.log)
         code, out = self.gate("standin", "install")
         self.assertEqual(code, 0, out)
         self.cmake = os.path.join(util.p("bin", "native"), "cmake" + (".exe" if os.name == "nt" else ""))
 
     def runs(self):
-        with open(self.log) as fh:
-            return [line.split() for line in fh]
+        lines = []
+        for name in os.listdir(self.log):
+            with open(os.path.join(self.log, name)) as fh:
+                lines += [line.split() for line in fh]
+        return sorted(lines, key=lambda r: float(r[1]))
 
     def make(self, steps):
         self.write("ws1/src.txt", "one\n")
