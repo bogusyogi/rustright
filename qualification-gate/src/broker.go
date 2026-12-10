@@ -199,11 +199,9 @@ func copyOutputs(target string, step planStep) string {
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	replacement := filepath.Join(stage, "new")
+	replacement, backup := filepath.Join(stage, "new"), filepath.Join(stage, "previous")
 	for _, rel := range step.Outputs {
-		src := filepath.Join(target, filepath.FromSlash(rel))
-		dest := filepath.Join(replacement, filepath.FromSlash(rel))
-		var err error
+		src, dest := filepath.Join(target, filepath.FromSlash(rel)), filepath.Join(replacement, filepath.FromSlash(rel))
 		switch {
 		case isDir(src):
 			err = copyTree(src, dest)
@@ -220,28 +218,26 @@ func copyOutputs(target string, step planStep) string {
 	if sums == nil {
 		return "could not read declared outputs"
 	}
-	backup := filepath.Join(stage, "previous")
-	err = settled(func() error { return os.Rename(destRoot, backup) })
-	if err != nil && !os.IsNotExist(err) {
+	if err = settled(func() error { return os.Rename(destRoot, backup) }); err != nil && !os.IsNotExist(err) {
 		return err.Error()
 	}
 	hadPrevious := err == nil
 	restore := func(problem error) string {
 		if hadPrevious {
-			if err := settled(func() error { return os.Rename(backup, destRoot) }); err != nil {
+			if rerr := settled(func() error { return os.Rename(backup, destRoot) }); rerr != nil {
 				clean = false
-				return fmt.Sprintf("%v; previous outputs remain at %s: %v", problem, backup, err)
+				return fmt.Sprintf("%v; previous outputs remain at %s: %v", problem, backup, rerr)
 			}
 		}
 		return problem.Error()
 	}
-	if err := settled(func() error { return os.Rename(replacement, destRoot) }); err != nil {
+	if err = settled(func() error { return os.Rename(replacement, destRoot) }); err != nil {
 		return restore(err)
 	}
-	if err := writeJSON(sumsFile(step.Key), sums); err != nil {
-		if removeErr := os.RemoveAll(destRoot); removeErr != nil {
+	if err = writeJSON(sumsFile(step.Key), sums); err != nil {
+		if rerr := os.RemoveAll(destRoot); rerr != nil {
 			clean = !hadPrevious
-			return fmt.Sprintf("%v; could not remove uncommitted outputs: %v", err, removeErr)
+			return fmt.Sprintf("%v; could not remove uncommitted outputs: %v", err, rerr)
 		}
 		return restore(err)
 	}
@@ -641,10 +637,7 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 			return
 		}
 		used := total - free
-		samples, peakUsed = samples+1, max(peakUsed, used)
-		if minFree < 0 || free < minFree {
-			minFree = free
-		}
+		samples, peakUsed, minFree = samples+1, max(peakUsed, used), either(minFree < 0 || free < minFree, free, minFree)
 		if f != nil {
 			_, _ = fmt.Fprintf(f, "{\"ts\":%.3f,\"mem_total_mb\":%.1f,\"mem_free_mb\":%.1f,\"mem_used_mb\":%.1f}\n", now(), total, free, used)
 		}
@@ -663,12 +656,10 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 	}
 }
 
-// A result is terminal only after the runner releases both locks.
 func over(id string) bool {
 	return isFile(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
 }
 
-// jobFile reads a job's file. A missing or broken one is a job with only a name.
 func jobFile(path, id string) M {
 	job := readJSON(path)
 	if job == nil {
@@ -755,25 +746,35 @@ func testsRunning() map[string]bool {
 	}
 	busy := map[string]bool{}
 	for _, id := range ids {
-		marker := readJSON(testingPath(id))
-		if str(marker, "id") != id || str(marker, "repo_key") == "" || str(marker, "workspace") == "" {
-			busy[""] = true
-			continue
-		}
-		if lockHeld(testsLock(id)) {
-			busy[held(marker)] = true
-			continue
-		}
-		if !isFile(p("jobs", id, "result.json")) {
-			if pid, ok := num(marker, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-				endGroup(int(pid))
+		func(id string) {
+			lock := &OsLock{path: testsLock(id)}
+			acquired := lock.acquire()
+			if acquired {
+				defer lock.release()
 			}
-			if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
+			path := testingPath(id)
+			marker := readJSON(path)
+			if str(marker, "id") != id || str(marker, "repo_key") == "" || str(marker, "workspace") == "" {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					busy[""] = true
+				}
+				return
+			}
+			if !acquired {
 				busy[held(marker)] = true
-				continue
+				return
 			}
-		}
-		remove(testingPath(id))
+			if !isFile(p("jobs", id, "result.json")) {
+				if pid, ok := num(marker, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
+					endGroup(int(pid))
+				}
+				if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
+					busy[held(marker)] = true
+					return
+				}
+			}
+			remove(path)
+		}(id)
 	}
 	return busy
 }
@@ -879,39 +880,60 @@ func dispatchJob(path, tokens string) {
 func settle() []M {
 	alive := []M{}
 	for _, state := range runningJobs() {
-		jobID := str(state, "id")
-		started, _ := num(state, "started")
-		if truthy(state["_unreadable"]) || lockHeld(runLock(jobID)) || (!truthy(state["runner_started"]) && now()-started < 20) {
-			alive = append(alive, state)
-			continue
-		}
-		// Only durable markers prove handover, read once the lock is free: a
-		// runner writes them before it lets go, so one ending now is not dead.
-		if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {
-			remove(runningFile(jobID))
-			continue
-		}
-		// Its runner never started: the broker that was starting it died first.
-		// The job never ran, so it goes back to the queue, once.
-		if state["runner_started"] == false && !truthy(state["requeued"]) && isFile(p("jobs", jobID, "job.json")) {
-			job := jobFile(p("jobs", jobID, "job.json"), jobID)
-			job["requeued"] = true
-			if writeJSON(p("queue", jobID+".json"), job) == nil {
-				remove(runningFile(jobID))
+		func(state M) {
+			jobID := str(state, "id")
+			started, _ := num(state, "started")
+			if truthy(state["_unreadable"]) || (!truthy(state["runner_started"]) && now()-started < 20) {
+				alive = append(alive, state)
+				return
 			}
-			continue
-		}
-		dropLeases(jobID)
-		reason := "the runner stopped while this job was running"
-		if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-			endGroup(int(pid))
-			reason += "; what it left running was ended"
-		}
-		if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
-			remove(runningFile(jobID))
-		} else {
-			alive = append(alive, state)
-		}
+			lock := &OsLock{path: runLock(jobID)}
+			if !lock.acquire() {
+				alive = append(alive, state)
+				return
+			}
+			defer lock.release()
+			// Re-read under the runner lock so a runner that just claimed or finished is never misread.
+			current := readJSON(runningFile(jobID))
+			if str(current, "id") != jobID {
+				if _, err := os.Lstat(runningFile(jobID)); !os.IsNotExist(err) {
+					alive = append(alive, state)
+				}
+				return
+			}
+			state = current
+			started, _ = num(state, "started")
+			if !truthy(state["runner_started"]) && now()-started < 20 {
+				alive = append(alive, state)
+				return
+			}
+			// Only durable markers prove handover, read under the runner lock.
+			if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {
+				remove(runningFile(jobID))
+				return
+			}
+			// Its runner never started: the broker that was starting it died first.
+			// The job never ran, so it goes back to the queue, once.
+			if state["runner_started"] == false && !truthy(state["requeued"]) && isFile(p("jobs", jobID, "job.json")) {
+				job := jobFile(p("jobs", jobID, "job.json"), jobID)
+				job["requeued"] = true
+				if writeJSON(p("queue", jobID+".json"), job) != nil || !remove(runningFile(jobID)) {
+					alive = append(alive, state)
+				}
+				return
+			}
+			dropLeases(jobID)
+			reason := "the runner stopped while this job was running"
+			if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
+				endGroup(int(pid))
+				reason += "; what it left running was ended"
+			}
+			if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
+				remove(runningFile(jobID))
+			} else {
+				alive = append(alive, state)
+			}
+		}(state)
 	}
 	return alive
 }

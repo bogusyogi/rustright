@@ -72,6 +72,23 @@ func main() {
 			fmt.Fprintln(os.Stderr, "mock gh forced failure")
 			os.Exit(1)
 		}
+		if len(os.Args) >= 3 && os.Args[1] == "api" {
+			endpoint := os.Args[2]
+			if strings.Contains(endpoint, "/commits/") {
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-unpushed")); err == nil {
+					fmt.Fprintln(os.Stderr, "404 Not Found")
+					os.Exit(1)
+				}
+				fmt.Println(endpoint[strings.LastIndex(endpoint, "/")+1:])
+				return
+			}
+			if _, err := os.Stat(filepath.Join(selfDir, "gh-private")); err == nil {
+				fmt.Println("true")
+			} else {
+				fmt.Println("false")
+			}
+			return
+		}
 		fmt.Println("mock gh workflow dispatched")
 		return
 	}

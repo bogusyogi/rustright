@@ -193,6 +193,25 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	if raw, err := os.ReadFile(svcGHLog); err != nil || !strings.Contains(string(raw), "expected_sha="+svcSHA) {
 		t.Fatalf("resident --to ci did not dispatch via gh: %v %q", err, string(raw))
 	}
+
+	// 7. Private GitHub repository MUST be refused before gh workflow run.
+	bPriv := newBox(t)
+	privMockDir, privGHLog := bPriv.installMockGH()
+	_ = os.WriteFile(filepath.Join(privMockDir, "gh-private"), []byte("1"), 0o644)
+	bPriv.write("app/a.txt", "priv\n")
+	bPriv.writeConfig(map[string]any{
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+	})
+	bPriv.commit("private repo test")
+	bPriv.git("remote", "add", "origin", "https://github.com/bogusyogi/private-app.git")
+	code, privReply := bPriv.ciJSON("ci")
+	if code == 0 || privReply["status"] != "refused" {
+		t.Fatalf("private repo must be refused for --to ci, got code=%d reply=%v", code, privReply)
+	}
+	if raw, _ := os.ReadFile(privGHLog); strings.Contains(string(raw), "workflow run") {
+		t.Fatalf("private repo called gh workflow run: %q", string(raw))
+	}
 }
 
 func TestRev5SixtyMinuteCapG16AndFailedFingerprintProbe(t *testing.T) {

@@ -260,8 +260,8 @@ func lockAsCargo(path string) (func(), bool) {
 	if err != nil {
 		return nil, false
 	}
-	var over syscall.Overlapped // exclusive, and fail at once rather than wait
-	if r, _, _ := lockFileEx.Call(uintptr(h), 3, 0, ^uintptr(0), ^uintptr(0), uintptr(unsafe.Pointer(&over))); r == 0 {
+	var over syscall.Overlapped // shared (two copies may read at once; Cargo, which writes, waits), and fail at once rather than wait
+	if r, _, _ := lockFileEx.Call(uintptr(h), 1, 0, ^uintptr(0), ^uintptr(0), uintptr(unsafe.Pointer(&over))); r == 0 {
 		_ = syscall.CloseHandle(h)
 		return nil, false
 	}

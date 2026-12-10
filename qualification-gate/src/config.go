@@ -464,10 +464,8 @@ var weakenTokens = []string{"--skip", "--no-verify", "--allow-missing", "--force
 
 func isNoopCommand(cmd string) bool {
 	s := strings.ToLower(strings.TrimSpace(cmd))
-	if s == "" || s == "true" || s == ":" || s == "exit 0" || s == "cmd /c exit 0" {
-		return true
-	}
-	return strings.HasPrefix(s, "echo ") || strings.HasPrefix(s, "printf ") || strings.HasPrefix(s, "rem ")
+	return s == "" || s == "true" || s == ":" || s == "exit 0" || s == "cmd /c exit 0" ||
+		strings.HasPrefix(s, "echo ") || strings.HasPrefix(s, "printf ") || strings.HasPrefix(s, "rem ")
 }
 
 func checkStandardFloor(cfg *Config) error {
@@ -482,9 +480,8 @@ func checkStandardFloor(cfg *Config) error {
 		if isNoopCommand(c.Cmd) {
 			return &ConfigError{Problems: []string{fmt.Sprintf("standard Class A floor %q cannot be a no-op command: %q", req, c.Cmd)}}
 		}
-		lower := strings.ToLower(c.Cmd)
 		for _, w := range weakenTokens {
-			if strings.Contains(lower, w) {
+			if strings.Contains(strings.ToLower(c.Cmd), w) {
 				return &ConfigError{Problems: []string{fmt.Sprintf("standard Class A floor %q cannot use weakening flag %s", req, w)}}
 			}
 		}

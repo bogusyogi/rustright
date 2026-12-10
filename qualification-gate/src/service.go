@@ -69,21 +69,13 @@ func dispatchRequest(req M) M {
 	case "ping":
 		return M{"status": "ok", "version": version, "pid": os.Getpid()}
 	case "run":
-		path := str(req, "path")
-		if path == "" {
-			path = "."
-		}
-		to := str(req, "to")
-		if to == "" {
-			to = "check"
-		}
+		path := either(str(req, "path") != "", str(req, "path"), ".")
+		to := either(str(req, "to") != "", str(req, "to"), "check")
 		execTo, wantCI, ok := normalizeTo(to)
 		if !ok {
 			return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 		}
 		workspaces := stringsOf(req["workspaces"])
-		// One request at a time per repository during Class A and enqueue; release
-		// the repo lock before waiting on queued broker jobs for --to ci.
 		lock := lockFor(path)
 		lock.Lock()
 		reply := pipelineRun(path, execTo, workspaces, str(req, "commit"))
@@ -100,11 +92,8 @@ func finishServiceCI(reply M, workspaces []string, req M) M {
 	reply["to"] = "ci"
 	status := str(reply, "status")
 	if status == "queued" {
-		waitS := 600
-		if t, ok := num(req, "timeout"); ok && t > 0 {
-			waitS = int(t)
-		}
-		deadline, allPassed, results := time.Now().Add(time.Duration(waitS)*time.Second), true, []M{}
+		waitS, ok := num(req, "timeout")
+		deadline, allPassed, results := time.Now().Add(time.Duration(either(ok && waitS > 0, int(waitS), 600))*time.Second), true, []M{}
 		for _, j := range objs(reply["jobs"]) {
 			for jid := str(j, "job"); ; time.Sleep(150 * time.Millisecond) {
 				if res := readJSON(p("jobs", jid, "result.json")); res != nil && over(jid) {
@@ -126,8 +115,7 @@ func finishServiceCI(reply M, workspaces []string, req M) M {
 	}
 	if status == "pass" {
 		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", workspaces)
-		reply["dispatch"] = disp
-		reply["status"] = either(disp.Status == "dispatched", "pass", disp.Status)
+		reply["dispatch"], reply["status"] = disp, either(disp.Status == "dispatched", "pass", disp.Status)
 	}
 	return reply
 }

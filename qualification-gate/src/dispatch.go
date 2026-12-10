@@ -1,70 +1,88 @@
+// One-Door Rev 5 (B04 / Section 6): gate-internal CI dispatch and GitHub anomaly notes.
 package main
-
-// One-Door Rev 5 (B04 / Section 6): gate-internal CI dispatch with pending/duplicate reconciliation.
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"time"
 )
 
-const ciDispatchTimeoutS = 120.0
-
-var validWorkflowName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.(yml|yaml)$`)
-
-type (
-	SlowCheck struct {
-		ID      string  `json:"id"`
-		Seconds float64 `json:"seconds"`
-	}
-	ClassACounts struct {
-		Total   int `json:"total"`
-		Cached  int `json:"cached"`
-		Ran     int `json:"ran"`
-		Failed  int `json:"failed"`
-		Skipped int `json:"skipped"`
-	}
-	VerdictScan struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
-	}
-	ClassAVerdict struct {
-		Schema         string        `json:"schema"`
-		ScanCount      int           `json:"scanCount"`
-		PolicyDigest   string        `json:"policyDigest"`
-		StepListSHA256 string        `json:"step_list_sha256"`
-		Producer       string        `json:"producer"`
-		Commit         string        `json:"commit"`
-		Tree           string        `json:"tree"`
-		RepoKey        string        `json:"repoKey"`
-		Workspace      string        `json:"workspace"`
-		Status         string        `json:"status"`
-		Seconds        float64       `json:"seconds"`
-		BudgetS        float64       `json:"budget_s"`
-		WithinBudget   bool          `json:"within_budget"`
-		Counts         ClassACounts  `json:"counts"`
-		RuleIDs        []string      `json:"rule_ids"`
-		Slowest        []SlowCheck   `json:"slowest"`
-		Scans          []VerdictScan `json:"scans"`
-		WrittenAt      float64       `json:"written_at"`
-	}
-	DispatchRecord struct {
-		Status     string   `json:"status"`
-		RunID      string   `json:"run_id"`
-		Commit     string   `json:"commit"`
-		Tree       string   `json:"tree"`
-		Workflow   string   `json:"workflow"`
-		Workspaces []string `json:"workspaces,omitempty"`
-		Seconds    float64  `json:"seconds,omitempty"`
-		ExitCode   int      `json:"exit_code,omitempty"`
-		Reused     bool     `json:"reused,omitempty"`
-		Log        string   `json:"log,omitempty"`
-		Reason     string   `json:"reason,omitempty"`
-		Tail       string   `json:"tail,omitempty"`
-		WrittenAt  float64  `json:"written_at"`
-	}
+const (
+	ciDispatchTimeoutS = 120.0
+	anomalyIssueRepo   = "bogusyogi/rustright"
 )
+
+var (
+	validWorkflowName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.(yml|yaml)$`)
+	githubSlug        = regexp.MustCompile(`github\.com[:/]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+)
+
+func ghRun(args ...string) (string, error) {
+	c := exec.Command("gh", args...)
+	quiet(c)
+	code, out, ok := capture(c, 30*time.Second)
+	out = strings.TrimSpace(out)
+	if !ok || code != 0 {
+		return out, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out)
+	}
+	return out, nil
+}
+
+type SlowCheck struct {
+	ID      string  `json:"id"`
+	Seconds float64 `json:"seconds"`
+}
+type ClassACounts struct {
+	Total   int `json:"total"`
+	Cached  int `json:"cached"`
+	Ran     int `json:"ran"`
+	Failed  int `json:"failed"`
+	Skipped int `json:"skipped"`
+}
+type VerdictScan struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+type ClassAVerdict struct {
+	Schema         string        `json:"schema"`
+	ScanCount      int           `json:"scanCount"`
+	PolicyDigest   string        `json:"policyDigest"`
+	StepListSHA256 string        `json:"step_list_sha256"`
+	Producer       string        `json:"producer"`
+	Commit         string        `json:"commit"`
+	Tree           string        `json:"tree"`
+	RepoKey        string        `json:"repoKey"`
+	Workspace      string        `json:"workspace"`
+	Status         string        `json:"status"`
+	Seconds        float64       `json:"seconds"`
+	BudgetS        float64       `json:"budget_s"`
+	WithinBudget   bool          `json:"within_budget"`
+	Counts         ClassACounts  `json:"counts"`
+	RuleIDs        []string      `json:"rule_ids"`
+	Slowest        []SlowCheck   `json:"slowest"`
+	Scans          []VerdictScan `json:"scans"`
+	WrittenAt      float64       `json:"written_at"`
+}
+type DispatchRecord struct {
+	Status     string   `json:"status"`
+	RunID      string   `json:"run_id"`
+	Commit     string   `json:"commit"`
+	Tree       string   `json:"tree"`
+	Workflow   string   `json:"workflow"`
+	Workspaces []string `json:"workspaces,omitempty"`
+	Seconds    float64  `json:"seconds,omitempty"`
+	ExitCode   int      `json:"exit_code,omitempty"`
+	Reused     bool     `json:"reused,omitempty"`
+	Log        string   `json:"log,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
+	Tail       string   `json:"tail,omitempty"`
+	WrittenAt  float64  `json:"written_at"`
+}
 
 func dispatchWorkflow() (string, error) {
 	wf := either(strings.TrimSpace(os.Getenv("GATE_CI_WORKFLOW")) != "", strings.TrimSpace(os.Getenv("GATE_CI_WORKFLOW")), "ci.yml")
@@ -86,12 +104,21 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	if err != nil {
 		return DispatchRecord{Status: "fail", Commit: sha, Tree: tree, Reason: err.Error(), WrittenAt: now()}
 	}
+	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); githubSlug.MatchString(origin) {
+		slug := githubSlug.FindStringSubmatch(origin)[1]
+		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
+			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(),
+				Reason: either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))}
+		}
+		if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
+			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "commit is not on GitHub yet: push it, then run --to ci again"}
+		}
+	}
 	recordPath := p("dispatches", rkey, sha, tree+"-"+wf+".json")
 	var existing DispatchRecord
 	if readJSONInto(recordPath, &existing) && (existing.Status == "dispatched" || existing.Status == "pending") {
-		if existing.Status == "dispatched" {
-			existing.Reused = true
-		} else {
+		existing.Reused = existing.Status == "dispatched"
+		if !existing.Reused {
 			existing.Reason = "previous CI dispatch outcome is unknown (pending); reconcile before retrying"
 		}
 		return existing
@@ -117,4 +144,40 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	}
 	_ = writeJSON(recordPath, rec)
 	return rec
+}
+
+// noteAnomalyGitHub logs unexplained rebuilds to $GITHUB_STEP_SUMMARY (GHA) or
+// one rolling issue in bogusyogi/rustright (best-effort, never fails a build).
+func noteAnomalyGitHub(repo, sha, wsID, stepName, jobID, anomalyKey string, surprises []M) {
+	origin, _ := gitLine(repo, "remote", "get-url", "origin")
+	m := githubSlug.FindStringSubmatch(origin)
+	name := filepath.Base(repo)
+	if m != nil {
+		name = m[1]
+	}
+	crates := make([]string, 0, len(surprises))
+	for _, s := range surprises {
+		crates = append(crates, fmt.Sprintf("%s (%s)", str(s, "crate"), str(s, "reason")))
+	}
+	line := fmt.Sprintf("`%s` `%s` workspace `%s` step `%s` on %s job `%s` key `%s`: %s",
+		name, sha[:min(len(sha), 12)], wsID, stepName, runtime.GOOS, jobID, anomalyKey, strings.Join(crates, "; "))
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		if summary := os.Getenv("GITHUB_STEP_SUMMARY"); summary != "" {
+			appendLine(summary, "- **Gate cache anomaly:** "+line)
+		}
+		return
+	}
+	if m == nil {
+		return
+	}
+	known := p("state", "anomaly-issue.json")
+	if n := str(readJSON(known), "number"); n != "" {
+		if _, err := ghRun("api", "repos/"+anomalyIssueRepo+"/issues/"+n+"/comments", "-f", "body="+line); err == nil {
+			return
+		}
+	}
+	if n, err := ghRun("api", "repos/"+anomalyIssueRepo+"/issues", "-f", "title=Gate: unexpected Cargo rebuild anomalies",
+		"-f", "body=Observed unexplained Cargo rebuilds (logged without failing builds).\n\n"+line, "--jq", ".number"); err == nil && n != "" {
+		_ = writeJSON(known, M{"number": n, "repo": anomalyIssueRepo})
+	}
 }

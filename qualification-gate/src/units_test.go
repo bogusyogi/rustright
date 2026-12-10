@@ -267,6 +267,18 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 			t.Errorf("%s: its time was not kept: %v", rel, info.ModTime())
 		}
 	}
+	// Two build folders that have compiled nothing may copy from one folder at the same time.
+	held, free, _ := cargoLocked(p("builds", "one", "target", "app", "release"))
+	again, both, _ := cargoLocked(p("builds", "one", "target", "app", "release"))
+	if !free || !both {
+		t.Error("two copies could not read one folder at the same time")
+	}
+	if again != nil {
+		again()
+	}
+	if held != nil {
+		held()
+	}
 	if got := readText(filepath.Join(release, "deps", "libserde_core-7777.rlib")); got != "app" {
 		t.Errorf("a crate was taken from another folder than the rest: %q", got)
 	}
@@ -673,13 +685,23 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 func TestCoreShareRejectsNonFiniteAndCapsAtEightyPercent(t *testing.T) {
 	for _, raw := range []string{"NaN", "Inf", "+Inf", "-Inf", "not-a-number"} {
 		t.Setenv("GATE_CORE_SHARE", raw)
-		if got := coreShare(); got != 0.8 {
-			t.Errorf("GATE_CORE_SHARE=%q: got %v, want 0.8", raw, got)
+		if got := coreShareOn(false); got != 0.8 {
+			t.Errorf("local GATE_CORE_SHARE=%q: got %v, want 0.8", raw, got)
+		}
+		if got := coreShareOn(true); got != 1.0 {
+			t.Errorf("cloud GATE_CORE_SHARE=%q: got %v, want 1.0", raw, got)
 		}
 	}
 	t.Setenv("GATE_CORE_SHARE", "1.0")
-	if got := coreShare(); got > 0.8 {
-		t.Errorf("GATE_CORE_SHARE=1.0 exceeded 0.8: %v", got)
+	if got := coreShareOn(false); got > 0.8 {
+		t.Errorf("local GATE_CORE_SHARE=1.0 exceeded 0.8: %v", got)
+	}
+	if got := coreShareOn(true); got != 1.0 {
+		t.Errorf("cloud GATE_CORE_SHARE=1.0: got %v, want 1.0", got)
+	}
+	t.Setenv("GATE_CORE_SHARE", "0.5")
+	if got := coreShareOn(true); got != 0.5 {
+		t.Errorf("cloud GATE_CORE_SHARE=0.5: got %v, want 0.5", got)
 	}
 }
 

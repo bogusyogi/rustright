@@ -134,7 +134,7 @@ func lockAsCargo(path string) (func(), bool) {
 	if err != nil {
 		return nil, false
 	}
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil { // shared: two copies may read at once; Cargo, which writes, waits
 		f.Close()
 		return nil, false
 	}

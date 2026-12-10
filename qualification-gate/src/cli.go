@@ -169,10 +169,7 @@ func printSteps(steps []M, indent string) {
 		if found, ok := step["cache"].(map[string]any); ok {
 			compiled, _ := num(found, "compiled")
 			reused, _ := num(found, "reused")
-			note := ""
-			if n := str(found, "note"); n != "" {
-				note = fmt.Sprintf("  (%s)", n)
-			}
+			note := either(str(found, "note") != "", "  ("+str(found, "note")+")", "")
 			fmt.Printf("%s         cache: %d compiled, %d reused%s\n", indent, int(compiled), int(reused), note)
 			unexpected := objs(found["unexpected"])
 			for _, item := range unexpected {
@@ -286,12 +283,9 @@ func printRun(reply M) {
 
 func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
-func normalizeTo(to string) (execTo string, wantCI bool, ok bool) {
-	switch to {
-	case "compile":
-		return "build", false, true
-	case "ci":
-		return "build", true, true
+func normalizeTo(to string) (string, bool, bool) {
+	if to == "compile" || to == "ci" {
+		return "build", to == "ci", true
 	}
 	return to, false, stageIndex(to) >= 0
 }
@@ -417,36 +411,31 @@ func cmdStatus(args []string) int {
 		a.show(state, printJob)
 		return exitOK
 	}
-	running := runningJobs()
-	queued := namesIn(p("queue"), ".json")
-	recent := []M{}
+	running, queued, recent := runningJobs(), namesIn(p("queue"), ".json"), []M{}
 	for _, id := range lastN(namesIn(p("jobs"), ""), 5) {
 		recent = append(recent, jobState(id))
 	}
 	if a.flag["json"] {
-		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running,
-			"queued": queued, "recent": recent})
+		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running, "queued": queued, "recent": recent})
 		return exitOK
 	}
 	fmt.Printf("gate service: %s   broker: %s\n", up("gate"), up("broker"))
 	for _, job := range running {
-		fmt.Printf("running: job %s  workspace %s  commit %s\n", str(job, "id"),
-			str(job, "workspace"), short(job["commit"]))
+		fmt.Printf("running: job %s  workspace %s  commit %s\n", str(job, "id"), str(job, "workspace"), short(job["commit"]))
 	}
 	fmt.Printf("queued: %d\n", len(queued))
-	for _, id := range queued {
-		fmt.Println("  " + id)
-	}
+	printLines(queued)
 	for _, state := range recent {
 		printJob(state)
 	}
-	if count, lines := auditAlerts(); count > 0 {
-		fmt.Printf("unexpected rebuilds recorded: %d. Latest:\n", count)
-		printLines(lines)
-	}
-	if count, lines := standinRefused(); count > 0 {
-		fmt.Printf("compiles refused outside the gate: %d. Latest:\n", count)
-		printLines(lines)
+	for _, note := range []struct {
+		label string
+		fn    func() (int, []string)
+	}{{"unexpected rebuilds recorded", auditAlerts}, {"compiles refused outside the gate", standinRefused}} {
+		if count, lines := note.fn(); count > 0 {
+			fmt.Printf("%s: %d. Latest:\n", note.label, count)
+			printLines(lines)
+		}
 	}
 	return exitOK
 }
@@ -677,22 +666,16 @@ func cmdCI(args []string) int {
 
 func cmdDoctor() int {
 	ensureHome()
-	fmt.Printf("simple-gate %s (Go)\n", version)
-	fmt.Printf("home: %s\n", home())
-	fmt.Printf("gate service: %s\n", up("gate"))
-	fmt.Printf("broker: %s\n", up("broker"))
 	budget := cargoBudget(false)
-	fmt.Printf("cores: %v   budget: %v, shared by the jobs that are running through one pool of compile tokens\n",
-		budget["cores"], budget["budget"])
+	fmt.Printf("simple-gate %s (Go)\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   budget: %v, shared via one token pool\n",
+		version, home(), up("gate"), up("broker"), budget["cores"], budget["budget"])
 	if total, free, ok := memoryMB(); ok {
-		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts beside a running one only above %d%% free\n",
-			free, total, int(memoryFloor*100))
+		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts above %d%% free\n", free, total, int(memoryFloor*100))
 	}
-	fmt.Printf("step lists: repo-owned committed gate.json (G10); optional override folder %s\n", p("owner"))
-	fmt.Printf("process ownership: %s\n", ownershipMode())
 	standin := standinPath()
-	fmt.Printf("compiler stand-in: %s\n", either(standin != "", standin, "not installed (gate standin install)"))
-	fmt.Printf("direct compiles outside the gate: %s\n", either(standinBlocking(), "refused", "not blocked (gate standin block)"))
+	fmt.Printf("step lists: repo-owned gate.json (G10); optional override %s\nprocess ownership: %s\ncompiler stand-in: %s\ndirect compiles outside gate: %s\n",
+		p("owner"), ownershipMode(), either(standin != "", standin, "not installed (gate standin install)"),
+		either(standinBlocking(), "refused", "not blocked (gate standin block)"))
 	c := exec.Command("git", "--version")
 	quiet(c)
 	if out, err := c.Output(); err == nil {
@@ -700,13 +683,8 @@ func cmdDoctor() int {
 	} else {
 		fmt.Println("git: NOT FOUND")
 	}
-	// Steps run `cargo` from the PATH the services were started with. A
-	// wrapper from another build system first on that PATH would take them.
-	if cargo, err := exec.LookPath("cargo"); err == nil {
-		fmt.Printf("cargo on this PATH: %s\n", cargo)
-	} else {
-		fmt.Println("cargo on this PATH: NOT FOUND")
-	}
+	cargo, err := exec.LookPath("cargo")
+	fmt.Printf("cargo on this PATH: %s\n", either(err == nil, cargo, "NOT FOUND"))
 	if runtime.GOOS == "windows" {
 		if lld, err := exec.LookPath("lld-link"); err == nil {
 			configured := strings.Contains(strings.ToLower(readText(cargoConfig())), "lld-link")
@@ -734,18 +712,12 @@ func cmdStandin(args []string) int {
 	ensureHome()
 	switch args[0] {
 	case "install":
-		source := ""
-		if len(args) == 2 {
-			source = args[1]
-		}
-		dest, err := standinInstall(source)
+		dest, err := standinInstall(either(len(args) == 2, args[len(args)-1], ""))
 		if err != nil {
 			eprint(err.Error())
 			return exitUsage
 		}
-		fmt.Printf("installed: %s\n", dest)
-		fmt.Println("Class A checks and setup steps that try to compile Rust are now refused.\n" +
-			"Direct compiles outside the gate are still allowed. To refuse them: gate standin block")
+		fmt.Printf("installed: %s\nClass A checks and setup steps that try to compile Rust are now refused.\nDirect compiles outside the gate are still allowed. To refuse them: gate standin block\n", dest)
 		return exitOK
 	case "block", "unblock":
 		done, message := setBlocking(args[0] == "block")
@@ -753,21 +725,15 @@ func cmdStandin(args []string) int {
 			eprint(message)
 			return exitUsage
 		}
-		if args[0] == "block" {
-			fmt.Printf("Cargo's config now runs the stand-in: %s\n", message)
-			fmt.Println("Every Rust compile on this machine that the gate did not start is now refused.\n" +
-				"That includes the old gate and broker. To undo: gate standin unblock")
-		} else {
-			fmt.Printf("removed the gate's line from %s\n", message)
-		}
+		fmt.Println(either(args[0] == "block",
+			"Cargo's config now runs the stand-in: "+message+"\nEvery Rust compile outside the gate is now refused. To undo: gate standin unblock",
+			"removed the gate's line from "+message))
 		return exitOK
 	case "status":
 		standin := standinPath()
-		fmt.Printf("stand-in: %s\n", either(standin != "", standin, "not installed"))
-		fmt.Printf("direct compiles outside the gate: %s\n", either(standinBlocking(), "refused", "not blocked"))
-		fmt.Printf("Cargo config: %s\n", cargoConfig())
 		count, lines := standinRefused()
-		fmt.Printf("compiles refused so far: %d\n", count)
+		fmt.Printf("stand-in: %s\ndirect compiles outside the gate: %s\nCargo config: %s\ncompiles refused so far: %d\n",
+			either(standin != "", standin, "not installed"), either(standinBlocking(), "refused", "not blocked"), cargoConfig(), count)
 		printLines(lines)
 		return exitOK
 	}
@@ -821,13 +787,10 @@ func cmdInspect(args []string) int {
 	}
 	rkey, _ := repoKey(repo)
 	out := M{"repo": repo, "commit": sha, "repo_key": rkey}
-	cfg, source, err := resolveConfig(repo, sha)
-	if err != nil {
+	if cfg, source, err := resolveConfig(repo, sha); err != nil {
 		out["error"] = err.Error()
 	} else {
-		out["steps_from"] = source
-		out["steps_digest"] = cfg.digest()
-		out["class_a_passed"] = classAPassed(repo, sha, cfg)
+		out["steps_from"], out["steps_digest"], out["class_a_passed"] = source, cfg.digest(), classAPassed(repo, sha, cfg)
 	}
 	printJSON(out)
 	return exitOK

@@ -39,8 +39,8 @@ func TestMutationApplicabilityAndKillWitness(t *testing.T) {
 		{
 			name:    "core-share-cap-exceeds-80",
 			file:    "util.go",
-			target:  `return math.Min(0.8, math.Max(0.05, v))`,
-			replace: `return math.Min(1.0, math.Max(0.05, v))`,
+			target:  `top := either(inCloud, 1.0, 0.8)`,
+			replace: `top := either(inCloud, 1.0, 1.0)`,
 			unit:    "TestCoreShareRejectsNonFiniteAndCapsAtEightyPercent",
 		},
 		{

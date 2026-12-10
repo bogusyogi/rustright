@@ -247,12 +247,19 @@ func logTail(path string) string {
 
 // -- the machine budget -------------------------------------------------------
 
-func coreShare() float64 {
+// cloud is true on GitHub Actions and Linux (Dell is Windows, Mac is macOS).
+// Owner ruling (10 Dec 2026): 80% cap applies purely to Dell and Mac, not cloud.
+func cloud() bool { return runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" }
+
+func coreShare() float64 { return coreShareOn(cloud()) }
+
+func coreShareOn(inCloud bool) float64 {
+	top := either(inCloud, 1.0, 0.8) // never above D41's 80% on Dell or Mac
 	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		v = 0.8
+		v = top
 	}
-	return math.Min(0.8, math.Max(0.05, v)) // never above D41's 80%
+	return math.Min(top, math.Max(0.05, v))
 }
 
 // jobsFor is the machine's budget: a share of the cores, 80% by default,

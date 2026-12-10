@@ -269,14 +269,16 @@ func auditReview(base, src, repo, sha string, ws *Workspace, step planStep, want
 				stamp, jobID, ws.ID, step.Name, item["crate"], item["reason"]))
 		}
 		slices.Sort(sig)
+		anomalyKey := digestOf([]any{ws.ID, step.Name, sig})[:16]
 		if raw, err := json.Marshal(M{
-			"ts": now(), "issue_repo": "bogusyogi/rustright", "anomaly_key": digestOf([]any{ws.ID, step.Name, sig})[:16],
+			"ts": now(), "issue_repo": anomalyIssueRepo, "anomaly_key": anomalyKey,
 			"repo": repo, "commit": sha, "job": jobID, "workspace": ws.ID,
 			"step": step.Name, "compiled": len(seen.compiled), "reused": len(seen.fresh),
 			"unexpected": surprises,
 		}); err == nil {
 			appendLine(p("logs", "cache-anomalies.jsonl"), string(raw))
 		}
+		noteAnomalyGitHub(repo, sha, ws.ID, step.Name, jobID, anomalyKey, surprises)
 	}
 	if len(surprises) > 0 {
 		marks = M{}
