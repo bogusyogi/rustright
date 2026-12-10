@@ -96,6 +96,7 @@ func TestKilledAFailingTestFailsTheJobAndIsNotStored(t *testing.T) {
 	if got := fmt.Sprint(again["jobs"].([]any)[0].(map[string]any)["steps"]); got != "[test:1]" { // b is stored; the test is not
 		t.Fatalf("asked again after a failing test, the job's steps are %s", got)
 	}
+	b.waitJobs(again) // it fails as the first did; the test does not end while it runs
 }
 
 func TestKilledARunnerKilledDuringTestsIsReportedAndTheQueueMoves(t *testing.T) {

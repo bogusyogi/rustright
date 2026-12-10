@@ -118,8 +118,33 @@ func newBox(t *testing.T) *envBox {
 	b.git("config", "user.email", "e2e@orthic.local")
 	b.git("config", "user.name", "E2E")
 	b.git("config", "core.autocrlf", "false")
-	t.Cleanup(b.stopServices)
+	t.Cleanup(func() {
+		b.stopServices()
+		b.settle()
+	})
 	return b
+}
+
+// settle waits, at the end of a test, for the runners it left to end: a runner is its own process, and one that
+// is still writing its job's files makes the removal of the test's folder fail (macOS, 11 December: "directory
+// not empty" after every assertion had passed). A record with no live runner is not waited for.
+func (b *envBox) settle() {
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		live := false
+		for _, lane := range []string{"running", "testing"} {
+			records, _ := filepath.Glob(filepath.Join(b.home, "state", lane, "*.json"))
+			for _, record := range records {
+				var st map[string]any
+				if raw, err := os.ReadFile(record); err == nil && json.Unmarshal(raw, &st) == nil {
+					pid, _ := st["runner_pid"].(float64)
+					live = live || pidAlive(int(pid))
+				}
+			}
+		}
+		if !live {
+			return
+		}
+	}
 }
 
 func (b *envBox) envList() []string {
