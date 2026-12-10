@@ -2346,7 +2346,8 @@ class SharedBuildFolder(t.Base):
                        'edition = "2021"\n\n[dependencies]\nadler2 = %s\n' % (name, dep))
             self.write(name + "/src/main.rs", 'fn main() {\n    let mut a = adler2::Adler32::new();\n'
                        '    a.write_slice(b"%s");\n    println!("{}", a.checksum());\n}\n' % name)
-            t.sh(os.path.join(self.repo, name), "cargo", "generate-lockfile", "--offline", env=self.env)
+            # Fetched from the registry where it is not in Cargo's cache yet (a fresh runner).
+            t.sh(os.path.join(self.repo, name), "cargo", "fetch", env=dict(self.env, CARGO_NET_OFFLINE="false"))
         self.write(".gitignore", "target/\n")
 
         def ws(name):

@@ -341,6 +341,8 @@ class Base(unittest.TestCase):
 
     def wait(self, reply):
         ids = [job["job"] for job in reply["jobs"]]
+        if not ids:  # nothing to wait for: say what the request answered instead
+            return 2, [reply]
         code, out = self.gate("wait", *ids, "--timeout", "120")
         results = [util.read_json(util.p("jobs", j, "result.json")) for j in ids]
         if any(r is None for r in results):
