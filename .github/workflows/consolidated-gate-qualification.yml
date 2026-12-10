@@ -1,7 +1,7 @@
 name: Consolidated Gate qualification
 on:
   push:
-    branches: [qualification/consolidated-gate-20261205]
+    branches: [main, qualification/consolidated-gate-20261205]
   # To run the same commit again, for the repeated runs on frozen source.
   workflow_dispatch:
     inputs:
