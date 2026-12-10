@@ -59,10 +59,8 @@ jobs:
       # real Cargo. Nothing else of the commit is built before this has passed Class A.
       - name: Class A, the gate's own compile and every test, through the gate
         run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to package --commit "${{ inputs.expected_sha }}"
-      # The parts below each run whether or not an earlier one failed, so one run reports them all.
-      - name: The sample workspace through the gate, cold then warm
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
-        run: python3 qualification-gate/sample-app/qualify.py "${{ steps.gate.outputs.bin }}" "$GITHUB_WORKSPACE" "${{ inputs.expected_sha }}"
+      # The parts below each run whether or not an earlier one failed, so one run reports them all. (The sample
+      # workspaces, cold, the same again and six edits, are one of the tests above.)
       # Random repositories and random events, each done by plain Cargo and by
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
@@ -109,6 +107,5 @@ jobs:
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
           GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to b --commit "${{ inputs.expected_sha }}"
       - name: Break each fix that needs two jobs at once in a copy of the source and expect its test to fail
-        env:
-          ONLY: no-shared-pool one-job-at-a-time same-workspace-overlaps
-        run: sh acceptance/mutation-check.sh
+        working-directory: qualification-gate/src
+        run: go run ./selfcheck mutations no-shared-pool one-job-at-a-time same-workspace-overlaps

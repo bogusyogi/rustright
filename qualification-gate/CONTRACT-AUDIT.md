@@ -12,7 +12,8 @@ push. "Gap" means no executable evidence yet. Written 7 December 2026, at
 
 > 11 December 2026: the G, F and R files are ported to Go and deleted. A name
 > below marked G, F or R is now a Go test in `src/e2e/`; `CROSS-CHECK.md`
-> section 3 has the table of which Python class went to which Go file.
+> section 3 has the table of which Python class went to which Go file. S is
+> `src/e2e/qualify_test.go`, and the mutations are `src/selfcheck`.
 
 ## Binding behavior
 

@@ -317,7 +317,7 @@ asked.
 | The race with plain Cargo on the qualification app | hosted runners (CI job `bench`), and here | see "Faster than plain Cargo" above |
 | Unit tests | local, and CI | pass |
 | Acceptance suite, 154 cases | Linux local, and CI on three systems | see "Results" below |
-| The repository's sample workspace (`sample-app/qualify.py`) | Linux local, and CI on three systems | see "Results" below |
+| The repository's sample workspace (`sample-app/qualify.py` then; `src/e2e/qualify_test.go` since 11 December) | Linux local, and CI on three systems | see "Results" below |
 | Mutation check | CI | see "Results" below |
 
 ## Results

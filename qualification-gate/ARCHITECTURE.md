@@ -369,8 +369,8 @@ end on it until it has a result.
     in feature set;
   - integration tests.
 
-  It builds cold in seconds on a hosted runner. `sample-app/qualify.py` takes
-  it through `gate ci` with the step list in `sample-app/steps.json`, then asks
+  It builds cold in seconds on a hosted runner. A Go test
+  (`src/e2e/qualify_test.go`) takes it through `gate ci` with the step list in `sample-app/steps.json`, then asks
   for the same again and fails if anything is queued or compiled. Then it makes
   six commits, one after the other:
   - a leaf edit;
@@ -381,11 +381,14 @@ end on it until it has a result.
   - a crate another uses only in its tests.
 
   Each edit must rebuild exactly the crates the graph says it affects, in each
-  workspace, and the tests compile nothing. `acceptance` class
-  `TheSampleWorkspaces` runs the same workspaces with the services for:
+  workspace, and the tests compile nothing. `src/e2e/sample_test.go` runs the
+  same workspaces with the services for:
   - the two workspaces at once;
   - tests that hold up no other workspace's compile (G11);
   - a second commit that queues (G12);
   - CodeRight's step list before `928dc407`, whose tests are refused.
-- `acceptance/mutation-check.sh`: breaks the gate on purpose, one rule at a
-  time, and checks that a test fails each time. It is a job of the CI workflow.
+- `src/selfcheck` (Go): `go run ./selfcheck mutations` breaks the gate on
+  purpose, one rule at a time (`selfcheck/mutations.json`), and checks that a
+  test fails each time; CI runs a sample of them. Without arguments it is
+  this repository's own Class A: formatting, `go vet`, and that every
+  mutation still changes the source it names.

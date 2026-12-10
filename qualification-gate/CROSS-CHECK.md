@@ -123,8 +123,7 @@ own branch. Read from commit subjects and the code they name; not run here.
   it, on real Cargo where it did before (the three tests of the stop that
   row 1 replaced were removed with it). There are now 80 unit tests in
   `src` and 149 end-to-end tests in `src/e2e`, and every one of the 148
-  mutations in `acceptance/mutation-check.sh` names a Go test or the
-  sample. One command runs the tests: `go test -count=1 -timeout 45m ./...`
+  mutations (`src/selfcheck/mutations.json`) names a Go test. One command runs the tests: `go test -count=1 -timeout 45m ./...`
   in `src` (about six minutes on a two-core cloud machine). Where each
   class went, in `src/e2e/`:
 
@@ -173,11 +172,24 @@ own branch. Read from commit subjects and the code they name; not run here.
   no Python for it. The qualification app now names the floor entry in its
   own list, as the standard says an app does, and the race pins the Go
   program for it.
-- **Python that is left, none of it a test of the gate's code:**
-  `checks/class_a.py` (this repository's own Class A check),
-  `sample-app/qualify.py` and `generate.py`, `lab/lab.py` with `world.py`,
-  and `bench/` (the race, the qualification app's writer, the build-chain
-  measurement). `acceptance/mutation-check.sh` is shell. The owner's ruling
-  was Go "unless Python is absolutely necessary", and none of these is
-  necessary in Python, only already written: they are being ported in this
-  order, each deleted when its Go replacement passes.
+- **This repository's own Class A, the mutations and the sample qualifier
+  are Go (11 December).** `src/selfcheck` replaces `checks/class_a.py` and
+  `acceptance/mutation-check.sh`: `go run ./selfcheck` is Class A (one
+  command on every system; the Windows entry that called `python` is gone),
+  and `go run ./selfcheck mutations` breaks each fix and expects its test
+  to fail. The 148 sed expressions became exact line replacements in
+  `mutations.json`; each was checked to give the same mutated file as its
+  sed expression did, on the source where all 148 had just been caught in
+  one pass. `src/e2e/qualify_test.go` replaces `sample-app/qualify.py`
+  (cold, the same again, six edits, checked against the disk); the one
+  mutation that named the sample is caught by it, with the words it must
+  fail with.
+- **Python that is left:** `lab/lab.py` with `world.py` (random
+  repositories, the gate held to plain Cargo), `bench/` (the race, the
+  qualification app's writer, the build-chain measurement) and
+  `sample-app/generate.py` (wrote the committed sample; not run by
+  anything). The owner's ruling was Go "unless Python is absolutely
+  necessary", and none of these is necessary in Python, only already
+  written: the lab is next. No machine that only builds apps needs Python
+  for the gate any more; these three run only where the gate itself is
+  qualified.
