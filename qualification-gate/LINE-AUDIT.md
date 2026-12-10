@@ -258,3 +258,15 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   - Paid for by the Class A slot count, now an `atomic.Int64`, with
     `giveSlot` gone (-14).
   - Production Go is **7,097**.
+  - The same day, two corrections. A covered file the findings cannot read
+    is not counted as parsed: the parsed count must reach the covered files
+    less those, so a covered set that is mostly Rust passes, and a count
+    short of that still fails (+2). A pass names those files in its log, so
+    a log that cannot be written fails the check, and the log is never
+    absent after that (-3). Tests: the forgiving test with the fixture's
+    parsed count made honest (it failed before the first correction), the
+    `underparsed` case of the refusal test, and
+    `Consolidation.test_blueprint_refuses_a_pass_it_cannot_write_down`.
+    Mutations `blueprint-unread-file-counted-parsed`,
+    `blueprint-parsed-count-unchecked` and `blueprint-unwritten-pass`.
+  - Production Go is **7,096**.

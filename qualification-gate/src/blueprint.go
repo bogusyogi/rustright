@@ -161,8 +161,7 @@ func (f blueprintFindings) problem(root, generation string, paths []string) (str
 		return "its findings are not of the graph it reported", nil
 	case f.Root == "" || !sameFolder(f.Root, root):
 		return "its findings are of another folder", nil
-	case *f.Coverage.OmissionCount != len(*f.Omissions) || *f.Coverage.FilesScanned != len(f.PerFileContentHashes) ||
-		*f.Coverage.FilesParsed < len(paths):
+	case *f.Coverage.OmissionCount != len(*f.Omissions) || *f.Coverage.FilesScanned != len(f.PerFileContentHashes):
 		return "its coverage numbers do not add up", nil
 	}
 	needed := map[string]bool{}
@@ -182,6 +181,9 @@ func (f blueprintFindings) problem(root, generation string, paths []string) (str
 		default:
 			return fmt.Sprintf("it left out %s (%s)", o.Path, o.Reason), nil
 		}
+	}
+	if *f.Coverage.FilesParsed < len(paths)-len(unanalysed) { // a file it could not read is not counted as parsed
+		return "its coverage numbers do not add up", nil
 	}
 	return "", unanalysed
 }
@@ -220,23 +222,20 @@ func blueprintRun(b *Blueprint, repo, sha, copyDir string, paths []string, env E
 		return err.Error()
 	}
 	defer remove(witness)
-	log, _ := os.Create(logPath)
-	if log != nil {
-		defer log.Close()
+	log, err := os.Create(logPath)
+	if err != nil { // a pass must name the files it did not analyse, so it has to be written down
+		return "its log cannot be written: " + err.Error()
 	}
+	defer log.Close()
 	ask := func(into any, args ...string) string {
 		argv := append(append(append([]string{}, b.Argv[1:]...), args...), "--repo-root", root, "--json", "--deadline-ms", "30000")
 		c := exec.Command(b.Argv[0], argv...)
 		c.Dir, c.Env = root, guarded.list()
-		if log != nil {
-			fmt.Fprintf(log, "$ %s %s\n", b.Argv[0], strings.Join(argv, " "))
-			c.Stderr = log
-		}
+		fmt.Fprintf(log, "$ %s %s\n", b.Argv[0], strings.Join(argv, " "))
+		c.Stderr = log
 		quiet(c)
 		code, text, ok := capture(c, time.Duration(b.TimeoutS)*time.Second)
-		if log != nil {
-			_, _ = log.WriteString(text)
-		}
+		_, _ = log.WriteString(text)
 		switch {
 		case refusalProblem(witness) != "":
 			return refusalProblem(witness)
@@ -278,7 +277,7 @@ func blueprintRun(b *Blueprint, repo, sha, copyDir string, paths []string, env E
 	if n := len(*found.Findings); n > 0 {
 		return fmt.Sprintf("%d finding(s); see the log", n)
 	}
-	if log != nil && len(unanalysed) > 0 { // so nobody reads this pass as covering them
+	if len(unanalysed) > 0 { // so nobody reads this pass as covering them
 		fmt.Fprintf(log, "\nFindings cover TypeScript and JavaScript only; %d covered file(s) were not analysed:\n%s\n", len(unanalysed), strings.Join(unanalysed, "\n"))
 	}
 	return ""

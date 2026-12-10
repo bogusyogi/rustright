@@ -1914,7 +1914,8 @@ else:
         print('the findings answer is over the bound', file=sys.stderr); sys.exit(3)
     report = {'schema': 'membrane.blueprint.v1', 'kind': 'findings.get', 'freshness': 'current',
         'generationId': gen if mode != 'different' else 'different', 'root': root,
-        'coverage': {'filesParsed': len(files), 'filesScanned': len(paths), 'omissionCount': len(omissions)},
+        'coverage': {'filesParsed': len(files) - (mode in ('rust', 'underparsed')), 'filesScanned': len(paths),
+                     'omissionCount': len(omissions)},
         'findings': findings, 'omissions': omissions, 'perFileContentHashes': {p: 'xxh128:fixture' for p in paths}}
     if mode == 'missing':
         report.pop('findings')
@@ -1992,7 +1993,7 @@ else:
         self.blueprint_repo()
         self.start_services()
         for mode in ("wrong", "stale", "unobserved", "different", "omission", "missing",
-                     "partial", "garbage", "finding", "oversized"):
+                     "partial", "garbage", "finding", "oversized", "underparsed"):
             with self.subTest(mode=mode):
                 self.set_mode(mode)
                 self.write("app/a.ts", "export const a = '%s';\n" % mode)
@@ -2016,6 +2017,8 @@ else:
         # 10 December 2026: an import resolved outside the repository is not a
         # missing file. A covered file the findings cannot read passes on the
         # graph's hash, and the log names it and says what the findings cover.
+        # It is not counted as parsed, so a covered set that is mostly Rust
+        # passes; a parsed count short of the rest still fails ("underparsed").
         self.blueprint_repo()
         self.start_services(broker=False)
         for mode, unread in (("package", False), ("rust", True)):
@@ -2028,6 +2031,22 @@ else:
                 log = self.read(self.row(reply)["log"])
                 said = "Findings cover TypeScript and JavaScript only; 1 covered file(s) were not analysed:\napp/a.ts (unsupported_language)"
                 self.assertEqual(said in log, unread, log)
+
+    def test_blueprint_refuses_a_pass_it_cannot_write_down(self):
+        # A pass names the covered files the findings did not analyse in its
+        # log. If that log cannot be written, the check fails, not passes.
+        self.blueprint_repo()
+        self.start_services(broker=False)
+        self.set_mode("rust")
+        code, reply = self.run_json("check")
+        self.assertEqual(self.row(reply)["status"], "pass", reply)
+        folder = os.path.dirname(os.path.dirname(self.row(reply)["log"]))
+        self.write("app/a.ts", "export const a = 'unwritable';\n")
+        sha = self.commit_all("unwritable log")
+        os.makedirs(os.path.join(folder, sha[:12], "blueprint.log"))
+        code, reply = self.run_json("check")
+        self.assertEqual((code, self.row(reply)["status"]), (1, "fail"), reply)
+        self.assertIn("its log cannot be written", self.row(reply)["tail"])
 
     def test_blueprint_reads_the_gates_copy_when_the_folder_has_unsaved_edits(self):
         self.blueprint_repo()
