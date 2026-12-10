@@ -93,7 +93,7 @@ own branch. Read from commit subjects and the code they name; not run here.
   none reused, and nothing is noted. Under row 1 this costs a line in the log,
   not a wrong build, but the log is now the only signal: for Gemini's review.
   The mutation is taken out of the script and named here.
-- **Python still to port to Go:** `acceptance/test_gate.py` (41 cases).
+- **Python still to port to Go:** `acceptance/test_gate.py` (28 cases).
   `test_fixes.py` and `test_review_regressions.py` are ported whole and
   deleted (11 December): every case passes in Go against the merged gate
   and every mutation that named one now names its Go test. Where each
@@ -118,6 +118,7 @@ own branch. Read from commit subjects and the code they name; not run here.
   | `ReuseHoldsTheCommitsOwnBuild`, `RebuildsTheGateCauses` | `reuse_test.go` |
   | `TheFiveTests` (of `test_gate.py`) | `five_test.go` |
   | `MoreBehaviour` (of `test_gate.py`) | `more_test.go` |
+  | `ReportedDefects`, `PerFileChecks`, `SetupSteps` (of `test_gate.py`) | `defects_test.go` |
 
   Two cases that Python skipped below three cores (two jobs on a budget of
   two) now run on a two-core cloud machine, where the share is 100%.

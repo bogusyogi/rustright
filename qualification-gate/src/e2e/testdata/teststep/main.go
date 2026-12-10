@@ -224,6 +224,23 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "print":
+		// print <file>: prints what a file holds, as a toolchain asked for its version would
+		raw, err := os.ReadFile(args[0])
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Print(string(raw))
+		return
+	case "each":
+		// each <ledger> <files...>: a per-file check; notes the files it was given and fails if one says BAD
+		appendEvent(args[0], map[string]any{"kind": "each", "files": args[1:], "at": nowSec()})
+		for _, f := range args[1:] {
+			if raw, _ := os.ReadFile(f); strings.Contains(string(raw), "BAD") {
+				os.Exit(1)
+			}
+		}
+		return
 	case "say":
 		// say <word> [anything...]: a compiler that prints one word
 		fmt.Println(args[0])

@@ -92,8 +92,8 @@ mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ 
 mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' Consolidation.test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes test_gate.py
 mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\& moved != "":/' TestIntegrityAStepThatMovesHeadToAnotherCommitWithTheSameFilesFails e2e
 mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"target")); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
-mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py
-mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' ReportedDefects.test_an_identical_request_runs_nothing test_gate.py
+mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' TestDefectAskingForAnOlderCommitRebuildsItsOutput e2e
+mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' TestDefectAnIdenticalRequestRunsNothing e2e
 # 6 December 2026, found by the sample workspace on Windows: a job is over when its runner has let go.
 mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo e2e
 mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo e2e
@@ -145,7 +145,7 @@ mutate copy-made-sparse commit.go 's/"-c", "core.sparseCheckout=false", //' Test
 mutate copy-without-tags commit.go 's/^\twrite(filepath.Join(gitDir, "packed-refs"), tags)$/\t_ = tags/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
 mutate copy-git-files-rewritten commit.go 's/^\t\tif readText(path) != text {$/\t\tif true {/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
 mutate untracked-files-survive-a-move commit.go 's|if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|if false \&\& strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|' TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave unit
-mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& str(mark, "key") == keys\[n\] {/if false \&\& err == nil \&\& mark != nil \&\& str(mark, "key") == keys[n] {/' SetupSteps.test_setup_reruns_only_when_what_it_reads_changes test_gate.py
+mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& str(mark, "key") == keys\[n\] {/if false \&\& err == nil \&\& mark != nil \&\& str(mark, "key") == keys[n] {/' TestSetupRerunsOnlyWhenWhatItReadsChanges e2e
 mutate submodule-read-as-empty commit.go 's/} else if entry\[0\] == "commit" {/} else if entry[0] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
 mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing e2e
 mutate setup-may-change-the-commit setup.go 's/if !known || len(edited) != 0 || moved != "" {/if false \&\& (!known || len(edited) != 0 || moved != "") {/' TestSetupAStepThatChangesACommittedFileFailsClassA e2e
