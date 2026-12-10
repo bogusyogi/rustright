@@ -97,8 +97,8 @@ esac
 }
 
 // A rebuild nothing accounts for is noted where the owner sees it: the gate's
-// own log, and one issue of the repository on GitHub, commented on after it
-// is opened. Under GitHub Actions it goes to the run's summary instead.
+// own log, and one issue of the gate's own repository on GitHub, naming the
+// repository built, commented on after it is opened. Under GitHub Actions it goes to the run's summary instead.
 func TestARebuildNothingAccountsForIsNotedOnGitHub(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	t.Setenv("GITHUB_ACTIONS", "")
@@ -116,8 +116,8 @@ func TestARebuildNothingAccountsForIsNotedOnGitHub(t *testing.T) {
 	miss()
 	miss()
 	said := readText(asked)
-	if strings.Count(said, "api repos/") != 2 || !strings.HasPrefix(said, "api repos/acme/thing/issues -f title=Gate: rebuilds nothing accounts for") ||
-		!strings.Contains(said, "\napi repos/acme/thing/issues/7/comments -f body=`"+sha+"` workspace `app`, step `build:1`") ||
+	if strings.Count(said, "api repos/") != 2 || !strings.HasPrefix(said, "api repos/bogusyogi/rustright/issues -f title=Gate: rebuilds nothing accounts for") ||
+		!strings.Contains(said, "\napi repos/bogusyogi/rustright/issues/7/comments -f body=acme/thing `"+sha+"` workspace `app`, step `build:1`") ||
 		!strings.HasSuffix(said, "serde was rebuilt\n") {
 		t.Fatalf("GitHub was told:\n%s", said)
 	}

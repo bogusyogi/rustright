@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -68,12 +69,21 @@ func dispatchCI(repo, sha string) (M, error) {
 // noteMiss records a rebuild nothing accounts for (D15) where the owner can
 // see it, and never changes the job's result: a line in the gate's own
 // logs/cache-misses.jsonl; under GitHub Actions, a line in the run's summary;
-// elsewhere, for a repository on GitHub, a comment on that repository's
-// issue "Gate: rebuilds nothing accounts for", opened the first time.
+// elsewhere, a comment on the gate's own repository's issue "Gate: rebuilds
+// nothing accounts for", opened the first time (the owner, 10 December 2026:
+// "It should be logged against the gate so rustright").
+const missRepo = "bogusyogi/rustright"
+
 func noteMiss(repo string, miss M) {
 	host, _ := os.Hostname()
 	miss["at"], miss["system"] = now(), runtime.GOOS
-	line := fmt.Sprintf("`%s` workspace `%s`, step `%s`, on %s, job `%s`: %s", str(miss, "commit"), str(miss, "workspace"),
+	origin, _ := gitLine(repo, "remote", "get-url", "origin")
+	name := filepath.Base(repo)
+	if m := githubSlug.FindStringSubmatch(origin); m != nil {
+		name = m[1]
+	}
+	miss["repository"] = name
+	line := fmt.Sprintf("%s `%s` workspace `%s`, step `%s`, on %s, job `%s`: %s", name, str(miss, "commit"), str(miss, "workspace"),
 		str(miss, "step"), runtime.GOOS, str(miss, "job"), strings.Join(strings.Fields(str(miss, "what")), " "))
 	add := func(path, text string) {
 		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
@@ -90,21 +100,16 @@ func noteMiss(repo string, miss M) {
 		}
 		return
 	}
-	origin, _ := gitLine(repo, "remote", "get-url", "origin")
-	m := githubSlug.FindStringSubmatch(origin)
-	if m == nil {
-		return
-	}
-	known := p("state", "miss-issue-"+digestOf(m[1])+".json")
+	known := p("state", "miss-issue.json")
 	if n := str(readJSON(known), "number"); n != "" {
-		if _, err := ghRun("api", "repos/"+m[1]+"/issues/"+n+"/comments", "-f", "body="+line); err == nil {
+		if _, err := ghRun("api", "repos/"+missRepo+"/issues/"+n+"/comments", "-f", "body="+line); err == nil {
 			return
 		}
 	}
-	n, err := ghRun("api", "repos/"+m[1]+"/issues", "-f", "title=Gate: rebuilds nothing accounts for", "-f",
+	n, err := ghRun("api", "repos/"+missRepo+"/issues", "-f", "title=Gate: rebuilds nothing accounts for", "-f",
 		"body=The gate stops a build when Cargo starts to recompile a crate that nothing the gate changed accounts for (D15). "+
-			"Each time it does, on any machine, it is noted here.\n\n"+line, "--jq", ".number")
+			"Each time it does, on any machine and for any repository, it is noted here.\n\n"+line, "--jq", ".number")
 	if err == nil {
-		_ = writeJSON(known, M{"number": n, "repo": m[1]})
+		_ = writeJSON(known, M{"number": n, "repo": missRepo})
 	}
 }

@@ -210,3 +210,34 @@ jobs:
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
           python3 qualification-gate/standard/test_check.py
           python3 qualification-gate/bench/bench.py --gate "$RUNNER_TEMP/gate$ext" --work "$RUNNER_TEMP/bench" --sides ci,resident,plain,budget
+
+  chain:
+    # Measures the build chain itself with plain Cargo: check against compile, compiler caches, linkers.
+    # It decides nothing and fails only if the plain build fails.
+    name: The build chain measured (check, caches, linkers)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: clippy, rustfmt
+      - name: Other linkers, where the system has them
+        continue-on-error: true
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then brew install lld; fi
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update -qq && sudo apt-get install -y -qq mold; fi
+      - name: Measure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 qualification-gate/bench/chain.py --work "$RUNNER_TEMP/chain"

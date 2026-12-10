@@ -206,7 +206,7 @@ mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/"
 mutate full-share-on-the-dell-and-mac util.go 's/top := either(cloud, 1.0, 0.8)/top := 1.0/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
 mutate cloud-held-to-80 util.go 's/top := either(cloud, 1.0, 0.8)/top := 0.8/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
 mutate miss-not-noted broker.go 's/^\t\t\t\tnoteMiss(.*$//' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
-mutate miss-not-sent-to-github dispatch.go 's/^\tif m == nil {$/\tif true {/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
+mutate miss-not-sent-to-github dispatch.go 's/^\tknown := p("state", "miss-issue.json")$/\tknown := ""; if true { return }/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
 mutate machine-name-sent-out dispatch.go 's/str(miss, "step"), runtime.GOOS, str(miss, "job")/str(miss, "step"), host, str(miss, "job")/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
 # Rev 5, F3: the standard check floor.
 mutate floor-not-required config.go 's/^\tif std == nil {$/\tif false \&\& std == nil {/' TheStandardCheckFloor.test_a_list_without_the_floor_is_refused_before_anything_runs test_gate.py

@@ -338,8 +338,16 @@ And: "the gate cap doesn't apply to you". What follows on this branch:
 - **A cache miss is logged where he can see it.** His words, the same message:
   "the gate cache miss needs to be somehow logged maybe in GitHub so we can
   see". Each rebuild nothing accounts for (D15) is noted in the gate's log and
-  on one issue of the repository on GitHub (`ARCHITECTURE.md`, "The rebuild
-  stop"). The stop itself stays.
+  on one issue of the gate's own repository (`ARCHITECTURE.md`, "The rebuild
+  stop"). At 21:24 IST: "we don't log normal misses, only issues" and "It
+  should be logged against the gate so rustright". The stop itself stays.
+- **The build chain is to be measured.** The same message: check and compile,
+  "one of them duplicates the other"; "measure sscache and any other
+  alternatives [...] We don't need 2 but we do need the best. [...] my dell
+  and mac build multiple apps and maximising cache use is one of the pillars
+  of the gate work"; "faster linkers". `bench/chain.py` measures each with
+  plain Cargo on the qualification app, in CI on three systems. It decides
+  nothing; what is adopted is recorded here when it is.
 - **No owner-held lists (Rev 5, section 5).** The gate reads only the commit's
   `gate.json`; `<GATE_HOME>/owner/` and `GATE_OWNER_ONLY` are gone. The lab,
   the race and the sample app commit their step lists. A job is still refused

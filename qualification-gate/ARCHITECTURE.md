@@ -199,10 +199,12 @@ outcome `infrastructure`. The next request is let through once, so the
 workspace can be rebuilt deliberately instead of by accident.
 
 Every such stop is noted where the owner sees it, without changing the job's
-result: a line in `<GATE_HOME>/logs/cache-misses.jsonl`; for a repository on
-GitHub, a comment on that repository's issue "Gate: rebuilds nothing accounts
-for", which the gate opens the first time; and under GitHub Actions, a line in
-the run's summary instead. The machine's name stays in the gate's own log.
+result: a line in `<GATE_HOME>/logs/cache-misses.jsonl`; a comment on the
+gate's own repository's issue "Gate: rebuilds nothing accounts for"
+(`bogusyogi/rustright`), which the gate opens the first time and which names
+the repository built; and under GitHub Actions, a line in the run's summary
+instead. The machine's name stays in the gate's own log. A step that runs
+because what it reads changed is not a miss and is not noted.
 
 ## Sharing the machine
 
