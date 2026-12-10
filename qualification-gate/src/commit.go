@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
+	"sync"
 )
 
 // Variables that would point git at some other repository. The gate's own
@@ -34,7 +36,32 @@ func gitEnv(extra map[string]string) []string {
 	return env
 }
 
+// fixedAnswers holds, for this process, what git answered to questions whose answer cannot change: where a
+// repository keeps its git files, and what a commit named by its full id holds. Each question was a process of
+// its own, about 50 ms on Windows, and one request asked dozens of them.
+var fixedAnswers sync.Map
+
+func fixed(env map[string]string, stdin string, args []string) bool {
+	named := func(text string) bool {
+		_, err := hex.DecodeString(text[:min(len(text), 40)])
+		return len(text) >= 40 && err == nil
+	}
+	switch {
+	case len(env) > 0 || len(args) < 2:
+		return false
+	case args[0] == "rev-parse" && (args[1] == "--git-common-dir" || args[1] == "--absolute-git-dir"):
+		return true
+	case args[0] == "cat-file" && args[1] == "--batch-check":
+		return stdin != "" && !slices.ContainsFunc(splitLines(stdin), func(q string) bool { return !named(q) })
+	}
+	return (args[0] == "ls-tree" || args[0] == "show" || args[0] == "rev-parse") && slices.ContainsFunc(args[1:], named)
+}
+
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
+	key := repo + "\x00" + strings.Join(args, "\x00") + "\x00" + stdin
+	if known, ok := fixedAnswers.Load(key); ok {
+		return known.(string), nil
+	}
 	if env["GIT_INDEX_FILE"] != "" {
 		args = append([]string{"-c", "core.autocrlf=false", "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false"}, args...)
 	}
@@ -59,6 +86,9 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 			msg = "git " + strings.Join(args, " ") + " failed"
 		}
 		return "", fmt.Errorf("%s", msg)
+	}
+	if fixed(env, stdin, args) {
+		fixedAnswers.Store(key, out.String())
 	}
 	return out.String(), nil
 }
@@ -157,69 +187,70 @@ func cleanOrDot(path string) string {
 func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
+	}
+	entries, err := commitEntries(repo, sha)
+	if err != nil {
+		return nil, err
 	} else if _, err := lsFiles(repo, sha, paths); err != nil {
 		return nil, err
 	}
-	names := make([]string, len(paths))
-	var query strings.Builder
+	result := make([][2]string, len(paths))
 	for i, path := range paths {
-		names[i] = cleanOrDot(path)
-		if names[i] == "." {
-			query.WriteString(sha + "^{tree}\n")
-		} else {
-			query.WriteString(sha + ":" + names[i] + "\n")
-		}
-	}
-	text, err := gitRun(repo, nil, query.String(), "cat-file", "--batch-check")
-	if err != nil {
-		return nil, err
-	}
-	out := splitLines(text)
-	if len(out) != len(names) {
-		return nil, fmt.Errorf("git answered %d of %d paths", len(out), len(names))
-	}
-	result := make([][2]string, len(names))
-	for i, line := range out {
-		parts := strings.Fields(line)
-		result[i] = [2]string{names[i], "absent"}
-		if len(parts) > 0 && parts[len(parts)-1] != "missing" {
-			result[i][1] = parts[0]
+		name := cleanOrDot(path)
+		result[i] = [2]string{name, "absent"}
+		if name == "." {
+			if id, err := gitLine(repo, "rev-parse", sha+"^{tree}"); err == nil {
+				result[i][1] = id
+			}
+		} else if entry, ok := entries[name]; ok {
+			result[i][1] = entry[1]
 		}
 	}
 	return result, nil
 }
 
+// commitEntries is everything at that commit, folders included, by path: (type, id). One git call for the commit.
+func commitEntries(repo, sha string) (map[string][2]string, error) {
+	text, err := git(repo, "ls-tree", "-r", "-t", "-z", sha)
+	if err != nil {
+		return nil, err
+	}
+	entries := map[string][2]string{}
+	for _, item := range strings.Split(text, "\x00") {
+		if meta, path, ok := strings.Cut(item, "\t"); ok {
+			if parts := strings.Fields(meta); len(parts) == 3 {
+				entries[path] = [2]string{parts[1], parts[2]}
+			}
+		}
+	}
+	return entries, nil
+}
+
 // lsFiles is every file under those paths at that commit, as (path, blob id).
 // A submodule under them is an error.
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
-	args := []string{"ls-tree", "-r", "-z", sha}
+	entries, err := commitEntries(repo, sha)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
 	for _, path := range paths {
 		names = append(names, cleanOrDot(path))
 	}
-	if !slices.Contains(names, ".") {
-		args = append(append(args, "--"), names...)
-	}
-	text, err := git(repo, args...)
-	if err != nil {
-		return nil, err
+	under := func(path string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return n == "." || path == n || strings.HasPrefix(path, n+"/") })
 	}
 	var out [][2]string
-	seen := map[string]bool{}
-	for _, item := range strings.Split(text, "\x00") {
-		meta, path, ok := strings.Cut(item, "\t")
-		if !ok {
+	for path, entry := range entries {
+		if !under(path) {
 			continue
-		}
-		parts := strings.Fields(meta)
-		if len(parts) == 3 && parts[1] == "commit" {
+		} else if entry[0] == "commit" {
 			return nil, fmt.Errorf("%s is a submodule: the gate copies only the commit's own files, so it cannot be read", path)
-		}
-		if len(parts) == 3 && parts[1] == "blob" && !seen[path] {
-			seen[path] = true
-			out = append(out, [2]string{path, parts[2]})
+		} else if entry[0] == "blob" {
+			out = append(out, [2]string{path, entry[1]})
 		}
 	}
+	sort.Slice(out, func(a, b int) bool { return out[a][0] < out[b][0] })
 	return out, nil
 }
 
