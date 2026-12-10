@@ -225,6 +225,21 @@ class Bench:
             done = run([self.gate, "wait"] + names, env=env)
         return self.summed(done, started, self.jobs_of(home, names))
 
+    def why_compiled(self, side, got):
+        """What Cargo said of the registry crates in each job's first step: reused, or compiled, and why."""
+        for job in got.get("jobs", []):
+            logs = sorted((self.home(side) / "jobs").glob("*/01-b-1.log"))
+            for log in logs:
+                text = log.read_text(errors="replace")
+                if ("/ws/%s/" % job["workspace"]) not in text or log.stat().st_mtime < job["started_at"] - 1:
+                    continue
+                fresh = len(re.findall(r"^\s+Fresh \S+ v", text, re.M))
+                compiled = re.findall(r"^\s+(?:Compiling|Checking) (\S+) v\S+$", text, re.M)  # no path: from a registry
+                dirty = re.findall(r"^\s+Dirty (.+)$", text, re.M)[:3]
+                print("      %s %s: %d fresh, %d registry crates compiled%s" % (side, job["workspace"], fresh, len(compiled),
+                      "; " + " | ".join(dirty) if dirty else ""), flush=True)
+                break
+
     def stop(self):
         for proc in self.procs.values():
             proc.terminate()
@@ -253,6 +268,8 @@ class Bench:
                     else:
                         got = self.resident(side, sha, repo)
                     table.setdefault(name, {})[side] = got
+                    if side in ("ci", "resident") and name in ("cold", "second"):
+                        self.why_compiled(side, got)
                     print("  %-9s %-6s %7.2f s   in the steps %7.2f s%s" % (side, name, got["seconds"], got["steps"],
                           "   checks %.2f, to start %.2f, jobs %.2f, after %.2f" % tuple(got["phases"]) if got.get("phases") else ""), flush=True)
         finally:
