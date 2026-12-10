@@ -59,13 +59,13 @@ mutate failed-compile-keeps-its-mark audit.go 's/^\t} else if delete(marks, iden
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' TestOutsideARunningJobIsCancelledByNameAndTheNextOneRuns e2e
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
 # A build folder that has compiled nothing is given what the others hold: registry crates only, with their times, never from a folder Cargo is writing to, and never once it has compiled.
-mutate cold-folder-given-nothing broker.go 's/^\tseed(filepath.Join(target, "release"), cwd)$/\t_ = seed/' CompiledOnceForTheMachine.test_what_one_workspace_compiled_is_not_compiled_again_for_another
+mutate cold-folder-given-nothing broker.go 's/^\tseed(filepath.Join(target, "release"), cwd)$/\t_ = seed/' TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother e2e
 mutate the-workspaces-own-crates-given broker.go 's/\\r?\\nversion = "\[^"\]+"\\r?\\nsource = `)$/`)/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate a-folder-that-has-compiled-given-more broker.go 's/range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {/range others {/' "TestAColdBuildFolderIsGivenWhatOthersCompiled" unit
 mutate copied-from-a-folder-cargo-writes-to broker.go 's/^\t\tif !free || (!locks /\t\tif !free \&\& false || (!locks /' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
-mutate crates-taken-from-two-folders broker.go 's/^\t\treturn \/\/ the one that holds the most of what the workspace needs, and only that one$/\t\t_ = 0/' "TestAColdBuildFolderIsGivenWhatOthersCompiled|CompiledOnceForTheMachine.test_a_crate_and_its_dependency_come_from_the_same_folder" unit
+mutate crates-taken-from-two-folders broker.go 's/^\t\treturn \/\/ the one that holds the most of what the workspace needs, and only that one$/\t\t_ = 0/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 # A workspace's first build waits for its repository's running job only when it shares registry crates, nothing on the machine is free to copy from, and it has not built before.
-mutate first-build-does-not-wait broker.go 's/(busy\[held(job)\] || first) {/(busy[held(job)] || first \&\& false) {/' "TestAWorkspacesFirstBuildWaitsForItsRepositorysJob|CompiledOnceForTheMachine.test_a_first_build_goes_first_and_the_rest_reuse_it" unit
+mutate first-build-does-not-wait broker.go 's/(busy\[held(job)\] || first) {/(busy[held(job)] || first \&\& false) {/' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
 mutate first-build-waits-with-a-folder-to-copy broker.go 's/ \&\& !idle \&\& / \&\& (!idle || true) \&\& /' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
 mutate first-build-waits-sharing-nothing broker.go 's/ \&\& truthy(job\["shares_crates"\]) \&\& / \&\& /' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
 mutate built-before-still-waits broker.go 's/ \&\& !isFile(lastBuiltFile(rkey, str(job, "workspace")))$//' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit

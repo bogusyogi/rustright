@@ -94,7 +94,7 @@ own branch. Read from commit subjects and the code they name; not run here.
   not a wrong build, but the log is now the only signal: for Gemini's review.
   The mutation is taken out of the script and named here.
 - **Python still to port to Go:** `acceptance/test_fixes.py` and
-  `test_gate.py` (76 cases). Ported and deleted so far:
+  `test_gate.py` (72 cases). Ported and deleted so far:
   `test_review_regressions.py` (`src/e2e/regressions_test.go`), the floor
   and commit-list classes of `test_gate.py` (`src/e2e/floor_test.go`), and
   `OneAnswer`, `WaitingNotRefusing`, `EachStepItsOwn`, `Integrity`,
@@ -108,7 +108,8 @@ own branch. Read from commit subjects and the code they name; not run here.
   (`outside_test.go`), `Fixes` (`fixes_test.go`), and `CallerBoundAuthority`
   (`authority_test.go`), and `NativeBuildTools` (`native_test.go`; the
   two-jobs case, which Python skipped below three cores, now runs on a
-  two-core cloud machine).
+  two-core cloud machine), and `CompiledOnceForTheMachine` (`once_test.go`,
+  real Cargo).
   Also
   `mutation-check.sh` (about 160 mutations; Gemini's `e2e/mutation_test.go`
   holds 12). `checks/class_a.py`, `standard/check.py`, the lab, the race and
