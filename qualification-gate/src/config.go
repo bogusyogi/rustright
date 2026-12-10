@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -86,11 +87,20 @@ func (w *Workspace) steps(class string) []Step {
 
 type Config struct {
 	Blueprint    *Blueprint  `json:"blueprint,omitempty"`
+	CI           *CI         `json:"ci,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
 	Setup        []Step      `json:"setup"`
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
+}
+
+// CI is the repository's CI, which `gate ci --to ci` starts for a commit that has just passed Class A and its local
+// build in that same run: a workflow of the repository that GitHub starts on request (workflow_dispatch), given the
+// commit as its input "commit". Nothing else starts it.
+type CI struct {
+	Workflow string `json:"workflow"`
+	Ref      string `json:"ref"`
 }
 
 func (c *Config) workspace(id string) *Workspace {
@@ -377,6 +387,12 @@ func parseConfig(text, name string) (*Config, error) {
 		problems = append(problems, "'env' must be a list of strings")
 	}
 	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
+	if ci, ok := raw["ci"].(map[string]any); raw["ci"] != nil {
+		cfg.CI = &CI{Workflow: str(ci, "workflow"), Ref: either(str(ci, "ref") != "", str(ci, "ref"), "main")}
+		if !ok || !regexp.MustCompile(`^[A-Za-z0-9._-]+\.ya?ml$`).MatchString(cfg.CI.Workflow) || strings.ContainsAny(cfg.CI.Ref, " \t") || len(ci) > 2 {
+			problems = append(problems, "'ci' must be {\"workflow\": \"<file>.yml\", \"ref\": \"<branch>\"}")
+		}
+	}
 	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
@@ -386,7 +402,7 @@ func parseConfig(text, name string) (*Config, error) {
 			}
 		}
 	}
-	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "blueprint": true}
+	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "blueprint": true, "ci": true}
 	var unknown []string
 	for key := range raw {
 		if !known[key] {

@@ -29,6 +29,10 @@ compiles, one workspace at a time.
 
   gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
+  gate ci [path] --to check      1. Class A only, in one process (GATE_HOME its own)
+  gate ci [path] --to package    2. Class A, then every local step if it passed
+  gate ci [path] --to ci         3. as 2, then the repository's CI for the commit, if all of it passed
+                                    (a public repository; the step list names the workflow)
   gate status [job] [--json]   show the services, the queue and recent jobs, or one job
   gate wait <job>... [--timeout S]   wait for jobs to finish
   gate cancel <job>       cancel a job that has not started
@@ -525,10 +529,18 @@ func cmdCI(args []string) int {
 	}
 	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [path] [--to check|b|build|package] [--commit SHA] [--workspace ID] [--timeout S]")
+		eprint("usage: gate ci [path] [--to check|b|build|package|ci] [--commit SHA] [--workspace ID] [--timeout S]")
 		return exitUsage
 	}
-	to := a.one("to", "check")
+	// --to ci: everything to package here, then, only if all of it passed, the repository's CI for the same commit.
+	to, toCI := a.one("to", "check"), a.one("to", "") == "ci"
+	if toCI {
+		if len(a.val["workspace"]) > 0 {
+			eprint("gate ci --to ci builds every workspace: CI is started for the whole commit")
+			return exitUsage
+		}
+		to = "package"
+	}
 	if stageIndex(to) < 0 {
 		return exitUsage
 	}
@@ -570,6 +582,15 @@ func cmdCI(args []string) int {
 	// With --json there is one answer, printed when every job has ended:
 	// "final" is never "queued".
 	final := func(code int, status string) int {
+		if toCI && code == exitOK {
+			ci, err := dispatchCI(str(reply, "repo"), str(reply, "commit"))
+			if reply["ci"] = ci; err != nil {
+				code, status, reply["ci"] = exitFailed, "fail", M{"refused": err.Error()}
+			}
+			if !a.flag["json"] {
+				fmt.Println(either(err == nil, "ci: "+str(ci, "said"), "ci: not started: "+fmt.Sprint(err)))
+			}
+		}
 		if a.flag["json"] {
 			reply["final"], reply["results"] = status, results
 			printJSON(reply)

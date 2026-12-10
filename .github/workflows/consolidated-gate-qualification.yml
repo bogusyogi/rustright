@@ -1,9 +1,14 @@
 name: Consolidated Gate qualification
+# Started only by the gate's third command, `gate ci . --to ci`, after Class A and the local build passed for the
+# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
+# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. Each job runs Class A
+# again here, through the gate, before anything else of the commit is built.
 on:
-  push:
-    branches: [qualification/consolidated-gate-20261205, qualification/claude]
-  # To run the same commit again, for the repeated runs on frozen source.
   workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit the gate passed on the machine that asked
+        required: true
 permissions:
   contents: read
 jobs:
@@ -11,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -21,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       # RightKit's receipt verifier, read only, at a pinned commit of its
       # qualification branch: real Go receipts are checked by it.
@@ -38,6 +44,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
+      - name: Class A and the gate's own build, through the gate, before anything else
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GATE_OWNER_ONLY: '0'
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
       - name: Toolchain and static checks
         run: |
           git rev-parse HEAD
@@ -56,9 +72,11 @@ jobs:
           python3 -m unittest discover -s acceptance -v
 
   mutation:
+    # On macOS, with three cores: the mutations held by two jobs compiling at once need a budget of two,
+    # which the machine that asks in the cloud (two cores) does not have. Linux runs all the others there.
     name: Every fix is held by its test
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    runs-on: macos-latest
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -66,6 +84,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -74,6 +93,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
+      - name: Class A and the gate's own build, through the gate, before anything else
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GATE_OWNER_ONLY: '0'
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
       - name: Break each fix in a copy of the source and expect its test to fail
         run: sh acceptance/mutation-check.sh
 
@@ -82,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -91,6 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -99,19 +129,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
+      - name: Class A and the gate's own build, through the gate, before anything else
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GATE_OWNER_ONLY: '0'
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
       - name: Build the Gate and take the sample workspace through it, cold then warm
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "$GITHUB_SHA"
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "${{ inputs.commit }}"
 
   lab:
     name: The gate against plain Cargo (lab)
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -120,6 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -128,6 +169,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
+      - name: Class A and the gate's own build, through the gate, before anything else
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GATE_OWNER_ONLY: '0'
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
       # Random repositories and random events, each done by plain Cargo and by
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: Build the Gate and hold it to plain Cargo on random repositories
@@ -135,14 +186,14 @@ jobs:
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/lab/lab.py --gate "$RUNNER_TEMP/gate$ext" --seeds "${{ matrix.os == 'ubuntu-24.04' && '1-40' || '1-12' }}" --events 10 --work "$RUNNER_TEMP/lab"
+          python3 qualification-gate/lab/lab.py --gate "$RUNNER_TEMP/gate$ext" --seeds "1-12" --events 10 --work "$RUNNER_TEMP/lab"
 
   bench:
     name: A fair race with plain Cargo (qualification app)
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -151,6 +202,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -159,6 +211,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
+      - name: Class A and the gate's own build, through the gate, before anything else
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GATE_OWNER_ONLY: '0'
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
       # The same commits and the same commands under plain Cargo and through
       # the gate, on an app with real dependencies. It fails only if the gate
       # does not pass a request plain Cargo passes; the times are printed.

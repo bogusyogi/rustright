@@ -2100,6 +2100,78 @@ else:
         self.assertIn("already running", out)
 
 
+GH_PY = """import os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+args = " ".join(sys.argv[1:])
+with open(os.path.join(here, "asked"), "a") as fh:
+    fh.write(args + "\\n")
+if args == "api repos/acme/thing --jq .private":
+    print("false")
+elif args.startswith("api repos/acme/thing/commits/"):
+    print(args.split("/")[-1].split()[0])
+elif args.startswith("workflow run"):
+    print("https://github.com/acme/thing/actions/runs/1")
+"""
+
+
+class TheThirdCommand(Base):
+    """`gate ci --to ci`: Class A, then every local step, then the repository's
+    CI for the same commit, in one run. Red at any stage starts nothing after it."""
+
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, "ghbin")
+        os.makedirs(self.bin)
+        with open(os.path.join(self.bin, "gh.py"), "w") as fh:
+            fh.write(GH_PY)
+        if os.name == "nt":
+            with open(os.path.join(self.bin, "gh.bat"), "w") as fh:
+                fh.write('@"%s" "%s" %%*\r\n' % (sys.executable, os.path.join(self.bin, "gh.py")))
+        else:
+            with open(os.path.join(self.bin, "gh"), "w") as fh:
+                fh.write("#!%s\n" % sys.executable + GH_PY)
+            os.chmod(os.path.join(self.bin, "gh"), 0o755)
+        self.env["PATH"] = self.bin + os.pathsep + self.env.get("PATH", os.environ["PATH"])
+
+    def dispatched(self):
+        asked = os.path.join(self.bin, "asked")
+        return [l for l in self.read(asked).splitlines() if l.startswith("workflow run")] if os.path.exists(asked) else []
+
+    def test_ci_is_started_only_after_class_a_and_the_local_build_pass(self):
+        cfg = toy_config()
+        cfg["ci"] = {"workflow": "qualify.yml"}
+        self.make_toy(cfg)
+        sh(self.repo, "git", "remote", "add", "origin", "https://github.com/acme/thing.git")
+        # Class A red: nothing is built and CI is not started
+        self.write("ws1/src.txt", "BAD\n")
+        self.commit_all("bad")
+        code, out = self.gate("ci", self.repo, "--to", "ci")
+        self.assertEqual(code, 1, out)
+        self.assertEqual((self.ledger_lines("step"), self.dispatched()), ([], []))
+        # a local step red: CI is not started
+        self.write("ws1/src.txt", "one\n")
+        cfg["workspaces"][0]["build"] = ["%s -c \"import sys; sys.exit(3)\"" % PY]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a build that fails")
+        code, out = self.gate("ci", self.repo, "--to", "ci")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.dispatched(), [])
+        # all green: CI is started once, for this commit
+        cfg["workspaces"][0]["build"] = toy_config()["workspaces"][0]["build"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        sha = self.commit_all("green")
+        code, out = self.gate("ci", self.repo, "--to", "ci")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.dispatched(), ["workflow run qualify.yml --repo acme/thing --ref main -f commit=" + sha])
+        # asked again: everything is answered from what is stored, and CI is not started twice
+        code, out = self.gate("ci", self.repo, "--to", "ci")
+        self.assertEqual((code, len(self.dispatched())), (0, 1), out)
+        self.assertIn("not sent again", out)
+        # --to ci is for the whole commit
+        code, out = self.gate("ci", self.repo, "--to", "ci", "--workspace", "ws1")
+        self.assertEqual(code, 2, out)
+
+
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class HundredCrates(StandInWithRealCargo):
     """Adrian's own example, as GPT's native cache witness has it: 100

@@ -20,11 +20,14 @@ mutate() { # name, file, sed expression, test names, test file (test_fixes.py un
   if cmp -s "$WORK/src/$2" "$ROOT/src/$2"; then echo "NOT APPLIED  $1 (the source moved; update this script)"; bad=1; return; fi
   if ! (cd "$WORK/src" && go build -o "$WORK/gate-$1" . 2>"$WORK/build.log"); then echo "NO BUILD     $1"; bad=1; return; fi
   if (cd "$ROOT" && run_tests "$1" "$4" "${5:-}" >"$WORK/test.log" 2>&1); then
-    echo "NOT CAUGHT   $1"; bad=1
+    ran=$(sed -n 's/^Ran \([0-9]*\) tests* .*/\1/p' "$WORK/test.log"); skipped=$(sed -n 's/^OK (skipped=\([0-9]*\))$/\1/p' "$WORK/test.log")
+    if [ -n "$ran" ] && [ "$ran" = "$skipped" ]; then # every test it names was skipped here (cargo, or three cores, needed)
+      echo "SKIPPED      $1 (its tests cannot run on this machine: they need cargo, or three cores for a budget of two)"
+    else
+      echo "NOT CAUGHT   $1"; bad=1
+    fi
   elif [ "${5:-}" = sample ] && ! grep -q "^FAILED: .*$4" "$WORK/test.log"; then
     echo "NOT CAUGHT   $1 (the sample failed, but not with: $4)"; bad=1
-  elif grep -q "^OK (skipped" "$WORK/test.log"; then
-    echo "SKIPPED      $1 (cargo is needed for this one)"
   else
     echo "caught       $1"
   fi
@@ -78,6 +81,10 @@ mutate copied-from-a-running-jobs-folder broker.go 's/^\t\tinUse\[held(job)\] = 
 mutate a-touched-file-taken-as-edited commit.go 's/return hex.EncodeToString(h.Sum(nil)) == entry\[1\]$/return false/' TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched unit
 mutate an-edited-file-taken-as-the-commits commit.go 's/return hex.EncodeToString(h.Sum(nil)) == entry\[1\]$/return true/' TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched unit
 mutate copies-shut-each-other-out proc_unix.go 's/syscall.LOCK_SH|syscall.LOCK_NB) != nil {/syscall.LOCK_EX|syscall.LOCK_NB) != nil {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
+# The third command: CI only after everything passed here, only for a public repository, and once.
+mutate ci-started-on-red cli.go 's/if toCI \&\& code == exitOK {/if toCI {/' TheThirdCommand.test_ci_is_started_only_after_class_a_and_the_local_build_pass test_gate.py
+mutate private-repository-given-ci dispatch.go 's/err != nil || private != "false" {/err != nil {/' TestCIIsStartedOnceForAPublicPushedCommit unit
+mutate ci-sent-twice dispatch.go 's/if done := readJSON(record); done != nil {/if done := readJSON(record); false \&\& done != nil {/' TestCIIsStartedOnceForAPublicPushedCommit unit
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[str(job, "repo_key")\] = true, true$/\t\tbuilding[str(job, "repo_key")] = true/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py

@@ -1,0 +1,44 @@
+{
+ "checks": [
+  {
+   "id": "class-a",
+   "cmd": "python3 qualification-gate/checks/class_a.py",
+   "reads": [
+    "qualification-gate"
+   ],
+   "systems": [
+    "linux",
+    "macos"
+   ]
+  },
+  {
+   "id": "class-a-windows",
+   "cmd": "python qualification-gate/checks/class_a.py",
+   "reads": [
+    "qualification-gate"
+   ],
+   "systems": [
+    "windows"
+   ]
+  }
+ ],
+ "workspaces": [
+  {
+   "id": "gate",
+   "dir": "qualification-gate/src",
+   "reads": [
+    "qualification-gate/src"
+   ],
+   "b": [
+    "go build -o gate-built ."
+   ],
+   "build": [
+    "go test -count=1 ./..."
+   ]
+  }
+ ],
+ "ci": {
+  "workflow": "consolidated-gate-qualification.yml",
+  "ref": "qualification/claude"
+ }
+}

@@ -287,6 +287,33 @@ from them on this branch:
   rounded down". On two cores the gate compiles one crate at a time, and plain
   Cargo with both cores wins a large build there; that is accepted.
 
+**10 December 2026, 16:2x IST: three commands, no manual steps, no signing.** His
+words, answering whether Rev 5 of the one-door spec is accepted:
+
+> on any machine, we have 2 kinds of bills [builds] [...] it can be class A and
+> compile only on that machine [...] it's 1 command. Either class A or class A
+> plus compile. So the agent cannot fudge class A to do compile. There is no
+> manual process there. [...] If it is a public repository [...] there can be a
+> third script which is the class A compile local compile CI. Again, no manual
+> process [...] with no manual signing.
+
+> So no push will create a CI, but that has to be implemented first [...] we
+> also need to have the alternative in place
+
+And: "the gate cap doesn't apply to you". What follows on this branch:
+
+- **The third command is `gate ci [path] --to ci`.** In one run: Class A, every
+  local step of every workspace, and only if all of that passed for the commit,
+  the repository's CI for that commit (`dispatch.go`). It refuses a private
+  repository (another machine's work waits for that machine), a commit GitHub
+  does not have, and a second dispatch of the same commit; a dispatch whose
+  outcome is not known is not sent again. The step list names the workflow
+  (`"ci": {"workflow": ..., "ref": ...}`).
+- **This repository's CI starts only that way.** `gate.json` at the
+  repository's root is the gate's own step list; the workflow has no push
+  trigger, takes the commit as its input, runs Class A and the build through
+  the gate first in each job, and runs on Windows and macOS only.
+
 ## The R2.2 rulings that bind the producer
 
 R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only
