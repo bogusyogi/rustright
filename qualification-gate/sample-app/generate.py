@@ -609,13 +609,22 @@ fn main() {
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "Hub", "width": 800, "height": 600 }],
+    "windows": [{ "label": "main", "title": "Hub", "width": 800, "height": 600 }],
     "security": { "csp": "default-src 'self'" }
   },
   "bundle": {
     "active": false,
     "icon": ["icons/icon.png", "icons/icon.ico"]
   }
+}
+''',
+    # tauri-build watches capabilities/: an app without it rebuilds on every
+    # build, and the gate refuses that rebuild in the test lane.
+    "capabilities/default.json": '''{
+  "identifier": "default",
+  "description": "What the hub's window may use.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
 }
 ''',
     "icons/icon.png": png(),
