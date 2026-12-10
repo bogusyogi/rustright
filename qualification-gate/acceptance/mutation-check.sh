@@ -44,8 +44,8 @@ mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate !=
 # The testing marker is what hands the broker back: without it the job still counts as building.
 mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestOutsideAnotherRepositoryBuildsWhileTheTestsRun e2e
 mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestOutsideAnotherRepositoryBuildsWhileTheTestsRun e2e
-mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
-mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
+mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestStandInATestStepThatCompilesRustIsRefused e2e
+mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' TestStandInABuildForANamedTargetGoesThroughAndRebuildsOnlyWhatChanged e2e
 # The owner's decisions G3 to G6 in DECISIONS.md.
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDigest(path)/return stamp/' TestRegressionAProductReplacedAtTheSameSizeIsNotReused e2e
 mutate trim-by-last-write util.go 's/^\t\t_ = os.Chtimes(path, time.Now(), time.Now())$/\t\t_ = path/' TestFixesTrimKeepsWhatIsAnsweredFromToday e2e
@@ -53,7 +53,7 @@ mutate trim-while-a-job-waits trim.go 's/if len(queued)+len(runningJobs())+len(t
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' TestMoreASecondOverlappingRunIsRefusedAndNamesTheFirst e2e
 # Held by a unit test: whether the compiler leaves the metadata file untouched depends on the toolchain and the
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
-mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
+mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' TestStandInAChangedFeatureListIsNotCalledUnexpected e2e
 mutate unfinished-step-keeps-its-mark broker.go 's/^\t\t\t\tdelete(marks, stepIdentity(ws.ID, step))$/\t\t\t\t_ = marks/' TestOutsideAStepHasNoAuditMarkWhileItRuns e2e
 mutate failed-compile-keeps-its-mark audit.go 's/^\t} else if delete(marks, ident); passed {$/\t} else if passed {/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' TestOutsideARunningJobIsCancelledByNameAndTheNextOneRuns e2e
@@ -91,7 +91,7 @@ mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ 
 # The review of the consolidated candidate.
 mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' Consolidation.test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes test_gate.py
 mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\& moved != "":/' TestIntegrityAStepThatMovesHeadToAnotherCommitWithTheSameFilesFails e2e
-mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"target")); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
+mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"target")); false \&\& why != "" {/' TestStandInAScriptCannotBuildAnotherProfile e2e
 mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' TestDefectAskingForAnOlderCommitRebuildsItsOutput e2e
 mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' TestDefectAnIdenticalRequestRunsNothing e2e
 # 6 December 2026, found by the sample workspace on Windows: a job is over when its runner has let go.
@@ -175,7 +175,7 @@ mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(
 mutate other-system-kept config.go 's/^\treturn !mine$/\treturn false/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) {$/\tif false \&\& given {/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
-mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
+mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' TestStandInAWarmRepeatCompilesNothingAfterCargoCopiesAnExampleAgain e2e
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
 mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' TestNativeSwiftPMIsANativeBuildToolToo e2e
 mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' TestStepsAChangedProductRerunsOnlyTheStepThatMadeIt e2e
@@ -188,11 +188,11 @@ mutate tests-not-keyed-on-what-built-them pipeline.go 's/if class == "test" \&\&
 # coderight job 01796761994642236000-61ee92: a restart deleted a waiting request.
 mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$/\tpruneRequests(0)/' TestMoreARequestWaitingWhenTheServiceRestartsIsStillAnswered e2e
 # Doctests compile inside rustdoc: it is held to the lease like the compiler.
-mutate rustdoc-not-behind-standin broker.go 's/^\t\tenv\["RUSTC_WRAPPER"\], env\["RUSTDOC"\] = wrapper, wrapper$/\t\tenv["RUSTC_WRAPPER"] = wrapper/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
-mutate rustdoc-needs-no-lease standin.go 's/compile \&\& !leased() {$/compile \&\& false {/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
+mutate rustdoc-not-behind-standin broker.go 's/^\t\tenv\["RUSTC_WRAPPER"\], env\["RUSTDOC"\] = wrapper, wrapper$/\t\tenv["RUSTC_WRAPPER"] = wrapper/' TestStandInADoctestCompilesOnlyWhereCompilingIsAllowed e2e
+mutate rustdoc-needs-no-lease standin.go 's/compile \&\& !leased() {$/compile \&\& false {/' TestStandInADoctestCompilesOnlyWhereCompilingIsAllowed e2e
 # Cargo's own reports and notes in the target are not products (G3).
-mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "tmp" || name == "deps" ||/' StandInWithRealCargo.test_a_timings_report_written_by_the_tests_does_not_rerun_the_build test_gate.py
-mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
+mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "tmp" || name == "deps" ||/' TestStandInATimingsReportWrittenByTheTestsDoesNotRerunTheBuild e2e
+mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild e2e
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 # The owner, 10 December: 80% is for the Dell and the Mac; a miss nothing accounts for is logged where he sees it.
 mutate full-share-on-the-dell-and-mac util.go 's/top := either(inCloud, 1.0, 0.8)/top := 1.0/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit

@@ -241,6 +241,14 @@ func main() {
 			}
 		}
 		return
+	case "run":
+		// run <program> [args...]: a script that starts a program and ends as it ends
+		c := exec.Command(args[0], args[1:]...)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Run(); err != nil {
+			os.Exit(1)
+		}
+		return
 	case "say":
 		// say <word> [anything...]: a compiler that prints one word
 		fmt.Println(args[0])
