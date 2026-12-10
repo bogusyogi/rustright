@@ -42,8 +42,8 @@ mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.ch
 mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
 # The three rulings of 5 December 2026.
 # The testing marker is what hands the broker back: without it the job still counts as building.
-mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
-mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
+mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestOutsideAnotherRepositoryBuildsWhileTheTestsRun e2e
+mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestOutsideAnotherRepositoryBuildsWhileTheTestsRun e2e
 mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
 mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
 # The owner's decisions G3 to G6 in DECISIONS.md.
@@ -54,9 +54,9 @@ mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_ke
 # Held by a unit test: whether the compiler leaves the metadata file untouched depends on the toolchain and the
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
 mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
-mutate unfinished-step-keeps-its-mark broker.go 's/^\t\t\t\tdelete(marks, stepIdentity(ws.ID, step))$/\t\t\t\t_ = marks/' AStepThatNeverEnds.test_a_step_has_no_audit_mark_while_it_runs
+mutate unfinished-step-keeps-its-mark broker.go 's/^\t\t\t\tdelete(marks, stepIdentity(ws.ID, step))$/\t\t\t\t_ = marks/' TestOutsideAStepHasNoAuditMarkWhileItRuns e2e
 mutate failed-compile-keeps-its-mark audit.go 's/^\t} else if delete(marks, ident); passed {$/\t} else if passed {/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
-mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
+mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' TestOutsideARunningJobIsCancelledByNameAndTheNextOneRuns e2e
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
 # A build folder that has compiled nothing is given what the others hold: registry crates only, with their times, never from a folder Cargo is writing to, and never once it has compiled.
 mutate cold-folder-given-nothing broker.go 's/^\tseed(filepath.Join(target, "release"), cwd)$/\t_ = seed/' CompiledOnceForTheMachine.test_what_one_workspace_compiled_is_not_compiled_again_for_another

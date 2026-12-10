@@ -143,6 +143,24 @@ func main() {
 			}
 		}
 		return
+	case "slowif":
+		// slowif <file> <seconds>: sleeps only if the file begins "slow"
+		if text, _ := os.ReadFile(args[0]); strings.HasPrefix(string(text), "slow") {
+			v, _ := strconv.ParseFloat(args[1], 64)
+			time.Sleep(time.Duration(v * float64(time.Second)))
+		}
+		return
+	case "fresh":
+		// fresh <ledger>: reports what Cargo reports for a crate it did not rebuild, says it has started, and
+		// runs for as long as <ledger>.hold is there
+		fmt.Println("       Fresh thing v0.1.0 (/somewhere/thing)")
+		appendEvent(args[0], map[string]any{"kind": "step", "label": "started"})
+		for {
+			if _, err := os.Stat(args[0] + ".hold"); err != nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	case "fail":
 		code := 1
 		if len(args) > 0 {
