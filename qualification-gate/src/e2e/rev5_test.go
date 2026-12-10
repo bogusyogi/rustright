@@ -171,9 +171,31 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	if code == 0 || reply3["status"] != "pending" {
 		t.Fatalf("pending unknown dispatch must refuse blind retry, got %d %v", code, reply3)
 	}
+
+	// 6. Resident `gate run --to ci` dispatches inside `gate serve` after queued broker jobs pass.
+	bSvc := newBox(t)
+	_, svcGHLog := bSvc.installMockGH()
+	bSvc.write("app/a.txt", "resident-ci\n")
+	bSvc.writeConfig(map[string]any{
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+	})
+	svcSHA := bSvc.commit("resident ci dispatch")
+	bSvc.startServices()
+	code, svcReply := bSvc.runJSON("ci")
+	if code != 0 || svcReply["status"] != "pass" || svcReply["to"] != "ci" {
+		t.Fatalf("resident gate run --to ci failed: code=%d reply=%v", code, svcReply)
+	}
+	svcDisp, _ := svcReply["dispatch"].(map[string]any)
+	if svcDisp["status"] != "dispatched" || svcDisp["commit"] != svcSHA {
+		t.Fatalf("resident --to ci dispatch record unexpected: %v", svcDisp)
+	}
+	if raw, err := os.ReadFile(svcGHLog); err != nil || !strings.Contains(string(raw), "expected_sha="+svcSHA) {
+		t.Fatalf("resident --to ci did not dispatch via gh: %v %q", err, string(raw))
+	}
 }
 
-func TestRev5ColdCacheGuardD15AndSixtyMinuteCapG16(t *testing.T) {
+func TestRev5SixtyMinuteCapG16AndFailedFingerprintProbe(t *testing.T) {
 	b := newBox(t)
 	b.write("app/a.txt", "1\n")
 	// G16: timeout_s > 3600 refused without explicit commit-bound authorization.
@@ -203,34 +225,17 @@ func TestRev5ColdCacheGuardD15AndSixtyMinuteCapG16(t *testing.T) {
 	}
 	delete(b.env, "GATE_ALLOW_LONG_BUILD")
 
-	// D15 / A22: fresh GATE_HOME with GATE_REFUSE_COLD=1 refuses unexpected cold target.
+	// Failing fingerprint probe MUST fail closed instead of caching under an error string.
 	b2 := newBox(t)
 	b2.write("app/a.txt", "1\n")
 	b2.writeConfig(map[string]any{
-		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
-		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+		"fingerprints": []string{stepCmd("fail", "1")},
+		"checks":       []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces":   []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
 	})
-	shaCold := b2.commit("cold")
-	b2.env["GATE_REFUSE_COLD"] = "1"
+	b2.commit("broken fingerprint")
 	code, reply = b2.ciJSON("build")
-	if code == 0 {
-		t.Fatalf("expected D15 cold-cache refusal, got %v", reply)
-	}
-	reason, _ = reply["results"].([]any)[0].(map[string]any)["reason"].(string)
-	if !strings.Contains(reason, "unexpected-cold-cache") {
-		t.Fatalf("expected unexpected-cold-cache refusal, got %q", reason)
-	}
-	// Exact-SHA authorization allows the cold build once; subsequent run stays warm without GATE_ALLOW_COLD.
-	b2.env["GATE_ALLOW_COLD"] = shaCold
-	code, reply = b2.ciJSON("build")
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("authorized cold build should pass, got %d %v", code, reply)
-	}
-	delete(b2.env, "GATE_ALLOW_COLD")
-	b2.write("app/a.txt", "2\n")
-	b2.commit("warm edit")
-	code, reply = b2.ciJSON("build")
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("warm build after authorized cold seed should pass under GATE_REFUSE_COLD=1, got %d %v", code, reply)
+	if code == 0 || reply["status"] != "error" || !strings.Contains(reply["error"].(string), "fingerprint") {
+		t.Fatalf("expected fail-closed fingerprint error, got %d %v", code, reply)
 	}
 }

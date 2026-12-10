@@ -86,6 +86,8 @@ type Config struct {
 	Setup        []Step      `json:"setup"`
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
+	contextOnce  sync.Once
+	requestCtx   Context
 }
 
 func (c *Config) workspace(id string) *Workspace {
@@ -415,48 +417,39 @@ type Context struct {
 	Env          [][]any     `json:"env"`
 }
 
-var (
-	fingerprintMu    sync.Mutex
-	fingerprintCache = map[string]fingerprintEntry{}
-)
-
-type fingerprintEntry struct {
-	at    time.Time
-	value string
-}
-
-// fingerprint is the output of a declared command such as `rustc --version`.
-// Kept for a minute so a burst of requests does not start it again and again.
+// Each newly resolved configuration probes once, not once per process or TTL.
 func fingerprint(cmd string) string {
-	fingerprintMu.Lock()
-	known, ok := fingerprintCache[cmd]
-	fingerprintMu.Unlock()
-	if ok && time.Since(known.at) < 60*time.Second {
-		return known.value
-	}
-	value := "error:could not run"
 	if code, out, ok := capture(shellCommand(cmd), 30*time.Second); ok {
-		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+		return fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
-	fingerprintMu.Lock()
-	fingerprintCache[cmd] = fingerprintEntry{time.Now(), value}
-	fingerprintMu.Unlock()
-	return value
+	return "error:could not run"
 }
 
 func (c *Config) context() Context {
-	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
-	for _, cmd := range c.Fingerprints {
-		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
-	}
-	for _, name := range c.Env {
-		if value, set := os.LookupEnv(name); set {
-			ctx.Env = append(ctx.Env, []any{name, value})
-		} else {
-			ctx.Env = append(ctx.Env, []any{name, nil})
+	c.contextOnce.Do(func() {
+		ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+		for _, cmd := range c.Fingerprints {
+			ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
+		}
+		for _, name := range c.Env {
+			if value, set := os.LookupEnv(name); set {
+				ctx.Env = append(ctx.Env, []any{name, value})
+			} else {
+				ctx.Env = append(ctx.Env, []any{name, nil})
+			}
+		}
+		c.requestCtx = ctx
+	})
+	return c.requestCtx
+}
+
+func (c *Config) checkContext() error {
+	for _, pair := range c.context().Fingerprints {
+		if !strings.HasPrefix(pair[1], "0:") {
+			return fmt.Errorf("fingerprint %q failed", pair[0])
 		}
 	}
-	return ctx
+	return nil
 }
 
 func ownerPath(repo string) (string, error) {

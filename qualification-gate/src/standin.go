@@ -15,7 +15,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -170,10 +169,6 @@ func standinMain(args []string) int {
 			fmt.Fprintf(os.Stderr, "gate: refused: %s. A script run by a step is held to the same rule as the step list.\n", why)
 			return 1
 		}
-		if why := unaccounted(args); why != "" {
-			recordRefusal(why)
-			return refuseRebuild(why)
-		}
 	}
 	return passThrough("gate-rustc:", args[0], args[1:])
 }
@@ -312,21 +307,13 @@ func newLease(jobID string) string {
 	return name
 }
 
-// setLease tells the stand-in what the step about to run may rebuild, and
-// what it is bound to. Its root is written when the step has started.
-func setLease(name string, job M, step planStep, src string, want expectation) M {
+// setLease binds the lease to the step about to run. Its root is written once started.
+func setLease(name string, job M, step planStep) M {
 	if name == "" {
 		return nil
 	}
 	lease := M{"job": str(job, "id"), "workspace": str(job, "workspace"), "commit": str(job, "commit"), "stage": step.Class,
 		"ops": []string{either(len(step.Signs) > 0, "sign", "compile")}}
-	if want.Note == "" {
-		files := make([]string, 0, len(want.Touched))
-		for f := range want.Touched {
-			files = append(files, f)
-		}
-		lease["src"], lease["touched"] = realPath(src), files
-	}
 	_ = writeJSON(p("leases", name), lease)
 	return lease
 }
@@ -335,55 +322,16 @@ func setLease(name string, job M, step planStep, src string, want expectation) M
 func dropLeases(jobID string) {
 	entries, _ := os.ReadDir(p("leases"))
 	for _, e := range entries {
-		if str(readJSON(p("leases", strings.TrimSuffix(e.Name(), ".unexpected"))), "job") == jobID {
+		if str(readJSON(p("leases", e.Name())), "job") == jobID {
 			remove(p("leases", e.Name()))
 		}
 	}
 }
 
-func refusedFile(lease string) string { return p("leases", lease+".unexpected") }
-
-func endLease(name string) {
-	remove(p("leases", name))
-	remove(refusedFile(name))
-}
-
-// takeRefused is the compiles the stand-in refused in the step just run, and
-// the packages it judged and let through.
-func takeRefused(lease string) (out []M, judged map[string]bool) {
-	out, judged = []M{}, map[string]bool{}
-	if lease == "" {
-		return out, judged
-	}
-	for _, line := range splitLines(readText(refusedFile(lease))) {
-		var item M
-		if json.Unmarshal([]byte(line), &item) == nil && str(item, "reason") == "" {
-			judged[str(item, "crate")] = true
-		} else if item != nil && !judged["refused "+str(item, "crate")] {
-			judged["refused "+str(item, "crate")] = true
-			out = append(out, item)
-		}
-	}
-	remove(refusedFile(lease))
-	return out, judged
-}
-
-// -- the cheap stop: a rebuild nothing accounts for ---------------------------------
-//
-// A compile is accounted for when
-//
-//   - a file the gate rewrote belongs to the package, or is named in what
-//     the crate read last time it was built (an include from elsewhere);
-//   - something it links against was compiled after it was last built;
-//   - its build script ran after it was last built.
-//
-// A crate that was never built here with these settings, in a package no
-// rewritten file belongs to, is the usual sign of a cold cache: a changed
-// toolchain or flag gives every crate a new name.
+func endLease(name string) { remove(p("leases", name)) }
 
 type compileLine struct {
-	crate, outDir, extra string
-	externs              []string
+	crate, outDir string
 }
 
 // expanded is the compiler's arguments with each response file (@file) read
@@ -403,75 +351,21 @@ func readCompileLine(args []string) compileLine {
 	var c compileLine
 	args = expanded(args)
 	for i, a := range args {
-		next := ""
-		if i+1 < len(args) {
-			next = args[i+1]
+		if i+1 >= len(args) {
+			break
 		}
-		switch {
-		case a == "--crate-name":
-			c.crate = next
-		case a == "--out-dir":
-			c.outDir = next
-		case a == "-C" && strings.HasPrefix(next, "extra-filename="):
-			c.extra = strings.TrimPrefix(next, "extra-filename=")
-		case strings.HasPrefix(a, "-Cextra-filename="):
-			c.extra = strings.TrimPrefix(a, "-Cextra-filename=")
-		case a == "--extern":
-			if at := strings.Index(next, "="); at >= 0 {
-				c.externs = append(c.externs, next[at+1:])
-			}
+		switch a {
+		case "--crate-name":
+			c.crate = args[i+1]
+		case "--out-dir":
+			c.outDir = args[i+1]
 		}
 	}
 	return c
 }
 
-// depInfoFiles is the files a compiler's dependency file names, as full
-// paths. The file is in make's format: names split by spaces, a space in a
-// name written as backslash space.
-func depInfoFiles(text, cwd string) map[string]bool {
-	out := map[string]bool{}
-	text = strings.ReplaceAll(text, "\\ ", "\x00")
-	for _, word := range strings.Fields(text) {
-		word = strings.TrimSuffix(strings.ReplaceAll(word, "\x00", " "), ":")
-		if word == "" {
-			continue
-		}
-		if !filepath.IsAbs(word) {
-			word = filepath.Join(cwd, word)
-		}
-		out[filepath.Clean(word)] = true
-	}
-	return out
-}
-
-func modTime(path string) (time.Time, bool) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return info.ModTime(), true
-}
-
-// lastBuilt is when a crate this one links against was last compiled. The
-// compiler leaves that crate's metadata file untouched when a recompile
-// produces the same bytes (a changed comment), so the file's own time is
-// not enough: the dependency file beside it is rewritten by every compile.
-func lastBuilt(extern string) (time.Time, bool) {
-	latest, found := modTime(extern)
-	stem := strings.TrimSuffix(filepath.Base(extern), filepath.Ext(extern))
-	for _, name := range []string{stem, strings.TrimPrefix(stem, "lib")} {
-		if when, ok := modTime(filepath.Join(filepath.Dir(extern), name+".d")); ok && (!found || when.After(latest)) {
-			latest, found = when, true
-		}
-	}
-	return latest, found
-}
-
-// offPolicy is the release-only rule on the compiler call itself. The step
-// list is read for it when it is loaded (cargoPolicy); this holds whatever
-// a step's scripts go on to run to the same rule. A compile must write into
-// the gate's target folder (as the lease says, not the step's environment),
-// in the release profile.
+// offPolicy is the release-only rule on the compiler call itself. A compile must
+// write into the gate's target folder (as the lease says), in the release profile.
 func offPolicy(args []string, target string) string {
 	out := readCompileLine(args).outDir
 	if target == "" || out == "" {
@@ -486,73 +380,6 @@ func offPolicy(args []string, target string) string {
 		return ""
 	}
 	return "only the release profile is built, and this compile is in the '" + parts[0] + "' profile"
-}
-
-// accountedFor returns "" when this compile is expected, and otherwise why
-// it is not.
-func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched []string, since time.Time) string {
-	if folder, err := filepath.Rel(src, realPath(manifestDir)); err == nil && !strings.HasPrefix(folder, "..") {
-		prefix := either(folder == ".", "", filepath.ToSlash(folder)+"/")
-		for _, f := range touched {
-			if strings.HasPrefix(f, prefix) {
-				return ""
-			}
-		}
-	}
-	line := readCompileLine(args)
-	depFile := filepath.Join(line.outDir, line.crate+line.extra+".d")
-	last, built := modTime(depFile)
-	if !built { // never built under this name: only what this step rebuilt can have renamed it
-		last = since
-	}
-	for _, extern := range line.externs {
-		if when, ok := lastBuilt(extern); ok && when.After(last) {
-			return ""
-		}
-	}
-	if buildOut != "" {
-		if when, ok := modTime(filepath.Join(filepath.Dir(buildOut), "invoked.timestamp")); ok && when.After(last) {
-			return ""
-		}
-	}
-	if line.outDir == "" || !built {
-		return "it was never built here with these settings, and no file of its package changed"
-	}
-	text := readText(depFile)
-	read := depInfoFiles(text, realPath(cwd))
-	for _, f := range touched {
-		if read[filepath.Join(src, filepath.FromSlash(f))] || strings.Contains(text, "# env-dep:"+f+"=") {
-			return ""
-		}
-	}
-	return "no file of it changed and nothing it depends on was rebuilt"
-}
-
-func unaccounted(args []string) string {
-	if os.Getenv("CARGO_MANIFEST_DIR") == "" {
-		return ""
-	}
-	lease := readJSON(p("leases", os.Getenv("GATE_LEASE")))
-	src := str(lease, "src")
-	if src == "" {
-		return ""
-	}
-	cwd, _ := os.Getwd()
-	since, _ := modTime(p("leases", os.Getenv("GATE_LEASE")))
-	why := accountedFor(args, os.Getenv("CARGO_MANIFEST_DIR"), os.Getenv("OUT_DIR"), cwd, src, stringsOf(lease["touched"]), since)
-	if why == "" { // judged here, where what it links against is known: the audit after the step defers to this
-		line, _ := json.Marshal(M{"crate": os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")})
-		appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
-	}
-	return why
-}
-
-func refuseRebuild(why string) int {
-	crate := os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")
-	line, _ := json.Marshal(M{"crate": crate, "reason": why})
-	appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
-	fmt.Fprintf(os.Stderr, "gate: unexpected rebuild of %s: %s. Stopped before compiling.\n", crate, why)
-	return 1
 }
 
 // clearLeases is called when no runner is alive: no lease can be valid.

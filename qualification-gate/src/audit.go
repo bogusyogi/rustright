@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -235,36 +236,22 @@ func expected(base string, ws *Workspace, step planStep) expectation {
 	return expectation{Touched: touched}
 }
 
-const (
-	stoppedEarly = "Nothing the gate changed since this step last passed here accounts for it, so the build was stopped before compiling."
-	stoppedLate  = "Nothing the gate changed since this step last passed here accounts for it. The rebuild has already happened."
-	whatItMeans  = "This points at the machine or the gate (a changed toolchain or setting, a damaged target folder), not at the code. Run it again: the next run is let through. The same message again means something keeps going cold."
-)
-
-// auditReview checks one finished step. found is nil when it did not run
-// cargo; problem is not empty when the step must fail.
-func auditReview(base, src string, ws *Workspace, step planStep, want expectation,
-	logPath, lease string, passed bool, jobID string) (found M, problem string) {
-	refused, judged := takeRefused(lease)
+// auditReview observes one finished Cargo step without aborting valid builds.
+// Unexplained rebuilds are recorded in result.json, logs/cache-alerts.log, and
+// structured JSONL at logs/cache-anomalies.jsonl so downstream tooling can file
+// a deduplicated issue without stalling builds.
+func auditReview(base, src, repo, sha string, ws *Workspace, step planStep, want expectation,
+	logPath string, passed bool, jobID string) M {
 	seen := parseCargoLog(logPath)
-	if len(seen.compiled) == 0 && len(seen.fresh) == 0 && len(refused) == 0 {
-		return nil, ""
+	if len(seen.compiled) == 0 && len(seen.fresh) == 0 {
+		return nil
 	}
-	found = M{"compiled": len(seen.compiled), "reused": len(seen.fresh)}
-	unjudged := []string{}
-	for _, pkg := range seen.compiled {
-		if !judged[pkg] {
-			unjudged = append(unjudged, pkg)
-		}
-	}
-	seen.compiled = unjudged
-	surprises, how := refused, stoppedEarly
-	if len(refused) > 0 {
-		found["stopped"] = "before compiling"
-	} else if want.Note != "" {
+	found := M{"compiled": len(seen.compiled), "reused": len(seen.fresh)}
+	var surprises []M
+	if want.Note != "" {
 		found["note"] = want.Note
 	} else {
-		surprises, how = unexpectedRebuilds(seen, want.Touched, src, filepath.ToSlash(ws.Dir)), stoppedLate
+		surprises = unexpectedRebuilds(seen, want.Touched, src, filepath.ToSlash(ws.Dir))
 	}
 	marksPath, ident := marksFile(base, ws.ID), stepIdentity(ws.ID, step)
 	marks := readJSON(marksPath)
@@ -274,29 +261,25 @@ func auditReview(base, src string, ws *Workspace, step planStep, want expectatio
 	if len(surprises) > 0 {
 		found["unexpected"] = surprises
 		stamp := time.Now().Format("2006-01-02 15:04:05")
-		lines := []string{}
-		f, err := os.OpenFile(p("logs", "cache-alerts.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		for _, item := range surprises {
-			lines = append(lines, fmt.Sprintf("unexpected rebuild: %s: %s", item["crate"], item["reason"]))
-			if err == nil {
-				fmt.Fprintf(f, "%s  job=%s  workspace=%s  step=%s  crate=%s  reason=%s\n",
-					stamp, jobID, ws.ID, step.Name, item["crate"], item["reason"])
-			}
+			appendLine(p("logs", "cache-alerts.log"), fmt.Sprintf("%s  job=%s  workspace=%s  step=%s  crate=%s  reason=%s",
+				stamp, jobID, ws.ID, step.Name, item["crate"], item["reason"]))
 		}
-		if err == nil {
-			f.Close()
+		if raw, err := json.Marshal(M{
+			"ts": now(), "repo": repo, "commit": sha, "job": jobID, "workspace": ws.ID,
+			"step": step.Name, "compiled": len(seen.compiled), "reused": len(seen.fresh),
+			"unexpected": surprises,
+		}); err == nil {
+			appendLine(p("logs", "cache-anomalies.jsonl"), string(raw))
 		}
-		problem = strings.Join(lines, "\n") + "\n" + how + "\n" + whatItMeans
-		// Let the next run through, for every step that shares the target.
-		_ = writeJSON(marksPath, M{})
-		return found, problem
 	}
-	// A failed compile leaves the target in a state the journal does not say.
-	if delete(marks, ident); passed {
+	if len(surprises) > 0 {
+		marks = M{}
+	} else if delete(marks, ident); passed {
 		marks[ident] = readJournal(base).Seq
 	}
 	_ = writeJSON(marksPath, marks)
-	return found, ""
+	return found
 }
 
 func auditAlerts() (int, []string) { return lastLines(p("logs", "cache-alerts.log"), 5) }

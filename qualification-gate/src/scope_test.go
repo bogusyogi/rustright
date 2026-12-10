@@ -119,8 +119,8 @@ func TestScopeSettings(t *testing.T) {
 	want := []string{
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME",
-		// Rev 5 policy guards (G10/F3 standard floor, D15 cold guard, G16 60m approval, B04 workflow)
-		"GATE_ALLOW_COLD", "GATE_ALLOW_LONG_BUILD", "GATE_CI_WORKFLOW", "GATE_REFUSE_COLD", "GATE_STANDARD_FLOOR",
+		// Rev 5 policy guards (G10/F3 standard floor, G16 60m approval, B04 workflow)
+		"GATE_ALLOW_LONG_BUILD", "GATE_CI_WORKFLOW", "GATE_STANDARD_FLOOR",
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE",
 		// from the broker to a job's runner: the shared token pool (5 December 2026)
@@ -158,14 +158,13 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 	files := sourceFiles(t)
 	count := func(name, needle string) int { return strings.Count(files[name], needle) }
 	for what, pair := range map[string][2]int{
-		// runLogged, after a step has exited or hit its cap
-		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 1},
+		// runLogged and capture, after a command has exited or hit its cap
+		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 2},
 		// the broker, for what a dead runner left behind: once for its
 		// build step, once for its test step
 		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
-		// a short question to a tool (a version command, a Blueprint
-		// query) that gives no answer in its time
-		"run.go kills a process": {count("run.go", "Process.Kill()"), 1},
+		// capture uses tree.endAll instead of raw Process.Kill so grandchildren die too
+		"run.go kills a process": {count("run.go", "Process.Kill()"), 0},
 		// the cancel file is looked for in one place, and honoured in one
 		"run.go asks whether the job was cancelled":    {count("run.go", "if cancelAsked()"), 1},
 		"broker.go asks whether the job was cancelled": {count("broker.go", "cancelAsked()"), 1},

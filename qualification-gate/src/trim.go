@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+func workspaceRetentionLock() string { return p("state", "workspace-retention.lock") }
+
 // cmdTrim removes entries last used more than N days ago (default 14); refused while busy.
 func cmdTrim(args []string) int {
 	days := 14
@@ -22,13 +24,23 @@ func cmdTrim(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: gate trim [--days N]")
 		return exitUsage
 	}
-	for _, dir := range []string{p("queue"), p("state", "testing")} {
-		if _, err := os.ReadDir(dir); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintln(os.Stderr, "gate: not trimmed: cannot read", dir+":", err)
-			return 1
-		}
+	retention := &OsLock{path: workspaceRetentionLock()}
+	if !acquireSoon(retention) {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed: workspace maintenance is busy.")
+		return 1
 	}
-	if len(namesIn(p("queue"), ".json"))+len(runningJobs())+len(namesIn(p("state", "testing"), ".json")) > 0 {
+	defer retention.release()
+	testing, err := scanLane("testing")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed: cannot read the testing lane:", err)
+		return 1
+	}
+	queued, err := scanDir(p("queue"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed: cannot read the queue:", err)
+		return 1
+	}
+	if len(queued)+len(runningJobs())+len(testing) > 0 {
 		fmt.Fprintln(os.Stderr, "gate: not trimmed: a job is queued, running or testing. Try again when the gate is idle.")
 		return 1
 	}

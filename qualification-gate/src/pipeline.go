@@ -35,17 +35,18 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
-	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID)
+	ctx := cfg.context()
+	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, ctx)
 	if err != nil {
 		return nil, err
 	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context()}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
 	if rkey, err := repoKey(repo); err == nil {
 		base := p("builds", rkey, "ws", ws.ID)
-		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID)
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID, ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		used(marker)
@@ -379,6 +380,9 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"] = "error"
 		out["error"] = fmt.Sprintf("%s: %v", what, err)
 		return out
+	}
+	if err := cfg.checkContext(); err != nil {
+		return stop("could not fingerprint the machine", err)
 	}
 	rkey, err := repoKey(repo)
 	if err != nil {

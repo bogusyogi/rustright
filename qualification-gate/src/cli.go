@@ -178,7 +178,7 @@ func printSteps(steps []M, indent string) {
 				fmt.Printf("%s         unexpected rebuild: %s: %s\n", indent, str(item, "crate"), str(item, "reason"))
 			}
 			if len(unexpected) > 0 {
-				fmt.Printf("%s         The step failed for that. It is not an error in the code: run it again, and tell the owner if it repeats.\n", indent)
+				fmt.Printf("%s         Recorded in logs/cache-anomalies.jsonl for follow-up; build result unaffected.\n", indent)
 			}
 		}
 		if status == "fail" {
@@ -312,7 +312,7 @@ func cmdRun(args []string) int {
 		return exitUsage
 	}
 	abs, _ := filepath.Abs(pathArg(a.pos))
-	req := M{"op": "run", "path": abs, "to": execTo, "workspaces": nil, "commit": nil}
+	req := M{"op": "run", "path": abs, "to": either(wantCI, "ci", execTo), "timeout": timeout, "workspaces": nil, "commit": nil}
 	if ws := a.val["workspace"]; len(ws) > 0 {
 		req["workspaces"] = ws
 	}
@@ -329,54 +329,16 @@ func cmdRun(args []string) int {
 			"this request is %s, and `gate status %s` gives its answer.", timeout, str(reply, "request"), str(reply, "request")))
 		return exitTimeout
 	}
-	if wantCI {
-		return finishRunCI(a, reply, timeout)
-	}
 	a.show(reply, printRun)
 	switch str(reply, "status") {
 	case "pass", "queued":
 		return exitOK
-	case "class-a-failed":
+	case "class-a-failed", "fail", "refused", "pending":
 		return exitFailed
+	case "timeout":
+		return exitTimeout
 	}
 	return exitUsage
-}
-
-func finishRunCI(a *parsed, reply M, timeout int) int {
-	reply["to"] = "ci"
-	status := str(reply, "status")
-	if status == "queued" {
-		deadline, allPassed, results := time.Now().Add(time.Duration(timeout)*time.Second), true, []M{}
-		for _, j := range objs(reply["jobs"]) {
-			for jid := str(j, "job"); ; time.Sleep(150 * time.Millisecond) {
-				if res := readJSON(p("jobs", jid, "result.json")); res != nil && over(jid) {
-					results, allPassed = append(results, res), allPassed && str(res, "status") == "pass"
-					break
-				}
-				if time.Now().After(deadline) {
-					reply["status"] = "timeout"
-					a.show(reply, printRun)
-					return exitTimeout
-				}
-			}
-		}
-		reply["job_results"] = results
-		if !allPassed {
-			reply["status"] = "fail"
-			a.show(reply, printRun)
-			return exitFailed
-		}
-		status = "pass"
-	}
-	if status == "pass" {
-		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
-		reply["dispatch"] = disp
-		reply["status"] = either(disp.Status == "dispatched", "pass", disp.Status)
-		a.show(reply, printRun)
-		return either(disp.Status == "dispatched", exitOK, exitFailed)
-	}
-	a.show(reply, printRun)
-	return either(status == "class-a-failed", exitFailed, exitUsage)
 }
 
 func jobState(jobID string) M {
@@ -417,7 +379,12 @@ func printJob(state M) {
 }
 
 func namesIn(dir, suffix string) []string {
-	entries, _ := os.ReadDir(dir)
+	names, _ := listNames(dir, suffix)
+	return names
+}
+
+func listNames(dir, suffix string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
 	names := []string{}
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), suffix) {
@@ -425,7 +392,7 @@ func namesIn(dir, suffix string) []string {
 		}
 	}
 	sort.Strings(names)
-	return names
+	return names, err
 }
 
 func up(name string) string { return either(alive(name), "up", "DOWN") }

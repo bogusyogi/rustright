@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,20 +76,35 @@ func TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass(t *testing.T) 
 		t.Fatalf("leaf edit expected compiled=1 reused=1, got %v", bStepCache)
 	}
 
-	// 4. Machine rustflags drift in CARGO_HOME/config.toml MUST be caught at the first unexpected crate!
-	// (Directly verifies we do NOT clobber config.toml with CARGO_ENCODED_RUSTFLAGS.)
+	// 4. Machine rustflags drift in CARGO_HOME/config.toml MUST be observed and recorded
+	// in result.json + logs/cache-anomalies.jsonl WITHOUT failing a valid build!
+	// (Also verifies we do NOT clobber config.toml with CARGO_ENCODED_RUSTFLAGS.)
 	if err := os.WriteFile(filepath.Join(b.cargoHome, "config.toml"), []byte("[build]\nrustflags = [\"--cfg\", \"colder\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two() + 99);\n}\n")
-	b.commit("leaf edit after machine rustflags drift")
+	driftSHA := b.commit("leaf edit after machine rustflags drift")
 	code, reply = b.ciJSON("build")
-	if code == 0 {
-		t.Fatalf("expected unexpected-rebuild stop on machine rustflags change, but build passed: %v", reply)
+	if code != 0 || reply["final"] != "pass" {
+		t.Fatalf("expected valid build to pass while logging cache anomaly, got code=%d reply=%v", code, reply)
 	}
 	step0 := reply["results"].([]any)[0].(map[string]any)["steps"].([]any)[0].(map[string]any)
-	if step0["reason"] != "unexpected-rebuild" {
-		t.Fatalf("expected reason=unexpected-rebuild, got %v", step0)
+	cache0, _ := step0["cache"].(map[string]any)
+	unexpected, _ := cache0["unexpected"].([]any)
+	if len(unexpected) == 0 {
+		t.Fatalf("expected unexpected rebuild anomaly recorded in result.json, got %v", step0)
+	}
+	anomRaw, err := os.ReadFile(filepath.Join(b.home, "logs", "cache-anomalies.jsonl"))
+	if err != nil {
+		t.Fatalf("expected logs/cache-anomalies.jsonl to be written: %v", err)
+	}
+	var anom map[string]any
+	firstLine := strings.Split(strings.TrimSpace(string(anomRaw)), "\n")[0]
+	if err := json.Unmarshal([]byte(firstLine), &anom); err != nil {
+		t.Fatalf("cache-anomalies.jsonl is not valid JSONL (%q): %v", string(anomRaw), err)
+	}
+	if anom["commit"] != driftSHA || anom["workspace"] != "main" {
+		t.Fatalf("unexpected anomaly record: %v", anom)
 	}
 	_ = os.Remove(filepath.Join(b.cargoHome, "config.toml"))
 
