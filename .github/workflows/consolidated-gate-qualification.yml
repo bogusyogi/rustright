@@ -61,8 +61,10 @@ jobs:
         shell: bash
         working-directory: qualification-gate/src
         run: |
-          compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
+          go build -buildvcs=false -v -o "$RUNNER_TEMP/gate-cache-probe" . > "$RUNNER_TEMP/compiled.txt" 2>&1
+          compiled=$(wc -l < "$RUNNER_TEMP/compiled.txt" | tr -d ' ')
           echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
+          sed 's/^/compiled: /' "$RUNNER_TEMP/compiled.txt"
           echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
@@ -116,8 +118,10 @@ jobs:
         shell: bash
         working-directory: qualification-gate/src
         run: |
-          compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
+          go build -buildvcs=false -v -o "$RUNNER_TEMP/gate-cache-probe" . > "$RUNNER_TEMP/compiled.txt" 2>&1
+          compiled=$(wc -l < "$RUNNER_TEMP/compiled.txt" | tr -d ' ')
           echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
+          sed 's/^/compiled: /' "$RUNNER_TEMP/compiled.txt"
           echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
       # The sample's hub workspace is a Tauri 2 app: on Linux it links GTK and WebKitGTK.
       - name: Tauri's system libraries for the sample's hub workspace
@@ -164,8 +168,10 @@ jobs:
         shell: bash
         working-directory: qualification-gate/src
         run: |
-          compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
+          go build -buildvcs=false -v -o "$RUNNER_TEMP/gate-cache-probe" . > "$RUNNER_TEMP/compiled.txt" 2>&1
+          compiled=$(wc -l < "$RUNNER_TEMP/compiled.txt" | tr -d ' ')
           echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
+          sed 's/^/compiled: /' "$RUNNER_TEMP/compiled.txt"
           echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
       # The sample's hub workspace is a Tauri 2 app: on Linux it links GTK and WebKitGTK.
       - name: Tauri's system libraries for the sample's hub workspace
