@@ -258,6 +258,7 @@ mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(
 mutate other-system-kept config.go 's/^\treturn !mine$/\treturn false/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) {$/\tif false \&\& given {/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
+mutate removed-product-path-unmatched-on-windows audit.go 's/, strings.ReplaceAll(name, "\\\\", "\/"))/, name)/' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 mutate unhashed-example-read-as-copy pipeline.go 's/either(deps || len(from) > 0, append(from, ""), nil)/append(from, "")/' TestAnExampleCargoDidNotHashIsAProductNotACopy unit
 mutate example-copy-of-any-example pipeline.go 's/ \&\& n\[:len(n)-17\]+name\[len(n):\] == base//'
 mutate example-copy-of-another-kind pipeline.go 's/n\[:len(n)-17\]+name\[len(n):\] == base/n[:len(n)-17] == stem/' TestAnExampleCargoDidNotHashIsAProductNotACopy unit

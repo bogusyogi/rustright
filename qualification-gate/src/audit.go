@@ -194,7 +194,7 @@ next:
 			continue
 		}
 		for name := range names {
-			if name != "" && strings.Contains(strings.ReplaceAll(reason, "\\", "/"), name) {
+			if name != "" && strings.Contains(strings.ReplaceAll(reason, "\\", "/"), strings.ReplaceAll(name, "\\", "/")) {
 				continue next
 			}
 		}

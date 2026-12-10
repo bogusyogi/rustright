@@ -216,6 +216,14 @@ func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
 	if found := unexpectedRebuilds(seen, map[string]bool{}, src, "ws"); len(found) != 5 {
 		t.Fatalf("got %d, want 5: %v", len(found), found)
 	}
+	// A product the gate removed (G3), named on Windows with backslashes
+	// both in the gate's note and in Cargo's reason, accounts for its rebuild.
+	removed := `C:\gate\target\release\deps\libgone-0123456789abcdef.rlib`
+	gone := parseCargoLog(writeLog(t, strings.ReplaceAll("       Dirty gone v0.1.0 (SRC/ws/gone): couldn't read metadata for file `"+removed+"`\n"+
+		"   Compiling gone v0.1.0 (SRC/ws/gone)\n", "SRC", s)))
+	if found := unexpectedRebuilds(gone, map[string]bool{removed: true}, src, "ws"); len(found) > 0 {
+		t.Fatalf("the rebuild of a product the gate removed was unexpected: %v", found)
+	}
 }
 
 func TestJournalKnowsWhatWasRewrittenSinceAStepLastPassed(t *testing.T) {

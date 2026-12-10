@@ -202,6 +202,11 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   sample). `copyOf` now counts a file in `examples` as a copy only of the file of the
   same name with Cargo's hash in it (a check build's hashed `.d` and `.rmeta`
   beside an unhashed program are not its original): 0 net lines. Production Go stays **7,100**.
+- 10 December: the audit matched Cargo's reason for a rebuild, with its
+  backslashes made slashes, against the gate's own note of what it removed,
+  which on Windows kept its backslashes; a product the gate removed (G3)
+  never accounted for its rebuild there. Both sides are now made slashes on
+  the same line: 0 net lines.
 - rustright#5, 9 December: Cargo's copies (beside `deps`, in `examples`) are
   checked only to be there (`pipeline.go`, `fileStamp`): +5 lines. Found from
   the JUDGEMENT list:
