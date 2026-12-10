@@ -4,8 +4,18 @@ on:
     branches: [qualification/consolidated-gate-20261205]
   # To run the same commit again, for the repeated runs on frozen source.
   workflow_dispatch:
+    inputs:
+      seed:
+        description: "Fill an empty Go build cache instead of stopping on the miss (D15). Only with the owner's approval."
+        type: boolean
+        default: false
 permissions:
   contents: read
+# A newer push to the branch cancels the run it replaces. Each dispatch is its
+# own group, so the repeated runs on frozen source never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'push' }}
+  cancel-in-progress: true
 jobs:
   native:
     strategy:
@@ -31,10 +41,21 @@ jobs:
           path: _rightkit
           sparse-checkout: packages/release
           persist-credentials: false
+      # Go's build cache, keyed by the module file: the gate has no
+      # dependencies, so it holds the compiled standard library and gate.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        id: go
         with:
           go-version: '1.24.4'
-          cache: false
+          cache: true
+          cache-dependency-path: qualification-gate/src/go.mod
+      - name: Stop on a Go cache miss (D15)
+        if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
+        shell: bash
+        run: |
+          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
+          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          exit 1
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
@@ -67,10 +88,21 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      # Go's build cache, keyed by the module file: the gate has no
+      # dependencies, so it holds the compiled standard library and gate.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        id: go
         with:
           go-version: '1.24.4'
-          cache: false
+          cache: true
+          cache-dependency-path: qualification-gate/src/go.mod
+      - name: Stop on a Go cache miss (D15)
+        if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
+        shell: bash
+        run: |
+          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
+          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          exit 1
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
@@ -92,10 +124,21 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      # Go's build cache, keyed by the module file: the gate has no
+      # dependencies, so it holds the compiled standard library and gate.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        id: go
         with:
           go-version: '1.24.4'
-          cache: false
+          cache: true
+          cache-dependency-path: qualification-gate/src/go.mod
+      - name: Stop on a Go cache miss (D15)
+        if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
+        shell: bash
+        run: |
+          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
+          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          exit 1
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
