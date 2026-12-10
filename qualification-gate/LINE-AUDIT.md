@@ -310,3 +310,22 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
     gone (-14); the per-repository request locks are a `sync.Map` (-7); and
     `auditAlerts`, with one caller, is written there (-2). Plus 1 comment line.
   - Production Go is **7,100**. J6 (3) is left.
+- 10 December, the shared folder's three conditions.
+  - Workspaces whose toolchain fingerprints differ may not share a folder:
+    a request for either is refused before anything is built (+5). Test
+    `SharedBuildFolder.test_workspaces_whose_toolchains_differ_may_not_share_a_folder`,
+    with the same two in their own folders building; mutation
+    `shared-folder-any-toolchain`.
+  - A file another workspace built in the folder that is gone or changed:
+    a job is refused, naming that workspace to build first. It never links
+    the file, and no two workspaces rebuild it back and forth (+6). The
+    folder is now held before the job plans, not after, so no job reads a
+    record while another builds there (0). Tests
+    `SharedBuildFolder.test_a_shared_crate_that_is_removed_is_refused_until_its_builder_rebuilds_it`
+    and `..._that_is_changed_is_refused_never_linked`; mutation
+    `shared-crate-changed-linked`.
+  - Setup `outputs`: the message names the workspace folder for a setup step (0).
+  - Paid for by: the two loops over a step's files in `runSteps` made one
+    (-2); `stepName`, with one caller, written there, and its four mutations
+    re-pointed (-1); four empty-map defaults written with `either` (-8).
+  - Production Go is **7,100**.

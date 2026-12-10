@@ -161,9 +161,14 @@ workspace can be rebuilt deliberately instead of by accident.
   Cargo workspaces of one repository that name the same folder share what
   they both compile, such as registry packages with the same version,
   features, profile and toolchain. Cargo compiles a second copy of anything
-  that differs. Their jobs then build in that folder one at a time. Each
+  whose features or profile differ. Workspaces whose toolchain fingerprints
+  differ may not share a folder, because two toolchains would rebuild each
+  other's crates on every turn: a request for either is refused before
+  anything is built. Their jobs then build in that folder one at a time. Each
   workspace keeps its own record there, of only what its own steps wrote, so
-  a build of one never voids another's pass. Path dependencies are not
+  a build of one never voids another's pass. If a file another workspace
+  built there is gone or changed, a job is refused, naming that workspace to
+  build first, rather than link it. Path dependencies are not
   shared, because each workspace builds from its own copy of the commit.
   `gate trim` keeps a shared folder while any workspace that shares it has
   built there recently.

@@ -84,9 +84,7 @@ func handleRequest(name string) {
 	path := p("requests", name)
 	rid := strings.TrimSuffix(name, ".req.json")
 	req := readJSON(path)
-	if req == nil {
-		req = M{}
-	}
+	req = either(req == nil, M{}, req)
 	var reply M
 	sums.Range(func(k, _ any) bool { sums.Delete(k); return true })                         // each request hashes afresh
 	fingerprintCache.Range(func(k, _ any) bool { fingerprintCache.Delete(k); return true }) // and takes fingerprints afresh

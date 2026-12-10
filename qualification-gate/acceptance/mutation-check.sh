@@ -81,8 +81,8 @@ mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ 
 # The review of the consolidated candidate.
 mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\& moved != "":/' Integrity.test_a_step_that_moves_head_to_another_commit_with_the_same_files_fails
 mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"target")); false \&\& why != "" {/' StandInWithRealCargo.test_a_script_cannot_build_another_profile test_gate.py
-mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py
-mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' ReportedDefects.test_an_identical_request_runs_nothing test_gate.py
+mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) == k/str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py
+mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) == k/str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) == "never"/' ReportedDefects.test_an_identical_request_runs_nothing test_gate.py
 # 6 December 2026, found by the sample workspace on Windows: a job is over when its runner has let go.
 mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' OverWhenTheRunnerHasLetGo.test_gate_ci_answers_only_when_its_runner_has_let_go
 mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' OverWhenTheRunnerHasLetGo.test_gate_wait_answers_only_when_the_runner_has_let_go
@@ -223,8 +223,8 @@ mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env
 mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings")/(rel == "none" || rel == "cargo-timings")/' "did not answer pass" sample
 mutate setup-may-change-the-commit classa.go 's/if changed := differs(); len(changed) > 0 ||/if changed := differs(); false \&\& len(changed) > 0 ||/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
 # Reuse only what the target holds for this commit's step.
-mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
-mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\&/hit = hit \&\& truthy(lastBuilt[stepName(class, n)]) \&\&/' ReuseHoldsTheCommitsOwnBuild.test_a_class_b_record_is_replaced_when_another_commit_builds
+mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
+mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) == k \&\&/hit = hit \&\& truthy(lastBuilt[fmt.Sprintf("%s:%d", class, n+1)]) \&\&/' ReuseHoldsTheCommitsOwnBuild.test_a_class_b_record_is_replaced_when_another_commit_builds
 mutate tests-blind-to-build-commands pipeline.go 's/^\t\t\textra.Builds = digestOf(builds)$/\t\t\t_ = builds/' ReuseHoldsTheCommitsOwnBuild.test_tests_run_again_when_the_steps_that_build_what_they_test_change
 mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(last, other.Name)$/\t\t\t\t\t\t\t\t_ = v/' ReuseHoldsTheCommitsOwnBuild.test_a_step_that_rewrites_another_steps_output_takes_away_its_record
 mutate stored-output-mode-ignored pipeline.go 's/value, hash = ":"+info.Mode().String(), true/value, hash = "", true/' TestAStoredOutputThatLostItsModeIsNotReused unit
@@ -280,8 +280,10 @@ mutate reused-step-names-no-job receipt.go 's/^\t\t\tsteps\[len(steps)-1\].(M)\[
 # Workspaces that name one target folder share it, each recording only what its own steps wrote.
 mutate shared-folder-ignored pipeline.go 's/return either(w.Target == "", p("builds", rkey, "target", w.ID), p("builds", rkey, "shared", w.Target))/return p("builds", rkey, "target", w.ID)/' SharedBuildFolder.test_the_second_workspace_compiles_only_its_own_crate
 mutate shared-records-one-file pipeline.go 's/either(w.Target == "", "", "."+w.ID)/""/' SharedBuildFolder.test_the_second_workspace_compiles_only_its_own_crate
-mutate shared-record-takes-others-files broker.go 's/if pre != nil \&\& reflect.DeepEqual(pre\[rel\], v) \&\& before\[rel\] == nil {/if false \&\& reflect.DeepEqual(pre[rel], v) {/' SharedBuildFolder.test_a_build_in_one_workspace_never_voids_another
+mutate shared-record-takes-others-files broker.go 's/case pre != nil \&\& reflect.DeepEqual(pre\[rel\], v) \&\& before\[rel\] == nil:/case false \&\& reflect.DeepEqual(pre[rel], v):/' SharedBuildFolder.test_a_build_in_one_workspace_never_voids_another
 mutate shared-folder-not-held broker.go 's/^\tfor !held.acquire() {$/\tfor false {/' SharedBuildFolder.test_workspaces_that_share_a_folder_build_in_it_one_at_a_time
 mutate shared-folder-trimmed-while-in-use trim.go 's/func(r string) bool { return !older(r) })/func(r string) bool { return r == \"\" })/' SharedBuildFolder.test_trim_keeps_a_shared_folder_while_any_workspace_that_shares_it_builds_there
+mutate shared-folder-any-toolchain pipeline.go 's/return ws.Target != "" \&\& o.Target == ws.Target \&\& !reflect.DeepEqual/return false \&\& !reflect.DeepEqual/' SharedBuildFolder.test_workspaces_whose_toolchains_differ_may_not_share_a_folder
+mutate shared-crate-changed-linked pipeline.go 's/record != marker \&\& len(theirs) > 0 {/false \&\& len(theirs) > 0 {/' SharedBuildFolder.test_a_shared_crate_that_is_changed_is_refused_never_linked
 mutate shared-folder-name-unchecked config.go 's/(badPath(t) || filepath.Base(t) != t)/false/' SharedBuildFolder.test_a_folder_name_that_is_a_path_is_refused
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }
