@@ -2202,11 +2202,11 @@ class HundredCrates(StandInWithRealCargo):
 
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class TheSampleWorkspaces(Base):
-    """The sample (sample-app/generate.py: two workspaces, 33 crates) with the
+    """The sample's main and tools (sample-app/generate.py: 34 crates) with the
     stand-in, for what needs the services: the two workspaces at once, tests
     that hold up no other compile (G11), a second commit that queues (G12), and
     CodeRight's step list before 928dc407. sample-app/qualify.py takes the same
-    workspaces through cold, identical and six edits."""
+    workspaces, and the hub, through cold, identical and eight edits."""
 
     SAMPLE = os.path.join(ROOT, "sample-app")
 
@@ -2224,6 +2224,9 @@ class TheSampleWorkspaces(Base):
         cfg = json.loads(self.read(self.SAMPLE, "steps.json").replace("qualification-gate/sample-app/", "")
                          .replace('"qualification-gate/sample-app"', '"."'))
         cfg["env"] = cfg["env"] + ["SAMPLE_HOLD"]
+        # The hub (a Tauri app's layout) is qualify.py's; these cases need main and tools only.
+        cfg["checks"] = [c for c in cfg["checks"] if c["id"] != "hub-format"]
+        cfg["workspaces"] = [w for w in cfg["workspaces"] if w["id"] != "hub"]
         self.cfg = cfg
         self.hold = os.path.join(self.tmp, "hold")
         self.env["SAMPLE_HOLD"] = self.hold

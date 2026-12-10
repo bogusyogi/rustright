@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Take the sample workspaces through the gate: cold, the same again, then six edits.
+"""Take the sample workspaces through the gate: cold, the same again, then eight edits.
 
-The sample (generate.py, graph.json) has two workspaces that share crates:
-main (27 crates) and tools (6, on two of main's by path). It has a proc macro,
+The sample (generate.py, graph.json) has three workspaces that share crates:
+main (27 crates), tools (7, on two of main's by path) and hub, a real Tauri 2
+app laid out as RightKit's e2e-app is (3 crates, one on main's l2_a by path,
+and Tauri from the registry): its frontend is at the workspace's root, built
+by the workspace's setup step with node, and its src-tauri build script runs
+tauri-build, which embeds that frontend, and a native build tool. It has a proc macro,
 a build script that watches a folder, another that reads a file, examples (one
 built a second time with a feature, as RightKit's are: rustright#5), several
 binaries, and CodeRight's Tauri shape (a cdylib whose dev-dependency changes a
@@ -15,7 +19,7 @@ example into place again over the one built with the feature (rustright#5).
 The first run is cold: checks, lints, docs, test builds, release builds, tests,
 for both workspaces. The second asks for exactly the same and must run nothing.
 
-Then six commits follow, each made from the one before. Each must make cargo
+Then eight commits follow, each made from the one before. Each must make cargo
 rebuild exactly the crates it affects, in each workspace, and no other. The
 affected crates are the edited one and every crate that uses it, by any kind of
 dependency, taken from graph.json:
@@ -26,6 +30,11 @@ dependency, taken from graph.json:
   a build-script input      envcfg/flavour.txt
   a feature                 app_cli's default feature
   a crate tests use         l1_e's source (l2_c uses it in its tests only)
+  the frontend              hub/index.html (the setup step runs again)
+  a native build input      hub/src-tauri/native.txt (cmake, in the build script)
+
+The hub's setup step runs on the cold run and on the frontend edit only: on
+every other commit it is answered from what it made, wherever it made it.
 
 A crate rebuilt that the edit does not affect fails the run, and so does an
 affected crate that a step which sees every crate did not rebuild. The tests
@@ -102,7 +111,7 @@ for _name, _crate in GRAPH.items():
 # Each workspace's crates: its members and every crate they or their tests use.
 CRATES = {ws: reach([n for n, c in GRAPH.items() if c["ws"] == ws] +
                     [d for n, c in GRAPH.items() if c["ws"] == ws for d in c["tests_use"]], USES)
-          for ws in ("main", "tools")}
+          for ws in ("main", "tools", "hub")}
 
 
 # Crates whose build script watches the repository's HEAD: every new commit
@@ -110,13 +119,23 @@ CRATES = {ws: reach([n for n, c in GRAPH.items() if c["ws"] == ws] +
 ON_EVERY_COMMIT = [name for name, crate in GRAPH.items() if crate.get("watches_commit")]
 
 
-def affected(crate):
+# What each workspace reads, from the step list: a commit that changes none of
+# it starts no job there, so nothing in it rebuilds, the crates that watch HEAD included.
+READS = {ws["id"]: ws["reads"] for ws in json.loads((pathlib.Path(__file__).resolve().parent / "steps.json").read_text())["workspaces"]}
+
+
+def affected(crate, path):
     """The crate an edit touches, every crate that uses it, and every crate whose
     tests use one of those (its tests rebuild, not what uses it), in each workspace.
-    A new commit also rebuilds the crates that watch HEAD, and what uses them."""
-    hit = reach([crate] + ON_EVERY_COMMIT, USED_BY)
-    hit |= {t for name in hit for t in TESTS_OF.get(name, ())}
-    return {ws: hit & crates for ws, crates in CRATES.items()}
+    A new commit also rebuilds the crates that watch HEAD, and what uses them, in
+    each workspace whose reads the edit (path) changes."""
+    out = {}
+    for ws, crates in CRATES.items():
+        runs = any(path == r or path.startswith(r + "/") for r in READS[ws])
+        hit = reach([crate] + (ON_EVERY_COMMIT if runs else []), USED_BY)
+        hit |= {t for name in hit for t in TESTS_OF.get(name, ())}
+        out[ws] = hit & crates
+    return out
 
 
 def own(crate, value):
@@ -132,13 +151,18 @@ EDITS = [
     ("build-script input edit", SAMPLE + "crates/envcfg/flavour.txt", b"plain\n", b"spiced\n", "envcfg"),
     ("feature change", SAMPLE + "crates/app_cli/Cargo.toml", b"default = []\n", b'default = ["loud"]\n', "app_cli"),
     ("edit a crate another uses in its tests", SAMPLE + "crates/l1_e/src/lib.rs", own("l1_e", 8), own("l1_e", 80), "l1_e"),
+    ("frontend edit", SAMPLE + "hub/index.html", b">one</p>", b">one, two</p>", "hub_app"),
+    ("native build input edit", SAMPLE + "hub/src-tauri/native.txt", b"plain\n", b"native\n", "hub_app"),
 ]
+# The edits on which the hub's setup step must run again: those that change what it reads.
+SETUP_RUNS = {"frontend edit"}
 # Each program the sample builds, by the name it has in the release folder
 # ("examples/<name>" for an example), and the crate it belongs to.
 _HERE = pathlib.Path(__file__).resolve().parent
 BINARIES = {p.parent.parent.name: p.parent.parent.name for p in _HERE.glob("*/*/src/main.rs")}
 BINARIES.update({p.stem: p.parent.parent.parent.name for p in _HERE.glob("*/*/src/bin/*.rs")})
 BINARIES.update({"examples/" + p.stem: p.parent.parent.name for p in _HERE.glob("*/*/examples/*.rs")})
+BINARIES["hub_app"] = "hub_app"  # a Tauri crate's folder is src-tauri, not its name
 # A file the compiler wrote in deps: lib<crate>-<hash>.rlib, <crate>-<hash>[.exe], ...
 DEPS_FILE = re.compile(r"^(?:lib)?([a-z0-9_]+?)-[0-9a-f]{16}(?:\..*)?$")
 # cargo's verbose line for each package it looks at in a step
@@ -197,7 +221,12 @@ def check_edit(what, expected, crates, job, done, home):
     """Every step ran, none rebuilt a crate the edit does not affect, each step that
     builds every target rebuilt all that it does, and the tests compiled nothing."""
     ws = job.get("workspace")
+    setup = [s.get("status") for s in job["steps"] if s.get("name", "").startswith("setup:")]
+    if ws == "hub" and setup != ["pass" if what in SETUP_RUNS else "cached"]:
+        fail("%s: the %s setup step was %r, not %s" % (what, ws, setup, "run" if what in SETUP_RUNS else "answered from what it made"), done, home)
     for step in job["steps"]:
+        if step.get("name", "").startswith("setup:"):
+            continue
         if step.get("status") != "pass" or not step.get("log"):
             fail("%s: %s step %s did not run and pass: %r" % (what, ws, step.get("name"), step.get("status")), done, home)
         built, fresh = rebuilt(step, crates)
@@ -330,7 +359,7 @@ def main():
             jobs = new_jobs(home, known)
             if done.returncode != 0 or not jobs or any(job.get("status") != "pass" for job in jobs):
                 fail("%s: the run did not pass: %r" % (what, [(j.get("workspace"), j.get("status")) for j in jobs]), done, home)
-            expected = affected(crate)
+            expected = affected(crate, path)
             print("%s (%s): pass in %.1f s; affected: %s" % (what, path[len(SAMPLE):], seconds, "; ".join(
                 "%s: %s" % (ws, ", ".join(sorted(names)) or "nothing") for ws, names in sorted(expected.items()))))
             ran = {job["workspace"] for job in jobs}
@@ -344,7 +373,7 @@ def main():
                 check_disk(what, ws, expected[ws], before, disk[ws], done, home)
             # The package is made again for each commit, from that commit's build:
             # what it prints changes exactly when the edit reaches the tools binary.
-            before, packaged = packaged, package(home, jobs)
+            before, packaged = packaged, package(home, jobs) if "tools" in ran else packaged
             if (packaged != before) != ("tools_f" in reach([crate], USED_BY)):
                 fail("%s: the package went from %r to %r" % (what, before, packaged), done, home)
             again, reply, seconds = run_gate(gate, repo, commit, env)

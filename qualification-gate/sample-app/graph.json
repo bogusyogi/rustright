@@ -38,10 +38,30 @@
   "tests_use": [],
   "watches_commit": false
  },
+ "engine": {
+  "ws": "hub",
+  "dir": "hub/crates/engine",
+  "uses": [
+   "l2_a",
+   "macros",
+   "protocol"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
  "envcfg": {
   "ws": "main",
   "dir": "crates/envcfg",
   "uses": [],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "hub_app": {
+  "ws": "hub",
+  "dir": "hub/src-tauri",
+  "uses": [
+   "engine"
+  ],
   "tests_use": [],
   "watches_commit": false
  },
@@ -255,6 +275,15 @@
   "ws": "main",
   "dir": "crates/macros",
   "uses": [],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "protocol": {
+  "ws": "hub",
+  "dir": "hub/crates/protocol",
+  "uses": [
+   "macros"
+  ],
   "tests_use": [],
   "watches_commit": false
  },
