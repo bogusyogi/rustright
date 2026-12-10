@@ -97,7 +97,7 @@ class Bench:
         must(["git", "commit", "-q", "--allow-empty", "-m", name], self.repo, self.env())
         self.shas[name] = must(["git", "rev-parse", "HEAD"], self.repo).strip()
 
-    breach = None
+    breach, with_kache, kache_env = None, False, None
     # The standard's check (src/standard, built as gate-standard) as the machine's
     # floor (Rev 5, F3): the gate runs it as floor.json pins it, and the step
     # list only names it. A breach takes the check out, which a floor would
@@ -110,6 +110,8 @@ class Bench:
         qualapp.write(self.repo, self.weight)
         if self.breach:  # the standard's own check would refuse the commit: what breaking a rule costs is what is measured
             self.steps["checks"] = [c for c in self.steps["checks"] if c["id"] != "standard"]
+        if self.with_kache:  # declared for every side, set only for the kache side
+            self.steps["env"] = self.steps.get("env", []) + ["RUSTC", "KACHE_CACHE_DIR", "KACHE_DIR"]
         if self.breach == "reads-all":  # every workspace and check reads the whole repository
             for item in self.steps["checks"] + self.steps["workspaces"]:
                 item["reads"] = ["."]
@@ -212,13 +214,39 @@ class Bench:
                              round(max(j["ended_at"] for j in jobs) - min(j["started_at"] for j in jobs), 2), round(ended - max(j["ended_at"] for j in jobs), 2)]
         return got
 
-    def ci(self, side, sha, repo, alone=False):
+    KACHE_SHIM = """use std::process::{exit, Command};
+fn main() {
+    let conf = std::fs::read_to_string(std::env::current_exe().unwrap().with_file_name("kache-shim.conf")).unwrap();
+    let mut lines = conf.lines();
+    let (kache, rustc) = (lines.next().unwrap(), lines.next().unwrap());
+    let status = Command::new(kache).arg(rustc).args(std::env::args_os().skip(1)).status().unwrap();
+    exit(status.code().unwrap_or(1));
+}
+"""
+
+    def kache(self):
+        """kache behind the gate (the owner, 10 December: "race kache once behind the gate"). Cargo takes one
+        wrapper and the gate's stand-in is it, so kache goes where the compiler is named: RUSTC is a small
+        program that hands each compile to kache with the real compiler. The step list declares RUSTC and
+        kache's folder, so they reach the steps and are in their keys. Returns the variables of that side."""
+        import chain
+        tool = chain.fetch_tool("kunobi-ninja/kache", "kache", self.work)
+        folder = self.work / "kache-shim"
+        folder.mkdir(parents=True, exist_ok=True)
+        real = must(["rustup", "which", "rustc"], self.repo / "app", self.env()).strip()
+        (folder / "shim.rs").write_text(self.KACHE_SHIM)
+        shim = folder / ("rustc" + (".exe" if os.name == "nt" else ""))  # by that name: clippy's compiler looks for it
+        must([real, "-O", "--edition", "2021", "-o", str(shim), str(folder / "shim.rs")])
+        (folder / "kache-shim.conf").write_text("%s\n%s\n" % (tool, real))
+        return {"RUSTC": str(shim), "KACHE_CACHE_DIR": str(self.work / "kache-store"), "KACHE_DIR": str(self.work / "kache-store")}
+
+    def ci(self, side, sha, repo, alone=False, more=None):
         home = self.home(side)
         known = {p.parent.name for p in (home / "jobs").glob("*/result.json")}
         started = time.time()
         for ws in [s["id"] for s in self.steps["workspaces"]][:-1] if alone else []:
             must([self.gate, "ci", str(repo), "--to", "package", "--commit", sha, "--workspace", ws, "--json"], env=self.env(GATE_HOME=str(home)))
-        done = run([self.gate, "ci", str(repo), "--to", "package", "--commit", sha, "--json"], env=self.env(GATE_HOME=str(home)))
+        done = run([self.gate, "ci", str(repo), "--to", "package", "--commit", sha, "--json"], env=self.env(GATE_HOME=str(home), **(more or {})))
         new = {p.parent.name for p in (home / "jobs").glob("*/result.json")} - known
         return self.summed(done, started, self.jobs_of(home, new))
 
@@ -282,6 +310,8 @@ class Bench:
                         got = self.plain(side, sha, self.budget or max(1, int((os.cpu_count() or 1) * 0.8)), second)
                     elif side in ("ci", "alone"):
                         got = self.ci(side, sha, repo, alone=side == "alone" and name == "cold")
+                    elif side == "kache":
+                        got = self.ci(side, sha, repo, more=self.kache_env)
                     else:
                         got = self.resident(side, sha, repo)
                     table.setdefault(name, {})[side] = got
@@ -319,8 +349,16 @@ def main():
              dict(os.environ, GOFLAGS="-buildvcs=false"))
     bench = Bench(args.gate, work, args.weight, standard, args.one_pass)
     bench.breach = args.breach
-    bench.make()
     sides = [s for s in args.sides.split(",") if s]
+    bench.with_kache = "kache" in sides
+    bench.make()
+    if bench.with_kache:
+        import chain
+        try:
+            bench.kache_env = bench.kache()
+        except (chain.Skip, SystemExit) as why:  # no release for this system, or no way to fetch it: said, not failed
+            print("kache behind the gate: not run: %s" % " ".join(str(why).split())[-300:], flush=True)
+            sides.remove("kache")
     print("the qualification app, weight %d, %d cores, %s" % (args.weight, os.cpu_count() or 1,
           must(["cargo", "-V"], bench.repo / "app", bench.env()).strip()), flush=True)
     table = bench.race(sides)

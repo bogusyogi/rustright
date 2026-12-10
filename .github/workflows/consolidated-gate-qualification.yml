@@ -77,6 +77,14 @@ jobs:
       - name: The same race in one pass (lint while compiling)
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: python3 qualification-gate/bench/bench.py --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench-one-pass" --one-pass --sides ci,plain
+      # A measurement, once (the owner, 10 December): the gate with kache behind it, beside the gate alone. It
+      # decides nothing and does not fail the run; the step goes when the numbers are in.
+      - name: The race with kache behind the gate (a measurement)
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 qualification-gate/bench/bench.py --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench-kache" --sides ci,kache
 
   mutation:
     # The three mutations held by two jobs compiling at once, as a sample of the whole script; the machine that
