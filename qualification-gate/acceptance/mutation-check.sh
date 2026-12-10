@@ -79,8 +79,8 @@ mutate ci-started-on-red cli.go 's/if worst == exitOK \&\& wantCI {/if wantCI {/
 mutate private-repository-given-ci dispatch.go 's/err != nil || priv != "false" {/err != nil || priv == "never" {/' TestRev5OneDoorToCILinearDispatchAndReconciliation e2e
 mutate ci-sent-twice dispatch.go 's/if readJSONInto(recordPath, \&existing) \&\& (/if false \&\& readJSONInto(recordPath, \&existing) \&\& (/' TestRev5OneDoorToCILinearDispatchAndReconciliation e2e
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
-mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
-mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[str(job, "repo_key")\] = true, true$/\t\tbuilding[str(job, "repo_key")] = true/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
+mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps e2e
+mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[str(job, "repo_key")\] = true, true$/\t\tbuilding[str(job, "repo_key")] = true/' TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps e2e
 mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' TestIntegrityAStoredOutputThatWasChangedIsRebuiltNotServed e2e
 mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' TestIntegrityABuildStepThatChangesTheCommitsFilesFails e2e
 # The consolidation of 5 December 2026: guarantees ported from GPT's and Gemini's gates.
