@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: "Fill an empty Go build cache instead of stopping on the miss. Only with the owner's approval."
+        description: "Fill the empty Go build cache (G18): compiles only what is missing from it, under 60 minutes, then stops on a miss again."
         type: boolean
         default: false
 permissions:
@@ -41,8 +41,9 @@ jobs:
           path: _rightkit
           sparse-checkout: packages/release
           persist-credentials: false
-      # Go's build cache, keyed by the module file: the gate has no
-      # dependencies, so it holds the compiled standard library and gate.
+      # Go's build cache, keyed by setup-go on the runner's OS and architecture,
+      # Go 1.24.4 and the module file: the gate has no dependencies, so it
+      # holds the compiled standard library and the gate's own packages.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         id: go
         with:
@@ -53,9 +54,16 @@ jobs:
         if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
         shell: bash
         run: |
-          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
-          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          echo "::error::The Go build cache missed (setup-go: $RUNNER_OS $RUNNER_ARCH, Go 1.24.4, qualification-gate/src/go.mod)."
+          echo "Nothing was compiled. Filling it is one dispatch with seed=true (G18)."
           exit 1
+      - name: Go packages compiled after the cache was restored
+        shell: bash
+        working-directory: qualification-gate/src
+        run: |
+          compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
+          echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
+          echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
@@ -88,8 +96,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      # Go's build cache, keyed by the module file: the gate has no
-      # dependencies, so it holds the compiled standard library and gate.
+      # Go's build cache, keyed by setup-go on the runner's OS and architecture,
+      # Go 1.24.4 and the module file: the gate has no dependencies, so it
+      # holds the compiled standard library and the gate's own packages.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         id: go
         with:
@@ -100,9 +109,16 @@ jobs:
         if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
         shell: bash
         run: |
-          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
-          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          echo "::error::The Go build cache missed (setup-go: $RUNNER_OS $RUNNER_ARCH, Go 1.24.4, qualification-gate/src/go.mod)."
+          echo "Nothing was compiled. Filling it is one dispatch with seed=true (G18)."
           exit 1
+      - name: Go packages compiled after the cache was restored
+        shell: bash
+        working-directory: qualification-gate/src
+        run: |
+          compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
+          echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
+          echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
@@ -124,8 +140,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      # Go's build cache, keyed by the module file: the gate has no
-      # dependencies, so it holds the compiled standard library and gate.
+      # Go's build cache, keyed by setup-go on the runner's OS and architecture,
+      # Go 1.24.4 and the module file: the gate has no dependencies, so it
+      # holds the compiled standard library and the gate's own packages.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         id: go
         with:
@@ -136,9 +153,16 @@ jobs:
         if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
         shell: bash
         run: |
-          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
-          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          echo "::error::The Go build cache missed (setup-go: $RUNNER_OS $RUNNER_ARCH, Go 1.24.4, qualification-gate/src/go.mod)."
+          echo "Nothing was compiled. Filling it is one dispatch with seed=true (G18)."
           exit 1
+      - name: Go packages compiled after the cache was restored
+        shell: bash
+        working-directory: qualification-gate/src
+        run: |
+          compiled=$(go build -v -o "$RUNNER_TEMP/gate-cache-probe" . 2>&1 | wc -l | tr -d ' ')
+          echo "Go cache hit: ${{ steps.go.outputs.cache-hit }}; packages compiled: $compiled (a cold build compiles about 140)"
+          echo "go-cache-hit=${{ steps.go.outputs.cache-hit }} compiled=$compiled" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: clippy, rustfmt
