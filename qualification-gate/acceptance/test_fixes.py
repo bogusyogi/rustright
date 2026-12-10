@@ -2453,6 +2453,61 @@ class SharedBuildFolder(t.Base):
         self.assertEqual(code, 0, out)
         self.assertFalse(os.path.exists(self.shared()))
 
+    def test_workspaces_whose_toolchains_differ_may_not_share_a_folder(self):
+        # Two toolchains in one folder would rebuild each other's crates on
+        # every turn. Given their own folders, the same two build.
+        for shared in (True, False):
+            with self.subTest(shared=shared):
+                self.make_repo(shared=shared)
+                self.write("two/rust-toolchain.toml", '[toolchain]\nchannel = "stable"\n')
+                cfg = json.loads(self.read(self.repo, "gate.json"))
+                cfg["fingerprints"] = ['%s -c "import os; print(open(\'rust-toolchain.toml\').read() if os.path.exists(\'rust-toolchain.toml\') else 0)"' % PY]
+                self.write("gate.json", json.dumps(cfg))
+                self.commit_all("two names a toolchain")
+                self.start_services()
+                code, reply = self.run_json("build", "--workspace", "one")
+                if shared:
+                    self.assertEqual(reply["status"], "error", reply)
+                    self.assertIn("shares the build folder release with a workspace whose toolchain differs", reply["error"])
+                    self.assertFalse(os.path.exists(self.shared()), "it built in the folder it was refused")
+                else:
+                    self.assertEqual(self.wait(reply)[0], 0, reply)
+                self.stop_services()
+
+    def damage_a_shared_crate(self, damage):
+        # One wrote adler2's files, so they are in one's record, not two's. If
+        # they go or change, two is refused until one has rebuilt them: two
+        # never links what changed, and nothing rebuilds back and forth.
+        import glob
+        self.make_repo()
+        self.start_services()
+        self.build("one")
+        self.build("two")
+        rlibs = glob.glob(self.shared("release", "deps", "libadler2-*.rlib"))
+        self.assertEqual(len(rlibs), 1, rlibs)
+        if damage == "removed":
+            os.remove(rlibs[0])
+        else:
+            with open(rlibs[0], "ab") as fh:
+                fh.write(b"\0")
+        self.edit("two")
+        code, reply = self.run_json("build", "--workspace", "two")
+        code, results = self.wait(reply)
+        self.assertNotEqual(code, 0, results)
+        self.assertIn("changed after workspace one built it; build one first", json.dumps(results))
+        self.assertIn("Compiling adler2", self.build("one"))
+        log = self.build("two")
+        self.assertIn("Compiling two_app", log)
+        self.assertNotIn("Compiling adler2", log)
+        self.assertEqual(self.build("one"), "")
+        self.assertEqual(self.build("two"), "")
+
+    def test_a_shared_crate_that_is_removed_is_refused_until_its_builder_rebuilds_it(self):
+        self.damage_a_shared_crate("removed")
+
+    def test_a_shared_crate_that_is_changed_is_refused_never_linked(self):
+        self.damage_a_shared_crate("changed")
+
     def test_a_folder_name_that_is_a_path_is_refused(self):
         for bad in ("../elsewhere", "a/b", "/tmp/x"):
             self.make_repo(target=bad)

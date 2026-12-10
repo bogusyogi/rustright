@@ -41,6 +41,11 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		return nil, err
 	}
 	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context(ws.Dir)}
+	if slices.ContainsFunc(cfg.Workspaces, func(o Workspace) bool { // one shared folder, one toolchain: two would rebuild each other's crates
+		return ws.Target != "" && o.Target == ws.Target && !reflect.DeepEqual(cfg.context(o.Dir).Fingerprints, extra.Context.Fingerprints)
+	}) {
+		return nil, fmt.Errorf("workspace %s shares the build folder %s with a workspace whose toolchain differs", ws.ID, ws.Target)
+	}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
@@ -53,6 +58,12 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		// G3: a product changed or gone voids the step that made it, or the
 		// whole record when nothing says which step that was.
 		void, all, changed := targetVoids(filepath.Dir(marker), lastBuilt, content)
+		records, _ := filepath.Glob(filepath.Join(filepath.Dir(marker), ".gate-last-built.*.json"))
+		for _, record := range either(runner, records, nil) { // never link what a sharer built and is since changed
+			if _, _, theirs := targetVoids(filepath.Dir(marker), readJSON(record), content); record != marker && len(theirs) > 0 {
+				return nil, fmt.Errorf("%s changed after workspace %s built it; build %[2]s first", theirs[0], strings.TrimSuffix(strings.TrimPrefix(filepath.Base(record), ".gate-last-built."), ".json"))
+			}
+		}
 		if runner && len(changed) > 0 { // the gate removes what changed, so the step's rebuild is expected
 			for _, path := range changed {
 				_ = os.Remove(path)
@@ -108,7 +119,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// stored outputs are intact.
 			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
 			if class != "test" {     // tests reuse their verdict after compiler capacity is released
-				hit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
+				hit = hit && str(lastBuilt, fmt.Sprintf("%s:%d", class, n+1)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			}
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
@@ -302,8 +313,7 @@ func (w *Workspace) folder(rkey string) string {
 func (w *Workspace) record() string {
 	return ".gate-last-built" + either(w.Target == "", "", "."+w.ID) + ".json"
 }
-func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
-func sumsFile(k string) string            { return p("artifacts", k+".sums.json") }
+func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
 
 // outputsStored is true only when every declared output is there and every
 // stored file still has the content it was stored with. A stored output

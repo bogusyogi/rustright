@@ -196,7 +196,7 @@ func parseSteps(raw any, where string, problems *[]string) []Step {
 				}
 			}
 			if bad {
-				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'outputs' must be paths inside the target folder", where, i))
+				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'outputs' must be paths inside the target folder (a setup step's: inside its workspace folder)", where, i))
 			} else {
 				for _, o := range outList {
 					outputs = append(outputs, o.(string))

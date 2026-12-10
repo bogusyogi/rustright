@@ -268,9 +268,7 @@ func auditReview(base, src string, ws *Workspace, step planStep, want expectatio
 	}
 	marksPath, ident := marksFile(base, ws.ID), stepIdentity(ws.ID, step)
 	marks := readJSON(marksPath)
-	if marks == nil {
-		marks = M{}
-	}
+	marks = either(marks == nil, M{}, marks)
 	if len(surprises) > 0 {
 		found["unexpected"] = surprises
 		stamp := time.Now().Format("2006-01-02 15:04:05")

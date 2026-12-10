@@ -237,6 +237,11 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(cwd) {
 		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 	}
+	held := &OsLock{path: target + ".lock"} // one job at a time in a target folder, which workspaces may share
+	for !held.acquire() {
+		time.Sleep(time.Second)
+	}
+	defer held.release()
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true, true)
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
@@ -281,11 +286,6 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			built = append(built, step)
 		}
 	}
-	held := &OsLock{path: target + ".lock"} // one job at a time in a target folder, which workspaces may share
-	for !held.acquire() {
-		time.Sleep(time.Second)
-	}
-	defer held.release()
 	func() {
 		defer endLease(lease)
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
@@ -433,21 +433,17 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			if ok && step.Class != "test" {
 				last := readJSON(filepath.Join(target, ws.record()))
-				if last == nil {
-					last = M{}
-				}
+				last = either(last == nil, M{}, last)
 				last[step.Name] = step.Key
 				files, err := fileEvidence(target, false)
 				before, _ := last["files"].(M)
 				owners, _ := last["owners"].(M)
 				owners = either(owners == nil, M{}, owners)
 				for rel, v := range files {
-					if pre != nil && reflect.DeepEqual(pre[rel], v) && before[rel] == nil {
+					switch {
+					case pre != nil && reflect.DeepEqual(pre[rel], v) && before[rel] == nil: // there before the step: not this workspace's
 						delete(files, rel)
-					}
-				}
-				for rel, v := range files { // what this step wrote is its own
-					if !reflect.DeepEqual(before[rel], v) {
+					case !reflect.DeepEqual(before[rel], v): // what this step wrote is its own
 						owners[rel] = step.Name
 					}
 				}
@@ -539,9 +535,7 @@ func over(id string) bool {
 // jobFile reads a job's file. A missing or broken one is a job with only a name.
 func jobFile(path, id string) M {
 	job := readJSON(path)
-	if job == nil {
-		job = M{}
-	}
+	job = either(job == nil, M{}, job)
 	job["id"] = id
 	return job
 }
