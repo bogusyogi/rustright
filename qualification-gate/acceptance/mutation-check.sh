@@ -111,7 +111,7 @@ mutate ci-refuses-what-a-killed-run-left cli.go 's/^\talive := settle()$/\talive
 mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
 # Found on Windows runners: a state file that could not be read for an instant was a job that did not exist.
-mutate one-failed-read-is-a-missing-file util.go 's/if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {/var err error; if b, err = os.ReadFile(path); err != nil {/' TestOneFailedReadIsNotAMissingFile unit
+mutate one-failed-read-is-a-missing-file util.go 's/^\terr := settled(read)$/\terr := read()/' TestOneFailedReadIsNotAMissingFile unit
 mutate a-started-job-read-as-unknown cli.go 's/if state\["status"\] == "unknown" \&\& isDir(p("jobs", jobID)) {/if false \&\& isDir(p("jobs", jobID)) {/' TestAStartedJobIsNeverUnknown unit
 mutate queue-file-removed-without-a-running-file broker.go 's/^\tif writeJSON(runningFile(jobID), state) != nil {$/\tif writeJSON(runningFile(jobID), state) != nil \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
 mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, result, state\["started"\]) {$/\tif !finishJob(job, result, state["started"]) \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
