@@ -148,9 +148,12 @@ mutate service-reuse-by-stamp pipeline.go 's/if content || len(toRun) > 0 || non
 mutate sums-kept-across-requests service.go 's/^\tsums.Range(func(k, _ any) bool { sums.Delete(k); return true })/\t_ = sums.Delete/' RealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
 # G3: the stand-in refused the rebuild of a product the gate removed.
 mutate standin-refuses-gate-removal standin.go 's/line.extra != "" \&\& strings.Contains(f, line.crate+line.extra)/false \&\& f != ""/' StandInWithRealCargo.test_an_intermediate_edited_in_place_is_never_reused test_gate.py
-# Gemini 17: a fingerprint was kept past its request, so a tool changed between two requests went unseen.
-mutate fingerprint-kept-across-requests service.go 's/^\tfingerprintCache = map\[string\]string{} \/\/ and takes fingerprints afresh$/\t_ = fingerprintCache/' Fixes.test_a_tool_changed_between_two_requests_is_seen_by_the_second
-# Gemini 17: the service keyed with its own environment, not the one steps run with.
+# 9 December 2026: a fingerprint was kept past its request, so a tool changed between two requests went unseen.
+mutate fingerprint-kept-across-requests service.go 's/^\tfingerprintCache.Range(.*\/\/ and takes fingerprints afresh$/\t_ = 0/' Fixes.test_a_tool_changed_between_two_requests_is_seen_by_the_second
+# A tool swapped while the checks ran must not have their passes stored under the old tool's key.
+mutate tool-swapped-mid-check-stored classa.go 's/if digestOf(cfg.context(".")) != digestOf(todo\[0\].extra.Context) {/if false {/' Fixes.test_a_tool_changed_while_the_checks_ran_stores_no_pass
+mutate tools-not-asked-again-after-checks classa.go 's/^\t\tfingerprintCache.Range(.*\/\/ the tools are asked again$/\t\t_ = 0/' Fixes.test_a_tool_changed_while_the_checks_ran_stores_no_pass
+# 9 December 2026: the service keyed with its own environment, not the one steps run with.
 mutate service-keys-with-its-own-env service.go 's/environ = either(len(broker) > 0, func() \[\]string { return broker }, os.Environ)/environ = os.Environ/' Fixes.test_a_broker_started_with_other_values_is_not_answered_from_the_services
 # ACCEPTANCE J, 9 December 2026: each pass names the gate that made it, and keeps being reused across gates.
 mutate pass-names-no-gate cache.go 's/"gate": runtimeDigest(),/"gate": "",/' SignedReceipts.test_a_reused_step_names_the_gate_that_passed_it_after_the_gate_changed

@@ -129,7 +129,8 @@ commit asked for.
   reads of the `b` and `build` steps that built what it tests. A package
   step's command is not among them.
 - **Every key** also holds the toolchain fingerprints and every variable a
-  step is given. A step gets only the system's few (`PATH`, `HOME`, the
+  step is given. Class A asks the fingerprint commands again after its checks,
+  and stores no pass if any answer changed while they ran. A step gets only the system's few (`PATH`, `HOME`, the
   temporary folder, `CARGO_HOME`, `RUSTUP_HOME`, and Windows' system folders;
   `passEnv` in `run.go`) and the names the step list puts under `env`. Any
   other variable in the gate's environment never reaches a step.

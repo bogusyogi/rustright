@@ -95,11 +95,9 @@ func handleRequest(name string) {
 		req = M{}
 	}
 	var reply M
-	sums.Range(func(k, _ any) bool { sums.Delete(k); return true }) // each request hashes afresh
-	fingerprintMu.Lock()
-	fingerprintCache = map[string]string{} // and takes fingerprints afresh
-	fingerprintMu.Unlock()
-	var broker []string // and keys with the broker's environment
+	sums.Range(func(k, _ any) bool { sums.Delete(k); return true })                         // each request hashes afresh
+	fingerprintCache.Range(func(k, _ any) bool { fingerprintCache.Delete(k); return true }) // and takes fingerprints afresh
+	var broker []string                                                                     // and keys with the broker's environment
 	readJSONInto(p("state", "broker-env.json"), &broker)
 	environ = either(len(broker) > 0, func() []string { return broker }, os.Environ)
 	func() {

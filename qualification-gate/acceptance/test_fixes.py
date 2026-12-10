@@ -197,6 +197,34 @@ class Fixes(t.Base):
         code, reply = self.run_json("b")
         self.assertEqual(reply["status"], "queued", ("a tool changed seconds ago reused the old tool's passes", reply))
 
+    def test_a_tool_changed_while_the_checks_ran_stores_no_pass(self):
+        # 10 December 2026: fingerprints were taken once, before the checks, so
+        # a tool swapped while they ran had its pass stored under the old one's key.
+        self.make_toy()
+        version = os.path.join(self.tmp, "tool-version.txt")
+        with open(version, "w") as f:
+            f.write("1.80\n")
+        cfg = t.toy_config()
+        cfg["fingerprints"] = ["%s -c \"print(open(r'%s').read())\"" % (PY, version)]
+        swap = "%s -c \"open(r'%s', 'w').write('1.81')\"" % (PY, version)
+        cfg["checks"].append({"id": "swap", "cmd": swap, "reads": ["tools"]})
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("a check that swaps the tool")
+        self.start_services(broker=False)
+        for _ in range(2):  # nothing was stored the first time, so it all runs again
+            code, reply = self.run_json("check")
+            self.assertNotEqual(reply["status"], "pass", reply)
+            self.assertIn("changed while they ran; no pass was stored", json.dumps(reply))
+            with open(version, "w") as f:
+                f.write("1.80\n")
+        cfg["checks"] = [c for c in cfg["checks"] if c["id"] != "swap"]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("the same tool throughout")
+        code, reply = self.run_json("check")
+        self.assertEqual((reply["status"], reply["class_a"]["counts"]["cached"]), ("pass", 0), reply)
+        code, reply = self.run_json("check")
+        self.assertEqual((reply["status"], reply["class_a"]["counts"]["ran"]), ("pass", 0), reply)
+
     def test_a_broker_started_with_other_values_is_not_answered_from_the_services(self):
         # 9 December 2026: the service keyed with
         # its own environment, while steps run with the broker's.

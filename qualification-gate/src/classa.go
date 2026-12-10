@@ -466,6 +466,10 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
+		fingerprintCache.Range(func(k, _ any) bool { fingerprintCache.Delete(k); return true }) // the tools are asked again
+		if digestOf(cfg.context(".")) != digestOf(todo[0].extra.Context) {
+			return nil, fmt.Errorf("Class A: a tool the checks are keyed on changed while they ran; no pass was stored")
+		}
 		// A check must leave the files it checks as they are. If one did
 		// not, put the files back and fail every check that ran beside it:
 		// each runs once (G2), so none is run again to find which.
