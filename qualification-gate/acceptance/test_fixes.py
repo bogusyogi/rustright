@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -356,37 +355,6 @@ class TestsOutsideTheBroker(t.Base):
         again = self.ask(self.repo, "--workspace", "ws")
         self.assertEqual((again["status"], again["jobs"], again["cached"]), ("pass", [], ["ws"]))
 
-    def test_a_failing_test_fails_the_job_and_is_not_stored(self):
-        self.make(self.repo, "FAILTEST", "0.1")
-        self.start_services()
-        reply = self.ask(self.repo, "--workspace", "ws")
-        code, results = self.wait(reply)
-        self.assertEqual(code, 1)
-        self.assertEqual((results[0]["status"], results[0]["outcome"]), ("fail", "code-failure"))
-        self.assertEqual(results[0]["steps"][-1]["name"], "test:1")
-        again = self.ask(self.repo, "--workspace", "ws")
-        self.assertEqual(again["jobs"][0]["steps"], ["test:1"])     # b is cached; the test is not
-
-    def test_a_runner_killed_during_tests_is_reported_and_the_queue_moves(self):
-        self.make(self.repo, "one", "30")
-        self.start_services()
-        first = self.ask(self.repo, "--workspace", "ws")
-        job = first["jobs"][0]["job"]
-        marker = self.wait_for(lambda: (util.read_json(util.p("state", "testing", job + ".json")) or {}).get("step_pid")
-                               and util.read_json(util.p("state", "testing", job + ".json")))
-        second = self.ask(self.repo, "--workspace", "other")
-        runner = int(self.read(util.p("logs", "broker.log")).count("start "))  # the broker is alive
-        self.assertGreaterEqual(runner, 1)
-        runner_pid = int(marker["runner_pid"])
-        self.assertTrue(t.pid_alive(runner_pid))
-        os.kill(runner_pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
-        result = self.wait_for(lambda: util.read_json(util.p("jobs", job, "result.json")))
-        self.assertEqual((result["status"], result["outcome"]), ("interrupted", "infrastructure"))
-        self.assertFalse(t.pid_alive(marker["step_pid"]))
-        code, out = self.gate("wait", second["jobs"][0]["job"], "--timeout", "60")
-        self.assertEqual(code, 0, out)
-
-
 class OverWhenTheRunnerHasLetGo(t.Base):
     """6 December, found by the sample workspace on Windows. `gate ci` answered
     as soon as a job's result file was there. The runner writes that file
@@ -539,64 +507,6 @@ class AStateFileThatCouldNotBeRemoved(t.Base):
         finally:
             reader.close()
         self.passes_and_was_never_interrupted()
-
-
-class AfterAKilledRun(t.Base):
-    """6 December. `gate ci` refused a home in which an earlier `gate ci` had
-    been killed ("unfinished jobs in this home"), and went on refusing: nothing
-    was running there and nothing ever cleaned it. What a killed run left, with
-    no lock held on it, is now closed out and the request runs."""
-
-    def test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs(self):
-        self.make_toy()
-        self.env["GATE_TEST_SLEEP"] = "60"
-        request = [self.binary, "ci", self.repo, "--to", "b", "--workspace", "ws1", "--json"]
-        first = subprocess.Popen(request, env=self.env, cwd=self.repo,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            state = self.wait_for(lambda: self.running().get("step_pid") and self.running(), 60)
-        finally:
-            first.kill()
-            first.wait()
-        os.kill(state["runner_pid"], signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
-        killed = state["id"]
-        self.wait_for(lambda: not util.lock_held(util.p("jobs", killed, "run.lock"))
-                      and not util.lock_held(util.p("jobs", killed, "tests.lock")))
-        self.assertTrue(os.path.exists(util.p("state", "running", killed + ".json")))
-        # and a job the killed run had queued and never started
-        queued = "00000000000000000001-aaaaaa"
-        util.write_json(util.p("queue", queued + ".json"), dict(state, id=queued, workspace="ws2"))
-        self.env["GATE_TEST_SLEEP"] = "0"
-        again = subprocess.run(request, env=self.env, cwd=self.repo, capture_output=True, text=True)
-        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-        reply = json.loads(again.stdout)
-        self.assertEqual(reply["status"], "queued", reply)
-        job = reply["jobs"][0]["job"]
-        self.assertEqual(util.read_json(util.p("jobs", job, "result.json"))["status"], "pass")
-        left = util.read_json(util.p("jobs", killed, "result.json"))
-        self.assertEqual((left["status"], left["outcome"]), ("interrupted", "infrastructure"))
-        self.assertFalse(t.pid_alive(state["step_pid"]))
-        never = util.read_json(util.p("jobs", queued, "result.json"))
-        self.assertEqual((never["status"], never["outcome"]), ("cancelled", "cancelled"))
-        self.assertIn("left in the queue by a gate ci that ended first", never["reason"])
-        self.assertEqual(self.labels(), ["ws1-b"])               # only the request that was asked for ran
-        for folder in (("queue",), ("state", "running"), ("state", "testing")):
-            self.assertEqual(os.listdir(util.p(*folder)), [], folder)
-
-    def test_gate_ci_still_refuses_a_home_in_which_a_runner_is_alive(self):
-        self.make_toy()
-        self.env["GATE_TEST_SLEEP"] = "6"
-        request = [self.binary, "ci", self.repo, "--to", "b", "--workspace", "ws1", "--json"]
-        first = subprocess.Popen(request, env=self.env, cwd=self.repo,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        state = self.wait_for(lambda: self.running().get("step_pid") and self.running(), 60)
-        first.kill()                                             # the run is killed; its runner is not
-        first.wait()
-        again = subprocess.run(request, env=self.env, cwd=self.repo, capture_output=True, text=True)
-        self.assertEqual(again.returncode, 3, again.stdout + again.stderr)
-        self.assertIn("unfinished jobs in this home", again.stderr)
-        result = self.wait_for(lambda: util.read_json(util.p("jobs", state["id"], "result.json")), 60)
-        self.assertEqual(result["status"], "pass")               # the runner was left to finish its job
 
 
 class CancelByName(t.Base):

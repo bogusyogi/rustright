@@ -103,8 +103,8 @@ mutate copy-git-a-link-file commit.go 's/^\tgitDir := filepath.Join(dest, ".git"
 mutate live-runner-read-as-dead broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate result-read-before-the-lock broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit
-mutate ci-refuses-what-a-killed-run-left cli.go 's/^\talive := settle()$/\talive := runningJobs()/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
-mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
+mutate ci-refuses-what-a-killed-run-left cli.go 's/^\talive := settle()$/\talive := runningJobs()/' TestKilledGateCIClosesOutWhatAKilledRunLeftAndThenRuns e2e
+mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' TestKilledGateCIClosesOutWhatAKilledRunLeftAndThenRuns e2e
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
 # Found on Windows runners: a state file that could not be read for an instant was a job that did not exist.
 mutate one-failed-read-is-a-missing-file util.go 's/^\terr := settled(read)$/\terr := read()/' TestOneFailedReadIsNotAMissingFile unit
