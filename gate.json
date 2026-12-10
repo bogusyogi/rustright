@@ -27,13 +27,14 @@
    "id": "gate",
    "dir": "qualification-gate/src",
    "reads": [
-    "qualification-gate/src"
+    "qualification-gate/src",
+    "qualification-gate/sample-app"
    ],
    "b": [
     "go build -buildvcs=false -o gate-built ."
    ],
    "build": [
-    "go test -count=1 ./..."
+    "go test -count=1 -timeout 45m ./..."
    ]
   }
  ],

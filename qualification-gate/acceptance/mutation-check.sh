@@ -10,24 +10,20 @@ export GOFLAGS=-buildvcs=false
 (cd "$ROOT/src" && go build -o "$WORK/gate-alt" -ldflags "-X main.version=9.9.9" .) || exit 2
 REPO=$(git -C "$ROOT" rev-parse --show-toplevel) && HEAD=$(git -C "$ROOT" rev-parse HEAD) || exit 2
 bad=0
-run_tests() { # name, test names, test file; or "sample" for the sample workspace at HEAD; or "unit" for Go tests by name
+run_tests() { # name, test names, and where they are: "unit" or "e2e" for Go tests by name, "sample" for the sample workspace at HEAD
   if [ "${3:-}" = sample ]; then python3 sample-app/qualify.py "$WORK/gate-$1" "$REPO" "$HEAD"
   elif [ "${3:-}" = unit ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" .)
   elif [ "${3:-}" = e2e ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" ./e2e)
-  else GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${3:-test_gate.py}" $2; fi
+  else echo "mutation $1 does not say where its tests are (unit, e2e or sample)"; return 0; fi # counted as not caught
 }
-mutate() { # name, file, sed expression, test names, and where they are: unit, e2e, sample, or a Python file (test_gate.py unless given)
-  case " ${ONLY:-$1} " in *" $1 "*) ;; *) return ;; esac # ONLY="a b": run only those (CI runs there the ones that need three cores)
+mutate() { # name, file, sed expression, test names, and where they are: unit (src), e2e (src/e2e) or sample (sample-app/qualify.py)
+  case " ${ONLY:-$1} " in *" $1 "*) ;; *) return ;; esac # ONLY="a b": run only those (CI runs a sample of them)
   rm -rf "$WORK/src" && cp -r "$ROOT/src" "$WORK/src" && sed -i.bak "$3" "$WORK/src/$2"
   if cmp -s "$WORK/src/$2" "$ROOT/src/$2"; then echo "NOT APPLIED  $1 (the source moved; update this script)"; bad=1; return; fi
   if ! (cd "$WORK/src" && go build -o "$WORK/gate-$1" . 2>"$WORK/build.log"); then echo "NO BUILD     $1"; bad=1; return; fi
   if (cd "$ROOT" && run_tests "$1" "$4" "${5:-}" >"$WORK/test.log" 2>&1); then
-    ran=$(sed -n 's/^Ran \([0-9]*\) tests* .*/\1/p' "$WORK/test.log"); skipped=$(sed -n 's/^OK (skipped=\([0-9]*\))$/\1/p' "$WORK/test.log")
-    if [ -n "$ran" ] && [ "$ran" = "$skipped" ]; then # every test it names was skipped here (cargo, or three cores, needed)
-      echo "SKIPPED      $1 (its tests cannot run on this machine: they need cargo, or three cores for a budget of two)"
-    else
-      echo "NOT CAUGHT   $1"; bad=1
-    fi
+    if grep -q "no tests to run" "$WORK/test.log"; then echo "NOT CAUGHT   $1 (no test is named: $4)"; else echo "NOT CAUGHT   $1"; fi
+    bad=1
   elif [ "${5:-}" = sample ] && ! grep -q "^FAILED: .*$4" "$WORK/test.log"; then
     echo "NOT CAUGHT   $1 (the sample failed, but not with: $4)"; bad=1
   else
@@ -57,7 +53,7 @@ mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Carg
 mutate unfinished-step-keeps-its-mark broker.go 's/^\t\t\t\tdelete(marks, stepIdentity(ws.ID, step))$/\t\t\t\t_ = marks/' TestOutsideAStepHasNoAuditMarkWhileItRuns e2e
 mutate failed-compile-keeps-its-mark audit.go 's/^\t} else if delete(marks, ident); passed {$/\t} else if passed {/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' TestOutsideARunningJobIsCancelledByNameAndTheNextOneRuns e2e
-mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
+mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens e2e
 # A build folder that has compiled nothing is given what the others hold: registry crates only, with their times, never from a folder Cargo is writing to, and never once it has compiled.
 mutate cold-folder-given-nothing broker.go 's/^\tseed(filepath.Join(target, "release"), cwd)$/\t_ = seed/' TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother e2e
 mutate the-workspaces-own-crates-given broker.go 's/\\r?\\nversion = "\[^"\]+"\\r?\\nsource = `)$/`)/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
@@ -84,12 +80,12 @@ mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[st
 mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' TestIntegrityAStoredOutputThatWasChangedIsRebuiltNotServed e2e
 mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' TestIntegrityABuildStepThatChangesTheCommitsFilesFails e2e
 # The consolidation of 5 December 2026: guarantees ported from GPT's and Gemini's gates.
-mutate blueprint-stale-graph-passes blueprint.go 's/case s.State != "fresh" || !yes(s.Fresh) || f.Freshness != "fresh" || /case false \&\& f.Freshness != "fresh" || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
-mutate blueprint-wrong-commit-passes blueprint.go 's/case s.SourceObservation.Head != commit || /case false \&\& s.SourceObservation.Head != commit || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
-mutate blueprint-finding-passes blueprint.go 's/if n := len(\*found.Findings); n > 0 {/if n := len(*found.Findings); false \&\& n > 0 {/' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
-mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ = linkGit/' Consolidation.test_the_gates_copy_answers_git_questions_about_the_commit test_gate.py
+mutate blueprint-stale-graph-passes blueprint.go 's/case s.State != "fresh" || !yes(s.Fresh) || f.Freshness != "fresh" || /case false \&\& f.Freshness != "fresh" || /' TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt e2e
+mutate blueprint-wrong-commit-passes blueprint.go 's/case s.SourceObservation.Head != commit || /case false \&\& s.SourceObservation.Head != commit || /' TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt e2e
+mutate blueprint-finding-passes blueprint.go 's/if n := len(\*found.Findings); n > 0 {/if n := len(*found.Findings); false \&\& n > 0 {/' TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt e2e
+mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ = linkGit/' TestConsolidationTheGatesCopyAnswersGitQuestionsAboutTheCommit e2e
 # The review of the consolidated candidate.
-mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' Consolidation.test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes test_gate.py
+mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' TestBlueprintPassesIsReusedAndIsAskedAgainWhenAFileChanges e2e
 mutate head-may-move broker.go 's/^\t\t\tcase moved != "":$/\t\t\tcase false \&\& moved != "":/' TestIntegrityAStepThatMovesHeadToAnotherCommitWithTheSameFilesFails e2e
 mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"target")); false \&\& why != "" {/' TestStandInAScriptCannotBuildAnotherProfile e2e
 mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' TestDefectAskingForAnOlderCommitRebuildsItsOutput e2e

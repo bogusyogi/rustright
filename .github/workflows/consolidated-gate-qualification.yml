@@ -25,7 +25,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -58,17 +58,14 @@ jobs:
           rustc -vV
           cargo -V
           cd src
-          go vet ./...
-          go test -count=1 ./...
-      - name: Native acceptance including real Cargo
-        run: |
-          python3 -m unittest discover -s acceptance -v
+          go vet ./...  # the tests themselves, unit and end to end with real Cargo, ran in the gate's own build step above
 
   mutation:
-    # On macOS, with three cores, only the mutations held by two jobs compiling at once: they need a budget of
-    # two, which the machine that asks in the cloud (two cores) does not have. It runs every other one there.
+    # The three mutations held by two jobs compiling at once, as a sample of the whole script; the machine that
+    # asks runs every one before it asks. (They ran on macOS while their tests needed three cores at 80%. A
+    # cloud machine may use every core, so two are enough.)
     name: Every fix is held by its test
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
       run:

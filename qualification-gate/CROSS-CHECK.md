@@ -93,10 +93,15 @@ own branch. Read from commit subjects and the code they name; not run here.
   none reused, and nothing is noted. Under row 1 this costs a line in the log,
   not a wrong build, but the log is now the only signal: for Gemini's review.
   The mutation is taken out of the script and named here.
-- **Python still to port to Go:** `acceptance/test_gate.py` (9 cases).
+- **The acceptance tests are Go (11 December).** `acceptance/test_gate.py`,
   `test_fixes.py` and `test_review_regressions.py` are ported whole and
-  deleted (11 December): every case passes in Go against the merged gate
-  and every mutation that named one now names its Go test. Where each
+  deleted: every case that held on the merged gate passes in Go against
+  it, on real Cargo where it did before (the three tests of the stop that
+  row 1 replaced were removed with it). There are now 80 unit tests in
+  `src` and 149 end-to-end tests in `src/e2e`, and every one of the 148
+  mutations in `acceptance/mutation-check.sh` names a Go test or the
+  sample. One command runs the tests: `go test -count=1 -timeout 45m ./...`
+  in `src` (about six minutes on a two-core cloud machine). Where each
   class went, in `src/e2e/`:
 
   | Python class | Go file |
@@ -121,9 +126,30 @@ own branch. Read from commit subjects and the code they name; not run here.
   | `ReportedDefects`, `PerFileChecks`, `SetupSteps` (of `test_gate.py`) | `defects_test.go` |
   | `OwnershipAndRecovery`, `RealCargo` (of `test_gate.py`) | `recovery_test.go` |
   | `StandInWithRealCargo`, `HundredCrates` (of `test_gate.py`) | `standin_test.go` |
+  | `Consolidation`, `SharedTokenPool` (of `test_gate.py`) | `consolidation_test.go` |
+  | `TheSampleWorkspaces` (of `test_gate.py`) | `sample_test.go` |
 
-  Two cases that Python skipped below three cores (two jobs on a budget of
-  two) now run on a two-core cloud machine, where the share is 100%.
+  Four cases that Python skipped below three cores (two jobs on a budget of
+  two) now run on a two-core cloud machine, where the share is 100%; so do
+  the three mutations that could only be seen caught on macOS in CI.
+
+  What changed in the porting, for the review: the test programs are one Go
+  helper (`src/e2e/testdata/teststep`) under several names instead of
+  Python scripts written into each repository; the Blueprint provider and
+  the native tools (cmake, clang, swift) are that helper under those names;
+  a "changed tool" for Blueprint is a version file beside the provider, since
+  appending to a signed macOS binary stops it running; and where Python
+  asserted that `cache-alerts.log` was empty, Go asserts that it and
+  `cache-anomalies.jsonl` both are. No assertion was dropped.
+- **Python that is left, none of it a test of the gate's behaviour:**
+  `checks/class_a.py` (this repository's own Class A check),
+  `standard/check.py` with `standard/test_check.py` (the app standard),
+  `sample-app/generate.py` and `qualify.py`, `lab/lab.py`, and `bench/`
+  (`bench.py`, `qualapp.py`, `chain.py`). Whether those go to Go too is a
+  question for the owner: his ruling was Go "unless Python is absolutely
+  necessary", and none of these is necessary in Python, only already
+  written. `standard/check.py` is the one apps will run, so it goes first
+  if he says yes.
   Also
   `mutation-check.sh` (about 160 mutations; Gemini's `e2e/mutation_test.go`
   holds 12). `checks/class_a.py`, `standard/check.py`, the lab, the race and

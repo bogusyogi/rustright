@@ -40,6 +40,78 @@ func ask(gate, op, out string) {
 	appendEvent(out, map[string]any{"op": op, "code": c.ProcessState.ExitCode(), "answer": answer})
 }
 
+// liveBlueprint answers as a Blueprint provider that looks at the folder it is pointed at: the commit there and
+// its files. The mode file beside the program makes one answer wrong in one way.
+func liveBlueprint(mode, selfDir, sub, root string) {
+	if f, err := os.OpenFile(filepath.Join(selfDir, "membrane.calls"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		_, _ = f.WriteString(sub + " " + root + "\n")
+		_ = f.Close()
+	}
+	git := func(args ...string) string {
+		out, _ := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
+		return strings.TrimSpace(string(out))
+	}
+	sha := git("rev-parse", "HEAD")
+	var paths, files []string
+	for _, p := range strings.Split(git("ls-files"), "\n") {
+		if p != "" {
+			paths = append(paths, p)
+			if strings.HasSuffix(p, ".ts") {
+				files = append(files, p)
+			}
+		}
+	}
+	gen := "xxh128:fixture"
+	pick := func(yes bool, a, b string) string {
+		if yes {
+			return a
+		}
+		return b
+	}
+	var answer map[string]any
+	if sub == "status" {
+		answer = map[string]any{"schema": "membrane.blueprint.v1", "operation": "status", "state": "fresh", "fresh": true,
+			"complete": true, "generationId": gen, "sourceHash": "xxh128:fixturehash", "repoRoot": root,
+			"sourceObservation":     map[string]any{"head": pick(mode == "wrong", "bad", sha), "dirty": false},
+			"truncationReasonCount": 0, "truncationReasonsOmitted": 0,
+			"freshnessReceipt": map[string]any{"schema": "BlueprintFreshnessReceiptV1",
+				"freshness": pick(mode == "stale", "stale", "fresh"), "generationId": gen,
+				"observationMode": "live_observation", "liveSourceObserved": mode != "unobserved",
+				"current":    map[string]any{"available": true, "dirty": false, "vcs_revision": sha},
+				"generation": map[string]any{"indexed_revision": sha}}}
+	} else {
+		findings, omissions, hashes := []any{}, []any{}, map[string]string{}
+		if mode == "finding" {
+			findings = append(findings, map[string]any{"message": "fixture unresolved reference"})
+		}
+		for _, p := range paths {
+			hashes[p] = "xxh128:fixture"
+			if !strings.HasSuffix(p, ".ts") {
+				omissions = append(omissions, map[string]any{"path": p, "reason": "unsupported_language"})
+			}
+		}
+		if mode == "omission" {
+			omissions = append(omissions, map[string]any{"path": files[0], "reason": "unsupported_language"})
+		}
+		answer = map[string]any{"schema": "membrane.blueprint.v1", "kind": "findings.get", "freshness": "current",
+			"generationId": pick(mode == "different", "different", gen), "root": root,
+			"coverage": map[string]any{"filesParsed": len(files), "filesScanned": len(paths), "omissionCount": len(omissions)},
+			"findings": findings, "omissions": omissions, "perFileContentHashes": hashes}
+		if mode == "missing" {
+			delete(answer, "findings")
+		}
+		if mode == "partial" {
+			delete(hashes, files[0])
+		}
+		if mode == "garbage" {
+			fmt.Println("not json")
+			return
+		}
+	}
+	raw, _ := json.Marshal(answer)
+	fmt.Println(string(raw))
+}
+
 func nowSec() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 func main() {
@@ -58,6 +130,10 @@ func main() {
 			if os.Args[i] == "--repo-root" {
 				root = os.Args[i+1]
 			}
+		}
+		if mode, err := os.ReadFile(filepath.Join(selfDir, "membrane.mode")); err == nil {
+			liveBlueprint(strings.TrimSpace(string(mode)), selfDir, sub, root)
+			return
 		}
 		respFile := filepath.Join(selfDir, "bp-"+sub+".json")
 		raw, _ := os.ReadFile(respFile)
@@ -88,6 +164,38 @@ func main() {
 			}
 		}
 		note("end")
+		return
+	}
+	if exe == "wrap" {
+		// A compiler wrapper that notes when each compile of a crate named k... starts and ends, and makes it
+		// take a second. Each note is one write, so two compilers never mix a line.
+		args := os.Args[1:]
+		timed := false
+		for i := 0; i+1 < len(args); i++ {
+			timed = timed || (args[i] == "--crate-name" && strings.HasPrefix(args[i+1], "k"))
+		}
+		stamp := func(kind string) {
+			if f, err := os.OpenFile(os.Getenv("WRAPLOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+				_, _ = f.WriteString(fmt.Sprintf("%s %.9f\n", kind, nowSec()))
+				_ = f.Close()
+			}
+		}
+		if timed {
+			stamp("start")
+			time.Sleep(time.Second)
+		}
+		c := exec.Command(args[0], args[1:]...)
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err := c.Run()
+		if timed {
+			stamp("end")
+		}
+		if err != nil {
+			if c.ProcessState != nil {
+				os.Exit(c.ProcessState.ExitCode())
+			}
+			os.Exit(1)
+		}
 		return
 	}
 	if exe == "gh" {
@@ -246,6 +354,28 @@ func main() {
 		c := exec.Command(args[0], args[1:]...)
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
 		if err := c.Run(); err != nil {
+			os.Exit(1)
+		}
+		return
+	case "gitq":
+		// gitq: asks git about the folder the step runs in, as a build script that stamps a version does, and
+		// leaves the answers in the build folder
+		q := func(args ...string) string {
+			out, err := exec.Command("git", args...).Output()
+			if err != nil {
+				fmt.Println("git", args, err)
+				os.Exit(1)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		tracked := 0
+		for _, line := range strings.Split(q("ls-files"), "\n") {
+			if line != "" {
+				tracked++
+			}
+		}
+		text := q("rev-parse", "HEAD") + "|" + q("status", "--porcelain") + "|" + strconv.Itoa(tracked)
+		if err := os.WriteFile(filepath.Join(os.Getenv("CARGO_TARGET_DIR"), "git.txt"), []byte(text), 0o644); err != nil {
 			os.Exit(1)
 		}
 		return

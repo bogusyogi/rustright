@@ -52,9 +52,12 @@ purpose.
 
 In a `GATE_HOME` of its own, the installed gate left alone:
 
-1. `go test -count=1 ./...` in `qualification-gate/src`.
-2. `python -m unittest discover -s acceptance` in `qualification-gate` (the
-   140 Python cases not yet ported to Go).
+1. `go test -count=1 -timeout 45m ./...` in `qualification-gate/src`: the
+   unit tests and, in `e2e`, every acceptance case, with real Cargo. (The
+   Python acceptance files are gone since 11 December: every case is
+   Go. `CROSS-CHECK.md` section 3 says which class went to which file.)
+2. `sh acceptance/mutation-check.sh` in `qualification-gate`: every fix
+   broken in a copy of the source, and its Go test must fail.
 3. `python lab/lab.py --gate <gate> --seeds 1-12 --events 10`, and
    `python bench/bench.py --gate <gate> --sides ci,resident,plain,budget`.
    On the Dell the budget is 80% of the cores: the race there is the first
