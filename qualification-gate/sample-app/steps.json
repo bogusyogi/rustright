@@ -46,7 +46,7 @@
       "id": "hub",
       "dir": "qualification-gate/sample-app/hub",
       "reads": ["qualification-gate/sample-app/hub", "qualification-gate/sample-app/crates"],
-      "setup": [{"cmd": "node build.mjs", "outputs": ["frontend"],
+      "setup": [{"cmd": "node build.mjs", "outputs": ["dist"],
                  "reads": ["qualification-gate/sample-app/hub/index.html", "qualification-gate/sample-app/hub/src",
                            "qualification-gate/sample-app/hub/build.mjs", "qualification-gate/sample-app/hub/package.json",
                            "qualification-gate/sample-app/hub/package-lock.json"]}],

@@ -314,8 +314,7 @@ end on it until it has a result.
   - a build script that names `.git/HEAD` and `.git/refs/tags` literally;
   - the hub: its frontend is at the workspace's root, with its own lock file.
     The workspace's setup step builds it with node into `hub/dist`, which
-    `tauri.conf.json` names, and writes a manifest into a declared output in
-    the target folder. The `src-tauri` build script runs tauri-build, which
+    `tauri.conf.json` names and the step declares as its output. The `src-tauri` build script runs tauri-build, which
     embeds the frontend, and cmake, a native build tool.
 
   It builds cold in seconds on a hosted runner. `sample-app/qualify.py` takes
