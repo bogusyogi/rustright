@@ -37,7 +37,7 @@ standardisation I asked for."
 | R2 | The door stops passing `--nonce`. | The gate signs nothing and now refuses the option as unknown: a caller that passes it gets a usage error. | Merged gate |
 | R3 | Every stage goes to the Go gate; `SWITCHED_STAGES` (today only `check`) and `legacy-main.mjs` are retired. | One door. Today compile and package still run the old gate. | R1, and the Dell and Mac running the merged gate |
 | R4 | The checks of signed receipts are retired: `receipt-signature.mjs`, `gate-release-admission.mjs`, `app-acceptance-admission.mjs`, `qualification-verify.mjs`, `ci-compile-admission.mjs`, `clippy-route.mjs`, `pack-digest.mjs`, `scripts/ci/test-support/provenance-signer.mjs`, and their use in `.github/workflows/publish-direct.yml`. Admission reads the gate's unsigned `result.json` (status, outcome, commit, workspace, steps). | No signing in the build or CI. Filed as rightkit#2200 before the owner said this lane does it. | Merged gate |
-| R5 | RightKit names the standard Class A check: one program at a pinned version, with its SHA-256, that every app's `gate.json` runs as `{"id": "standard", "standard": true}`. Each machine's `<GATE_HOME>/floor.json` pins it. | Rev 5, F3. The gate holds a list to the floor only where a machine pins one; until RightKit names the program nothing is required. `standard/check.py` in this repository is the candidate for the build-shape rules; RightKit's own scans are the rest. | Owner: which checks make up the floor |
+| R5 | RightKit names the standard Class A check: one program at a pinned version, with its SHA-256, that every app's `gate.json` runs as `{"id": "standard", "standard": true}`. Each machine's `<GATE_HOME>/floor.json` pins it. | Rev 5, F3. The gate holds a list to the floor only where a machine pins one; until RightKit names the program nothing is required. `gate-standard` (`src/standard`, Go, nothing needed on the machine but git) in this repository is the candidate for the build-shape rules; RightKit's own scans are the rest. For the consolidation: the same rules as a `gate standard` command would make the floor the gate binary itself, with no second program to ship or pin. | Owner: which checks make up the floor |
 | R6 | `publish-npm-owner.yml` is closed, or made to require a green Class A on the commit. | *(audit)* 20 of its 22 publishes went out on commits whose own Class A had failed; 17 were `packages/release`. | None |
 | R7 | Class A in `ci.yml` took a median of 998 s from 8 December (10 to 200 s before). Find the cause. | *(audit)* Cause not established. *(Gemini)* names `hygiene` installing Rust, Zig and Go and compiling Go with `cache: false`, and caches turned off on push. | None |
 | R8 | Checks that need no compile move into Class A: the recipe hash, the lockfile closure, the version pin conflict, "version already on crates.io". | *(audit)* Found only after a full build in the runs read. | None |
@@ -47,7 +47,7 @@ standardisation I asked for."
 
 ## 2. Every app repository (the app standard)
 
-`STANDARD.md` is the standard and `standard/check.py` its check. Per app:
+`STANDARD.md` is the standard and `gate-standard` (`src/standard`) its check. Per app:
 
 | # | Change | Why |
 |---|---|---|

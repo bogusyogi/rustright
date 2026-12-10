@@ -165,16 +165,19 @@ own branch. Read from commit subjects and the code they name; not run here.
   appending to a signed macOS binary stops it running; and where Python
   asserted that `cache-alerts.log` was empty, Go asserts that it and
   `cache-anomalies.jsonl` both are. No assertion was dropped.
-- **Python that is left, none of it a test of the gate's behaviour:**
+- **The app standard's check is Go (11 December).** `standard/check.py` and
+  its Python test are replaced by `src/standard` (built as `gate-standard`):
+  the same rules, held by Go tests, and the two named the same rules on the
+  qualification app and on every repository tried before the Python one was
+  deleted. It is what a machine pins as its floor, so an app's machine needs
+  no Python for it. The qualification app now names the floor entry in its
+  own list, as the standard says an app does, and the race pins the Go
+  program for it.
+- **Python that is left, none of it a test of the gate's code:**
   `checks/class_a.py` (this repository's own Class A check),
-  `standard/check.py` with `standard/test_check.py` (the app standard),
-  `sample-app/generate.py` and `qualify.py`, `lab/lab.py`, and `bench/`
-  (`bench.py`, `qualapp.py`, `chain.py`). Whether those go to Go too is a
-  question for the owner: his ruling was Go "unless Python is absolutely
-  necessary", and none of these is necessary in Python, only already
-  written. `standard/check.py` is the one apps will run, so it goes first
-  if he says yes.
-  Also
-  `mutation-check.sh` (about 160 mutations; Gemini's `e2e/mutation_test.go`
-  holds 12). `checks/class_a.py`, `standard/check.py`, the lab, the race and
-  the sample's `qualify.py` are tools, not tests of the gate's code.
+  `sample-app/qualify.py` and `generate.py`, `lab/lab.py` with `world.py`,
+  and `bench/` (the race, the qualification app's writer, the build-chain
+  measurement). `acceptance/mutation-check.sh` is shell. The owner's ruling
+  was Go "unless Python is absolutely necessary", and none of these is
+  necessary in Python, only already written: they are being ported in this
+  order, each deleted when its Go replacement passes.

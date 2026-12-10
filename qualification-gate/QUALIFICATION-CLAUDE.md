@@ -422,7 +422,7 @@ touched" means the branch changes nothing the ruling governs.
 | G11 | A running test never holds up a compile | Kept, not touched |
 | G12 | One job per workspace; a second queues | Kept. The lab's `queue` event finds a refusal: none |
 | G13 | Less compile time, no compile to find bugs, the most work inside the limit | Measured: the lab, and the race |
-| G14 | Apps fitted to the gate | `STANDARD.md`, and its check (`standard/check.py`) for Class A |
+| G14 | Apps fitted to the gate | `STANDARD.md`, and its check (`gate-standard`, `src/standard`) for Class A |
 | G15 | The Blueprint check leaves the gate, for Membrane | Not done on this branch; it is the Pulse lane's work |
 | G16 | No build over 60 minutes without his approval | Kept: every CI job here has a limit of 60 minutes or less |
 

@@ -68,8 +68,9 @@ def must(cmd, cwd=None, env=None, shell=False):
 
 
 class Bench:
-    def __init__(self, gate, work, weight):
+    def __init__(self, gate, work, weight, standard):
         self.gate, self.work, self.weight = str(pathlib.Path(gate).resolve()), pathlib.Path(work), weight
+        self.FLOOR = [str(pathlib.Path(standard).resolve())]
         self.repo = self.work / "qual"
         self.steps = qualapp.steps()
         self.shas, self.procs, self.budget = {}, {}, 0
@@ -95,10 +96,10 @@ class Bench:
         self.shas[name] = must(["git", "rev-parse", "HEAD"], self.repo).strip()
 
     breach = None
-    # The standard's check as the machine's floor (Rev 5, F3): the gate runs it
-    # as floor.json pins it, and the step list only names it. A breach takes
-    # the check out, which a floor would refuse, so a breach runs with none.
-    FLOOR = [sys.executable, str(pathlib.Path(__file__).resolve().parent.parent / "standard" / "check.py")]
+    # The standard's check (src/standard, built as gate-standard) as the machine's
+    # floor (Rev 5, F3): the gate runs it as floor.json pins it, and the step
+    # list only names it. A breach takes the check out, which a floor would
+    # refuse, so a breach runs with none.
 
     def floor(self):
         return not self.breach
@@ -107,8 +108,6 @@ class Bench:
         qualapp.write(self.repo, self.weight)
         if self.breach:  # the standard's own check would refuse the commit: what breaking a rule costs is what is measured
             self.steps["checks"] = [c for c in self.steps["checks"] if c["id"] != "standard"]
-        else:
-            self.steps["checks"] = [{"id": "standard", "standard": True} if c["id"] == "standard" else c for c in self.steps["checks"]]
         if self.breach == "reads-all":  # every workspace and check reads the whole repository
             for item in self.steps["checks"] + self.steps["workspaces"]:
                 item["reads"] = ["."]
@@ -294,6 +293,7 @@ class Bench:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--gate", required=True)
+    parser.add_argument("--standard", help="the standard's check, built from src/standard (built here if not given)")
     parser.add_argument("--work")
     parser.add_argument("--weight", type=int, default=24, help="record types in each library: the app's compile weight")
     parser.add_argument("--sides", default="ci,resident,plain,budget")
@@ -306,7 +306,12 @@ def main():
     if work.exists() and any(work.iterdir()):
         raise SystemExit("%s is not empty" % work)
     work.mkdir(parents=True, exist_ok=True)
-    bench = Bench(args.gate, work, args.weight)
+    standard = args.standard
+    if not standard:  # beside the work folder, not in it: the work folder is the race's own
+        standard = str(pathlib.Path(tempfile.mkdtemp(prefix="gate-standard-")) / ("gate-standard" + (".exe" if os.name == "nt" else "")))
+        must(["go", "build", "-trimpath", "-o", standard, "./standard"], pathlib.Path(__file__).resolve().parent.parent / "src",
+             dict(os.environ, GOFLAGS="-buildvcs=false"))
+    bench = Bench(args.gate, work, args.weight, standard)
     bench.breach = args.breach
     bench.make()
     sides = [s for s in args.sides.split(",") if s]

@@ -296,15 +296,13 @@ fn main() {
     println!("{}{}", include_str!("../../dist/index.txt").trim(), record.weight() + Desk0::make(OWN).weight());
 }
 '''))
-    # The standard's own check, as an app keeps it: a copy in the repository, run by Class A.
-    put("gate-standard/check.py", (pathlib.Path(__file__).resolve().parent.parent / "standard" / "check.py").read_text())
     put("gate.json", json.dumps(steps(), indent=1) + "\n")
 
 
 def steps():
     """The step list, as STANDARD.md says an app writes it."""
-    checks = [{"id": "standard", "cmd": "%s gate-standard/check.py" % PY,
-               "reads": ["gate.json", "gate-standard", "rust-toolchain.toml", "app", "tools", "desk"]}]
+    # The standard's own check, as the standard says an app has it: named, and run by the gate as the machine pins it.
+    checks = [{"id": "standard", "standard": True}]
     spaces = []
     shared = ["app/crates/core", "app/crates/macros"]
     for ws, reads, at in (("app", ["app"], ""), ("tools", ["tools"] + shared, ""), ("desk", ["desk"] + shared, " --manifest-path src-tauri/Cargo.toml")):

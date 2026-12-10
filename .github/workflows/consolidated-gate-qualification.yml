@@ -52,8 +52,9 @@ jobs:
           test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
           git rev-parse HEAD; go version; rustc -vV; cargo -V
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
           echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
+          echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
       # gate.json at the root: Class A, then the gate's own compile, then every Go test, unit and end to end with
       # real Cargo. Nothing else of the commit is built before this has passed Class A.
       - name: Class A, the gate's own compile and every test, through the gate
@@ -67,15 +68,13 @@ jobs:
       - name: The gate held to plain Cargo on random repositories (lab)
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: python3 qualification-gate/lab/lab.py --gate "${{ steps.gate.outputs.bin }}" --seeds "1-12" --events 10 --work "$RUNNER_TEMP/lab"
-      - name: The app standard's own tests
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
-        run: python3 qualification-gate/standard/test_check.py
       # The same commits and the same commands under plain Cargo and through
       # the gate, on an app with real dependencies. It fails only if the gate
-      # does not pass a request plain Cargo passes; the times are printed.
+      # does not pass a request plain Cargo passes; the times are printed. The app is held to the app standard by
+      # the standard's own check, pinned as this machine's floor.
       - name: A fair race with plain Cargo on the qualification app
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
-        run: python3 qualification-gate/bench/bench.py --gate "${{ steps.gate.outputs.bin }}" --work "$RUNNER_TEMP/bench" --sides ci,resident,plain,budget
+        run: python3 qualification-gate/bench/bench.py --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench" --sides ci,resident,plain,budget
 
   mutation:
     # The three mutations held by two jobs compiling at once, as a sample of the whole script; the machine that

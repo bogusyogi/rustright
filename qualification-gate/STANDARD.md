@@ -15,24 +15,24 @@ through `gate ci` on a two-core Linux machine; the full tables are in
 The qualification app follows every rule here, and is the example to copy:
 `bench/qualapp.py` writes it, its step list included.
 
-**The check, and how an app is kept to the standard.** `standard/check.py`
-reads an app's committed files and names each rule here it breaks (S1, S2, S4,
-S7, W1, C1, P1, P2, P3, P5, B1, R1), without compiling. It is the standard
-check a machine pins as its floor (`ARCHITECTURE.md`, "Step lists"; Rev 5,
-F3): the app's list only names it, `{"id": "standard", "standard": true}`,
-and the gate runs the pinned copy over the whole commit and refuses a copy
-whose SHA-256 is not the pinned one. So no app holds the rules: there is one
-copy, an app cannot weaken it or fall behind it, and a commit that breaks a
-rule fails Class A, which means it is not compiled, is not given CI and
-cannot be released. Raising the standard is one new version of the check and
-one changed pin on each machine; every app is judged by it on its next run.
-(Until RightKit ships the check and a machine pins it, an app may run a copy
-as an ordinary check, as the qualification app did; a copy can fall behind,
-which is why it is not the standard's way.) `standard/test_check.py` holds
-that the check passes the qualification app and names each rule broken. T1
-and R2 are for review. Not yet in the check: that an app's workflow is the
-shared template byte for byte, and a least version of `@rightkit/release`;
-both wait for RightKit to name them (`CROSS-REPO.md`).
+**The check, and how an app is kept to the standard.** `src/standard` is a
+Go program, built as `gate-standard`, that reads an app's committed files and
+names each rule here it breaks (S1, S2, S4, S7, W1, C1, P1, P2, P3, P5, B1,
+R1), without compiling. It is the standard check a machine pins as its floor
+(`ARCHITECTURE.md`, "Step lists"; Rev 5, F3): the app's list only names it,
+`{"id": "standard", "standard": true}`, and the gate runs the pinned program
+over the whole commit and refuses one whose SHA-256 is not the pinned one. So
+no app holds the rules: there is one copy, an app cannot weaken it or fall
+behind it, and a commit that breaks a rule fails Class A, which means it is
+not compiled, is not given CI and cannot be released. Raising the standard is
+one new version of the check and one changed pin on each machine; every app
+is judged by it on its next run. It needs nothing on the machine but git: no
+Python, no packages. `src/standard/main_test.go` holds that the check passes
+an app laid out as the standard says and names each rule broken, and the race
+(`bench/bench.py`) takes the qualification app through it as the floor on
+every run. T1 and R2 are for review. Not yet in the check: that an app's
+workflow is the shared template byte for byte, and a least version of
+`@rightkit/release`; both wait for RightKit to name them (`CROSS-REPO.md`).
 
 ## 1. The step list (`gate.json` in the commit, G10)
 
