@@ -92,6 +92,36 @@ class TheStandard(unittest.TestCase):
         (self.repo / "app" / "crates" / "core" / "build.rs").write_text('fn main() {\n    println!("cargo:rerun-if-changed=../../../.git/HEAD");\n}\n')
         self.assertEqual(self.broken(), ["B1"])
 
+    def test_cargo_check_beside_clippy_and_a_command_in_two_stages(self):
+        self.steps(lambda cfg: cfg["workspaces"][0]["b"].insert(0, "cargo check --workspace --locked --offline --release"))
+        self.assertEqual(self.broken(), ["S6"])
+        self.steps(lambda cfg: (cfg["workspaces"][0]["b"].pop(0), cfg["workspaces"][0]["b"].append(cfg["workspaces"][0]["build"][0])))
+        self.assertEqual(self.broken(), ["S6"])
+
+    def test_a_compiler_wrapper_anywhere(self):
+        self.steps(lambda cfg: cfg.update(env=["RUSTC_WRAPPER"]))
+        self.assertEqual(self.broken(), ["W1"])
+        self.steps(lambda cfg: cfg.pop("env"))
+        (self.repo / ".github" / "workflows").mkdir(parents=True)
+        (self.repo / ".github" / "workflows" / "other.yml").write_text("on:\n  workflow_dispatch:\njobs:\n  a:\n    steps:\n      - uses: mozilla-actions/sccache-action@v1\n")
+        self.assertEqual(self.broken(), ["W1"])
+
+    def test_the_ci_workflow_is_started_only_by_the_gate(self):
+        good = ("name: CI\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n"
+                "      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs:\n  a:\n    runs-on: x\n")
+        (self.repo / ".github" / "workflows").mkdir(parents=True)
+        workflow = self.repo / ".github" / "workflows" / "ci.yml"
+        self.steps(lambda cfg: cfg.update(ci={"workflow": "ci.yml"}))
+        self.assertEqual(self.broken(), ["C1"])                       # named, and not committed
+        workflow.write_text(good)
+        self.assertEqual(self.broken(), [])
+        workflow.write_text(good.replace("on:\n", "on:\n  push:\n    branches: [main]\n"))
+        self.assertEqual(self.broken(), ["C1"])                       # a push starts it too
+        workflow.write_text(good.replace("      request_id:\n        required: true\n", ""))
+        self.assertEqual(self.broken(), ["C1"])                       # it does not take what the gate sends
+        workflow.write_text(good.replace("on:\n  workflow_dispatch:", "on: [push, workflow_dispatch]\nx:\n  y:"))
+        self.assertEqual(self.broken(), ["C1"])
+
     def test_no_lock_file(self):
         (self.repo / "tools" / "Cargo.lock").unlink()
         subprocess.run(["git", "-C", str(self.repo), "rm", "-q", "--cached", "tools/Cargo.lock"], check=True)

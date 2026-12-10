@@ -15,17 +15,24 @@ through `gate ci` on a two-core Linux machine; the full tables are in
 The qualification app follows every rule here, and is the example to copy:
 `bench/qualapp.py` writes it, its step list included.
 
-**The check.** `standard/check.py` reads an app's committed files and names
-each rule here it breaks (S1, S2, S4, P1, P2, P3, P5, B1, R1), without
-compiling. An app keeps a copy and runs it as a check in its step list, so
-Class A refuses a commit that breaks the standard before anything compiles;
-the qualification app does (`gate-standard/check.py`). Where a machine pins
-the standard check as its floor (`ARCHITECTURE.md`, "Step lists"; Rev 5, F3),
-the list names it as `{"id": "standard", "standard": true}` instead, and the
-gate runs the pinned check over the whole commit; S1 does not apply to that
-entry. The race pins this check that way.
-`standard/test_check.py` holds that it passes that app and names each rule
-broken. T1 and R2 are for review.
+**The check, and how an app is kept to the standard.** `standard/check.py`
+reads an app's committed files and names each rule here it breaks (S1, S2, S4,
+S6, W1, C1, P1, P2, P3, P5, B1, R1), without compiling. It is the standard
+check a machine pins as its floor (`ARCHITECTURE.md`, "Step lists"; Rev 5,
+F3): the app's list only names it, `{"id": "standard", "standard": true}`,
+and the gate runs the pinned copy over the whole commit and refuses a copy
+whose SHA-256 is not the pinned one. So no app holds the rules: there is one
+copy, an app cannot weaken it or fall behind it, and a commit that breaks a
+rule fails Class A, which means it is not compiled, is not given CI and
+cannot be released. Raising the standard is one new version of the check and
+one changed pin on each machine; every app is judged by it on its next run.
+(Until RightKit ships the check and a machine pins it, an app may run a copy
+as an ordinary check, as the qualification app did; a copy can fall behind,
+which is why it is not the standard's way.) `standard/test_check.py` holds
+that the check passes the qualification app and names each rule broken. T1
+and R2 are for review. Not yet in the check: that an app's workflow is the
+shared template byte for byte, and a least version of `@rightkit/release`;
+both wait for RightKit to name them (`CROSS-REPO.md`).
 
 ## 1. The step list (`gate.json` in the commit, G10)
 
@@ -71,6 +78,26 @@ is a `b` step if the app has any.
 given the machine's own variables (paths, home, proxy, certificates) and the
 ones named there, and nothing else from the shell that asked. Two machines and
 a CI runner then build the same thing.
+
+**S6. Nothing is compiled twice.** No `cargo check` in a workspace that runs
+clippy or a build: clippy checks every crate, dependencies included, and
+shares nothing with `cargo check` or with the build. No command in two
+stages. Measured on the qualification app, clippy alone is 38% of a first
+build (`QUALIFICATION-CLAUDE.md`, "The build chain, measured").
+
+**W1. The gate's stand-in is the only compiler wrapper.** No sccache, no
+`RUSTC_WRAPPER`, no `rustc-wrapper` in the step list, in Cargo's config or in
+a workflow. Cargo takes one wrapper and the gate's is it; sccache behind it
+saved the least of the caches measured and is dropped (the owner, 10
+December 2026).
+
+**C1. The workflow named under `"ci"` is started only by the gate.** It is
+committed, has `workflow_dispatch` as its only trigger (no push, no pull
+request, no schedule), and takes the inputs the gate sends: `expected_sha`,
+`expected_tree`, `request_id`. So CI runs for a commit only after Class A and
+the local compile passed for it in the same gate run, and it runs the
+commit's own `gate.json`: the checks that ran locally are the checks that run
+in CI.
 
 ## 2. Cargo settings
 

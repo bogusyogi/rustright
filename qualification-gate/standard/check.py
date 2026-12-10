@@ -12,7 +12,9 @@ breaks the standard before anything compiles:
 It reads the committed files only (git ls-files), prints one line for each
 rule broken, and exits 1 if any is. Exit 0: nothing found. Python 3, no
 packages. Rules it cannot judge from the files (P2's toolchain on the
-machine, T1, R2) are left to review.
+machine, T1, R2) are left to review. Where a machine pins this check as its
+floor, the list only names it ({"id": "standard", "standard": true}) and the
+gate runs the pinned copy: an app then holds no copy that can fall behind.
 """
 import json
 import pathlib
@@ -25,6 +27,8 @@ PROFILE = re.compile(r"^\[profile\.([^\]]+)\]\s*$")
 # Settings that only say what Cargo's release profile already is: they change nothing.
 DEFAULTS = {"panic = \"unwind\"", "opt-level = 3", "lto = false", "codegen-units = 16", "debug = false", "debug = 0",
             "incremental = false", "overflow-checks = false", "debug-assertions = false"}
+WRAPPER = re.compile(r"(?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER")
+CI_INPUTS = ("expected_sha", "expected_tree", "request_id")
 WATCHES_GIT = re.compile(r"""rerun-if-changed=[^"\n]*\.git\b|\bgit\b["',\s]+["']?(rev-parse|describe|log)|GATE_COMMIT""")
 
 
@@ -45,6 +49,25 @@ def profiles(text):
         elif name and line.strip() and not line.strip().startswith("#"):
             found[name].append(" ".join(line.split()))
     return {k: sorted(v) for k, v in found.items()}
+
+
+def triggers(text):
+    """What starts a workflow, and the inputs it takes when asked: the keys under its top-level `on:`."""
+    on, inputs, inside = set(), set(), None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        depth = len(line) - len(line.lstrip())
+        key = line.strip().rstrip(":").strip("'\"")
+        if depth == 0:
+            inside = "on" if line.split(":")[0].strip("'\" ") in ("on", "true") else None
+            if inside and line.split(":", 1)[1].strip():  # on: push   or   on: [push, pull_request]
+                on.update(re.findall(r"[a-z_]+", line.split(":", 1)[1]))
+        elif inside and line.rstrip().endswith(":") and depth == 2:
+            on.add(key)
+        elif inside and line.rstrip().endswith(":") and depth == 6:
+            inputs.add(key)
+    return on, inputs
 
 
 def check(repo):
@@ -112,6 +135,39 @@ def check(repo):
     # P2: the toolchain is pinned.
     if not any(rel.endswith("rust-toolchain.toml") or rel.endswith("rust-toolchain") for rel in files):
         say("P2", "no rust-toolchain.toml committed")
+
+    # S6: nothing is compiled twice. `cargo check` beside clippy or a build type-checks every crate again and
+    # shares nothing with either; the same command in two stages runs twice.
+    for space in steps.get("workspaces", []):
+        seen = {}
+        cmds = [(kind, step if isinstance(step, str) else step.get("cmd", "")) for kind in ("b", "build", "package", "tests") for step in space.get(kind, [])]
+        if any(re.search(r"\bcargo\s+check\b", c) for _, c in cmds) and any(re.search(r"\bcargo\s+(clippy|build)\b", c) for _, c in cmds):
+            say("S6", "workspace %s: `cargo check` runs beside clippy or a build, which check the same crates again" % space.get("id"))
+        for kind, cmd in cmds:
+            if COMPILES.search(cmd) and " ".join(cmd.split()) in seen and seen[" ".join(cmd.split())] != kind:
+                say("S6", "workspace %s: %r runs in %s and again in %s" % (space.get("id"), cmd, seen[" ".join(cmd.split())], kind))
+            seen.setdefault(" ".join(cmd.split()), kind)
+
+    # W1: the gate owns the compiler wrapper. No sccache or other wrapper in the step list, Cargo's config or a workflow.
+    if WRAPPER.search(json.dumps(steps)):
+        say("W1", "gate.json names a compiler wrapper or sccache: the gate's own stand-in is the only wrapper")
+    for rel in sorted(files):
+        if rel.endswith((".cargo/config.toml", ".cargo/config")) or (rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml"))):
+            if WRAPPER.search((repo / rel).read_text(errors="replace")):
+                say("W1", "%s names a compiler wrapper or sccache" % rel)
+
+    # C1: the workflow the third command starts is started by nothing else, and takes what the gate sends.
+    ci = steps.get("ci")
+    if isinstance(ci, dict):
+        rel = ".github/workflows/%s" % ci.get("workflow")
+        if rel not in files:
+            say("C1", "gate.json names the workflow %s, and %s is not committed" % (ci.get("workflow"), rel))
+        else:
+            on, inputs = triggers((repo / rel).read_text(errors="replace"))
+            if on != {"workflow_dispatch"}:
+                say("C1", "%s is started by %s: the gate's `--to ci` is the only thing that starts CI" % (rel, ", ".join(sorted(on - {"workflow_dispatch"})) or "nothing"))
+            if not set(CI_INPUTS) <= inputs:
+                say("C1", "%s does not take the inputs the gate sends: %s" % (rel, ", ".join(i for i in CI_INPUTS if i not in inputs)))
 
     # B1: no build script watches the commit or reads it.
     for rel in sorted(files):
