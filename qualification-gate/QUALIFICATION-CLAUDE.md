@@ -18,6 +18,81 @@ once. Nothing is expected by hand, and no app is involved (G14). A fault is
 fixed in the gate only after the lab fails on it, and then by changing how the
 gate is built, not by adding a case to it. `lab/README.md` has the details.
 
+## Faster than plain Cargo (10 December)
+
+On the owner's words of 10 December ("Faster than plain cargo, cache reused,
+[...] Compare against ssot every step of the way"; `DECISIONS.md`, "The branch
+`qualification/claude`").
+
+**The race** (`bench/bench.py`) builds the qualification app
+(`bench/qualapp.py`: three workspaces, 42 crates from crates.io, one of them
+laid out as a Tauri app) through a series of commits, once through the gate
+and once with plain Cargo in an ordinary checkout, the same commands and the
+same checks on both sides, and times nothing but the requests. Seconds for
+each request:
+
+RACE-TABLES
+
+**Where the gate wins.** A request it has answered before, a commit that
+changes only documents, and any request whose work is already done: it runs
+nothing, where plain Cargo runs every step to find that out. A second app
+with the same dependencies: its crates from crates.io are not compiled
+again (below). An edit in one workspace: the others run nothing.
+
+**Where plain Cargo wins, and why.** On a machine with two cores the gate
+compiles one crate at a time, where plain Cargo uses both: 80% of two cores
+is one (D41). Held to the same number of compiles, plain Cargo took as long
+as the gate or longer on every request (the `budget` column). On four cores
+(budget three) the cold build is even, and every other request is the
+gate's.
+
+**What changed for it.**
+
+1. **A crate from a registry is compiled once for the machine.** A build
+   folder that has compiled nothing (a new workspace, a new app, one `gate
+   trim` removed) is given what one other build folder holds, of the crates
+   its lock file takes from a registry, with their times; Cargo's own
+   fingerprints decide what it uses (`ARCHITECTURE.md`, "Compiled once for the
+   machine"). Each workspace keeps its own folder, so workspaces still build
+   side by side. This is the branch's reading of D4 and D32 together with the
+   ruling of 5 December that workspaces are not run one after the other.
+2. **The race found a fault in that first version,** on the Linux and Windows
+   runners: copying a crate from one folder and its dependency from another.
+   The compiler writes the folder into what it makes, so the same crate built
+   in two folders is two files, and the pair did not fit (E0463). Everything
+   now comes from one folder. A real-Cargo test builds that mismatch and fails
+   on the first version.
+3. **Cargo's lock is taken as Cargo takes it,** while copying, so a Cargo that
+   starts in that folder meanwhile waits instead of failing (Windows).
+
+**What each app rule is worth.** `STANDARD.md` says what an app does to get
+these results. The race was run again with the app breaking one rule, on the
+same machine (two cores, through `gate ci`):
+
+| The app | Cold | Documents only | Edit, one leaf | Edit, one workspace | All requests |
+|---|---:|---:|---:|---:|---:|
+| Keeps the standard | 95.9 | 0.06 | 2.9 | 3.1 | 163 |
+| Every step reads the whole repository (`"reads": ["."]`) | 93.7 | 2.32 | 4.6 | 5.0 | 178 |
+| The frontend's setup step declares no `reads` | 97.3 | 1.92 | 4.5 | 5.1 | 172 |
+| The second workspace keeps a release profile of its own | 109.1 | 0.05 | 2.8 | 3.1 | 179 |
+
+**What a release profile costs to build** (orthic #32: one profile for every
+app, after a benchmark). Plain Cargo at the gate's budget on two cores, the
+app workspace's `cargo test --no-run` and `cargo build`, cold and after an
+edit to the library everything uses (`bench/profiles.py`):
+
+PROFILE-TABLE
+
+How fast each program runs was not measured; the app does too little for
+that to mean anything. The choice is the owner's.
+
+**Not built, because a ruling stands against it.** A repository's very first
+build could go one workspace at a time, so the others start with the first
+one's crates: the `alone` column. On the four-core runner that cold build
+took 44.5 s against 55.3 s together and 55.5 s under plain Cargo. The owner
+ruled on 5 December that workspaces are not run one after the other. It is
+his to say whether a repository's first build is the exception.
+
 ## What the lab found at the starting commit
 
 `58fb676`, 20 seeds of 10 events each, on Linux with two cores, 219 findings:
@@ -124,36 +199,11 @@ with no finding. Twelve kinds of event were also run alone, every step, on
 three seeds: no finding. Killing the runner mid-step gave 4 refusals in 16
 kills at the starting commit and none on this branch.
 
-**Time against plain Cargo.** The two time columns above are totals, and a
-total hides what matters. Split by kind of request, seconds for one request
-on average, gate then plain Cargo:
-
-| Where | Nothing to compile | An edit to one crate | First build, cold |
-|---|---|---|---|
-| Linux runner, budget 3 of 4 cores | 0.15 / 0.63 | 1.8 / 1.4 | 2.4 / 2.0 |
-| macOS runner, budget 2 | 0.5 / 1.7 | 5.9 / 4.5 | 8.0 / 6.3 |
-| Windows runner, budget 3 of 4 cores | 1.1 / 1.4 | 6.4 / 3.4 | 7.2 / 4.5 |
-| Linux local, budget 1 of 2 cores | 0.15 / 0.91 | 4.0 / 2.4 | 6.4 / 3.7 |
-
-"Nothing to compile" is a commit that changes only documents, an empty
-commit, a tag, stray files in the build folder, and the gate replaced by a
-new build of itself.
-
-- Where nothing needs compiling the gate answers from what is stored, and is
-  the faster one on every system.
-- Where something must be compiled the gate is the slower one, by about the
-  same amount for an edit as for a cold build on the same system: about 0.4 s
-  on Linux, 1.5 s on macOS, 3 s on Windows. That reads as a cost for each
-  request and not a cost for each crate, but these workspaces compile in a
-  few seconds, so a cost that grows with the compile would not show here.
-- One request was taken apart on Linux, locally: the steps themselves took
-  about what plain Cargo took for the same commands. The rest was before the
-  jobs started (the checks, the copy of the commit, waiting to be picked up)
-  and about 0.1 s around each job. Windows and macOS were not taken apart.
-- On two cores the budget is one compile at a time (80% of two cores, D41),
-  where plain Cargo uses both. That is the wider gap in the last row.
-
-Not shown: any of this on a real app, where a compile takes minutes.
+**The lab's time columns are not a race.** The lab's referee runs plain
+Cargo's steps and nothing else: no format or lock check, which the gate runs
+first. A fair race is in "Faster than plain Cargo" below; it replaces the
+split by kind of request that stood here, which read the checks as a cost of
+the gate.
 
 **The rest.**
 

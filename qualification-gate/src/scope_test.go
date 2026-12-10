@@ -81,9 +81,10 @@ func TestScopeSize(t *testing.T) {
 	// 10 December 2026, Adrian, to the agent of the branch qualification/claude,
 	// when told that reusing compiled crates between build folders was 28 lines
 	// over: "Don't worry about the cap. Just get the goal met without looping".
-	// Set to 7,200 for that work (DECISIONS.md, "The branch qualification/claude");
-	// it is still a cap.
-	const limit = 7200
+	// Set to 7,300 for that work (DECISIONS.md, "The branch qualification/claude"):
+	// 7,200 first, then 7,300 for a workspace's first build waiting for its
+	// repository's, on his answer of the same day. It is still a cap.
+	const limit = 7300
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

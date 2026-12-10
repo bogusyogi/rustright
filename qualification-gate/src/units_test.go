@@ -273,6 +273,45 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 	}
 }
 
+// A workspace's first build waits while a job of its repository builds and no
+// build folder on the machine is free to copy from, when it takes crates from a
+// registry; once it has built, or with a folder to copy from, it does not wait.
+func TestAWorkspacesFirstBuildWaitsForItsRepositorysJob(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	running := []M{{"id": "job-1", "repo_key": "one", "workspace": "app"}}
+	queue := func(id, rkey, ws string, shares bool) {
+		_ = writeJSON(p("queue", id+".json"), M{"repo_key": rkey, "workspace": ws, "shares_crates": shares})
+	}
+	queue("job-2", "one", "tools", true)
+	_ = os.MkdirAll(p("builds", "one", "target", "app", "release", ".fingerprint"), 0o755) // job-1's, in use
+	if got := nextJob(running); got != "" {
+		t.Fatalf("a first build was started beside its repository's running job, with nothing to copy from: %s", got)
+	}
+	if got := nextJob(nil); filepath.Base(got) != "job-2.json" {
+		t.Fatalf("with nothing running the first build must start: %q", got)
+	}
+	queue("job-3", "two", "tools", true)
+	if got := nextJob(running); filepath.Base(got) != "job-3.json" {
+		t.Fatalf("another repository's first build must not wait: %q", got)
+	}
+	remove(p("queue", "job-3.json"))
+	queue("job-0", "one", "docs", false) // takes nothing from a registry: nothing to share, so it does not wait
+	if got := nextJob(running); filepath.Base(got) != "job-0.json" {
+		t.Fatalf("a workspace that shares no crates must not wait: %q", got)
+	}
+	remove(p("queue", "job-0.json"))
+	_ = os.MkdirAll(p("builds", "two", "target", "lib", "release", ".fingerprint"), 0o755) // another app's, idle
+	if got := nextJob(running); filepath.Base(got) != "job-2.json" {
+		t.Fatalf("with a build folder free to copy from, the first build must not wait: %q", got)
+	}
+	_ = os.RemoveAll(p("builds", "two"))
+	_ = writeJSON(lastBuiltFile("one", "tools"), M{})
+	if got := nextJob(running); filepath.Base(got) != "job-2.json" {
+		t.Fatalf("a workspace that has built before must not wait: %q", got)
+	}
+}
+
 func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	added, ok := editConfig("", true)
@@ -1737,7 +1776,7 @@ func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
 	ensureHome()
 	_ = os.RemoveAll(p("queue"))
 	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
-	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "", "v"); err == nil || id != "" {
+	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "", "v", false); err == nil || id != "" {
 		t.Fatalf("got %q, %v", id, err)
 	}
 }

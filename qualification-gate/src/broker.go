@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -643,13 +644,24 @@ func testsRunning() map[string]bool {
 // nextJob is the oldest queued job whose workspace is free. A job whose
 // workspace is busy does not hold up the jobs behind it.
 func nextJob(running []M) string {
-	busy := testsRunning()
+	busy, building := testsRunning(), map[string]bool{}
 	for _, job := range running {
-		busy[held(job)] = true
+		busy[held(job)], building[str(job, "repo_key")] = true, true
 	}
+	warm, _ := filepath.Glob(p("builds", "*", "target", "*", "release", ".fingerprint"))
+	idle := slices.ContainsFunc(warm, func(dir string) bool { // a build folder that has compiled, and no job uses now
+		ws := filepath.Dir(filepath.Dir(dir))
+		return !busy[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]
+	})
 	for _, id := range namesIn(p("queue"), ".json") {
 		path := p("queue", id+".json")
-		if job := readJSON(path); job != nil && str(job, "repo_key") != "" && busy[held(job)] {
+		job := readJSON(path)
+		rkey := str(job, "repo_key")
+		// A workspace's first build, when it takes crates from a registry, waits while a job of its repository
+		// builds and no build folder on the machine is free to copy from. It then starts with what that job
+		// compiled (seed): the crates they share are compiled once. From its second build on it runs beside the others.
+		first := building[rkey] && truthy(job["shares_crates"]) && !idle && !isFile(lastBuiltFile(rkey, str(job, "workspace")))
+		if job != nil && rkey != "" && (busy[held(job)] || first) {
 			continue
 		}
 		return path

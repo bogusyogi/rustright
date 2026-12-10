@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -266,11 +267,25 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string) (string, error) {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string, shares bool) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
-		"steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce, "class_a_sha256": verdict})
+		"steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce, "class_a_sha256": verdict, "shares_crates": shares})
 	return either(err == nil, id, ""), err
+}
+
+// sharesCrates: does a Cargo.lock in the workspace's folder, or one folder below it, take a crate from a registry?
+func sharesCrates(repo, sha, dir string) bool {
+	base := strings.TrimPrefix(path.Clean("/"+dir), "/") // "" for the repository's own folder
+	names, _ := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha, "--", either(base == "", ".", base))
+	for _, name := range strings.Split(names, "\n") {
+		if rel := strings.TrimPrefix(strings.TrimPrefix(name, base), "/"); path.Base(rel) == "Cargo.lock" && strings.Count(rel, "/") <= 1 {
+			if lock, _ := gitRun(repo, nil, "", "show", sha+":"+name); lockName.MatchString(lock) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
@@ -420,7 +435,7 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 		return out
 	}
 	for _, item := range todo {
-		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict)
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict, sharesCrates(repo, sha, cfg.workspace(item.ws).Dir))
 		if err != nil {
 			return stop("could not queue the job", err)
 		}

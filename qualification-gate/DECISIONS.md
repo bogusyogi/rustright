@@ -248,9 +248,8 @@ govern what the branch does after its first results.
 compiled crates between build folders was 28 lines over the cap.) What follows
 from them on this branch:
 
-- **The cap is 7,200 for this work** (`src/scope_test.go`). G7 stands
-  otherwise: it is still a cap, and the figure is stated. Production Go is
-  7,130 lines.
+- **The cap is 7,300 for this work** (`src/scope_test.go`; 7,200 first). G7
+  stands otherwise: it is still a cap, and the figure is stated.
 - **A build folder that has compiled nothing is given the registry crates
   other build folders hold** (`ARCHITECTURE.md`, "Compiled once for the
   machine"). This is how the branch reads D4 ("One per app") and D32 ("1
@@ -260,13 +259,19 @@ from them on this branch:
   build side by side, and the crates they share are compiled once where the
   folder that holds them is free to copy from. Nothing an app or an
   installation sees changes: no key, no setting, no command.
-- **Not built, because a ruling stands against it:** letting a repository's
-  very first build go alone, so that its other workspaces start with the
-  first one's crates. On a first build today, workspaces that are all new
-  start together and each compiles the shared crates itself. The owner ruled
-  on 5 December: "why would we run them one after the other? [...] It should
-  be token based". The cost of that is measured in
-  `QUALIFICATION-CLAUDE.md`; changing it is his to say.
+- **A workspace's first build may wait for its repository's.** Asked whether
+  a repository's first build may go one workspace first, so the others reuse
+  what it compiled, he answered (10 December):
+
+  > Whatever is the best shape. [...] if 2 building first is better overall
+  > I'm ok with that as long as it's eventually parallelized
+
+  So a workspace that has never built, whose lock file takes crates from a
+  registry, waits while a job of its repository builds and no build folder
+  on the machine is free to copy from; then it starts with what that job
+  compiled. From its second build on it runs beside the others, as ruled on
+  5 December. A workspace that takes nothing from a registry never waits.
+  The cap went to 7,300 for this; production Go is 7,209 lines.
 
 ## The R2.2 rulings that bind the producer
 

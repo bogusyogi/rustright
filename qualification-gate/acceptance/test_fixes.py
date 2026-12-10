@@ -1711,6 +1711,23 @@ class CompiledOnceForTheMachine(t.Base):
         _, compiled = self.built("third")
         self.assertEqual(compiled, ["third"], "what one compiled was compiled again for third")
 
+    def test_a_first_build_goes_first_and_the_rest_reuse_it(self):
+        # Two workspaces of a repository that has never built, asked together on a budget of two:
+        # the second waits for the first and is given what it compiled. Each crate is compiled once.
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
+        self.make_two()
+        self.env["GATE_CORE_SHARE"] = str(2.01 / os.cpu_count())
+        self.start_services()
+        code, reply = self.run_json("b")
+        self.assertEqual(len(reply["jobs"]), 2, reply)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        first, second = sorted(results, key=lambda r: r["started"])
+        self.assertGreaterEqual(second["started"], first["ended"], "the second first build did not wait")
+        compiled = [line.split()[1] for line in self.read(second["steps"][0]["log"]).splitlines() if line.strip().startswith("Compiling ")]
+        self.assertEqual(compiled, [second["workspace"]], "the second workspace compiled the registry crate again")
+
     def test_a_folder_that_has_compiled_is_cargos_and_is_given_nothing(self):
         self.make_two()
         self.start_services()

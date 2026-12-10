@@ -166,6 +166,14 @@ decides nothing about freshness. A unit built with other features, another
 profile or another compiler has another name and is simply not used. A folder
 that has compiled anything is Cargo's from then on and is given nothing more.
 
+A repository's first build would still compile the shared crates once in
+each workspace, because all its folders start empty together. So a
+workspace that has never built, and whose lock file takes crates from a
+registry, waits while a job of its repository builds and no build folder on
+the machine is free to copy from. The running job gets the whole budget
+meanwhile. The waiting workspace then starts with what that job compiled;
+from its second build on it runs beside the others.
+
 What this needs from an app is in `STANDARD.md`: the same release profile and
 the same toolchain across workspaces, and dependencies from the registry and
 not vendored inside the repository (Cargo compiles a crate again when the

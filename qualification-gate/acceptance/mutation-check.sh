@@ -68,6 +68,11 @@ mutate the-workspaces-own-crates-given broker.go 's/\\r?\\nversion = "\[^"\]+"\\
 mutate a-folder-that-has-compiled-given-more broker.go 's/range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {/range others {/' "TestAColdBuildFolderIsGivenWhatOthersCompiled" unit
 mutate copied-from-a-folder-cargo-writes-to broker.go 's/^\t\tif !free { \/\/ not from a folder Cargo is writing to now$/\t\tif !free \&\& false {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate crates-taken-from-two-folders broker.go 's/^\t\treturn \/\/ the one that holds the most of what the workspace needs, and only that one$/\t\t_ = 0/' "TestAColdBuildFolderIsGivenWhatOthersCompiled|CompiledOnceForTheMachine.test_a_crate_and_its_dependency_come_from_the_same_folder" unit
+# A workspace's first build waits for its repository's running job only when it shares registry crates, nothing on the machine is free to copy from, and it has not built before.
+mutate first-build-does-not-wait broker.go 's/(busy\[held(job)\] || first) {/(busy[held(job)] || first \&\& false) {/' "TestAWorkspacesFirstBuildWaitsForItsRepositorysJob|CompiledOnceForTheMachine.test_a_first_build_goes_first_and_the_rest_reuse_it" unit
+mutate first-build-waits-with-a-folder-to-copy broker.go 's/ \&\& !idle \&\& / \&\& (!idle || true) \&\& /' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
+mutate first-build-waits-sharing-nothing broker.go 's/ \&\& truthy(job\["shares_crates"\]) \&\& / \&\& /' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
+mutate built-before-still-waits broker.go 's/ \&\& !isFile(lastBuiltFile(rkey, str(job, "workspace")))$//' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
