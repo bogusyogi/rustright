@@ -119,13 +119,23 @@ CRATES = {ws: reach([n for n, c in GRAPH.items() if c["ws"] == ws] +
 ON_EVERY_COMMIT = [name for name, crate in GRAPH.items() if crate.get("watches_commit")]
 
 
-def affected(crate):
+# What each workspace reads, from the step list: a commit that changes none of
+# it starts no job there, so nothing in it rebuilds, the crates that watch HEAD included.
+READS = {ws["id"]: ws["reads"] for ws in json.loads((pathlib.Path(__file__).resolve().parent / "steps.json").read_text())["workspaces"]}
+
+
+def affected(crate, path):
     """The crate an edit touches, every crate that uses it, and every crate whose
     tests use one of those (its tests rebuild, not what uses it), in each workspace.
-    A new commit also rebuilds the crates that watch HEAD, and what uses them."""
-    hit = reach([crate] + ON_EVERY_COMMIT, USED_BY)
-    hit |= {t for name in hit for t in TESTS_OF.get(name, ())}
-    return {ws: hit & crates for ws, crates in CRATES.items()}
+    A new commit also rebuilds the crates that watch HEAD, and what uses them, in
+    each workspace whose reads the edit (path) changes."""
+    out = {}
+    for ws, crates in CRATES.items():
+        runs = any(path == r or path.startswith(r + "/") for r in READS[ws])
+        hit = reach([crate] + (ON_EVERY_COMMIT if runs else []), USED_BY)
+        hit |= {t for name in hit for t in TESTS_OF.get(name, ())}
+        out[ws] = hit & crates
+    return out
 
 
 def own(crate, value):
@@ -349,7 +359,7 @@ def main():
             jobs = new_jobs(home, known)
             if done.returncode != 0 or not jobs or any(job.get("status") != "pass" for job in jobs):
                 fail("%s: the run did not pass: %r" % (what, [(j.get("workspace"), j.get("status")) for j in jobs]), done, home)
-            expected = affected(crate)
+            expected = affected(crate, path)
             print("%s (%s): pass in %.1f s; affected: %s" % (what, path[len(SAMPLE):], seconds, "; ".join(
                 "%s: %s" % (ws, ", ".join(sorted(names)) or "nothing") for ws, names in sorted(expected.items()))))
             ran = {job["workspace"] for job in jobs}
