@@ -75,7 +75,7 @@ mutate first-build-waits-sharing-nothing broker.go 's/ \&\& truthy(job\["shares_
 mutate built-before-still-waits broker.go 's/ \&\& !isFile(lastBuiltFile(rkey, str(job, "workspace")))$//' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
-mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
+mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[str(job, "repo_key")\] = true, true$/\t\tbuilding[str(job, "repo_key")] = true/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served
 mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' Integrity.test_a_build_step_that_changes_the_commits_files_fails
 # The consolidation of 5 December 2026: guarantees ported from GPT's and Gemini's gates.

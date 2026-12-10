@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -30,7 +31,9 @@ func ownTree(c *exec.Cmd) *procTree {
 func (t *procTree) adopt(c *exec.Cmd) bool { return true }
 
 // procOf is the process that started pid (or 0) and pid's program name.
-// Linux has both in /proc; macOS answers through ps.
+// Linux has both in /proc; macOS answers through ps, once for every process: the
+// processes that ask (the stand-ins) live for one compile, and a ps for each
+// step up the tree cost more than the compile on a small crate.
 func procOf(pid int) (int, string) {
 	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
 		head, tail, _ := strings.Cut(string(raw), " (")
@@ -42,11 +45,22 @@ func procOf(pid int) (int, string) {
 		}
 		return 0, ""
 	}
-	out, _ := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
-	ppid, name, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-	n, _ := strconv.Atoi(ppid)
-	return n, strings.TrimSpace(name)
+	row := psTable()[pid]
+	n, _ := strconv.Atoi(row[0])
+	return n, row[1]
 }
+
+var psTable = sync.OnceValue(func() map[int][2]string {
+	out, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,comm=").Output()
+	table := map[int][2]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) >= 3 {
+			pid, _ := strconv.Atoi(f[0])
+			table[pid] = [2]string{f[1], strings.Join(f[2:], " ")}
+		}
+	}
+	return table
+})
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { endGroup(c.Process.Pid) }
 
