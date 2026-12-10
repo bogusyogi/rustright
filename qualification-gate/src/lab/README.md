@@ -11,8 +11,8 @@ it needs no expected results written by hand. Plain Cargo is the referee.
 
 ## How it works
 
-For one seed, `lab.py` makes a random Rust repository (`world.py`) and a random
-list of events. Each event is done twice:
+For one seed, `lab.go` makes a random Rust repository (`world.go`) and a random
+list of events (`events.go`). Each event is done twice:
 
 - **the referee**: plain Cargo, in an ordinary checkout that is moved from
   commit to commit and keeps its build folder. Each workspace has a checkout of
@@ -98,10 +98,13 @@ broker`); the rest use one process per request (`gate ci`).
 
 ```
 cd qualification-gate/src && go build -o gate .
-python3 ../lab/lab.py --gate ./gate --seeds 1-20 --events 10
+go run ./lab --gate ./gate --seeds 1-20 --events 10
 ```
 
-It needs Go, Python 3, Git, CMake and a Rust toolchain with clippy and rustfmt.
+It needs Go, Git, CMake and a Rust toolchain with clippy and rustfmt. (The
+lab was Python until 11 December 2026. It is Go now, as the gate and its tests
+are. A seed does not make the world it made in Python: the two draw their
+numbers differently.)
 A seed takes about a minute on two cores. Exit 0: every seed held. Exit 1:
 findings, each printed with its seed, step and event. Exit 2: the lab itself
 broke, which is a fault in the lab and not a finding about the gate.
@@ -109,7 +112,7 @@ broke, which is a fault in the lab and not a finding about the gate.
 A finding replays with its seed:
 
 ```
-python3 ../lab/lab.py --gate ./gate --seed 18 --events 10 --keep
+go run ./lab --gate ./gate --seed 18 --events 10 --keep
 ```
 
 `--keep` leaves the seed's folder (the repository, both sides' build folders,
@@ -121,6 +124,16 @@ A fault found anywhere, on an app or by a reviewer, is added here as an event
 or as a shape in the worlds, never as an expected result. Once it is an event
 it is tried against every world and in every order from then on. A finding
 that cannot be made to fail here is not yet a finding about the gate.
+
+## What it has found
+
+- **11 December 2026, seed 5 of the Go lab.** A declared variable changed on a
+  commit the gate's copy had to move to. The setup step ran again, as it
+  must, but the gate had removed what the step left before it ran. The step
+  wrote the same bytes with a new time, and Cargo compiled the crate that
+  embeds the file. Plain Cargo compiled nothing. Fixed in `setup.go`: what a
+  setup step left goes on a move only when the step's inputs differ; held by
+  `TestSetupThatRunsAgainForAVariableRunsOverWhatItLeft` and two mutations.
 
 ## What the lab does not do
 

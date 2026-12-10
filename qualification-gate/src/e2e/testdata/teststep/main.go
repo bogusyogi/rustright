@@ -271,6 +271,15 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "bundle":
+		// bundle <ledger> <src> <out>: a careful build tool. It writes <out> only when what <src> holds differs.
+		appendEvent(args[0], map[string]any{"kind": "setup", "name": "bundle", "at": nowSec()})
+		text, err := os.ReadFile(args[1])
+		if old, _ := os.ReadFile(args[2]); err != nil || (string(old) != string(text) && os.WriteFile(args[2], text, 0o644) != nil) {
+			fmt.Println("bundle could not write:", err)
+			os.Exit(1)
+		}
+		return
 	case "needs":
 		// needs <file>: fails unless the file is there
 		if len(args) < 1 {

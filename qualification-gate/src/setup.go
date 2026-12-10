@@ -53,12 +53,15 @@ func setupCopyProblem(repo, sha, src, index string) string {
 
 // setupKeep is what setup left in a copy that a move to sha keeps: what
 // each step whose inputs sha leaves alone produced or declared, from the
-// copy's root. The rest goes, and the steps that made it run again.
-func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string, ctx Context) (out []string) {
-	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
+// copy's root. The rest goes, and the steps that made it run again. A step
+// that runs again for another reason (a declared variable, a toolchain) runs
+// over what it left, as it does when the commit is the same: a file it does
+// not rewrite keeps its time, and Cargo compiles nothing for it.
+func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string) (out []string) {
+	reads, err := setupKeys(repo, sha, steps, ownerID, Context{})
 	for n, step := range steps {
 		mark := readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1)))
-		if err == nil && mark != nil && str(mark, "key") == keys[n] {
+		if err == nil && mark != nil && str(mark, "reads") == reads[n] {
 			made, _ := stringList(mark["produced"])
 			for _, rel := range append(made, step.Outputs...) {
 				out = append(out, filepath.ToSlash(filepath.Join(dir, rel)))
@@ -119,6 +122,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 	timeoutS int, ownerID string, ctx Context, onStart func(int), verifyCopy func() string) ([]M, bool) {
 	report := []M{}
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
+	reads, _ := setupKeys(repo, sha, steps, ownerID, Context{})
 	if err != nil {
 		return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false,
 			"tail": err.Error()}}, false
@@ -154,7 +158,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 						made = append(made, name)
 					}
 				}
-				if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made}); err != nil {
+				if err := writeJSON(mark, M{"key": keys[n], "reads": reads[n], "commit": sha, "outputs": outputs, "produced": made}); err != nil {
 					problem = "could not persist setup evidence: " + err.Error()
 				} else {
 					// A rerun with no declared outputs cannot prove that downstream

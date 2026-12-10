@@ -65,7 +65,7 @@ jobs:
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
-        run: python3 qualification-gate/lab/lab.py --gate "${{ steps.gate.outputs.bin }}" --seeds "1-12" --events 10 --work "$RUNNER_TEMP/lab"
+        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --seeds "1-12" --events 10 --work "$RUNNER_TEMP/lab"
       # The same commits and the same commands under plain Cargo and through
       # the gate, on an app with real dependencies. It fails only if the gate
       # does not pass a request plain Cargo passes; the times are printed. The app is held to the app standard by

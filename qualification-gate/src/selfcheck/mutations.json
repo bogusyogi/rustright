@@ -1317,8 +1317,8 @@
   "file": "setup.go",
   "changes": [
    {
-    "old": "\t\tif err == nil && mark != nil && str(mark, \"key\") == keys[n] {",
-    "new": "\t\tif false && err == nil && mark != nil && str(mark, \"key\") == keys[n] {"
+    "old": "\t\tif err == nil && mark != nil && str(mark, \"reads\") == reads[n] {",
+    "new": "\t\tif false && err == nil && mark != nil && str(mark, \"reads\") == reads[n] {"
    }
   ],
   "where": "e2e",
@@ -2299,5 +2299,36 @@
   ],
   "expect": "that is not true or false",
   "why": "The owner, 10 December: check and compile, \"one of them duplicates the other\"; adopted behind a per-workspace switch. The switch is true or false."
+ },
+ {
+  "name": "setup-left-removed-when-only-a-variable-changed",
+  "file": "setup.go",
+  "changes": [
+   {
+    "old": "\treads, _ := setupKeys(repo, sha, steps, ownerID, Context{})",
+    "new": "\treads, _ := setupKeys(repo, sha, steps, ownerID, ctx)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestSetupThatRunsAgainForAVariableRunsOverWhatItLeft"
+  ],
+  "expect": "the step ran over nothing",
+  "why": "Found by the lab, 11 December (seed 5 of the Go lab): a declared variable changed on a commit the copy moved to, what a setup step left was removed before it ran again, and Cargo compiled what plain Cargo did not."
+ },
+ {
+  "name": "setup-left-kept-when-its-inputs-changed",
+  "file": "setup.go",
+  "changes": [
+   {
+    "old": "\t\tif err == nil && mark != nil && str(mark, \"reads\") == reads[n] {",
+    "new": "\t\tif err == nil && mark != nil && reads != nil {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestSetupRerunsOnlyWhenWhatItReadsChanges"
+  ],
+  "why": "What a setup step left for other inputs is not the commit's: it goes when the copy moves."
  }
 ]

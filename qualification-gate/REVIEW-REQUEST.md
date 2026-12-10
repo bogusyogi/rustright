@@ -58,7 +58,8 @@ In a `GATE_HOME` of its own, the installed gate left alone:
    Go. `CROSS-CHECK.md` section 3 says which class went to which file.)
 2. `go run ./selfcheck mutations` in `qualification-gate/src`: every fix
    broken in a copy of the source, and its Go test must fail.
-3. `python lab/lab.py --gate <gate> --seeds 1-12 --events 10`, and
+3. `go run ./lab --gate <gate> --seeds 1-12 --events 10` in
+   `qualification-gate/src`, and
    `python bench/bench.py --gate <gate> --sides ci,resident,plain,budget`.
    On the Dell the budget is 80% of the cores: the race there is the first
    measurement of this gate at 80% on a machine with many cores.

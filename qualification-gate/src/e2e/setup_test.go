@@ -152,3 +152,59 @@ func TestSetupAStepThatChangesACommittedFileFailsClassA(t *testing.T) {
 		t.Fatalf("a setup step rewrote a committed file so that the check would pass: %d %s", code, said)
 	}
 }
+
+// Found by the lab on 11 December 2026 (seed 5 of the Go lab). A setup step ran again for a reason that is not
+// its inputs (a declared variable changed) on a commit the copy had to move to. The gate removed what the step
+// had left before it ran, so a careful tool wrote the same bytes again with a new time, and Cargo compiled every
+// crate that embeds the file. Plain Cargo, in a checkout that keeps its files, compiled nothing. What a step left
+// is removed on a move only when its inputs differ.
+func TestSetupThatRunsAgainForAVariableRunsOverWhatItLeft(t *testing.T) {
+	b := newBox(t)
+	b.write("web.txt", "the bundle\n")
+	b.write("ws1/src.txt", "one\n")
+	b.write("notes.md", "one\n")
+	b.writeConfig(map[string]any{
+		"env":    []string{"FLAVOUR"},
+		"checks": []map[string]any{{"id": "ok", "reads": []string{"ws1"}, "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{
+			"id": "ws1", "dir": "ws1", "reads": []string{"ws1", "web.txt"},
+			"setup": []map[string]any{{"cmd": stepCmd("bundle", b.ledger, "../web.txt", "dist.txt"), "reads": []string{"web.txt"}, "outputs": []string{"dist.txt"}}},
+			"b":     []string{stepCmd("needs", "dist.txt"), stepCmd("step", b.ledger, "ws1-b", "src.txt")},
+		}},
+	})
+	b.commit("a setup step that writes only what changed")
+	b.env["FLAVOUR"] = "a"
+	if code, reply := b.ciJSON("b"); code != 0 || reply["final"] != "pass" {
+		t.Fatalf("the first build: %v", reply)
+	}
+	found, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "ws", "ws1", "src", "ws1", "dist.txt"))
+	if len(found) != 1 {
+		t.Fatalf("what the setup step left: %v", found)
+	}
+	left, _ := os.Stat(found[0])
+	stamp := func() string { info, _ := os.Stat(found[0]); return fmt.Sprint(info.ModTime().UnixNano()) }
+
+	// another commit, nothing the step reads changed, and the declared variable differs: the step runs again
+	b.write("notes.md", "two\n")
+	b.commit("documents")
+	b.env["FLAVOUR"] = "b"
+	if code, reply := b.ciJSON("b"); code != 0 || reply["final"] != "pass" {
+		t.Fatalf("the variable changed on a new commit: %v", reply)
+	}
+	if got := setupsRun(b); got != "bundle bundle" {
+		t.Fatalf("the setup step must run again for the variable; it ran: %s", got)
+	}
+	if got := stamp(); got != fmt.Sprint(left.ModTime().UnixNano()) {
+		t.Fatalf("the step ran over nothing: what it left was removed first, and the same bytes have a new time")
+	}
+
+	// a commit that changes what the step reads: what it left goes, and the new bundle is the commit's
+	b.write("web.txt", "another bundle\n")
+	b.commit("the bundle's source")
+	if code, reply := b.ciJSON("b"); code != 0 || reply["final"] != "pass" {
+		t.Fatalf("the step's input changed: %v", reply)
+	}
+	if raw, _ := os.ReadFile(found[0]); string(raw) != "another bundle\n" || stamp() == fmt.Sprint(left.ModTime().UnixNano()) {
+		t.Fatalf("after its input changed the step left %q", raw)
+	}
+}

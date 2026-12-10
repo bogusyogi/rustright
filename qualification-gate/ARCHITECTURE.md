@@ -352,9 +352,10 @@ end on it until it has a result.
 
 ## Tests
 
-- `lab/`: the referee. The gate against plain Cargo on random repositories and
-  random events, with nothing expected by hand; `lab/README.md` says what it
-  holds the gate to and how a failing seed is replayed.
+- `src/lab/` (Go, `go run ./lab --gate <gate>`): the referee. The gate against
+  plain Cargo on random repositories and random events, with nothing expected
+  by hand; `src/lab/README.md` says what it holds the gate to and how a
+  failing seed is replayed.
 - `src/*_test.go`: unit tests, and a scope test that pins the commands, the
   settings and the size of the source.
 - `acceptance/`: tests that drive the built program with real Git and real

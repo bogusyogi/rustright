@@ -197,7 +197,7 @@ too, that is a one-line change.
 
 (9 December 2026, 20:01 ICT, orchestration chat; G13 in the owner's record.)
 Building through the gate was never the test. These three are what the gate is
-held to, and `lab/README.md` says how each is measured from outside the gate.
+held to, and `src/lab/README.md` says how each is measured from outside the gate.
 
 ### G14. Apps are standardised to the gate
 

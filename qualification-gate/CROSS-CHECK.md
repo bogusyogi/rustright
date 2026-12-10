@@ -72,7 +72,7 @@ own branch. Read from commit subjects and the code they name; not run here.
 
 ## 3. Left open for the owner or the consolidation
 
-- **The line cap.** Rev 5 keeps G7's 7,100. The gate is 7,202 lines after
+- **The line cap.** Rev 5 keeps G7's 7,100. The gate is 7,213 lines after
   the review's fixes and its test allows 7,250, raised on purpose on 11
   December with the reason written beside it. The owner told this branch the
   cap does not apply to it; Gemini holds 7,100 for the merge to `main` and
@@ -237,12 +237,20 @@ own branch. Read from commit subjects and the code they name; not run here.
   (cold, the same again, six edits, checked against the disk); the one
   mutation that named the sample is caught by it, with the words it must
   fail with.
-- **Python that is left:** `lab/lab.py` with `world.py` (random
-  repositories, the gate held to plain Cargo), `bench/` (the race, the
-  qualification app's writer, the build-chain measurement) and
-  `sample-app/generate.py` (wrote the committed sample; not run by
-  anything). The owner's ruling was Go "unless Python is absolutely
-  necessary", and none of these is necessary in Python, only already
-  written: the lab is next. No machine that only builds apps needs Python
-  for the gate any more; these three run only where the gate itself is
+- **The lab is Go since 11 December** (`src/lab`: `lab.go`, `world.go`,
+  `events.go`, with `shim.rs`; `go run ./lab --gate <gate>`). Every one of
+  the twenty events ran in the first 24 seeds. Seed 5 found a fault the
+  Python lab's seeds had not reached: a declared variable changed on a
+  commit the copy had to move to, the gate removed what a setup step had
+  left before running it again, and Cargo compiled a crate plain Cargo left
+  alone. Fixed in `setup.go` (what a step left goes on a move only when the
+  step's inputs differ), with a test and two mutations. The world's
+  frontend step is a script for each shell now, named by `systems`, in
+  place of a Python script.
+- **Python that is left:** `bench/` (the race, the qualification app's
+  writer, the build-chain measurement) and `sample-app/generate.py` (wrote
+  the committed sample; not run by anything). The owner's ruling was Go
+  "unless Python is absolutely necessary", and none of these is necessary
+  in Python, only already written: the race is next. No machine that only builds apps needs Python
+  for the gate any more; these run only where the gate itself is
   qualified.

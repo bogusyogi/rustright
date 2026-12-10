@@ -16,7 +16,7 @@ random events, does each event with plain Cargo and with the gate, and
 compares what was compiled, what was handed on and how many compiles ran at
 once. Nothing is expected by hand, and no app is involved (G14). A fault is
 fixed in the gate only after the lab fails on it, and then by changing how the
-gate is built, not by adding a case to it. `lab/README.md` has the details.
+gate is built, not by adding a case to it. `src/lab/README.md` has the details.
 
 ## Faster than plain Cargo, the merged gate after the review (11 December)
 
