@@ -93,6 +93,14 @@ own branch. Read from commit subjects and the code they name; not run here.
   none reused, and nothing is noted. Under row 1 this costs a line in the log,
   not a wrong build, but the log is now the only signal: for Gemini's review.
   The mutation is taken out of the script and named here.
+- **`gate ci` counts zero checks in its plain answer.** Found 11 December,
+  taking this repository through its own gate: the line reads "Class A: 0
+  checks, 0 cached, 0 ran, 0 failed" above "ran class-a". The check ran and
+  the `--json` answer has the right counts. `cli.go` reads the counts as a
+  map; inside `gate ci` they are still the `ClassACounts` value, never
+  having been through JSON as they are in `gate run`. One line, plain
+  output only; left for after the review so the source under review does
+  not move.
 - **The acceptance tests are Go (11 December).** `acceptance/test_gate.py`,
   `test_fixes.py` and `test_review_regressions.py` are ported whole and
   deleted: every case that held on the merged gate passes in Go against
