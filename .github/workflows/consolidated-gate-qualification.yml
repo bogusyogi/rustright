@@ -73,6 +73,10 @@ jobs:
       - name: A fair race with plain Cargo on the qualification app
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: python3 qualification-gate/bench/bench.py --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench" --sides ci,resident,plain,budget
+      # The same app with "one_pass" on each workspace and no clippy step: lint and compile in one go, on both sides.
+      - name: The same race in one pass (lint while compiling)
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: python3 qualification-gate/bench/bench.py --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench-one-pass" --one-pass --sides ci,plain
 
   mutation:
     # The three mutations held by two jobs compiling at once, as a sample of the whole script; the machine that

@@ -300,8 +300,9 @@ fn main() {
     put("gate.json", json.dumps(steps(), indent=1) + "\n")
 
 
-def steps():
-    """The step list, as STANDARD.md says an app writes it."""
+def steps(one_pass=False):
+    """The step list, as STANDARD.md says an app writes it. With one_pass, as it says a one-pass app writes it:
+    no clippy step, and every crate compiled by clippy's own compiler."""
     # The standard's own check, as the standard says an app has it: named, and run by the gate as the machine pins it.
     checks = [{"id": "standard", "standard": True}]
     spaces = []
@@ -314,6 +315,8 @@ def steps():
                  "b": ["cargo clippy %s --all-targets -- -D warnings" % flags, "cargo test %s --no-run" % flags],
                  "build": ["cargo build %s" % flags],
                  "tests": ["cargo test %s --no-fail-fast %s--bins --tests" % (flags, "--lib " if ws == "app" else "")]}
+        if one_pass:
+            space["one_pass"], space["b"] = True, space["b"][1:]
         if ws == "app":
             space["package"] = [{"cmd": "cmake -P pack.cmake", "outputs": ["package"]}]
         if ws == "desk":

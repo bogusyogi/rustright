@@ -51,7 +51,7 @@ import qualapp  # noqa: E402
 
 REQUESTS = ("cold", "again", "docs", "leaf", "root", "tools", "front", "both", "second")
 CLEAN = {"RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC_WRAPPER", "RUSTC", "CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "CARGO_INCREMENTAL",
-         "CARGO_ENCODED_RUSTFLAGS", "MAKEFLAGS", "CARGO_MAKEFLAGS", "GATE_HOME"}
+         "CARGO_ENCODED_RUSTFLAGS", "MAKEFLAGS", "CARGO_MAKEFLAGS", "GATE_HOME", "RUSTC_WORKSPACE_WRAPPER", "CLIPPY_ARGS"}
 OWN = re.compile(r"(const OWN: u64 = )(\d+);")
 
 
@@ -68,11 +68,11 @@ def must(cmd, cwd=None, env=None, shell=False):
 
 
 class Bench:
-    def __init__(self, gate, work, weight, standard):
+    def __init__(self, gate, work, weight, standard, one_pass=False):
         self.gate, self.work, self.weight = str(pathlib.Path(gate).resolve()), pathlib.Path(work), weight
         self.FLOOR = [str(pathlib.Path(standard).resolve())]
         self.repo = self.work / "qual"
-        self.steps = qualapp.steps()
+        self.steps, self.one_pass = qualapp.steps(one_pass), one_pass
         self.shas, self.procs, self.budget = {}, {}, 0
 
     def env(self, **more):
@@ -164,6 +164,8 @@ class Bench:
                 must(check["cmd"], ref / check.get("dir", "."), self.env(**more), shell=True)
         for space in self.steps["workspaces"]:
             env = self.env(CARGO_TARGET_DIR=str(self.work / side / ("target-two" if second else "target") / space["id"]), **more)
+            if self.one_pass:  # plain Cargo lints in the same pass too: the same work on both sides
+                env.update(RUSTC_WORKSPACE_WRAPPER="clippy-driver", CLIPPY_ARGS="-Dwarnings__CLIPPY_HACKERY__")
             for kind in ("setup", "b", "build", "package", "tests"):
                 for step in space.get(kind, []):
                     at = time.time()
@@ -301,6 +303,8 @@ def main():
     parser.add_argument("--sides", default="ci,resident,plain,budget")
     parser.add_argument("--breach", choices=["reads-all", "own-profile", "setup-unread"],
                         help="the app breaks one rule of STANDARD.md, to measure what that rule is worth")
+    parser.add_argument("--one-pass", action="store_true",
+                        help="the app says one_pass: no clippy step, lint while compiling (plain Cargo does the same)")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--report")
     args = parser.parse_args()
@@ -313,7 +317,7 @@ def main():
         standard = str(pathlib.Path(tempfile.mkdtemp(prefix="gate-standard-")) / ("gate-standard" + (".exe" if os.name == "nt" else "")))
         must(["go", "build", "-trimpath", "-o", standard, "./standard"], pathlib.Path(__file__).resolve().parent.parent / "src",
              dict(os.environ, GOFLAGS="-buildvcs=false"))
-    bench = Bench(args.gate, work, args.weight, standard)
+    bench = Bench(args.gate, work, args.weight, standard, args.one_pass)
     bench.breach = args.breach
     bench.make()
     sides = [s for s in args.sides.split(",") if s]

@@ -554,3 +554,49 @@ func TestStandIn100CratesTwoRootsChangedTwentyRebuild(t *testing.T) {
 	expect("(20, 80)", "two roots changed") // the two, and the eighteen that depend on them
 	s.nothingNoted(t)
 }
+
+func TestStandInOnePassLintsWhileItCompiles(t *testing.T) {
+	// The owner, 10 December: check and compile, "one of them duplicates the other". Measured: the clippy step is
+	// about 38% of a first build. A workspace that says "one_pass" has no clippy step: every crate of it is
+	// compiled by clippy's own compiler, which lints and compiles in one go. What clippy refuses is still refused.
+	s := newStandinBox(t)
+	if code, _, _ := s.cargo(nil, "clippy", "--version"); code != 0 {
+		t.Skip("clippy is not installed")
+	}
+	s.ws()["one_pass"] = true
+	s.ws()["b"] = []any{"cargo test --workspace --locked --release --no-run"}
+	s.ws()["build"] = []any{"cargo build --workspace --locked --release"}
+	s.ws()["tests"] = []any{"cargo test --workspace --locked --release --lib --bins --tests"}
+	s.recommit("one pass")
+	s.startServices()
+	first := s.build(t)
+	if first["status"] != "pass" || stepNamed(first, "test:1")["status"] != "pass" { // the tests compiled nothing
+		t.Fatalf("the first build in one pass: %v", first)
+	}
+	s.answeredFromStore(t)
+	// a lint only clippy has: the compile step refuses it, with no clippy step in the list
+	s.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\npub fn lint_me(v: &Vec<u8>) -> usize {\n    v.len()\n}\n")
+	s.commit("what clippy refuses")
+	code, result := s.attempt(t, "build")
+	tail, _ := stepNamed(result, "b:1")["tail"].(string)
+	if code == 0 || result["status"] != "fail" || !strings.Contains(tail, "ptr_arg") {
+		t.Fatalf("a clippy lint in a one-pass workspace: %d %v\n%s", code, result["status"], tail)
+	}
+	s.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\npub fn lint_me(v: &[u8]) -> usize {\n    v.len()\n}\n")
+	s.commit("as clippy wants it")
+	s.build(t)
+	s.answeredFromStore(t)
+	// the switch is in the steps' keys: turned off, the workspace is built the plain way, not answered from the store
+	s.ws()["one_pass"] = false
+	s.recommit("the plain way again")
+	if _, reply := s.runJSON("build"); reply["status"] != "queued" {
+		t.Fatalf("with the switch turned off the one-pass build was taken for the plain one: %v", reply)
+	} else if code, results := s.waitJobs(reply); code != 0 {
+		t.Fatalf("the plain build: %v", results)
+	}
+	s.ws()["one_pass"] = "yes"
+	s.recommit("not a switch")
+	if _, reply := s.runJSON("build"); reply["status"] != "bad-config" {
+		t.Fatalf("'one_pass' that is not true or false: %v", reply)
+	}
+}

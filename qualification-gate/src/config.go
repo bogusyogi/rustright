@@ -60,6 +60,7 @@ type Workspace struct {
 	Dir      string   `json:"dir"`
 	Reads    []string `json:"reads"`
 	TimeoutS int      `json:"timeout_s"`
+	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
 	Setup    []Step   `json:"setup"`
 	B        []Step   `json:"b"`
 	Build    []Step   `json:"build"`
@@ -388,8 +389,11 @@ func parseConfig(text, name string) (*Config, error) {
 		if len(b) == 0 {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")
 		}
+		if _, isBool := item["one_pass"].(bool); item["one_pass"] != nil && !isBool {
+			problems = append(problems, where+": 'one_pass' must be true or false")
+		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
-			ID: id, Dir: dir,
+			ID: id, Dir: dir, OnePass: item["one_pass"] == true,
 			Reads:    parseReads(item["reads"], where, &problems),
 			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
 			Setup:    parseSteps(item["setup"], where+".setup", &problems),

@@ -134,6 +134,16 @@ own branch. Read from commit subjects and the code they name; not run here.
   `--json` answers were right and are unchanged. Fourteen lines of `cli.go`,
   each held by a test and a mutation. These and the review's fixes above are
   the only changes to the gate's source since `b7fa939`.
+- **One pass, behind a per-workspace switch (11 December).** The owner's
+  ruling of 10 December ("1,2 as recommended"), built after the review's
+  blocking findings were fixed: `"one_pass": true` on a workspace, nine
+  lines of gate source (`config.go`, `broker.go`, `pipeline.go`), an
+  end-to-end test with real Cargo and clippy
+  (`TestStandInOnePassLintsWhileItCompiles`), three mutations, rule S8 in
+  the standard, S7 in the standard's check for a clippy step beside it, and
+  the race run a second time with the switch on. It is a separate commit
+  after `86b063a`, so the second look at the review's fixes does not have
+  to read it. The kache race is the one thing still parked.
 - **Green on Windows and macOS after the review's fixes (11 December).** CI
   run 48662060973 at `86b063a`, started by `gate ci . --to ci` after Class A,
   the compile and every test had passed on the cloud machine: on each system

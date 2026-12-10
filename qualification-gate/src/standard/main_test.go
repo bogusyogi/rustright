@@ -266,6 +266,14 @@ func TestCargoCheckBesideClippyAndACommandInTwoStages(t *testing.T) {
 	a.expect("[S7]", "the same command in two stages")
 }
 
+func TestOnePassAndAClippyStepLintTwice(t *testing.T) {
+	a := newApp(t)
+	a.steps(func(cfg map[string]any) { workspace(cfg, 0)["one_pass"] = true })
+	a.expect("[S7]", "one_pass beside a clippy step")
+	a.steps(func(cfg map[string]any) { workspace(cfg, 0)["b"] = workspace(cfg, 0)["b"].([]any)[1:] })
+	a.expect("[]", "one_pass with no clippy step")
+}
+
 func TestACompilerWrapperAnywhere(t *testing.T) {
 	a := newApp(t)
 	a.steps(func(cfg map[string]any) { cfg["env"] = []string{"RUSTC_WRAPPER"} })

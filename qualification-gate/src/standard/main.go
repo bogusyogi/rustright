@@ -26,6 +26,7 @@ var (
 	compiles     = regexp.MustCompile(`\bcargo\s+(build|test|clippy|check|doc|rustc)\b`)
 	cargoCheck   = regexp.MustCompile(`\bcargo\s+check\b`)
 	clippyOrMake = regexp.MustCompile(`\bcargo\s+(clippy|build)\b`)
+	cargoClippy  = regexp.MustCompile(`\bcargo\s+clippy\b`)
 	profileTable = regexp.MustCompile(`^\[profile\.([^\]]+)\]\s*$`)
 	wrapper      = regexp.MustCompile(`(?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER`)
 	vendoredDir  = regexp.MustCompile(`directory\s*=\s*"([^"]+)"`)
@@ -142,6 +143,7 @@ type stepList struct {
 	} `json:"checks"`
 	Workspaces []struct {
 		ID      string            `json:"id"`
+		OnePass bool              `json:"one_pass"`
 		Dir     string            `json:"dir"`
 		Reads   []string          `json:"reads"`
 		Setup   []json.RawMessage `json:"setup"`
@@ -321,6 +323,11 @@ func check(repo string) ([]string, error) {
 		}
 		if checks && others {
 			say("S7", "workspace %s: `cargo check` runs beside clippy or a build, which check the same crates again", ws.ID)
+		}
+		for _, c := range commands[ws.ID] {
+			if ws.OnePass && cargoClippy.MatchString(c.cmd) {
+				say("S7", "workspace %s: 'one_pass' lints while it compiles, and %q lints the same crates again", ws.ID, c.cmd)
+			}
 		}
 		seen := map[string]string{}
 		for _, c := range commands[ws.ID] {

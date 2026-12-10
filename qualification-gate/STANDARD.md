@@ -85,6 +85,17 @@ shares nothing with `cargo check` or with the build. No command in two
 stages. Measured on the qualification app, clippy alone is 38% of a first
 build (`QUALIFICATION-CLAUDE.md`, "The build chain, measured").
 
+**S8. A workspace may lint while it compiles: `"one_pass": true`, and then no
+clippy step.** The gate has Cargo compile every crate of the workspace with
+clippy's own compiler, warnings refused, in every step of it. The lint is
+not skipped: what clippy refuses fails the compile step. The switch is one
+workspace's, so an app can turn it on one workspace at a time, and it is in
+the steps' keys, so a workspace built one way is never taken for the other.
+A clippy step beside it lints the same crates again and breaks S7. (The
+owner, 10 December: check and compile, "one of them duplicates the other";
+adopted behind a switch. Its measured gain through the gate is in
+`QUALIFICATION-CLAUDE.md`.)
+
 **W1. The gate's stand-in is the only compiler wrapper.** No sccache, no
 `RUSTC_WRAPPER`, no `rustc-wrapper` in the step list, in Cargo's config or in
 a workflow. Cargo takes one wrapper and the gate's is it; sccache behind it

@@ -98,6 +98,11 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
   a build must not. A variable a build needs is named under `"env"` in the step
   list. Its value is then passed on, and it is part of every cache key, so a
   change to it is a planned rebuild and not a surprise.
+- **One pass.** A workspace that says `"one_pass": true` is linted while it
+  is compiled: in every step of it the gate sets Cargo's workspace wrapper to
+  clippy's own compiler, with warnings refused, behind the gate's stand-in.
+  Such a workspace has no clippy step. The switch is in its steps' keys
+  (`STANDARD.md`, S8).
 
 ## The exact commit, in the gate's own copy
 

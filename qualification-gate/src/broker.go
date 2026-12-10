@@ -345,6 +345,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if wrapper != "" {
 		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 	}
+	if ws.OnePass { // every step of the workspace, the tests too: Cargo must find in each what the others built
+		env["RUSTC_WORKSPACE_WRAPPER"], env["CLIPPY_ARGS"] = "clippy-driver", "-Dwarnings__CLIPPY_HACKERY__"
+	}
 	report, failed := []M{}, false
 	anyRun := false
 	for _, step := range steps {

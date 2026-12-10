@@ -69,7 +69,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	var builds, built []string
 	for _, class := range classes[:2] {
 		for _, step := range ws.steps(class) {
-			builds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"))
+			builds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00")+either(ws.OnePass, "\x00one-pass", ""))
 			built = append(built, readsOf(step)...)
 		}
 	}
@@ -94,7 +94,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				}
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
-			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"), inputs, extra)
+			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00")+either(ws.OnePass, "\x00one-pass", ""), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build
 			// for this key (whichever commit was built there since), and its

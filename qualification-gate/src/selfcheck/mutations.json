@@ -2247,5 +2247,57 @@
   ],
   "expect": "the audit noted a rebuild the gate itself caused",
   "why": "Taken out on 10 December when the merged gate no longer showed it caught; restored 11 December with finding 3 fixed and the test looking at every commit."
+ },
+ {
+  "name": "one-pass-does-not-lint",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tif ws.OnePass { // every step of the workspace, the tests too: Cargo must find in each what the others built",
+    "new": "\tif false && ws.OnePass {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestStandInOnePassLintsWhileItCompiles"
+  ],
+  "expect": "a clippy lint in a one-pass workspace",
+  "why": "The owner, 10 December: check and compile, \"one of them duplicates the other\"; adopted behind a per-workspace switch. A one-pass workspace is compiled by clippy's own compiler: what clippy refuses is refused."
+ },
+ {
+  "name": "one-pass-not-in-the-keys",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\tk := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\")+either(ws.OnePass, \"\\x00one-pass\", \"\"), inputs, extra)",
+    "new": "\t\t\tk := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\"), inputs, extra)"
+   },
+   {
+    "old": "\t\t\tbuilds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\")+either(ws.OnePass, \"\\x00one-pass\", \"\"))",
+    "new": "\t\t\tbuilds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\"))"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestStandInOnePassLintsWhileItCompiles"
+  ],
+  "expect": "with the switch turned off",
+  "why": "The owner, 10 December: check and compile, \"one of them duplicates the other\"; adopted behind a per-workspace switch. A step compiled the other way is another step."
+ },
+ {
+  "name": "one-pass-any-value",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif _, isBool := item[\"one_pass\"].(bool); item[\"one_pass\"] != nil && !isBool {",
+    "new": "\t\tif _, isBool := item[\"one_pass\"].(bool); false && !isBool {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestStandInOnePassLintsWhileItCompiles"
+  ],
+  "expect": "that is not true or false",
+  "why": "The owner, 10 December: check and compile, \"one of them duplicates the other\"; adopted behind a per-workspace switch. The switch is true or false."
  }
 ]
