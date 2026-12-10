@@ -296,7 +296,8 @@ def main():
     bench.breach = args.breach
     bench.make()
     sides = [s for s in args.sides.split(",") if s]
-    print("the qualification app, weight %d, %d cores" % (args.weight, os.cpu_count() or 1), flush=True)
+    print("the qualification app, weight %d, %d cores, %s" % (args.weight, os.cpu_count() or 1,
+          must(["cargo", "-V"], bench.repo / "app", bench.env()).strip()), flush=True)
     table = bench.race(sides)
     print("\nbudget %d of %d cores. Seconds for each request:\n" % (bench.budget, os.cpu_count() or 1))
     print("  %-7s" % "" + "".join("%10s" % s for s in sides))

@@ -248,9 +248,9 @@ func (l *OsLock) release() {
 	}
 }
 
-// cargoLocked takes Cargo's own lock on a build folder as Cargo takes it (LockFileEx, every kind of sharing allowed),
+// lockAsCargo takes one of Cargo's locks as Cargo takes it (LockFileEx, every kind of sharing allowed),
 // so a Cargo that starts meanwhile waits for it instead of failing to open the file. false: Cargo holds it now.
-func cargoLocked(path string) (func(), bool) {
+func lockAsCargo(path string) (func(), bool) {
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, false

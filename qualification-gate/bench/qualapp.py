@@ -150,9 +150,11 @@ def write(root, weight=24):
         path.write_text(text, newline="\n")
 
     put("docs/README.md", "The qualification app.\n")
-    # One toolchain for every workspace (STANDARD.md P2). An app pins a version; this app follows the
-    # machine's stable, so that the race does not download another compiler on every runner.
-    put("rust-toolchain.toml", '[toolchain]\nchannel = "stable"\n')
+    # One toolchain for every workspace, pinned (STANDARD.md P2): the one installed here, so that nothing is
+    # downloaded. A channel such as "stable" would have rustup fetch the newest release on a machine that has
+    # another, under the gate and under plain Cargo alike.
+    version = subprocess.run(["rustc", "-V"], stdout=subprocess.PIPE, text=True, check=True).stdout.split()[1]
+    put("rust-toolchain.toml", '[toolchain]\nchannel = "%s"\n' % version)
     put(".gitignore", "target/\ndist/\n")
     put("app/Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["crates/macros", "crates/core", "crates/store", "crates/engine", "crates/cli"]\n')
     put("app/crates/macros/Cargo.toml", manifest("macros", [], "\n[lib]\nproc-macro = true\n"))

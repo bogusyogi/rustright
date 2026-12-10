@@ -73,6 +73,7 @@ mutate first-build-does-not-wait broker.go 's/(busy\[held(job)\] || first) {/(bu
 mutate first-build-waits-with-a-folder-to-copy broker.go 's/ \&\& !idle \&\& / \&\& (!idle || true) \&\& /' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
 mutate first-build-waits-sharing-nothing broker.go 's/ \&\& truthy(job\["shares_crates"\]) \&\& / \&\& /' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
 mutate built-before-still-waits broker.go 's/ \&\& !isFile(lastBuiltFile(rkey, str(job, "workspace")))$//' TestAWorkspacesFirstBuildWaitsForItsRepositorysJob unit
+mutate copied-from-a-running-jobs-folder broker.go 's/^\t\tinUse\[held(job)\] = true$/\t\t_ = job/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[str(job, "repo_key")\] = true, true$/\t\tbuilding[str(job, "repo_key")] = true/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py

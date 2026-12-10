@@ -227,6 +227,13 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 	}
 	put("builds", "one", "target", "busy", "release", "deps", "libonly_busy-5555.rlib")
 	put("builds", "one", "target", "app", "release", ".cargo-lock")
+	// A folder a running job of the gate builds in, which holds the most, with no lock of Cargo's in it
+	// (Cargo may not have started, or names its locks otherwise): nothing is taken from it.
+	_ = writeJSON(runningFile("job-9"), M{"repo_key": "one", "workspace": "running"})
+	for _, name := range []string{"libserde-0a1b.rlib", "liblibc-4c4c.rlib", "libserde_core-7777.rlib", "libonly_running-8888.rlib"} {
+		_ = os.WriteFile(put("builds", "one", "target", "running", "release", "deps", name), []byte("running"), 0o644)
+	}
+	put("builds", "one", "target", "running", "release", ".fingerprint", "only_running-8888", "lib-only_running")
 	// Another free folder holds fewer of the crates, one of them under the same name as app's but compiled
 	// there, so not the same file. Nothing of it is taken: a crate fits only the build it was compiled with.
 	put("builds", "one", "target", "tools", "release", ".cargo-lock")
@@ -238,7 +245,7 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 	registry := "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
 	_ = os.WriteFile(lock, []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"+registry+
 		"\n[[package]]\nname = \"libc\"\nversion = \"0.2.0\"\n"+registry+"\n[[package]]\nname = \"serde_core\"\nversion = \"1.0.0\"\n"+registry+
-		"\n[[package]]\nname = \"only-tools\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"only-busy\"\nversion = \"1.0.0\"\n"+registry+
+		"\n[[package]]\nname = \"only-tools\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"only-running\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"only-busy\"\nversion = \"1.0.0\"\n"+registry+
 		"\n[[package]]\nname = \"own_crate\"\nversion = \"0.1.0\"\ndependencies = [\n \"serde\",\n]\n"), 0o644)
 	writing := &OsLock{path: p("builds", "one", "target", "busy", "release", ".cargo-lock")}
 	if !writing.acquire() {
@@ -254,6 +261,7 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 		"deps/libnot_asked-1234.rlib":                 false, // not in the lock at all
 		"deps/libonly_busy-5555.rlib":                 false, // only in the folder Cargo is writing to
 		".fingerprint/only_tools-6666/lib-only_tools": false, // only in a folder that holds less
+		"deps/libonly_running-8888.rlib":              false, // only in the folder of a running job
 	} {
 		info, err := os.Stat(filepath.Join(release, filepath.FromSlash(rel)))
 		if (err == nil) != want {
