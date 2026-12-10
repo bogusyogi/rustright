@@ -101,6 +101,18 @@ func main() {
 	switch mode {
 	case "pass":
 		return
+	case "litter":
+		// litter: a step that leaves a product, a file in Cargo's deps folder, and a file in Cargo's scratch folder
+		target := os.Getenv("GATE_TARGET_DIR")
+		for rel, text := range map[string]string{"release/deps/libx-0123456789abcdef.rlib": "x", "tmp/scratch.txt": "s", "bundle.bin": "app"} {
+			path := filepath.Join(target, filepath.FromSlash(rel))
+			_ = os.MkdirAll(filepath.Dir(path), 0o755)
+			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+				fmt.Println(err)
+				os.Exit(1)
+			}
+		}
+		return
 	case "sleep":
 		// sleep <seconds>: a check or step that takes its time and passes
 		if len(args) > 0 {

@@ -147,7 +147,7 @@ mutate copy-git-files-rewritten commit.go 's/^\t\tif readText(path) != text {$/\
 mutate untracked-files-survive-a-move commit.go 's|if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|if false \&\& strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|' TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave unit
 mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& str(mark, "key") == keys\[n\] {/if false \&\& err == nil \&\& mark != nil \&\& str(mark, "key") == keys[n] {/' SetupSteps.test_setup_reruns_only_when_what_it_reads_changes test_gate.py
 mutate submodule-read-as-empty commit.go 's/} else if entry\[0\] == "commit" {/} else if entry[0] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
-mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
+mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing e2e
 mutate setup-may-change-the-commit setup.go 's/if !known || len(edited) != 0 || moved != "" {/if false \&\& (!known || len(edited) != 0 || moved != "") {/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
 # Reuse only what the target holds for this commit's step.
 mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
@@ -178,13 +178,13 @@ mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) 
 mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
 mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' NativeBuildTools.test_swiftpm_is_a_native_build_tool_too
-mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' EachStepItsOwn.test_a_changed_product_reruns_only_the_step_that_made_it
+mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' TestStepsAChangedProductRerunsOnlyTheStepThatMadeIt e2e
 # Only what a step itself wrote is its product; Cargo's working folders are Cargo's.
-mutate what-was-there-before-is-a-product broker.go 's/^\t\t\tbefore, _ := fileEvidence(target, false) .*$/\t\t\tbefore := M{}/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
-mutate cargos-working-files-on-record pipeline.go 's/ || name == "deps" ||$/ ||/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
-mutate package-commands-key-the-tests pipeline.go 's/for _, class := range classes\[:2\] {/for _, class := range classes[:3] {/' EachStepItsOwn.test_a_package_command_changed_does_not_rerun_the_tests
-mutate a-steps-reads-ignored pipeline.go 's/return either(len(s.Reads) > 0, s.Reads, ws.Reads)/return either(false, s.Reads, ws.Reads)/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it
-mutate tests-not-keyed-on-what-built-them pipeline.go 's/if class == "test" \&\& !slices.Contains(reads, path) {/if false \&\& !slices.Contains(reads, path) {/' EachStepItsOwn.test_a_file_one_step_does_not_read_does_not_rerun_it
+mutate what-was-there-before-is-a-product broker.go 's/^\t\t\tbefore, _ := fileEvidence(target, false) .*$/\t\t\tbefore := M{}/' TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing e2e
+mutate cargos-working-files-on-record pipeline.go 's/ || name == "deps" ||$/ ||/' TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing e2e
+mutate package-commands-key-the-tests pipeline.go 's/for _, class := range classes\[:2\] {/for _, class := range classes[:3] {/' TestStepsAPackageCommandChangedDoesNotRerunTheTests e2e
+mutate a-steps-reads-ignored pipeline.go 's/return either(len(s.Reads) > 0, s.Reads, ws.Reads)/return either(false, s.Reads, ws.Reads)/' TestStepsAFileOneStepDoesNotReadDoesNotRerunIt e2e
+mutate tests-not-keyed-on-what-built-them pipeline.go 's/if class == "test" \&\& !slices.Contains(reads, path) {/if false \&\& !slices.Contains(reads, path) {/' TestStepsAFileOneStepDoesNotReadDoesNotRerunIt e2e
 # coderight job 01796761994642236000-61ee92: a restart deleted a waiting request.
 mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$/\tpruneRequests(0)/' MoreBehaviour.test_a_request_waiting_when_the_service_restarts_is_still_answered test_gate.py
 # Doctests compile inside rustdoc: it is held to the lease like the compiler.
