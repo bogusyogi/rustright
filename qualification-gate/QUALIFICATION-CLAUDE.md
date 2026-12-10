@@ -220,7 +220,7 @@ Then, on 10 December (see "Faster than plain Cargo" above):
 10. **On macOS the stand-in reads the process table once,** not once for each
     step up the tree.
 
-Production Go is 7,298 lines; the cap is 7,300 on the owner's words of 10
+Production Go is 7,334 lines; the cap is 7,400 on the owner's words of 10
 December (`DECISIONS.md`). No command, setting or step-list key was added or
 removed. The services no longer rewrite a file every second to say they are
 alive: a service holds its lock for as long as it lives, and that is what is
@@ -333,7 +333,7 @@ touched" means the branch changes nothing the ruling governs.
 | G4 | A verdict is written once at a path keyed by its digest | Kept, not touched |
 | G5 | `gate trim` after 14 days | Kept; it now goes by the last use |
 | G6, G8 | Keys in folders only an administrator can write | Not touched |
-| G7 | The line cap | Raised to 7,300 on the owner's words of 10 December; production Go is 7,298 lines |
+| G7 | The line cap | Raised to 7,400 on the owner's words of 10 December; production Go is 7,334 lines |
 | G10 | Each repository's step list in `gate.json` | Kept; the qualification app's is one |
 | G11 | A running test never holds up a compile | Kept, not touched |
 | G12 | One job per workspace; a second queues | Kept. The lab's `queue` event finds a refusal: none |

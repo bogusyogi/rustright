@@ -539,6 +539,22 @@ func TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched(t *testing.T) {
 	if readText(filepath.Join(dest, "a", "change.txt")) != "v2\n" || !exists(filepath.Join(dest, "a", "new.txt")) {
 		t.Fatal("the copy is not at the second commit")
 	}
+	// A file whose time moved and whose content did not is not changed; one rewritten with other content,
+	// or whose mode changed (Unix), is.
+	later := time.Now().Add(time.Hour)
+	_ = os.Chtimes(keep, later, later)
+	if differs, _ := copyDiffers(r.dir, second, dest, index, true); len(differs) != 0 {
+		t.Fatalf("a file only touched was taken as changed: %v", differs)
+	}
+	_ = os.Chtimes(keep, before, before)
+	_, _ = copyDiffers(r.dir, second, dest, index, true) // the index learns the time back
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(keep, 0o755)
+		if differs, _ := copyDiffers(r.dir, second, dest, index, true); !reflect.DeepEqual(differs, []string{"a/keep.txt"}) {
+			t.Fatalf("a file made executable was not taken as changed: %v", differs)
+		}
+		_ = os.Chmod(keep, 0o644)
+	}
 	_ = os.WriteFile(filepath.Join(dest, "a", "change.txt"), []byte("tampered\n"), 0o644)
 	if differs, _ := copyDiffers(r.dir, second, dest, index, true); !reflect.DeepEqual(differs, []string{"a/change.txt"}) {
 		t.Fatalf("differs: %v", differs)

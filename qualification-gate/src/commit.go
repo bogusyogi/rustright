@@ -4,12 +4,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -209,17 +211,17 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	return result, nil
 }
 
-// commitEntries is everything at that commit, folders included, by path: (type, id). One git call for the commit.
-func commitEntries(repo, sha string) (map[string][2]string, error) {
+// commitEntries is everything at that commit, folders included, by path: (type, id, mode). One git call for the commit.
+func commitEntries(repo, sha string) (map[string][3]string, error) {
 	text, err := git(repo, "ls-tree", "-r", "-t", "-z", sha)
 	if err != nil {
 		return nil, err
 	}
-	entries := map[string][2]string{}
+	entries := map[string][3]string{}
 	for _, item := range strings.Split(text, "\x00") {
 		if meta, path, ok := strings.Cut(item, "\t"); ok {
 			if parts := strings.Fields(meta); len(parts) == 3 {
-				entries[path] = [2]string{parts[1], parts[2]}
+				entries[path] = [3]string{parts[1], parts[2], parts[0]}
 			}
 		}
 	}
@@ -286,19 +288,53 @@ func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []strin
 	if err != nil {
 		return nil, false
 	}
-	if refresh {
-		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
-	}
 	out, err := gitRun(dest, env, "", "diff-index", "--name-only", "-z", sha)
 	if err != nil {
 		return nil, false
 	}
-	for _, name := range strings.Split(out, "\x00") {
-		if name != "" {
-			files = append(files, name)
+	var entries map[string][3]string
+	if refresh { // git names a file whose time moved as changed: its content and mode are compared here, in one process
+		if entries, err = commitEntries(repo, sha); err != nil {
+			return nil, false
 		}
 	}
+	touched := false
+	for _, name := range strings.Split(out, "\x00") {
+		if name == "" {
+			continue
+		} else if !refresh || !sameAsCommitted(filepath.Join(dest, filepath.FromSlash(name)), entries[name]) {
+			files = append(files, name)
+		} else {
+			touched = true
+		}
+	}
+	if touched { // so that the next move to a commit does not rewrite it, and a build that reads it does not rerun
+		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
+	}
 	return files, true
+}
+
+// sameAsCommitted: the file holds what the commit has at that path, as git would name it (its blob id), with its mode.
+func sameAsCommitted(path string, entry [3]string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || entry[0] != "blob" {
+		return false
+	}
+	var raw []byte
+	if info.Mode()&os.ModeSymlink != 0 {
+		link, err := os.Readlink(path)
+		raw = []byte(filepath.ToSlash(link))
+		if err != nil || entry[2] != "120000" {
+			return false
+		}
+	} else if raw, err = os.ReadFile(path); err != nil || entry[2] == "120000" ||
+		(runtime.GOOS != "windows" && (info.Mode()&0o111 != 0) != (entry[2] == "100755")) {
+		return false
+	}
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d\x00", len(raw))
+	h.Write(raw)
+	return hex.EncodeToString(h.Sum(nil)) == entry[1]
 }
 
 // syncCopy makes a gate-owned copy's files equal that commit. Used for the

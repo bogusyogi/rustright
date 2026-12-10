@@ -248,7 +248,7 @@ govern what the branch does after its first results.
 compiled crates between build folders was 28 lines over the cap.) What follows
 from them on this branch:
 
-- **The cap is 7,300 for this work** (`src/scope_test.go`; 7,200 first). G7
+- **The cap is 7,400 for this work** (`src/scope_test.go`; 7,200, then 7,300 first). G7
   stands otherwise: it is still a cap, and the figure is stated.
 - **A build folder that has compiled nothing is given the registry crates
   other build folders hold** (`ARCHITECTURE.md`, "Compiled once for the
@@ -271,7 +271,7 @@ from them on this branch:
   on the machine is free to copy from; then it starts with what that job
   compiled. From its second build on it runs beside the others, as ruled on
   5 December. A workspace that takes nothing from a registry never waits.
-  The cap went to 7,300 for this; production Go is 7,298 lines.
+  The cap went to 7,300 for this, and later to 7,400 for asking git less.
 
 ## The R2.2 rulings that bind the producer
 
