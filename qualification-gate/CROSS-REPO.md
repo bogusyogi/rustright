@@ -1,0 +1,78 @@
+# What this gate needs changed in other repositories
+
+Nothing here has been done. The owner, 10 December 2026: "Anything that
+touches other repositories should go in an md and my decisions should be
+documented as well before consolidation", and "we will fix all repos together
+once we merge the gates". His decisions are in `DECISIONS.md`. This file lists
+the changes, by repository, with what each depends on. Items marked *(Gemini)*
+were found on `qualification/gemini` (`BUILD-AND-CI-AUDIT.md` there) and are
+repeated here so one file holds the list; items marked *(audit)* come from the
+read of every CI run in rightkit and rustright on 10 December.
+
+## 1. RightKit: the entry into the gate (`@rightkit/release`)
+
+Apps reach the gate through `rightkit-gate` (`packages/release/bin/rightkit-gate.mjs`),
+which sends a stage either to the Go gate (`gate/go-door.mjs`) or to the old
+JavaScript gate (`gate/legacy-main.mjs`). The owner: "The entry into the gate
+that's in rihhtkit is in your lane. That's how apps build and that's the
+standardisation I asked for."
+
+| # | Change | Why | Depends on |
+|---|---|---|---|
+| R1 | The door offers the three commands and nothing else: `--to check`, `--to compile`, `--to ci`. `ci` maps to `gate ci --to ci`. | The owner's three commands (10 December). The door's stage map today is check, compile, package, with no `ci`. | The merged gate's command names (a conflict between branches: `CROSS-CHECK.md`) |
+| R2 | The door stops passing `--nonce`. | The gate signs nothing and now refuses the option as unknown: a caller that passes it gets a usage error. | Merged gate |
+| R3 | Every stage goes to the Go gate; `SWITCHED_STAGES` (today only `check`) and `legacy-main.mjs` are retired. | One door. Today compile and package still run the old gate. | R1, and the Dell and Mac running the merged gate |
+| R4 | The checks of signed receipts are retired: `receipt-signature.mjs`, `gate-release-admission.mjs`, `app-acceptance-admission.mjs`, `qualification-verify.mjs`, `ci-compile-admission.mjs`, `clippy-route.mjs`, `pack-digest.mjs`, `scripts/ci/test-support/provenance-signer.mjs`, and their use in `.github/workflows/publish-direct.yml`. Admission reads the gate's unsigned `result.json` (status, outcome, commit, workspace, steps). | No signing in the build or CI. Filed as rightkit#2200 before the owner said this lane does it. | Merged gate |
+| R5 | RightKit names the standard Class A check: one program at a pinned version, with its SHA-256, that every app's `gate.json` runs as `{"id": "standard", "standard": true}`. Each machine's `<GATE_HOME>/floor.json` pins it. | Rev 5, F3. The gate holds a list to the floor only where a machine pins one; until RightKit names the program nothing is required. `standard/check.py` in this repository is the candidate for the build-shape rules; RightKit's own scans are the rest. | Owner: which checks make up the floor |
+| R6 | `publish-npm-owner.yml` is closed, or made to require a green Class A on the commit. | *(audit)* 20 of its 22 publishes went out on commits whose own Class A had failed; 17 were `packages/release`. | None |
+| R7 | Class A in `ci.yml` took a median of 998 s from 8 December (10 to 200 s before). Find the cause. | *(audit)* Cause not established. *(Gemini)* names `hygiene` installing Rust, Zig and Go and compiling Go with `cache: false`, and caches turned off on push. | None |
+| R8 | Checks that need no compile move into Class A: the recipe hash, the lockfile closure, the version pin conflict, "version already on crates.io". | *(audit)* Found only after a full build in the runs read. | None |
+| R9 | `publish-direct` stops retrying uploads that cannot succeed. | *(audit)* 179 failed retries against 5 publish runs that never uploaded. | None |
+| R10 | `scripts/preflight.mjs` runs in local Class A, not first in CI. | *(Gemini)* | R5 |
+| R11 | CI templates (`@rightkit/ci` rust-hybrid): no `sccache`, no `RUSTC_WRAPPER`; the workflow has no push trigger and is started by `gate ci --to ci` with the commit as its input; Class A and the build go through the gate first in each job. | The gate owns `RUSTC_WRAPPER`; sccache is dropped (owner, 10 December); no push starts CI. *(Gemini)* found `RUSTC_WRAPPER=sccache` passed into the gate in rightpass and playright. | R1 |
+
+## 2. Every app repository (the app standard)
+
+`STANDARD.md` is the standard and `standard/check.py` its check. Per app:
+
+| # | Change | Why |
+|---|---|---|
+| A1 | A committed `gate.json` that meets the standard: `reads` on every check, workspace and setup step, never `"."`; setup steps declare `outputs`; every compile `--release --locked`; Cargo's default release profile; no build script that watches the commit; a pinned toolchain. | Owner's answers of 10 December; measured costs are in `STANDARD.md`. *(Gemini)* found `reads: ["."]` on nearly every check in legion and playright. |
+| A2 | The standard check in `checks` (as the floor entry once R5 is done). | Rev 5, F3 |
+| A3 | `"ci": {"workflow": ..., "ref": ...}` in `gate.json`, and a workflow with no push or pull-request trigger that takes the commit as input. Public repositories only. | The third command. The owner: "no push will create a CI, but that has to be implemented first": the dispatch path is proven on a repository before its push trigger is removed. |
+| A4 | No step compiles twice: no `cargo check` beside clippy; no `cargo build` inside `b` and again in `build`; test steps pass `--lib --bins --tests` so they compile nothing. Where the owner's one-pass switch is on, no clippy step at all. | Measured: clippy is 38% of a first build and shares nothing with the compile. *(Gemini)* names playright's duplicated build and rightpass's clippy after two builds. |
+| A5 | HeardRight: a patch for A1 and A2 was written on 10 December and not pushed (its AGENTS.md needs the owner's approval for pushes). | Kept as a patch only |
+
+Candidates measured or proposed, not adopted: a faster linker on Windows
+(`lld-link`; no difference on the small qualification app here, 20 to 40% on
+the Dell by Gemini's measurement), `cargo-machete` in Class A and
+`cargo-hakari` to align dependency features between apps *(Gemini)*.
+
+## 3. Other workflows the audits name
+
+| Repository | Change | Source |
+|---|---|---|
+| rustright `main` | The workflow has no Class A step and builds on three systems on every push. Merging the consolidated gate replaces it with the dispatch-only workflow; the stale lab workflows on other branches go. | *(audit)*, *(Gemini)* |
+| legion | macOS is signed and published without installed qualification (Windows has it); `linux-audit-artifact.yml` builds without Class A; `ci.yml` compiles on documents-only changes; a 20-minute test suite sits inside Class A. | *(audit)* from workflow files only; *(Gemini)* |
+| swiftright | `ci.yml` and `release-candidate.yml` have no Class A job; macOS published without installed qualification. | *(audit)* from workflow files only; *(Gemini)* |
+| rightpass, playright | No `gate.json` on the default branch; workflows that run when Class A fails; a build duplicated between `b` and `build`. | *(Gemini)* |
+
+Run history for the ten public repositories other than rightkit and rustright
+was not reachable from this session and is not verified here.
+
+## 4. The Dell and the Mac
+
+| # | Change | Why |
+|---|---|---|
+| H1 | Install the merged gate; remove `GATE_OWNER_KEY`, `GATE_OWNER_ONLY`, the key folder and the owner lists from each launcher (`INSTALL.md`'s notice lists them). | Signing and owner lists are out of the gate. |
+| H2 | `gh` signed in for the account the gate runs as. | The third command, and the note of a rebuild nothing accounts for, both go through `gh`. |
+| H3 | `<GATE_HOME>/floor.json` once R5 names the check. | Rev 5, F3 |
+| H4 | Candidates *(Gemini)*: `lld-link` in the Dell's Cargo config; the gate's home on a Dev Drive with Defender exclusions; `spctl developer-mode enable-terminal` on the Mac. | Not measured on this branch |
+
+## 5. Orthic (the rulings register)
+
+Rulings changed or narrowed on 10 December that the register should carry:
+D10 (receipts trusted) superseded; D41 (80% of the cores) applies to the Dell
+and the Mac only; G6 and the receipt parts of R1 superseded; G10 extended (no
+owner-held lists at all); D15 unchanged, with each stop now noted on
+`bogusyogi/rustright`.

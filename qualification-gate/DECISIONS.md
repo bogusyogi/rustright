@@ -354,6 +354,38 @@ And: "the gate cap doesn't apply to you". What follows on this branch:
   if the list in force changed after it was queued, which now means the
   machine's floor changed.
 
+**10 December 2026, 22:50 IST: before the gates are consolidated.** The owner's
+answers to four questions put to him with the build chain's measurements
+(`QUALIFICATION-CLAUDE.md`, "The build chain, measured"), and his words on
+whose work RightKit's entry is:
+
+- **One pass for lint and compile: adopted, behind a switch.** "1,2 as
+  recommended." A workspace may ask for its compile steps to be run by
+  clippy's compiler, so the clippy step and the compile are one pass; off
+  unless the step list asks; on for the qualification app first; the race
+  holds that the result passes what the two-step build passes.
+- **One cache: the gate's own. sccache is dropped.** kache is raced behind the
+  gate once; it is kept only if it clearly beats the gate alone. mbx is not
+  tried: it keeps a core budget of its own.
+- **The CI audit is not continued now.** "3 no, we will fix all repos together
+  once we merge the gates". The audit's findings are in `CROSS-REPO.md`.
+- **RightKit's entry into the gate is this lane's.** "what is rightkits to
+  change? I don't get how it's involved. The entry into the gate that's in
+  rihhtkit is in your lane. That's how apps build and that's the
+  standardisation I asked for." This branch had treated `rightkit-gate` and
+  the checks that read the gate's results as another lane's, and filed
+  rightkit#2200 instead of doing the work. That was wrong: they are part of
+  this work.
+- **Nothing is changed in another repository yet.** "Anything that touches
+  other repositories should go in an md and my decisions should be documented
+  as well before consolidation." `CROSS-REPO.md` is that file; this section
+  is the decisions.
+- **The other models' branches may be read.** "I lift the ban and you should
+  look at the other repos now. You can absorb what you need to improve your
+  own gate or raise conflicts. As did Gemini. I will THEN run a blind
+  consolidation with a neutral model". What was absorbed and what conflicts
+  is in `CROSS-CHECK.md`.
+
 ## The R2.2 rulings that bind the producer
 
 R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only
