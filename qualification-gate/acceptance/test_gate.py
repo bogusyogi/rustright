@@ -1905,8 +1905,13 @@ if sys.argv[2] == 'status':
 else:
     findings = [{'message': 'fixture unresolved reference'}] if mode == 'finding' else []
     omissions = [{'path': p, 'reason': 'unsupported_language'} for p in paths if p not in files]
-    if mode == 'omission':
-        omissions.append({'path': files[0], 'reason': 'unsupported_language'})
+    if mode in ('omission', 'package', 'rust'):
+        omissions.append({'path': files[0], 'reason': {'omission': 'parse_error', 'package': 'package_specifier',
+                                                       'rust': 'unsupported_language'}[mode]})
+    if mode == 'package':
+        omissions.append({'path': 'react', 'reason': 'package_specifier'})
+    if sys.argv[4:6] != ['--max-bytes', '1048576'] or mode == 'oversized':  # Membrane refuses, never truncates
+        print('the findings answer is over the bound', file=sys.stderr); sys.exit(3)
     report = {'schema': 'membrane.blueprint.v1', 'kind': 'findings.get', 'freshness': 'current',
         'generationId': gen if mode != 'different' else 'different', 'root': root,
         'coverage': {'filesParsed': len(files), 'filesScanned': len(paths), 'omissionCount': len(omissions)},
@@ -1987,7 +1992,7 @@ else:
         self.blueprint_repo()
         self.start_services()
         for mode in ("wrong", "stale", "unobserved", "different", "omission", "missing",
-                     "partial", "garbage", "finding"):
+                     "partial", "garbage", "finding", "oversized"):
             with self.subTest(mode=mode):
                 self.set_mode(mode)
                 self.write("app/a.ts", "export const a = '%s';\n" % mode)
@@ -2006,6 +2011,23 @@ else:
             fh.write("# a new version of the tool\n")
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")              # asked again, not "cached"
+
+    def test_blueprint_forgives_only_imports_from_outside_and_names_files_it_did_not_analyse(self):
+        # 10 December 2026: an import resolved outside the repository is not a
+        # missing file. A covered file the findings cannot read passes on the
+        # graph's hash, and the log names it and says what the findings cover.
+        self.blueprint_repo()
+        self.start_services(broker=False)
+        for mode, unread in (("package", False), ("rust", True)):
+            with self.subTest(mode=mode):
+                self.set_mode(mode)
+                self.write("app/a.ts", "export const a = '%s';\n" % mode)
+                self.commit_all(mode)
+                code, reply = self.run_json("check")
+                self.assertEqual((code, self.row(reply)["status"]), (0, "pass"), reply)
+                log = self.read(self.row(reply)["log"])
+                said = "Findings cover TypeScript and JavaScript only; 1 covered file(s) were not analysed:\napp/a.ts (unsupported_language)"
+                self.assertEqual(said in log, unread, log)
 
     def test_blueprint_reads_the_gates_copy_when_the_folder_has_unsaved_edits(self):
         self.blueprint_repo()

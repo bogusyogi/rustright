@@ -241,3 +241,20 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
     four mutations on them re-pointed (-11 net). J8, `objectIDs` (-3).
   - Production Go is **7,100**. Of the JUDGEMENT list, J2 (6), J4 (3) and J6 (3)
     are left (J1 went with the `b` change above).
+- 10 December: the Blueprint check's coverage rule, as ruled that day, the
+  same as Membrane's own check. An omission for an import resolved outside the
+  repository (`package_specifier`) is not a missing file. A covered file the
+  findings cannot read (`unsupported_language`; they read TypeScript and
+  JavaScript only) passes on the graph's own hash, and the check's log names
+  each such file with its reason and says the findings cover TypeScript and
+  JavaScript only. Every other omission of a covered file still fails. The
+  findings are asked for whole, with the 1 MiB bound (`--max-bytes 1048576`):
+  an answer over it is refused by the tool, never cut short (+12,
+  `blueprint.go`). Tests: `Consolidation.test_blueprint_forgives_only_imports_from_outside_and_names_files_it_did_not_analyse`,
+  and the `omission` and `oversized` cases of the refusal test. Mutations
+  `blueprint-any-omission-passes`, `blueprint-outside-import-missing`,
+  `blueprint-unread-file-fails`, `blueprint-unread-file-unnamed` and
+  `blueprint-bound-left-to-the-tool`.
+  - Paid for by the Class A slot count, now an `atomic.Int64`, with
+    `giveSlot` gone (-14).
+  - Production Go is **7,097**.

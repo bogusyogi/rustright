@@ -150,32 +150,40 @@ type blueprintFindings struct {
 	PerFileContentHashes                        map[string]string
 }
 
-func (f blueprintFindings) problem(root, generation string, paths []string) string {
+// problem says what is wrong with a findings answer, and names the covered
+// files the findings did not analyse: they pass on the graph's own hash.
+func (f blueprintFindings) problem(root, generation string, paths []string) (string, []string) {
 	switch {
 	case f.Schema != "membrane.blueprint.v1" || f.Kind != "findings.get" || f.Findings == nil || f.Omissions == nil ||
 		f.Coverage.FilesParsed == nil || f.Coverage.FilesScanned == nil || f.Coverage.OmissionCount == nil:
-		return "its findings answer is not in the form this gate knows, or leaves a part out"
+		return "its findings answer is not in the form this gate knows, or leaves a part out", nil
 	case f.Freshness != "current" || f.GenerationID != generation:
-		return "its findings are not of the graph it reported"
+		return "its findings are not of the graph it reported", nil
 	case f.Root == "" || !sameFolder(f.Root, root):
-		return "its findings are of another folder"
+		return "its findings are of another folder", nil
 	case *f.Coverage.OmissionCount != len(*f.Omissions) || *f.Coverage.FilesScanned != len(f.PerFileContentHashes) ||
 		*f.Coverage.FilesParsed < len(paths):
-		return "its coverage numbers do not add up"
+		return "its coverage numbers do not add up", nil
 	}
 	needed := map[string]bool{}
 	for _, path := range paths {
 		needed[path] = true
 		if f.PerFileContentHashes[path] == "" {
-			return "it did not cover " + path
+			return "it did not cover " + path, nil
 		}
 	}
+	var unanalysed []string
 	for _, o := range *f.Omissions {
-		if o.Path == "" || needed[filepath.ToSlash(o.Path)] {
-			return fmt.Sprintf("it left out %s (%s)", o.Path, o.Reason)
+		switch {
+		case o.Reason == "package_specifier": // an import resolved outside the repository: the file itself was read
+		case o.Path != "" && !needed[filepath.ToSlash(o.Path)]:
+		case o.Path != "" && o.Reason == "unsupported_language": // findings read TypeScript and JavaScript only
+			unanalysed = append(unanalysed, o.Path+" ("+o.Reason+")")
+		default:
+			return fmt.Sprintf("it left out %s (%s)", o.Path, o.Reason), nil
 		}
 	}
-	return ""
+	return "", unanalysed
 }
 
 // cleanAt is true when a folder is a git checkout of exactly that commit
@@ -257,10 +265,11 @@ func blueprintRun(b *Blueprint, repo, sha, copyDir string, paths []string, env E
 		return why
 	}
 	var found blueprintFindings
-	if why := ask(&found, "findings", "get"); why != "" {
+	if why := ask(&found, "findings", "get", "--max-bytes", "1048576"); why != "" { // the whole answer, or a refusal
 		return why
 	}
-	if why := found.problem(root, status.GenerationID, paths); why != "" {
+	why, unanalysed := found.problem(root, status.GenerationID, paths)
+	if why != "" {
 		return why
 	}
 	if !cleanAt(root, sha) || identity != toolIdentity(b.ToolFiles) {
@@ -268,6 +277,9 @@ func blueprintRun(b *Blueprint, repo, sha, copyDir string, paths []string, env E
 	}
 	if n := len(*found.Findings); n > 0 {
 		return fmt.Sprintf("%d finding(s); see the log", n)
+	}
+	if log != nil && len(unanalysed) > 0 { // so nobody reads this pass as covering them
+		fmt.Fprintf(log, "\nFindings cover TypeScript and JavaScript only; %d covered file(s) were not analysed:\n%s\n", len(unanalysed), strings.Join(unanalysed, "\n"))
 	}
 	return ""
 }

@@ -250,7 +250,7 @@ end on it until it has a result.
 | --- | --- |
 | `main.go`, `cli.go` | The commands and their exit codes. |
 | `service.go` | The gate service. |
-| `classa.go`, `blueprint.go` | The Class A checks and the optional Blueprint check. |
+| `classa.go`, `blueprint.go` | The Class A checks and the optional Blueprint check. Blueprint's findings are asked for whole (1 MiB at most, else refused); an import from outside the repository is not a missing file, and a covered file the findings cannot read passes on the graph's hash and is named in the check's log. |
 | `pipeline.go`, `cache.go` | Admission of a request, and what may be reused. |
 | `broker.go` | Starting jobs, workspace ownership, runners, the token pool. |
 | `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |

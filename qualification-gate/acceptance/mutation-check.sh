@@ -68,6 +68,13 @@ mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\
 mutate blueprint-stale-graph-passes blueprint.go 's/case s.State != "fresh" || !yes(s.Fresh) || f.Freshness != "fresh" || /case false \&\& f.Freshness != "fresh" || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
 mutate blueprint-wrong-commit-passes blueprint.go 's/case s.SourceObservation.Head != commit || /case false \&\& s.SourceObservation.Head != commit || /' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
 mutate blueprint-finding-passes blueprint.go 's/if n := len(\*found.Findings); n > 0 {/if n := len(*found.Findings); false \&\& n > 0 {/' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
+# Coverage, as ruled on 10 December: only imports from outside are forgiven; an unread file passes on the
+# graph's hash and is named; every other omission of a covered file fails; the answer is whole or refused.
+mutate blueprint-any-omission-passes blueprint.go 's/\t\t\treturn fmt.Sprintf("it left out %s (%s)", o.Path, o.Reason), nil/\t\t\t_ = 0/' Consolidation.test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built test_gate.py
+mutate blueprint-outside-import-missing blueprint.go 's/case o.Reason == "package_specifier": /case o.Reason == "": /' Consolidation.test_blueprint_forgives_only_imports_from_outside_and_names_files_it_did_not_analyse test_gate.py
+mutate blueprint-unread-file-fails blueprint.go 's/case o.Path != "" \&\& o.Reason == "unsupported_language":/case false \&\& o.Reason == "unsupported_language":/' Consolidation.test_blueprint_forgives_only_imports_from_outside_and_names_files_it_did_not_analyse test_gate.py
+mutate blueprint-unread-file-unnamed blueprint.go 's/if log != nil \&\& len(unanalysed) > 0 {/if false \&\& len(unanalysed) > 0 {/' Consolidation.test_blueprint_forgives_only_imports_from_outside_and_names_files_it_did_not_analyse test_gate.py
+mutate blueprint-bound-left-to-the-tool blueprint.go 's/"findings", "get", "--max-bytes", "1048576"/"findings", "get"/' Consolidation.test_blueprint_forgives_only_imports_from_outside_and_names_files_it_did_not_analyse test_gate.py
 mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ = linkGit/' Consolidation.test_the_gates_copy_answers_git_questions_about_the_commit test_gate.py
 # The review of the consolidated candidate.
 mutate blueprint-outlives-its-configuration classa.go 's/item.inputs = append(item.inputs, \[2\]string{"<the whole commit>", strings.TrimSpace(tree)})/_ = tree/' Consolidation.test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes test_gate.py
