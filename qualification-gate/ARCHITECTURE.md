@@ -156,6 +156,17 @@ workspace can be rebuilt deliberately instead of by accident.
   holds it. Nothing is queued. The caller waits, or cancels that job by name.
 - **Different workspaces run side by side.** The broker starts another job
   while there are cores in the budget and at least 20% of memory is free.
+- **Workspaces can share one target folder.** Each workspace has its own
+  Cargo target folder unless it names one with `"target": "<name>"`. Separate
+  Cargo workspaces of one repository that name the same folder share what
+  they both compile, such as registry packages with the same version,
+  features, profile and toolchain. Cargo compiles a second copy of anything
+  that differs. Their jobs then build in that folder one at a time. Each
+  workspace keeps its own record there, of only what its own steps wrote, so
+  a build of one never voids another's pass. Path dependencies are not
+  shared, because each workspace builds from its own copy of the commit.
+  `gate trim` keeps a shared folder while any workspace that shares it has
+  built there recently.
 - **One pool of compile tokens.** Every running job's Cargo draws from the same
   jobserver pool, so two builds together use the machine's cores once, not
   twice. Cargo itself runs through a stand-in (`bin/native/cargo`) that holds

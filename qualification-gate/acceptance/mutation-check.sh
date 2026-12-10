@@ -277,4 +277,11 @@ mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/'
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 # SSOT D10: a reused step names the job that passed it, for admission to follow.
 mutate reused-step-names-no-job receipt.go 's/^\t\t\tsteps\[len(steps)-1\].(M)\["passedIn"\], steps\[len(steps)-1\].(M)\["passedBy"\] = in, /\t\t\t_, steps[len(steps)-1].(M)["passedBy"] = in, /' SignedReceipts.test_a_receipt_names_the_job_that_passed_each_step_it_reused
+# Workspaces that name one target folder share it, each recording only what its own steps wrote.
+mutate shared-folder-ignored pipeline.go 's/return either(w.Target == "", p("builds", rkey, "target", w.ID), p("builds", rkey, "shared", w.Target))/return p("builds", rkey, "target", w.ID)/' SharedBuildFolder.test_the_second_workspace_compiles_only_its_own_crate
+mutate shared-records-one-file pipeline.go 's/either(w.Target == "", "", "."+w.ID)/""/' SharedBuildFolder.test_the_second_workspace_compiles_only_its_own_crate
+mutate shared-record-takes-others-files broker.go 's/if pre != nil \&\& reflect.DeepEqual(pre\[rel\], v) \&\& before\[rel\] == nil {/if false \&\& reflect.DeepEqual(pre[rel], v) {/' SharedBuildFolder.test_a_build_in_one_workspace_never_voids_another
+mutate shared-folder-not-held broker.go 's/^\tfor !held.acquire() {$/\tfor false {/' SharedBuildFolder.test_workspaces_that_share_a_folder_build_in_it_one_at_a_time
+mutate shared-folder-trimmed-while-in-use trim.go 's/func(r string) bool { return !older(r) })/func(r string) bool { return r == \"\" })/' SharedBuildFolder.test_trim_keeps_a_shared_folder_while_any_workspace_that_shares_it_builds_there
+mutate shared-folder-name-unchecked config.go 's/(badPath(t) || filepath.Base(t) != t)/false/' SharedBuildFolder.test_a_folder_name_that_is_a_path_is_refused
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

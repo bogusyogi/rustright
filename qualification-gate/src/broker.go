@@ -220,7 +220,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	// target folder, so two workspaces of one repository build side by side.
 	base := p("builds", rkey, "ws", wsID)
 	src := filepath.Join(base, "src")
-	target := p("builds", rkey, "target", wsID)
+	target := ws.folder(rkey)
 	_ = os.MkdirAll(target, 0o755)
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.
@@ -281,6 +281,11 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			built = append(built, step)
 		}
 	}
+	held := &OsLock{path: target + ".lock"} // one job at a time in a target folder, which workspaces may share
+	for !held.acquire() {
+		time.Sleep(time.Second)
+	}
+	defer held.release()
 	func() {
 		defer endLease(lease)
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
@@ -351,7 +356,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				continue
 			}
 			if step.Class != "test" {
-				marker := filepath.Join(target, ".gate-last-built.json")
+				marker := filepath.Join(target, ws.record())
 				if last := readJSON(marker); last != nil {
 					delete(last, step.Name)
 					if err := writeJSON(marker, last); err != nil {
@@ -373,6 +378,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			bound := setLease(lease, job, step, src, want)
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"] = target
+			}
+			var pre M // in a folder workspaces share, each records only what its own steps wrote
+			if ws.Target != "" {
+				pre, _ = fileEvidence(target, false)
 			}
 			began := time.Now()
 			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, float64(ws.TimeoutS), func(pid int) {
@@ -423,7 +432,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok = problem == ""
 			}
 			if ok && step.Class != "test" {
-				last := readJSON(filepath.Join(target, ".gate-last-built.json"))
+				last := readJSON(filepath.Join(target, ws.record()))
 				if last == nil {
 					last = M{}
 				}
@@ -432,6 +441,11 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				before, _ := last["files"].(M)
 				owners, _ := last["owners"].(M)
 				owners = either(owners == nil, M{}, owners)
+				for rel, v := range files {
+					if pre != nil && reflect.DeepEqual(pre[rel], v) && before[rel] == nil {
+						delete(files, rel)
+					}
+				}
 				for rel, v := range files { // what this step wrote is its own
 					if !reflect.DeepEqual(before[rel], v) {
 						owners[rel] = step.Name
@@ -448,7 +462,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 				if err == nil {
 					last["files"], last["owners"] = files, owners
-					err = writeJSON(filepath.Join(target, ".gate-last-built.json"), last)
+					err = writeJSON(filepath.Join(target, ws.record()), last)
 				}
 				if err != nil {
 					ok, problem = false, "could not persist target pass: "+err.Error()

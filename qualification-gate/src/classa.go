@@ -8,35 +8,21 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-var (
-	slotMu     sync.Mutex
-	slotActive int
-)
+var slotActive atomic.Int64 // Class A checks running now
 
 // takeSlot is one shared limit for every Class A check of every request, so
 // checks and a running build draw on the same machine budget: the core
 // budget, with no fixed reserve. Scans are short, and compilers are held to
 // the budget by the token pool.
 func takeSlot() {
-	for {
-		slotMu.Lock()
-		if slotActive < budgetNow() {
-			slotActive++
-			slotMu.Unlock()
-			return
-		}
-		slotMu.Unlock()
+	for slotActive.Add(1) > int64(budgetNow()) { // over the budget: give it back and wait
+		slotActive.Add(-1)
 		time.Sleep(50 * time.Millisecond)
 	}
-}
-
-func giveSlot() {
-	slotMu.Lock()
-	slotActive--
-	slotMu.Unlock()
 }
 
 var fnCache sync.Map
@@ -369,7 +355,7 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 	}
 	total := 0.0
 	takeSlot()
-	defer giveSlot()
+	defer slotActive.Add(-1)
 	for _, cmd := range checkCommands(check, todo, perFile) {
 		code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, float64(check.TimeoutS), nil)
 		total += seconds
