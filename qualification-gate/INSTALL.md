@@ -24,6 +24,27 @@ grant (rustright#2) and the return install.
 > Application release signing by a package step (`RECEIPTS.md`, "Authority
 > inside a job") is unchanged.
 
+> **11 December 2026: the standard check, and no Python.** The app standard's
+> check (`STANDARD.md`) is a Go program in this repository. To make it this
+> machine's floor, so that every step list that names
+> `{"id": "standard", "standard": true}` is held to it:
+>
+> 1. In `qualification-gate/src`: `go build -trimpath -o <folder>/gate-standard ./standard`
+>    (`gate-standard.exe` on the Dell), into the folder the gate itself is
+>    installed in, where only an administrator can write.
+> 2. Write `<GATE_HOME>/floor.json`:
+>    `{"cmd": ["<folder>/gate-standard"], "sha256": ["<its SHA-256>"]}`.
+>    `shasum -a 256` on the Mac and `Get-FileHash` on the Dell give the digest.
+> 3. `gate doctor` then prints the standard check it holds lists to.
+>
+> The gate refuses to run a pinned program whose SHA-256 is not the one in
+> `floor.json`, so a new version of the check is a new build and a new pin.
+> Until the consolidation says which program is the floor (`CROSS-REPO.md`,
+> R5), pin it on a machine only where the owner has said so: a step list
+> that names the standard check is refused on a machine that pins none, and
+> one that does not name it is refused on a machine that pins one.
+> Nothing the gate needs on a machine that builds apps is Python any more.
+
 These are instructions for the owner and the agent that installs the gate on
 the Dell and the Mac. The commands are the gate's own, each covered by the tests
 named in `CONTRACT-AUDIT.md`.
