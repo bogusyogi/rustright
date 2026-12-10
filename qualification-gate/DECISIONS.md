@@ -271,7 +271,7 @@ from them on this branch:
   on the machine is free to copy from; then it starts with what that job
   compiled. From its second build on it runs beside the others, as ruled on
   5 December. A workspace that takes nothing from a registry never waits.
-  The cap went to 7,300 for this; production Go is 7,268 lines.
+  The cap went to 7,300 for this; production Go is 7,298 lines.
 
 ## The R2.2 rulings that bind the producer
 

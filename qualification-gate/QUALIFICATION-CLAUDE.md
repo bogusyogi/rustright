@@ -31,33 +31,36 @@ and once with plain Cargo in an ordinary checkout, the same commands and the
 same checks on both sides, and times nothing but the requests. Seconds for
 each request:
 
-Gate source `254e358`, on the hosted runners. `ci` is the gate in one
-process (`gate ci`), `resident` with its two services running; `plain` is
-plain Cargo with every core, `budget` plain Cargo held to the gate's number of
-compiles (`CARGO_BUILD_JOBS`). Seconds for each request:
+Gate source `424845d`, on the hosted runners. `gate` is the gate in one
+process (`gate ci`); `plain` is plain Cargo with every core, `budget` plain
+Cargo held to the gate's number of compiles (`CARGO_BUILD_JOBS`). The same
+checks run on both sides, the app standard's own included. Seconds for each
+request:
 
 | Request | Linux, 4 cores (budget 3) | | | Windows, 4 cores (budget 3) | | | macOS, 3 cores (budget 2) | | |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | | **gate** | plain | budget | **gate** | plain | budget | **gate** | plain | budget |
-| cold: the first build | **31.7** | 40.2 | 44.1 | **82.1** | 102.2 | 113.8 | 84.3 | 83.1 | 108.0 |
-| again: the same commit | **0.02** | 1.37 | 1.38 | **0.25** | 5.00 | 4.91 | **0.08** | 3.47 | 5.05 |
-| docs: only documents changed | **0.02** | 1.37 | 1.40 | **0.26** | 5.02 | 4.92 | **0.07** | 3.30 | 4.95 |
-| leaf: an edit to the program | **1.13** | 2.06 | 2.13 | **5.14** | 6.92 | 7.17 | **3.43** | 5.78 | 6.66 |
-| root: an edit to the library all use | **8.36** | 10.44 | 10.77 | **23.6** | 26.7 | 28.8 | 22.1 | 19.4 | 23.9 |
-| tools: an edit in the second workspace | **1.55** | 2.54 | 2.58 | **6.11** | 7.90 | 7.79 | **3.52** | 5.52 | 7.09 |
-| front: an edit to the frontend | **1.05** | 1.40 | 1.38 | **4.53** | 5.02 | 4.62 | **3.08** | 4.55 | 4.45 |
-| both: an edit in two workspaces | **1.91** | 3.20 | 3.35 | **8.73** | 11.08 | 9.40 | **4.80** | 7.04 | 9.21 |
-| second: another app, same dependencies | **8.44** | 39.95 | 43.57 | **27.5** | 121.7 | 106.7 | **27.8** | 69.6 | 98.6 |
-| **all requests** | **54.1** | 102.5 | 110.6 | **158.3** | 291.5 | 288.1 | **149.2** | 201.7 | 267.9 |
+| cold: the first build | **36.2** | 46.3 | 50.5 | **81.6** | 99.0 | 106.3 | **57.5** | 83.9 | 91.5 |
+| again: the same commit | **0.02** | 1.62 | 1.68 | **0.27** | 4.52 | 4.55 | **0.06** | 5.34 | 5.26 |
+| docs: only documents changed | **0.05** | 1.61 | 1.66 | **0.25** | 4.53 | 4.61 | **0.05** | 3.47 | 5.09 |
+| leaf: an edit to the program | **1.36** | 2.39 | 2.58 | **5.44** | 6.43 | 6.77 | **2.17** | 4.84 | 6.75 |
+| root: an edit to the library all use | **9.58** | 11.97 | 12.37 | 26.34 | 25.02 | 25.51 | **15.28** | 17.99 | 20.26 |
+| tools: an edit in the second workspace | **1.78** | 2.99 | 3.05 | **6.05** | 7.28 | 7.57 | **3.78** | 5.35 | 5.25 |
+| front: an edit to the frontend | **1.18** | 1.67 | 1.64 | 4.66 | 4.62 | 4.72 | **2.36** | 3.58 | 3.57 |
+| both: an edit in two workspaces | **2.18** | 3.75 | 3.85 | **7.57** | 9.33 | 9.62 | **6.02** | 6.68 | 7.10 |
+| second: another app, same dependencies | **9.67** | 46.04 | 50.50 | **23.85** | 116.70 | 109.02 | **22.19** | 64.35 | 100.42 |
+| **all requests** | **62.0** | 118.3 | 127.8 | **156.1** | 277.4 | 278.6 | **109.4** | 195.5 | 245.2 |
 
-With the services running (`resident`) macOS took 79.4 s cold and 20.1 s for
-the library edit. Hosted runners vary from run to run: plain Cargo's
-library edit on macOS took 17.2, 22.2 and 19.4 s in three runs.
+The two Windows requests the gate lost in this run it won in the run before
+(the library edit 17.8 s against 19.4 s, the frontend edit 3.72 s against
+3.68 s the other way), and with its services running (`resident`) it won
+both here (23.2 s, 4.76 s against 4.62 s). Hosted runners vary from run to
+run by more than these differences; read those two as even.
 
 On this machine (Linux, two cores, so a budget of one), at `f8f9b21`: all
 requests 210.6 s through the gate, 237.8 s plain, 424.8 s held to one
 compile; cold 120.2 s against 92.6 s plain, and the library edit 34.9 s
-against 23.8 s.
+against 23.8 s. One compile at a time against two is the whole difference.
 
 **Where the gate wins.** A request it has answered before, a commit that
 changes only documents, and any request whose work is already done: it runs
@@ -65,14 +68,13 @@ nothing, where plain Cargo runs every step to find that out. A second app
 with the same dependencies: its crates from crates.io are not compiled
 again (below). An edit in one workspace: the others run nothing.
 
-**Where plain Cargo wins, and why.** On Linux and Windows with four cores,
-nowhere. On macOS with three cores the gate may run two compiles at a time,
-because 80% of three is 2.4 (D41); plain Cargo runs three. Where one request
-compiles many crates, the cold build and the edit to the library everything
-uses, that third core is worth more than what the gate saves: 1.5% and 14%.
-On a machine with two cores the budget is one, and plain Cargo wins those two
-requests by more. Held to the gate's number of compiles, plain Cargo was
-slower than the gate on every request on every system.
+**Where plain Cargo wins, and why.** On the runners, on no request beyond
+the noise between runs. Where one request compiles many crates (the cold
+build, the edit to the library everything uses), the gate's allowance of 80%
+of the cores (D41) is what it gives up: on a machine with two cores that is
+one compile against two, and plain Cargo wins those two requests there. Held
+to the gate's number of compiles, plain Cargo was slower than the gate on
+every request.
 
 **What changed for it.**
 
@@ -218,7 +220,7 @@ Then, on 10 December (see "Faster than plain Cargo" above):
 10. **On macOS the stand-in reads the process table once,** not once for each
     step up the tree.
 
-Production Go is 7,268 lines; the cap is 7,300 on the owner's words of 10
+Production Go is 7,298 lines; the cap is 7,300 on the owner's words of 10
 December (`DECISIONS.md`). No command, setting or step-list key was added or
 removed. The services no longer rewrite a file every second to say they are
 alive: a service holds its lock for as long as it lives, and that is what is
@@ -237,11 +239,13 @@ asked.
 
 ## Results
 
-The last full run is at gate source `254e358`: every job green on Linux,
+The last full run is at gate source `424845d`: every job green on Linux,
 Windows and macOS. The lab's table below is from `5dab3df` and earlier; at
-`254e358` the lab ran 40 seeds on Linux (budget 3), 12 on Windows (budget 3)
+`424845d` the lab ran 40 seeds on Linux (budget 3), 12 on Windows (budget 3)
 and 12 on macOS (budget 2), with registry crates in every world and the
-`cold` event, and found nothing. Here, 16 seeds at `22b3908`, 8 at `254e358`
+`cold` and `late` events, and found nothing. (At `4f5117d` it found registry
+crates compiled twice on Windows and macOS; the cause and the fix are in the
+commit `424845d`.) Here, 16 seeds at `22b3908`, 8 at `254e358`
 and 6 with a gate built to believe it had four cores found nothing either.
 
 **The lab.** A finding is a place where the gate did something plain Cargo
@@ -269,7 +273,7 @@ the gate.
 
 **The rest.**
 
-At `254e358`:
+At `424845d`:
 
 | What | Linux | Windows | macOS |
 |---|---|---|---|
@@ -277,7 +281,7 @@ At `254e358`:
 | Sample workspace (`sample-app/qualify.py`) | pass | pass | pass |
 | Lab | 40 seeds, 0 findings | 12 seeds, 0 findings | 12 seeds, 0 findings |
 | Race with plain Cargo | gate passes all | gate passes all | gate passes all |
-| Mutation check, 157 fixes each broken in turn | 157 caught | not run there | not run there |
+| Mutation check, 159 fixes each broken in turn | 159 caught | not run there | not run there |
 
 Locally on Linux: 154 cases pass with 7 skipped, among them the cases that
 need a budget of two, and the sample workspace passes.
@@ -329,7 +333,7 @@ touched" means the branch changes nothing the ruling governs.
 | G4 | A verdict is written once at a path keyed by its digest | Kept, not touched |
 | G5 | `gate trim` after 14 days | Kept; it now goes by the last use |
 | G6, G8 | Keys in folders only an administrator can write | Not touched |
-| G7 | The line cap | Raised to 7,300 on the owner's words of 10 December; production Go is 7,268 lines |
+| G7 | The line cap | Raised to 7,300 on the owner's words of 10 December; production Go is 7,298 lines |
 | G10 | Each repository's step list in `gate.json` | Kept; the qualification app's is one |
 | G11 | A running test never holds up a compile | Kept, not touched |
 | G12 | One job per workspace; a second queues | Kept. The lab's `queue` event finds a refusal: none |
