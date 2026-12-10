@@ -81,7 +81,18 @@ app, after a benchmark). Plain Cargo at the gate's budget on two cores, the
 app workspace's `cargo test --no-run` and `cargo build`, cold and after an
 edit to the library everything uses (`bench/profiles.py`):
 
-PROFILE-TABLE
+| `[profile.release]` | Cold | Edit to the shared library | Program |
+|---|---:|---:|---:|
+| Cargo's default (no LTO, 16 units) | 95.0 s | 17.6 s | 3.83 MB |
+| thin LTO, 16 units | 180.0 s | 144.0 s | 3.79 MB |
+| thin LTO, 8 units | 186.3 s | 134.4 s | 3.76 MB |
+| thin LTO, 1 unit | 156.0 s | 104.0 s | 2.85 MB |
+| fat LTO, 1 unit | 128.8 s | 87.2 s | 2.67 MB |
+
+Any LTO costs 1.4 to 2 times Cargo's default on a cold build and 5 to 8
+times on an edit, because LTO redoes the whole program's optimisation for
+every change. With one compile at a time, fat LTO with one unit cost less
+than thin LTO; with more cores that order may differ.
 
 How fast each program runs was not measured; the app does too little for
 that to mean anything. The choice is the owner's.
@@ -162,10 +173,21 @@ Each is described in `ARCHITECTURE.md`.
    last passed with is taken away when the step starts and written when it
    passes, so a retry after a killed runner is not judged by it.
 
-Production Go is 7,098 lines of the 7,100 cap. No command, setting or
-step-list key was added or removed. To stay inside the cap, the services no
-longer rewrite a file every second to say they are alive: a service holds its
-lock for as long as it lives, and that is what is asked.
+Then, on 10 December (see "Faster than plain Cargo" above):
+
+7. **A build folder that has compiled nothing is given what one other build
+   folder holds** of the crates its lock file takes from a registry.
+8. **A workspace's first build waits for its repository's**, when it shares
+   such crates and nothing on the machine is free to copy from.
+9. **Cargo's lock is taken as Cargo takes it** while copying.
+10. **On macOS the stand-in reads the process table once,** not once for each
+    step up the tree.
+
+Production Go is 7,209 lines; the cap is 7,300 on the owner's words of 10
+December (`DECISIONS.md`). No command, setting or step-list key was added or
+removed. The services no longer rewrite a file every second to say they are
+alive: a service holds its lock for as long as it lives, and that is what is
+asked.
 
 ## What is shown, and where
 
@@ -238,10 +260,9 @@ on Linux and Windows in the run after.
 
 Said plainly, so nobody reads silence as a pass.
 
-- **Two jobs compiling at once has not been run on this branch outside CI.**
-  It needs a budget of two, which needs three cores; the machine this was
-  written on has two. The unit test holds the sum for a budget of six, and the
-  hosted runners run the real thing.
+- **Two jobs compiling at once runs on the hosted runners,** and here only
+  with a gate built to believe it has four cores. The machine this was written
+  on has two, a budget of one.
 - **A job that arrives late can wait for a wide build.** Cargo keeps a token
   for as long as it has a crate ready for it, and the broker cannot take one
   out of Cargo's hands. A job that arrives while one build holds every place
@@ -252,10 +273,14 @@ Said plainly, so nobody reads silence as a pass.
   semaphore for each job. Only CI has run it.
 - **Processor use is not measured.** The lab counts compiles at once against
   the budget. It does not sample how busy the machine is.
-- **Nothing here makes compiling itself faster.** No compiler cache shared
-  between apps, no faster linker. With the lab in place a wrong reuse by such
-  a cache would be caught without anyone writing a case for it; that work is a
-  second round.
+- **A crate of the app's own is compiled once in each workspace that uses
+  it.** Only crates from a registry are shared between build folders: each
+  workspace's copy of the commit is at a path of its own, and Cargo compiles
+  a crate again when the path to its source differs. No faster linker either.
+- **The gate costs a little on each compile on Windows and macOS.** Every
+  compile goes through the stand-in, a process of its own (the rebuild stop,
+  D15). Where one edit recompiles many crates this can outweigh what the gate
+  saves; see the race tables.
 - **A crate that embeds the commit.** A build script that watches `.git/HEAD`
   rebuilds on every commit that reaches its workspace, under the gate as under
   plain Cargo, and a commit that touches nothing the workspace reads is

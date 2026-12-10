@@ -67,8 +67,10 @@ build folder that has compiled nothing the registry crates other build folders
 hold (`ARCHITECTURE.md`, "Compiled once for the machine"). A crate built under
 another profile is another unit, and is compiled again. A second workspace
 with a release profile of its own (only `codegen-units` differed) made the
-first build PROFILE_COST. Which profile is the owner's to choose (orthic #32);
-what each costs to build is measured in `QUALIFICATION-CLAUDE.md`.
+first build take 109.1 s against 95.9 s. Which profile is the owner's to
+choose (orthic #32). What each costs to build is measured in
+`QUALIFICATION-CLAUDE.md`: any LTO made a cold build 1.4 to 2 times as long
+and an edit 5 to 8 times, against Cargo's default.
 
 **P2. One toolchain for every app on a machine, pinned in
 `rust-toolchain.toml`.** Units built by another compiler are not used either.

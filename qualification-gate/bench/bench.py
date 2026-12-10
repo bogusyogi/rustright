@@ -173,6 +173,7 @@ class Bench:
             job = json.loads(path.read_text()) if path.is_file() else {"status": "no result", "steps": []}
             self.budget = max(self.budget, (job.get("budget") or {}).get("budget", 0))
             out.append({"workspace": job.get("workspace"), "status": job.get("status"),
+                        "queued_at": int(name.split("-")[0]) / 1e9, "started_at": job.get("started", 0), "ended_at": job.get("ended", 0),
                         "waited": round(job.get("started", 0) - int(name.split("-")[0]) / 1e9, 3) if job.get("started") else None,
                         "seconds": round(job.get("ended", 0) - job.get("started", 0), 3),
                         "steps": [[s.get("name"), s.get("status"), round(s.get("seconds") or 0, 3)] for s in job.get("steps", [])],
@@ -185,7 +186,12 @@ class Bench:
         if not ok:
             why = "\n".join("  %s %s: %s" % (j["workspace"], name, tail) for j in jobs for name, tail in j["failed"])
             raise SystemExit("the gate did not pass a request plain Cargo passes:\n%s\n%s%s" % (why, done.stdout[-1500:], done.stderr[-1500:]))
-        return {"seconds": time.time() - started, "steps": sum(s[2] for j in jobs for s in j["steps"]), "jobs": jobs}
+        ended = time.time()
+        got = {"seconds": ended - started, "steps": sum(s[2] for j in jobs for s in j["steps"]), "jobs": jobs}
+        if jobs:  # where the time went: before the first job was queued, until it started, in the jobs, after the last
+            got["phases"] = [round(min(j["queued_at"] for j in jobs) - started, 2), round(min(j["started_at"] for j in jobs) - min(j["queued_at"] for j in jobs), 2),
+                             round(max(j["ended_at"] for j in jobs) - min(j["started_at"] for j in jobs), 2), round(ended - max(j["ended_at"] for j in jobs), 2)]
+        return got
 
     def ci(self, side, sha, repo, alone=False):
         home = self.home(side)
@@ -245,7 +251,8 @@ class Bench:
                     else:
                         got = self.resident(side, sha, repo)
                     table.setdefault(name, {})[side] = got
-                    print("  %-9s %-6s %7.2f s   in the steps %7.2f s" % (side, name, got["seconds"], got["steps"]), flush=True)
+                    print("  %-9s %-6s %7.2f s   in the steps %7.2f s%s" % (side, name, got["seconds"], got["steps"],
+                          "   checks %.2f, to start %.2f, jobs %.2f, after %.2f" % tuple(got["phases"]) if got.get("phases") else ""), flush=True)
         finally:
             self.stop()
         return table
