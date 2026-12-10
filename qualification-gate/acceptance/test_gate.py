@@ -452,73 +452,6 @@ def pid_alive(pid):
         return False
 
 
-class OwnershipAndRecovery(Base):
-    """Runs on Linux, macOS and Windows. What owns a step's processes differs:
-    a process group on POSIX, a Job Object on Windows."""
-
-    def test_a_build_outlives_a_broker_that_is_killed_and_nothing_runs_twice(self):
-        self.make_toy()
-        self.env["GATE_TEST_SLEEP"] = "2.5"
-        self.start_services()
-        code, reply = self.run_json("b")
-        self.assertEqual(len(reply["jobs"]), 2)
-        self.wait_for(lambda: self.running().get("step_pid"))
-        self.procs["broker"].kill()
-        self.procs["broker"].wait()
-        del self.procs["broker"]
-        util.remove(util.p("state", "broker.alive"))
-        self.start_services(gate=False)
-        code, results = self.wait(reply)
-        self.assertEqual(code, 0, results)
-        self.assertEqual([r["status"] for r in results], ["pass", "pass"])
-        steps = self.ledger_lines("step")
-        self.assertEqual(sorted(s["label"] for s in steps), ["ws1-b", "ws2-b"])
-
-    def test_a_killed_runner_is_cleaned_up_and_the_next_job_runs(self):
-        self.make_toy()
-        self.env["GATE_TEST_SLEEP"] = "4"
-        self.start_services()
-        code, reply = self.run_json("b")
-        state = self.wait_for(lambda: self.running().get("step_pid")
-                              and self.running())
-        os.kill(state["runner_pid"], 9)
-        first, second = [j["job"] for j in reply["jobs"]]
-        result = self.wait_for(lambda: util.read_json(
-            util.p("jobs", first, "result.json")))
-        self.assertEqual(result["status"], "interrupted")
-        if os.name == "nt":
-            # Windows ends the step with its runner: the Job Object closes when
-            # the runner dies, so the broker finds nothing left to end. The
-            # gate must be using one, and say exactly that the runner stopped.
-            self.assertEqual(result["reason"], "the runner stopped while this job was running")
-            self.assertIn("process ownership: job object", self.gate("doctor")[1])
-        else:
-            self.assertIn("left running was ended", result["reason"])
-        # SIGKILL is delivered asynchronously: allow it a second, far less
-        # than the step's own sleep, so a step that was not ended still fails.
-        self.wait_for(lambda: not pid_alive(state["step_pid"]), seconds=1)
-        code, out = self.gate("wait", second, "--timeout", "60")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.labels(), ["ws2-b"])
-
-    def test_nothing_a_step_starts_outlives_the_step(self):
-        self.write("tools/check.py", CHECK_PY)
-        self.write("tools/stray.py", STRAY_PY)
-        self.write("ws/src.txt", "x\n")
-        self.write("gate.json", json.dumps({
-            "checks": [{"id": "ok", "cmd": "%s tools/check.py ok ws/src.txt" % PY}],
-            "workspaces": [
-                {"id": "ws", "dir": "ws", "b": ["%s ../tools/stray.py" % PY]}]}))
-        self.commit_all()
-        self.start_services()
-        code, reply = self.run_json("b")
-        code, results = self.wait(reply)
-        self.assertEqual(code, 0, results)
-        with open(self.ledger + ".stray") as fh:
-            stray = int(fh.read())
-        self.assertFalse(pid_alive(stray))
-
-
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class RealCargo(Base):
     """A two-crate workspace built by real cargo through the gate."""
@@ -552,43 +485,6 @@ class RealCargo(Base):
     def build_log(self, result):
         step = [s for s in result["steps"] if s["name"] == "build:1"][0]
         return self.read(step["log"])
-
-    def test_cargo_rebuilds_only_the_crate_that_changed(self):
-        self.make_workspace()
-        self.start_services()
-        code, reply = self.run_json("build")
-        self.assertEqual(reply["status"], "queued", reply)
-        code, results = self.wait(reply)
-        self.assertEqual(code, 0, results)
-        log = self.build_log(results[0])
-        self.assertIn("Compiling core_lib", log)
-        self.assertIn("Compiling app", log)
-        binary = os.path.join(results[0]["target"], "release", "app" + EXE)
-        self.assertEqual(sh(self.repo, binary).strip(), "2")
-
-        # CHANGED on 5 December (review P0, and the frozen assertion A05):
-        # the identical request runs nothing at all, not even cargo.
-        code, reply = self.run_json("build")
-        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []))
-
-        self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
-                   'core_lib::two() + 1);\n}\n')
-        self.commit_all("change the app only")
-        code, reply = self.run_json("build")
-        code, results = self.wait(reply)
-        self.assertEqual(code, 0, results)
-        log = self.build_log(results[0])
-        self.assertIn("Compiling app", log)
-        self.assertNotIn("Compiling core_lib", log)
-        self.assertEqual(sh(self.repo, binary).strip(), "3")
-        self.assertFalse(os.path.exists(os.path.join(self.repo, "target")))
-
-        first = sh(self.repo, "git", "rev-list", "--max-parents=0", "HEAD").strip()
-        code, reply = self.run_json("build", "--commit", first)
-        code, results = self.wait(reply)
-        self.assertEqual(code, 0, results)
-        self.assertEqual(sh(self.repo, binary).strip(), "2")
-
 
 
 class StandInWithRealCargo(RealCargo):

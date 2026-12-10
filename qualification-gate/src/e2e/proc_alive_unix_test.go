@@ -3,15 +3,24 @@
 package e2e_test
 
 import (
+	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
+// pidAlive is false when the process is gone or is only a zombie nobody has reaped yet.
 func pidAlive(pid int) bool {
-	if pid <= 0 {
+	if pid <= 0 || syscall.Kill(pid, 0) != nil {
 		return false
 	}
-	return syscall.Kill(pid, 0) == nil
+	if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		if i := strings.LastIndex(string(stat), ")"); i >= 0 {
+			return !strings.HasPrefix(strings.TrimSpace(string(stat)[i+1:]), "Z")
+		}
+	}
+	return true
 }
 
 // holdLock takes one of the gate's OS locks the way the gate's own processes do, and returns how to let it go.

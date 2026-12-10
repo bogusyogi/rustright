@@ -168,7 +168,7 @@ mutate stand-in-reads-the-steps-target standin.go 's/^\tout := readCompileLine(a
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
-mutate runner-leftovers-not-ended broker.go 's/^\t\t\t\tendGroup(int(pid))$/\t\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
+mutate runner-leftovers-not-ended broker.go 's/^\t\t\t\tendGroup(int(pid))$/\t\t\t\t_ = pid/' TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns e2e
 # G12: a second job for a busy workspace queues.
 mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(job, "commit") == sha$/ \&\& str(job, "to") == to/' TestMoreASecondJobForABusyWorkspaceQueuesAndRunsAfterTheFirst e2e
 # orthic #31: a check, workspace or step may name its systems.
