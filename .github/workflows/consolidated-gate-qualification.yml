@@ -72,8 +72,8 @@ jobs:
           python3 -m unittest discover -s acceptance -v
 
   mutation:
-    # On macOS, with three cores: the mutations held by two jobs compiling at once need a budget of two,
-    # which the machine that asks in the cloud (two cores) does not have. Linux runs all the others there.
+    # On macOS, with three cores, only the mutations held by two jobs compiling at once: they need a budget of
+    # two, which the machine that asks in the cloud (two cores) does not have. It runs every other one there.
     name: Every fix is held by its test
     runs-on: macos-latest
     timeout-minutes: 60
@@ -103,7 +103,9 @@ jobs:
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
           GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
-      - name: Break each fix in a copy of the source and expect its test to fail
+      - name: Break each fix that needs two jobs at once in a copy of the source and expect its test to fail
+        env:
+          ONLY: no-shared-pool one-job-at-a-time same-workspace-overlaps
         run: sh acceptance/mutation-check.sh
 
   sample:

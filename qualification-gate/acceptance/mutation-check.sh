@@ -16,6 +16,7 @@ run_tests() { # name, test names, test file; or "sample" for the sample workspac
   else GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${3:-test_fixes.py}" $2; fi
 }
 mutate() { # name, file, sed expression, test names, test file (test_fixes.py unless given)
+  case " ${ONLY:-$1} " in *" $1 "*) ;; *) return ;; esac # ONLY="a b": run only those (CI runs there the ones that need three cores)
   rm -rf "$WORK/src" && cp -r "$ROOT/src" "$WORK/src" && sed -i.bak "$3" "$WORK/src/$2"
   if cmp -s "$WORK/src/$2" "$ROOT/src/$2"; then echo "NOT APPLIED  $1 (the source moved; update this script)"; bad=1; return; fi
   if ! (cd "$WORK/src" && go build -o "$WORK/gate-$1" . 2>"$WORK/build.log"); then echo "NO BUILD     $1"; bad=1; return; fi
