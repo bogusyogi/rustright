@@ -32,6 +32,14 @@ func appendEvent(ledger string, ev map[string]any) {
 	}
 }
 
+func ask(gate, op, out string) {
+	c := exec.Command(gate, "authorize", "--operation", op)
+	raw, _ := c.Output()
+	var answer any
+	_ = json.Unmarshal(raw, &answer)
+	appendEvent(out, map[string]any{"op": op, "code": c.ProcessState.ExitCode(), "answer": answer})
+}
+
 func nowSec() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 func main() {
@@ -98,6 +106,11 @@ func main() {
 	}
 	mode := os.Args[1]
 	args := os.Args[2:]
+	if strings.HasSuffix(mode, ".sealed") {
+		// A sealed script, as a signing script run by its interpreter is: the file's one line is the action.
+		raw, _ := os.ReadFile(mode)
+		mode = strings.TrimSpace(string(raw))
+	}
 	switch mode {
 	case "pass":
 		return
@@ -142,6 +155,22 @@ func main() {
 				time.Sleep(time.Duration(v * float64(time.Second)))
 			}
 		}
+		return
+	case "ask":
+		// ask <gate> <operation> <answers> [sleep_s]: asks the gate, from inside a step, whether this step may
+		// do an operation, and notes the answer
+		if len(args) > 3 {
+			if v, err := strconv.ParseFloat(args[3], 64); err == nil {
+				time.Sleep(time.Duration(v * float64(time.Second)))
+			}
+		}
+		ask(args[0], args[1], args[2])
+		return
+	case "signer":
+		// signer <gate> <operation> <answers>: the sealed signing program. It asks for itself, then starts
+		// other code, as a packager starts a bundler, and that asks too.
+		ask(args[0], args[1], args[2])
+		_ = exec.Command(selfPath, "ask", args[0], args[1], args[2]).Run()
 		return
 	case "say":
 		// say <word> [anything...]: a compiler that prints one word
