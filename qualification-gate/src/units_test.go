@@ -1279,6 +1279,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
+	// These tests may themselves run as a step of a gate (the gate builds itself through the gate): a compile a
+	// test has refused on purpose is not a refusal in that step, and its lease and lane are not these tests'.
+	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {
+		_ = os.Unsetenv(name)
+	}
 	os.Exit(m.Run())
 }
 
