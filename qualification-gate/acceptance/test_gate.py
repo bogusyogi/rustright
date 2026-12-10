@@ -193,6 +193,11 @@ def sh(cwd, *args, env=None):
     return proc.stdout
 
 
+# The variables the toy steps read. A step gets no variable the step list
+# does not name (beyond the system's few), so every toy step list names them.
+TEST_ENV = ["GATE_TEST_LEDGER", "GATE_TEST_SLEEP"]
+
+
 def toy_config():
     def ws(name):
         return {"id": name, "dir": name, "reads": [name, "shared", "tools"],
@@ -207,7 +212,7 @@ def toy_config():
          "reads": ["ws2", "tools"]},
         {"id": "docs", "cmd": "%s tools/check.py docs docs/readme.txt" % PY,
          "reads": ["docs", "tools"]}],
-        "workspaces": [ws("ws1"), ws("ws2")]}
+        "workspaces": [ws("ws1"), ws("ws2")], "env": list(TEST_ENV)}
 
 
 class Base(unittest.TestCase):
@@ -245,6 +250,10 @@ class Base(unittest.TestCase):
             return fh.read()
 
     def write(self, rel, text):
+        if rel == "gate.json":
+            cfg = json.loads(text)
+            cfg["env"] = cfg.get("env", []) + [n for n in TEST_ENV if n not in cfg.get("env", [])]
+            text = json.dumps(cfg, indent=1)
         path = os.path.join(self.repo, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", newline="\n") as fh:
@@ -338,14 +347,12 @@ class Base(unittest.TestCase):
             self.fail("missing terminal result: %s; jobs=%s; wait exit=%s" % (out, ids, code))
         return code, results
 
-    def inspect(self, sha=None):
-        """What the gate would decide for a commit, without running anything."""
-        args = ["_inspect", self.repo] + (["--commit", sha] if sha else [])
-        code, out = self.gate(*args)
-        return json.loads(out)
-
-    def steps_digest(self, sha):
-        return self.inspect(sha)["steps_digest"]
+    def steps_digest(self, ws="ws1"):
+        """The step list's id, as a real request carries it to the broker: taken
+        from the job a passing request queued, not from the gate's reporting (D20)."""
+        code, reply = self.run_json("b", "--workspace", ws)
+        self.wait(reply)
+        return util.read_json(util.p("jobs", reply["jobs"][0]["job"], "job.json"))["steps_digest"]
 
     def artifact(self, ws, label):
         return self.read(util.p("builds", commit.repo_key(self.repo), "target",
@@ -375,19 +382,20 @@ class TheFiveTests(Base):
 
     def test_1_broker_refuses_a_job_whose_class_a_has_not_passed(self):
         self.make_toy()
+        self.start_services()
+        digest = self.steps_digest()                                      # the same step list, at a commit that passed
         self.write("ws1/src.txt", "BAD\n")
         sha = self.commit_all()
-        self.start_services()
         forged = {"repo": self.repo, "commit": sha, "workspace": "ws1",
                   "to": "build", "repo_key": "x",
-                  "steps_digest": self.steps_digest(sha),
+                  "steps_digest": digest,
                   "cmd": "echo this field is ignored"}
         util.write_json(util.p("queue", "0000-forged.json"), forged)
         code, out = self.gate("wait", "0000-forged", "--timeout", "60")
         result = util.read_json(util.p("jobs", "0000-forged", "result.json"))
         self.assertEqual(result["status"], "refused")
         self.assertIn("class-a-not-passed", result["reason"])
-        self.assertEqual(self.labels(), [])
+        self.assertEqual(self.labels(), ["ws1-b"])                        # only the real request's step ran
 
     def test_1b_a_forged_job_runs_only_what_the_commit_declares(self):
         sha = self.make_toy()
@@ -396,13 +404,13 @@ class TheFiveTests(Base):
         self.assertEqual(reply["status"], "pass")
         forged = {"repo": self.repo, "commit": sha, "workspace": "ws1",
                   "to": "b", "cmd": "echo injected", "steps": ["echo injected"],
-                  "steps_digest": self.steps_digest(sha)}
+                  "steps_digest": self.steps_digest("ws2")}
         util.write_json(util.p("queue", "0000-forged.json"), forged)
         self.gate("wait", "0000-forged", "--timeout", "60")
         result = util.read_json(util.p("jobs", "0000-forged", "result.json"))
         self.assertEqual(result["status"], "pass")
         self.assertEqual([s["name"] for s in result["steps"]], ["b:1"])
-        self.assertEqual(self.labels(), ["ws1-b"])
+        self.assertEqual(self.labels(), ["ws2-b", "ws1-b"])               # the real request, then the forged job
 
     def test_1c_nothing_runs_when_the_gate_service_is_down(self):
         self.make_toy()
@@ -525,6 +533,8 @@ class TheFiveTests(Base):
         # workspace at a time. Now different workspaces build side by side,
         # every compiler drawing from one shared pool of tokens, and one
         # workspace still never has two jobs at once.
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
         self.make_toy()
         self.env["GATE_TEST_SLEEP"] = "1.0"
         self.env["GATE_CORE_SHARE"] = str(2.01 / (os.cpu_count() or 1))    # a budget of two
@@ -650,6 +660,42 @@ class MoreBehaviour(Base):
                          "its stored output is missing or no longer what was stored")
         self.assertTrue(os.path.isfile(stored[0]))
 
+    def test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first(self):
+        # 9 December 2026, G12: one job at a time per workspace, and a second
+        # job for it enters the queue. It was refused as "busy" before.
+        self.make_toy()
+        self.start_services(broker=False)
+        code, first = self.run_json("build", "--workspace", "ws1")
+        self.assertEqual(first["status"], "queued", first)
+        self.write("ws1/src.txt", "one, edited\n")
+        self.commit_all("second")
+        code, second = self.run_json("build", "--workspace", "ws1")
+        self.assertEqual((code, second["status"]), (0, "queued"), second)
+        self.assertEqual(len(os.listdir(util.p("queue"))), 2)
+        self.start_services(gate=False)
+        code, results = self.wait({"jobs": first["jobs"] + second["jobs"]})
+        self.assertEqual([r["status"] for r in results], ["pass", "pass"])
+        self.assertEqual(self.artifact("ws1", "ws1-build"), "one, edited\n")
+
+    def test_a_queued_job_still_runs_after_a_later_commit_is_checked(self):
+        # 9 December 2026 (G12): a queued job was refused as "class-a-not-
+        # passed" once a later commit's checks had run their setup again.
+        cfg = toy_config()
+        cfg["setup"] = [{"cmd": "%s -c \"open('prepared.txt', 'w').write('x')\"" % PY, "reads": ["ws1"]}]
+        self.make_toy(cfg)
+        self.start_services(broker=False)
+        code, first = self.run_json("build", "--workspace", "ws1")
+        for n in ("second", "third"):
+            self.write("ws1/src.txt", "one, %s\n" % n)
+            self.commit_all(n)
+            code, reply = self.run_json("build" if n == "second" else "check", "--workspace", "ws1")
+            if n == "second":
+                second = reply
+        self.assertEqual(second["status"], "queued", second)
+        self.start_services(gate=False)
+        code, results = self.wait({"jobs": first["jobs"] + second["jobs"]})
+        self.assertEqual([r["status"] for r in results], ["pass", "pass"], results)
+
     def test_a_second_overlapping_run_is_refused_and_names_the_first(self):
         # CHANGED FROM 0.4.0, which answered with the job already queued.
         # Adrian, 5 Dec: a second run of the same thing is rejected, so the
@@ -694,6 +740,27 @@ class MoreBehaviour(Base):
         self.assertEqual(check["status"], "fail")
         self.assertTrue(check["timed_out"])
 
+    def test_a_request_waiting_when_the_service_restarts_is_still_answered(self):
+        # coderight job 01796761994642236000-61ee92 (orthic#17): a `--to check`
+        # got no answer for its whole 3,600 s and `gate status` said unknown,
+        # while the Mac's service ran under a loop that restarts it. A started
+        # service deleted every request it found, a waiting one included.
+        cfg = {"checks": [{"id": "slow", "cmd": '%s -c "import time; time.sleep(4)"' % PY}]}
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all()
+        self.start_services(broker=False)
+        started = time.time()
+        asker = subprocess.Popen([self.binary, "run", self.repo, "--to", "check", "--json",
+                                  "--timeout", "60"], env=self.env, cwd=self.repo,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.wait_for(lambda: [n for n in os.listdir(util.p("requests")) if n.endswith(".req.json")])
+        time.sleep(1)  # the check is running
+        self.procs.pop("serve").kill()
+        self.start_services(broker=False)
+        out, _ = asker.communicate(timeout=90)
+        self.assertEqual((asker.returncode, json.loads(out)["status"]), (0, "pass"), out)
+        self.assertLess(time.time() - started, 40, "the asker waited for its time-out")
+
     def test_a_broker_restart_reports_the_interrupted_job_and_keeps_the_queue(self):
         self.make_toy()
         self.start_services(broker=False)
@@ -723,7 +790,9 @@ class ReportedDefects(Base):
         self.full_pass("build")
         self.assertEqual(self.artifact("ws1", "ws1-build"), "two\n")
         code, reply = self.run_json("build", "--commit", first, "--workspace", "ws1")
-        self.assertEqual(reply["jobs"][0]["steps"], ["build:1"])
+        # Class B runs again too: the second commit rebuilt the target since
+        # it last passed for this commit, so its old pass proves nothing now.
+        self.assertEqual(reply["jobs"][0]["steps"], ["b:1", "build:1"])
         code, results = self.wait(reply)
         self.assertEqual(code, 0, results)
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
@@ -820,7 +889,7 @@ class ReportedDefects(Base):
         self.assertEqual(reply["class_a"]["counts"]["ran"], 3)
         self.assertEqual(len(reply["jobs"]), 2)
         code, results = self.wait(reply)
-        self.assertIn("toolchain or environment changed",
+        self.assertIn("toolchain, environment",
                       results[0]["steps"][0]["why"])
         self.stop_services()
         open(self.ledger, "w").close()
@@ -890,7 +959,8 @@ sys.exit(1 if any("BAD" in open(f).read() for f in sys.argv[1:]) else 0)
         self.start_services(broker=False)
         code, reply = self.run_json("check")
         self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
-        self.assertFalse(self.inspect()["class_a_passed"])
+        code, reply = self.run_json("check")                              # no pass was stored: it fails again
+        self.assertEqual(reply["status"], "class-a-failed")
         self.write("src/f1.rs", "fn f1() {}\n")
         self.commit_all()
         code, reply = self.run_json("check")
@@ -905,7 +975,8 @@ class OwnerStepList(Base):
     def test_the_owners_list_wins_over_the_commits(self):
         self.make_toy()
         owner = {"checks": [{"id": "owner-rule", "reads": ["ws1"],
-                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}]}
+                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}],
+                 "env": list(TEST_ENV)}
         util.write_json(self.owner_file(), owner)
         self.start_services(broker=False)
         code, reply = self.run_json("check")
@@ -916,7 +987,8 @@ class OwnerStepList(Base):
     def test_a_commit_cannot_remove_the_owners_checks(self):
         self.make_toy()
         owner = {"checks": [{"id": "owner-rule", "reads": ["ws1"],
-                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}]}
+                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}],
+                 "env": list(TEST_ENV)}
         util.write_json(self.owner_file(), owner)
         self.write("ws1/src.txt", "BAD\n")
         self.write("gate.json", json.dumps({"checks": [], "workspaces": [
@@ -1009,6 +1081,36 @@ class SetupSteps(Base):
         self.assertEqual(reply["status"], "pass")
         self.assertEqual(reply["class_a"]["counts"]["ran"], 1)
         self.assertEqual(self.setups(), ["deps", "ws", "deps", "ws"])
+
+    def test_setup_runs_again_when_its_environment_changes(self):
+        # 9 December 2026: a setup step's key held only its command and
+        # reads, so a new toolchain or variable reused what it had left.
+        self.make()
+        with open(os.path.join(self.repo, "gate.json")) as fh:
+            cfg = json.load(fh)
+        cfg["env"] = ["SETUP_FLAVOUR"]
+        toolchain = os.path.join(self.tmp, "toolchain-version.txt")
+        with open(toolchain, "w") as fh:
+            fh.write("1.0\n")
+        cfg["fingerprints"] = ['%s -c "print(open(r\'%s\').read())"' % (PY, toolchain)]
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all("declare SETUP_FLAVOUR")
+        self.env["SETUP_FLAVOUR"] = "one"
+        self.start_services()
+        code, results = self.wait(self.run_json("b")[1])
+        self.assertEqual((code, self.setups()), (0, ["deps", "ws"]), results)
+        self.stop_services()
+        self.env["SETUP_FLAVOUR"] = "two"
+        self.start_services()
+        self.write("ws1/src.txt", "one, edited\n")
+        self.commit_all()
+        code, results = self.wait(self.run_json("b")[1])
+        self.assertEqual((code, self.setups()), (0, ["deps", "ws", "deps", "ws"]), results)
+        # ACCEPTANCE C.3, the toolchain half: the same commit, a new toolchain
+        with open(toolchain, "w") as fh:
+            fh.write("2.0\n")
+        code, results = self.wait(self.run_json("b")[1])
+        self.assertEqual((code, self.setups()), (0, ["deps", "ws", "deps", "ws", "deps", "ws"]), results)
 
     def test_setup_runs_again_after_the_copy_is_deleted(self):
         self.make()
@@ -1115,7 +1217,9 @@ class OwnershipAndRecovery(Base):
             self.assertIn("process ownership: job object", self.gate("doctor")[1])
         else:
             self.assertIn("left running was ended", result["reason"])
-        self.assertFalse(pid_alive(state["step_pid"]))
+        # SIGKILL is delivered asynchronously: allow it a second, far less
+        # than the step's own sleep, so a step that was not ended still fails.
+        self.wait_for(lambda: not pid_alive(state["step_pid"]), seconds=1)
         code, out = self.gate("wait", second, "--timeout", "60")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.labels(), ["ws2-b"])
@@ -1210,6 +1314,16 @@ class RealCargo(Base):
 
 
 
+    def write_outside(self, text):
+        with open(os.path.join(self.tmp, "outside.txt"), "w") as f:
+            f.write(text)
+
+    def read_outside(self):
+        self.write_outside("first")
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    include_str!(r\"%s\").len() as u32 * 0 + 2\n}\n"
+                   % os.path.join(self.tmp, "outside.txt"))
+        self.commit_all("core reads a file outside the repository")
+
     def test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step(self):
         if type(self) is not RealCargo:
             self.skipTest("this is the case with no stand-in installed")
@@ -1219,9 +1333,13 @@ class RealCargo(Base):
         code, results = self.wait(reply)
         self.assertEqual(code, 0, results)
         self.assertFalse(results[0]["standin"])
-        deps = os.path.join(results[0]["target"], "release", "deps")
-        for name in [n for n in os.listdir(deps) if n.startswith("libcore_lib-")]:
-            os.remove(os.path.join(deps, name))
+        # a file outside the repository that core reads changes: a rebuild the
+        # gate cannot account for (a changed product it can, G3)
+        self.read_outside()
+        code, reply = self.run_json("build")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.write_outside("changed")
         self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
                    'core_lib::two() + 4);\n}\n')
         self.commit_all("app only")
@@ -1233,16 +1351,44 @@ class RealCargo(Base):
         self.assertEqual([u["crate"] for u in step["cache"]["unexpected"]], ["core_lib v0.1.0"])
         self.assertIn("already happened", step["tail"])
         self.assertNotIn("stopped", step["cache"])
-        # Each step whose output was damaged fails once, then passes: the
-        # type check failed above, the build fails now, and then all is well.
-        code, reply = self.run_json("build")
-        code, results = self.wait(reply)
-        failed = [s["name"] for s in results[0]["steps"] if s["status"] == "fail"]
-        self.assertEqual((code, failed), (1, ["build:1"]))
+        # The next run is let through for every step that shares the target,
+        # so the damage costs one failed run, not one per step.
         code, reply = self.run_json("build")
         code, results = self.wait(reply)
         self.assertEqual(code, 0, results)
-        self.assertNotIn("Compiling", self.build_log(results[0]))
+        self.assertEqual([s["status"] for s in results[0]["steps"]], ["pass", "pass"])
+        code, reply = self.run_json("build")           # identical: nothing runs
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
+
+    def test_an_intermediate_edited_in_place_is_never_reused(self):
+        # G3: a product a reused step relies on is checked by content before
+        # it is reused, intermediates included. An edit that keeps the file's
+        # size and time is found, and the file is built again.
+        self.make_workspace()
+        self.start_services()
+        code, reply = self.run_json("build")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        code, reply = self.run_json("build")           # the service checks it, and answers
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
+        deps = os.path.join(results[0]["target"], "release", "deps")
+        rlib = [os.path.join(deps, n) for n in os.listdir(deps)
+                if n.startswith("libcore_lib-") and n.endswith(".rlib")][0]
+        with open(rlib, "rb") as f:
+            good = f.read()
+        stat = os.stat(rlib)
+        with open(rlib, "r+b") as f:
+            f.seek(len(good) // 2)
+            f.write(bytes([good[len(good) // 2] ^ 0xFF]))
+        os.utime(rlib, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        code, reply = self.run_json("build")           # identical, but the rlib changed
+        self.assertNotEqual(reply["jobs"], [], reply)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        with open(rlib, "rb") as f:
+            self.assertEqual(f.read(), good)
+        code, reply = self.run_json("build")           # identical: nothing runs
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
 
 
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
@@ -1366,32 +1512,41 @@ class StandInWithRealCargo(RealCargo):
         # going back to the first commit rewrites files: expected, no alert
         found = cache_of(self.build("--commit", first))
         self.assertEqual(found, {"compiled": 2, "reused": 0})
-        found = cache_of(self.build("--commit", second))
+        result = self.build("--commit", second)
+        found = cache_of(result)
         self.assertNotIn("unexpected", found)
         self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
 
-        # damage the target folder: one crate's output goes missing
-        gone = [n for n in os.listdir(self.deps()) if n.startswith("libcore_lib-")]
-        self.assertTrue(gone)
-        for name in gone:
-            os.remove(os.path.join(self.deps(), name))
+        # Something the gate cannot see makes Cargo rebuild a crate: a file
+        # outside the repository that it reads changes. (A product changed
+        # in the target is checked before reuse, G3, so the gate removes it
+        # and expects its rebuild; a file of the commit it rewrites and notes.)
+        self.read_outside()
+        self.build()
+        self.write_outside("changed")
+        rlibs = lambda: {n: os.stat(os.path.join(self.deps(), n)).st_mtime_ns for n in os.listdir(self.deps())
+                         if n.startswith("libcore_lib-") and n.endswith(".rlib")}
+        before = rlibs()
+        self.assertTrue(before)
         self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
                    'core_lib::two() + 6);\n}\n')
         self.commit_all("app only, after the damage")
         code, result = self.attempt()
         self.assertEqual((code, result["status"], result["outcome"]),
                          (1, "fail", "infrastructure"))
-        step = self.step(result)
+        # The type check is the first step to need the crate, so it is the
+        # one stopped: it last passed here at this very commit (it no longer
+        # borrows a pass from another commit), so nothing it knows of
+        # rewrote core. The build behind it does not run.
+        step = self.step(result, "b:1")
         self.assertEqual((step["status"], step["reason"]), ("fail", "unexpected-rebuild"))
+        self.assertEqual(self.step(result)["status"], "not-run")
         self.assertEqual([u["crate"] for u in step["cache"]["unexpected"]],
                          ["core_lib v0.1.0"])
         self.assertEqual(step["cache"]["stopped"], "before compiling")
         self.assertIn("stopped before compiling", step["tail"])
-        # the build did not compile it: its library is still missing. (The
-        # type check before it did recheck the crate, rightly: its files had
-        # been rewritten since that step last passed here.)
-        self.assertEqual([n for n in os.listdir(self.deps())
-                          if n.startswith("libcore_lib-") and n.endswith(".rlib")], [])
+        # nothing compiled it: its library is as it was
+        self.assertEqual(rlibs(), before)
         lines = util.lines("logs", "cache-alerts.log")
         self.assertEqual(len(lines), 1)
         self.assertIn("crate=core_lib v0.1.0", lines[0])
@@ -1430,10 +1585,7 @@ class StandInWithRealCargo(RealCargo):
         self.assertIn("never built here", failed["cache"]["unexpected"][0]["reason"])
         self.assertEqual(failed["cache"]["compiled"], 1)      # cargo got no further than the first crate
         self.assertEqual(results[0]["steps"][-1]["status"], "not-run")
-        # each step is let through once: b:1 now, build:1 on the run after
-        code, result = self.attempt()
-        self.assertEqual((code, self.step(result, "b:1")["status"],
-                          self.step(result)["reason"]), (1, "pass", "unexpected-rebuild"))
+        # the next run is let through, for b:1 and build:1 alike
         code, result = self.attempt()
         self.assertEqual((code, result["status"]), (0, "pass"))
         self.assertEqual(self.step(result)["cache"]["compiled"], 2)
@@ -1480,6 +1632,167 @@ class StandInWithRealCargo(RealCargo):
         self.assertIn("only the release profile is built", results[0]["steps"][-1]["tail"])
         deps = os.path.join(results[0]["target"], "debug", "deps")
         self.assertFalse(os.path.isdir(deps) and [n for n in os.listdir(deps) if n.endswith(".rmeta")])
+
+    def test_a_test_step_that_compiles_rust_is_refused(self):
+        # Contract: test binaries are compiled under the allowance; the test
+        # lane runs without compile capacity. The b step only checks, so a
+        # test step's `cargo build` must compile, and is refused.
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["tests"] = ["cargo build --workspace --locked --release"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a test step that compiles")
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (1, "fail"))
+        last = results[0]["steps"][-1]
+        self.assertEqual((last["name"], last["status"]), ("test:1", "fail"))
+        self.assertIn("this test step tried to compile Rust", last["tail"])
+        self.assertIn("lane=test", " ".join(util.lines("logs", "refused.log")))
+        self.assertFalse(os.path.exists(os.path.join(results[0]["target"], "release", "app" + EXE)))
+
+    def test_a_doctest_compiles_only_where_compiling_is_allowed(self):
+        # `cargo test --no-run` builds no doctest, and rustdoc compiles one
+        # itself: no compiler is started for it. Under the stand-in, a test
+        # step that reaches a doctest is refused; a 'b' step runs it.
+        self.make_workspace()
+        self.write("core/src/lib.rs", "/// ```\n/// assert_eq!(core_lib::two(), 2);\n/// ```\n"
+                   "pub fn two() -> u32 {\n    2\n}\n")
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["b"] = ["cargo test --workspace --locked --release --no-run"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a doctest left to the test step")
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual((code, results[0]["status"]), (1, "fail"))
+        last = results[0]["steps"][-1]
+        self.assertEqual((last["name"], last["status"]), ("test:1", "fail"))
+        self.assertIn("this test step tried to compile Rust", last["tail"])
+        self.assertIn("crate=core_lib  package=core_lib  lane=test", " ".join(util.lines("logs", "refused.log")))
+        cfg["workspaces"][0]["b"].append("cargo test --workspace --locked --release --doc")
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("the doctest runs where compiling is allowed")
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        doc = [s for s in results[0]["steps"] if s["name"] == "b:2"][0]
+        self.assertIn("1 passed", self.read(doc["log"]))
+        # and the gate's own check of the docs still answers: probes pass
+        self.assertNotIn("lane=build", " ".join(util.lines("logs", "refused.log")))
+
+    def test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed(self):
+        # Release profile only: `--target <triple>` puts it under
+        # <target>/<triple>/release, which is still the release profile.
+        triple = [l.split()[1] for l in subprocess.run(["rustc", "-vV"], capture_output=True,
+                                                         text=True).stdout.splitlines() if l.startswith("host:")][0]
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo build --workspace --locked --release --target " + triple]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a build for a named target")
+        self.start_services()
+        result = self.build()
+        self.assertTrue(os.path.isfile(os.path.join(result["target"], triple, "release", "app" + EXE)))
+        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    1 + 1\n}\n")
+        self.commit_all("an edit")
+        log = self.build_log(self.build())
+        self.assertIn("core_lib", log)
+        self.assertEqual(util.lines("logs", "refused.log"), [])
+
+    def test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again(self):
+        # rustright#5, 9 December 2026 (RightKit run 48146691818): Cargo copies
+        # each example from deps to release/examples, and any later cargo
+        # command, a fresh one in the test lane included, copies its own
+        # variant there again. The gate had stamped that copy, so the warm
+        # repeat found the target changed and ran every step again.
+        if os.name == "nt":
+            # For MSVC, Cargo names a path package's executables without its
+            # hash, so deps holds one variant of an example, not two: another
+            # variant is compiled (and the test lane refused), never just copied.
+            self.skipTest("on Windows Cargo keeps one variant of an example")
+        self.make_workspace()
+        self.write("app/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n'
+                   'edition = "2021"\n\n[features]\nextra = []\n\n[dependencies]\n'
+                   'core_lib = { path = "../core" }\n')
+        # a library with no doctests says so: rustdoc is then not run in the test lane
+        self.write("core/Cargo.toml", '[package]\nname = "core_lib"\nversion = "0.1.0"\n'
+                   'edition = "2021"\n\n[lib]\ndoctest = false\n')
+        self.write("app/examples/demo.rs", 'fn main() {\n    println!("{}", '
+                   'cfg!(feature = "extra"));\n}\n')
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo test --workspace --locked --release --no-run",
+                                         "cargo build --workspace --locked --release --examples --features app/extra"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("an example built two ways")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        demo = os.path.join(first["target"], "release", "examples", "demo" + EXE)
+        self.assertEqual(subprocess.run([demo], capture_output=True, text=True).stdout.strip(),
+                         "false", "the test lane did not copy its own variant over the example")
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+        self.assertEqual(reply["cached"], ["main"])
+
+    def test_a_timings_report_written_by_the_tests_does_not_rerun_the_build(self):
+        # `--timings` writes Cargo's report into the target at the end of each
+        # cargo command, the test step's too, after the build was recorded. It
+        # is Cargo's report, not a product: the same request runs nothing again.
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["b"] = ["cargo test --workspace --locked --release --no-run --timings"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests --timings"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("timings in the b step and the tests")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        self.assertTrue(os.path.isdir(os.path.join(first["target"], "cargo-timings")))
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+
+    def test_clippy_as_the_last_compile_step_does_not_rerun_the_build(self):
+        # Cargo notes the compiler it was last run with in .rustc_info.json:
+        # clippy, then the test step's plain cargo, each write it again.
+        self.make_workspace()
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo test --workspace --locked --release --no-run",
+                                         "cargo clippy --workspace --all-targets --locked --release -- -D warnings"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("clippy last")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        self.assertTrue(os.path.isfile(os.path.join(first["target"], ".rustc_info.json")))
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+
+    def test_debug_info_split_out_of_the_binaries_does_not_rerun_the_build(self):
+        # A release profile that keeps debug info beside the binaries: .dSYM
+        # bundles on macOS, .dwp files elsewhere. The same request runs nothing.
+        self.make_workspace()
+        self.write("Cargo.toml", self.read(self.repo, "Cargo.toml") +
+                   '\n[profile.release]\ndebug = true\nsplit-debuginfo = "packed"\n')
+        cfg = json.loads(self.read(os.path.join(self.repo, "gate.json")))
+        cfg["workspaces"][0]["build"] = ["cargo build --workspace --locked --release --all-targets",
+                                         "cargo test --workspace --locked --release --no-run"]
+        cfg["workspaces"][0]["tests"] = ["cargo test --workspace --locked --release --lib --bins --tests"]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("debug info split out")
+        self.start_services()
+        first = self.build()
+        self.assertEqual(first["status"], "pass", first)
+        release = os.path.join(first["target"], "release")
+        split = [n for n in os.listdir(release) if n.endswith((".dSYM", ".dwp", ".pdb"))]
+        self.assertTrue(split, sorted(os.listdir(release)))
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
 
     def test_a_changed_feature_list_is_not_called_unexpected(self):
         # One crate's manifest can make another rebuild under new settings
@@ -1558,8 +1871,10 @@ class StandInWithRealCargo(RealCargo):
         seen.append(built("--commit", first))
         seen.append(built("--commit", last))
         # build:1 is the same release build the test build (b:2) has just
-        # made, so it finds everything fresh; it compiles only when it runs
-        # alone, on the way back to a commit whose Class B pass is stored.
+        # made, so it finds everything fresh. Going back to a commit reruns
+        # Class B as well: another commit has rebuilt the target since its
+        # pass was stored. On the way back to the last commit b:2 also
+        # rebuilds lone's test, which the first commit does not have.
         self.assertEqual(seen, [
             {"b:1": (5, 0), "b:2": (5, 0), "build:1": (0, 5)},   # cold
             {"b:1": (3, 2), "b:2": (3, 2), "build:1": (0, 5)},   # base, and the two that depend on it
@@ -1567,8 +1882,8 @@ class StandInWithRealCargo(RealCargo):
             {"b:1": (1, 4), "b:2": (1, 4), "build:1": (0, 5)},   # the one crate that includes the file
             {"b:1": (0, 5), "b:2": (0, 5), "build:1": (0, 5)},   # a file no crate reads
             {"b:1": (2, 3), "b:2": (3, 2), "build:1": (0, 5)},   # mid and top; the test build also has lone's new test
-            {"build:1": (4, 1)},                                 # back to the first commit: b has a stored pass
-            {"build:1": (4, 1)}])
+            {"b:1": (4, 1), "b:2": (4, 1), "build:1": (0, 5)},   # back to the first commit
+            {"b:1": (4, 1), "b:2": (5, 0), "build:1": (0, 5)}])  # and to the last
         self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
 
 
@@ -1625,6 +1940,8 @@ fn main() {
         return wrapper
 
     def test_two_real_builds_share_one_pool_of_compile_tokens(self):
+        if int((os.cpu_count() or 1) * 0.8) < 2:
+            self.skipTest("a budget of two needs three cores at 80%")
         for ws in ("wa", "wb"):
             names = ["k%s%d" % (ws, n) for n in range(6)]
             self.write(ws + "/Cargo.toml", '[workspace]\nmembers = [%s]\nresolver = "2"\n'
@@ -1671,71 +1988,44 @@ fn main() {
 
 class Consolidation(Base):
     """What was ported in on 5 December from GPT's RustRight 0.8.0 and
-    Gemini's gate: a git folder for the copies, `gate ci`, and the Blueprint
-    row with its refusals (GPT's nine bad answers, as recorded there)."""
+    Gemini's gate: a git folder for the copies and `gate ci`. The Blueprint
+    row left the gate on 9 December 2026: Membrane answers for the graph, and a step list
+    declares that answer as an ordinary check. The cases below show such a
+    check refuses what the row refused, and is reused as the row was."""
 
+    # Stands in for Membrane's freshness command: it exits non-zero, naming
+    # the guarantee, on each answer the in-gate row refused.
     PROVIDER = r"""#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys
+import os, pathlib, sys
 me = pathlib.Path(__file__)
-root = sys.argv[sys.argv.index('--repo-root') + 1]
 mode = me.with_suffix('.mode').read_text().strip()
 with me.with_suffix('.calls').open('a') as f:
-    f.write(sys.argv[2] + ' ' + root + '\n')
-sha = subprocess.check_output(['git', '-C', root, 'rev-parse', 'HEAD'], text=True).strip()
-paths = subprocess.check_output(['git', '-C', root, 'ls-files'], text=True).splitlines()
-files = [p for p in paths if p.endswith('.ts')]
-gen = 'xxh128:fixture'
-if sys.argv[2] == 'status':
-    print(json.dumps({'schema': 'membrane.blueprint.v1', 'operation': 'status', 'state': 'fresh', 'fresh': True,
-        'complete': True, 'generationId': gen, 'sourceHash': 'xxh128:fixturehash', 'repoRoot': root,
-        'sourceObservation': {'head': sha if mode != 'wrong' else 'bad', 'dirty': False},
-        'truncationReasonCount': 0, 'truncationReasonsOmitted': 0,
-        'freshnessReceipt': {'schema': 'BlueprintFreshnessReceiptV1',
-            'freshness': 'stale' if mode == 'stale' else 'fresh', 'generationId': gen,
-            'observationMode': 'live_observation', 'liveSourceObserved': mode != 'unobserved',
-            'current': {'available': True, 'dirty': False, 'vcs_revision': sha},
-            'generation': {'indexed_revision': sha}}}))
-else:
-    findings = [{'message': 'fixture unresolved reference'}] if mode == 'finding' else []
-    omissions = [{'path': p, 'reason': 'unsupported_language'} for p in paths if p not in files]
-    if mode == 'omission':
-        omissions.append({'path': files[0], 'reason': 'unsupported_language'})
-    report = {'schema': 'membrane.blueprint.v1', 'kind': 'findings.get', 'freshness': 'current',
-        'generationId': gen if mode != 'different' else 'different', 'root': root,
-        'coverage': {'filesParsed': len(files), 'filesScanned': len(paths), 'omissionCount': len(omissions)},
-        'findings': findings, 'omissions': omissions, 'perFileContentHashes': {p: 'xxh128:fixture' for p in paths}}
-    if mode == 'missing':
-        report.pop('findings')
-    if mode == 'partial':
-        report['perFileContentHashes'].pop(files[0])
-    if mode == 'garbage':
-        print('not json'); sys.exit(0)
-    print(json.dumps(report))
+    f.write('check ' + os.getcwd() + '\n')
+why = {'wrong': 'freshness: the graph is of another commit', 'stale': 'freshness: stale',
+       'unobserved': 'freshness: the tree was not observed', 'different': 'freshness: two generations',
+       'omission': 'coverage: a file it must cover is omitted', 'missing': 'findings: not reported',
+       'partial': 'coverage: a file has no content hash', 'garbage': 'answer: not readable',
+       'finding': 'findings: fixture unresolved reference'}.get(mode)
+if why:
+    print('blueprint: ' + why)
+    sys.exit(1)
+print('blueprint: fresh, complete, clean, no findings')
 """
 
     def blueprint_repo(self):
-        self.provider = os.path.join(self.tmp, "membrane" + (".py" if os.name == "nt" else ""))
+        self.provider = os.path.join(self.tmp, "membrane.py")
         with open(self.provider, "w") as fh:
             fh.write(self.PROVIDER)
-        os.chmod(self.provider, 0o755)
-        program, tool_files = self.provider, [self.provider]
-        if os.name == "nt":
-            # Windows starts a program, not a script with a first line naming
-            # its interpreter. A one-line command file starts the same recorded
-            # provider, and both files are what decides its answer.
-            program = os.path.join(self.tmp, "membrane.cmd")
-            with open(program, "w") as fh:
-                fh.write('@"%s" "%s" %%*\n' % (sys.executable, self.provider))
-            tool_files = [program, self.provider]
         self.mode = os.path.join(self.tmp, "membrane.mode")
         self.calls = os.path.join(self.tmp, "membrane.calls")
         self.set_mode("ok")
         self.write("app/a.ts", "export const a = 1;\n")
         self.write("README.md", "hello\n")
         self.write("gate.json", json.dumps({
-            "blueprint": {"argv": [program, "blueprint"], "tool_files": tool_files,
-                          "extensions": [".ts"], "timeout_s": 20},
-            "checks": [{"id": "ok", "cmd": "%s -c pass" % PY}],
+            "fingerprints": ["%s -c \"import hashlib; print(hashlib.sha256(open(r'%s', 'rb').read()).hexdigest())\""
+                             % (PY, self.provider)],
+            "checks": [{"id": "ok", "cmd": "%s -c pass" % PY},
+                       {"id": "blueprint", "reads": ["."], "cmd": '%s "%s"' % (PY, self.provider)}],
             "workspaces": [{"id": "ws", "dir": "app", "reads": ["app"],
                             "b": ['%s -c "open(\'../../../compiled\', \'a\').write(\'x\')"' % PY]}]}))
         return self.commit_all("blueprint fixture")
@@ -1748,35 +2038,34 @@ else:
         return [l.split()[0] for l in self.read(self.calls).splitlines()] if os.path.exists(self.calls) else []
 
     def row(self, reply):
-        return [c for c in reply["class_a"]["checks"] if c["id"] == "blueprint:structural"][0]
+        return [c for c in reply["class_a"]["checks"] if c["id"] == "blueprint"][0]
 
-    def test_blueprint_passes_is_reused_and_is_asked_again_when_a_file_changes(self):
+    def test_a_declared_graph_check_passes_is_reused_and_is_asked_again_when_a_file_changes(self):
         sha = self.blueprint_repo()
         self.start_services(broker=False)
         code, reply = self.run_json("check")
         self.assertEqual((code, self.row(reply)["status"]), (0, "pass"), reply)
-        self.assertEqual(self.asked(), ["status", "findings"])
+        self.assertEqual(self.asked(), ["check"])
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "cached")
-        self.assertEqual(self.asked(), ["status", "findings"])          # not asked again
+        self.assertEqual(self.asked(), ["check"])                       # not asked again
         code, out = self.gate("verdict-path", self.repo)
         scans = util.read_json(out.strip().replace("{commit}", sha))["scans"]
-        self.assertIn({"id": "blueprint:structural", "status": "pass"}, scans)
-        # The review's finding: a changed tsconfig.json changes Blueprint's
-        # answer, so a stored pass must not outlive it. Any change to the
-        # commit asks again, covered file or not.
+        self.assertIn({"id": "blueprint", "status": "pass"}, scans)
+        # A changed tsconfig.json changes the graph's answer, so a stored pass
+        # must not outlive it: the check reads the whole commit.
         self.write("tsconfig.json", '{"compilerOptions": {"strict": true}}\n')
         self.commit_all("configuration")
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")
-        self.assertEqual(self.asked(), ["status", "findings"] * 2)
+        self.assertEqual(self.asked(), ["check"] * 2)
         self.write("app/a.ts", "export const a = 2;\n")
         self.commit_all("a covered file")
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")
-        self.assertEqual(self.asked(), ["status", "findings"] * 3)
+        self.assertEqual(self.asked(), ["check"] * 3)
 
-    def test_blueprint_refuses_every_answer_it_cannot_trust_and_nothing_is_built(self):
+    def test_a_declared_graph_check_refuses_what_the_row_refused_and_nothing_is_built(self):
         self.blueprint_repo()
         self.start_services()
         for mode in ("wrong", "stale", "unobserved", "different", "omission", "missing",
@@ -1788,7 +2077,7 @@ else:
                 code, reply = self.run_json("b")
                 self.assertEqual((code, reply["status"], reply["jobs"]), (1, "class-a-failed", []), mode)
                 self.assertEqual(self.row(reply)["status"], "fail")
-                self.assertIn("Blueprint:", self.row(reply)["tail"])
+                self.assertIn("blueprint:", self.row(reply)["tail"])
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "compiled")))
         self.assertEqual(os.listdir(util.p("queue")), [])
         # a changed tool is a changed answer: the stored pass is not reused
@@ -1800,14 +2089,14 @@ else:
         code, reply = self.run_json("check")
         self.assertEqual(self.row(reply)["status"], "pass")              # asked again, not "cached"
 
-    def test_blueprint_reads_the_gates_copy_when_the_folder_has_unsaved_edits(self):
+    def test_a_declared_graph_check_reads_the_gates_copy_when_the_folder_has_unsaved_edits(self):
         self.blueprint_repo()
         self.start_services(broker=False)
         with open(os.path.join(self.repo, "app", "a.ts"), "w") as fh:
             fh.write("an unsaved edit\n")
         code, reply = self.run_json("check")
         self.assertEqual((code, self.row(reply)["status"]), (0, "pass"), reply)
-        roots = {l.split()[1] for l in self.read(self.calls).splitlines()}
+        roots = {l.split(None, 1)[1] for l in self.read(self.calls).splitlines()}
         self.assertEqual(len(roots), 1)
         self.assertNotEqual(os.path.realpath(roots.pop()), os.path.realpath(self.repo))
         self.assertEqual(self.read(os.path.join(self.repo, "app", "a.ts")), "an unsaved edit\n")
@@ -1909,6 +2198,131 @@ class HundredCrates(StandInWithRealCargo):
         self.commit_all("two roots")
         self.assertEqual(built(), (20, 80))                     # the two, and the eighteen that depend on them
         self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
+
+
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
+class TheSampleWorkspaces(Base):
+    """The sample (sample-app/generate.py: two workspaces, 33 crates) with the
+    stand-in, for what needs the services: the two workspaces at once, tests
+    that hold up no other compile (G11), a second commit that queues (G12), and
+    CodeRight's step list before 928dc407. sample-app/qualify.py takes the same
+    workspaces through cold, identical and six edits."""
+
+    SAMPLE = os.path.join(ROOT, "sample-app")
+
+    def setUp(self):
+        super().setUp()
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+        for name in ("Cargo.toml", "Cargo.lock", "crates", "tools"):
+            source = os.path.join(self.SAMPLE, name)
+            target = os.path.join(self.repo, name)
+            if os.path.isdir(source):
+                shutil.copytree(source, target, ignore=shutil.ignore_patterns("target"))
+            else:
+                shutil.copy(source, target)
+        cfg = json.loads(self.read(self.SAMPLE, "steps.json").replace("qualification-gate/sample-app/", "")
+                         .replace('"qualification-gate/sample-app"', '"."'))
+        cfg["env"] = cfg["env"] + ["SAMPLE_HOLD"]
+        self.cfg = cfg
+        self.hold = os.path.join(self.tmp, "hold")
+        self.env["SAMPLE_HOLD"] = self.hold
+        self.env["RUSTDOCFLAGS"] = "-D warnings"
+        self.write(".gitignore", "target/\n")
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.first = self.commit_all("the sample")
+
+    def ask(self, *extra):
+        code, reply = self.run_json("build", *extra)
+        self.assertIn(reply["status"], ("queued", "pass"), reply)
+        return reply
+
+    def result(self, job, seconds=600):
+        return self.wait_for(lambda: util.read_json(util.p("jobs", job, "result.json")), seconds)
+
+    def in_tests(self, job):
+        return os.path.exists(util.p("state", "testing", job + ".json"))
+
+    def compiled(self, result):
+        """The crates cargo compiled in a job's steps, from their logs."""
+        names = set()
+        for step in result["steps"]:
+            for line in self.read(step["log"]).splitlines():
+                words = line.split()
+                if len(words) > 2 and words[0] == "Compiling":
+                    names.add(words[1])
+        return names
+
+    def test_tests_hold_up_no_other_compile_and_the_two_workspaces_build_at_once(self):
+        open(self.hold, "w").close()
+        self.start_services()
+        (main,) = [j["job"] for j in self.ask("--workspace", "main")["jobs"]]
+        self.wait_for(lambda: self.in_tests(main), 600)
+        # main's tests now wait on the hold file. tools, asked for only now,
+        # compiles from cold and finishes while they wait (G11).
+        (tools,) = [j["job"] for j in self.ask("--workspace", "tools")["jobs"]]
+        done = self.result(tools)
+        self.assertEqual(done["status"], "pass", done)
+        self.assertIn("tools_f", self.compiled(done))
+        self.assertTrue(self.in_tests(main), "main's tests ended before tools compiled")
+        self.assertIsNone(util.read_json(util.p("jobs", main, "result.json")))
+        os.remove(self.hold)
+        self.assertEqual(self.result(main)["status"], "pass")
+        # The identical request for both: nothing runs.
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"], reply["jobs"]), (0, "pass", []), reply)
+        self.assertEqual(sorted(reply["cached"]), ["main", "tools"])
+        # An edit to a crate both use: both workspaces build at once and each
+        # rebuilds it and what uses it there, and nothing else.
+        path = os.path.join(self.repo, "crates", "l2_b", "src", "lib.rs")
+        self.write("crates/l2_b/src/lib.rs", self.read(path).replace("const OWN: u64 = 6;", "const OWN: u64 = 66;"))
+        self.commit_all("a crate both use")
+        jobs = {j["workspace"]: j["job"] for j in self.ask()["jobs"]}
+        self.assertEqual(sorted(jobs), ["main", "tools"])
+        results = {ws: self.result(job) for ws, job in jobs.items()}
+        self.assertEqual([r["status"] for r in results.values()], ["pass", "pass"], results)
+        self.assertEqual(self.compiled(results["main"]),
+                         {"l2_b", "l3_a", "l3_b", "l4_a", "l4_b", "app_cli", "app_tools"})
+        self.assertEqual(self.compiled(results["tools"]),
+                         {"l2_b", "tools_a", "tools_b", "tools_c", "tools_d", "tools_e", "tools_f",
+                          "tools_g"})   # tools_g watches .git/HEAD, which the new commit moved
+        code, reply = self.run_json("build")
+        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []), reply)
+
+    def test_a_second_commit_for_a_busy_workspace_queues_and_runs_after(self):
+        open(self.hold, "w").close()
+        self.start_services()
+        (first,) = [j["job"] for j in self.ask("--workspace", "main")["jobs"]]
+        self.wait_for(lambda: self.in_tests(first), 600)
+        path = os.path.join(self.repo, "crates", "l2_c", "src", "lib.rs")
+        self.write("crates/l2_c/src/lib.rs", self.read(path).replace("const OWN: u64 = 7;", "const OWN: u64 = 77;"))
+        self.commit_all("a second commit")
+        code, reply = self.run_json("build", "--workspace", "main")
+        self.assertEqual(reply["status"], "queued", reply)  # G12: not refused
+        (second,) = [j["job"] for j in reply["jobs"]]
+        code, again = self.run_json("build", "--workspace", "main")
+        self.assertEqual(again["status"], "busy", again)  # the identical request
+        time.sleep(2)
+        self.assertIsNone(util.read_json(util.p("jobs", second, "result.json")))
+        os.remove(self.hold)
+        one, two = self.result(first), self.result(second)
+        self.assertEqual((one["status"], two["status"]), ("pass", "pass"))
+        self.assertGreaterEqual(two["started"], one["ended"])
+        self.assertEqual(self.compiled(two), {"l2_c", "l3_b", "l3_c", "l4_a", "l4_b", "l4_c", "app_cli", "app_server"})
+
+    def test_coderights_step_list_before_928dc407_has_its_tests_refused(self):
+        # A plain release build after `cargo test --no-run` rebuilds the cdylib
+        # without its dev-dependency's feature, so the tests would compile it again.
+        self.cfg["workspaces"][0]["build"] = ["cargo build --workspace --locked --release"]
+        self.write("gate.json", json.dumps(self.cfg, indent=1))
+        self.commit_all("the step list before coderight 928dc407")
+        self.start_services()
+        (job,) = [j["job"] for j in self.ask("--workspace", "main")["jobs"]]
+        done = self.result(job)
+        (test,) = [s for s in done["steps"] if s["name"] == "test:1"]
+        self.assertEqual((done["status"], test["status"]), ("fail", "fail"), done)
+        self.assertIn("this test step tried to compile Rust", test["tail"])
+        self.assertIn("shell", test["tail"])
 
 
 if __name__ == "__main__":

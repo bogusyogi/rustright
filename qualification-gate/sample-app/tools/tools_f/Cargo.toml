@@ -1,0 +1,10 @@
+[package]
+name = "tools_f"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tools_d = { path = "../../tools/tools_d" }
+tools_e = { path = "../../tools/tools_e" }
+tools_g = { path = "../../tools/tools_g" }

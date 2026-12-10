@@ -17,22 +17,20 @@ type Extra struct {
 	Dir     string   `json:"dir"`
 	Setup   []string `json:"setup"`
 	Context Context  `json:"context"`
+	Builds  string   `json:"builds,omitempty"` // tests: the commands that build what they test
 }
 
 func sortedPairs(inputs [][2]string) [][2]string {
 	out := append([][2]string{}, inputs...)
 	sort.Slice(out, func(i, j int) bool {
-		if out[i][0] != out[j][0] {
-			return out[i][0] < out[j][0]
-		}
-		return out[i][1] < out[j][1]
+		return out[i][0] < out[j][0] || (out[i][0] == out[j][0] && out[i][1] < out[j][1])
 	})
 	return out
 }
 
 func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	schema := keySchema
-	if kind == "check" || kind == "files" || kind == "blueprint" || kind == "setup" || kind == "test" {
+	if kind == "check" || kind == "files" || kind == "setup" || kind == "test" {
 		schema = 4
 	}
 	return digestOf(struct {
@@ -51,13 +49,15 @@ func cacheSlot(kind, ident string) string {
 	return p("cache", "slots", digestOf([]string{kind, ident})+".json")
 }
 
+// cacheGet is true for a stored pass. Asking is a use of the pass and what
+// it stored, and gate trim judges by the last use.
 func cacheGet(k string) bool {
 	record := readJSON(cachePath(k))
-	return record != nil && str(record, "status") == "pass"
+	return record != nil && str(record, "status") == "pass" && touch(cachePath(k), p("artifacts", k), sumsFile(k))
 }
 
-func cachePut(k, kind, ident, commit string, seconds float64, cmd string, inputs [][2]string, extra any) {
-	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident,
+func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
+	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident, "job": job, "gate": runtimeDigest(),
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
 	cacheNote(kind, ident, cmd, inputs, extra)
 }
@@ -77,7 +77,7 @@ func whyMissed(kind, ident, cmd string, inputs [][2]string, extra any) string {
 		return "its command changed"
 	}
 	if last.Extra != digestOf(extra) {
-		return "its folder, setup, toolchain or environment changed"
+		return "its folder, setup, toolchain, environment or build commands changed"
 	}
 	before := map[string]string{}
 	for _, pair := range last.Inputs {
@@ -91,10 +91,7 @@ func whyMissed(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	}
 	if len(changed) > 0 {
 		sort.Strings(changed)
-		if len(changed) > 8 {
-			changed = changed[:8]
-		}
-		return "changed: " + strings.Join(changed, ", ")
+		return "changed: " + strings.Join(changed[:min(len(changed), 8)], ", ")
 	}
 	return "no pass stored for these inputs"
 }

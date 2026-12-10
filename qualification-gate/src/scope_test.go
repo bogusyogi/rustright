@@ -73,7 +73,12 @@ func TestScopeSize(t *testing.T) {
 	// three systems) and added the commit-identity and owner-key checks.
 	// 6 December 2026: target validation now records size, modification time
 	// and mode. Shared planning and lifecycle code keeps the original cap.
-	const limit = 6100
+	// 6 December 2026, approved by Adrian for the trust work of handoff item
+	// 2 only, as one final figure costed beforehand (755 to 985 lines on
+	// 6,097): signed receipts and publication claims made and checked in Go,
+	// remembered enrolment, caller-bound authorisation, a final result from
+	// `gate ci`, validated reuse, and waiting on the same job. 7,100.
+	const limit = 7100
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -93,8 +98,15 @@ func TestScopeCommands(t *testing.T) {
 	sort.Strings(got)
 	// "ci" added on 5 December 2026: one request to its end on a machine
 	// with no resident gate.
-	want := []string{"_inspect", "_runner", "broker", "cancel", "ci", "doctor", "help", "run", "serve",
-		"standin", "status", "verdict-path", "version", "wait"}
+	// "enrol" and "verify-receipt" added on 6 December 2026, approved by Adrian
+	// with signed receipts: the owner's enrolment of a machine, and the
+	// offline check of a receipt.
+	// "authorize" added the same day, approved with caller-bound authority
+	// (RR-3): a step's process asks whether it may compile or sign.
+	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
+	// trim the gate's home.
+	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "enrol", "help", "run", "serve",
+		"standin", "status", "trim", "verdict-path", "verify-receipt", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
@@ -147,11 +159,15 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 	for what, pair := range map[string][2]int{
 		// runLogged, after a step has exited or hit its cap
 		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 1},
+		// on Linux, when the step's tree is closed, after the step has
+		// ended: what left the step's group and is now the runner's
+		"proc_unix.go ends escapees on close": {count("proc_unix.go", "close() { endEscapees() }"), 1},
+		"proc_linux.go kills a process":       {count("proc_linux.go", "syscall.Kill("), 1},
 		// the broker, for what a dead runner left behind: once for its
 		// build step, once for its test step
 		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
-		// a short question to a tool (a version command, a Blueprint
-		// query) that gives no answer in its time
+		// a short question to a tool (a version command) that gives no
+		// answer in its time
 		"run.go kills a process": {count("run.go", "Process.Kill()"), 1},
 		// the cancel file is looked for in one place, and honoured in one
 		"run.go asks whether the job was cancelled":    {count("run.go", "if cancelAsked()"), 1},
@@ -163,7 +179,7 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 		}
 	}
 	for name, text := range files {
-		if name == "proc_unix.go" || name == "proc_windows.go" || name == "run.go" || name == "broker.go" {
+		if name == "proc_unix.go" || name == "proc_linux.go" || name == "proc_windows.go" || name == "run.go" || name == "broker.go" {
 			continue
 		}
 		for _, needle := range []string{"endGroup(", "endAll(", "Process.Kill", "syscall.Kill", "taskkill", "os.Exit(1)"} {

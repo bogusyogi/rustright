@@ -55,7 +55,7 @@ func lockFor(path string) *sync.Mutex {
 }
 
 func stringsOf(v any) []string {
-	var out []string
+	out, _ := v.([]string) // as it is before it has been through a file
 	for _, item := range listOf(v) {
 		if s, ok := item.(string); ok {
 			out = append(out, s)
@@ -77,15 +77,12 @@ func dispatchRequest(req M) M {
 		if to == "" {
 			to = "check"
 		}
-		// One request at a time per repository. A second one is refused at
-		// once, not left waiting behind the first.
+		// One request at a time per repository: a second one waits for the
+		// first to answer, then queues behind it (DECISIONS.md G12).
 		lock := lockFor(path)
-		if !lock.TryLock() {
-			return M{"status": "busy", "busy": []M{},
-				"error": "another run of this repository is being checked right now; ask again when it has answered"}
-		}
+		lock.Lock()
 		defer lock.Unlock()
-		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"))
+		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"), str(req, "nonce"))
 	}
 	return M{"status": "error", "error": fmt.Sprintf("unknown request %q", str(req, "op"))}
 }
@@ -98,6 +95,13 @@ func handleRequest(name string) {
 		req = M{}
 	}
 	var reply M
+	sums.Range(func(k, _ any) bool { sums.Delete(k); return true }) // each request hashes afresh
+	fingerprintMu.Lock()
+	fingerprintCache = map[string]string{} // and takes fingerprints afresh
+	fingerprintMu.Unlock()
+	var broker []string // and keys with the broker's environment
+	readJSONInto(p("state", "broker-env.json"), &broker)
+	environ = either(len(broker) > 0, func() []string { return broker }, os.Environ)
 	func() {
 		// one bad request must not stop the service
 		defer func() {
@@ -116,7 +120,7 @@ func pruneRequests(maxAge time.Duration) {
 	entries, _ := os.ReadDir(p("requests"))
 	for _, e := range entries {
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > maxAge {
-			_ = os.Remove(p("requests", e.Name()))
+			remove(p("requests", e.Name()))
 		}
 	}
 }
@@ -130,11 +134,9 @@ func serve() int {
 	}
 	defer lock.release()
 	watchStopSignals()
-	// Requests left from before this start belong to clients that gave up.
-	entries, _ := os.ReadDir(p("requests"))
-	for _, e := range entries {
-		remove(p("requests", e.Name()))
-	}
+	// A request left from before this start may have an asker still waiting:
+	// it is answered. Only those older than any wait are removed.
+	pruneRequests(time.Hour)
 	startHeartbeat("gate")
 	logLine("gate", fmt.Sprintf("up pid=%d version=%s", os.Getpid(), version))
 	const poll = 50 * time.Millisecond
@@ -174,11 +176,7 @@ func serve() int {
 			lastPrune = time.Now()
 		}
 		// Answer quickly while busy; sleep longer when nothing is asked.
-		if time.Since(quietSince) < 30*time.Second {
-			time.Sleep(poll)
-		} else {
-			time.Sleep(poll * 4)
-		}
+		time.Sleep(either(time.Since(quietSince) < 30*time.Second, poll, poll*4))
 	}
 	logLine("gate", "down")
 	return 0

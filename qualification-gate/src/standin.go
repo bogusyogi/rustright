@@ -15,7 +15,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -40,9 +39,69 @@ func isLeaseName(s string) bool {
 	return true
 }
 
-func leased() bool {
-	lease := os.Getenv("GATE_LEASE")
-	return isLeaseName(lease) && exists(p("leases", lease))
+func leased() bool { _, why := liveLease("compile"); return why == "" }
+
+// inTree: this process descends from root, the command a gate step started
+// (the gate recorded it). With native, only when a native tool started this
+// one inside the step: that tool already holds the token for both.
+func inTree(root int, native bool) bool {
+	for pid, hops := os.Getpid(), 0; pid > 1 && hops < 64; hops++ {
+		parent, name := procOf(pid)
+		if native && pid != os.Getpid() && isNativeTool(strings.TrimSuffix(strings.ToLower(filepath.Base(name)), ".exe")) {
+			return true
+		}
+		if pid == root {
+			return !native
+		}
+		pid = parent
+	}
+	return false
+}
+
+// liveLease is the lease of the step running now, if the asker may use it
+// for this operation: the lease is live, the asker is inside the process
+// tree of the step it was given to, and that step may do this. A copied
+// lease name, or a lease from another step or job, is refused.
+func liveLease(op string) (M, string) {
+	name := os.Getenv("GATE_LEASE")
+	lease := readJSON(p("leases", name))
+	for tries := 0; isLeaseName(name) && lease != nil && lease["root"] == nil && tries < 40; tries++ {
+		time.Sleep(50 * time.Millisecond) // the step was started a moment ago: its root is being written
+		lease = readJSON(p("leases", name))
+	}
+	root, _ := num(lease, "root")
+	switch {
+	case !isLeaseName(name) || lease == nil:
+		return nil, "no live lease: only a running gate step may ask"
+	case !inTree(int(root), false):
+		return nil, "the asker is not inside the process tree of the step this lease was given to"
+	case !strings.Contains(" "+strings.Join(stringsOf(lease["ops"]), " ")+" ", " "+op+" "):
+		return nil, fmt.Sprintf("the step running now (%s) is not allowed to %s", str(lease, "stage"), op)
+	case op == "sign" && os.Getppid() != int(root):
+		// A place in the tree is not authority to sign: the repository's own
+		// code runs there too. Only the sealed program the gate started asks.
+		return nil, "only the sealed signing program the gate started may sign, not a process it started"
+	}
+	return lease, ""
+}
+
+// cmdAuthorize is `gate authorize --operation compile|sign`, asked by a
+// process inside a running step. It answers with the job, workspace,
+// commit and stage it is bound to, or refuses.
+func cmdAuthorize(args []string) int {
+	a, err := parseArgs(args, []string{"operation"}, nil)
+	if err != nil || len(a.pos) != 0 || a.one("operation", "") == "" {
+		eprint("usage: gate authorize --operation compile|sign")
+		return exitUsage
+	}
+	lease, why := liveLease(a.one("operation", ""))
+	if why != "" {
+		printJSON(M{"allowed": false, "reason": why})
+		return exitFailed
+	}
+	printJSON(M{"allowed": true, "operation": a.one("operation", ""), "job": lease["job"], "workspace": lease["workspace"],
+		"commit": lease["commit"], "stage": lease["stage"]})
+	return exitOK
 }
 
 // compileAsked reads a compiler command line. Cargo passes the real
@@ -79,7 +138,7 @@ func refuseCompile(crate string) int {
 		crate, os.Getenv("CARGO_PKG_NAME"), os.Getenv("GATE_LANE"), cwd))
 	switch os.Getenv("GATE_LANE") {
 	case "test":
-		fmt.Fprintln(os.Stderr, "gate: this test step tried to compile Rust. Tests are built by the broker and run outside it; build them in a 'b' step, for example: cargo test --no-run")
+		fmt.Fprintln(os.Stderr, "gate: this test step tried to compile Rust. Tests are built by the broker and run outside it; build them in a 'b' step, for example: cargo test --no-run (doctests: cargo test --doc)")
 	case "check", "setup":
 		fmt.Fprintln(os.Stderr, "gate: this step tried to compile Rust. Class A checks and setup steps must not compile; move the command to a workspace's 'b' or 'build' steps.")
 	default:
@@ -93,27 +152,45 @@ func standinMain(args []string) int {
 		fmt.Fprintln(os.Stderr, "gate-rustc: this program is run by Cargo, not by hand")
 		return 2
 	}
+	// Run as RUSTDOC, Cargo names no compiler first: rustdoc compiles
+	// doctests itself, so it is held to the lease too.
+	if strings.HasPrefix(args[0], "-") {
+		if crate, compile := compileAsked(args); compile && !leased() {
+			return refuseCompile(crate)
+		}
+		return passThrough("gate-rustc:", realTool("rustdoc"), args)
+	}
 	if crate, compile := compileAsked(args); compile {
 		if !leased() {
 			return refuseCompile(crate)
 		}
-		if why := offPolicy(args); why != "" {
+		if why := offPolicy(args, str(readJSON(p("leases", os.Getenv("GATE_LEASE"))), "target")); why != "" {
 			recordRefusal(why)
 			fmt.Fprintf(os.Stderr, "gate: refused: %s. A script run by a step is held to the same rule as the step list.\n", why)
 			return 1
 		}
 		if why := unaccounted(args); why != "" {
 			recordRefusal(why)
-			return refuseRebuild(why)
+			crate := os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")
+			line, _ := json.Marshal(M{"crate": crate, "reason": why})
+			appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
+			fmt.Fprintf(os.Stderr, "gate: unexpected rebuild of %s: %s. Stopped before compiling.\n", crate, why)
+			return 1
 		}
 	}
-	cmd := exec.Command(args[0], args[1:]...)
+	return passThrough("gate-rustc:", args[0], args[1:])
+}
+
+// passThrough runs the real program with this one's stdin, stdout and
+// stderr, and answers with its exit code.
+func passThrough(label, prog string, args []string) int {
+	cmd := exec.Command(prog, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() >= 0 {
 			return ee.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, "gate-rustc:", err)
+		fmt.Fprintln(os.Stderr, label, err)
 		return 1
 	}
 	return 0
@@ -130,12 +207,7 @@ func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 
 // standinPath is the stand-in in the gate's home, or "" if it is not
 // installed.
-func standinPath() string {
-	if isFile(standinInstalled()) {
-		return standinInstalled()
-	}
-	return ""
-}
+func standinPath() string { return either(isFile(standinInstalled()), standinInstalled(), "") }
 
 // standinInstall copies this program (or the one named) into the gate's
 // home under the stand-in's name.
@@ -161,7 +233,7 @@ func standinInstall(source string) (string, error) {
 	if err := os.Rename(tmp, dest); err != nil {
 		return "", err
 	}
-	return dest, nil
+	return dest, installNative()
 }
 
 func cargoConfig() string {
@@ -173,17 +245,7 @@ func cargoConfig() string {
 	return filepath.Join(cargoHome, "config.toml")
 }
 
-func tomlString(s string) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
-	return strings.TrimSpace(buf.String())
-}
-
-func blockText() string {
-	return fmt.Sprintf("%s\n[build]\nrustc-wrapper = %s\n%s\n", blockBegin, tomlString(standinInstalled()), blockEnd)
-}
+func tomlString(s string) string { return strings.TrimSpace(string(encodeJSON(s))) }
 
 var (
 	blockRe    = regexp.MustCompile(`(?s)` + regexp.QuoteMeta(blockBegin) + `.*?` + regexp.QuoteMeta(blockEnd) + `\n?`)
@@ -197,11 +259,7 @@ func editConfig(text string, add bool) (string, bool) {
 		return text, true
 	}
 	rest := blockRe.ReplaceAllString(text, "")
-	if strings.TrimSpace(rest) != "" {
-		rest = strings.TrimRight(rest, " \t\r\n") + "\n"
-	} else {
-		rest = ""
-	}
+	rest = either(strings.TrimSpace(rest) != "", strings.TrimRight(rest, " \t\r\n")+"\n", "")
 	if !add {
 		return rest, true
 	}
@@ -211,7 +269,7 @@ func editConfig(text string, add bool) (string, bool) {
 	if rest != "" {
 		rest += "\n"
 	}
-	return rest + blockText(), true
+	return rest + fmt.Sprintf("%s\n[build]\nrustc-wrapper = %s\n%s\n", blockBegin, tomlString(standinInstalled()), blockEnd), true
 }
 
 func readText(path string) string {
@@ -238,14 +296,7 @@ func setBlocking(on bool) (bool, string) {
 			"Add this line to that section yourself:\n  rustc-wrapper = %s", config, tomlString(standinInstalled()))
 	}
 	if updated != text {
-		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
-			return false, err.Error()
-		}
-		tmp := config + ".gate-new"
-		if err := os.WriteFile(tmp, []byte(updated), 0o644); err != nil {
-			return false, err.Error()
-		}
-		if err := os.Rename(tmp, config); err != nil {
+		if err := writeBytes(config, []byte(updated)); err != nil {
 			return false, err.Error()
 		}
 	}
@@ -256,17 +307,18 @@ func setBlocking(on bool) (bool, string) {
 
 func newLease(jobID string) string {
 	name := randomHex(16)
-	_ = os.MkdirAll(p("leases"), 0o755)
 	_ = writeJSON(p("leases", name), M{"job": jobID})
 	return name
 }
 
-// setLease tells the stand-in what the step about to run may rebuild.
-func setLease(name, jobID, src string, want expectation) {
+// setLease tells the stand-in what the step about to run may rebuild, and
+// what it is bound to. Its root is written when the step has started.
+func setLease(name string, job M, step planStep, src string, want expectation) M {
 	if name == "" {
-		return
+		return nil
 	}
-	lease := M{"job": jobID}
+	lease := M{"job": str(job, "id"), "workspace": str(job, "workspace"), "commit": str(job, "commit"), "stage": step.Class,
+		"ops": []string{either(len(step.Signs) > 0, "sign", "compile")}}
 	if want.Note == "" {
 		files := make([]string, 0, len(want.Touched))
 		for f := range want.Touched {
@@ -275,6 +327,7 @@ func setLease(name, jobID, src string, want expectation) {
 		lease["src"], lease["touched"] = realPath(src), files
 	}
 	_ = writeJSON(p("leases", name), lease)
+	return lease
 }
 
 // dropLeases removes the leases of one job whose runner has died.
@@ -294,22 +347,24 @@ func endLease(name string) {
 	remove(refusedFile(name))
 }
 
-// takeRefused is the compiles the stand-in refused in the step just run.
-func takeRefused(lease string) []M {
-	out := []M{}
+// takeRefused is the compiles the stand-in refused in the step just run, and
+// the packages it judged and let through.
+func takeRefused(lease string) (out []M, judged map[string]bool) {
+	out, judged = []M{}, map[string]bool{}
 	if lease == "" {
-		return out
+		return out, judged
 	}
-	seen := map[string]bool{}
 	for _, line := range splitLines(readText(refusedFile(lease))) {
 		var item M
-		if json.Unmarshal([]byte(line), &item) == nil && !seen[str(item, "crate")] {
-			seen[str(item, "crate")] = true
+		if json.Unmarshal([]byte(line), &item) == nil && str(item, "reason") == "" {
+			judged[str(item, "crate")] = true
+		} else if item != nil && !judged["refused "+str(item, "crate")] {
+			judged["refused "+str(item, "crate")] = true
 			out = append(out, item)
 		}
 	}
 	remove(refusedFile(lease))
-	return out
+	return out, judged
 }
 
 // -- the cheap stop: a rebuild nothing accounts for ---------------------------------
@@ -330,8 +385,22 @@ type compileLine struct {
 	externs              []string
 }
 
+// expanded is the compiler's arguments with each response file (@file) read
+// in, one argument a line, as the compiler reads them.
+func expanded(args []string) (out []string) {
+	for _, a := range args {
+		if name, ok := strings.CutPrefix(a, "@"); ok && isFile(name) {
+			out = append(out, strings.Split(strings.TrimRight(strings.ReplaceAll(readText(name), "\r\n", "\n"), "\n"), "\n")...)
+		} else {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func readCompileLine(args []string) compileLine {
 	var c compileLine
+	args = expanded(args)
 	for i, a := range args {
 		next := ""
 		if i+1 < len(args) {
@@ -400,9 +469,10 @@ func lastBuilt(extern string) (time.Time, bool) {
 // offPolicy is the release-only rule on the compiler call itself. The step
 // list is read for it when it is loaded (cargoPolicy); this holds whatever
 // a step's scripts go on to run to the same rule. A compile must write into
-// the gate's target folder, in the release profile.
-func offPolicy(args []string) string {
-	target, out := os.Getenv("CARGO_TARGET_DIR"), readCompileLine(args).outDir
+// the gate's target folder (as the lease says, not the step's environment),
+// in the release profile.
+func offPolicy(args []string, target string) string {
+	out := readCompileLine(args).outDir
 	if target == "" || out == "" {
 		return ""
 	}
@@ -419,12 +489,9 @@ func offPolicy(args []string) string {
 
 // accountedFor returns "" when this compile is expected, and otherwise why
 // it is not.
-func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched []string) string {
+func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched []string, since time.Time) string {
 	if folder, err := filepath.Rel(src, realPath(manifestDir)); err == nil && !strings.HasPrefix(folder, "..") {
-		prefix := filepath.ToSlash(folder) + "/"
-		if folder == "." {
-			prefix = ""
-		}
+		prefix := either(folder == ".", "", filepath.ToSlash(folder)+"/")
 		for _, f := range touched {
 			if strings.HasPrefix(f, prefix) {
 				return ""
@@ -432,10 +499,15 @@ func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched
 		}
 	}
 	line := readCompileLine(args)
+	for _, f := range touched { // a product of it that the gate removed (G3)
+		if line.extra != "" && strings.Contains(f, line.crate+line.extra) {
+			return ""
+		}
+	}
 	depFile := filepath.Join(line.outDir, line.crate+line.extra+".d")
 	last, built := modTime(depFile)
-	if line.outDir == "" || !built {
-		return "it was never built here with these settings, and no file of its package changed"
+	if !built { // never built under this name: only what this step rebuilt can have renamed it
+		last = since
 	}
 	for _, extern := range line.externs {
 		if when, ok := lastBuilt(extern); ok && when.After(last) {
@@ -447,9 +519,13 @@ func accountedFor(args []string, manifestDir, buildOut, cwd, src string, touched
 			return ""
 		}
 	}
-	read := depInfoFiles(readText(depFile), realPath(cwd))
+	if line.outDir == "" || !built {
+		return "it was never built here with these settings, and no file of its package changed"
+	}
+	text := readText(depFile)
+	read := depInfoFiles(text, realPath(cwd))
 	for _, f := range touched {
-		if read[filepath.Join(src, filepath.FromSlash(f))] {
+		if read[filepath.Join(src, filepath.FromSlash(f))] || strings.Contains(text, "# env-dep:"+f+"=") {
 			return ""
 		}
 	}
@@ -466,15 +542,13 @@ func unaccounted(args []string) string {
 		return ""
 	}
 	cwd, _ := os.Getwd()
-	return accountedFor(args, os.Getenv("CARGO_MANIFEST_DIR"), os.Getenv("OUT_DIR"), cwd, src, stringsOf(lease["touched"]))
-}
-
-func refuseRebuild(why string) int {
-	crate := os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")
-	line, _ := json.Marshal(M{"crate": crate, "reason": why})
-	appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
-	fmt.Fprintf(os.Stderr, "gate: unexpected rebuild of %s: %s. Stopped before compiling.\n", crate, why)
-	return 1
+	since, _ := modTime(p("leases", os.Getenv("GATE_LEASE")))
+	why := accountedFor(args, os.Getenv("CARGO_MANIFEST_DIR"), os.Getenv("OUT_DIR"), cwd, src, stringsOf(lease["touched"]), since)
+	if why == "" { // judged here, where what it links against is known: the audit after the step defers to this
+		line, _ := json.Marshal(M{"crate": os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")})
+		appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
+	}
+	return why
 }
 
 // clearLeases is called when no runner is alive: no lease can be valid.
@@ -487,11 +561,7 @@ func clearLeases() {
 
 func lastLines(path string, last int) (int, []string) {
 	lines := splitLines(strings.ToValidUTF8(readText(path), "�"))
-	count := len(lines)
-	if count > last {
-		lines = lines[count-last:]
-	}
-	return count, lines
+	return len(lines), lastN(lines, last)
 }
 
 func standinRefused() (int, []string) { return lastLines(p("logs", "refused.log"), 5) }

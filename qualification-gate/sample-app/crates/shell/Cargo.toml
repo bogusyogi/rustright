@@ -1,0 +1,15 @@
+[package]
+name = "shell"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+shell_core = { path = "../../crates/shell_core" }
+l2_a = { path = "../../crates/l2_a" }
+
+[dev-dependencies]
+shell_core = { path = "../../crates/shell_core", features = ["test"] }

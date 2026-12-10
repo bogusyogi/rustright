@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"unsafe"
@@ -18,12 +19,53 @@ import (
 
 const exeSuffix = ".exe"
 
+// procOf is the process that started pid (or 0) and pid's program name, from
+// a snapshot of the system's processes.
+func procOf(pid int) (int, string) {
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return 0, ""
+	}
+	defer syscall.CloseHandle(snap)
+	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
+	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
+		if int(entry.ProcessID) == pid {
+			return olderParent(int(entry.ParentProcessID), pid), syscall.UTF16ToString(entry.ExeFile[:])
+		}
+	}
+	return 0, ""
+}
+
+// olderParent is parent if it still runs and was started before pid, else 0.
+// Windows gives the id of a process that has ended to a new one, so a process
+// started later under the parent's old id is not pid's parent.
+func olderParent(parent, pid int) int {
+	if born := started(parent); born == 0 || born > started(pid) {
+		return 0
+	}
+	return parent
+}
+
+func started(pid int) int64 {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return 0
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return 0
+	}
+	return created.Nanoseconds()
+}
+
 var (
 	k32          = syscall.NewLazyDLL("kernel32.dll")
 	createJob    = k32.NewProc("CreateJobObjectW")
 	setJob       = k32.NewProc("SetInformationJobObject")
 	assignJob    = k32.NewProc("AssignProcessToJobObject")
 	terminateJob = k32.NewProc("TerminateJobObject")
+	resumeProc   = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
 )
 
 type basicLimit struct {
@@ -50,6 +92,7 @@ const (
 	detachedProcess        = 0x00000008
 	createNoWindow         = 0x08000000
 	createBreakawayFromJob = 0x01000000
+	createSuspended        = 0x00000004
 )
 
 func comspec() string {
@@ -101,7 +144,7 @@ func ownTree(c *exec.Cmd) *procTree {
 	if c.SysProcAttr == nil {
 		c.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	c.SysProcAttr.CreationFlags |= createNewProcessGroup
+	c.SysProcAttr.CreationFlags |= createNewProcessGroup | createSuspended // it runs once the job owns it
 	t := &procTree{}
 	if t.job, t.has = newJob(); !t.has {
 		c.Err = errors.New("the gate has no Job Object to own this command's process tree")
@@ -109,15 +152,20 @@ func ownTree(c *exec.Cmd) *procTree {
 	return t
 }
 
-// adopt puts the started command in the job. If that fails the command is
+// adopt puts the started, still suspended command in the job and lets it
+// run, so nothing it starts is outside the job. If that fails the command is
 // ended at once and false returned: it is not run where nothing owns its tree.
 func (t *procTree) adopt(c *exec.Cmd) bool {
-	// PROCESS_SET_QUOTA | PROCESS_TERMINATE
-	h, err := syscall.OpenProcess(0x0100|0x0001, false, uint32(c.Process.Pid))
+	// PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME
+	h, err := syscall.OpenProcess(0x0100|0x0001|0x0800, false, uint32(c.Process.Pid))
 	if err == nil {
 		ok, _, _ := assignJob.Call(t.job, uintptr(h))
-		_ = syscall.CloseHandle(h)
+		status := uintptr(1)
 		if ok != 0 {
+			status, _, _ = resumeProc.Call(uintptr(h))
+		}
+		_ = syscall.CloseHandle(h)
+		if status == 0 {
 			return true
 		}
 	}
@@ -144,16 +192,15 @@ func ownsTrees() bool {
 }
 
 func ownershipMode() string {
-	if ownsTrees() {
-		return "job object"
-	}
-	return "none: no job object, so jobs are refused"
+	return either(ownsTrees(), "job object", "none: no job object, so jobs are refused")
 }
 
 // On Windows the Job Object ends every child when the runner dies, so there
 // is no group left to find or end.
 func groupAlive(pid int) bool { return false }
+func bootID() string          { return "" } // Job Objects end a step's processes; nothing is killed by number
 func endGroup(pid int)        {}
+func becomeReaper()           {} // the Job Object holds every descendant
 
 // spawnDetached starts a process that keeps running if its parent dies.
 // The returned channel is closed when it exits.
@@ -185,7 +232,7 @@ type OsLock struct {
 }
 
 func (l *OsLock) acquire() bool {
-	_ = os.MkdirAll(dirOf(l.path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
 	name, err := syscall.UTF16PtrFromString(l.path)
 	if err != nil {
 		return false

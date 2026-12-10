@@ -6,23 +6,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
 
-// Variables a caller's shell might carry that change what cargo builds, or
-// where. They are removed from every step the gate starts. An owner who
-// wants one passed on lists its name under "env" in the step list, which
-// also puts its value into every cache key.
-var dropEnv = map[string]bool{
-	"RUSTFLAGS": true, "RUSTDOCFLAGS": true, "CARGO_ENCODED_RUSTFLAGS": true,
-	"CARGO_ENCODED_RUSTDOCFLAGS": true, "RUSTC": true, "RUSTC_WRAPPER": true,
-	"RUSTC_WORKSPACE_WRAPPER": true, "CARGO_BUILD_RUSTFLAGS": true,
-	"CARGO_BUILD_RUSTC": true, "CARGO_BUILD_RUSTC_WRAPPER": true,
-	"CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": true, "CARGO_LOG": true,
-	"CARGO_TERM_QUIET": true, "MAKEFLAGS": true, "MFLAGS": true,
-	"CARGO_MAKEFLAGS": true,
-}
+// The variables a step gets from the gate's own environment: what finding a
+// program, a home, a temporary folder and the system needs. Every other
+// variable is removed, unless the step list names it under "env". All of
+// them, these and the named, are in every cache key (Config.context).
+var passEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE",
+	"TZ", "TMPDIR", "TMP", "TEMP", "CARGO_HOME", "RUSTUP_HOME", "USERPROFILE", "USERNAME",
+	"HOMEDRIVE", "HOMEPATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "OS",
+	"PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+	"COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "APPDATA", "LOCALAPPDATA",
+	"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
 
 // Variables the gate sets itself. They are always removed first, whatever
 // the step list declares.
@@ -33,29 +32,49 @@ var ownEnv = map[string]bool{
 	"GIT_INDEX_FILE": true, "GATE_LEASE": true, "GATE_JOBS": true,
 	"GATE_LANE": true, "GATE_COMMIT": true, "GATE_WORKSPACE": true,
 	"GATE_TARGET_DIR": true, "GATE_TOKENS": true, "GATE_REFUSAL_WITNESS": true,
+	"CARGO_PKG_NAME": true, // a native tool started under cargo takes no token
 }
 
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
 
-// stepEnv is this process's environment without the variables above.
-// Names in declared (the step list's "env") are kept.
+// environ is the environment steps start from: the broker's, which its
+// runners inherit. The service keys with what the broker recorded, so a
+// broker started with other values is not answered from the service's.
+var environ = os.Environ
+
+func lookupEnv(name string) (string, bool) {
+	for _, kv := range environ() {
+		if n, v, ok := strings.Cut(kv, "="); ok && (n == name || (runtime.GOOS == "windows" && strings.EqualFold(n, name))) {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// stepEnv is this process's environment, cut to passEnv and the names in
+// declared (the step list's "env"), less the gate's own.
 func stepEnv(declared []string) Env {
 	keep := map[string]bool{}
-	for _, name := range declared {
+	for _, name := range append(declared, passEnv...) {
 		keep[strings.ToUpper(name)] = true
 	}
 	env := Env{}
-	for _, kv := range os.Environ() {
+	for _, kv := range environ() {
 		name, value, ok := strings.Cut(kv, "=")
 		if !ok || name == "" {
 			continue
 		}
 		upper := strings.ToUpper(name)
-		if ownEnv[upper] || (dropEnv[upper] && !keep[upper]) {
+		if ownEnv[upper] || !keep[upper] {
 			continue
 		}
 		env[name] = value
+	}
+	for name, value := range env {
+		if strings.EqualFold(name, "PATH") && isDir(nativeDir()) {
+			env[name] = nativeDir() + string(os.PathListSeparator) + value // the native stand-ins come first
+		}
 	}
 	return env
 }
@@ -76,6 +95,7 @@ func (e Env) list() []string {
 	for k, v := range e {
 		out = append(out, k+"="+v)
 	}
+	sort.Strings(out) // in order: it is part of a fingerprint's identity
 	return out
 }
 
@@ -122,7 +142,9 @@ var cancelFile string
 
 func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
 
-func runLogged(cmd, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int)) (int, float64, bool) {
+// direct runs cmd's words without a shell, so that the process started is
+// the program named (a step that signs; see words).
+func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int)) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
@@ -139,6 +161,10 @@ func runLogged(cmd, cwd string, env Env, logPath string, timeoutS float64, onSta
 	}
 	defer remove(witness)
 	c := shellCommand(cmd)
+	if w := words(cmd); direct && w != nil {
+		c = exec.Command(w[0], w[1:]...)
+		quiet(c)
+	}
 	c.Dir = cwd
 	c.Env = guarded.list()
 	c.Stdout, c.Stderr = out, out
@@ -206,14 +232,10 @@ func runLogged(cmd, cwd string, env Env, logPath string, timeoutS float64, onSta
 	return code, since(), false
 }
 
-// captureShell runs a short shell command and returns its exit code and
-// what it printed. ok is false when it could not be started or took too long.
-func captureShell(cmd string, timeout time.Duration) (int, string, bool) {
-	return capture(shellCommand(cmd), timeout)
-}
-
-// capture runs a short question to a tool, not a step: a version command, a
-// query to Blueprint. It is the one place such a question is cut off.
+// capture runs a short question to a tool, not a step, such as a version
+// command. It is the one place such a question is cut off. It
+// answers with the exit code and what was printed; ok is false when the
+// question could not be started or took too long.
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	var out strings.Builder
 	c.Stdout = &out

@@ -1,0 +1,353 @@
+{
+ "app_cli": {
+  "ws": "main",
+  "dir": "crates/app_cli",
+  "uses": [
+   "l4_a",
+   "l4_b",
+   "shell"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "app_server": {
+  "ws": "main",
+  "dir": "crates/app_server",
+  "uses": [
+   "envcfg",
+   "l4_c",
+   "l4_d"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "app_tools": {
+  "ws": "main",
+  "dir": "crates/app_tools",
+  "uses": [
+   "l3_a",
+   "l3_e"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "codegen": {
+  "ws": "main",
+  "dir": "crates/codegen",
+  "uses": [],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "envcfg": {
+  "ws": "main",
+  "dir": "crates/envcfg",
+  "uses": [],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l1_a": {
+  "ws": "main",
+  "dir": "crates/l1_a",
+  "uses": [
+   "codegen",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l1_b": {
+  "ws": "main",
+  "dir": "crates/l1_b",
+  "uses": [
+   "codegen",
+   "envcfg",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l1_c": {
+  "ws": "main",
+  "dir": "crates/l1_c",
+  "uses": [
+   "envcfg",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l1_d": {
+  "ws": "main",
+  "dir": "crates/l1_d",
+  "uses": [
+   "codegen",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l1_e": {
+  "ws": "main",
+  "dir": "crates/l1_e",
+  "uses": [
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l2_a": {
+  "ws": "main",
+  "dir": "crates/l2_a",
+  "uses": [
+   "l1_a",
+   "l1_b",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l2_b": {
+  "ws": "main",
+  "dir": "crates/l2_b",
+  "uses": [
+   "l1_b",
+   "l1_c",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l2_c": {
+  "ws": "main",
+  "dir": "crates/l2_c",
+  "uses": [
+   "l1_c",
+   "l1_d",
+   "macros"
+  ],
+  "tests_use": [
+   "l1_e"
+  ],
+  "watches_commit": false
+ },
+ "l2_d": {
+  "ws": "main",
+  "dir": "crates/l2_d",
+  "uses": [
+   "l1_d",
+   "l1_e",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l2_e": {
+  "ws": "main",
+  "dir": "crates/l2_e",
+  "uses": [
+   "l1_a",
+   "l1_e",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l3_a": {
+  "ws": "main",
+  "dir": "crates/l3_a",
+  "uses": [
+   "l2_a",
+   "l2_b",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l3_b": {
+  "ws": "main",
+  "dir": "crates/l3_b",
+  "uses": [
+   "l2_b",
+   "l2_c",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l3_c": {
+  "ws": "main",
+  "dir": "crates/l3_c",
+  "uses": [
+   "l2_c",
+   "l2_d",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l3_d": {
+  "ws": "main",
+  "dir": "crates/l3_d",
+  "uses": [
+   "l2_d",
+   "l2_e",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l3_e": {
+  "ws": "main",
+  "dir": "crates/l3_e",
+  "uses": [
+   "l2_a",
+   "l2_e",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l4_a": {
+  "ws": "main",
+  "dir": "crates/l4_a",
+  "uses": [
+   "l3_a",
+   "l3_b",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l4_b": {
+  "ws": "main",
+  "dir": "crates/l4_b",
+  "uses": [
+   "l3_b",
+   "l3_c",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l4_c": {
+  "ws": "main",
+  "dir": "crates/l4_c",
+  "uses": [
+   "l3_c",
+   "l3_d",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "l4_d": {
+  "ws": "main",
+  "dir": "crates/l4_d",
+  "uses": [
+   "l3_d",
+   "l3_e",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "macros": {
+  "ws": "main",
+  "dir": "crates/macros",
+  "uses": [],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "shell": {
+  "ws": "main",
+  "dir": "crates/shell",
+  "uses": [
+   "l2_a",
+   "shell_core"
+  ],
+  "tests_use": [
+   "shell_core"
+  ],
+  "watches_commit": false
+ },
+ "shell_core": {
+  "ws": "main",
+  "dir": "crates/shell_core",
+  "uses": [
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_a": {
+  "ws": "tools",
+  "dir": "tools/tools_a",
+  "uses": [
+   "l2_b",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_b": {
+  "ws": "tools",
+  "dir": "tools/tools_b",
+  "uses": [
+   "macros",
+   "tools_a"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_c": {
+  "ws": "tools",
+  "dir": "tools/tools_c",
+  "uses": [
+   "macros",
+   "tools_a"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_d": {
+  "ws": "tools",
+  "dir": "tools/tools_d",
+  "uses": [
+   "macros",
+   "tools_b",
+   "tools_c"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_e": {
+  "ws": "tools",
+  "dir": "tools/tools_e",
+  "uses": [
+   "l2_b",
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_f": {
+  "ws": "tools",
+  "dir": "tools/tools_f",
+  "uses": [
+   "tools_d",
+   "tools_e",
+   "tools_g"
+  ],
+  "tests_use": [],
+  "watches_commit": false
+ },
+ "tools_g": {
+  "ws": "tools",
+  "dir": "tools/tools_g",
+  "uses": [
+   "macros"
+  ],
+  "tests_use": [],
+  "watches_commit": true
+ }
+}

@@ -3,22 +3,221 @@
 version = 4
 
 [[package]]
-name = "sample-app"
+name = "app_cli"
 version = "0.1.0"
 dependencies = [
- "sample-built",
- "sample-core",
- "sample-macros",
+ "l4_a",
+ "l4_b",
+ "shell",
 ]
 
 [[package]]
-name = "sample-built"
+name = "app_server"
+version = "0.1.0"
+dependencies = [
+ "envcfg",
+ "l4_c",
+ "l4_d",
+]
+
+[[package]]
+name = "app_tools"
+version = "0.1.0"
+dependencies = [
+ "l3_a",
+ "l3_e",
+]
+
+[[package]]
+name = "codegen"
 version = "0.1.0"
 
 [[package]]
-name = "sample-core"
+name = "envcfg"
 version = "0.1.0"
 
 [[package]]
-name = "sample-macros"
+name = "l1_a"
 version = "0.1.0"
+dependencies = [
+ "codegen",
+ "macros",
+]
+
+[[package]]
+name = "l1_b"
+version = "0.1.0"
+dependencies = [
+ "codegen",
+ "envcfg",
+ "macros",
+]
+
+[[package]]
+name = "l1_c"
+version = "0.1.0"
+dependencies = [
+ "envcfg",
+ "macros",
+]
+
+[[package]]
+name = "l1_d"
+version = "0.1.0"
+dependencies = [
+ "codegen",
+ "macros",
+]
+
+[[package]]
+name = "l1_e"
+version = "0.1.0"
+dependencies = [
+ "macros",
+]
+
+[[package]]
+name = "l2_a"
+version = "0.1.0"
+dependencies = [
+ "l1_a",
+ "l1_b",
+ "macros",
+]
+
+[[package]]
+name = "l2_b"
+version = "0.1.0"
+dependencies = [
+ "l1_b",
+ "l1_c",
+ "macros",
+]
+
+[[package]]
+name = "l2_c"
+version = "0.1.0"
+dependencies = [
+ "l1_c",
+ "l1_d",
+ "l1_e",
+ "macros",
+]
+
+[[package]]
+name = "l2_d"
+version = "0.1.0"
+dependencies = [
+ "l1_d",
+ "l1_e",
+ "macros",
+]
+
+[[package]]
+name = "l2_e"
+version = "0.1.0"
+dependencies = [
+ "l1_a",
+ "l1_e",
+ "macros",
+]
+
+[[package]]
+name = "l3_a"
+version = "0.1.0"
+dependencies = [
+ "l2_a",
+ "l2_b",
+ "macros",
+]
+
+[[package]]
+name = "l3_b"
+version = "0.1.0"
+dependencies = [
+ "l2_b",
+ "l2_c",
+ "macros",
+]
+
+[[package]]
+name = "l3_c"
+version = "0.1.0"
+dependencies = [
+ "l2_c",
+ "l2_d",
+ "macros",
+]
+
+[[package]]
+name = "l3_d"
+version = "0.1.0"
+dependencies = [
+ "l2_d",
+ "l2_e",
+ "macros",
+]
+
+[[package]]
+name = "l3_e"
+version = "0.1.0"
+dependencies = [
+ "l2_a",
+ "l2_e",
+ "macros",
+]
+
+[[package]]
+name = "l4_a"
+version = "0.1.0"
+dependencies = [
+ "l3_a",
+ "l3_b",
+ "macros",
+]
+
+[[package]]
+name = "l4_b"
+version = "0.1.0"
+dependencies = [
+ "l3_b",
+ "l3_c",
+ "macros",
+]
+
+[[package]]
+name = "l4_c"
+version = "0.1.0"
+dependencies = [
+ "l3_c",
+ "l3_d",
+ "macros",
+]
+
+[[package]]
+name = "l4_d"
+version = "0.1.0"
+dependencies = [
+ "l3_d",
+ "l3_e",
+ "macros",
+]
+
+[[package]]
+name = "macros"
+version = "0.1.0"
+
+[[package]]
+name = "shell"
+version = "0.1.0"
+dependencies = [
+ "l2_a",
+ "shell_core",
+]
+
+[[package]]
+name = "shell_core"
+version = "0.1.0"
+dependencies = [
+ "macros",
+]

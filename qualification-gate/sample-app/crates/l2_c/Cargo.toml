@@ -1,0 +1,13 @@
+[package]
+name = "l2_c"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+macros = { path = "../../crates/macros" }
+l1_c = { path = "../../crates/l1_c" }
+l1_d = { path = "../../crates/l1_d" }
+
+[dev-dependencies]
+l1_e = { path = "../../crates/l1_e" }

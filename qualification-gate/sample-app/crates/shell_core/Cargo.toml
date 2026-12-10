@@ -1,0 +1,11 @@
+[package]
+name = "shell_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+test = []
+
+[dependencies]
+macros = { path = "../../crates/macros" }

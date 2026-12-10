@@ -4,13 +4,17 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type planStep struct {
@@ -18,6 +22,7 @@ type planStep struct {
 	Class   string
 	Cmd     string
 	Outputs []string
+	Signs   []string
 	Key     string
 	Inputs  [][2]string
 	Extra   Extra
@@ -27,55 +32,90 @@ type planStep struct {
 }
 
 // Plan only necessary steps; output content and target-local markers validate reuse.
-func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
-	inputs, err := objectIDs(repo, sha, ws.Reads)
+func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner, content bool) ([]planStep, error) {
+	// A step that declares its own reads is keyed on them, not the workspace's
+	// (D11): a file only one step reads reruns only that step.
+	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
+	setup, err := setupKeys(repo, sha, ws.Setup, cfg.setupID("workspace:"+ws.ID, ws.Dir))
 	if err != nil {
 		return nil, err
 	}
-	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID)
-	if err != nil {
-		return nil, err
-	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context()}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context(ws.Dir)}
 	last := stageIndex(to)
 	lastBuilt := M{}
+	setupOK := true
 	if rkey, err := repoKey(repo); err == nil {
-		marker := lastBuiltFile(rkey, ws.ID)
+		base := p("builds", rkey, "ws", ws.ID)
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), cfg.setupID("workspace:"+ws.ID, ws.Dir))
+		marker := p("builds", rkey, "target", ws.ID, ".gate-last-built.json") // in the target: removed with it
 		lastBuilt = readJSON(marker)
-		if !targetIntact(filepath.Dir(marker), lastBuilt) {
-			if runner && lastBuilt != nil {
-				if err := os.Remove(marker); err != nil {
+		touch(marker) // planning on a target is a use of it (gate trim)
+		// G3: a product changed or gone voids the step that made it, or the
+		// whole record when nothing says which step that was.
+		void, all, changed := targetVoids(filepath.Dir(marker), lastBuilt, content)
+		if runner && len(changed) > 0 { // the gate removes what changed, so the step's rebuild is expected
+			for _, path := range changed {
+				_ = os.Remove(path)
+			}
+			noteSync(base, changed, true)
+		}
+		if lastBuilt != nil && (all || len(void) > 0) {
+			for _, name := range void {
+				delete(lastBuilt, name)
+			}
+			if lastBuilt = either(all, M{}, lastBuilt); runner {
+				if err := writeJSON(marker, lastBuilt); err != nil {
 					return nil, err
 				}
 			}
-			lastBuilt = nil
 		}
 	}
+	// Tests are keyed on what built what they test: the b and build steps'
+	// commands and reads. A package step's command is not theirs.
 	var steps []planStep
+	var builds, built []string
+	for _, class := range classes[:2] {
+		for _, step := range ws.steps(class) {
+			builds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"))
+			built = append(built, readsOf(step)...)
+		}
+	}
+	ids := map[string][][2]string{} // asked of git once for each set of reads
 	for _, class := range classes {
+		if class == "test" {
+			extra.Builds = digestOf(builds)
+		}
 		if class != "test" && stageIndex(class) > last {
 			continue
 		}
 		for n, step := range ws.steps(class) {
-			k := cacheKey(class, ws.ID, step.Cmd, inputs, extra)
+			reads := readsOf(step)
+			for _, path := range built {
+				if class == "test" && !slices.Contains(reads, path) {
+					reads = append(reads[:len(reads):len(reads)], path)
+				}
+			}
+			if _, seen := ids[strings.Join(reads, "\x00")]; !seen {
+				if ids[strings.Join(reads, "\x00")], err = objectIDs(repo, sha, reads); err != nil {
+					return nil, err
+				}
+			}
+			inputs := ids[strings.Join(reads, "\x00")]
+			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00"), inputs, extra)
 			passed := cacheGet(k)
-			// Reuse only intact stored outputs or the verified current target.
-			hit := passed
-			switch {
-			case class == "test": // tests reuse their verdict after compiler capacity is released
-			case len(step.Outputs) > 0:
-				hit = passed && outputsStored(k, step.Outputs)
-			case class == "b":
-				hit = passed && truthy(lastBuilt["b:"+k])
-			default:
-				hit = passed && str(lastBuilt, stepName(class, n)) == k
+			// Reuse only when the verified current target holds this step's build
+			// for this key (whichever commit was built there since), and its
+			// stored outputs are intact.
+			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
+			if class != "test" {     // tests reuse their verdict after compiler capacity is released
+				hit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			}
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
-				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
+				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
 			case hit:
 			case passed:
-				entry.Why = "its stored output is missing or no longer what was stored"
+				entry.Why = either(setupOK, "its stored output is missing or no longer what was stored", "what a setup step left is missing or changed")
 			default:
 				entry.Why = whyMissed(class, ws.ID, step.Cmd, inputs, extra)
 			}
@@ -85,70 +125,177 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	return steps, nil
 }
 
-// Target-local markers disappear when a target is removed.
-func lastBuiltFile(rkey, wsID string) string {
-	return p("builds", rkey, "target", wsID, ".gate-last-built.json")
-}
-
 // fileEvidence shares one fail-closed walk for target metadata and sealed outputs.
 func fileEvidence(root string, content bool) (M, error) {
-	files := M{}
+	files, todo := M{}, []string{}
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
-		}
-		if info.IsDir() || (!content && path == filepath.Join(root, ".gate-last-built.json")) {
-			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		value := fileStamp(info)
-		if content {
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			h := sha256.New()
-			if _, err = io.Copy(h, f); err != nil {
-				return err
-			}
-			value = hex.EncodeToString(h.Sum(nil))
+		// Not products: the gate's marker, and Cargo's scratch folder for tests
+		// (CARGO_TARGET_TMPDIR), its --timings report and its note of the
+		// compiler, all rewritten by the test step's own cargo command.
+		if !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings") {
+			return filepath.SkipDir
+		}
+		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {
+			return nil
+		}
+		link, err := os.Readlink(path)
+		value, hash := "link to "+link, false
+		if err != nil && content {
+			value, hash = ":"+info.Mode().String(), true
+		} else if err != nil {
+			value, hash = fileStamp(path, rel, info)
 		}
 		files[filepath.ToSlash(rel)] = value
+		if hash {
+			todo = append(todo, filepath.ToSlash(rel))
+		}
 		return nil
 	})
+	paths := make([]string, len(todo))
+	for i, rel := range todo {
+		paths[i] = filepath.Join(root, filepath.FromSlash(rel))
+	}
+	for i, sum := range digests(paths) {
+		if sum == "" && err == nil {
+			err = fmt.Errorf("%s could not be read", todo[i])
+		}
+		files[todo[i]] = either(content, sum+str(files, todo[i]), str(files, todo[i])+":"+sum)
+	}
 	return files, err
 }
 
-func fileStamp(info os.FileInfo) string {
-	return fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
-}
-func targetIntact(root string, marker M) bool {
-	files, ok := marker["files"].(map[string]any)
-	if !ok {
-		return false
+// fileStamp is a target file's size, time and mode, and whether its content
+// is checked too. Every product a reused step relies on is, intermediates in
+// deps, build and .fingerprint included. Cargo's incremental files are not
+// what a reused step relies on. Its copies beside deps and in examples, which
+// a later cargo command may write again (rustright#5), are checked when the
+// plan reads them: each must be a file Cargo built (copyOf).
+func fileStamp(path, rel string, info os.FileInfo) (string, bool) {
+	if from := copyOf(path); from != nil {
+		return either(len(from) > 0, "a copy Cargo makes", "Cargo's own"), false
 	}
-	for rel, stamp := range files {
-		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil || info.IsDir() || fileStamp(info) != stamp {
-			return false
-		}
-	}
-	return true
-}
-func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
-func outputSums(root string) M {
-	files, err := fileEvidence(root, true)
-	if err != nil {
-		return nil
-	}
-	return files
+	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
+	return stamp, !slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), "incremental")
 }
 
-func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
+// copyOf names where Cargo built the file a copy of: beside deps, its deps;
+// in examples, the example files whose names Cargo hashed. nil: not a copy.
+// Empty: Cargo's own lock and dep-info files there, which need only be there.
+func copyOf(path string) (from []string) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	stem, _, _ := strings.Cut(base, ".")
+	deps := isDir(filepath.Join(dir, "deps"))
+	if !deps && (filepath.Base(dir) != "examples" || !isDir(filepath.Join(dir, "..", "deps")) || hashedName(stem)) {
+		return nil
+	} else if stem == "" || strings.HasSuffix(base, ".d") {
+		return []string{}
+	}
+	for _, name := range namesIn(either(deps, filepath.Join(dir, "deps"), dir), "") {
+		if n, _, _ := strings.Cut(name, "."); deps || hashedName(n) {
+			from = append(from, filepath.Join(either(deps, filepath.Join(dir, "deps"), dir), name))
+		}
+	}
+	return append(from, "") // a copy, even of nothing
+}
+
+func hashedName(stem string) bool {
+	i := strings.LastIndex(stem, "-")
+	_, err := hex.DecodeString(stem[i+1:])
+	return i >= 0 && len(stem)-i == 17 && err == nil
+}
+
+// digests hashes files in parallel, each once per request (G3): a file's
+// sum is kept while its size, time and mode stay as they were.
+var sums sync.Map
+
+func digests(paths []string) []string {
+	out, next, wg := make([]string, len(paths)), make(chan int), sync.WaitGroup{}
+	for n := 0; n < runtime.NumCPU(); n++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				info, err := os.Stat(paths[i])
+				if err != nil {
+					continue
+				}
+				key := fmt.Sprint(paths[i], info.Size(), info.ModTime().UnixNano(), info.Mode())
+				if sum, ok := sums.Load(key); ok {
+					out[i] = sum.(string)
+				} else if out[i] = fileDigest(paths[i]); out[i] != "" {
+					sums.Store(key, out[i])
+				}
+			}
+		}()
+	}
+	for i := range paths {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	return out
+}
+
+func fileDigest(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// targetVoids names the steps whose products are no longer as they left
+// them, or says all when a changed file has no step on record, and what
+// changed. The runner, which holds the target, removes that: Cargo, which
+// trusts a file's time, would otherwise keep an intermediate edited in place.
+func targetVoids(root string, marker M, content bool) (void []string, all bool, changed []string) {
+	files, ok := marker["files"].(M)
+	owners, _ := marker["owners"].(M)
+	if !ok {
+		return nil, true, nil
+	}
+	var paths []string
+	for rel := range files {
+		paths = append(paths, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	if content {
+		digests(paths) // all at once, in parallel: the checks below find them kept
+	}
+	for rel, stamp := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Lstat(path)
+		if err == nil && !info.IsDir() {
+			if link, err := os.Readlink(path); err == nil { // as fileEvidence read it: Cargo links folders it makes
+				if "link to "+link == stamp {
+					continue
+				}
+			} else if now, hash := fileStamp(path, rel, info); !content || (!hash && (now != "a copy Cargo makes" || slices.Contains(digests(copyOf(path)), digests([]string{path})[0]))) {
+				if now == stamp || (!content && strings.HasPrefix(stamp.(string), now+":")) {
+					continue
+				}
+			} else if now+":"+digests([]string{path})[0] == stamp {
+				continue
+			}
+		}
+		all, changed = all || str(owners, rel) == "", append(changed, path)
+		void = append(void, str(owners, rel))
+	}
+	return either(all, nil, void), all, changed
+}
+func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
+func sumsFile(k string) string            { return p("artifacts", k+".sums.json") }
 
 // outputsStored is true only when every declared output is there and every
 // stored file still has the content it was stored with. A stored output
@@ -164,13 +311,15 @@ func outputsStored(k string, outputs []string) bool {
 		}
 	}
 	want := readJSON(sumsFile(k))
-	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k)))
+	got, err := fileEvidence(p("artifacts", k), true)
+	return len(want) > 0 && err == nil && reflect.DeepEqual(want, got)
 }
 
-// holder identifies an overlapping request so the caller can wait or cancel.
-func holder(rkey, wsID, to string) M {
+// holder is the same request, same commit, already waiting or running. Another
+// commit is not held: it queues behind the first (DECISIONS.md G12).
+func holder(rkey, wsID, to, sha string) M {
 	same := func(job M) bool {
-		return job != nil && str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "to") == to
+		return job != nil && str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "to") == to && str(job, "commit") == sha
 	}
 	for _, running := range runningJobs() {
 		if same(running) {
@@ -189,24 +338,33 @@ func holder(rkey, wsID, to string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest string) string {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string) (string, error) {
 	id := newID()
-	_ = writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha,
-		"workspace": wsID, "to": to, "steps_digest": stepsDigest, "id": id, "created": now()})
-	return id
+	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
+		"steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce, "class_a_sha256": verdict})
+	return either(err == nil, id, ""), err
 }
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
-// reads as R0.
-func writeVerdict(rkey, sha, tree, policy string, classA M) error {
+// reads as R0, and a copy at a path keyed by its digest: written once, never
+// rewritten, and kept by gate trim while a receipt names it. Returns the
+// digest, which the jobs admitted on it carry to their receipts.
+func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	scans := []M{}
 	for _, check := range classA["checks"].([]M) {
 		scans = append(scans, M{"id": check["id"], "status": either(check["status"] == "pass" || check["status"] == "cached", "pass", "fail")})
 	}
 	status := either(classA["status"] == "pass", "pass", "fail")
-	return writeJSON(p("verdicts", rkey, sha+".json"), M{
+	raw, _ := json.MarshalIndent(M{
 		"schema": "rightkit.class-a-verdict/1", "scanCount": len(scans), "policyDigest": policy, "producer": "simple-gate", "commit": sha, "tree": tree, "repoKey": rkey,
-		"workspace": ".", "status": status, "scans": scans, "written_at": now()})
+		"workspace": ".", "status": status, "scans": scans, "written_at": now()}, "", " ")
+	digest, kept := sha256Hex(raw), p("verdicts", rkey, sha, sha256Hex(raw)+".json")
+	if !exists(kept) {
+		if err := writeBytes(kept, raw); err != nil {
+			return "", err
+		}
+	}
+	return digest, writeBytes(p("verdicts", rkey, sha+".json"), raw)
 }
 
 // pipelineRun is one request: check the commit, then queue what still has
@@ -215,9 +373,11 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) error {
 // The run is of a commit: HEAD of the repository, or the one named. The
 // working tree is never read, so uncommitted changes are simply not part
 // of it.
-func pipelineRun(path, to string, only []string, rev string) M {
+func pipelineRun(path, to string, only []string, rev, nonce string) M {
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
+	} else if lockHeld(trimLock()) {
+		return M{"status": "error", "error": "gate trim is running; ask again when it has finished"}
 	}
 	fail := func(err error) M {
 		return M{"status": "error",
@@ -286,7 +446,8 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	if err != nil {
 		return stop("could not bind Class A to the tree", err)
 	}
-	if err := writeVerdict(rkey, sha, tree, cfg.digest(), classA); err != nil {
+	verdict, err := writeVerdict(rkey, sha, tree, cfg.digest(), classA)
+	if err != nil {
 		return stop("could not persist Class A verdict", err)
 	}
 	if classA["status"] != "pass" {
@@ -305,21 +466,28 @@ func pipelineRun(path, to string, only []string, rev string) M {
 			if len(wanted) > 0 && !wanted[ws.ID] {
 				continue
 			}
-			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
-			if err != nil {
-				return stop("could not read the workspace's inputs", err)
-			}
+			// By stamp; by content only before answering from reuse (G3): a job
+			// that runs checks content once, in its runner.
 			toRun := []string{}
-			for _, step := range steps {
-				if step.Run {
-					toRun = append(toRun, step.Name)
+			for content := false; ; content = true {
+				steps, err := workspacePlan(repo, sha, cfg, ws, to, false, content)
+				if err != nil {
+					return stop("could not read the workspace's inputs", err)
+				}
+				for _, step := range steps {
+					if step.Run {
+						toRun = append(toRun, step.Name)
+					}
+				}
+				if content || len(toRun) > 0 || nonce != "" {
+					break
 				}
 			}
-			if held := holder(rkey, ws.ID, to); held != nil {
+			if held := holder(rkey, ws.ID, to, sha); held != nil {
 				busy = append(busy, held)
 				continue
 			}
-			if len(toRun) == 0 {
+			if len(toRun) == 0 && nonce == "" { // a receipt is asked for: the job runs, reusing every step
 				cached = append(cached, ws.ID)
 				continue
 			}
@@ -333,14 +501,13 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		return out
 	}
 	for _, item := range todo {
-		id := enqueue(repo, rkey, sha, item.ws, to, cfg.digest())
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict)
+		if err != nil {
+			return stop("could not queue the job", err)
+		}
 		jobs = append(jobs, M{"job": id, "workspace": item.ws, "steps": item.toRun, "new": true})
 	}
 	out["jobs"] = jobs
-	if len(jobs) > 0 {
-		out["status"] = "queued"
-	} else {
-		out["status"] = "pass"
-	}
+	out["status"] = either(len(jobs) > 0, "queued", "pass")
 	return out
 }

@@ -56,6 +56,27 @@ class ReviewRegressions(t.Base):
         self.assertEqual(code, 0, results)
         self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
 
+    def test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused(self):
+        # DECISIONS.md G3: reused outputs are checked by content.
+        self.make_toy()
+        self.start_services()
+        self.full_pass("build")
+        artifact = t.util.p("builds", t.commit.repo_key(self.repo), "target", "ws1", "ws1-build.out")
+        before = os.stat(artifact)
+        with open(artifact, "rb") as stream:
+            original = stream.read()
+        with open(artifact, "wb") as stream:
+            stream.write(b"bad" + original[3:])
+        os.utime(artifact, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = os.stat(artifact)
+        self.assertEqual((after.st_size, after.st_mtime_ns, after.st_mode),
+                         (before.st_size, before.st_mtime_ns, before.st_mode))
+        code, reply = self.run_json("build")
+        self.assertEqual((code, reply["status"]), (0, "queued"), reply)
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.assertEqual(self.artifact("ws1", "ws1-build"), "one\n")
+
     @unittest.skipUnless(shutil.which("cargo"), "cargo is required")
     def test_deleted_native_executable_is_restored(self):
         self.assertEqual(self.gate("standin", "install")[0], 0)

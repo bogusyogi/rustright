@@ -5,16 +5,20 @@
 // commit and a stage, so a commit cannot change what is checked.
 //
 // A gate started with GATE_OWNER_ONLY=0 also accepts gate.json read from the
-// commit itself, for a repository that has no owner list.
+// commit itself, for a repository that has no owner list, with or without an
+// owner key: the key then governs only the owner lists there are
+// (DECISIONS.md G10). A repository whose list was once taken under the key,
+// and every repository while a named key is missing, never fall back.
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,19 +36,16 @@ var (
 	classes = []string{"b", "build", "package", "test"}
 )
 
-func stageIndex(name string) int {
-	for i, s := range stages {
-		if s == name {
-			return i
-		}
-	}
-	return -1
-}
+func stageIndex(name string) int { return slices.Index(stages, name) }
 
 type Step struct {
 	Cmd     string   `json:"cmd"`
 	Outputs []string `json:"outputs"`
 	Reads   []string `json:"reads,omitempty"`
+	// Signs pins, as path then SHA-256, every program a package step starts:
+	// the sealed program, or an interpreter and its sealed script. Only the
+	// program the gate starts may sign.
+	Signs []string `json:"signs,omitempty"`
 }
 
 type Check struct {
@@ -70,6 +71,8 @@ type Workspace struct {
 
 func (w *Workspace) steps(class string) []Step {
 	switch class {
+	case "setup":
+		return w.Setup
 	case "b":
 		return w.B
 	case "build":
@@ -83,12 +86,13 @@ func (w *Workspace) steps(class string) []Step {
 }
 
 type Config struct {
-	Blueprint    *Blueprint  `json:"blueprint,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
 	Setup        []Step      `json:"setup"`
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
+	Repo         string      `json:"-"` // the repository's key: no two repositories share a result
+	repo, sha    string      // where the step list was resolved: fingerprints run in its toolchain
 }
 
 func (c *Config) workspace(id string) *Workspace {
@@ -104,25 +108,14 @@ type ConfigError struct{ Problems []string }
 
 func (e *ConfigError) Error() string { return strings.Join(e.Problems, "; ") }
 
-type NoConfig struct{ msg string }
-
-func (e *NoConfig) Error() string { return e.msg }
-
 func badPath(v any) bool {
 	path, ok := v.(string)
 	if !ok || path == "" {
 		return true
 	}
 	norm := strings.ReplaceAll(path, "\\", "/")
-	if strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') {
-		return true
-	}
-	for _, part := range strings.Split(norm, "/") {
-		if part == ".." {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') ||
+		slices.Contains(strings.Split(norm, "/"), "..")
 }
 
 func show(v any) string {
@@ -139,23 +132,19 @@ func parseReads(raw any, where string, problems *[]string) []string {
 		*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
 		return []string{"."}
 	}
-	seen := map[string]bool{}
+	out := make([]string, 0, len(list))
 	for _, path := range list {
 		if badPath(path) {
 			*problems = append(*problems, fmt.Sprintf("%s: 'reads' path %s must be inside the repository", where, show(path)))
 		}
-		if s, ok := path.(string); ok {
-			seen[s] = true
-		} else {
-			seen[show(path)] = true
+		s, ok := path.(string)
+		if !ok {
+			s = show(path)
 		}
-	}
-	out := make([]string, 0, len(seen))
-	for s := range seen {
 		out = append(out, s)
 	}
 	sort.Strings(out)
-	return out
+	return slices.Compact(out)
 }
 
 func parseTimeout(raw any, def int, where string, problems *[]string) int {
@@ -170,7 +159,7 @@ func parseTimeout(raw any, def int, where string, problems *[]string) int {
 	return int(n)
 }
 
-func parseSteps(raw any, where string, problems *[]string, withReads bool) []Step {
+func parseSteps(raw any, where string, problems *[]string) []Step {
 	steps := []Step{}
 	if raw == nil {
 		return steps
@@ -193,8 +182,11 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 			*problems = append(*problems, fmt.Sprintf("%s[%d] needs a 'cmd'", where, i))
 			continue
 		}
+		if otherSystem(obj, fmt.Sprintf("%s[%d]", where, i), problems) {
+			continue
+		}
 		outputs := []string{}
-		if rawOut := obj["outputs"]; truthy(rawOut) || isList(rawOut) {
+		if rawOut := obj["outputs"]; truthy(rawOut) {
 			outList, ok := rawOut.([]any)
 			bad := !ok
 			for _, o := range outList {
@@ -211,17 +203,35 @@ func parseSteps(raw any, where string, problems *[]string, withReads bool) []Ste
 			}
 		}
 		step := Step{Cmd: strings.TrimSpace(cmd), Outputs: outputs}
-		if withReads {
-			step.Reads = parseReads(obj["reads"], fmt.Sprintf("%s[%d]", where, i), problems)
+		// 'signs' pins every program the step starts: the sealed program, or an
+		// interpreter and then the sealed script it runs, each by its digest.
+		if raw, given := obj["signs"]; given {
+			pins, _ := raw.([]any)
+			if one, ok := raw.(map[string]any); ok {
+				pins = []any{one}
+			}
+			w := words(step.Cmd)
+			for n, pin := range pins {
+				m, _ := pin.(map[string]any)
+				program, _ := m["program"].(string)
+				sum, _ := m["sha256"].(string)
+				if !strings.HasSuffix(where, ".package") || n > 1 || !filepath.IsAbs(program) || len(sum) != 64 || !isLeaseName(sum[:32]) || !isLeaseName(sum[32:]) {
+					*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is a package step's {\"program\": absolute path, \"sha256\": its digest}, or two: an interpreter, then its script", where, i))
+				} else if w == nil || len(w) <= n || w[n] != program {
+					*problems = append(*problems, fmt.Sprintf("%s[%d]: a step that signs is run without a shell: plain words, \"double quotes\" around a word with spaces, and the programs 'signs' pins as its first words, in order", where, i))
+				}
+				step.Signs = append(step.Signs, program, sum)
+			}
+			if len(pins) == 0 {
+				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' pins no program", where, i))
+			}
+		}
+		if reads, given := obj["reads"]; given || strings.HasSuffix(where, "setup") { // else the workspace's
+			step.Reads = parseReads(reads, fmt.Sprintf("%s[%d]", where, i), problems)
 		}
 		steps = append(steps, step)
 	}
 	return steps
-}
-
-func isList(v any) bool {
-	list, ok := v.([]any)
-	return ok && len(list) > 0
 }
 
 func stringList(raw any) ([]string, bool) {
@@ -241,6 +251,22 @@ func stringList(raw any) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
+}
+
+// otherSystem is true when a check, workspace or step names its systems
+// ("windows", "macos", "linux") and this is not one; it is then left out here.
+func otherSystem(item map[string]any, where string, problems *[]string) bool {
+	raw, given := item["systems"]
+	names, ok := stringList(raw)
+	here, mine := strings.Replace(runtime.GOOS, "darwin", "macos", 1), !given
+	for _, name := range names {
+		mine = mine || name == here
+		ok = ok && (name == "windows" || name == "macos" || name == "linux")
+	}
+	if given && (!ok || len(names) == 0) {
+		*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
+	}
+	return !mine
 }
 
 func listOf(raw any) []any {
@@ -293,6 +319,9 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+" needs an 'id' and a 'cmd'")
 			continue
 		}
+		if otherSystem(item, where, &problems) {
+			continue
+		}
 		dir := idAndDir(item, id, where, seen, &problems)
 		var files []string
 		if rawFiles, has := item["files"]; has && rawFiles != nil {
@@ -321,38 +350,35 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+" needs an 'id'")
 			continue
 		}
+		if otherSystem(item, where, &problems) {
+			continue
+		}
 		dir := idAndDir(item, id, where, seen, &problems)
-		var ignored []string
-		if len(parseSteps(item["b"], where+".b", &ignored, false)) == 0 {
+		b := parseSteps(item["b"], where+".b", &problems)
+		if len(b) == 0 {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")
 		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
 			ID: id, Dir: dir,
 			Reads:    parseReads(item["reads"], where, &problems),
 			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
-			Setup:    parseSteps(item["setup"], where+".setup", &problems, true),
-			B:        parseSteps(item["b"], where+".b", &problems, false),
-			Build:    parseSteps(item["build"], where+".build", &problems, false),
-			Package:  parseSteps(item["package"], where+".package", &problems, false),
-			Tests:    parseSteps(item["tests"], where+".tests", &problems, false)})
+			Setup:    parseSteps(item["setup"], where+".setup", &problems),
+			B:        b,
+			Build:    parseSteps(item["build"], where+".build", &problems),
+			Package:  parseSteps(item["package"], where+".package", &problems),
+			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
 	}
-	cfg.Setup = parseSteps(raw["setup"], "setup", &problems, true)
+	cfg.Setup = parseSteps(raw["setup"], "setup", &problems)
 	if len(cfg.Checks) == 0 {
 		problems = append(problems, "the step list needs at least one Class A check; Class A is not optional")
 	}
-	for _, name := range []string{"fingerprints", "env"} {
-		value, ok := stringList(raw[name])
-		if !ok {
-			problems = append(problems, fmt.Sprintf("'%s' must be a list of strings", name))
-		}
-		if name == "env" {
-			cfg.Env = value
-		} else {
-			cfg.Fingerprints = value
-		}
+	if cfg.Fingerprints, ok = stringList(raw["fingerprints"]); !ok {
+		problems = append(problems, "'fingerprints' must be a list of strings")
 	}
-	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
-	for _, ws := range cfg.Workspaces {
+	if cfg.Env, ok = stringList(raw["env"]); !ok {
+		problems = append(problems, "'env' must be a list of strings")
+	}
+	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
 				if why := cargoPolicy(step.Cmd); why != "" {
@@ -361,7 +387,7 @@ func parseConfig(text, name string) (*Config, error) {
 			}
 		}
 	}
-	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "blueprint": true}
+	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true}
 	var unknown []string
 	for key := range raw {
 		if !known[key] {
@@ -380,8 +406,7 @@ func parseConfig(text, name string) (*Config, error) {
 
 func digestOf(v any) string {
 	b, _ := json.Marshal(v)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return sha256Hex(b)
 }
 
 // digest is one id for a whole step list. A queued job carries it, and the
@@ -394,51 +419,76 @@ func (c *Config) digest() string { return digestOf(c) }
 type Context struct {
 	Fingerprints [][2]string `json:"fingerprints"`
 	Env          [][]any     `json:"env"`
+	Repo         string      `json:"repo"`
 }
 
 var (
 	fingerprintMu    sync.Mutex
-	fingerprintCache = map[string]struct {
-		at    time.Time
-		value string
-	}{}
+	fingerprintCache = map[string]string{}
 )
 
-// fingerprint is the output of a declared command such as `rustc --version`.
-// Kept for a minute so a burst of requests does not start it again and again.
-func fingerprint(cmd string) string {
+// fingerprint is the output of a declared command such as `rustc --version`,
+// run in folder where with env, as the step would run it. Kept for the
+// request, so a tool changed between two requests is seen by the second.
+func fingerprint(cmd, where string, env []string) string {
+	id := digestOf([]any{cmd, where, env})
 	fingerprintMu.Lock()
-	known, ok := fingerprintCache[cmd]
+	known, ok := fingerprintCache[id]
 	fingerprintMu.Unlock()
-	if ok && time.Since(known.at) < 60*time.Second {
-		return known.value
+	if ok {
+		return known
 	}
 	value := "error:could not run"
-	if code, out, ok := captureShell(cmd, 30*time.Second); ok {
+	c := shellCommand(cmd)
+	c.Dir, c.Env = where, env
+	if code, out, ok := capture(c, 30*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
 	fingerprintMu.Lock()
-	fingerprintCache[cmd] = struct {
-		at    time.Time
-		value string
-	}{time.Now(), value}
+	fingerprintCache[id] = value
 	fingerprintMu.Unlock()
 	return value
 }
 
-func (c *Config) context() Context {
-	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+// context is what can change a result of a step that runs in dir.
+func (c *Config) context(dir string) Context {
+	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}, Repo: c.Repo}
+	where, env := c.toolchainDir(dir), stepEnv(c.Env).list()
 	for _, cmd := range c.Fingerprints {
-		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
+		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd, where, env)})
 	}
-	for _, name := range c.Env {
-		if value, set := os.LookupEnv(name); set {
+	for _, name := range append(append([]string{}, passEnv...), c.Env...) {
+		if value, set := lookupEnv(name); set {
 			ctx.Env = append(ctx.Env, []any{name, value})
 		} else {
 			ctx.Env = append(ctx.Env, []any{name, nil})
 		}
 	}
 	return ctx
+}
+
+// toolchainDir is a folder that holds the commit's rustup toolchain files
+// where they sit in it, from the root down to dir, and that folder's dir: a
+// tool started there picks the toolchain a step in dir picks.
+func (c *Config) toolchainDir(dir string) string {
+	files := map[string]string{}
+	for d := cleanOrDot(dir); c.repo != ""; d = path.Dir(d) {
+		for _, name := range []string{"rust-toolchain.toml", "rust-toolchain"} {
+			if text, ok := readCommitFile(c.repo, c.sha, path.Join(d, name)); ok {
+				files[path.Join(d, name)] = text
+			}
+		}
+		if d == "." || d == "/" {
+			break
+		}
+	}
+	root := p("state", "toolchains", digestOf(files)[:16])
+	for rel, text := range files {
+		_ = writeBytes(filepath.Join(root, filepath.FromSlash(rel)), []byte(text))
+	}
+	where := filepath.Join(root, filepath.FromSlash(cleanOrDot(dir)))
+	_ = os.MkdirAll(where, 0o755)
+	return where
 }
 
 // ownerOnly is true unless the gate was started with GATE_OWNER_ONLY=0.
@@ -471,13 +521,21 @@ func ownerPath(repo string) (string, error) {
 func cargoPolicy(cmd string) string {
 	words := strings.Fields(cmd)
 	for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
-		words = words[1:] // NAME=value before the command
+		name := strings.ToUpper(words[0][:strings.Index(words[0], "=")]) // NAME=value before the command
+		for _, own := range []string{"CARGO_TARGET_DIR", "CARGO_BUILD_", "CARGO_PROFILE", "CARGO_HOME", "RUSTUP_TOOLCHAIN"} {
+			if strings.HasPrefix(name, own) {
+				return "a step must not set its own target folder, profile or toolchain (" + name + ")"
+			}
+		}
+		words = words[1:]
 	}
 	if len(words) < 2 || strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe") != "cargo" {
 		return ""
 	}
 	if strings.HasPrefix(words[1], "+") {
 		return "a step must not pick its own toolchain"
+	} else if strings.HasPrefix(words[1], "-") {
+		return "Cargo's options go after its subcommand, where the gate reads them (" + words[1] + ")"
 	}
 	compiles := map[string]bool{"build": true, "check": true, "clippy": true, "test": true, "bench": true,
 		"doc": true, "rustc": true, "run": true, "install": true}
@@ -510,32 +568,42 @@ func cargoPolicy(cmd string) string {
 func resolveConfig(repo, sha string) (*Config, string, error) {
 	path, err := ownerPath(repo)
 	if err != nil {
-		return nil, "", &NoConfig{err.Error()}
+		return nil, "", err
 	}
+	signedOnce := p("attestation", "signed-"+filepath.Base(path))
 	if isFile(path) {
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return nil, "", &NoConfig{err.Error()}
+			return nil, "", err
 		}
 		if err := verifyOwnerList(path, b); err != nil {
-			return nil, "", &NoConfig{err.Error()}
+			return nil, "", err
+		}
+		if exists(ownerKeySeen()) { // remembered: removing a signed list must not hand the repository to its gate.json
+			_ = os.WriteFile(signedOnce, nil, 0o644)
 		}
 		cfg, err := parseConfig(string(b), filepath.Base(path))
 		if err != nil {
 			return nil, "", err
 		}
-		return cfg, "owner: " + path, nil
+		cfg.Repo, err = repoKey(repo)
+		cfg.repo, cfg.sha = repo, sha
+		return cfg, "owner: " + path, err
 	}
-	if ownerOnly() || os.Getenv("GATE_OWNER_KEY") != "" || exists(ownerKeyPath()) {
-		return nil, "", &NoConfig{fmt.Sprintf("this gate runs owner step lists only, and there is none at %s. "+
+	if key := os.Getenv("GATE_OWNER_KEY"); ownerOnly() || exists(signedOnce) || (key != "" && !isFile(key)) {
+		return nil, "", fmt.Errorf("this gate runs owner step lists only, and there is none at %s. "+
 			"Put the repository's step list there. (A gate started with GATE_OWNER_ONLY=0 "+
-			"also accepts %s from the commit.)", path, configFile)}
+			"also accepts %s from the commit.)", path, configFile)
 	}
 	text, ok := readCommitFile(repo, sha, configFile)
 	if !ok {
-		return nil, "", &NoConfig{fmt.Sprintf("no owner step list at %s and no %s in the commit", path, configFile)}
+		return nil, "", fmt.Errorf("no owner step list at %s and no %s in the commit", path, configFile)
 	}
 	cfg, err := parseConfig(text, configFile)
+	if err == nil {
+		cfg.Repo, err = repoKey(repo)
+		cfg.repo, cfg.sha = repo, sha
+	}
 	if err != nil {
 		return nil, "", err
 	}

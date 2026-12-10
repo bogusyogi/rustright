@@ -1,11 +1,6 @@
 package main
 
-import (
-	"path/filepath"
-	"time"
-)
-
-func dirOf(path string) string { return filepath.Dir(path) }
+import "time"
 
 // lockHeld is true when some live process holds that lock.
 func lockHeld(path string) bool {

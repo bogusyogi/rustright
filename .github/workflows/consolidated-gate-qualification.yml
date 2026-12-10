@@ -1,0 +1,150 @@
+name: Consolidated Gate qualification
+on:
+  push:
+    branches: [qualification/consolidated-gate-20261205]
+  # To run the same commit again, for the repeated runs on frozen source.
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Fill an empty Go build cache instead of stopping on the miss. Only with the owner's approval."
+        type: boolean
+        default: false
+permissions:
+  contents: read
+# A newer push to the branch cancels the run it replaces. Each dispatch is its
+# own group, so the repeated runs on frozen source never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'push' }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: qualification-gate
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # RightKit's receipt verifier, read only, at a pinned commit of its
+      # qualification branch: real Go receipts are checked by it.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rightkit
+          ref: ad21508f62e86fc2ba0aa5302fa567e633c7914a
+          path: _rightkit
+          sparse-checkout: packages/release
+          persist-credentials: false
+      # Go's build cache, keyed by the module file: the gate has no
+      # dependencies, so it holds the compiled standard library and gate.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        id: go
+        with:
+          go-version: '1.24.4'
+          cache: true
+          cache-dependency-path: qualification-gate/src/go.mod
+      - name: Stop on a Go cache miss
+        if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
+        shell: bash
+        run: |
+          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
+          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          exit 1
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: clippy, rustfmt
+      - name: Toolchain and static checks
+        run: |
+          git rev-parse HEAD
+          go version
+          rustc -vV
+          cargo -V
+          cd src
+          go vet ./...
+          go test -count=1 ./...
+      - name: Native acceptance including real Cargo
+        env:
+          RIGHTKIT_RELEASE: ${{ github.workspace }}/_rightkit/packages/release
+          RIGHTKIT_REQUIRED: '1'
+        run: |
+          node --version
+          python3 -m unittest discover -s acceptance -v
+
+  mutation:
+    name: Every fix is held by its test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: qualification-gate
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # Go's build cache, keyed by the module file: the gate has no
+      # dependencies, so it holds the compiled standard library and gate.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        id: go
+        with:
+          go-version: '1.24.4'
+          cache: true
+          cache-dependency-path: qualification-gate/src/go.mod
+      - name: Stop on a Go cache miss
+        if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
+        shell: bash
+        run: |
+          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
+          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          exit 1
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: clippy, rustfmt
+      - name: Break each fix in a copy of the source and expect its test to fail
+        run: sh acceptance/mutation-check.sh
+
+  sample:
+    name: Sample workspace through Gate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # Go's build cache, keyed by the module file: the gate has no
+      # dependencies, so it holds the compiled standard library and gate.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        id: go
+        with:
+          go-version: '1.24.4'
+          cache: true
+          cache-dependency-path: qualification-gate/src/go.mod
+      - name: Stop on a Go cache miss
+        if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
+        shell: bash
+        run: |
+          echo "::error::The Go build cache missed (setup-go, key from qualification-gate/src/go.mod, Go 1.24.4, $RUNNER_OS)."
+          echo "Nothing was compiled. Seeding it is one dispatch with seed=true, after the owner approves."
+          exit 1
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: clippy, rustfmt
+      - name: Build the Gate and take the sample workspace through it, cold then warm
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "$GITHUB_SHA"

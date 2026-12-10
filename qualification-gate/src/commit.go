@@ -10,13 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
 )
-
-type GitError struct{ msg string }
-
-func (e *GitError) Error() string { return e.msg }
 
 // Variables that would point git at some other repository. The gate's own
 // git calls never inherit them.
@@ -38,13 +34,9 @@ func gitEnv(extra map[string]string) []string {
 	return env
 }
 
-// gitCalls counts the git processes this program has started.
-var gitCalls atomic.Int64
-
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
-	gitCalls.Add(1)
 	if env["GIT_INDEX_FILE"] != "" {
-		args = append([]string{"-c", "core.autocrlf=false"}, args...)
+		args = append([]string{"-c", "core.autocrlf=false", "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false"}, args...)
 	}
 	c := exec.Command("git", append([]string{"-C", repo}, args...)...)
 	c.Env = gitEnv(env)
@@ -57,7 +49,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	err := c.Run()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
-			return "", &GitError{fmt.Sprintf("git could not be started: %v", err)}
+			return "", fmt.Errorf("git could not be started: %v", err)
 		}
 		msg := strings.TrimSpace(errOut.String())
 		if msg == "" {
@@ -66,7 +58,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 		if msg == "" {
 			msg = "git " + strings.Join(args, " ") + " failed"
 		}
-		return "", &GitError{msg}
+		return "", fmt.Errorf("%s", msg)
 	}
 	return out.String(), nil
 }
@@ -174,6 +166,8 @@ func cleanOrDot(path string) string {
 func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
+	} else if _, err := lsFiles(repo, sha, paths); err != nil {
+		return nil, err
 	}
 	names := make([]string, len(paths))
 	var query strings.Builder
@@ -191,35 +185,28 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	}
 	out := splitLines(text)
 	if len(out) != len(names) {
-		return nil, &GitError{fmt.Sprintf("git answered %d of %d paths", len(out), len(names))}
+		return nil, fmt.Errorf("git answered %d of %d paths", len(out), len(names))
 	}
 	result := make([][2]string, len(names))
 	for i, line := range out {
 		parts := strings.Fields(line)
-		if len(parts) >= 2 && parts[len(parts)-1] == "missing" {
-			result[i] = [2]string{names[i], "absent"}
-		} else if len(parts) > 0 {
-			result[i] = [2]string{names[i], parts[0]}
-		} else {
-			result[i] = [2]string{names[i], "absent"}
+		result[i] = [2]string{names[i], "absent"}
+		if len(parts) > 0 && parts[len(parts)-1] != "missing" {
+			result[i][1] = parts[0]
 		}
 	}
 	return result, nil
 }
 
 // lsFiles is every file under those paths at that commit, as (path, blob id).
+// A submodule under them is an error.
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	args := []string{"ls-tree", "-r", "-z", sha}
-	whole := false
 	var names []string
 	for _, path := range paths {
-		name := cleanOrDot(path)
-		if name == "." {
-			whole = true
-		}
-		names = append(names, name)
+		names = append(names, cleanOrDot(path))
 	}
-	if !whole {
+	if !slices.Contains(names, ".") {
 		args = append(append(args, "--"), names...)
 	}
 	text, err := git(repo, args...)
@@ -234,6 +221,9 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 			continue
 		}
 		parts := strings.Fields(meta)
+		if len(parts) == 3 && parts[1] == "commit" {
+			return nil, fmt.Errorf("%s is a submodule: the gate copies only the commit's own files, so it cannot be read", path)
+		}
 		if len(parts) == 3 && parts[1] == "blob" && !seen[path] {
 			seen[path] = true
 			out = append(out, [2]string{path, parts[2]})
@@ -244,15 +234,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 
 func readCommitFile(repo, sha, path string) (string, bool) {
 	out, err := git(repo, "show", sha+":"+cleanPath(path))
-	if err != nil {
-		return "", false
-	}
-	return out, true
-}
-
-func commitExists(repo, sha string) bool {
-	out, err := gitLine(repo, "cat-file", "-t", sha)
-	return err == nil && out == "commit"
+	return out, err == nil // gitRun answers "" with an error
 }
 
 func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
@@ -300,11 +282,13 @@ func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []strin
 // fetched. Only files that differ are rewritten, which leaves every other
 // file's timestamp alone and so keeps cargo's reuse working.
 //
-// Returns the files it rewrote; known is false when the copy was filled
-// afresh.
-func syncCopy(repo, sha, dest, indexFile string) (rewritten []string, known bool, err error) {
+// A move to another commit also removes every file the commit does not have,
+// ignored ones included, except keep: the outputs setup declared, which
+// setup's own marks reuse or redo. Returns the files it rewrote; known is
+// false when the copy was filled afresh.
+func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []string, known bool, err error) {
 	if err = os.MkdirAll(dest, 0o755); err != nil {
-		return nil, false, &GitError{err.Error()}
+		return nil, false, err
 	}
 	env, err := copyEnv(repo, dest, indexFile)
 	if err != nil {
@@ -316,17 +300,26 @@ func syncCopy(repo, sha, dest, indexFile string) (rewritten []string, known bool
 	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
 		return nil, false, err
 	}
+	if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {
+		args := []string{"clean", "-ffdxq", "-e", "/.git"}
+		for _, k := range keep {
+			args = append(args, "-e", "/"+cleanPath(k))
+		}
+		if _, err = gitRun(dest, env, "", args...); err != nil {
+			return nil, false, err
+		}
+	}
 	linkGit(repo, sha, dest, indexFile)
 	return rewritten, known, nil
 }
 
 // copyIdentity returns "" when a gate-owned copy still says it is the
-// commit: its git link is the gate's and its HEAD is the commit. A step that
+// commit: its git folder is there and its HEAD is the commit. A step that
 // moves HEAD, even to a commit with the same files, has left the commit.
-func copyIdentity(sha, dest, indexFile string) string {
-	gitDir := indexFile + ".git"
-	if got := strings.TrimSpace(readText(filepath.Join(dest, ".git"))); got != "gitdir: "+gitDir {
-		return "the copy's git link was changed or removed"
+func copyIdentity(sha, dest string) string {
+	gitDir := filepath.Join(dest, ".git")
+	if !isDir(gitDir) {
+		return "the copy's git folder was changed or removed"
 	}
 	if got := strings.TrimSpace(readText(filepath.Join(gitDir, "HEAD"))); got != sha {
 		return "the copy's HEAD was moved off the commit (it now reads " + got + ")"
@@ -344,16 +337,22 @@ func linkGit(repo, sha, dest, indexFile string) {
 	if err != nil {
 		return
 	}
-	gitDir := indexFile + ".git"
-	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs")} {
+	gitDir := filepath.Join(dest, ".git") // a folder, as in a clone: build scripts name .git/HEAD
+	_ = os.Remove(gitDir)                 // the link file an earlier gate wrote; a folder with files in it stays
+	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs", "tags")} {
 		if os.MkdirAll(dir, 0o755) != nil {
 			return
 		}
 	}
-	write := func(path, text string) { _ = os.WriteFile(path, []byte(text), 0o644) }
+	write := func(path, text string) { // only when it changes: build scripts watch these files
+		if readText(path) != text {
+			_ = os.WriteFile(path, []byte(text), 0o644)
+		}
+	}
 	write(filepath.Join(gitDir, "HEAD"), sha+"\n")
+	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	write(filepath.Join(gitDir, "packed-refs"), tags)
 	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n")
 	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
-	_ = copyFile(indexFile, filepath.Join(gitDir, "index"))
-	write(filepath.Join(dest, ".git"), "gitdir: "+gitDir+"\n")
+	write(filepath.Join(gitDir, "index"), readText(indexFile))
 }

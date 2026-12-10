@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -79,19 +80,41 @@ func newID() string {
 	return fmt.Sprintf("%020d-%s", stamp, randomHex(3))
 }
 
-// either is the first text when the condition holds, and the second otherwise.
-func either(holds bool, yes, no string) string {
+// either is the first value when the condition holds, and the second otherwise.
+func either[T any](holds bool, yes, no T) T {
 	if holds {
 		return yes
 	}
 	return no
 }
 
-var readFile = os.ReadFile // a test makes one read fail
+// words splits a command run without a shell: words apart by spaces, a
+// word with spaces in "double quotes". Nil for anything a shell would read
+// differently, so that what runs is what the step list says.
+func words(cmd string) []string {
+	if strings.ContainsAny(cmd, "|&;<>()$`%^!*?'\n\r\t") || strings.Count(cmd, `"`)%2 != 0 {
+		return nil
+	}
+	var out []string
+	parts := strings.Split(cmd, `"`)
+	for i, part := range parts {
+		if i%2 == 1 {
+			out = append(out, part)
+		} else if i > 0 && part != "" && part[0] != ' ' || i < len(parts)-1 && part != "" && part[len(part)-1] != ' ' {
+			return nil // a quote inside a word
+		} else {
+			out = append(out, strings.Fields(part)...)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 func readJSONInto(path string, v any) bool {
 	var b []byte
-	if settled(func() (err error) { b, err = readFile(path); return }) != nil {
+	if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {
 		return false
 	}
 	return json.Unmarshal(b, v) == nil
@@ -116,12 +139,14 @@ func encodeJSON(v any) []byte {
 }
 
 // writeJSON writes a whole file or none of it.
-func writeJSON(path string, v any) error {
+func writeJSON(path string, v any) error { return writeBytes(path, encodeJSON(v)) }
+
+func writeBytes(path string, raw []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.tmp.%d.%s", path, os.Getpid(), randomHex(3))
-	if err := os.WriteFile(tmp, encodeJSON(v), 0o644); err != nil {
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
 		return err
 	}
 	err := settled(func() error { return os.Rename(tmp, path) })
@@ -192,7 +217,7 @@ func splitLines(text string) []string {
 	return strings.Split(text, "\n")
 }
 
-func tail(path string, lines int, maxBytes int64) string {
+func logTail(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -202,10 +227,7 @@ func tail(path string, lines int, maxBytes int64) string {
 	if err != nil {
 		return ""
 	}
-	start := st.Size() - maxBytes
-	if start < 0 {
-		start = 0
-	}
+	start := max(0, st.Size()-64000)
 	buf := make([]byte, st.Size()-start)
 	n, _ := f.ReadAt(buf, start)
 	var kept []string
@@ -214,55 +236,27 @@ func tail(path string, lines int, maxBytes int64) string {
 			kept = append(kept, line)
 		}
 	}
-	if len(kept) > lines {
-		kept = kept[len(kept)-lines:]
-	}
-	out := strings.Join(kept, "\n")
-	if len(out) > 8000 {
-		out = out[len(out)-8000:]
-	}
-	return out
+	out := strings.Join(lastN(kept, 30), "\n")
+	return out[max(0, len(out)-8000):]
 }
-
-func logTail(path string) string { return tail(path, 30, 64000) }
 
 // -- the machine budget -------------------------------------------------------
 
-func envNumber(name string, def float64) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(name)), 64)
-	if err != nil {
-		return def
-	}
-	return v
-}
-
 func coreShare() float64 {
-	return math.Min(1.0, math.Max(0.05, envNumber("GATE_CORE_SHARE", 0.8)))
-}
-
-func cpuCount() int {
-	if n := runtime.NumCPU(); n > 0 {
-		return n
+	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
+	if err != nil {
+		v = 0.8
 	}
-	return 1
+	return math.Min(0.8, math.Max(0.05, v)) // never above D41's 80%
 }
 
 // jobsFor is the machine's budget: a share of the cores, 80% by default,
 // rounded down so it is never more than the share. A build gets all of it.
 func jobsFor(share float64, cores int) int {
-	n := int(float64(cores) * share)
-	if n < 1 {
-		return 1
-	}
-	return n
+	return max(1, int(float64(cores)*share))
 }
 
-func budgetNow() int { return jobsFor(coreShare(), cpuCount()) }
-
-// checkSlots is how many Class A checks may run at once, across every
-// request: the core budget. There is no fixed reserve: scans are short, and
-// compilers are held to the budget by the token pool.
-func checkSlots() int { return budgetNow() }
+func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 
 // memoryFloor is the share of the machine's memory that must be free before
 // another job is started beside the ones running.
@@ -288,8 +282,7 @@ func roomForAnother(running int) (bool, string) {
 // tokens. Nothing about the machine is measured: no reading can lower,
 // delay or fail a build.
 func cargoBudget(pooled bool) M {
-	cores := cpuCount()
-	return M{"cores": cores, "budget": budgetNow(), "jobs": budgetNow(),
+	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow(),
 		"shared_pool": pooled}
 }
 
@@ -357,10 +350,12 @@ func truthy(v any) bool {
 	return true
 }
 
-func copyMap(m M) M {
-	out := M{}
-	for k, v := range m {
-		out[k] = v
+func copyMap(m M) M { return maps.Clone(m) }
+
+// touch marks paths as used now; it is true so it can end a condition.
+func touch(paths ...string) bool {
+	for _, path := range paths {
+		_ = os.Chtimes(path, time.Now(), time.Now())
 	}
-	return out
+	return true
 }

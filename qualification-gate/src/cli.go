@@ -28,13 +28,15 @@ const usage = `gate: a small gate and broker. Class A first, then Class B, then 
 compiles, one workspace at a time.
 
   gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
-                          check the commit at HEAD and queue what still has to compile
+                          check the commit at HEAD, queue what still has to compile up to --to, then tests
   gate status [job] [--json]   show the services, the queue and recent jobs, or one job
   gate wait <job>... [--timeout S]   wait for jobs to finish
   gate cancel <job>       cancel a job that has not started
   gate serve              run the gate service (always on)
   gate broker             run the broker (always on)
   gate doctor             show the setup
+  gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
+                          stored results, and workspaces not built in that time
   gate standin install|block|unblock|status
                           the compiler stand-in: install it, and refuse or allow
                           compiles outside the gate
@@ -125,18 +127,10 @@ func objs(v any) []M {
 
 func short(v any) string {
 	s, _ := v.(string)
-	if len(s) > 10 {
-		return s[:10]
-	}
-	return s
+	return s[:min(len(s), 10)]
 }
 
-func lastN(lines []string, n int) []string {
-	if len(lines) > n {
-		return lines[len(lines)-n:]
-	}
-	return lines
-}
+func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
 // ask drops a request for the gate service and waits for its reply.
 func ask(req M, timeoutS int) (M, int) {
@@ -155,7 +149,7 @@ func ask(req M, timeoutS int) (M, int) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	return nil, exitTimeout
+	return M{"request": rid}, exitTimeout
 }
 
 func printSteps(steps []M, indent string) {
@@ -289,24 +283,30 @@ func printRun(reply M) {
 
 func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
-func cmdRun(args []string) int {
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
+// runArgs reads the options `gate run` and `gate ci` share, or says why not.
+func runArgs(cmd string, args []string, timeout string) (*parsed, string, int, bool) {
+	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
-		return exitUsage
+		eprint("usage: gate " + cmd + " [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--nonce N] [--json] [--timeout S]")
+		return nil, "", 0, false
 	}
 	to := a.one("to", "check")
+	seconds, err := strconv.Atoi(a.one("timeout", timeout))
 	if stageIndex(to) < 0 {
-		eprint("gate run: --to must be one of: " + strings.Join(stages, ", "))
-		return exitUsage
+		eprint("gate " + cmd + ": --to must be one of: " + strings.Join(stages, ", "))
+	} else if err != nil || seconds <= 0 {
+		eprint("gate " + cmd + ": --timeout must be a number of seconds")
 	}
-	timeout, err := strconv.Atoi(a.one("timeout", "600"))
-	if err != nil {
-		eprint("gate run: --timeout must be a number of seconds")
+	return a, to, seconds, stageIndex(to) >= 0 && err == nil && seconds > 0
+}
+
+func cmdRun(args []string) int {
+	a, to, timeout, ok := runArgs("run", args, "600")
+	if !ok {
 		return exitUsage
 	}
 	abs, _ := filepath.Abs(pathArg(a.pos))
-	req := M{"op": "run", "path": abs, "to": to, "workspaces": nil, "commit": nil}
+	req := M{"op": "run", "path": abs, "to": to, "workspaces": nil, "commit": nil, "nonce": a.one("nonce", "")}
 	if ws := a.val["workspace"]; len(ws) > 0 {
 		req["workspaces"] = ws
 	}
@@ -319,8 +319,8 @@ func cmdRun(args []string) int {
 		eprint("The gate service is not running, and nothing runs without it. Start it with: gate serve")
 		return exitDown
 	case exitTimeout:
-		eprint(fmt.Sprintf("No answer in %d s. Class A is still running in the gate service; "+
-			"run the same command again for the result.", timeout))
+		eprint(fmt.Sprintf("No answer in %d s. Class A is still running in the gate service. Do not ask again: "+
+			"this request is %s, and `gate status %s` gives its answer.", timeout, str(reply, "request"), str(reply, "request")))
 		return exitTimeout
 	}
 	a.show(reply, printRun)
@@ -392,7 +392,14 @@ func cmdStatus(args []string) int {
 	}
 	ensureHome()
 	if len(a.pos) == 1 {
+		if reply := readJSON(p("requests", a.pos[0]+".reply.json")); reply != nil {
+			a.show(reply, printRun) // the answer to a request whose asker stopped waiting
+			return exitOK
+		}
 		state := jobState(a.pos[0])
+		if exists(p("requests", a.pos[0]+".req.json")) {
+			state["status"] = "checking"
+		}
 		a.show(state, printJob)
 		return exitOK
 	}
@@ -522,17 +529,8 @@ func cmdCI(args []string) int {
 		eprint("gate ci needs GATE_HOME set to a folder that is this run's own")
 		return exitUsage
 	}
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [path] [--to check|b|build|package] [--commit SHA] [--workspace ID] [--timeout S]")
-		return exitUsage
-	}
-	to := a.one("to", "check")
-	if stageIndex(to) < 0 {
-		return exitUsage
-	}
-	timeout, err := strconv.Atoi(a.one("timeout", "86400"))
-	if err != nil || timeout <= 0 {
+	a, to, timeout, ok := runArgs("ci", args, "86400")
+	if !ok {
 		return exitUsage
 	}
 	ensureHome()
@@ -550,10 +548,11 @@ func cmdCI(args []string) int {
 	defer broker.release()
 	// What a run that was killed left here, with no lock held on it, is closed
 	// out. Only a job some runner still holds leaves the home unfinished.
+	alive := settle()
 	for _, id := range namesIn(p("queue"), ".json") {
 		cancelQueued(id, "left in the queue by a gate ci that ended first; nothing ran")
 	}
-	if len(settle()) > 0 || len(testsRunning()) > 0 || len(namesIn(p("queue"), ".json")) > 0 {
+	if len(alive) > 0 || len(testsRunning()) > 0 || len(namesIn(p("queue"), ".json")) > 0 {
 		eprint("gate ci: unfinished jobs in this home")
 		return exitDown
 	}
@@ -563,16 +562,28 @@ func cmdCI(args []string) int {
 		eprint(err.Error())
 		return exitDown
 	}
-	reply := pipelineRun(pathArg(a.pos), to, a.val["workspace"], a.one("commit", ""))
-	a.show(reply, printRun)
+	reply := pipelineRun(pathArg(a.pos), to, a.val["workspace"], a.one("commit", ""), a.one("nonce", ""))
+	results := []M{}
+	// With --json there is one answer, printed when every job has ended:
+	// "final" is never "queued".
+	final := func(code int, status string) int {
+		if a.flag["json"] {
+			reply["final"], reply["results"] = status, results
+			printJSON(reply)
+		}
+		return code
+	}
+	if !a.flag["json"] {
+		printRun(reply)
+	}
 	switch str(reply, "status") {
 	case "pass":
-		return exitOK
+		return final(exitOK, "pass")
 	case "class-a-failed":
-		return exitFailed
+		return final(exitFailed, "fail")
 	case "queued":
 	default:
-		return exitUsage
+		return final(exitUsage, "refused")
 	}
 	pending := map[string]bool{}
 	for _, j := range objs(reply["jobs"]) {
@@ -590,7 +601,7 @@ func cmdCI(args []string) int {
 			// Not before its runner has let go and nothing of the job is left
 			// in this home: the next request must find it free.
 			if result := readJSON(p("jobs", id, "result.json")); result != nil && over(id) && !exists(runningFile(id)) && !exists(testingPath(id)) {
-				if !a.flag["json"] {
+				if results = append(results, result); !a.flag["json"] {
 					printJob(result)
 				}
 				if str(result, "status") != "pass" {
@@ -616,9 +627,9 @@ func cmdCI(args []string) int {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if cancelled {
-		return exitTimeout
+		return final(exitTimeout, "timeout")
 	}
-	return worst
+	return final(worst, either(worst == exitOK, "pass", "fail"))
 }
 
 func cmdDoctor() int {
@@ -638,25 +649,13 @@ func cmdDoctor() int {
 	fmt.Printf("owner step lists: %s%s\n", p("owner"), mode)
 	fmt.Printf("process ownership: %s\n", ownershipMode())
 	standin := standinPath()
-	if standin == "" {
-		standin = "not installed (gate standin install)"
-	}
-	fmt.Printf("compiler stand-in: %s\n", standin)
-	blocked := either(standinBlocking(), "refused", "not blocked (gate standin block)")
-	fmt.Printf("direct compiles outside the gate: %s\n", blocked)
-	c := exec.Command("git", "--version")
-	quiet(c)
-	if out, err := c.Output(); err == nil {
-		fmt.Println(strings.TrimSpace(string(out)))
-	} else {
-		fmt.Println("git: NOT FOUND")
-	}
+	fmt.Printf("compiler stand-in: %s\n", either(standin != "", standin, "not installed (gate standin install)"))
+	fmt.Printf("direct compiles outside the gate: %s\n", either(standinBlocking(), "refused", "not blocked (gate standin block)"))
 	// Steps run `cargo` from the PATH the services were started with. A
 	// wrapper from another build system first on that PATH would take them.
-	if cargo, err := exec.LookPath("cargo"); err == nil {
-		fmt.Printf("cargo on this PATH: %s\n", cargo)
-	} else {
-		fmt.Println("cargo on this PATH: NOT FOUND")
+	for _, tool := range []string{"git", "cargo"} {
+		found, err := exec.LookPath(tool)
+		fmt.Printf("%s on this PATH: %s\n", tool, either(err == nil, found, "NOT FOUND"))
 	}
 	if self, err := os.Executable(); err == nil {
 		fmt.Printf("this program: %s\n", self)
@@ -703,12 +702,8 @@ func cmdStandin(args []string) int {
 		return exitOK
 	case "status":
 		standin := standinPath()
-		if standin == "" {
-			standin = "not installed"
-		}
-		fmt.Printf("stand-in: %s\n", standin)
-		blocked := either(standinBlocking(), "refused", "not blocked")
-		fmt.Printf("direct compiles outside the gate: %s\n", blocked)
+		fmt.Printf("stand-in: %s\n", either(standin != "", standin, "not installed"))
+		fmt.Printf("direct compiles outside the gate: %s\n", either(standinBlocking(), "refused", "not blocked"))
 		fmt.Printf("Cargo config: %s\n", cargoConfig())
 		count, lines := standinRefused()
 		fmt.Printf("compiles refused so far: %d\n", count)
@@ -800,6 +795,8 @@ func cliMain(args []string) int {
 		return cmdCI(rest)
 	case "doctor":
 		return cmdDoctor()
+	case "trim":
+		return cmdTrim(rest)
 	case "standin":
 		return cmdStandin(rest)
 	case "verdict-path":
@@ -808,9 +805,16 @@ func cliMain(args []string) int {
 		if len(rest) != 1 {
 			return exitUsage
 		}
+		becomeReaper()
 		return runJob(rest[0])
 	case "_inspect":
 		return cmdInspect(rest)
+	case "authorize":
+		return cmdAuthorize(rest)
+	case "enrol":
+		return cmdEnrol()
+	case "verify-receipt":
+		return cmdVerifyReceipt(rest)
 	case "version", "--version", "-V":
 		fmt.Println("simple-gate", version)
 		return exitOK

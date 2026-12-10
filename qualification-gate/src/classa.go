@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,11 +17,13 @@ var (
 )
 
 // takeSlot is one shared limit for every Class A check of every request, so
-// checks and a running build draw on the same machine budget.
+// checks and a running build draw on the same machine budget: the core
+// budget, with no fixed reserve. Scans are short, and compilers are held to
+// the budget by the token pool.
 func takeSlot() {
 	for {
 		slotMu.Lock()
-		if slotActive < checkSlots() {
+		if slotActive < budgetNow() {
 			slotActive++
 			slotMu.Unlock()
 			return
@@ -92,10 +95,7 @@ func fnmatch(name, pattern string) bool {
 }
 
 func matchesAny(path string, patterns []string) bool {
-	name := path
-	if i := strings.LastIndex(path, "/"); i >= 0 {
-		name = path[i+1:]
-	}
+	name := path[strings.LastIndex(path, "/")+1:]
 	for _, pat := range patterns {
 		if fnmatch(path, pat) || fnmatch(name, pat) {
 			return true
@@ -132,24 +132,13 @@ const versionsKept = 32
 
 func filesPath(slot string) string { return p("cache", "files", slot+".json") }
 
-func (r *fileRecord) has(path, blob string) bool {
-	for _, b := range r.Passed[path] {
-		if b == blob {
-			return true
-		}
-	}
-	return false
-}
+func (r *fileRecord) has(path, blob string) bool { return slices.Contains(r.Passed[path], blob) }
 
 func (r *fileRecord) add(path, blob string) {
 	if r.has(path, blob) {
 		return
 	}
-	list := append(r.Passed[path], blob)
-	if len(list) > versionsKept {
-		list = list[len(list)-versionsKept:]
-	}
-	r.Passed[path] = list
+	r.Passed[path] = lastN(append(r.Passed[path], blob), versionsKept)
 }
 
 func readFileRecord(slot string) (*fileRecord, bool) {
@@ -169,12 +158,16 @@ func compact(inputs [][2]string) [][2]string {
 	return [][2]string{{"(the other files it reads)", digestOf(sortedPairs(inputs))}}
 }
 
-func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
-	setup, err := setupKeys(repo, sha, cfg.Setup, "checks")
+// planChecks plans the commit's checks. With there, a check that stands on
+// what the checks' setup left in the copy runs again if that is not there;
+// without it (a queued job asking whether its commit passed) the copy, which
+// a later commit's checks may have moved on, does not count.
+func planChecks(repo, sha string, cfg *Config, there bool) ([]*planItem, error) {
+	setup, err := setupKeys(repo, sha, cfg.Setup, cfg.setupID("checks", "."))
 	if err != nil {
 		return nil, err
 	}
-	ctx := cfg.context()
+	ctx := cfg.context(".")
 	// One question to git for every whole check together, and one listing
 	// per distinct `reads` for the per-file checks. A git process per check
 	// is slow on a large step list, and slower on a busy machine.
@@ -243,54 +236,20 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
+	if rkey, err := repoKey(repo); there && (err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), cfg.setupID("checks", "."))) {
+		for _, item := range out { // what the checks' setup left is not there to stand on
+			item.hit, item.todo = false, nil
+			for _, pair := range item.listed {
+				item.todo = append(item.todo, pair[0])
+			}
+		}
+	}
 	return out, nil
 }
 
 // classAPassed is true when every Class A check is satisfied for that
 // commit. The runner asks this at the broker's door; it never runs a check
 // itself.
-// blueprintPlan is the key of the Blueprint row: the content of every file
-// it must cover, the tool itself, and the step list's context.
-type blueprintItem struct {
-	key    string
-	paths  []string
-	inputs [][2]string
-	extra  Extra
-	hit    bool
-}
-
-func blueprintPlan(repo, sha string, cfg *Config) (*blueprintItem, error) {
-	files, err := lsFiles(repo, sha, []string{"."})
-	if err != nil {
-		return nil, err
-	}
-	item := &blueprintItem{}
-	for _, f := range files {
-		for _, ext := range cfg.Blueprint.Extensions {
-			if strings.HasSuffix(f[0], ext) {
-				item.paths = append(item.paths, f[0])
-				item.inputs = append(item.inputs, f)
-				break
-			}
-		}
-	}
-	// A stored pass is for the whole commit, not only the files Blueprint
-	// must cover: a changed tsconfig.json or lockfile changes its answer.
-	tree, err := gitRun(repo, nil, "", "rev-parse", sha+"^{tree}")
-	if err != nil {
-		return nil, err
-	}
-	item.inputs = append(item.inputs, [2]string{"<the whole commit>", strings.TrimSpace(tree)})
-	identity := toolIdentity(cfg.Blueprint.ToolFiles)
-	if identity == "" {
-		return nil, fmt.Errorf("Blueprint tool identity unavailable")
-	}
-	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.context()}
-	item.key = cacheKey("blueprint", blueprintRow, strings.Join(cfg.Blueprint.Argv, " "), item.inputs, item.extra)
-	item.hit = cacheGet(item.key)
-	return item, nil
-}
-
 func classAPassed(repo, sha string, cfg *Config) bool {
 	rkey, err := repoKey(repo)
 	if err != nil {
@@ -317,14 +276,7 @@ func classAPassed(repo, sha string, cfg *Config) bool {
 		}
 		ids[id] = true
 	}
-	expected := len(cfg.Checks)
-	if cfg.Blueprint != nil {
-		expected++
-		if !ids[blueprintRow] {
-			return false
-		}
-	}
-	if len(ids) != expected {
+	if len(ids) != len(cfg.Checks) {
 		return false
 	}
 	for _, check := range cfg.Checks {
@@ -332,14 +284,9 @@ func classAPassed(repo, sha string, cfg *Config) bool {
 			return false
 		}
 	}
-	planned, err := planChecks(repo, sha, cfg)
+	planned, err := planChecks(repo, sha, cfg, false)
 	if err != nil {
 		return false
-	}
-	if cfg.Blueprint != nil {
-		if item, err := blueprintPlan(repo, sha, cfg); err != nil || !item.hit {
-			return false
-		}
 	}
 	for _, item := range planned {
 		if !item.hit {
@@ -385,11 +332,7 @@ func checkCommands(check *Check, todo []string, perFile bool) []string {
 	var out []string
 	for _, b := range batches {
 		files := strings.Join(b, " ")
-		if strings.Contains(check.Cmd, "{files}") {
-			out = append(out, strings.ReplaceAll(check.Cmd, "{files}", files))
-		} else {
-			out = append(out, check.Cmd+" "+files)
-		}
+		out = append(out, either(strings.Contains(check.Cmd, "{files}"), strings.ReplaceAll(check.Cmd, "{files}", files), check.Cmd+" "+files))
 	}
 	return out
 }
@@ -428,7 +371,7 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 	takeSlot()
 	defer giveSlot()
 	for _, cmd := range checkCommands(check, todo, perFile) {
-		code, seconds, timedOut := runLogged(cmd, cwd, env, logPath, float64(check.TimeoutS), nil)
+		code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, float64(check.TimeoutS), nil)
 		total += seconds
 		if code != 0 {
 			return outcome{code, total, timedOut, logPath}
@@ -447,16 +390,6 @@ func restoreFiles(repo, dest, indexFile string, files []string) {
 	_, _ = gitRun(dest, env, strings.Join(files, "\x00")+"\x00", "checkout-index", "-f", "-z", "--stdin")
 }
 
-func minus(now []string, before map[string]bool) []string {
-	var out []string
-	for _, name := range now {
-		if !before[name] {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
 func setOf(names []string) map[string]bool {
 	out := map[string]bool{}
 	for _, name := range names {
@@ -469,7 +402,7 @@ func setOf(names []string) map[string]bool {
 // committed files.
 func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 	started := time.Now()
-	planned, err := planChecks(repo, sha, cfg)
+	planned, err := planChecks(repo, sha, cfg, true)
 	if err != nil {
 		return nil, err
 	}
@@ -487,27 +420,21 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 	src := filepath.Join(base, "check-src")
 	index := filepath.Join(base, "check-index")
 	var env Env
-	var bp *blueprintItem
-	if cfg.Blueprint != nil {
-		if bp, err = blueprintPlan(repo, sha, cfg); err != nil {
+	if len(todo) > 0 {
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", cfg.setupID("checks", "."))); err != nil {
 			return nil, err
 		}
-	}
-	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		if _, _, err := syncCopy(repo, sha, src, index); err != nil {
-			return nil, err
-		}
-		if moved := copyIdentity(sha, src, index); moved != "" {
+		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check")
 		// With the stand-in in place and no lease, a check that tries to
 		// compile Rust is refused: Class A must compile nothing.
 		if wrapper := standinPath(); wrapper != "" {
-			env["RUSTC_WRAPPER"] = wrapper
+			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
-			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", nil)
+			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, cfg.setupID("checks", "."), nil)
 	}
 	differs := func() []string {
 		files, known := copyDiffers(repo, sha, src, index, true)
@@ -521,10 +448,10 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run"}
 		}
 	} else if len(todo) > 0 {
-		// What a setup step changed is not held against the checks.
-		before := setOf(differs())
-		if before["<unverifiable checkout>"] || copyIdentity(sha, src, index) != "" {
-			return nil, fmt.Errorf("Class A checkout cannot be verified after setup")
+		// A setup step may not change the commit's files: the checks would
+		// judge other files under the commit's name.
+		if changed := differs(); len(changed) > 0 || copyIdentity(sha, src) != "" {
+			return nil, fmt.Errorf("Class A: a setup step changed the commit's files, or its checkout cannot be verified: %v", changed)
 		}
 		outcomes := make([]outcome, len(todo))
 		var wg sync.WaitGroup
@@ -536,28 +463,20 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			}(i, item)
 		}
 		wg.Wait()
-		if moved := copyIdentity(sha, src, index); moved != "" {
+		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		// A check must leave the files it checks as they are. If one did
-		// not, find which: put the files back and run the checks again one
-		// at a time.
+		// not, put the files back and fail every check that ran beside it:
+		// each runs once (G2), so none is run again to find which.
 		edited := map[string][]string{}
-		if changed := minus(differs(), before); len(changed) > 0 {
+		if changed := differs(); len(changed) > 0 {
 			if setOf(changed)["<unverifiable checkout>"] {
 				return nil, fmt.Errorf("Class A checkout cannot be verified after checks")
 			}
 			restoreFiles(repo, src, index, changed)
-			if len(todo) == 1 {
-				edited[todo[0].check.ID] = changed
-			} else {
-				for i, item := range todo {
-					outcomes[i] = runCheck(src, item, logDir, env)
-					if changed := minus(differs(), before); len(changed) > 0 {
-						edited[item.check.ID] = changed
-						restoreFiles(repo, src, index, changed)
-					}
-				}
+			for _, item := range todo {
+				edited[item.check.ID] = changed
 			}
 		}
 		for i, item := range todo {
@@ -565,11 +484,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			ran++
 			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
 			passed := got.code == 0 && edited[check.ID] == nil
-			if passed {
-				entry["status"] = "pass"
-			} else {
-				entry["status"] = "fail"
-			}
+			entry["status"] = either(passed, "pass", "fail")
 			if item.mode == "files" {
 				entry["files"] = fmt.Sprintf("%d of %d", len(item.todo), len(item.listed))
 				done, known := readFileRecord(item.slot)
@@ -586,12 +501,12 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			} else {
 				entry["why"] = whyMissed("check", check.ID, check.Cmd, item.inputs, item.extra)
 				if passed {
-					cachePut(item.key, "check", check.ID, sha, got.seconds, check.Cmd, item.inputs, item.extra)
+					cachePut(item.key, "check", check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
 				}
 			}
 			if files := edited[check.ID]; files != nil {
-				note := "this check changed files it was given to check: " + strings.Join(files, ", ") +
-					"\nA Class A check must leave tracked files as they are. No pass was stored."
+				note := "tracked files changed while the checks of this request ran: " + strings.Join(files, ", ") +
+					"\nA Class A check must leave tracked files as they are. No pass was stored for any of them."
 				appendLine(got.logPath, "\n"+note)
 				entry["exit"] = got.code
 				entry["timed_out"] = false
@@ -608,25 +523,6 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 	ordered := make([]M, 0, len(planned))
 	for _, item := range planned {
 		ordered = append(ordered, results[item.check.ID])
-	}
-	if bp != nil {
-		row := M{"id": blueprintRow, "status": "cached"}
-		if !bp.hit && !setupOK {
-			row["status"] = "not-run"
-		} else if !bp.hit {
-			ran++
-			began := time.Now()
-			logPath := filepath.Join(logDir, "blueprint.log")
-			why := blueprintRun(cfg.Blueprint, repo, sha, src, bp.paths, env.with("GATE_LANE", "check"), logPath)
-			seconds := time.Since(began).Seconds()
-			row = M{"id": blueprintRow, "status": "pass", "seconds": round3(seconds), "log": logPath}
-			if why != "" {
-				row["status"], row["tail"] = "fail", "Blueprint: "+why
-			} else {
-				cachePut(bp.key, "blueprint", blueprintRow, sha, seconds, strings.Join(cfg.Blueprint.Argv, " "), bp.inputs, bp.extra)
-			}
-		}
-		ordered = append(ordered, row)
 	}
 	cached, failed := 0, 0
 	for _, row := range ordered {

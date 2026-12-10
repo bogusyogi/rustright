@@ -1,0 +1,272 @@
+# The owner's decisions that bind the gate
+
+Each entry quotes the owner, with the date. Code comments, tests and the other
+documents point here by entry (for example `DECISIONS.md` G3) instead of
+repeating a ruling. The owner's own record, across all the projects, is
+`OWNER-DECISIONS.md` in the owner's private coordination repository; the G numbers are
+the same there. A note by an agent that "the owner ruled" is not a source: only
+the owner's own words are.
+
+## 8 December 2026
+
+Sent to this repository's agent on 8 December 2026 as "My decisions, 8 December
+2026". They replace the rulings of 7 December on the same subjects; each entry
+says which.
+
+### G2. Class A runs once per request
+
+> 1. Class A runs once per request. Remove the run-twice code, its test and its
+> mutation. "Deterministic" means pinned tools on exact inputs, not a second run.
+
+Replaces the ruling of 7 December ("run Class A twice and compare the
+results"). Each check that is not already satisfied runs once on the exact files
+of the commit, with the tools the step list pins. The run-twice code, its test
+(`test_a_check_that_answers_differently_on_the_same_files_fails`) and its
+mutation (`class-a-answers-not-compared`) are removed in commit `29be8e3`.
+
+### G3. Reused build products are checked by SHA-256
+
+> 2. Reused build products are checked by SHA-256 as well as size, time and
+> mode. Keep it.
+
+Confirms the ruling of 7 December ("validate reused outputs by content
+digest"), built in `04a7e46`. A build's own products, outside Cargo's working
+folders, are reused only if size, modification time, mode and SHA-256 all match.
+Test `test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused`,
+mutation `products-checked-by-stamp-only`.
+
+9 December (rustright#5). Cargo's copies of what it built are now treated as
+Cargo's: the files directly beside `deps` (`release/app`) and those in
+`examples`. They are checked only to be there. Any later cargo command, a fresh
+one in the test lane included, copies its own variant of an example there
+again. The stamp therefore broke after every such build, and a warm repeat ran
+every step again on a real workspace (RightKit run 48146691818: 1,162 steps).
+That breaks the owner's rule that unchanged work is never repeated. The hashed
+originals in `deps` keep their size, time and mode, as before. Declared outputs,
+which the gate hands on, keep their SHA-256 check in its own store. What is
+narrower: a top-level copy replaced by hand is no longer caught, whatever it
+holds. A stricter check would compare each copy with the hashed original it came
+from, about 15 more lines (`LINE-AUDIT.md`, section 6), and the cap has 1 left.
+On Windows (MSVC) Cargo keeps one variant of an executable in `deps`, so a
+second variant is compiled, never just copied: there the build steps must leave
+the variant the test lane needs, or the lane is refused for compiling. Test
+`StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again`,
+mutation `cargo-copies-stamped`.
+
+### G4. The verdict a receipt names is written once
+
+> 3. The verdict a receipt names is written once at a path keyed by its digest,
+> and gate trim keeps any verdict that a kept receipt names. Keep 9aeb601.
+
+Confirms the ruling of 7 December, built in `9aeb601`. A receipt names
+`verdicts/<repoKey>/<commit>/<classASha256>.json`, written once and never
+rewritten. Test
+`SignedReceipts.test_a_receipt_still_verifies_after_another_request_and_a_trim`,
+mutations `receipt-names-the-rewritten-verdict` and
+`trim-removes-a-kept-receipts-verdict`. `RECEIPTS.md` has the contract.
+
+### G5. Keep `gate trim` and both exceptions
+
+> 4. Keep gate trim and both exceptions.
+
+Confirms the rulings of 7 December ("both exceptions confirmed (re-queue once a
+job whose runner never started; gate ci closes queued jobs left by a killed
+run)" and "RR-8 is approved, including its command"). `gate trim [--days N]`
+removes what is older than N days (14 by default) and is refused while any job
+is queued, running or testing. A job whose runner never started is queued again
+once. `gate ci` closes out queued jobs that a killed `gate ci` run left behind.
+
+### G6. The receipt key lives where only an administrator can write
+
+> 5. The receipt key and the enrolment mark live in a folder set at install
+> that only an administrator can write. I run gate enrol once per machine,
+> elevated.
+
+Confirms the ruling of 7 December (the second option in `PROTECTION.md`: "a
+key path set at install time, outside the gate's home, writable only by an
+administrator"). Built in `04a7e46`: `-ldflags "-X main.keyDir=<folder>"`. With
+it set, the machine always counts as enrolled, and the gate does not sign while
+it can write that folder. Test
+`SignedReceipts.test_a_key_folder_set_at_install_is_used_only_when_the_gate_cannot_write_it`,
+unit test `TestAKeyFolderTheGateCanWriteIsNotSignedFrom`. `INSTALL.md` and
+`PROTECTION.md` section 4 say how it is installed.
+
+### G7. The 7,100-line cap stays
+
+> 6. The 7,100-line cap stays. Before adding any lines, write LINE-AUDIT.md:
+> each production file, its line count, and what can be cut. Then cost RR-7(c),
+> the Windows PID-reuse fix and the item 3 glue against the lines the audit
+> frees. Don't raise the cap.
+
+The cap is held by `TestScopeSize` in `src/scope_test.go`. `LINE-AUDIT.md` is
+the audit and the costing.
+
+### Also recorded by the owner on 8 December, and relied on here
+
+From the owner's record (entries G1, G8 and G9 there), as they bear on `INSTALL.md`:
+
+- G1: "I need to take it live right now. The old gate is not working and needs
+  to be deleted."
+- G8, sent to the Dell agent: "The owner private key stays on each machine, in
+  a folder only administrators can open. Signing takes a UAC click or my sudo
+  password." and that the owner's own accounts "stay as the build accounts even though
+  they're administrators, as long as UAC prompts on the Dell and sudo asks for a
+  password on the Mac (no NOPASSWD)."
+- G9: "My decision, 8 December 2026: the old broker is deleted now, with no
+  archive and no rollback to it. Its code is in RustRight's git history, and if
+  the new gate breaks, we fix forward."
+
+## 9 December 2026
+
+### G10. App step lists live in each repository, unsigned
+
+The owner chose "B. Lists live in each repo (recommended)": "B". Before that:
+
+> The only thing that should be built with the key is the gate. No other app
+> builds require my key. I'm not going to put commands for every time the
+> fucking agents have to build.
+
+(9 December 2026, 02:34 to 02:37 ICT, in the orchestration chat. Recorded as G10
+in the owner's record.) It replaces R1's "The owner signs step lists by hand at
+first" below.
+
+App builds need no signature from the owner. Each repository carries its step
+list as `gate.json` in the commit, so the list is in that repository's git
+history. The gate reads it in its existing mode with owner-only switched off.
+A commit's `gate.json` is read when the services are started with
+`GATE_OWNER_ONLY=0` and the repository has no list in `<GATE_HOME>/owner`
+(`src/config.go`, `resolveConfig`). An owner list always wins, and with an
+owner key installed it must carry the owner's signature (`src/sign.go`,
+`verifyOwnerList`). So the gate's own list stays under the key ("The only thing
+that should be built with the key is the gate") while every app uses its
+`gate.json`. Two safeguards of the earlier code are kept. A repository whose
+list was once taken under the key never falls back to `gate.json` if the list
+is removed (the gate remembers it in `<GATE_HOME>/attestation/signed-<list
+name>`). While a key named by `GATE_OWNER_KEY` is missing, no `gate.json` is
+taken (`ReviewRegressions.test_configured_owner_key_prevents_unsigned_commit_fallback`).
+
+Until 9 December an installed owner key turned commit lists off for every
+repository, which left the gate unable to build itself with the key off. It is
+fixed in commit `d84ab75`, with test
+`TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest` and mutation
+`owner-key-turns-commit-lists-off`, `signed-list-removed-falls-back` and
+`missing-named-key-falls-back`.
+
+Not ruled: whether a step that signs a release stays under the owner's key. It
+is left as it is: a commit's `gate.json` may carry a `signs` pin (`RECEIPTS.md`,
+"Authority inside a job"), and an owner list may too. The question is with the
+owner (orthic #29).
+
+### G11. A running test never holds up a compile
+
+> if compile is not held up by test running, it's fine. And that can be
+> captured as my decision.
+
+(9 December 2026, 03:14 ICT, orchestration chat; G11 in the owner's record.)
+Confirmed, no change needed. A job hands the broker back before its tests
+run (`broker.go`, `execute`: `giveBack` is called first), and a job that is
+running only its tests holds its own workspace and nothing else. Compiles of
+every other workspace and repository go ahead
+(`TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run`,
+mutations `tests-hold-the-broker` and `tests-may-compile`). Tests are still
+compiled as a step under the compile allowance. The next job for the same
+workspace waits for those tests, because that job is still active there (G12).
+
+### G12. One job at a time per workspace, and a second one queues
+
+> 1 type per repo. It's because it locks the workspace here... But it can
+> enter the queue another job. That's what I meant.
+
+(9 December 2026, 03:14 ICT, orchestration chat; G12 in the owner's record.)
+Before this, `gate run` refused a second job for a workspace that already had
+one queued, running or testing for the same stage, whatever its commit, as
+`busy`. That was the rule of 5 December (contract line AA11): "a second run of
+the same thing is rejected, so the agent can decide to cancel and run again".
+G12 replaces it for a different commit, which now queues and runs after the
+first (`pipeline.go`, `holder`). The exact same request (same commit and stage)
+is still answered `busy` with the job that holds it: that is AA11's "same
+thing", and queuing it again would only repeat the first. Test
+`MoreBehaviour.test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first`,
+mutation `second-commit-refused`. If the owner meant the same request to queue
+too, that is a one-line change.
+
+## The R2.2 rulings that bind the producer
+
+R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only
+the rulings that bind this repository are here, as rulings.
+
+### R1. All twelve R2.2 recommendations, and the receipt architecture (6 December 2026)
+
+> All twelve recommendations are approved, subject to the following.
+>
+> Option A is the intended receipt architecture. Go owns signing and
+> verification, preserves compatibility and remains fail-closed. Do not restore
+> Rust crates, introduce a separate signing program or weaken the trust
+> boundary to meet the line cap.
+>
+> [...] Do not game the line count.
+>
+> Do not reopen existing architectural rulings or escalate routine
+> implementation decisions. Escalate only genuine contradictions, security
+> trade-offs, scope changes or decisions that cannot be resolved from existing
+> contracts.
+
+Of the twelve, these bind the gate:
+
+- **Line cap (1).** Trim inside the gate first, then a stated increase agreed
+  before the work. Signing is not put in a separate program. Settled by R2.
+- **Step lists (3).** "The owner signs step lists by hand at first." Replaced
+  for app builds by G10 (9 December): each repository's `gate.json`, unsigned.
+- **The release door (4).** An operation is allowed only to a process inside the
+  job's own process tree, bound to the job, stage and operation, and signing
+  only to the sealed release operation (RR-3).
+- **Native build tools (10).** No bypass, and counted under the one allowance,
+  before a build path that uses them is migrated. Only finer scheduling waits
+  for measurement (RR-7).
+- **The compiler stand-in (12).** It starts refusing direct compiles at the
+  compile switch, on an isolated qualification host first, with no gap between
+  the old guard stopping and the new one starting.
+
+What the gate was asked to gain, approved with the twelve:
+
+| Ask | What the gate does |
+|---|---|
+| RR-1 | Signs the job receipt `rustright.provenance.v1` and the publication claim `rustright.publication-claim.v1`, each in its own domain, with the nonce the verifier compares |
+| RR-2 | Remembers enrolment where an agent cannot write, and refuses a list when the key or signature is missing on an enrolled machine |
+| RR-3 | Caller-bound authorisation, and signing only by the sealed release operation |
+| RR-4 | One final machine-readable result from `gate ci --json`; a refused list's problems in plain output too |
+| RR-5 | Validated reuse, before the decision to reuse |
+| RR-6 | Observes the same job after a wait times out |
+| RR-7 | (a) native tools refused outside the gate and in Class A; (b) counted under the one allowance; (c) finer scheduling only if measurement asks |
+| RR-8 | A way to trim the gate's home (G5) |
+| RR-9 | Install and cutover instructions for the Dell and the Mac (`INSTALL.md`) |
+
+What R2.2 does not ask of the gate: no RightKit rule moves into it, no GitHub
+call, no third signed format, and no change that makes the gate need RightKit.
+
+### R2. The cap for the trust work (6 December 2026)
+
+> cap 7,100 approved, and you may edit scope_test.go for the cap and for the
+> commands RR-1 and RR-3 need
+
+Kept by G7.
+
+### R3. The order of the trust and integration work (7 December 2026)
+
+> 1. Close RR-3's sealed-signing authority gap. A repository-controlled
+> descendant inside a signing-enabled package step must not be able to sign
+> just because it belongs to the process tree. Add a decisive negative
+> regression.
+> 2. Complete RR-7 (a) and (b): no bypass for native build tools (xcodebuild,
+> gradle, cmake, Clang, MSVC), and those tools counted under the machine's one
+> allowance. Both must be done before any affected native build path switches
+> to RustRight. RR-7 (c) stays measurement-driven.
+> 3. [...] Prove that real Go-generated receipts and publication claims are
+> accepted by the migrated consumers, preserving the exact commit and tree,
+> signed snapshot integrity, Class A evidence, request identity and nonce
+> binding. Legacy signature-vector compatibility is not full consumer
+> compatibility.
+
+And, the same day: "Do not implement or modify RightKit yourself" and "Report
+genuine cross-repository contract contradictions instead of inventing separate
+mechanisms."

@@ -27,13 +27,20 @@ A runner holds its tests lock from its start to its end, and writes a testing
 marker before it hands the broker back. A job with that marker is watched as a
 test run; a running file left beside it is taken away and nothing else is
 done. A building job whose run lock is no longer held is dead, and is recorded
-as `interrupted`. `gate ci` begins by closing out what an earlier run
+as `interrupted`. A job whose runner never started, because the broker
+starting it died first, never ran: it goes back to the queue, once. `gate ci` begins by closing out what an earlier run
 that was killed left in its home: jobs still in the queue are cancelled with a
 record, and jobs whose runner is gone are recorded as `interrupted`. It refuses
 the home only while a runner is still alive in it.
 
 Every command the gate starts belongs to it with everything that command
-starts: a process group on Linux and macOS, a Job Object on Windows. When the
+starts, with one gap on macOS. On Windows it is a Job Object, and a step runs
+only once the job owns it. On Linux and macOS it is a process group; on Linux
+the runner is also its steps' subreaper, so a process that leaves the group
+(a new session, a daemon) is still the runner's and is ended with the step
+while the runner lives.
+macOS has no subreaper: there a process that leaves the group and outlives
+its parent is not ended, and the receipt's `contained` says so. When the
 command ends, hits its time cap or is cancelled, or when its runner dies,
 whatever is left of it is ended. Where Windows gives no Job Object, nothing is
 started and jobs are refused (`no-process-ownership`).
@@ -53,7 +60,11 @@ check  ->  b  ->  build  ->  package          then: tests
   workspace and nothing else.
 
 A request names a repository, a commit and how far to go (`--to`). It cannot
-name commands. The commands come from the owner's step list.
+name commands. The commands come from the repository's step list. `--to` picks
+the last compile stage only: tests are not a stage, and a workspace's `tests`
+steps run after the last compile stage at `--to b`, `build` and `package`
+alike (`pipeline.go`, `workspacePlan`). `--to check` runs Class A only and
+queues nothing.
 
 ## Step lists
 
@@ -66,7 +77,14 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
 - An owner's list can be signed. With an owner key in place, an unsigned or
   altered list is refused.
 - A `gate.json` inside the commit is used only when the gate was started with
-  owner-only mode switched off.
+  owner-only mode switched off (`GATE_OWNER_ONLY=0`) and the repository has
+  no owner list. An owner key governs the owner lists only. On the Dell and the
+  Mac each app carries its list this way, unsigned, and the gate's own list is
+  an owner list under the key (`DECISIONS.md`, G10).
+- A check, a workspace or a single step may name the systems it is for:
+  `"systems": ["windows"]`, `["macos"]`, `["linux"]` or several. On any other
+  system it is left out of the list when the list is read, so one `gate.json`
+  serves the Dell and the Mac. An item with no `systems` is for every system.
 - Every compile step must use the release profile. A list that asks for
   another profile is refused when it is loaded, and a script that tries is
   refused at the compiler.
@@ -83,17 +101,38 @@ commit asked for.
   between jobs.
 - The copy has a small Git folder of its own, so a build script that asks Git
   about the commit gets the right answer. Nothing is written to the
-  developer's repository.
+  developer's repository. It is a real `.git` folder in the copy, as in a
+  clone, so a build script that names `.git/HEAD` by path watches a file
+  that is there.
 - A step that changes the commit's files, or moves its HEAD, fails with the
   reason `edited-the-commit`.
 
 ## What is reused
 
 - **A Class A check** is keyed on its command and the contents of the files it
-  reads. If none of those changed, its earlier pass stands.
-- **A Class B or build step** is keyed on its inputs. Its stored pass is used
-  only if the outputs it produced are still there and still match their
-  recorded SHA-256 sums.
+  reads. If none of those changed, its earlier pass stands. When it does run, it
+  runs once. Deterministic means pinned tools on the exact files of the commit,
+  not a second run (`DECISIONS.md` G2).
+- **A permanent build folder** is reused only if every file in it still has the
+  size, time and mode it was left with, and the build's own products (every
+  file outside Cargo's `deps`, `build`, `incremental` and `.fingerprint`) still
+  have the same SHA-256 (`DECISIONS.md` G3). Cargo's copies of what it built,
+  the files beside `deps` and in `examples`, need only be there: any later
+  cargo command copies its own variant there again (rustright#5). The folder
+  is checked step by step: a file changed or gone voids only the step that
+  last wrote it, or every step when no step is on record for it.
+- **A Class B or build step** is keyed on its inputs: its command, and the
+  workspace's `reads`, or its own `reads` when it declares them. Its stored
+  pass is used only if the outputs it produced are still there and still
+  match their recorded SHA-256 sums.
+- **A test step** is keyed on its command and reads, and on the commands and
+  reads of the `b` and `build` steps that built what it tests. A package
+  step's command is not among them.
+- **Every key** also holds the toolchain fingerprints and every variable a
+  step is given. A step gets only the system's few (`PATH`, `HOME`, the
+  temporary folder, `CARGO_HOME`, `RUSTUP_HOME`, and Windows' system folders;
+  `passEnv` in `run.go`) and the names the step list puts under `env`. Any
+  other variable in the gate's environment never reaches a step.
 - **An identical request that already passed** runs nothing and answers `pass`.
 - **Cargo's own reuse** does the rest, through the permanent build folder.
 - Nothing is invalidated because the gate's version or the commit ID changed.
@@ -118,15 +157,54 @@ workspace can be rebuilt deliberately instead of by accident.
   while there are cores in the budget and at least 20% of memory is free.
 - **One pool of compile tokens.** Every running job's Cargo draws from the same
   jobserver pool, so two builds together use the machine's cores once, not
-  twice.
+  twice. Cargo itself runs through a stand-in (`bin/native/cargo`) that holds
+  one token for the compile Cargo runs without asking the pool, so the pool
+  and Cargo's own slots together never pass the budget. Each holder keeps an
+  OS lock on a note of its token; when a holder is killed with its step, the
+  broker gives the token back, and the pool stays whole while other jobs run.
 - **Checks and test runs hold no compile capacity.**
 - **Nothing is cancelled automatically.** Only `gate cancel <job>` stops a job.
 
 ## Compiles outside the gate
 
 Cargo is told to start the stand-in in place of `rustc`. The stand-in lets a
-compile through only if it carries a lease from a running gate step. With
-`gate standin block`, a compile started any other way is refused.
+compile through only if it carries a lease from a running gate step and is
+inside the process tree the gate started for that step. With `gate standin
+block`, a compile started any other way is refused.
+
+`gate authorize --operation compile|sign` asks the same question for any
+other program. A lease is bound to its job, workspace, commit, stage and
+operation, and to the process the gate started. A compile step may compile
+and a package step that names a sealed signing program may sign; one never
+stands in for the other. Signing is narrower still: a place in the tree is
+not authority to sign, because the repository's own code runs there too.
+A step that signs is started without a shell, as plain words. Its `signs`
+pins, by absolute path and SHA-256, every program the gate starts for it: the
+sealed program, or an interpreter and then the sealed script it runs, as the
+command's first words in that order. An interpreter is pinned too, because it
+is the process the gate starts and lets sign; it is never looked up on `PATH`.
+The gate checks every digest just before the step starts. Only that process may
+sign; anything it starts is refused. It must ask the gate itself, not through a
+shell.
+
+Native build tools (`xcodebuild`, `gradle`, `cmake`, `clang`, `clang++`,
+`cl`, `msbuild`, SwiftPM's `swift` and `swiftc`) have stand-ins too. `gate standin install` puts them in
+`bin/native` in the gate's home, and every step the gate starts has that
+folder first on its `PATH`. A stand-in runs the real tool (the next one of
+that name on the `PATH`) only under a live compile lease, from inside the
+step's tree: never in a Class A check, a setup or test step, a step that
+only signs, or outside the gate. A one-word question (`--version`, `--help`)
+is not a build. While the outermost native tool runs it holds one token of
+the machine's one allowance, the pool cargo draws from; a tool started under
+cargo, which already holds a token for it, or under another native tool takes
+no second token, so nothing waits on itself. What a tool runs in parallel
+inside itself is not yet counted (RR-7 (c), only if measurement asks).
+
+Like the Rust stand-in, these catch mistakes and skipped steps; they are not
+a wall. A tool started by its full path is not seen (an Xcode or Android
+build's own compilers, a project's `./gradlew`); those run inside a counted
+outer tool or under cargo. Outside the gate, a shell sees the stand-ins only
+if the machine's install puts `bin/native` first on its `PATH` (RR-9).
 
 ## What the gate writes
 
@@ -135,14 +213,33 @@ folder).
 
 | Folder | Holds |
 | --- | --- |
-| `owner/` | The owner's step lists and their signatures. |
+| `owner/` | Owner step lists and their signatures (under G10, the gate's own). |
 | `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
 | `jobs/<job>/` | One job's logs and its `result.json`. |
-| `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit. |
+| `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit, rewritten on each request. |
+| `verdicts/<repository>/<commit>/<sha256>.json` | The verdict a receipt names, keyed by its digest, written once and kept by `gate trim` while that receipt is kept. |
 | `cache/`, `artifacts/` | Stored passes, and the sums of the outputs they stand on. |
 | `builds/<repository>/` | The gate's copies of the source, and the permanent build folders. |
 | `leases/` | What the stand-in reads to decide whether a compile is allowed. |
 | `state/`, `logs/`, `bin/` | What is running now, the service logs, and the stand-in binary. |
+| `attestation/` | The receipt key and the enrolment mark, unless the install set a key folder (below). |
+
+`gate trim [--days N]` (RR-8) removes what is older than N days, 14 by default:
+ended jobs, logs, stored outputs, Class A results and verdicts, and a
+workspace's copy and target that was not built in that time. Each is made
+again when next asked for. A receipt whose verdict was trimmed can no longer
+have its Class A digest compared, so consumers check receipts when they are
+admitted. Trim is refused while any job is queued, running or testing. A job
+queued while trim runs can find its target gone and builds it again from cold.
+
+**The install-time key folder.** An install can build the gate with
+`-ldflags "-X main.keyDir=PATH"`, a folder outside the gate's home that only an
+administrator can write. The receipt key and the enrolment mark then live
+there; `gate enrol` is run by the administrator. The machine always counts as
+enrolled, so a missing key refuses every job. The gate does not sign while the
+account it runs as can write that folder; it checks by trying to create a file
+there. That account must therefore not be an administrator, and must be able
+to read the key. This is applied only at checkpoint 6 (`PROTECTION.md`).
 
 A job's `result.json` gives `status` (`pass`, `fail`, `refused`, `cancelled`,
 `interrupted`),
@@ -168,12 +265,15 @@ end on it until it has a result.
 | --- | --- |
 | `main.go`, `cli.go` | The commands and their exit codes. |
 | `service.go` | The gate service. |
-| `classa.go`, `blueprint.go` | The Class A checks and the optional Blueprint check. |
+| `classa.go` | The Class A checks. A graph tool such as Membrane is declared as an ordinary check. |
 | `pipeline.go`, `cache.go` | Admission of a request, and what may be reused. |
 | `broker.go` | Starting jobs, workspace ownership, runners, the token pool. |
 | `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |
 | `commit.go`, `setup.go` | The gate's copies of a commit. |
 | `config.go`, `sign.go` | Step lists and their signatures. |
+| `receipt.go` | Signed receipts, enrolment and the key folder. |
+| `trim.go` | `gate trim`. |
+| `native.go` | The native build tool stand-ins. |
 | `run.go`, `lock.go`, `util.go` | Running a command, locks, shared helpers. |
 | `proc_*.go`, `mem_*.go`, `tokens_*.go` | The parts that differ between Linux, macOS and Windows. |
 
@@ -183,13 +283,38 @@ end on it until it has a result.
   settings and the size of the source.
 - `acceptance/`: tests that drive the built program with real Git and real
   Cargo, including a 100-crate workspace.
-- `sample-app/`: a four-crate workspace with a procedural macro, a build script,
-  a feature and an end-to-end test. `sample-app/qualify.py` takes it through
-  `gate ci` with the step list in `sample-app/steps.json`, then asks for the same
-  thing again and fails if anything is queued or compiled. Then it makes three
-  commits, one after the other: an edit to a crate's source, an edit to a file
-  only a build script reads, and a changed default feature. Each must rebuild
-  exactly the crates it affects, in every step; one crate more or one fewer
-  fails the run.
+- `sample-app/`: the sample, written by `sample-app/generate.py`, which also
+  records its crate graph in `graph.json`. It has two workspaces that share
+  crates, as RightKit's do: `main`, with 27 crates, and `tools`, with 6, which
+  uses two of `main`'s by path. It has:
+  - a proc macro;
+  - a build script that watches a folder, and one that reads a file and a
+    variable;
+  - four layers of libraries;
+  - examples, one built a second time with a feature (rustright#5);
+  - three binary crates, one with two binaries;
+  - CodeRight's Tauri shape (coderight `928dc407`): a cdylib whose
+    dev-dependency turns on a feature, so the test and release builds differ
+    in feature set;
+  - integration tests.
+
+  It builds cold in seconds on a hosted runner. `sample-app/qualify.py` takes
+  it through `gate ci` with the step list in `sample-app/steps.json`, then asks
+  for the same again and fails if anything is queued or compiled. Then it makes
+  six commits, one after the other:
+  - a leaf edit;
+  - an edit to a crate both workspaces use;
+  - a file in the watched folder;
+  - a file a build script reads;
+  - a default feature;
+  - a crate another uses only in its tests.
+
+  Each edit must rebuild exactly the crates the graph says it affects, in each
+  workspace, and the tests compile nothing. `acceptance` class
+  `TheSampleWorkspaces` runs the same workspaces with the services for:
+  - the two workspaces at once;
+  - tests that hold up no other workspace's compile (G11);
+  - a second commit that queues (G12);
+  - CodeRight's step list before `928dc407`, whose tests are refused.
 - `acceptance/mutation-check.sh`: breaks the gate on purpose, one rule at a
   time, and checks that a test fails each time. It is a job of the CI workflow.

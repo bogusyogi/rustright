@@ -1,0 +1,10 @@
+[package]
+name = "l3_e"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+macros = { path = "../../crates/macros" }
+l2_e = { path = "../../crates/l2_e" }
+l2_a = { path = "../../crates/l2_a" }
