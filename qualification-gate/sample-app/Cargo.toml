@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["tools"]
+exclude = ["tools", "hub"]
 members = [
     "crates/app_cli",
     "crates/app_server",

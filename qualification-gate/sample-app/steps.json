@@ -5,6 +5,9 @@
      "reads": ["qualification-gate/sample-app/Cargo.toml", "qualification-gate/sample-app/crates"]},
     {"id": "tools-format", "cmd": "cargo fmt --all -- --check", "dir": "qualification-gate/sample-app/tools",
      "reads": ["qualification-gate/sample-app/tools"]},
+    {"id": "hub-format", "cmd": "cargo fmt --all -- --check", "dir": "qualification-gate/sample-app/hub",
+     "reads": ["qualification-gate/sample-app/hub/Cargo.toml", "qualification-gate/sample-app/hub/crates",
+               "qualification-gate/sample-app/hub/src-tauri"]},
     {"id": "main-lock", "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps", "dir": "qualification-gate/sample-app",
      "reads": ["qualification-gate/sample-app/Cargo.toml", "qualification-gate/sample-app/Cargo.lock", "qualification-gate/sample-app/crates"]}
   ],
@@ -37,6 +40,21 @@
         "cargo clippy --workspace --all-targets --locked --release -- -D warnings"
       ],
       "package": [{"cmd": "cmake -P package.cmake", "outputs": ["package"]}],
+      "tests": ["cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"]
+    },
+    {
+      "id": "hub",
+      "dir": "qualification-gate/sample-app/hub",
+      "reads": ["qualification-gate/sample-app/hub", "qualification-gate/sample-app/crates"],
+      "setup": [{"cmd": "node build.mjs", "outputs": ["frontend"],
+                 "reads": ["qualification-gate/sample-app/hub/index.html", "qualification-gate/sample-app/hub/src",
+                           "qualification-gate/sample-app/hub/build.mjs", "qualification-gate/sample-app/hub/package.json",
+                           "qualification-gate/sample-app/hub/package-lock.json"]}],
+      "b": ["cargo test --workspace --locked --release --no-run"],
+      "build": [
+        "cargo build --workspace --locked --release --all-targets",
+        "cargo clippy --workspace --all-targets --locked --release -- -D warnings"
+      ],
       "tests": ["cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"]
     }
   ]

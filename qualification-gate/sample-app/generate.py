@@ -2,7 +2,7 @@
 """Write the sample workspaces the gate is qualified on, and their crate graph.
 
 The sample stands in for RightKit and CodeRight, at a size that builds in
-minutes. Two workspaces share crates, as RightKit's do:
+minutes. Three workspaces share crates, as RightKit's do:
 
   main (Cargo.toml here): 27 crates
     macros       a proc macro most crates derive from
@@ -23,6 +23,17 @@ minutes. Two workspaces share crates, as RightKit's do:
                  named literally (it does not follow a gitdir: link),
                  and a test that writes to CARGO_TARGET_TMPDIR
     tools_f      the binary; package.cmake packages it (a native tool step)
+  hub (hub/Cargo.toml): a real Tauri 2 app, laid out as RightKit's e2e-app is:
+    the frontend at the workspace's root (index.html, src/, package.json and
+    its lock file), built by the workspace's setup step with node into dist/,
+    with a manifest in the target folder (the setup's declared output)
+    protocol     a library
+    engine       a library on protocol and on main's l2_a, by path
+    hub_app      src-tauri: the Tauri shell (tauri, tauri-build from the
+                 registry; lib hub_app_lib as staticlib, cdylib and rlib, and
+                 the hub_app binary). Its build script runs tauri-build, which
+                 embeds ../dist, and a native build tool, cmake, that turns
+                 native.txt into code in OUT_DIR
 
 Integration tests in five crates; l4_b's waits while the file named by
 SAMPLE_HOLD exists, so a test can keep the test lane busy.
@@ -57,7 +68,7 @@ def crates():
     def add(name, deps, files, ws="main", dev=(), manifest="", folder=None, watches_commit=False):
         out[name] = {"ws": ws, "dir": folder or ("crates/" + name if ws == "main" else "tools/" + name),
                      "deps": list(deps), "dev": list(dev), "manifest": manifest, "files": files,
-                     "watches_commit": watches_commit}
+                     "watches_commit": watches_commit, "registry": []}
 
     add("macros", [], {"src/lib.rs": MACROS}, manifest="[lib]\nproc-macro = true\n")
     add("codegen", [], {"build.rs": CODEGEN_BUILD, "src/lib.rs": CODEGEN_LIB,
@@ -100,6 +111,12 @@ def crates():
     add("tools_f", ["tools_d", "tools_e", "tools_g"], {"src/main.rs": TOOLS_MAIN,
                                                        "tests/run.rs": INTEGRATION % ("tools_d", "tools_d")},
         ws="tools")
+    add("protocol", ["macros"], {"src/lib.rs": layer_lib("protocol", ["macros"], 2)}, ws="hub", folder="hub/crates/protocol")
+    add("engine", ["macros", "protocol", "l2_a"], {"src/lib.rs": layer_lib("engine", ["macros", "protocol", "l2_a"], 3)},
+        ws="hub", folder="hub/crates/engine")
+    add("hub_app", ["engine"], dict(HUB_SHELL, **{"native.txt": "plain\n"}), ws="hub", folder="hub/src-tauri",
+        manifest=HUB_MANIFEST)
+    out["hub_app"]["registry"] = ['tauri = "=2.12.5"']
     return out
 
 
@@ -114,6 +131,7 @@ def manifest(name, c, all_crates):
     lines.append('[dependencies]')
     for dep in c["deps"]:
         lines.append('%s = { path = "%s" }' % (dep, rel(c["dir"], all_crates[dep]["dir"])))
+    lines += c["registry"]
     if c["dev"]:
         lines += ['', '[dev-dependencies]']
         for dep in c["dev"]:
@@ -130,26 +148,36 @@ def write(path, text):
 
 def main():
     all_crates = crates()
-    for old in ("crates", "tools"):
+    for old in ("crates", "tools", "hub"):
         shutil.rmtree(HERE / old, ignore_errors=True)
     for name, c in all_crates.items():
         write(HERE / c["dir"] / "Cargo.toml", manifest(name, c, all_crates))
         for path, text in c["files"].items():
-            write(HERE / c["dir"] / path, text)
+            if isinstance(text, bytes):
+                (HERE / c["dir"] / path).parent.mkdir(parents=True, exist_ok=True)
+                (HERE / c["dir"] / path).write_bytes(text)
+            else:
+                write(HERE / c["dir"] / path, text)
     profile = '\n[profile.release]\nopt-level = 1\ndebug = false\n'
     main_members = sorted(c["dir"] for c in all_crates.values() if c["ws"] == "main")
-    write(HERE / "Cargo.toml", '[workspace]\nresolver = "2"\nexclude = ["tools"]\nmembers = [\n%s]\n%s' % (
+    write(HERE / "Cargo.toml", '[workspace]\nresolver = "2"\nexclude = ["tools", "hub"]\nmembers = [\n%s]\n%s' % (
         "".join('    "%s",\n' % m for m in main_members), profile))
     tools_members = sorted(c["dir"][len("tools/"):] for c in all_crates.values() if c["ws"] == "tools")
     write(HERE / "tools" / "Cargo.toml", '[workspace]\nresolver = "2"\nmembers = [\n%s]\n%s' % (
         "".join('    "%s",\n' % m for m in tools_members), profile))
     write(HERE / "tools" / "package.cmake", PACKAGE)
+    hub_members = sorted(c["dir"][len("hub/"):] for c in all_crates.values() if c["ws"] == "hub")
+    write(HERE / "hub" / "Cargo.toml", '[workspace]\nresolver = "2"\nmembers = [\n%s]\n%s' % (
+        "".join('    "%s",\n' % m for m in hub_members), profile))
+    for path, text in HUB_FRONTEND.items():
+        write(HERE / "hub" / path, text)
     graph = {name: {"ws": c["ws"], "dir": c["dir"], "uses": sorted(c["deps"]),
                     "tests_use": sorted(d.split("+")[0] for d in c["dev"]), "watches_commit": c["watches_commit"]}
              for name, c in sorted(all_crates.items())}
     write(HERE / "graph.json", json.dumps(graph, indent=1) + "\n")
-    for ws in (HERE, HERE / "tools"):
-        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=ws, check=True)
+    for ws in (HERE, HERE / "tools", HERE / "hub"):
+        # The hub's registry crates are locked from the registry, as an app's are.
+        subprocess.run(["cargo", "generate-lockfile"] + ([] if ws.name == "hub" else ["--offline"]), cwd=ws, check=True)
         subprocess.run(["cargo", "fmt", "--all"], cwd=ws, check=True)
 
 
@@ -467,6 +495,166 @@ if(failed)
   message(FATAL_ERROR "tools_f failed: ${failed}")
 endif()
 '''
+
+def png(size=32):
+    """A square RGBA PNG of one colour: the icon Tauri needs to build."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    rows = b"".join(b"\0" + b"\x2b\x6c\xb0\xff" * size for _ in range(size))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def ico(image, size=32):
+    """A Windows icon holding one PNG, for the resource tauri-build embeds on Windows."""
+    import struct
+    return struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(image), 22) + image
+
+
+HUB_MANIFEST = '''[lib]
+name = "hub_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "hub_app"
+path = "src/main.rs"
+
+[features]
+# Tauri's embedded-frontend mode, which `tauri build` turns on: the frontend in
+# ../dist is compiled into the program. On by default here, so every step
+# builds the program that ships.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+'''
+
+HUB_SHELL = {
+    "build.rs": '''//! The hub's build script, as a Tauri app's is: tauri-build reads
+//! tauri.conf.json and the frontend in ../dist, which the workspace's setup
+//! step built. It also runs a native build tool, cmake, that turns native.txt
+//! into code. The gate lets cmake run here because a build step may compile.
+use std::{env, process::Command};
+
+fn main() {
+    println!("cargo:rerun-if-changed=../dist");
+    println!("cargo:rerun-if-changed=native.cmake");
+    println!("cargo:rerun-if-changed=native.txt");
+    let out = env::var("OUT_DIR").expect("OUT_DIR");
+    let status = Command::new("cmake")
+        .arg(format!("-DOUT={}", out))
+        .args(["-P", "native.cmake"])
+        .status()
+        .expect("run cmake");
+    assert!(status.success(), "cmake: {}", status);
+    tauri_build::build();
+}
+''',
+    "native.cmake": '''# The hub's native build step, run by its build script with OUT set to
+# OUT_DIR: native.txt becomes a constant.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/native.txt" word)
+string(STRIP "${word}" word)
+file(WRITE "${OUT}/native.rs" "/// Made by cmake.\\npub const NATIVE: &str = \\"${word}\\";\\n")
+''',
+    "src/lib.rs": '''//! The hub's Tauri shell: a window over the frontend in ../dist, which is
+//! compiled into the program.
+include!(concat!(env!("OUT_DIR"), "/native.rs"));
+
+/// What the hub reports: the engine's weight and the part cmake made.
+pub fn summary() -> String {
+    format!("hub {} {}", engine::weight(), NATIVE)
+}
+
+#[tauri::command]
+fn hub_summary() -> String {
+    summary()
+}
+
+/// Opens the window. The tests do not call it: they need no display.
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![hub_summary])
+        .run(tauri::generate_context!())
+        .expect("the hub failed to start");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_summary_names_the_native_part() {
+        assert!(super::summary().ends_with(super::NATIVE));
+    }
+}
+''',
+    "src/main.rs": '''//! The hub's program. `hub_app --summary` prints what it reports, with no window.
+
+fn main() {
+    if std::env::args().any(|arg| arg == "--summary") {
+        println!("{}", hub_app_lib::summary());
+        return;
+    }
+    hub_app_lib::run();
+}
+''',
+    "tauri.conf.json": '''{
+  "productName": "Hub",
+  "mainBinaryName": "hub_app",
+  "version": "0.1.0",
+  "identifier": "dev.rustright.sample.hub",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "title": "Hub", "width": 800, "height": 600 }],
+    "security": { "csp": "default-src 'self'" }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.png", "icons/icon.ico"]
+  }
+}
+''',
+    "icons/icon.png": png(),
+    "icons/icon.ico": ico(png()),
+}
+
+HUB_FRONTEND = {
+    "index.html": '<!doctype html>\n<title>hub</title>\n<p id="summary">one</p>\n<script type="module" src="./main.js"></script>\n',
+    "src/main.js": '''// The hub's frontend: asks the shell for its summary.
+const { invoke } = window.__TAURI__.core;
+invoke("hub_summary").then((text) => {
+  document.getElementById("summary").textContent = text;
+});
+''',
+    "package.json": '{\n  "name": "hub",\n  "private": true,\n  "scripts": {\n    "build": "node build.mjs"\n  }\n}\n',
+    "package-lock.json": '{\n  "name": "hub",\n  "lockfileVersion": 3,\n  "requires": true,\n  "packages": {\n    "": {\n      "name": "hub"\n    }\n  }\n}\n',
+    "build.mjs": '''// The hub's frontend build, as an app's `npm run build` is: index.html and
+// src/ into dist/, which tauri.conf.json names, and a manifest of what it
+// wrote into the gate's target folder, the setup step's declared output.
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const files = { "index.html": join(here, "index.html"), "main.js": join(here, "src", "main.js") };
+const manifest = {};
+mkdirSync(join(here, "dist"), { recursive: true });
+for (const [name, from] of Object.entries(files)) {
+  const bytes = readFileSync(from);
+  writeFileSync(join(here, "dist", name), bytes);
+  manifest[name] = createHash("sha256").update(bytes).digest("hex");
+}
+const target = process.env.CARGO_TARGET_DIR;
+if (!target) throw new Error("no CARGO_TARGET_DIR: the gate's setup step runs this");
+mkdirSync(join(target, "frontend"), { recursive: true });
+writeFileSync(join(target, "frontend", "manifest.json"), JSON.stringify(manifest) + "\\n");
+''',
+}
 
 if __name__ == "__main__":
     main()

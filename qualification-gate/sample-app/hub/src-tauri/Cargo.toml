@@ -1,0 +1,27 @@
+[package]
+name = "hub_app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "hub_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "hub_app"
+path = "src/main.rs"
+
+[features]
+# Tauri's embedded-frontend mode, which `tauri build` turns on: the frontend in
+# ../dist is compiled into the program. On by default here, so every step
+# builds the program that ships.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+engine = { path = "../../hub/crates/engine" }
+tauri = "=2.12.5"

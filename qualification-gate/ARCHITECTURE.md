@@ -296,9 +296,11 @@ end on it until it has a result.
 - `acceptance/`: tests that drive the built program with real Git and real
   Cargo, including a 100-crate workspace.
 - `sample-app/`: the sample, written by `sample-app/generate.py`, which also
-  records its crate graph in `graph.json`. It has two workspaces that share
-  crates, as RightKit's do: `main`, with 27 crates, and `tools`, with 6, which
-  uses two of `main`'s by path. It has:
+  records its crate graph in `graph.json`. It has three workspaces that share
+  crates, as RightKit's do: `main`, with 27 crates; `tools`, with 7, which
+  uses two of `main`'s by path; and `hub`, a real Tauri 2 app laid out as
+  RightKit's `e2e-app` is, with 3 crates, one of them on `main`'s `l2_a` by
+  path, and Tauri from the registry. It has:
   - a proc macro;
   - a build script that watches a folder, and one that reads a file and a
     variable;
@@ -308,18 +310,27 @@ end on it until it has a result.
   - CodeRight's Tauri shape (coderight `928dc407`): a cdylib whose
     dev-dependency turns on a feature, so the test and release builds differ
     in feature set;
-  - integration tests.
+  - integration tests;
+  - a build script that names `.git/HEAD` and `.git/refs/tags` literally;
+  - the hub: its frontend is at the workspace's root, with its own lock file.
+    The workspace's setup step builds it with node into `hub/dist`, which
+    `tauri.conf.json` names, and writes a manifest into a declared output in
+    the target folder. The `src-tauri` build script runs tauri-build, which
+    embeds the frontend, and cmake, a native build tool.
 
   It builds cold in seconds on a hosted runner. `sample-app/qualify.py` takes
   it through `gate ci` with the step list in `sample-app/steps.json`, then asks
   for the same again and fails if anything is queued or compiled. Then it makes
-  six commits, one after the other:
+  eight commits, one after the other:
   - a leaf edit;
   - an edit to a crate both workspaces use;
   - a file in the watched folder;
   - a file a build script reads;
   - a default feature;
-  - a crate another uses only in its tests.
+  - a crate another uses only in its tests;
+  - the hub's frontend, on which its setup step runs again (on every other
+    commit it is answered from what it made);
+  - a file the hub's native build step reads.
 
   Each edit must rebuild exactly the crates the graph says it affects, in each
   workspace, and the tests compile nothing. `acceptance` class

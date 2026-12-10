@@ -1,0 +1,10 @@
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+macros = { path = "../../../crates/macros" }
+protocol = { path = "../../../hub/crates/protocol" }
+l2_a = { path = "../../../crates/l2_a" }
