@@ -143,6 +143,41 @@ func main() {
 			}
 		}
 		return
+	case "say":
+		// say <word> [anything...]: a compiler that prints one word
+		fmt.Println(args[0])
+		return
+	case "--version":
+		fmt.Println("teststep 1.0")
+		return
+	case "append":
+		// append <file> <text>: adds a line to a file
+		f, err := os.OpenFile(args[0], os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(1)
+		}
+		_, _ = f.WriteString(args[1] + "\n")
+		_ = f.Close()
+		return
+	case "lint":
+		// lint <ledger> <files...>: a per-file check; fails every file when policy/mode says strict
+		appendEvent(args[0], map[string]any{"kind": "lint", "files": args[1:], "at": nowSec()})
+		if mode, _ := os.ReadFile(filepath.Join("policy", "mode")); strings.TrimSpace(string(mode)) == "strict" {
+			os.Exit(1)
+		}
+		return
+	case "envdump":
+		// envdump <ledger> <where> <names...>: what the step was given of each name (null if not set)
+		seen := map[string]any{}
+		for _, name := range args[2:] {
+			if v, ok := os.LookupEnv(name); ok {
+				seen[name] = v
+			} else {
+				seen[name] = nil
+			}
+		}
+		appendEvent(args[0], map[string]any{"kind": "env", "where": args[1], "env": seen})
+		return
 	case "slowif":
 		// slowif <file> <seconds>: sleeps only if the file begins "slow"
 		if text, _ := os.ReadFile(args[0]); strings.HasPrefix(string(text), "slow") {

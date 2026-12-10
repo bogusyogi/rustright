@@ -34,12 +34,12 @@ mutate() { # name, file, sed expression, test names, test file (test_fixes.py un
     echo "caught       $1"
   fi
 }
-mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' Fixes.test_a_changed_policy_file_is_not_answered_with_a_stale_pass
-mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' Fixes.test_a_queued_job_is_not_refused_because_another_commit_was_checked
-mutate environment run.go 's/ || !(machineEnv\[upper\] || keep\[upper\]) {/ {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
-mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
-mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.check.ID\] = changed$/\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)/' Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice
-mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
+mutate per-file-key classa.go 's/item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)/item.slot = cacheKey("files", check.ID, check.Cmd, nil, item.extra)/' TestFixesAChangedPolicyFileIsNotAnsweredWithAStalePass e2e
+mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/done, known := readFileRecord(item.slot); done.Passed = map[string][]string{}/' TestFixesAQueuedJobIsNotRefusedBecauseAnotherCommitWasChecked e2e
+mutate environment run.go 's/ || !(machineEnv\[upper\] || keep\[upper\]) {/ {/' TestFixesStepsDoNotInheritCompilerSettingsUnlessDeclared e2e
+mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' TestFixesACheckThatEditsATrackedFileFailsAndNoCheckIsRunTwice\|TestFixesASingleCheckThatEditsATrackedFileFails e2e
+mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.check.ID\] = changed$/\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)/' TestFixesACheckThatEditsATrackedFileFailsAndNoCheckIsRunTwice e2e
+mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' TestFixesTheStandInRefusesWhateverIsNotAQuestion e2e
 # The three rulings of 5 December 2026.
 # The testing marker is what hands the broker back: without it the job still counts as building.
 mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestOutsideAnotherRepositoryBuildsWhileTheTestsRun e2e
@@ -48,8 +48,8 @@ mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\
 mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
 # The owner's decisions G3 to G6 in DECISIONS.md.
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDigest(path)/return stamp/' TestRegressionAProductReplacedAtTheSameSizeIsNotReused e2e
-mutate trim-by-last-write util.go 's/^\t\t_ = os.Chtimes(path, time.Now(), time.Now())$/\t\t_ = path/' Fixes.test_trim_keeps_what_is_answered_from_today
-mutate trim-while-a-job-waits trim.go 's/if len(queued)+len(runningJobs())+len(testing) > 0 {/if len(queued)+len(runningJobs())+len(testing) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
+mutate trim-by-last-write util.go 's/^\t\t_ = os.Chtimes(path, time.Now(), time.Now())$/\t\t_ = path/' TestFixesTrimKeepsWhatIsAnsweredFromToday e2e
+mutate trim-while-a-job-waits trim.go 's/if len(queued)+len(runningJobs())+len(testing) > 0 {/if len(queued)+len(runningJobs())+len(testing) < 0 {/' TestFixesTrimRemovesOnlyWhatIsOldAndNeverWhileAJobWaits e2e
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 # Held by a unit test: whether the compiler leaves the metadata file untouched depends on the toolchain and the
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
