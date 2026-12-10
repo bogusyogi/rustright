@@ -57,6 +57,29 @@ The two Windows requests the gate lost in this run it won in the run before
 both here (23.2 s, 4.76 s against 4.62 s). Hosted runners vary from run to
 run by more than these differences; read those two as even.
 
+**At `a0fb947`**, the gate as it now stands (no signing, the standard check
+floor, step lists from the commit only), CI run 48554621372 on the hosted
+runners, seconds:
+
+| Request | Windows | | | macOS | | |
+|---|---:|---:|---:|---:|---:|---:|
+| | **gate** | plain | budget | **gate** | plain | budget |
+| cold | **66.5** | 78.2 | 82.5 | 60.5 | 53.5 | 102.1 |
+| again | **0.24** | 3.83 | 3.65 | **0.08** | 2.75 | 4.99 |
+| docs | **0.23** | 3.90 | 4.55 | **0.08** | 3.16 | 5.43 |
+| leaf | **4.15** | 5.40 | 5.40 | **3.19** | 4.56 | 8.09 |
+| root | **18.4** | 20.0 | 20.3 | **16.8** | 23.7 | 28.2 |
+| tools | **4.61** | 6.00 | 6.20 | **3.46** | 6.17 | 6.71 |
+| front | **3.59** | 4.53 | 3.84 | **2.57** | 3.95 | 4.51 |
+| both | **5.84** | 8.81 | 7.74 | **4.08** | 6.71 | 8.26 |
+| second | **18.8** | 87.5 | 83.4 | **17.3** | 70.0 | 108.6 |
+| **all** | **122.4** | 218.1 | 217.6 | **108.0** | 174.4 | 276.9 |
+
+The one request the gate loses is the cold build on macOS: there it may
+compile two crates at once out of three cores (D41), and plain Cargo three.
+It lost it at `c09f021` too (82.0 s against 71.7 s). Every other request,
+and the whole series, it wins on both systems.
+
 At `5f4764c` (one git process after each step instead of two), every job
 green again. All requests: Windows 144.9 s through the gate against 256.7 s
 plain, with every request the gate's but the frontend edit (4.37 s against
