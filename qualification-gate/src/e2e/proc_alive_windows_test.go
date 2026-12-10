@@ -20,3 +20,31 @@ func pidAlive(pid int) bool {
 	const stillActive = 259
 	return code == stillActive
 }
+
+// holdLock takes one of the gate's OS locks the way the gate's own processes do (a handle nobody else may
+// share), and returns how to let it go.
+func holdLock(path string) (func(), bool) {
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, false
+	}
+	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, false
+	}
+	return func() { _ = syscall.CloseHandle(h) }, true
+}
+
+// openAsAReader opens a file as a program that reads it does on Windows: others may read and write it, and
+// nobody may remove it while it is open.
+func openAsAReader(path string) (func(), bool) {
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, false
+	}
+	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, false
+	}
+	return func() { _ = syscall.CloseHandle(h) }, true
+}

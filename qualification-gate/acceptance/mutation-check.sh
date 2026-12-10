@@ -95,12 +95,12 @@ mutate script-builds-another-profile standin.go 's/"target")); why != "" {/"targ
 mutate older-commit-served-from-store pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) != "never"/' ReportedDefects.test_asking_for_an_older_commit_rebuilds_its_output test_gate.py
 mutate identical-request-runs-cargo pipeline.go 's/str(lastBuilt, stepName(class, n)) == k/str(lastBuilt, stepName(class, n)) == "never"/' ReportedDefects.test_an_identical_request_runs_nothing test_gate.py
 # 6 December 2026, found by the sample workspace on Windows: a job is over when its runner has let go.
-mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' OverWhenTheRunnerHasLetGo.test_gate_ci_answers_only_when_its_runner_has_let_go
-mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' OverWhenTheRunnerHasLetGo.test_gate_wait_answers_only_when_the_runner_has_let_go
+mutate ci-answers-before-the-runner-lets-go cli.go 's/result != nil \&\& over(id) \&\& /result != nil \&\& /' TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo e2e
+mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\& !over(id)) {/ {/' TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo e2e
 # 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
 # A build script that names .git/HEAD by path watched nothing in the gate's copy, whose .git was a link file.
 mutate copy-git-a-link-file commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' RebuildsTheGateCauses.test_a_build_script_naming_dot_git_head_by_path_rebuilds_only_on_a_new_commit
-mutate live-runner-read-as-dead broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
+mutate live-runner-read-as-dead broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif isFile(p("jobs", jobID, "result.json")) {/' TestLetGoARecordLeftBehindByALiveRunnerIsNotADeadRunner e2e
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
 mutate result-read-before-the-lock broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit
 mutate ci-refuses-what-a-killed-run-left cli.go 's/^\talive := settle()$/\talive := runningJobs()/' TestKilledGateCIClosesOutWhatAKilledRunLeftAndThenRuns e2e
