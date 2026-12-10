@@ -1697,6 +1697,8 @@ func TestAnExampleCargoDidNotHashIsAProductNotACopy(t *testing.T) {
 	write("release/deps/libapp-0123456789abcdef.rlib", "built")
 	write("release/examples/serve_once.exe", "program")
 	write("release/examples/serve_once.pdb", "symbols")
+	write("release/examples/serve_once-0123456789abcdef.d", "deps") // a check build's, hashed beside it
+	write("release/examples/libserve_once-0123456789abcdef.rmeta", "meta")
 	write("release/examples/list-0123456789abcdef", "listing")
 	write("release/examples/list", "listing")
 	files, err := fileEvidence(root, false)

@@ -119,7 +119,7 @@ commit asked for.
   have the same SHA-256 (`DECISIONS.md` G3). Cargo's copies of what it built,
   the files beside `deps` and in `examples`, need only be there: any later
   cargo command copies its own variant there again (rustright#5). A file in
-  `examples` is such a copy only beside a hashed build of the same example;
+  `examples` is such a copy only of the file of its name with Cargo's hash in it;
   on Windows and macOS Cargo names the example's one program without a hash,
   and it is checked as a product. The folder
   is checked step by step: a file changed or gone voids only the step that

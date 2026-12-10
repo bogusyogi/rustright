@@ -199,8 +199,9 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
 - 10 December: on Windows and macOS an example's program has no hashed
   build beside it, and was read as a copy that matched nothing, so every
   identical repeat voided the step that built it (first seen on CI's Windows
-  sample). `copyOf` now counts a file in `examples` as a copy only of the same
-  example's hashed files: 0 net lines. Production Go stays **7,100**.
+  sample). `copyOf` now counts a file in `examples` as a copy only of the file of the
+  same name with Cargo's hash in it (a check build's hashed `.d` and `.rmeta`
+  beside an unhashed program are not its original): 0 net lines. Production Go stays **7,100**.
 - rustright#5, 9 December: Cargo's copies (beside `deps`, in `examples`) are
   checked only to be there (`pipeline.go`, `fileStamp`): +5 lines. Found from
   the JUDGEMENT list:

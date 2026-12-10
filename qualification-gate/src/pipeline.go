@@ -197,7 +197,7 @@ func fileStamp(path, rel string, info os.FileInfo) (string, bool) {
 }
 
 // copyOf names where Cargo built the file a copy of: beside deps, its deps;
-// in examples, that example's files whose names Cargo hashed (not on Windows
+// in examples, the file of that name with Cargo's hash in it (not on Windows
 // or macOS). nil: not a copy. Empty: Cargo's own lock and dep-info files there.
 func copyOf(path string) (from []string) {
 	dir, base := filepath.Dir(path), filepath.Base(path)
@@ -209,7 +209,7 @@ func copyOf(path string) (from []string) {
 		return []string{}
 	}
 	for _, name := range namesIn(either(deps, filepath.Join(dir, "deps"), dir), "") {
-		if n, _, _ := strings.Cut(name, "."); deps || (hashedName(n) && n[:len(n)-17] == stem) {
+		if n, _, _ := strings.Cut(name, "."); deps || (hashedName(n) && n[:len(n)-17]+name[len(n):] == base) {
 			from = append(from, filepath.Join(either(deps, filepath.Join(dir, "deps"), dir), name))
 		}
 	}
