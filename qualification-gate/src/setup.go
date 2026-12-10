@@ -41,9 +41,10 @@ func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string) (o
 	return out
 }
 
-// untracked is the files and folders in a copy that its commit does not have.
+// untracked is the files and folders in a copy that its commit does not have,
+// anywhere in it, named from cwd: a setup may write above it (../dist).
 func untracked(cwd string) map[string]bool {
-	out, _ := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
+	out, _ := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z", "--", ":/")
 	found := map[string]bool{}
 	for _, name := range strings.Split(out, "\x00") {
 		found[strings.TrimSuffix(name, "/")] = name != ""

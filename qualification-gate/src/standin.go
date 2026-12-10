@@ -171,7 +171,11 @@ func standinMain(args []string) int {
 		}
 		if why := unaccounted(args); why != "" {
 			recordRefusal(why)
-			return refuseRebuild(why)
+			crate := os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")
+			line, _ := json.Marshal(M{"crate": crate, "reason": why})
+			appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
+			fmt.Fprintf(os.Stderr, "gate: unexpected rebuild of %s: %s. Stopped before compiling.\n", crate, why)
+			return 1
 		}
 	}
 	return passThrough("gate-rustc:", args[0], args[1:])
@@ -545,14 +549,6 @@ func unaccounted(args []string) string {
 		appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
 	}
 	return why
-}
-
-func refuseRebuild(why string) int {
-	crate := os.Getenv("CARGO_PKG_NAME") + " v" + os.Getenv("CARGO_PKG_VERSION")
-	line, _ := json.Marshal(M{"crate": crate, "reason": why})
-	appendLine(refusedFile(os.Getenv("GATE_LEASE")), string(line))
-	fmt.Fprintf(os.Stderr, "gate: unexpected rebuild of %s: %s. Stopped before compiling.\n", crate, why)
-	return 1
 }
 
 // clearLeases is called when no runner is alive: no lease can be valid.

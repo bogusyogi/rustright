@@ -2185,6 +2185,56 @@ class EachStepItsOwn(t.Base):
         code, reply = self.run_json("build")
         self.assertEqual([j["steps"] for j in reply["jobs"]], [["build:1", "test:1"]], reply)
 
+
+FRONTEND_PY = """import json, os, pathlib
+with open(os.environ["GATE_TEST_LEDGER"], "a") as fh:
+    fh.write(json.dumps({"kind": "setup", "name": "frontend"}) + "\\n")
+pathlib.Path("../dist").mkdir(exist_ok=True)
+pathlib.Path("../dist/ui.txt").write_text(pathlib.Path("../web/index.txt").read_text())
+"""
+
+
+class SetupAboveTheWorkspace(t.Base):
+    """A Tauri app's frontend sits one level above its crate (hub/src-tauri):
+    a setup step run in the crate's folder writes ../dist. What a setup made
+    is kept when the copy moves to a commit that leaves its inputs alone,
+    wherever in the copy it made it. Else the setup is cached and its
+    product is gone, and the build fails (10 December 2026)."""
+
+    def make(self):
+        self.write("tools/frontend.py", FRONTEND_PY)
+        self.write("tools/needs.py", t.NEEDS_PY)
+        self.write("tools/step.py", t.STEP_PY)
+        self.write("hub/web/index.txt", "one\n")
+        self.write("hub/src-tauri/src.txt", "one\n")
+        cfg = {"checks": [{"id": "c", "reads": ["tools"], "cmd": "%s tools/needs.py tools/step.py" % PY}],
+               "workspaces": [{
+                   "id": "hub", "dir": "hub/src-tauri", "reads": ["hub", "tools"],
+                   "setup": [{"cmd": "%s ../../tools/frontend.py" % PY, "reads": ["hub/web", "tools"]}],
+                   "b": ["%s ../../tools/needs.py ../dist/ui.txt" % PY,
+                         "%s ../../tools/step.py hub-b src.txt" % PY]}]}
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        return self.commit_all("first")
+
+    def setups(self):
+        return [l["name"] for l in self.ledger_lines("setup")]
+
+    def test_what_a_setup_made_above_its_workspace_is_kept(self):
+        self.make()
+        self.start_services()
+        for edit, want in [(None, ["frontend"]),
+                           ("hub/src-tauri/src.txt", ["frontend"]),
+                           ("hub/web/index.txt", ["frontend", "frontend"]),
+                           ("hub/src-tauri/src.txt", ["frontend", "frontend"])]:
+            if edit:
+                self.write(edit, self.read(self.repo, edit) + "more\n")
+                self.commit_all()
+            code, reply = self.run_json("b")
+            code, results = self.wait(reply)
+            self.assertEqual(code, 0, results)
+            self.assertEqual(self.setups(), want, edit)
+
+
 if __name__ == "__main__":
     unittest.main()
 

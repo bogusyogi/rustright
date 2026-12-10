@@ -271,3 +271,15 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
     callers, which now read `fileEvidence` and its error themselves (-7). The
     mutation `changed-output-served` is re-pointed to the new line.
   - Production Go is **7,099**. J6 (3) is left.
+- 10 December, later: what a setup step makes is kept when the copy moves to a
+  commit that leaves the setup's inputs alone, wherever in the copy the setup
+  made it. Before, only what it made inside the workspace folder was recorded.
+  A Tauri app's setup, run in `hub/src-tauri`, writes `../dist`. That was
+  removed on the move while the setup still answered cached, and the build
+  then failed. `untracked` now lists the whole copy, named from the workspace
+  folder (+1, a comment line). Test
+  `SetupAboveTheWorkspace.test_what_a_setup_made_above_its_workspace_is_kept`;
+  mutation `setup-products-above-the-workspace-lost`.
+  - Paid for by `refuseRebuild` (`standin.go`), which had one caller and is
+    now written there (-4).
+  - Production Go is **7,096**. J6 (3) is left.

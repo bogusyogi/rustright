@@ -209,6 +209,7 @@ mutate copy-made-sparse commit.go 's/"-c", "core.sparseCheckout=false", //' Test
 mutate copy-without-tags commit.go 's/^\twrite(filepath.Join(gitDir, "packed-refs"), tags)$/\t_ = tags/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
 mutate copy-git-files-rewritten commit.go 's/^\t\tif readText(path) != text {$/\t\tif true {/' TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut unit
 mutate untracked-files-survive-a-move commit.go 's|if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|if false \&\& strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|' TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave unit
+mutate setup-products-above-the-workspace-lost setup.go 's|"-z", "--", ":/")|"-z")|' SetupAboveTheWorkspace.test_what_a_setup_made_above_its_workspace_is_kept
 mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& str(mark, "key") == keys\[n\] {/if false \&\& err == nil \&\& mark != nil \&\& str(mark, "key") == keys[n] {/' SetupSteps.test_setup_reruns_only_when_what_it_reads_changes test_gate.py
 mutate submodule-read-as-empty commit.go 's/parts\[1\] == "commit" {/parts[1] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
 mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too
