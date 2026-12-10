@@ -49,7 +49,9 @@ mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate !=
 # The testing marker is what hands the broker back: without it the job still counts as building.
 mutate tests-hold-the-broker broker.go 's/^\t\tif writeJSON(testingPath(id), marker) == nil {$/\t\tif false \&\& writeJSON(testingPath(id), marker) == nil {/;s/^\t\t\t_ = writeJSON(testingPath(id), marker)$/\t\t\t_ = marker/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
 mutate tests-may-compile broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' TestsOutsideTheBroker.test_another_repository_builds_while_the_tests_run
-mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
+# The test lane gets no lease. The broker also clears every lease once no job is running, which can happen
+# while tests run: with the lease kept, that clear alone refuses some compiles and not others, so both go.
+mutate tests-may-compile-rust broker.go 's/^\t\tdelete(testEnv, "GATE_LEASE")$/\t\t_ = testEnv/; s/^\t\tclearLeases()$/\t\t_ = 0/' StandInWithRealCargo.test_a_test_step_that_compiles_rust_is_refused test_gate.py
 mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len(parts) > 1 \&\& parts\[1\] == "release") {/if parts[0] == "release" {/' StandInWithRealCargo.test_a_build_for_a_named_target_goes_through_and_rebuilds_only_what_changed test_gate.py
 # The owner's decisions G3 to G6 in DECISIONS.md.
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp, !slices.Contains/return stamp, false \&\& !slices.Contains/' ReviewRegressions.test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused test_review_regressions.py

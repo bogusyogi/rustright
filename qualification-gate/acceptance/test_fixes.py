@@ -2266,9 +2266,9 @@ class SetupAboveTheWorkspace(t.Base):
 
 @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class GeneratedSources(t.Base):
-    """A step that writes a Rust source file and then compiles (FAULT-LIST row
-    11). Written into the source tree by the step, the file is new to Cargo on
-    every run, and a crate the commit did not change rebuilds: the gate stops
+    """A step that writes a Rust source file and then compiles. Written into
+    the source tree by the step, the file is new to Cargo on every run, and a
+    crate the commit did not change rebuilds: the gate stops
     that as an unexpected rebuild. That is the app's to fix. Generated into
     OUT_DIR by a build script, it is Cargo's own product, and a commit compiles
     only the crates it changed (10 December 2026)."""
