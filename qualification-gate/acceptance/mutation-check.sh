@@ -71,7 +71,7 @@ mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& c
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
 mutate one-job-at-a-time broker.go 's/^\t\troom, _ = roomForAnother(len(running))$/\t\troom = false/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\] = true$/\t\t_ = job/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
-mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& reflect.DeepEqual(want, outputSums(p("artifacts", k)))/_ = want; _ = reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served
+mutate changed-output-served pipeline.go 's/return len(want) > 0 \&\& err == nil \&\& reflect.DeepEqual(want, got)/_, _, _, _ = want, got, err, reflect.DeepEqual; return true/' Integrity.test_a_stored_output_that_was_changed_is_rebuilt_not_served
 mutate step-may-edit-the-commit broker.go 's/^\t\t\tcase len(edited) > 0:$/\t\t\tcase false \&\& len(edited) > 0:/' Integrity.test_a_build_step_that_changes_the_commits_files_fails
 # The consolidation of 5 December 2026: guarantees ported from GPT's and Gemini's gates.
 mutate copy-has-no-git commit.go 's/^\tlinkGit(repo, sha, dest, indexFile)$/\t_ = linkGit/' Consolidation.test_the_gates_copy_answers_git_questions_about_the_commit test_gate.py
@@ -112,6 +112,8 @@ mutate request-ignores-trim pipeline.go 's/} else if lockHeld(trimLock()) {/} el
 mutate trim-ignores-requests trim.go 's/+len(namesIn(p("requests"), ".req.json"))//' TestTrimAndARequestNeverRunTogether unit
 # A dead runner's process group was killed by number alone; after a restart the number can be anyone's.
 mutate group-killed-on-any-boot broker.go 's/pid > 0 \&\& str(state, "boot") == bootID() \&\& groupAlive/pid > 0 \&\& groupAlive/' TestAGroupNumberFromAnotherBootIsNeverKilled unit
+mutate group-killed-when-its-number-is-reused broker.go 's/return at == "" || at == str(state, "leader_start")/_ = at; return true/' TestAGroupNumberReusedOnTheSameBootIsNeverKilled unit
+mutate exited-leaders-group-left-running broker.go 's/return at == "" || at == str(state, "leader_start")/return at == str(state, "leader_start")/' TestAGroupNumberReusedOnTheSameBootIsNeverKilled unit
 # A process that left its step's group (setsid) outlived the step.
 mutate escapees-outlive-the-step proc_unix.go 's/^func (t \*procTree) close() { endEscapees() }$/func (t *procTree) close() {}/' TestAProcessThatLeavesItsStepsGroupEndsWithTheStep unit
 mutate runner-helpers-ended-too proc_linux.go 's/ \&\& f\[3\] != self\[3\]//' TestAProcessThatLeavesItsStepsGroupEndsWithTheStep unit

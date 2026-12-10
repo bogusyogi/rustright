@@ -295,15 +295,7 @@ func targetVoids(root string, marker M, content bool) (void []string, all bool, 
 	return either(all, nil, void), all, changed
 }
 func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
-func outputSums(root string) M {
-	files, err := fileEvidence(root, true)
-	if err != nil {
-		return nil
-	}
-	return files
-}
-
-func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
+func sumsFile(k string) string            { return p("artifacts", k+".sums.json") }
 
 // outputsStored is true only when every declared output is there and every
 // stored file still has the content it was stored with. A stored output
@@ -319,7 +311,8 @@ func outputsStored(k string, outputs []string) bool {
 		}
 	}
 	want := readJSON(sumsFile(k))
-	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k)))
+	got, err := fileEvidence(p("artifacts", k), true)
+	return len(want) > 0 && err == nil && reflect.DeepEqual(want, got)
 }
 
 // holder is the same request, same commit, already waiting or running. Another

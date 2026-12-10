@@ -256,3 +256,18 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
     invalidation, which changes what a refused step leaves), J4 and J6 (as
     above).
   - Production Go is **7,098**. J4 (3) and J6 (3) are left.
+- 10 December: a dead runner's step is now ended by its process group number
+  only while that group is still the step's. On the same boot the number is
+  free again once the group has ended, and a new process can lead a group under
+  it. The gate records the leader's start time (from `ps`) with the number; a
+  live leader with another start time is someone else's, and is left alone.
+  Once the leader has exited, what it left in its group is still ended. +8
+  (`stepGroup`, `leaderStart`, broker.go). Test
+  `TestAGroupNumberReusedOnTheSameBootIsNeverKilled`; mutations
+  `group-killed-when-its-number-is-reused` and `exited-leaders-group-left-running`.
+  `ps` gives the start time to the second, so a reuse inside the same second is
+  not told apart.
+  - Paid for by J4: `outputSums` turned a read error into nil for its two
+    callers, which now read `fileEvidence` and its error themselves (-7). The
+    mutation `changed-output-served` is re-pointed to the new line.
+  - Production Go is **7,099**. J6 (3) is left.

@@ -150,8 +150,8 @@ func copyOutputs(target string, step planStep, since time.Time, products func() 
 			return fmt.Sprintf("could not store output %s: %v", rel, err)
 		}
 	}
-	sums := outputSums(destRoot)
-	if sums == nil {
+	sums, err := fileEvidence(destRoot, true)
+	if err != nil {
 		return "could not read declared outputs"
 	}
 	if err := writeJSON(sumsFile(step.Key), sums); err != nil {
@@ -304,7 +304,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		delete(testEnv, "CARGO_MAKEFLAGS")
 		delete(testEnv, "GATE_LEASE")
 		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, func(pid int) {
-			marker["step_pid"], marker["boot"] = pid, bootID()
+			marker["step_pid"], marker["boot"], marker["leader_start"] = pid, bootID(), leaderStart(pid)
 			_ = writeJSON(testingPath(id), marker)
 		})...)
 	} else {
@@ -570,7 +570,7 @@ func runJob(jobID string) int {
 	}
 	notePid := func(pid int) {
 		if !given {
-			state["step_pid"], state["boot"] = pid, bootID()
+			state["step_pid"], state["boot"], state["leader_start"] = pid, bootID(), leaderStart(pid)
 			_ = writeJSON(runningFile(jobID), state)
 		}
 	}
@@ -812,8 +812,16 @@ func brokerServe() int {
 }
 
 // stepGroup is the process group a dead runner's step left, if it is still
-// there and of this boot: after a restart its number can belong to anything.
+// there and its own: recorded on this boot, and led, while its leader lives,
+// by the process that started then. Numbers are reused, across and within boots.
 func stepGroup(state M) int {
 	pid, _ := num(state, "step_pid")
-	return either(pid > 0 && str(state, "boot") == bootID() && groupAlive(int(pid)), int(pid), 0)
+	ours := func() bool { at := leaderStart(int(pid)); return at == "" || at == str(state, "leader_start") }
+	return either(pid > 0 && str(state, "boot") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)
+}
+
+// leaderStart is when process pid started, as ps gives it; "" once it has exited.
+func leaderStart(pid int) string {
+	out, _ := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	return strings.TrimSpace(string(out))
 }
