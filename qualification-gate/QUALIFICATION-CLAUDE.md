@@ -191,6 +191,39 @@ than thin LTO; with more cores that order may differ.
 How fast each program runs was not measured; the app does too little for
 that to mean anything. The owner chose Cargo's default on 10 December.
 
+## The build chain, measured (10 December, CI run 48586948462)
+
+`bench/chain.py`, plain Cargo on the qualification app, fresh checkout and
+empty target for each line. Seconds for clippy, the tests' programs and the
+build of all three workspaces. It decides nothing; nothing here is adopted yet.
+
+| | Linux, 4 cores | Windows, 4 cores | macOS, 3 cores |
+|---|---:|---:|---:|
+| First build, as the standard has it (clippy, then compile) | 42.4 | 74.5 | 64.8 |
+| of which clippy | 16.0 | 28.1 | 25.0 |
+| First build in one pass (clippy's compiler does the compile) | 33.5 | 58.7 | 63.0 |
+| The same commit in a second folder, no cache | 42.4 | 74.5 | 64.8 |
+| ... behind sccache | 27.5 | 54.4 | 53.2 |
+| ... behind kache | 8.1 | 32.1 | 14.9 |
+| First build with another linker (mold, lld-link, lld) | 42.9 | 72.7 | 65.0 |
+
+- **Check against compile.** Clippy is 38% of a first build and shares nothing
+  with the compile. In one pass the same lint is still refused; the first build
+  is 21% shorter on Linux and Windows. macOS showed 3%, on a runner whose
+  timings varied widely in this run (its sccache first build took 91 s).
+- **Caches.** sccache saves the least everywhere. kache saves most on Linux and
+  macOS; on Windows it does not cache programs. The gate's own reuse, in the
+  race of the same run with more steps in each request, built a second app in
+  22.7 s against 102.6 s (Windows) and 16.9 s against 91.7 s (macOS): the same
+  or better than kache, with no second cache and no second key.
+- **Linkers.** No difference outside the noise on this app, whose programs are
+  small. It says nothing about an app with a large program.
+- **Blaze** (indexable-inc/blaze) was read, not run: it builds with its own
+  nightly toolchain, keeps the project in memory to patch edited functions
+  into a running debug build, and does not support Windows in CI. That is a
+  developer's edit loop, not a release build from a commit (D7, the pinned
+  toolchain).
+
 ## What the lab found at the starting commit
 
 `58fb676`, 20 seeds of 10 events each, on Linux with two cores, 219 findings:
