@@ -55,7 +55,7 @@ standardisation I asked for."
 | A2 | The standard check in `checks` (as the floor entry once R5 is done). | Rev 5, F3 |
 | A3 | `"ci": {"workflow": ..., "ref": ...}` in `gate.json`, and a workflow with no push or pull-request trigger that takes the commit as input. Public repositories only. | The third command. The owner: "no push will create a CI, but that has to be implemented first": the dispatch path is proven on a repository before its push trigger is removed. |
 | A4 | No step compiles twice: no `cargo check` beside clippy; no `cargo build` inside `b` and again in `build`; test steps pass `--lib --bins --tests` so they compile nothing. Where the owner's one-pass switch is on, no clippy step at all. | Measured: clippy is 38% of a first build and shares nothing with the compile. *(Gemini)* names playright's duplicated build and rightpass's clippy after two builds. |
-| A5 | HeardRight: a patch for A1 and A2 was written on 10 December and not pushed (its AGENTS.md needs the owner's approval for pushes). | Kept as a patch only |
+| A5 | HeardRight: a patch for A1 and A2 was written on 10 December and not pushed (its AGENTS.md needs the owner's approval for pushes). Brought up to the standard as it is on 11 December (the floor entry in place of a copy of the check; Cargo's default release profile; `reads` on every check and step; a setup step with `reads` and `outputs`) and held to `gate-standard`: "app standard: met". Not built through the gate: a HeardRight build also needs the owner's approval. | Kept as a patch only; the owner has the file |
 
 Candidates measured or proposed, not adopted: a faster linker on Windows
 (`lld-link`; no difference on the small qualification app here, 20 to 40% on
