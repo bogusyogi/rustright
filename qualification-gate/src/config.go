@@ -420,7 +420,9 @@ func parseConfig(text, name string) (*Config, error) {
 	}
 	if ci, ok := raw["ci"].(map[string]any); raw["ci"] != nil {
 		cfg.CI = &CI{Workflow: str(ci, "workflow"), Ref: either(str(ci, "ref") != "", str(ci, "ref"), "main")}
-		if !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || strings.ContainsAny(cfg.CI.Ref, " \t") || len(ci) > 2 {
+		delete(ci, "workflow") // what is left is a key the gate does not know
+		delete(ci, "ref")
+		if !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, "..") || len(ci) > 0 {
 			problems = append(problems, "'ci' must be {\"workflow\": \"<file>.yml\", \"ref\": \"<branch>\"}")
 		}
 	}
@@ -569,12 +571,10 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 // floorKey marks the standard check among the ids seen; no id has a NUL.
 const floorKey = "\x00standard"
 
-// applyFloor holds a step list to this machine's standard check (Rev 5, F3):
-// <GATE_HOME>/floor.json, {"cmd": [words], "sha256": [digests]}, pins the
-// shared Class A check every list must run, the words it runs with, and the
-// SHA-256 of its first programs, which must be absolute paths. A list that
-// leaves the standard check out is refused before anything runs; the list
-// cannot change its command, flags or scope. With no floor.json, nothing is
+// applyFloor holds a step list to this machine's standard check (Rev 5, F3): <GATE_HOME>/floor.json,
+// {"cmd": [words], "sha256": [digests]}, pins the shared Class A check every list must run, the words it runs
+// with, and the SHA-256 of its first programs, which must be absolute paths. A list that leaves it out is refused
+// before anything runs; the list cannot change its command, flags or scope. With no floor.json, nothing is
 // required, and gate doctor says so.
 func applyFloor(cfg *Config) error {
 	var std *Check

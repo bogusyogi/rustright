@@ -675,7 +675,7 @@ func cmdCI(args []string) int {
 // sayDispatch tells a person what the third command did about CI.
 func sayDispatch(quiet bool, status, workflow, reason string) {
 	if !quiet && status != "" {
-		fmt.Printf("CI: %s  %s%s\n", status, workflow, either(reason != "", "  ("+reason+")", ""))
+		fmt.Println("CI: " + status + "  " + workflow + either(reason != "", "  ("+reason+")", ""))
 	}
 }
 

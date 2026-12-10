@@ -133,7 +133,10 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	defer remove(witness)
 	c := shellCommand(cmd)
-	if w := words(cmd); direct && w != nil {
+	if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one
+		fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")
+		return 127, since(), false
+	} else if direct {
 		c = exec.Command(w[0], w[1:]...)
 		quiet(c)
 	}

@@ -53,7 +53,7 @@ class Skip(Exception):
 
 def base_env(**more):
     env = {k: v for k, v in os.environ.items() if k.upper() not in CLEAN and not k.upper().startswith("CARGO_PROFILE_")}
-    env.update(CARGO_NET_OFFLINE="true", GIT_AUTHOR_NAME="chain", GIT_AUTHOR_EMAIL="chain@example.invalid",
+    env.update(RUSTC_WRAPPER="", CARGO_NET_OFFLINE="true", GIT_AUTHOR_NAME="chain", GIT_AUTHOR_EMAIL="chain@example.invalid",
                GIT_COMMITTER_NAME="chain", GIT_COMMITTER_EMAIL="chain@example.invalid")
     env.update(more)
     return env

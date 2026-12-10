@@ -224,12 +224,14 @@ func threeCommits(t *testing.T, files map[string]string, standin bool, steps map
 			t.Fatalf("commit %d, the same request again: %v", n, again)
 		}
 		last = results[0]
-	}
-	// what the gate's own doing rebuilt is accounted for: nothing is noted as unexplained
-	for _, s := range last["steps"].([]any) {
-		if cache, _ := s.(map[string]any)["cache"].(map[string]any); cache != nil {
-			if noted, _ := cache["unexpected"].([]any); len(noted) != 0 {
-				t.Fatalf("the audit noted a rebuild the gate itself caused: %v", s)
+		// What the gate's own doing rebuilt is accounted for: nothing is noted as unexplained, for any of the
+		// commits. (Until 11 December only the last was looked at, and the audit forgot its marks after a noted
+		// rebuild, so the third commit was silent whatever the second had found: Gemini's review, finding 3.)
+		for _, s := range last["steps"].([]any) {
+			if cache, _ := s.(map[string]any)["cache"].(map[string]any); cache != nil {
+				if noted, _ := cache["unexpected"].([]any); len(noted) != 0 {
+					t.Fatalf("commit %d: the audit noted a rebuild the gate itself caused: %v", n, s)
+				}
 			}
 		}
 	}

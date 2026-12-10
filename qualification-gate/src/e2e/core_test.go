@@ -293,7 +293,7 @@ func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 			{
 				"id": "ws1", "dir": "ws1", "reads": []string{"ws1"},
 				"b":     []string{stepCmd("step", b.ledger, "ws1-b", "src.txt", "0.05")},
-				"tests": []string{stepCmd("step", b.ledger, "ws1-test", "src.txt", "3.0")},
+				"tests": []string{stepCmd("step", b.ledger, "ws1-test", "src.txt", "8.0")},
 			},
 			{
 				"id": "ws2", "dir": "ws2", "reads": []string{"ws2"},

@@ -280,9 +280,8 @@ func auditReview(base, src, repo, sha string, ws *Workspace, step planStep, want
 		}
 		noteAnomalyGitHub(repo, sha, ws.ID, step.Name, jobID, anomalyKey, surprises)
 	}
-	if len(surprises) > 0 {
-		marks = M{}
-	} else if delete(marks, ident); passed {
+	// A step that passed is the next one's comparison, whatever was noted of it (row 1): noted every time.
+	if delete(marks, ident); passed {
 		marks[ident] = readJournal(base).Seq
 	}
 	_ = writeJSON(marksPath, marks)

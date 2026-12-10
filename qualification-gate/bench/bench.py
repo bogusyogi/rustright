@@ -77,7 +77,9 @@ class Bench:
 
     def env(self, **more):
         env = {k: v for k, v in os.environ.items() if k.upper() not in CLEAN and not k.upper().startswith("CARGO_PROFILE_")}
-        env.update(CARGO_NET_OFFLINE="true", GIT_AUTHOR_NAME="bench", GIT_AUTHOR_EMAIL="bench@example.invalid",
+        # An empty RUSTC_WRAPPER is Cargo's own way to say "no wrapper", over its config: on a machine where
+        # `gate standin block` wrote one into ~/.cargo/config.toml, plain Cargo here is still plain (the Dell, 11 December).
+        env.update(RUSTC_WRAPPER="", CARGO_NET_OFFLINE="true", GIT_AUTHOR_NAME="bench", GIT_AUTHOR_EMAIL="bench@example.invalid",
                    GIT_COMMITTER_NAME="bench", GIT_COMMITTER_EMAIL="bench@example.invalid", GIT_CONFIG_NOSYSTEM="1")
         env.update(more)
         return env

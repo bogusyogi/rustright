@@ -236,13 +236,13 @@
   "file": "audit.go",
   "changes": [
    {
-    "old": "\t} else if delete(marks, ident); passed {",
-    "new": "\t} else if passed {"
+    "old": "\tif delete(marks, ident); passed {",
+    "new": "\tif passed {"
    }
   ],
   "where": "unit",
   "tests": [
-   "TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise"
+   "TestTheAuditNotesARebuildThatKeepsHappeningEveryTime"
   ]
  },
  {
@@ -1048,8 +1048,8 @@
   "file": "run.go",
   "changes": [
    {
-    "old": "\tif w := words(cmd); direct && w != nil {",
-    "new": "\tif w := words(cmd); false && direct && w != nil {"
+    "old": "\t} else if direct {",
+    "new": "\t} else if false && direct {"
    }
   ],
   "where": "e2e",
@@ -2141,5 +2141,111 @@
    "TestConsolidationTheThirdCommandSaysWhatItDidAboutCI"
   ],
   "why": "11 December 2026: after `--to ci` the plain answer said nothing of CI, started or refused."
+ },
+ {
+  "name": "ci-ref-any-text",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, \"..\") || len(ci) > 0 {",
+    "new": "\t\tif !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || strings.ContainsAny(cfg.CI.Ref, \" \\t\") || len(ci) > 0 {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheCIRefIsABranchNameAndCIHasNoOtherKey"
+  ],
+  "why": "Gemini's review of b7fa939 (rustright#15), 11 December 2026. Finding 1: the ref a commit names for CI is put into a command; it was held only to having no space."
+ },
+ {
+  "name": "ci-takes-unknown-keys",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, \"..\") || len(ci) > 0 {",
+    "new": "\t\tif !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, \"..\") {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheCIRefIsABranchNameAndCIHasNoOtherKey"
+  ],
+  "why": "Gemini's review of b7fa939 (rustright#15), 11 December 2026. Finding 1: a key in \"ci\" the gate does not know."
+ },
+ {
+  "name": "shell-behind-a-command-run-without-one",
+  "file": "run.go",
+  "changes": [
+   {
+    "old": "\tif w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one\n\t\tfmt.Fprintln(out, \"not plain words: this command is run without a shell, and is not run at all\")\n\t\treturn 127, since(), false\n\t} else if direct {",
+    "new": "\tif w := words(cmd); direct && w != nil {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestACommandRunWithoutAShellIsNeverGivenToOne"
+  ],
+  "why": "Gemini's review of b7fa939 (rustright#15), 11 December 2026. Finding 1: a command to run without a shell that was not plain words was given to a shell, with the gate's own environment."
+ },
+ {
+  "name": "setup-file-known-by-its-stamp",
+  "file": "setup.go",
+  "changes": [
+   {
+    "old": "\t\t\tcase info.Mode().IsRegular() && path == root:",
+    "new": "\t\t\tcase false && info.Mode().IsRegular() && path == root:"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestSetupOutputsAFileByContentAFolderByWhatIsInItAndNothingLeftOut"
+  ],
+  "why": "Gemini's review of b7fa939 (rustright#15), 11 December 2026. Finding 2 (row 11): a declared file is known by its content."
+ },
+ {
+  "name": "setup-folder-may-hold-a-pipe",
+  "file": "setup.go",
+  "changes": [
+   {
+    "old": "\t\t\tcase !info.IsDir():",
+    "new": "\t\t\tcase false:"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestSetupOutputsAFileByContentAFolderByWhatIsInItAndNothingLeftOut"
+  ],
+  "why": "Gemini's review of b7fa939 (rustright#15), 11 December 2026. Finding 2: what is not a file, a folder or a link has no evidence (Unix: a pipe)."
+ },
+ {
+  "name": "audit-forgets-after-a-noted-rebuild",
+  "file": "audit.go",
+  "changes": [
+   {
+    "old": "\tif delete(marks, ident); passed {",
+    "new": "\tif len(surprises) > 0 {\n\t\tmarks = M{}\n\t} else if delete(marks, ident); passed {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheAuditNotesARebuildThatKeepsHappeningEveryTime"
+  ],
+  "why": "Gemini's review of b7fa939 (rustright#15), 11 December 2026. Finding 3: the audit wiped its marks after a rebuild it noted, so the same rebuild in the next run was a first pass and was not noted."
+ },
+ {
+  "name": "new-commit-not-expected",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\trewritten = append(rewritten, \".git/HEAD\", \"GATE_COMMIT\")",
+    "new": "\t\t_ = rewritten"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestRebuildsWithoutTheStandInTheAuditAfterTheStepLetsItThroughToo"
+  ],
+  "expect": "the audit noted a rebuild the gate itself caused",
+  "why": "Taken out on 10 December when the merged gate no longer showed it caught; restored 11 December with finding 3 fixed and the test looking at every commit."
  }
 ]

@@ -96,6 +96,31 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 	if !strings.Contains(said, "not the standard check") {
 		t.Fatalf("the failure does not say the program is not the one pinned: %q", said)
 	}
+
+	// The other way round (Gemini's review of b7fa939): pinned as it is, then its bytes changed on the disk.
+	pin("", "check", b.ledger, "floor")
+	if code, reply = b.ciJSON("build"); code != 0 || floorRuns(b) != 3 {
+		t.Fatalf("pinned as it is: %d %v, floor ran %d times", code, reply["status"], floorRuns(b))
+	}
+	if f, err := os.OpenFile(program, os.O_APPEND|os.O_WRONLY, 0o755); err != nil {
+		t.Fatal(err)
+	} else {
+		_, _ = f.WriteString("changed after it was pinned")
+		_ = f.Close()
+	}
+	b.write("ws1/src.txt", "ws1 changed again\n")
+	b.commit("one more commit")
+	steps = len(b.ledgerEvents("step"))
+	code, reply = b.ciJSON("build")
+	exit := -1.0
+	for _, c := range reply["class_a"].(map[string]any)["checks"].([]any) {
+		if check := c.(map[string]any); check["id"] == "standard" {
+			exit, _ = check["exit"].(float64)
+		}
+	}
+	if code == 0 || reply["status"] != "class-a-failed" || exit != 126 || floorRuns(b) != 3 || len(b.ledgerEvents("step")) != steps {
+		t.Fatalf("a floor program changed after it was pinned: %d %v, exit %v, floor ran %d times", code, reply["status"], exit, floorRuns(b))
+	}
 }
 
 func TestFloorTheCommitsListIsInForceAndACommitWithoutOneIsRefused(t *testing.T) {

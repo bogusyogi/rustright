@@ -168,7 +168,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	// Seed a pending record in GATE_HOME/dispatches/<rkey>/<sha2>/<tree2>-ci.yml.json
 	_, vout, _ := b.gate("verdict-path", b.repo)
 	rkey := filepath.Base(filepath.Dir(strings.TrimSpace(vout)))
-	pendPath := filepath.Join(b.home, "dispatches", rkey, sha2, tree2+"-ci.yml.json")
+	pendPath := filepath.Join(b.home, "dispatches", rkey, sha2, tree2+"-ci.yml-0d6e4079.json") // the workflow, and the first of the SHA-256 of its ref, "main"
 	_ = os.MkdirAll(filepath.Dir(pendPath), 0o755)
 	_ = os.WriteFile(pendPath, []byte(`{"status":"pending","run_id":"prev-unknown","commit":"`+sha2+`","tree":"`+tree2+`","workflow":"ci.yml"}`), 0o644)
 

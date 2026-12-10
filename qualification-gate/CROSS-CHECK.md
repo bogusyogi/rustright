@@ -72,27 +72,59 @@ own branch. Read from commit subjects and the code they name; not run here.
 
 ## 3. Left open for the owner or the consolidation
 
-- **The line cap.** Rev 5 keeps G7's 7,100. The merged gate is 7,170 and its
-  test allows 7,200. The owner told this branch the cap does not apply to it;
-  Gemini held to 7,100. One number is needed.
+- **The line cap.** Rev 5 keeps G7's 7,100. The gate is 7,202 lines after
+  the review's fixes and its test allows 7,250, raised on purpose on 11
+  December with the reason written beside it. The owner told this branch the
+  cap does not apply to it; Gemini holds 7,100 for the merge to `main` and
+  says about 75 lines of comment would get there. One number is needed.
 - **Rev 5 and row 1 disagree.** Rev 5 says D15 "still stops an unexpected
   cache miss". The owner's row 1 lets the build go on. Rev 5 needs the
   amendment before it is accepted as written.
 - **Section 2** above: which of those the one gate takes.
-- **One guard this branch held that the merged gate no longer shows.** The
-  mutation `cargo-copies-stamped-sample` (Cargo's copies of its own products
-  judged by their time, rustright#5) made the sample's identical second run
-  build again on this branch; on the merged gate the sample passes with the
-  mutation in. Either the fault cannot arise there or the sample no longer
-  reaches it. Not settled; the mutation is taken out of the script and named
-  here.
-- **A rebuild the audit may not see.** The mutation `new-commit-not-expected`
-  makes the gate forget that it moved `.git/HEAD` and `GATE_COMMIT`. On this
-  branch the audit then named the rebuilt crate as unexplained. On the merged
-  gate, with no stand-in installed, the step shows two crates compiled and
-  none reused, and nothing is noted. Under row 1 this costs a line in the log,
-  not a wrong build, but the log is now the only signal: for Gemini's review.
-  The mutation is taken out of the script and named here.
+- **The two mutations that were taken out, answered by Gemini's review.**
+  `cargo-copies-stamped-sample`: not a fault of the gate. The sample's step
+  list lost the redundant `cargo build --examples` in its tests, so the
+  sample no longer makes Cargo copy an example again; the guard itself is
+  held by `TestStandInAWarmRepeatCompilesNothingAfterCargoCopiesAnExampleAgain`
+  and its mutation `cargo-copies-stamped`. `new-commit-not-expected`: a real
+  fault, finding 3 below; the mutation is back and is caught.
+- **Gemini's review of `b7fa939` (rustright#15, 11 December): three blocking
+  findings, all fixed.** Each has a test and mutations that hold it
+  (`src/review_b7fa939_test.go`, and the tests named).
+  1. *A commit could run a command with the gate's own environment.* The
+     ref a step list names for CI was held only to having no space, and a
+     command that was to run without a shell was given to one when it was
+     not plain words; `"ref": "a\"b;whoami"` ran `whoami` with `GH_TOKEN`
+     in reach. Now the ref is a branch name (`^[A-Za-z0-9._/][A-Za-z0-9._/-]*$`,
+     no `..`), `"ci"` takes no key but `workflow` and `ref`, and a command
+     to run without a shell that is not plain words is not run at all (exit
+     127). The last also covers the standard check and signing steps.
+  2. *Row 11 was not what was built.* A setup folder's files were still
+     read byte by byte, folders named as Cargo's own (`deps`, `tmp`,
+     `build`) were left out of it, and an unreadable file was passed over.
+     `setupOutputs` now has its own walk: a declared file by content and
+     mode; a folder by the size, time and mode of everything in it, nothing
+     left out and nothing opened; a link by where it points; anything else
+     (a pipe), or a folder that cannot be walked, has no evidence.
+  3. *The audit noted a rebuild that keeps happening only every other
+     time.* After a rebuild it noted, it wiped its marks, a leftover from
+     when a noted rebuild stopped the build, so the next run was a "first
+     pass". A step that passed is now always the next run's comparison.
+     This is why `new-commit-not-expected` had looked uncaught: the test
+     looked only at the third commit. It now looks at every commit.
+
+  Also from the review: a floor program whose bytes change after it is
+  pinned fails Class A with exit 126 before it runs (a case added to
+  `TestFloorRunsAsPinnedAndAChangedProgramFailsClassA`); a changed pin is
+  given as why a stored pass was not used; the dispatch record carries the
+  ref and is kept by it. From the Dell: the lab, the race and the chain
+  measurement set an empty `RUSTC_WRAPPER`, Cargo's own "no wrapper", so
+  plain Cargo is plain on a machine where `gate standin block` is in force;
+  the qualification app's pinned toolchain names `rustfmt` and `clippy`;
+  and `TestCoreTestsOutsideBrokerCancelAndTrim` has eight seconds where it
+  had three. Issues #6 to #14 on this repository were opened by this
+  branch's own tests before the merge kept Gemini's guard; they are closed
+  as noise.
 - **Two faults in the plain answer of the merged gate, fixed 11 December.**
   `gate ci` said "Class A: 0 checks, 0 cached, 0 ran, 0 failed" above the
   check it had run (`cli.go` read the counts as a map; inside `gate ci` they
@@ -100,8 +132,8 @@ own branch. Read from commit subjects and the code they name; not run here.
   nor `gate run` said whether CI was started or refused. Both now say it
   ("CI: dispatched  <workflow>", or "CI: refused" with the reason); the
   `--json` answers were right and are unchanged. Fourteen lines of `cli.go`,
-  each held by a test and a mutation. These are the only changes to the
-  gate's source since `b7fa939`.
+  each held by a test and a mutation. These and the review's fixes above are
+  the only changes to the gate's source since `b7fa939`.
 - **CI asks for one Windows machine and one Mac (11 December).** The
   workflow had five jobs a system. On run 48640115112 GitHub placed one of
   the five Mac jobs and cancelled the other four after fifteen minutes

@@ -3,21 +3,38 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 )
 
-// Setup outputs are not Cargo targets: do not apply Cargo's scratch/copy
-// exclusions to arbitrary generated files. A missing or unreadable output
-// has no evidence. Use Lstat-based fileEvidence so FIFOs are never opened.
+// setupOutputs is the evidence of each declared setup output (row 11): a file by content and mode; a folder by the
+// size, time and mode of all in it, nothing left out or opened. Missing, unwalkable or not files and links: none.
 func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
-		path := filepath.Join(cwd, filepath.FromSlash(rel))
-		// A file by its content; a folder by the size, time and mode of every file in it (the owner's row 11:
-		// reading a large folder's every byte on each request costs more than it guards).
-		if files, err := fileEvidence(path, !isDir(path)); err == nil {
+		root, files := filepath.Join(cwd, filepath.FromSlash(rel)), M{}
+		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			at, _ := filepath.Rel(root, path)
+			switch link, linkErr := os.Readlink(path); {
+			case info.Mode()&os.ModeSymlink != 0 && linkErr == nil:
+				files[filepath.ToSlash(at)] = "link to " + link
+			case info.Mode().IsRegular() && path == root:
+				if files[at] = fileDigest(path) + ":" + info.Mode().String(); strings.HasPrefix(str(files, at), ":") {
+					return fmt.Errorf("%s could not be read", rel)
+				}
+			case info.Mode().IsRegular():
+				files[filepath.ToSlash(at)] = fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
+			case !info.IsDir():
+				return fmt.Errorf("%s is not a file, a folder or a link", path)
+			}
+			return nil
+		})
+		if err == nil {
 			found[rel] = digestOf(files)
 		}
 	}

@@ -1516,10 +1516,11 @@ func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
 	}
 }
 
-// A step that failed, or a run that found a surprise, leaves no mark to
-// check the next run against, and logs the structured anomaly to
+// A step that failed leaves no mark to check the next run against. A step that passed is the next run's
+// comparison even when a rebuild in it was noted: the build went on (row 1), so a rebuild that keeps happening is
+// noted every time, not every other time (Gemini's review of b7fa939, finding 3). The anomaly is logged to
 // logs/cache-anomalies.jsonl without failing the build.
-func TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise(t *testing.T) {
+func TestTheAuditNotesARebuildThatKeepsHappeningEveryTime(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	_ = os.MkdirAll(p("logs"), 0o755)
 	base, src := t.TempDir(), t.TempDir()
@@ -1547,8 +1548,12 @@ func TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise(t *testing.T) {
 	if len(objs(found["unexpected"])) == 0 {
 		t.Fatal("a rebuild nothing accounts for went unnoticed")
 	}
-	if marked(check) || marked(build) {
-		t.Fatal("a surprise leaves marks, so the next run is not let through")
+	if !marked(check) || marked(build) {
+		t.Fatal("a step that passed with a rebuild noted must still be what the next run is compared with")
+	}
+	again := auditReview(base, src, "/repo", "deadbeef", ws, check, expected(base, ws, check), compiled, true, "j")
+	if len(objs(again["unexpected"])) == 0 {
+		t.Fatal("the same unaccounted rebuild in the very next run went unnoticed")
 	}
 	raw := strings.TrimSpace(readText(p("logs", "cache-anomalies.jsonl")))
 	if !strings.Contains(raw, `"lost v0.3.0"`) || !strings.Contains(raw, `"deadbeef"`) || !strings.Contains(raw, `"bogusyogi/rustright"`) || !strings.Contains(raw, `"anomaly_key"`) {

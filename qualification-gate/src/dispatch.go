@@ -19,6 +19,7 @@ const (
 
 var (
 	validWorkflowName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.(yml|yaml)$`)
+	validRef          = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]*$`) // a branch name: no flag, nothing a shell reads
 	githubSlug        = regexp.MustCompile(`github\.com[:/]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 )
 
@@ -74,6 +75,7 @@ type DispatchRecord struct {
 	Commit     string   `json:"commit"`
 	Tree       string   `json:"tree"`
 	Workflow   string   `json:"workflow"`
+	Ref        string   `json:"ref,omitempty"`
 	Workspaces []string `json:"workspaces,omitempty"`
 	Seconds    float64  `json:"seconds,omitempty"`
 	ExitCode   int      `json:"exit_code,omitempty"`
@@ -118,7 +120,7 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "commit is not on GitHub yet: push it, then run --to ci again"}
 		}
 	}
-	recordPath := p("dispatches", rkey, sha, tree+"-"+wf+".json")
+	recordPath := p("dispatches", rkey, sha, tree+"-"+wf+"-"+sha256Hex([]byte(ref))[:8]+".json")
 	var existing DispatchRecord
 	if readJSONInto(recordPath, &existing) && (existing.Status == "dispatched" || existing.Status == "pending") {
 		existing.Reused = existing.Status == "dispatched"
@@ -129,20 +131,18 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	}
 	runID := newID()
 	logPath := p("logs", "dispatch", rkey, sha[:min(len(sha), 12)], runID+".log")
-	rec := DispatchRecord{Status: "pending", RunID: runID, Commit: sha, Tree: tree, Workflow: wf, Workspaces: workspaces, Log: logPath, WrittenAt: now()}
+	rec := DispatchRecord{Status: "pending", RunID: runID, Commit: sha, Tree: tree, Workflow: wf, Ref: ref, Workspaces: workspaces, Log: logPath, WrittenAt: now()}
 	if err := writeJSON(recordPath, rec); err != nil {
 		rec.Status, rec.Reason = "fail", "could not persist pending dispatch record: "+err.Error()
 		return rec
 	}
-	// The workflow is started on the ref the step list names, and told what the gate passed: the request, the
-	// commit and its tree. gh is given this process's environment, as the gate's other questions to GitHub are.
+	// Started on the ref the list names, and told what the gate passed. gh is given this process's environment.
 	cmd := fmt.Sprintf("gh workflow run %s%s --ref %s -f request_id=%s -f expected_sha=%s -f expected_tree=%s", wf,
 		either(slug != "", " --repo "+slug, ""), ref, runID, sha, tree)
 	env := Env{}
 	for _, kv := range os.Environ() {
-		if name, value, ok := strings.Cut(kv, "="); ok {
-			env[name] = value
-		}
+		name, value, _ := strings.Cut(kv, "=")
+		env[name] = value
 	}
 	env = env.with("GATE_REPO", repo, "GATE_COMMIT", sha, "GATE_TREE", tree, "GATE_RUN_ID", runID, "GATE_WORKSPACE", strings.Join(workspaces, ","))
 	code, seconds, timedOut := runLogged(cmd, true, repo, env, logPath, ciDispatchTimeoutS, nil)

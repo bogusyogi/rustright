@@ -563,9 +563,10 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 					cacheNote("files", check.ID, check.Cmd, compact(item.others), item.extra)
 				}
 			} else {
-				entry["why"] = whyMissed("check", check.ID, check.Cmd, item.inputs, item.extra)
+				pinned := strings.Join(append([]string{check.Cmd}, check.Pins...), "\x00") // a changed pin is a changed command
+				entry["why"] = whyMissed("check", check.ID, pinned, item.inputs, item.extra)
 				if passed {
-					cachePut(item.key, "check", check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
+					cachePut(item.key, "check", check.ID, sha, "", got.seconds, pinned, item.inputs, item.extra)
 				}
 			}
 			if files := edited[check.ID]; files != nil {
