@@ -210,6 +210,9 @@ func TestConsolidationGateCIRunsOneRequestToItsEndWithAGateOfItsOwn(t *testing.T
 	if code != 0 || !strings.Contains(out, "pass") || stepLabels(b) != "[ws1-b ws1-build]" {
 		t.Fatalf("gate ci: %d %s%s; ran %s", code, out, errOut, stepLabels(b))
 	}
+	if !strings.Contains(out, "Class A: 3 checks, 0 cached, 3 ran, 0 failed") { // found 11 December: it counted none
+		t.Fatalf("the plain answer does not count the checks that ran:\n%s", out)
+	}
 	for _, lock := range []string{"gate.lock", "broker.lock"} { // both stopped again
 		release, free := holdLock(filepath.Join(b.home, "state", lock))
 		if !free {
@@ -228,6 +231,37 @@ func TestConsolidationGateCIRunsOneRequestToItsEndWithAGateOfItsOwn(t *testing.T
 	b.startServices()
 	if code, out, errOut = b.gate("ci", b.repo, "--to", "check"); code != 3 || !strings.Contains(out+errOut, "already running") {
 		t.Fatalf("gate ci beside a running gate: %d %s%s", code, out, errOut)
+	}
+}
+
+func TestConsolidationTheThirdCommandSaysWhatItDidAboutCI(t *testing.T) {
+	// Found 11 December: after `--to ci` the plain answer said nothing of CI, started or refused.
+	b := newBox(t)
+	ghDir, _ := b.installMockGH()
+	b.write("app/a.txt", "1\n")
+	b.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
+	})
+	b.commit("green")
+	b.git("remote", "add", "origin", "https://github.com/example/app.git") // a repository GitHub would know
+	unpushed := filepath.Join(ghDir, "gh-unpushed")
+	_ = os.WriteFile(unpushed, nil, 0o644)
+	code, out, errOut := b.gate("ci", b.repo, "--to", "ci")
+	if code == 0 || !strings.Contains(out, "CI: refused  ci.yml  (commit is not on GitHub yet") {
+		t.Fatalf("gate ci --to ci for a commit that is not pushed: %d\n%s%s", code, out, errOut)
+	}
+	_ = os.Remove(unpushed)
+	if code, out, errOut = b.gate("ci", b.repo, "--to", "ci"); code != 0 || !strings.Contains(out, "CI: dispatched  ci.yml") {
+		t.Fatalf("gate ci --to ci: %d\n%s%s", code, out, errOut)
+	}
+	// the same through the services: `gate run --to ci`
+	b.write("app/a.txt", "2\n")
+	b.commit("another")
+	b.startServices()
+	if code, out, errOut = b.gate("run", "--to", "ci", "--timeout", "60"); !strings.Contains(out, "CI: dispatched  ci.yml") {
+		t.Fatalf("gate run --to ci: %d\n%s%s", code, out, errOut)
 	}
 }
 

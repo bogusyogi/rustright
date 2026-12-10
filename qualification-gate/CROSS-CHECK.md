@@ -93,14 +93,15 @@ own branch. Read from commit subjects and the code they name; not run here.
   none reused, and nothing is noted. Under row 1 this costs a line in the log,
   not a wrong build, but the log is now the only signal: for Gemini's review.
   The mutation is taken out of the script and named here.
-- **`gate ci` counts zero checks in its plain answer.** Found 11 December,
-  taking this repository through its own gate: the line reads "Class A: 0
-  checks, 0 cached, 0 ran, 0 failed" above "ran class-a". The check ran and
-  the `--json` answer has the right counts. `cli.go` reads the counts as a
-  map; inside `gate ci` they are still the `ClassACounts` value, never
-  having been through JSON as they are in `gate run`. One line, plain
-  output only; left for after the review so the source under review does
-  not move.
+- **Two faults in the plain answer of the merged gate, fixed 11 December.**
+  `gate ci` said "Class A: 0 checks, 0 cached, 0 ran, 0 failed" above the
+  check it had run (`cli.go` read the counts as a map; inside `gate ci` they
+  are still the `ClassACounts` value). And after `--to ci` neither `gate ci`
+  nor `gate run` said whether CI was started or refused. Both now say it
+  ("CI: dispatched  <workflow>", or "CI: refused" with the reason); the
+  `--json` answers were right and are unchanged. Fourteen lines of `cli.go`,
+  each held by a test and a mutation. These are the only changes to the
+  gate's source since `b7fa939`.
 - **CI asks for one Windows machine and one Mac (11 December).** The
   workflow had five jobs a system. On run 48640115112 GitHub placed one of
   the five Mac jobs and cancelled the other four after fifteen minutes

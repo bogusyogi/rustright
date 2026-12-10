@@ -190,6 +190,9 @@ func printSteps(steps []M, indent string) {
 
 func printRun(reply M) {
 	status := str(reply, "status")
+	if d, ok := reply["dispatch"].(map[string]any); ok { // `gate run --to ci`: the service asked for CI
+		defer sayDispatch(false, str(d, "status"), str(d, "workflow"), str(d, "reason"))
+	}
 	if c := str(reply, "commit"); c != "" {
 		fmt.Printf("commit %s  %s\n", short(c), str(reply, "repo"))
 	}
@@ -208,6 +211,9 @@ func printRun(reply M) {
 	}
 	if classA, ok := reply["class_a"].(map[string]any); ok {
 		c, _ := classA["counts"].(map[string]any)
+		if typed, ok := classA["counts"].(ClassACounts); ok { // inside `gate ci` the counts have not been through JSON
+			c = map[string]any{"total": typed.Total, "cached": typed.Cached, "ran": typed.Ran, "failed": typed.Failed}
+		}
 		n := func(key string) int { v, _ := num(c, key); return int(v) }
 		seconds, _ := num(classA, "seconds")
 		fmt.Printf("Class A: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n",
@@ -596,6 +602,7 @@ func cmdCI(args []string) int {
 		if wantCI {
 			disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
 			reply["dispatch"] = disp
+			sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
 			if disp.Status != "dispatched" {
 				reply["status"] = disp.Status
 				return final(exitFailed, disp.Status)
@@ -656,12 +663,20 @@ func cmdCI(args []string) int {
 	if worst == exitOK && wantCI {
 		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
 		reply["dispatch"] = disp
+		sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
 		if disp.Status != "dispatched" {
 			reply["status"] = disp.Status
 			return final(exitFailed, disp.Status)
 		}
 	}
 	return final(worst, either(worst == exitOK, "pass", "fail"))
+}
+
+// sayDispatch tells a person what the third command did about CI.
+func sayDispatch(quiet bool, status, workflow, reason string) {
+	if !quiet && status != "" {
+		fmt.Printf("CI: %s  %s%s\n", status, workflow, either(reason != "", "  ("+reason+")", ""))
+	}
 }
 
 func cmdDoctor() int {

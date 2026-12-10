@@ -2110,5 +2110,36 @@
   "tests": [
    "TestFloorRunsAsPinnedAndAChangedProgramFailsClassA"
   ]
+ },
+ {
+  "name": "ci-plain-answer-counts-no-checks",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\tif typed, ok := classA[\"counts\"].(ClassACounts); ok { // inside `gate ci` the counts have not been through JSON",
+    "new": "\t\tif typed, ok := classA[\"counts\"].(ClassACounts); false && ok {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestConsolidationGateCIRunsOneRequestToItsEndWithAGateOfItsOwn"
+  ],
+  "expect": "does not count the checks that ran",
+  "why": "11 December 2026: `gate ci` said \"Class A: 0 checks\" in its plain answer; its counts are a typed value there, never having been through JSON as they are in `gate run`."
+ },
+ {
+  "name": "third-command-silent-about-ci",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\tif !quiet && status != \"\" {",
+    "new": "\tif false && !quiet && status != \"\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestConsolidationTheThirdCommandSaysWhatItDidAboutCI"
+  ],
+  "why": "11 December 2026: after `--to ci` the plain answer said nothing of CI, started or refused."
  }
 ]
