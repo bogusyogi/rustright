@@ -31,7 +31,33 @@ and once with plain Cargo in an ordinary checkout, the same commands and the
 same checks on both sides, and times nothing but the requests. Seconds for
 each request:
 
-RACE-TABLES
+Gate source `254e358`, on the hosted runners. `ci` is the gate in one
+process (`gate ci`), `resident` with its two services running; `plain` is
+plain Cargo with every core, `budget` plain Cargo held to the gate's number of
+compiles (`CARGO_BUILD_JOBS`). Seconds for each request:
+
+| Request | Linux, 4 cores (budget 3) | | | Windows, 4 cores (budget 3) | | | macOS, 3 cores (budget 2) | | |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| | **gate** | plain | budget | **gate** | plain | budget | **gate** | plain | budget |
+| cold: the first build | **31.7** | 40.2 | 44.1 | **82.1** | 102.2 | 113.8 | 84.3 | 83.1 | 108.0 |
+| again: the same commit | **0.02** | 1.37 | 1.38 | **0.25** | 5.00 | 4.91 | **0.08** | 3.47 | 5.05 |
+| docs: only documents changed | **0.02** | 1.37 | 1.40 | **0.26** | 5.02 | 4.92 | **0.07** | 3.30 | 4.95 |
+| leaf: an edit to the program | **1.13** | 2.06 | 2.13 | **5.14** | 6.92 | 7.17 | **3.43** | 5.78 | 6.66 |
+| root: an edit to the library all use | **8.36** | 10.44 | 10.77 | **23.6** | 26.7 | 28.8 | 22.1 | 19.4 | 23.9 |
+| tools: an edit in the second workspace | **1.55** | 2.54 | 2.58 | **6.11** | 7.90 | 7.79 | **3.52** | 5.52 | 7.09 |
+| front: an edit to the frontend | **1.05** | 1.40 | 1.38 | **4.53** | 5.02 | 4.62 | **3.08** | 4.55 | 4.45 |
+| both: an edit in two workspaces | **1.91** | 3.20 | 3.35 | **8.73** | 11.08 | 9.40 | **4.80** | 7.04 | 9.21 |
+| second: another app, same dependencies | **8.44** | 39.95 | 43.57 | **27.5** | 121.7 | 106.7 | **27.8** | 69.6 | 98.6 |
+| **all requests** | **54.1** | 102.5 | 110.6 | **158.3** | 291.5 | 288.1 | **149.2** | 201.7 | 267.9 |
+
+With the services running (`resident`) macOS took 79.4 s cold and 20.1 s for
+the library edit. Hosted runners vary from run to run: plain Cargo's
+library edit on macOS took 17.2, 22.2 and 19.4 s in three runs.
+
+On this machine (Linux, two cores, so a budget of one), at `f8f9b21`: all
+requests 210.6 s through the gate, 237.8 s plain, 424.8 s held to one
+compile; cold 120.2 s against 92.6 s plain, and the library edit 34.9 s
+against 23.8 s.
 
 **Where the gate wins.** A request it has answered before, a commit that
 changes only documents, and any request whose work is already done: it runs
@@ -39,12 +65,14 @@ nothing, where plain Cargo runs every step to find that out. A second app
 with the same dependencies: its crates from crates.io are not compiled
 again (below). An edit in one workspace: the others run nothing.
 
-**Where plain Cargo wins, and why.** On a machine with two cores the gate
-compiles one crate at a time, where plain Cargo uses both: 80% of two cores
-is one (D41). Held to the same number of compiles, plain Cargo took as long
-as the gate or longer on every request (the `budget` column). On four cores
-(budget three) the cold build is even, and every other request is the
-gate's.
+**Where plain Cargo wins, and why.** On Linux and Windows with four cores,
+nowhere. On macOS with three cores the gate may run two compiles at a time,
+because 80% of three is 2.4 (D41); plain Cargo runs three. Where one request
+compiles many crates, the cold build and the edit to the library everything
+uses, that third core is worth more than what the gate saves: 1.5% and 14%.
+On a machine with two cores the budget is one, and plain Cargo wins those two
+requests by more. Held to the gate's number of compiles, plain Cargo was
+slower than the gate on every request on every system.
 
 **What changed for it.**
 
@@ -64,6 +92,17 @@ gate's.
    on the first version.
 3. **Cargo's lock is taken as Cargo takes it,** while copying, so a Cargo that
    starts in that folder meanwhile waits instead of failing (Windows).
+4. **A workspace's first build waits for its repository's** when it shares
+   crates from a registry and nothing on the machine is free to copy from;
+   then it starts with what was compiled. From its second build on it runs
+   beside the others. The owner's answer of 10 December allows this (`DECISIONS.md`).
+   On the Linux runner the cold build went from 42.1 s to 31.7 s.
+5. **The gate asks git less.** A request that ran a job asked git 77 times, a
+   process each, about 50 ms on Windows; now 36. On Windows the edit to the
+   frontend went from 5.7 s (slower than plain Cargo's 4.1 s) to 4.5 s.
+6. **On macOS the stand-in reads the process table once** for each compile,
+   not once for each step up the tree. Every compile goes through the stand-in
+   (the rebuild stop, D15).
 
 **What each app rule is worth.** `STANDARD.md` says what an app does to get
 these results. The race was run again with the app breaking one rule, on the
@@ -96,13 +135,6 @@ than thin LTO; with more cores that order may differ.
 
 How fast each program runs was not measured; the app does too little for
 that to mean anything. The choice is the owner's.
-
-**Not built, because a ruling stands against it.** A repository's very first
-build could go one workspace at a time, so the others start with the first
-one's crates: the `alone` column. On the four-core runner that cold build
-took 44.5 s against 55.3 s together and 55.5 s under plain Cargo. The owner
-ruled on 5 December that workspaces are not run one after the other. It is
-his to say whether a repository's first build is the exception.
 
 ## What the lab found at the starting commit
 
@@ -193,16 +225,21 @@ asked.
 
 | What | Where | Result |
 |---|---|---|
-| The lab, 30 seeds of 10 events, this branch | Linux, two cores, local | see "Results" below |
 | The lab, 40 seeds on Linux, 12 on Windows and macOS | hosted runners (CI job `lab`) | see "Results" below |
+| The race with plain Cargo on the qualification app | hosted runners (CI job `bench`), and here | see "Faster than plain Cargo" above |
 | Unit tests | local, and CI | pass |
-| Acceptance suite, 150 cases | Linux local, and CI on three systems | see "Results" below |
+| Acceptance suite, 154 cases | Linux local, and CI on three systems | see "Results" below |
 | The repository's sample workspace (`sample-app/qualify.py`) | Linux local, and CI on three systems | see "Results" below |
-| Mutation check | Linux local, and CI | see "Results" below |
+| Mutation check | CI | see "Results" below |
 
 ## Results
 
-Gate source as of `5dab3df` (the commits after it change this file only).
+The last full run is at gate source `254e358`: every job green on Linux,
+Windows and macOS. The lab's table below is from `5dab3df` and earlier; at
+`254e358` the lab ran 40 seeds on Linux (budget 3), 12 on Windows (budget 3)
+and 12 on macOS (budget 2), with registry crates in every world and the
+`cold` event, and found nothing. Here, 16 seeds at `22b3908`, 8 at `254e358`
+and 6 with a gate built to believe it had four cores found nothing either.
 
 **The lab.** A finding is a place where the gate did something plain Cargo
 would not have, or passed the budget.
@@ -229,20 +266,17 @@ the gate.
 
 **The rest.**
 
+At `254e358`:
+
 | What | Linux | Windows | macOS |
 |---|---|---|---|
-| Unit tests and acceptance suite, 150 cases | pass (1 skipped) | pass (2 skipped) | not run on this source |
+| Unit tests and acceptance suite, 154 cases | pass (1 skipped) | pass (2 skipped) | pass (1 skipped) |
 | Sample workspace (`sample-app/qualify.py`) | pass | pass | pass |
-| Mutation check, 147 fixes each broken in turn | 147 caught | not run there | not run there |
+| Lab | 40 seeds, 0 findings | 12 seeds, 0 findings | 12 seeds, 0 findings |
+| Race with plain Cargo | gate passes all | gate passes all | gate passes all |
+| Mutation check, 157 fixes each broken in turn | 157 caught | not run there | not run there |
 
-macOS: no hosted runner took the unit-and-acceptance job for `5dab3df` in
-two tries of fifteen minutes each, and a third was still waiting when this
-was written. It last passed there at `4108800`; the
-gate source has since gained the token kept for a job that waits, and
-liveness by lock. The lab and the sample workspace did run on macOS at
-`5dab3df` and pass. The job can be run again from the Actions page.
-
-Locally on Linux: 150 cases pass with 6 skipped, among them the cases that
+Locally on Linux: 154 cases pass with 7 skipped, among them the cases that
 need a budget of two, and the sample workspace passes.
 
 Two runs on the way here failed and are worth knowing about. On run 5 the
