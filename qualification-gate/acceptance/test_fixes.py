@@ -2235,6 +2235,65 @@ class SetupAboveTheWorkspace(t.Base):
             self.assertEqual(self.setups(), want, edit)
 
 
+
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
+class GeneratedSources(t.Base):
+    """A step that writes a Rust source file and then compiles (FAULT-LIST row
+    11). Written into the source tree by the step, the file is new to Cargo on
+    every run, and a crate the commit did not change rebuilds: the gate stops
+    that as an unexpected rebuild. That is the app's to fix. Generated into
+    OUT_DIR by a build script, it is Cargo's own product, and a commit compiles
+    only the crates it changed (10 December 2026)."""
+
+    GEN = "pub const GEN: u32 = 7;\n"
+    make_workspace = t.RealCargo.make_workspace
+
+    def setUp(self):
+        super().setUp()
+        code, out = self.gate("standin", "install")
+        self.assertEqual(code, 0, out)
+
+    def make(self, in_step):
+        self.make_workspace()
+        if in_step:
+            self.write("core/gen.py", "open('src/gen.rs', 'w').write(%r)\n" % self.GEN)
+            self.write("core/src/lib.rs", 'include!("gen.rs");\npub fn two() -> u32 {\n    2\n}\n')
+            self.write(".gitignore", "target/\ncore/src/gen.rs\n")
+            b = "cd core && %s gen.py && cd .. && cargo check --workspace --locked --release" % PY
+        else:
+            self.write("core/build.rs", 'fn main() {\n    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap())'
+                       '.join("gen.rs");\n    std::fs::write(out, %s).unwrap();\n}\n' % json.dumps(self.GEN))
+            self.write("core/src/lib.rs", 'include!(concat!(env!("OUT_DIR"), "/gen.rs"));\n'
+                       'pub fn two() -> u32 {\n    2\n}\n')
+            b = "cargo check --workspace --locked --release"
+        cfg = json.loads(self.read(self.repo, "gate.json"))
+        cfg["checks"] = [c for c in cfg["checks"] if c["id"] != "fmt"]
+        cfg["workspaces"][0]["b"] = [b]
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("generated source")
+        self.start_services()
+        code, reply = self.run_json("b")
+        code, results = self.wait(reply)
+        self.assertEqual(code, 0, results)
+        self.write("app/src/main.rs", 'fn main() {\n    println!("{}", core_lib::two() + 1);\n}\n')
+        self.commit_all("the app only")
+        code, reply = self.run_json("b")
+        return self.wait(reply)
+
+    def test_a_step_that_rewrites_a_source_file_is_stopped_as_an_unexpected_rebuild(self):
+        code, results = self.make(in_step=True)
+        self.assertNotEqual(code, 0, results)
+        log = self.read([s for s in results[0]["steps"] if s["name"] == "b:1"][0]["log"])
+        self.assertIn("unexpected rebuild of core_lib", log)
+
+    def test_a_source_file_generated_into_out_dir_compiles_only_what_changed(self):
+        code, results = self.make(in_step=False)
+        self.assertEqual(code, 0, results)
+        log = self.read([s for s in results[0]["steps"] if s["name"] == "b:1"][0]["log"])
+        self.assertIn("Checking app", log)
+        self.assertNotIn("Checking core_lib", log)
+
+
 if __name__ == "__main__":
     unittest.main()
 

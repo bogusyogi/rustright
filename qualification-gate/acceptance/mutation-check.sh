@@ -60,6 +60,7 @@ mutate receipt-names-the-rewritten-verdict receipt.go 's/verdict := p("verdicts"
 mutate trim-removes-a-kept-receipts-verdict trim.go 's/older(path) \&\& !named\[filepath.Clean(path)\] \&\&/older(path) \&\&/' SignedReceipts.test_a_receipt_still_verifies_after_another_request_and_a_trim
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
+mutate generated-source-rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' GeneratedSources.test_a_step_that_rewrites_a_source_file_is_stopped_as_an_unexpected_rebuild
 mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif false \&\& surprise != "" {/' RealCargo.test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step test_gate.py
 # Held by a unit test: whether the compiler leaves the metadata file untouched depends on the toolchain and the
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
