@@ -69,22 +69,55 @@ func dispatchRequest(req M) M {
 	case "ping":
 		return M{"status": "ok", "version": version, "pid": os.Getpid()}
 	case "run":
-		path := str(req, "path")
-		if path == "" {
-			path = "."
+		path := either(str(req, "path") != "", str(req, "path"), ".")
+		to := either(str(req, "to") != "", str(req, "to"), "check")
+		execTo, wantCI, ok := normalizeTo(to)
+		if !ok {
+			return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 		}
-		to := str(req, "to")
-		if to == "" {
-			to = "check"
-		}
-		// One request at a time per repository: a second one waits for the
-		// first to answer, then queues behind it (DECISIONS.md G12).
+		workspaces := stringsOf(req["workspaces"])
 		lock := lockFor(path)
 		lock.Lock()
-		defer lock.Unlock()
-		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"))
+		reply := pipelineRun(path, execTo, workspaces, str(req, "commit"))
+		lock.Unlock()
+		if !wantCI {
+			return reply
+		}
+		return finishServiceCI(reply, workspaces, req)
 	}
 	return M{"status": "error", "error": fmt.Sprintf("unknown request %q", str(req, "op"))}
+}
+
+func finishServiceCI(reply M, workspaces []string, req M) M {
+	reply["to"] = "ci"
+	status := str(reply, "status")
+	if status == "queued" {
+		waitS, ok := num(req, "timeout")
+		deadline, allPassed, results := time.Now().Add(time.Duration(either(ok && waitS > 0, int(waitS), 600))*time.Second), true, []M{}
+		for _, j := range objs(reply["jobs"]) {
+			for jid := str(j, "job"); ; time.Sleep(150 * time.Millisecond) {
+				if res := readJSON(p("jobs", jid, "result.json")); res != nil && over(jid) {
+					results, allPassed = append(results, res), allPassed && str(res, "status") == "pass"
+					break
+				}
+				if stopping.Load() || time.Now().After(deadline) {
+					reply["status"] = "timeout"
+					return reply
+				}
+			}
+		}
+		reply["job_results"] = results
+		if !allPassed {
+			reply["status"] = "fail"
+			return reply
+		}
+		status = "pass"
+	}
+	if status == "pass" {
+		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", workspaces)
+		reply["dispatch"], reply["status"] = disp, either(disp.Status == "dispatched", "pass", disp.Status)
+	}
+	return reply
 }
 
 func handleRequest(name string) {

@@ -6,9 +6,16 @@ name: Consolidated Gate qualification
 on:
   workflow_dispatch:
     inputs:
-      commit:
+      expected_sha:
         description: The commit the gate passed on the machine that asked
         required: true
+      expected_tree:
+        description: That commit's tree; a job that checks out anything else stops
+        required: true
+      request_id:
+        description: The gate's own name for the run that asked
+        required: true
+run-name: Gate qualification of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})
 permissions:
   contents: read
 jobs:
@@ -26,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -40,9 +47,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
-          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.expected_sha }}"
       - name: Toolchain and static checks
         run: |
           git rev-parse HEAD
@@ -69,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -83,9 +91,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
-          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.expected_sha }}"
       - name: Break each fix that needs two jobs at once in a copy of the source and expect its test to fail
         env:
           ONLY: no-shared-pool one-job-at-a-time same-workspace-overlaps
@@ -105,7 +114,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -119,15 +128,16 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
-          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.expected_sha }}"
       - name: Build the Gate and take the sample workspace through it, cold then warm
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "${{ inputs.commit }}"
+          python3 qualification-gate/sample-app/qualify.py "$RUNNER_TEMP/gate$ext" "$GITHUB_WORKSPACE" "${{ inputs.expected_sha }}"
 
   lab:
     name: The gate against plain Cargo (lab)
@@ -143,7 +153,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -157,9 +167,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
-          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.expected_sha }}"
       # Random repositories and random events, each done by plain Cargo and by
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: Build the Gate and hold it to plain Cargo on random repositories
@@ -183,7 +194,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -197,9 +208,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
-          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.commit }}"
+          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to package --commit "${{ inputs.expected_sha }}"
       # The same commits and the same commands under plain Cargo and through
       # the gate, on an app with real dependencies. It fails only if the gate
       # does not pass a request plain Cargo passes; the times are printed.
@@ -227,7 +239,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:

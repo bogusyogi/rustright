@@ -1549,6 +1549,9 @@ class RebuildsTheGateCauses(t.Base):
             self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
             code, again = self.run_json("build")
             self.assertEqual((again["status"], again.get("jobs")), ("pass", []), again)
+        # what the gate's own doing rebuilt is accounted for: nothing is noted as unexplained
+        noted = [step["cache"]["unexpected"] for step in results[0]["steps"] if (step.get("cache") or {}).get("unexpected")]
+        self.assertEqual(noted, [], results[0])
         return results[0]
 
     def test_a_build_script_watching_head_rebuilds_on_each_commit_and_is_let_through(self):

@@ -1,0 +1,18 @@
+[package]
+name = "rightapp-protocol"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+publish = false
+
+[features]
+default = []
+
+[dependencies]
+# Shared RightKit crates: exact registry pins (rightkit-versions.json `registry`).
+# rightkit-job-queue: the serve contract's error types (JobError, JobResult).
+rightkit-job-queue = { version = "=0.6.2", default-features = false }
+# rightkit-daemon: the release-or-test decision and the roots every store must come through (M6).
+rightkit-daemon = "=0.9.5"
+# rightkit-fs: owner-only directory creation (M8).
+rightkit-fs = { version = "=0.5.3", features = ["fs"] }

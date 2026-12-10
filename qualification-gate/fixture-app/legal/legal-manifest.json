@@ -1,0 +1,85 @@
+{
+  "schema": 2,
+  "suite": "right-suite-desktop",
+  "appKey": "rightapp",
+  "productName": "RightApp",
+  "licensor": "Damned Ventures LLC",
+  "effectiveDate": "2026-10-24",
+  "acceptanceVersion": "rightapp-2026-10-24-v1",
+  "documents": [
+    {
+      "id": "license",
+      "role": "license",
+      "title": "Right Suite Desktop License: Ownership Notice",
+      "version": "1.0",
+      "path": "LICENSE.md",
+      "publicUrl": "https://rightapp.example/legal/license/",
+      "treatment": "agree",
+      "material": true,
+      "sha256": "84f3adf874fe6be99018efb06d9955d178a7ba474f0aff270876040f1f6247dc"
+    },
+    {
+      "id": "eula",
+      "role": "eula",
+      "title": "Right Suite End User License Agreement",
+      "version": "1.1",
+      "path": "EULA.md",
+      "publicUrl": "https://rightapp.example/legal/eula/",
+      "treatment": "agree",
+      "material": true,
+      "sha256": "74a9f17a95d42260b0e30a79633bba835792ca0a622100d8a6c0511105d32667"
+    },
+    {
+      "id": "acceptable-use",
+      "role": "acceptable_use",
+      "title": "Right Suite Acceptable Use Policy",
+      "version": "1.0",
+      "path": "ACCEPTABLE_USE.md",
+      "publicUrl": "https://rightapp.example/legal/acceptable-use/",
+      "treatment": "agree",
+      "material": true,
+      "sha256": "7f63f06317398c4b360ec8e8d3ceddb2c2f10c0f64c1375d63be42fd4a1d86e3"
+    },
+    {
+      "id": "product-schedule",
+      "role": "product_schedule",
+      "title": "RightApp Product Schedule",
+      "version": "1",
+      "path": "PRODUCT_SCHEDULE.md",
+      "publicUrl": "https://rightapp.example/legal/product-schedule/",
+      "treatment": "agree",
+      "material": true,
+      "sha256": "44e3a1193476fe13d0e8420d6a018cf4e292a8bbdd2af1b6ea60b04d99f0b371"
+    },
+    {
+      "id": "privacy",
+      "role": "privacy_notice",
+      "title": "RightApp Privacy Notice",
+      "version": "1",
+      "path": "PRIVACY_NOTICE.md",
+      "publicUrl": "https://rightapp.example/legal/privacy/",
+      "treatment": "acknowledge",
+      "material": false,
+      "sha256": "be764cf57d2b58f6b5793f0a9dc91743bd00678a5943c4d7826bb0a0c2fd95b0"
+    },
+    {
+      "id": "notices",
+      "role": "third_party_notices",
+      "title": "RightApp Third-Party Notices",
+      "version": "1",
+      "path": "THIRD_PARTY_NOTICES.md",
+      "publicUrl": "https://rightapp.example/legal/notices/",
+      "treatment": "notice",
+      "material": false,
+      "sha256": "a9839aaf51af0e9eaab8442dbaf707ca63701d320f5bf188fc80fee281757442"
+    }
+  ],
+  "appendices": [
+    {
+      "id": "npm",
+      "title": "RightApp npm third-party licenses",
+      "path": "THIRD_PARTY_NPM_LICENSES.html",
+      "sha256": "2f467494ee8a57df4e5fab69960c957d1a472b60d139806c1653a80cea874734"
+    }
+  ]
+}

@@ -26,6 +26,8 @@ type M = map[string]any
 var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
 	"artifacts", "logs", "state", "leases", "bin", filepath.Join("state", "testing"), filepath.Join("state", "running")}
 
+func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
 func home() string {
 	path := os.Getenv("GATE_HOME")
 	if path == "" {
@@ -112,16 +114,15 @@ func readJSONInto(path string, v any) bool {
 	var b []byte
 	read := func() (err error) { b, err = os.ReadFile(path); return }
 	err := settled(read)
-	// Windows can answer "not found" at the instant a file is replaced: look
-	// again, briefly, before taking it as missing.
-	for again := 0; os.IsNotExist(err) && runtime.GOOS == "windows" && again < 3; again++ {
-		time.Sleep(2 * time.Millisecond)
+	// A Windows atomic replace can briefly look absent or yield partial bytes.
+	for attempt := 0; runtime.GOOS == "windows" && attempt < 3; attempt++ {
+		if (err == nil && json.Valid(b)) || (err != nil && !os.IsNotExist(err)) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 		err = settled(read)
 	}
-	if err != nil {
-		return false
-	}
-	return json.Unmarshal(b, v) == nil
+	return err == nil && json.Unmarshal(b, v) == nil
 }
 
 // readJSON returns nil when the file is missing, unreadable or not an object.
@@ -246,16 +247,14 @@ func logTail(path string) string {
 
 // -- the machine budget -------------------------------------------------------
 
-// cloud is true where nobody works at the machine: a GitHub Actions runner,
-// or Linux (the Dell is Windows and the Mac is macOS; Linux is a cloud
-// container). The owner, 10 December 2026: "80% applies purely to my dell
-// and mac, not cloud".
+// cloud is true on GitHub Actions and Linux (Dell is Windows, Mac is macOS).
+// Owner ruling (10 Dec 2026): 80% cap applies purely to Dell and Mac, not cloud.
 func cloud() bool { return runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" }
 
 func coreShare() float64 { return coreShareOn(cloud()) }
 
-func coreShareOn(cloud bool) float64 {
-	top := either(cloud, 1.0, 0.8) // on the Dell and the Mac never above D41's 80%
+func coreShareOn(inCloud bool) float64 {
+	top := either(inCloud, 1.0, 0.8) // never above D41's 80% on Dell or Mac
 	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		v = top
@@ -263,9 +262,8 @@ func coreShareOn(cloud bool) float64 {
 	return math.Min(top, math.Max(0.05, v))
 }
 
-// jobsFor is the machine's budget: a share of the cores (80% on the Dell and
-// the Mac, all of them in the cloud), rounded down so it is never more than
-// the share. A build gets all of it.
+// jobsFor is the machine's budget: a share of the cores, 80% by default,
+// rounded down so it is never more than the share. A build gets all of it.
 func jobsFor(share float64, cores int) int {
 	return max(1, int(float64(cores)*share))
 }
@@ -340,5 +338,3 @@ func truthy(v any) bool {
 }
 
 func copyMap(m M) M { return maps.Clone(m) }
-
-func sha256Hex(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }

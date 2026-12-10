@@ -1,0 +1,114 @@
+{
+  "checks": [
+    {
+      "id": "mandatory-config-and-lockfiles",
+      "reads": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "pnpm-lock.yaml",
+        "rightkit-mandatory.json",
+        "deny.toml",
+        "right-release.config.json",
+        "rust-toolchain.toml",
+        ".rightkit"
+      ],
+      "cmd": "node -e \"const fs=require('fs'); ['package.json','rightkit-mandatory.json','right-release.config.json'].forEach(p=>JSON.parse(fs.readFileSync(p,'utf8'))); ['Cargo.toml','Cargo.lock','deny.toml','src-tauri/Cargo.toml','qa-e2e/Cargo.toml'].forEach(p=>{if(!fs.existsSync(p))process.exit(1)}); console.log('mandatory-config-ok')\""
+    },
+    {
+      "id": "frontend-manifest-and-sources",
+      "reads": [
+        "package.json",
+        "tsconfig.json",
+        "vite.config.ts",
+        "index.html",
+        "src"
+      ],
+      "cmd": "node -e \"const fs=require('fs'); if(!fs.existsSync('src/App.tsx')||!fs.existsSync('src/main.tsx'))process.exit(1); console.log('frontend-static-ok')\""
+    },
+    {
+      "id": "rust-workspace-manifests",
+      "reads": [
+        "Cargo.toml",
+        "src-tauri/Cargo.toml",
+        "crates",
+        "qa-e2e/Cargo.toml"
+      ],
+      "cmd": "node -e \"const fs=require('fs'); const txt=fs.readFileSync('Cargo.toml','utf8'); if(!txt.includes('src-tauri')||!txt.includes('crates/protocol')||!txt.includes('crates/engine'))process.exit(1); const st=fs.readFileSync('src-tauri/Cargo.toml','utf8'); if(!st.includes('rightkit-tauri-shell')||!st.includes('rightkit-control'))process.exit(1); console.log('rust-manifests-ok')\""
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "app",
+      "reads": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "package.json",
+        "pnpm-lock.yaml",
+        "index.html",
+        "tsconfig.json",
+        "vite.config.ts",
+        "src",
+        "assets",
+        "crates",
+        "src-tauri",
+        "qa-e2e",
+        "legal",
+        "right-release.config.json"
+      ],
+      "b": [
+        {
+          "name": "frontend-build",
+          "reads": [
+            "package.json",
+            "pnpm-lock.yaml",
+            "index.html",
+            "tsconfig.json",
+            "vite.config.ts",
+            "src",
+            "assets"
+          ],
+          "cmd": "pnpm exec vite build"
+        }
+      ],
+      "build": [
+        {
+          "name": "rust-workspace",
+          "reads": [
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "crates",
+            "src-tauri"
+          ],
+          "cmd": "cargo build --workspace --release --locked"
+        },
+        {
+          "name": "qa-e2e-compile",
+          "reads": [
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "crates",
+            "qa-e2e"
+          ],
+          "cmd": "cargo test --manifest-path qa-e2e/Cargo.toml --release --no-run --locked"
+        }
+      ],
+      "package": [
+        {
+          "name": "right-release-package",
+          "reads": [
+            "right-release.config.json",
+            "src-tauri",
+            "crates",
+            "src",
+            "legal",
+            "assets"
+          ],
+          "cmd": "right-release build"
+        }
+      ]
+    }
+  ]
+}

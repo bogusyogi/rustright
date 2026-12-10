@@ -1,0 +1,232 @@
+//go:build ignore
+
+// Cross-platform black-box test step & mock tool binary for Go E2E acceptance tests.
+// Eliminates Python/shell quoting differences across Windows, macOS, and Linux.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func appendEvent(ledger string, ev map[string]any) {
+	if ledger == "" {
+		return
+	}
+	b, _ := json.Marshal(ev)
+	b = append(b, '\n')
+	for i := 0; i < 40; i++ {
+		f, err := os.OpenFile(ledger, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, _ = f.Write(b)
+			_ = f.Close()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func nowSec() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+
+func main() {
+	// Mock `gh` / `membrane` modes when invoked under those executable names.
+	selfPath, _ := os.Executable()
+	selfDir := filepath.Dir(selfPath)
+	exe := strings.ToLower(strings.TrimSuffix(filepath.Base(selfPath), ".exe"))
+	if exe == "membrane" {
+		// Blueprint provider protocol: responds to `membrane blueprint status` and `membrane blueprint findings get`.
+		sub := "status"
+		if len(os.Args) > 2 {
+			sub = os.Args[2]
+		}
+		var root string
+		for i := 0; i+1 < len(os.Args); i++ {
+			if os.Args[i] == "--repo-root" {
+				root = os.Args[i+1]
+			}
+		}
+		respFile := filepath.Join(selfDir, "bp-"+sub+".json")
+		raw, _ := os.ReadFile(respFile)
+		text := strings.ReplaceAll(string(raw), "__ROOT__", strings.ReplaceAll(root, `\`, `\\`))
+		fmt.Print(text)
+		return
+	}
+	if exe == "gh" {
+		logFile := os.Getenv("MOCK_GH_LOG")
+		if logFile == "" {
+			// Fallback: sibling file beside mock gh binary (stepEnv scrubs undeclared vars).
+			logFile = filepath.Join(selfDir, "gh-calls.log")
+		}
+		line := strings.Join(os.Args[1:], " ") + "\n"
+		if f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+			_, _ = f.WriteString(line)
+			_ = f.Close()
+		}
+		if _, err := os.Stat(filepath.Join(selfDir, "gh-fail")); err == nil {
+			fmt.Fprintln(os.Stderr, "mock gh forced failure")
+			os.Exit(1)
+		}
+		if len(os.Args) >= 3 && os.Args[1] == "api" {
+			endpoint := os.Args[2]
+			if strings.Contains(endpoint, "/commits/") {
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-unpushed")); err == nil {
+					fmt.Fprintln(os.Stderr, "404 Not Found")
+					os.Exit(1)
+				}
+				fmt.Println(endpoint[strings.LastIndex(endpoint, "/")+1:])
+				return
+			}
+			if _, err := os.Stat(filepath.Join(selfDir, "gh-private")); err == nil {
+				fmt.Println("true")
+			} else {
+				fmt.Println("false")
+			}
+			return
+		}
+		fmt.Println("mock gh workflow dispatched")
+		return
+	}
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: teststep <check|step|edit|env|spawn|child|blueprint|fail|pass> ...")
+		os.Exit(2)
+	}
+	mode := os.Args[1]
+	args := os.Args[2:]
+	switch mode {
+	case "pass":
+		return
+	case "fail":
+		code := 1
+		if len(args) > 0 {
+			if n, err := strconv.Atoi(args[0]); err == nil {
+				code = n
+			}
+		}
+		fmt.Fprintln(os.Stderr, "forced failure")
+		os.Exit(code)
+	case "check":
+		// check <ledger> <name> <files...>
+		if len(args) < 2 {
+			os.Exit(2)
+		}
+		ledger, name, files := args[0], args[1], args[2:]
+		appendEvent(ledger, map[string]any{"kind": "check", "name": name, "at": nowSec()})
+		var bad []string
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err == nil && strings.Contains(string(b), "BAD") {
+				bad = append(bad, f)
+			}
+		}
+		if len(bad) > 0 {
+			fmt.Println("BAD found in", strings.Join(bad, ", "))
+			os.Exit(1)
+		}
+	case "step":
+		// step <ledger> <label> <src> [sleep_s]
+		if len(args) < 3 {
+			os.Exit(2)
+		}
+		ledger, label, src := args[0], args[1], args[2]
+		start := nowSec()
+		text, _ := os.ReadFile(src)
+		sleepS := 0.15
+		if len(args) > 3 {
+			if v, err := strconv.ParseFloat(args[3], 64); err == nil {
+				sleepS = v
+			}
+		} else if v, err := strconv.ParseFloat(os.Getenv("GATE_TEST_SLEEP"), 64); err == nil {
+			sleepS = v
+		}
+		if sleepS > 0 {
+			time.Sleep(time.Duration(sleepS * float64(time.Second)))
+		}
+		target := os.Getenv("CARGO_TARGET_DIR")
+		if target != "" {
+			relDir := filepath.Join(target, "release")
+			_ = os.MkdirAll(relDir, 0o755)
+			_ = os.WriteFile(filepath.Join(relDir, label+".out"), text, 0o644)
+			_ = os.WriteFile(filepath.Join(target, label+".out"), text, 0o644)
+		}
+		kind := "step"
+		if os.Getenv("GATE_LANE") == "test" {
+			kind = "test"
+		}
+		appendEvent(ledger, map[string]any{
+			"kind": kind, "label": label, "start": start, "end": nowSec(),
+			"jobs": os.Getenv("CARGO_BUILD_JOBS"), "tokens": os.Getenv("CARGO_MAKEFLAGS"),
+			"lease": os.Getenv("GATE_LEASE"), "lane": os.Getenv("GATE_LANE"), "target": target,
+		})
+		if strings.HasSuffix(label, "-b") && strings.Contains(string(text), "FAILB") {
+			fmt.Println("clippy says no")
+			os.Exit(1)
+		}
+		if kind == "test" && strings.Contains(string(text), "FAILTEST") {
+			fmt.Println("test failed")
+			os.Exit(1)
+		}
+	case "edit":
+		// edit <file> <content>
+		if len(args) < 2 {
+			os.Exit(2)
+		}
+		_ = os.MkdirAll(filepath.Dir(args[0]), 0o755)
+		if err := os.WriteFile(args[0], []byte(args[1]), 0o644); err != nil {
+			os.Exit(1)
+		}
+	case "env":
+		// env <outFile> <var1> [var2...]
+		if len(args) < 2 {
+			os.Exit(2)
+		}
+		var vals []string
+		for _, k := range args[1:] {
+			vals = append(vals, os.Getenv(k))
+		}
+		_ = os.WriteFile(args[0], []byte(strings.Join(vals, ":")), 0o644)
+	case "spawn":
+		// spawn <pidfile> <sleep_s>
+		if len(args) < 2 {
+			os.Exit(2)
+		}
+		c := exec.Command(os.Args[0], "child", args[0], args[1])
+		if err := c.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		// Wait briefly for child to write its PID, then exit while child keeps sleeping.
+		for i := 0; i < 40; i++ {
+			if _, err := os.Stat(args[0]); err == nil {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		time.Sleep(100 * time.Millisecond)
+	case "child":
+		if len(args) < 2 {
+			os.Exit(2)
+		}
+		_ = os.WriteFile(args[0], []byte(strconv.Itoa(os.Getpid())), 0o644)
+		sec, _ := strconv.ParseFloat(args[1], 64)
+		if sec <= 0 {
+			sec = 30
+		}
+		time.Sleep(time.Duration(sec * float64(time.Second)))
+	case "blueprint":
+		// blueprint <modeFile> <args...>
+		if len(args) < 1 {
+			os.Exit(2)
+		}
+		raw, _ := os.ReadFile(args[0])
+		fmt.Print(string(raw))
+	default:
+		fmt.Fprintln(os.Stderr, "unknown mode:", mode)
+		os.Exit(2)
+	}
+}

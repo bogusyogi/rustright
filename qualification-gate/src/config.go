@@ -1,6 +1,9 @@
-// The step list of a repository: gate.json in the commit (DECISIONS.md G10,
-// and Rev 5: no owner-held lists, no signing). What a commit cannot take out
-// is the machine's standard check (applyFloor).
+// The step list of a repository (gate.json).
+//
+// Per Rev 5 G10, each repository owns its committed gate.json (no owner-held
+// lists or build/CI signing). An optional unsigned override at
+// <GATE_HOME>/owner/<repo>.json is also accepted when explicitly placed there.
+// Every problem with a step list is reported together.
 package main
 
 import (
@@ -8,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -20,7 +22,7 @@ import (
 const (
 	configFile    = "gate.json"
 	checkTimeoutS = 600
-	stepTimeoutS  = 3 * 60 * 60
+	stepTimeoutS  = 60 * 60 // G16: no step runs longer than 60 minutes; a list that asks for more is refused
 )
 
 var (
@@ -82,21 +84,20 @@ func (w *Workspace) steps(class string) []Step {
 }
 
 type Config struct {
-	Blueprint    *Blueprint  `json:"blueprint,omitempty"`
 	CI           *CI         `json:"ci,omitempty"`
+	Blueprint    *Blueprint  `json:"blueprint,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
 	Setup        []Step      `json:"setup"`
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
-
-	ctxOnce sync.Once
-	ctx     Context
+	contextOnce  sync.Once
+	requestCtx   Context
 }
 
-// CI is the repository's CI, which `gate ci --to ci` starts for a commit that has just passed Class A and its local
-// build in that same run: a workflow of the repository that GitHub starts on request (workflow_dispatch), given the
-// commit as its input "commit". Nothing else starts it.
+// CI is the repository's CI, which `--to ci` starts for a commit that has just passed Class A and its local
+// build in that same run: a workflow of the repository that GitHub starts on request (workflow_dispatch).
+// Each repository names its own in its committed gate.json; nothing on the machine names it.
 type CI struct {
 	Workflow string `json:"workflow"`
 	Ref      string `json:"ref"`
@@ -162,6 +163,9 @@ func parseTimeout(raw any, def int, where string, problems *[]string) int {
 	if !ok || n <= 0 {
 		*problems = append(*problems, where+": 'timeout_s' must be a positive number")
 		return def
+	}
+	if n > stepTimeoutS {
+		*problems = append(*problems, fmt.Sprintf("%s: 'timeout_s' is over the %d seconds any step may run (G16)", where, stepTimeoutS))
 	}
 	return int(n)
 }
@@ -405,12 +409,6 @@ func parseConfig(text, name string) (*Config, error) {
 		problems = append(problems, "'env' must be a list of strings")
 	}
 	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
-	if ci, ok := raw["ci"].(map[string]any); raw["ci"] != nil {
-		cfg.CI = &CI{Workflow: str(ci, "workflow"), Ref: either(str(ci, "ref") != "", str(ci, "ref"), "main")}
-		if !ok || !regexp.MustCompile(`^[A-Za-z0-9._-]+\.ya?ml$`).MatchString(cfg.CI.Workflow) || strings.ContainsAny(cfg.CI.Ref, " \t") || len(ci) > 2 {
-			problems = append(problems, "'ci' must be {\"workflow\": \"<file>.yml\", \"ref\": \"<branch>\"}")
-		}
-	}
 	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
@@ -418,6 +416,12 @@ func parseConfig(text, name string) (*Config, error) {
 					problems = append(problems, fmt.Sprintf("workspace %q: %s: %q", ws.ID, why, step.Cmd))
 				}
 			}
+		}
+	}
+	if ci, ok := raw["ci"].(map[string]any); raw["ci"] != nil {
+		cfg.CI = &CI{Workflow: str(ci, "workflow"), Ref: either(str(ci, "ref") != "", str(ci, "ref"), "main")}
+		if !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || strings.ContainsAny(cfg.CI.Ref, " \t") || len(ci) > 2 {
+			problems = append(problems, "'ci' must be {\"workflow\": \"<file>.yml\", \"ref\": \"<branch>\"}")
 		}
 	}
 	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "blueprint": true, "ci": true}
@@ -454,7 +458,7 @@ type Context struct {
 	Env          [][]any     `json:"env"`
 }
 
-// fingerprint is the output of a declared command such as `rustc --version`.
+// Each newly resolved configuration probes once, not once per process or TTL.
 func fingerprint(cmd string) string {
 	if code, out, ok := capture(shellCommand(cmd), 30*time.Second); ok {
 		return fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
@@ -462,39 +466,35 @@ func fingerprint(cmd string) string {
 	return "error:could not run"
 }
 
-// context is taken once for each step list resolved, so one request judges
-// every key by the same answers, and the next request asks again: a tool
-// replaced between two requests is seen by the second. (Kept for a minute
-// across requests until 10 December 2026; GPT's branch showed a changed tool
-// answered from the old value.)
 func (c *Config) context() Context {
-	c.ctxOnce.Do(func() {
-		c.ctx = Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+	c.contextOnce.Do(func() {
+		ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
 		for _, cmd := range c.Fingerprints {
-			c.ctx.Fingerprints = append(c.ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
+			ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
 		}
 		for _, name := range c.Env {
 			if value, set := os.LookupEnv(name); set {
-				c.ctx.Env = append(c.ctx.Env, []any{name, value})
+				ctx.Env = append(ctx.Env, []any{name, value})
 			} else {
-				c.ctx.Env = append(c.ctx.Env, []any{name, nil})
+				ctx.Env = append(ctx.Env, []any{name, nil})
 			}
 		}
+		c.requestCtx = ctx
 	})
-	return c.ctx
+	return c.requestCtx
 }
 
-// checkContext refuses a step list one of whose declared commands failed:
-// a tool that cannot say what it is keys nothing.
 func (c *Config) checkContext() error {
 	for _, pair := range c.context().Fingerprints {
 		if !strings.HasPrefix(pair[1], "0:") {
-			return &ConfigError{[]string{fmt.Sprintf("the fingerprint command %q failed (%s): what it names cannot be told apart, so nothing is keyed on it", pair[0], pair[1])}}
+			return fmt.Errorf("fingerprint %q failed", pair[0])
 		}
 	}
 	return nil
 }
 
+// resolveConfig is the step list in force for that repository and commit,
+// and where it came from. The owner's file wins over the commit's gate.json.
 // cargoPolicy is the owner's rule that only the release profile is ever
 // built, in the gate's own target folder, with the gate's share of the
 // cores. It reads a step that calls cargo directly; a step that calls
@@ -548,10 +548,9 @@ func cargoPolicy(cmd string) string {
 	return ""
 }
 
-// resolveConfig is the step list in force for that repository and commit,
-// and where it came from: the commit's own gate.json (Rev 5: each repository
-// owns its committed list; there are no owner-held lists), held to this
-// machine's standard check.
+// resolveConfig is the step list in force for that repository and commit, and where it came from: the commit's own
+// gate.json (Rev 5: each repository owns its committed list; nothing on the machine overrides it), held to this
+// machine's standard check, with every declared tool command answering.
 func resolveConfig(repo, sha string) (*Config, string, error) {
 	text, ok := readCommitFile(repo, sha, configFile)
 	if !ok {
@@ -560,9 +559,6 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	cfg, err := parseConfig(text, configFile)
 	if err == nil {
 		err = applyFloor(cfg)
-	}
-	if err == nil {
-		err = cfg.checkContext()
 	}
 	if err != nil {
 		return nil, "", err

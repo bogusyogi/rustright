@@ -1270,40 +1270,6 @@ class RealCargo(Base):
 
 
 
-    def test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step(self):
-        if type(self) is not RealCargo:
-            self.skipTest("this is the case with no stand-in installed")
-        self.make_workspace()
-        self.start_services()
-        code, reply = self.run_json("build")
-        code, results = self.wait(reply)
-        self.assertEqual(code, 0, results)
-        self.assertFalse(results[0]["standin"])
-        deps = os.path.join(results[0]["target"], "release", "deps")
-        for name in [n for n in os.listdir(deps) if n.startswith("libcore_lib-")]:
-            os.remove(os.path.join(deps, name))
-        self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
-                   'core_lib::two() + 4);\n}\n')
-        self.commit_all("app only")
-        code, reply = self.run_json("build")
-        code, results = self.wait(reply)
-        step = [s for s in results[0]["steps"] if s["status"] == "fail"][0]
-        self.assertEqual((code, results[0]["outcome"], step["status"], step["reason"]),
-                         (1, "infrastructure", "fail", "unexpected-rebuild"))
-        self.assertEqual([u["crate"] for u in step["cache"]["unexpected"]], ["core_lib v0.1.0"])
-        self.assertIn("already happened", step["tail"])
-        self.assertNotIn("stopped", step["cache"])
-        # The next run is let through for every step that shares the target,
-        # so the damage costs one failed run, not one per step.
-        code, reply = self.run_json("build")
-        code, results = self.wait(reply)
-        self.assertEqual(code, 0, results)
-        self.assertEqual([s["status"] for s in results[0]["steps"]], ["pass", "pass"])
-        code, reply = self.run_json("build")           # identical: nothing runs
-        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
-
-
-@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class StandInWithRealCargo(RealCargo):
     """The compiler stand-in and the cache audit, with real cargo."""
 
@@ -1349,7 +1315,6 @@ class StandInWithRealCargo(RealCargo):
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
         code, out = self.gate("standin", "block")
         self.assertEqual(code, 0, out)
-        self.assertIn("old gate and broker", out)
         config_text = self.read(self.cargo_home, "config.toml")
         self.assertIn("rustc-wrapper", config_text)
         self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    1 + 1\n}\n")
@@ -1395,109 +1360,6 @@ class StandInWithRealCargo(RealCargo):
     def deps(self):
         return os.path.join(util.p("builds", commit.repo_key(self.repo),
                                    "target", "main"), "release", "deps")
-
-    def test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles(self):
-        # Adrian, 5 Dec: unexpected rebuilds fail, so no time goes on the
-        # compile. Contract line AA17.
-        first = self.make_workspace()
-        self.start_services()
-        cache_of = lambda result: self.step(result)["cache"]
-
-        found = cache_of(self.build())
-        self.assertEqual((found["compiled"], found["reused"]), (2, 0))
-        self.assertIn("first pass", found["note"])
-
-        code, reply = self.run_json("build")           # identical: nothing runs
-        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
-
-        self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
-                   'core_lib::two() + 1);\n}\n')
-        self.commit_all("app only")
-        found = cache_of(self.build())
-        self.assertEqual(found, {"compiled": 1, "reused": 1})
-
-        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    1 + 1\n}\n")
-        second = self.commit_all("core, which app depends on")
-        found = cache_of(self.build())
-        self.assertEqual(found, {"compiled": 2, "reused": 0})
-
-        # going back to the first commit rewrites files: expected, no alert
-        found = cache_of(self.build("--commit", first))
-        self.assertEqual(found, {"compiled": 2, "reused": 0})
-        found = cache_of(self.build("--commit", second))
-        self.assertNotIn("unexpected", found)
-        self.assertEqual(util.lines("logs", "cache-alerts.log"), [])
-
-        # damage the target folder: one crate's output goes missing
-        gone = [n for n in os.listdir(self.deps()) if n.startswith("libcore_lib-")]
-        self.assertTrue(gone)
-        for name in gone:
-            os.remove(os.path.join(self.deps(), name))
-        self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
-                   'core_lib::two() + 6);\n}\n')
-        self.commit_all("app only, after the damage")
-        code, result = self.attempt()
-        self.assertEqual((code, result["status"], result["outcome"]),
-                         (1, "fail", "infrastructure"))
-        # The type check is the first step to need the crate, so it is the
-        # one stopped: it last passed here at this very commit (it no longer
-        # borrows a pass from another commit), so nothing it knows of
-        # rewrote core. The build behind it does not run.
-        step = self.step(result, "b:1")
-        self.assertEqual((step["status"], step["reason"]), ("fail", "unexpected-rebuild"))
-        # and it is noted in the gate's own log, for the owner to see (and on GitHub, where the repository is)
-        noted = [json.loads(line) for line in self.read(util.p("logs", "cache-misses.jsonl")).splitlines()]
-        self.assertEqual([(n["workspace"], n["step"], n["commit"]) for n in noted], [("main", "b:1", result["commit"])])
-        self.assertEqual(self.step(result)["status"], "not-run")
-        self.assertEqual([u["crate"] for u in step["cache"]["unexpected"]],
-                         ["core_lib v0.1.0"])
-        self.assertEqual(step["cache"]["stopped"], "before compiling")
-        self.assertIn("stopped before compiling", step["tail"])
-        # nothing compiled it: its library is still missing
-        self.assertEqual([n for n in os.listdir(self.deps())
-                          if n.startswith("libcore_lib-") and n.endswith(".rlib")], [])
-        lines = util.lines("logs", "cache-alerts.log")
-        self.assertEqual(len(lines), 1)
-        self.assertIn("crate=core_lib v0.1.0", lines[0])
-        code, out = self.gate("status", result["job"])
-        self.assertIn("unexpected rebuild: core_lib v0.1.0", out)
-        self.assertIn("not an error in the code", out)
-        code, out = self.gate("status")
-        self.assertIn("unexpected rebuilds recorded: 1", out)
-
-        # the next run is let through, once, and rebuilds
-        found = cache_of(self.build())
-        self.assertEqual((found["compiled"], found["reused"]), (2, 0))
-        code, reply = self.run_json("build")
-        self.assertEqual((reply["status"], reply["jobs"]), ("pass", []))
-        self.assertEqual(len(util.lines("logs", "cache-alerts.log")), 1)
-
-    def test_a_changed_machine_setting_is_stopped_at_the_first_crate(self):
-        # A flag changed outside the repository makes every crate rebuild.
-        # That is the cold cache the owner wants caught cheaply.
-        self.env["CARGO_HOME"] = self.cargo_home
-        self.make_workspace()
-        self.start_services()
-        self.build()
-        with open(os.path.join(self.cargo_home, "config.toml"), "w") as fh:
-            fh.write('[build]\nrustflags = ["--cfg", "colder"]\n')
-        self.write("app/src/main.rs", 'fn main() {\n    println!("{}", '
-                   'core_lib::two() + 5);\n}\n')
-        self.commit_all("app only")
-        code, reply = self.run_json("build")
-        code, results = self.wait(reply)
-        failed = [s for s in results[0]["steps"] if s["status"] == "fail"][0]
-        self.assertEqual((code, failed["name"], failed["reason"]),
-                         (1, "b:1", "unexpected-rebuild"))
-        self.assertEqual([u["crate"] for u in failed["cache"]["unexpected"]],
-                         ["core_lib v0.1.0"])
-        self.assertIn("never built here", failed["cache"]["unexpected"][0]["reason"])
-        self.assertEqual(failed["cache"]["compiled"], 1)      # cargo got no further than the first crate
-        self.assertEqual(results[0]["steps"][-1]["status"], "not-run")
-        # the next run is let through, for b:1 and build:1 alike
-        code, result = self.attempt()
-        self.assertEqual((code, result["status"]), (0, "pass"))
-        self.assertEqual(self.step(result)["cache"]["compiled"], 2)
 
     def test_a_comment_in_a_dependency_rebuilds_its_dependents_in_an_incremental_build(self):
         # Found on the real RustRight workspace. In an incremental build the
@@ -2187,65 +2049,6 @@ class TheStandardCheckFloor(Base):
         self.assertEqual((len(self.ledger_lines("floor")), len(self.labels())), (2, before))
 
 
-class TheThirdCommand(Base):
-    """`gate ci --to ci`: Class A, then every local step, then the repository's
-    CI for the same commit, in one run. Red at any stage starts nothing after it."""
-
-    def setUp(self):
-        super().setUp()
-        self.bin = os.path.join(self.tmp, "ghbin")
-        os.makedirs(self.bin)
-        with open(os.path.join(self.bin, "gh.py"), "w") as fh:
-            fh.write(GH_PY)
-        if os.name == "nt":
-            with open(os.path.join(self.bin, "gh.bat"), "w") as fh:
-                fh.write('@"%s" "%s" %%*\r\n' % (sys.executable, os.path.join(self.bin, "gh.py")))
-        else:
-            with open(os.path.join(self.bin, "gh"), "w") as fh:
-                fh.write("#!%s\n" % sys.executable + GH_PY)
-            os.chmod(os.path.join(self.bin, "gh"), 0o755)
-        self.env["PATH"] = self.bin + os.pathsep + self.env.get("PATH", os.environ["PATH"])
-
-    def dispatched(self):
-        asked = os.path.join(self.bin, "asked")
-        return [l for l in self.read(asked).splitlines() if l.startswith("workflow run")] if os.path.exists(asked) else []
-
-    def test_ci_is_started_only_after_class_a_and_the_local_build_pass(self):
-        cfg = toy_config()
-        cfg["ci"] = {"workflow": "qualify.yml"}
-        self.make_toy(cfg)
-        sh(self.repo, "git", "remote", "add", "origin", "https://github.com/acme/thing.git")
-        # Class A red: nothing is built and CI is not started
-        self.write("ws1/src.txt", "BAD\n")
-        self.commit_all("bad")
-        code, out = self.gate("ci", self.repo, "--to", "ci")
-        self.assertEqual(code, 1, out)
-        self.assertEqual((self.ledger_lines("step"), self.dispatched()), ([], []))
-        # a local step red: CI is not started
-        self.write("ws1/src.txt", "one\n")
-        cfg["workspaces"][0]["build"] = ["%s -c \"import sys; sys.exit(3)\"" % PY]
-        self.write("gate.json", json.dumps(cfg, indent=1))
-        self.commit_all("a build that fails")
-        code, out = self.gate("ci", self.repo, "--to", "ci")
-        self.assertEqual(code, 1, out)
-        self.assertEqual(self.dispatched(), [])
-        # all green: CI is started once, for this commit
-        cfg["workspaces"][0]["build"] = toy_config()["workspaces"][0]["build"]
-        self.write("gate.json", json.dumps(cfg, indent=1))
-        sha = self.commit_all("green")
-        code, out = self.gate("ci", self.repo, "--to", "ci")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.dispatched(), ["workflow run qualify.yml --repo acme/thing --ref main -f commit=" + sha])
-        # asked again: everything is answered from what is stored, and CI is not started twice
-        code, out = self.gate("ci", self.repo, "--to", "ci")
-        self.assertEqual((code, len(self.dispatched())), (0, 1), out)
-        self.assertIn("not sent again", out)
-        # --to ci is for the whole commit
-        code, out = self.gate("ci", self.repo, "--to", "ci", "--workspace", "ws1")
-        self.assertEqual(code, 2, out)
-
-
-@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed here")
 class HundredCrates(StandInWithRealCargo):
     """Adrian's own example, as GPT's native cache witness has it: 100
     crates, two changed that twenty depend on. Twenty rebuild. Real cargo,

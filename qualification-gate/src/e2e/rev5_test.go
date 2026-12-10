@@ -1,0 +1,257 @@
+package e2e_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
+	b := newBox(t)
+	b.write("app/a.txt", "1\n")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{
+			{"id": "custom-1", "cmd": stepCmd("pass"), "reads": []string{"app"}},
+			{"id": "custom-2", "cmd": stepCmd("pass"), "reads": []string{"app"}},
+		},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
+	})
+	b.commit("missing floor")
+
+	// With a floor pinned on the machine (floor.json), a list without it MUST fail before compile (G10/F3).
+	b.pinFloor("pass")
+	code, reply := b.ciJSON("compile")
+	if code == 0 || reply["status"] != "bad-config" {
+		t.Fatalf("missing standard floor must refuse as bad-config, got %d %v", code, reply)
+	}
+
+	// A floor entry that brings its own command (a no-op, a renamed or weakened check) MUST also refuse:
+	// the list only names the floor, the gate gives its command.
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{
+			{"id": "rightkit-standard-floor", "standard": true, "cmd": "echo ok"},
+		},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
+	})
+	b.commit("noop floor")
+	code, reply = b.ciJSON("compile")
+	if code == 0 || reply["status"] != "bad-config" {
+		t.Fatalf("no-op standard floor must refuse as bad-config, got %d %v", code, reply)
+	}
+
+	// Valid standard floor + repo-specific checks pass and emit Rev 5 verdict metadata.
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{
+			{"id": "rightkit-standard-floor", "standard": true},
+			{"id": "extra-check", "cmd": stepCmd("pass"), "reads": []string{"app"}},
+		},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
+	})
+	sha := b.commit("valid floor")
+	code, reply = b.ciJSON("compile")
+	if code != 0 || reply["final"] != "pass" {
+		t.Fatalf("valid floor should pass: code=%d reply=%v", code, reply)
+	}
+	ca, _ := reply["class_a"].(map[string]any)
+	if ca["budget_s"] != 180.0 || ca["within_budget"] != true {
+		t.Fatalf("missing 180s Class A budget telemetry: %v", ca)
+	}
+	if ca["step_list_sha256"] == "" {
+		t.Fatalf("missing step_list_sha256 in Class A result: %v", ca)
+	}
+	if slow, _ := ca["slowest"].([]any); len(slow) == 0 || len(slow) > 3 {
+		t.Fatalf("expected 1..3 slowest checks, got %v", ca["slowest"])
+	}
+	// Verify verdict file persisted on disk carries rule_ids, step_list_sha256, and slowest checks.
+	vcode, vout, _ := b.gate("verdict-path", b.repo)
+	if vcode != 0 {
+		t.Fatalf("verdict-path failed: %d", vcode)
+	}
+	vpath := strings.ReplaceAll(strings.TrimSpace(vout), "{commit}", sha)
+	raw, err := os.ReadFile(vpath)
+	if err != nil {
+		t.Fatalf("missing verdict file %s: %v", vpath, err)
+	}
+	var verdict map[string]any
+	if err := json.Unmarshal(raw, &verdict); err != nil {
+		t.Fatalf("invalid verdict json: %v", err)
+	}
+	if verdict["step_list_sha256"] == "" || verdict["budget_s"] != 180.0 {
+		t.Fatalf("verdict missing Rev 5 fields: %v", verdict)
+	}
+}
+
+func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
+	b := newBox(t)
+	_, ghLog := b.installMockGH()
+	b.write("app/a.txt", "1\n")
+	b.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("fail", "1"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+	})
+	b.commit("red class a")
+
+	// Standalone `dispatch` subcommand MUST NOT exist.
+	dcode, _, _ := b.gate("dispatch")
+	if dcode == 0 {
+		t.Fatal("standalone dispatch subcommand must not exist")
+	}
+
+	// 1. Red Class A blocks compile AND CI dispatch.
+	code, reply := b.ciJSON("ci")
+	if code == 0 || reply["status"] != "class-a-failed" {
+		t.Fatalf("expected class-a-failed, got %d %v", code, reply)
+	}
+	if _, err := os.Stat(ghLog); err == nil {
+		t.Fatal("red Class A must never call gh workflow run")
+	}
+
+	// 2. Green Class A + red compile blocks CI dispatch.
+	b.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("fail", "1")}}},
+	})
+	b.commit("red compile")
+	code, reply = b.ciJSON("ci")
+	if code == 0 {
+		t.Fatalf("expected failure on red compile, got %v", reply)
+	}
+	if _, err := os.Stat(ghLog); err == nil {
+		t.Fatal("red compile must never call gh workflow run")
+	}
+
+	// 3. Green Class A + green compile dispatches gh workflow run ONCE with exact SHA & tree.
+	b.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+	})
+	sha := b.commit("green ci")
+	tree := b.git("rev-parse", "HEAD^{tree}")
+	code, reply = b.ciJSON("ci")
+	if code != 0 || reply["final"] != "pass" || reply["to"] != "ci" {
+		t.Fatalf("expected green --to ci dispatch, got %d %v", code, reply)
+	}
+	disp, _ := reply["dispatch"].(map[string]any)
+	if disp["status"] != "dispatched" || disp["commit"] != sha || disp["tree"] != tree {
+		t.Fatalf("unexpected dispatch record: %v", disp)
+	}
+	ghCalls, _ := os.ReadFile(ghLog)
+	lines := strings.Split(strings.TrimSpace(string(ghCalls)), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], "expected_sha="+sha) || !strings.Contains(lines[0], "expected_tree="+tree) {
+		t.Fatalf("unexpected gh calls: %q", string(ghCalls))
+	}
+
+	// 4. Duplicate --to ci on same commit/tree MUST NOT double-dispatch (reuses recorded dispatch).
+	code, reply2 := b.ciJSON("ci")
+	if code != 0 {
+		t.Fatalf("duplicate --to ci failed: %v", reply2)
+	}
+	disp2, _ := reply2["dispatch"].(map[string]any)
+	if disp2["reused"] != true || disp2["run_id"] != disp["run_id"] {
+		t.Fatalf("expected reused dispatch on duplicate --to ci, got %v", disp2)
+	}
+	ghCalls2, _ := os.ReadFile(ghLog)
+	if len(strings.Split(strings.TrimSpace(string(ghCalls2)), "\n")) != 1 {
+		t.Fatalf("duplicate --to ci double-dispatched gh: %q", string(ghCalls2))
+	}
+
+	// 5. Pending (unknown outcome) dispatch refuses blind retry.
+	b.write("app/a.txt", "pending-test\n")
+	sha2 := b.commit("pending dispatch test")
+	tree2 := b.git("rev-parse", "HEAD^{tree}")
+	// Seed a pending record in GATE_HOME/dispatches/<rkey>/<sha2>/<tree2>-ci.yml.json
+	_, vout, _ := b.gate("verdict-path", b.repo)
+	rkey := filepath.Base(filepath.Dir(strings.TrimSpace(vout)))
+	pendPath := filepath.Join(b.home, "dispatches", rkey, sha2, tree2+"-ci.yml.json")
+	_ = os.MkdirAll(filepath.Dir(pendPath), 0o755)
+	_ = os.WriteFile(pendPath, []byte(`{"status":"pending","run_id":"prev-unknown","commit":"`+sha2+`","tree":"`+tree2+`","workflow":"ci.yml"}`), 0o644)
+
+	code, reply3 := b.ciJSON("ci")
+	if code == 0 || reply3["status"] != "pending" {
+		t.Fatalf("pending unknown dispatch must refuse blind retry, got %d %v", code, reply3)
+	}
+
+	// 6. Resident `gate run --to ci` dispatches inside `gate serve` after queued broker jobs pass.
+	bSvc := newBox(t)
+	_, svcGHLog := bSvc.installMockGH()
+	bSvc.write("app/a.txt", "resident-ci\n")
+	bSvc.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+	})
+	svcSHA := bSvc.commit("resident ci dispatch")
+	bSvc.startServices()
+	code, svcReply := bSvc.runJSON("ci")
+	if code != 0 || svcReply["status"] != "pass" || svcReply["to"] != "ci" {
+		t.Fatalf("resident gate run --to ci failed: code=%d reply=%v", code, svcReply)
+	}
+	svcDisp, _ := svcReply["dispatch"].(map[string]any)
+	if svcDisp["status"] != "dispatched" || svcDisp["commit"] != svcSHA {
+		t.Fatalf("resident --to ci dispatch record unexpected: %v", svcDisp)
+	}
+	if raw, err := os.ReadFile(svcGHLog); err != nil || !strings.Contains(string(raw), "expected_sha="+svcSHA) {
+		t.Fatalf("resident --to ci did not dispatch via gh: %v %q", err, string(raw))
+	}
+
+	// 7. Private GitHub repository MUST be refused before gh workflow run.
+	bPriv := newBox(t)
+	privMockDir, privGHLog := bPriv.installMockGH()
+	_ = os.WriteFile(filepath.Join(privMockDir, "gh-private"), []byte("1"), 0o644)
+	bPriv.write("app/a.txt", "priv\n")
+	bPriv.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+	})
+	bPriv.commit("private repo test")
+	bPriv.git("remote", "add", "origin", "https://github.com/bogusyogi/private-app.git")
+	code, privReply := bPriv.ciJSON("ci")
+	if code == 0 || privReply["status"] != "refused" {
+		t.Fatalf("private repo must be refused for --to ci, got code=%d reply=%v", code, privReply)
+	}
+	if raw, _ := os.ReadFile(privGHLog); strings.Contains(string(raw), "workflow run") {
+		t.Fatalf("private repo called gh workflow run: %q", string(raw))
+	}
+}
+
+func TestRev5SixtyMinuteCapG16AndFailedFingerprintProbe(t *testing.T) {
+	b := newBox(t)
+	b.write("app/a.txt", "1\n")
+	// G16: no step may run longer than 60 minutes; a list that asks for more is refused, with no override.
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{
+			"id": "main", "dir": "app", "reads": []string{"app"}, "timeout_s": 7200,
+			"b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")},
+		}},
+	})
+	b.commit("over 60m")
+	code, reply := b.ciJSON("build")
+	if code == 0 || reply["status"] != "bad-config" || !strings.Contains(fmt.Sprint(reply["problems"]), "G16") {
+		t.Fatalf("expected the step list refused for timeout_s=7200 (G16), got %d %v", code, reply)
+	}
+	if len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("a step ran under a list that asks for more than 60 minutes: %v", b.ledgerEvents(""))
+	}
+
+	// Failing fingerprint probe MUST fail closed instead of caching under an error string.
+	b2 := newBox(t)
+	b2.write("app/a.txt", "1\n")
+	b2.writeConfig(map[string]any{
+		"fingerprints": []string{stepCmd("fail", "1")},
+		"checks":       []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces":   []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
+	})
+	b2.commit("broken fingerprint")
+	code, reply = b2.ciJSON("build")
+	if code == 0 || reply["status"] != "error" || !strings.Contains(reply["error"].(string), "fingerprint") {
+		t.Fatalf("expected fail-closed fingerprint error, got %d %v", code, reply)
+	}
+}

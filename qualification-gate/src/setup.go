@@ -15,8 +15,8 @@ func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
 		path := filepath.Join(cwd, filepath.FromSlash(rel))
-		// A file by its content; a folder by the size, time and mode of every file in it (reading a large
-		// folder's every byte on each request would cost more than it guards).
+		// A file by its content; a folder by the size, time and mode of every file in it (the owner's row 11:
+		// reading a large folder's every byte on each request costs more than it guards).
 		if files, err := fileEvidence(path, !isDir(path)); err == nil {
 			found[rel] = digestOf(files)
 		}

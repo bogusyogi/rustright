@@ -211,7 +211,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	var out strings.Builder
 	c.Stdout = &out
-	tree := ownTree(c) // a probe's timeout ends what the probe started, too
+	tree := ownTree(c)
 	defer tree.close()
 	if err := c.Start(); err != nil {
 		return 0, "", false

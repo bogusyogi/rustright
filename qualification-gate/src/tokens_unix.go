@@ -29,7 +29,7 @@ func openPool(job string, fresh bool) (*jobPool, string) {
 	if err != nil {
 		return nil, ""
 	}
-	var st syscall.Stat_t // a pool that is not a FIFO is not adopted
+	var st syscall.Stat_t
 	if err := syscall.Fstat(fd, &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFIFO {
 		_ = syscall.Close(fd)
 		return nil, ""

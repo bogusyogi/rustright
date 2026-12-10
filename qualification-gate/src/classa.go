@@ -486,7 +486,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks", cfg.context())); err != nil {
+		ctx := cfg.context()
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks", ctx)); err != nil {
 			return nil, err
 		}
 		if moved := copyIdentity(sha, src); moved != "" {
@@ -499,7 +500,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
-			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", cfg.context(), nil,
+			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", ctx, nil,
 			func() string { return setupCopyProblem(repo, sha, src, index) })
 	}
 	differs := func() []string {
@@ -514,8 +515,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run"}
 		}
 	} else if len(todo) > 0 {
-		// A setup step that changes the commit's files has failed by now (setupRun looks after each one):
-		// the checks judge the commit's files and no others.
+		// A setup step may not change the commit's files: the checks would
+		// judge other files under the commit's name.
 		outcomes := make([]outcome, len(todo))
 		var wg sync.WaitGroup
 		for i, item := range todo {
@@ -606,17 +607,37 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 		ordered = append(ordered, row)
 	}
-	cached, failed := 0, 0
+	cached, failed, skipped := 0, 0, 0
+	ruleIDs, slowest := make([]string, 0, len(ordered)), make([]SlowCheck, 0, len(ordered))
 	for _, row := range ordered {
+		if id := str(row, "id"); id != "" {
+			ruleIDs = append(ruleIDs, id)
+			if sec, ok := num(row, "seconds"); ok {
+				slowest = append(slowest, SlowCheck{ID: id, Seconds: round3(sec)})
+			}
+		}
 		switch row["status"] {
 		case "cached":
 			cached++
 		case "fail":
 			failed++
+		case "not-run":
+			skipped++
 		}
 	}
-	status := either(!setupOK || failed > 0, "fail", "pass")
-	return M{"status": status, "checks": ordered, "setup": setupReport,
-		"seconds": round3(time.Since(started).Seconds()),
-		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed}}, nil
+	slices.Sort(ruleIDs)
+	slices.SortFunc(slowest, func(a, b SlowCheck) int {
+		if a.Seconds != b.Seconds {
+			return either(a.Seconds > b.Seconds, -1, 1)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	if len(slowest) > 3 {
+		slowest = slowest[:3]
+	}
+	elapsed := round3(time.Since(started).Seconds())
+	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
+		"seconds": elapsed, "budget_s": 180.0, "within_budget": elapsed <= 180.0, "slowest": slowest,
+		"rule_ids": ruleIDs, "step_list_sha256": cfg.digest(),
+		"counts": ClassACounts{Total: len(ordered), Cached: cached, Ran: ran, Failed: failed, Skipped: skipped}}, nil
 }

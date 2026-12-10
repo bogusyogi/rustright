@@ -130,6 +130,17 @@ func commonDir(repo string) (string, error) {
 	return filepath.Abs(realPath(common))
 }
 
+// repoName is the folder name of the main checkout, used to find the
+// owner's step list. A linked worktree gives the same name as its main
+// repository.
+func repoName(repo string) (string, error) {
+	common, err := commonDir(repo)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Base(filepath.Dir(common)), nil
+}
+
 func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse", sha+"^{tree}") }
 
 // dirty lists tracked files that differ from HEAD, and untracked files git
@@ -193,7 +204,7 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 			if id, err := gitLine(repo, "rev-parse", sha+"^{tree}"); err == nil {
 				result[i][1] = id
 			}
-		} else if entry, ok := entries[name]; ok { // a file is its mode and its content: a commit that only makes it executable changed it
+		} else if entry, ok := entries[name]; ok {
 			result[i][1] = either(entry[0] == "blob", entry[2]+":"+entry[1], entry[1])
 		}
 	}

@@ -78,19 +78,12 @@ func TestScopeSize(t *testing.T) {
 	// 6,097): signed receipts and publication claims made and checked in Go,
 	// remembered enrolment, caller-bound authorisation, a final result from
 	// `gate ci`, validated reuse, and waiting on the same job. 7,100.
-	// 10 December 2026, Adrian, to the agent of the branch qualification/claude,
-	// when told that reusing compiled crates between build folders was 28 lines
-	// over: "Don't worry about the cap. Just get the goal met without looping".
-	// Set to 7,400 for that work (DECISIONS.md, "The branch qualification/claude"):
-	// 7,200 first, 7,300 for a workspace's first build waiting for its
-	// repository's, then 7,400 for asking git less on Windows. It is still a cap.
-	// 7,500 for `gate ci --to ci` (the owner's third command, 10 December), before
-	// the build signing his design drops comes out.
-	// 10 December 2026: that signing taken out (receipts, enrolment, signed
-	// step lists; 6,890 lines), and the cap brought down to 7,000.
-	// 11 December 2026: the other branches' fail-closed fixes taken in after the owner lifted the
-	// rule against reading them (CROSS-CHECK.md): 7,400. "the gate cap doesn't apply to you" (10 December).
-	const limit = 7400
+	// 10 December 2026 (Rev 5 G7): build/CI signing (receipt.go, sign.go) retired
+	// per Section 5 and G10; cap restored to G7's 7,100 non-test Go lines.
+	// 11 December 2026: this branch and qualification/gemini brought together (CROSS-CHECK.md): the
+	// pinned standard check and the "ci" key of gate.json on Gemini's base. 7,200 until what is now
+	// said twice is cut; the owner to this branch on 10 December: "the gate cap doesn't apply to you".
+	const limit = 7200
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -117,8 +110,6 @@ func TestScopeCommands(t *testing.T) {
 	// (RR-3): a step's process asks whether it may compile or sign.
 	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
 	// trim the gate's home.
-	// "enrol" and "verify-receipt" taken out on 10 December 2026, with signed receipts: the owner's
-	// design of that day has no signing in the build (DECISIONS.md, "three commands").
 	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "run", "serve",
 		"standin", "status", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
@@ -131,10 +122,8 @@ func TestScopeSettings(t *testing.T) {
 	want := []string{
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME",
-		// (GATE_OWNER_KEY went with signing, and GATE_OWNER_ONLY with owner
-		// step lists, 10 December 2026: Rev 5)
-		// set for steps
-		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
+		// set for steps and gate-internal CI dispatch
+		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE",
 		// from the broker to a job's runner: the shared token pool (5 December 2026)
 		"GATE_TOKENS"}
 	sort.Strings(want)
@@ -145,7 +134,6 @@ func TestScopeSettings(t *testing.T) {
 
 func TestScopeStepListKeys(t *testing.T) {
 	base := `{"checks": [{"id": "a", "cmd": "x"}]`
-	// "ci" added on 10 December 2026: the workflow `gate ci --to ci` starts, the owner's third command
 	for _, key := range []string{"workspaces", "setup", "fingerprints", "env"} {
 		if _, err := parseConfig(base+`, "`+key+`": []}`, configFile); err != nil {
 			t.Fatalf("%s: %v", key, err)
@@ -171,13 +159,12 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 	files := sourceFiles(t)
 	count := func(name, needle string) int { return strings.Count(files[name], needle) }
 	for what, pair := range map[string][2]int{
-		// runLogged, after a step has exited or hit its cap
+		// runLogged and capture, after a command has exited or hit its cap
 		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 2},
 		// the broker, for what a dead runner left behind: once for its
 		// build step, once for its test step
 		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
-		// a short question to a tool (a version command, a Blueprint
-		// query) that gives no answer in its time: its whole tree is ended
+		// capture uses tree.endAll instead of raw Process.Kill so grandchildren die too
 		"run.go kills a process": {count("run.go", "Process.Kill()"), 0},
 		// the cancel file is looked for in one place, and honoured in one
 		"run.go asks whether the job was cancelled":    {count("run.go", "if cancelAsked()"), 1},

@@ -132,7 +132,7 @@ commit asked for.
   product changed or gone voids only the step that wrote it.
   - **Cargo's working folders** (`deps`, and `build`, `incremental` and
     `.fingerprint` beside it) are not on record. Cargo judges them whenever it
-    runs, and the rebuild stop below judges what Cargo then does.
+    runs, and the rebuild audit below reads what Cargo then does.
   - **A file no step wrote** is nobody's product: a tool's report, an editor's
     scratch file, something left by hand. It can change, be rewritten or
     disappear, and nothing is run again for it.
@@ -188,23 +188,27 @@ not vendored inside the repository (Cargo compiles a crate again when the
 path to its source differs, and each workspace's copy of the commit is at a
 path of its own).
 
-## The rebuild stop
+## The rebuild audit
 
 Before each compile step the gate works out which crates have a reason to be
-rebuilt, from the files it rewrote since that step last passed. The compiler
-stand-in then checks every compile Cargo asks for. A compile with no reason
-behind it means the stored work has gone cold. The stand-in refuses it before
-it runs, and the step fails with the reason `unexpected-rebuild` and the
-outcome `infrastructure`. The next request is let through once, so the
-workspace can be rebuilt deliberately instead of by accident.
+rebuilt, from the files it rewrote since that step last passed. After the step
+it reads what Cargo compiled. A compile with no reason behind it means the
+stored work went cold: a changed toolchain or setting, a damaged build folder.
 
-Every such stop is noted where the owner sees it, without changing the job's
-result: a line in `<GATE_HOME>/logs/cache-misses.jsonl`; a comment on the
-gate's own repository's issue "Gate: rebuilds nothing accounts for"
-(`bogusyogi/rustright`), which the gate opens the first time and which names
-the repository built; and under GitHub Actions, a line in the run's summary
-instead. The machine's name stays in the gate's own log. A step that runs
-because what it reads changed is not a miss and is not noted.
+Until 10 December 2026 the gate stopped such a build (D15). The owner that
+day: the build goes on, "else we get stuck in loops again". So the step
+passes or fails on its own result, and the rebuild is recorded where it is
+seen, without changing the job's result:
+
+- in the job's `result.json`, under the step's `cache.unexpected`;
+- as a line of `<GATE_HOME>/logs/cache-anomalies.jsonl`, with a key that is
+  the same for the same workspace, step and crates;
+- as a comment on one issue of the gate's own repository,
+  `bogusyogi/rustright` ("It should be logged against the gate so
+  rustright"), naming the repository built; under GitHub Actions, as a line
+  of the run's summary instead.
+
+A step that runs because what it reads changed is not noted.
 
 ## Sharing the machine
 
@@ -332,7 +336,7 @@ end on it until it has a result.
 | `classa.go`, `blueprint.go` | The Class A checks and the optional Blueprint check. |
 | `pipeline.go`, `cache.go` | Admission of a request, and what may be reused. |
 | `broker.go` | Starting jobs, workspace ownership, runners, the machine's allowance. |
-| `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |
+| `standin.go`, `audit.go` | The compiler stand-in and the rebuild audit. |
 | `commit.go`, `setup.go` | The gate's copies of a commit. |
 | `config.go` | Step lists. |
 | `dispatch.go` | Sending CI for a commit (`gate ci --to ci`). |

@@ -1,0 +1,17 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+disallowed-methods = [
+    { path = "std::env::home_dir", reason = "resolve the home folder through the app's declared environment owner crate" },
+    { path = "tokio::fs::remove_dir_all", reason = "use rightkit_fs::remove_tree from a blocking task and turn report.retained > 0 into an error" },
+    { path = "tokio::fs::copy", reason = "use rightkit_fs::copy_tree from a blocking task" },
+    { path = "tokio::fs::rename", reason = "use rightkit_fs (atomic_write, publish_file, migrate_dir) from a blocking task" },
+    { path = "std::thread::sleep", reason = "do not sleep to wait for state: wait on the signal, or poll with a named condition and a deadline" },
+    { path = "tokio::time::sleep", reason = "wait on the signal, or use tokio::time::timeout / sleep_until with a stated deadline" },
+    { path = "std::process::Command::new", reason = "launch through rightkit_child_process::command_std, or run_command with a deadline" },
+    { path = "tokio::process::Command::new", reason = "launch through rightkit_child_process::tokio_support::command" },
+    { path = "std::fs::rename", reason = "use rightkit_fs: atomic_write for a temp-then-rename write, publish_file for a finished file, migrate_dir for a folder" },
+    { path = "std::fs::copy", reason = "use rightkit_fs::copy_tree: it never writes through a destination symlink" },
+    { path = "std::fs::remove_dir_all", reason = "use rightkit_fs::remove_tree and turn report.retained > 0 into an error" },
+]

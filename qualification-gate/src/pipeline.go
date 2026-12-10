@@ -35,17 +35,18 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
-	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, cfg.context())
+	ctx := cfg.context()
+	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, ctx)
 	if err != nil {
 		return nil, err
 	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: cfg.context()}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
 	if rkey, err := repoKey(repo); err == nil {
 		base := p("builds", rkey, "ws", ws.ID)
-		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID, cfg.context())
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID, ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		used(marker)
@@ -290,16 +291,24 @@ func sharesCrates(repo, sha, dir string) bool {
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
 // reads as R0, and a copy at a path keyed by its digest: written once, never
-// rewritten. Returns the digest, which the jobs admitted on it carry.
+// rewritten, and kept by gate trim while a receipt names it. Returns the
+// digest, which the jobs admitted on it carry to their receipts.
 func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
-	scans := []M{}
-	for _, check := range classA["checks"].([]M) {
-		scans = append(scans, M{"id": check["id"], "status": either(check["status"] == "pass" || check["status"] == "cached", "pass", "fail")})
+	scans := make([]VerdictScan, 0)
+	for _, c := range classA["checks"].([]M) {
+		scans = append(scans, VerdictScan{ID: str(c, "id"), Status: either(c["status"] == "pass" || c["status"] == "cached", "pass", "fail")})
 	}
-	status := either(classA["status"] == "pass", "pass", "fail")
-	raw, _ := json.MarshalIndent(M{
-		"schema": "rightkit.class-a-verdict/1", "scanCount": len(scans), "policyDigest": policy, "producer": "simple-gate", "commit": sha, "tree": tree, "repoKey": rkey,
-		"workspace": ".", "status": status, "scans": scans, "written_at": now()}, "", " ")
+	elapsed, _ := num(classA, "seconds")
+	slowest, _ := classA["slowest"].([]SlowCheck)
+	ruleIDs, _ := classA["rule_ids"].([]string)
+	counts, _ := classA["counts"].(ClassACounts)
+	v := ClassAVerdict{
+		Schema: "rightkit.class-a-verdict/1", ScanCount: len(scans), PolicyDigest: policy, StepListSHA256: policy,
+		Producer: "simple-gate", Commit: sha, Tree: tree, RepoKey: rkey, Workspace: ".",
+		Status: either(classA["status"] == "pass", "pass", "fail"), Seconds: elapsed, BudgetS: 180.0,
+		WithinBudget: elapsed <= 180.0, Counts: counts, RuleIDs: ruleIDs, Slowest: slowest, Scans: scans, WrittenAt: now(),
+	}
+	raw, _ := json.MarshalIndent(v, "", " ")
 	digest, kept := sha256Hex(raw), p("verdicts", rkey, sha, sha256Hex(raw)+".json")
 	if !exists(kept) {
 		if err := writeBytes(kept, raw); err != nil {
@@ -371,6 +380,9 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"] = "error"
 		out["error"] = fmt.Sprintf("%s: %v", what, err)
 		return out
+	}
+	if err := cfg.checkContext(); err != nil {
+		return stop("could not fingerprint the machine", err)
 	}
 	rkey, err := repoKey(repo)
 	if err != nil {

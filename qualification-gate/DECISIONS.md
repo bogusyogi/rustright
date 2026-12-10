@@ -386,6 +386,38 @@ whose work RightKit's entry is:
   consolidation with a neutral model". What was absorbed and what conflicts
   is in `CROSS-CHECK.md`.
 
+**10 December 2026, 23:05 to 23:16 IST: one gate from two branches.** The
+owner, asked eleven questions where this branch and `qualification/gemini`
+differed, and who writes:
+
+- **Tests are Go.** "I asked python tests to be replaced by go. That's the
+  right direction. You must rewrite all in go or take gem base and do the
+  rest", and for the rest "best shape but go unless [Python] is absolutely
+  necessary in some cases". Gemini's source and its Go end-to-end harness are
+  the base here from this commit on; each Python acceptance file is deleted
+  only when its cases pass in Go. The lab and the race stay Python: they make
+  random repositories and time things.
+- **Row 1, a rebuild nothing accounts for: logged, and the build goes on.**
+  "I think gem is better since work can continue else we get stuck in loops
+  again". D15's stop is superseded. **Row 5: it is noted on a GitHub issue**,
+  on `bogusyogi/rustright`.
+- **Row 3, the second command's name:** "really not something to stress
+  about. Either will do". `--to compile` and `--to build` are the same.
+- **Rows 2, 6, 7, 8, 9, 10, 11** were put to him with a recommendation each
+  (the table is in `CROSS-CHECK.md`). He sent back Gemini's reply ("From
+  gem"): "Yes to all — 2, 6, 7, 8, 9, 10, 11 as recommended, and yes to you
+  doing the merge and porting the Python acceptance/mutation cases into
+  Gemini's Go harness before deleting each Python file, with Gemini reviewing
+  and verifying on the Dell afterward", with three details to keep: one
+  `ciDispatch` behind both `gate run --to ci` and `gate ci --to ci`; the
+  workflow's name held to `^[A-Za-z0-9._-]+\.(yml|yaml)$`; setup folders by
+  size, time and mode and single files by SHA-256, with the fail-closed
+  checks kept. Both branches agree on these rows; the owner relayed the
+  agreement and has not ruled on them in his own words. They are built as
+  agreed and are his to overrule.
+- **One writer.** "I don't want gem and you do duplicate work any longer".
+  This branch writes; Gemini reviews and runs it on the Dell.
+
 ## The R2.2 rulings that bind the producer
 
 R2.2 is the owner's plan for moving RightKit's release gate onto this gate. Only

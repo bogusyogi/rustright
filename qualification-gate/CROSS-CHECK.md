@@ -1,0 +1,100 @@
+# Cross-check of the gate branches (11 December 2026)
+
+The owner lifted the rule against reading the other branches on 10 December
+("You can absorb what you need to improve your own gate or raise conflicts.
+[...] I will THEN run a blind consolidation with a neutral model"). This file
+says what was read, what was taken, what was decided, and what is left for the
+consolidation. Branches, all from the common start `58fb676`:
+
+| Branch | Commits since | What it is |
+|---|---:|---|
+| `qualification/claude` (this) | 160 | The lab, the race, the app standard, cross-folder reuse, the three commands, the pinned standard check |
+| `qualification/gemini` | 41 | Forked from this branch at `c562f5c`; a Go end-to-end harness in place of the Python suite; six fail-closed fixes from GPT; benchmarks on the Dell; an audit of other repositories |
+| `qualification/gpt` | 128 | Many fail-closed fixes with a witness test for each; an independent compiler laboratory (`gate-lab/`); marks itself "NOT QUALIFIED" |
+| `main` | 79 | Its own line of fixes: keys that name the repository, setup keyed on toolchain and environment, products checked by content, a Tauri sample app |
+
+## 1. This branch and Gemini's, brought together
+
+From this commit the gate's source is Gemini's (`00bbfb1`), with what the
+owner's answers and the agreed rows put on it. The rows, as put to the owner:
+
+| # | Question | This branch | Gemini | Built |
+|---|---|---|---|---|
+| 1 | A rebuild nothing accounts for | Stop the build and log (D15) | Log; the build goes on | Gemini's (owner) |
+| 2 | The third command | `gate ci --to ci`, one process | `gate run --to ci`, through the service | Both, one `ciDispatch` |
+| 3 | The second command's name | `--to package` | `--to compile` | Either (owner) |
+| 4 | Tests | Python acceptance, mutations, lab, race | Go end-to-end | Go (owner); Python until each case is ported |
+| 5 | Where a miss is noted | A comment on a rustright issue, by the gate | A file; a separate filer | The issue (owner) |
+| 6 | The standard check | `floor.json` pins the program and its SHA-256; the list only names it | An environment variable names a check; no-op commands refused | This branch's |
+| 7 | Step lists held on the machine | Removed | An optional unsigned override | Removed |
+| 8 | Which workflow CI starts | `"ci"` in the commit's `gate.json` | An environment variable, default `ci.yml` | `gate.json`, the name held to Gemini's pattern |
+| 9 | What CI is told | The commit | The request, the commit, its tree | Gemini's |
+| 10 | Steps over 60 minutes | No check (the cap was 3 hours) | Refused unless an environment variable names the commit | Refused, with no override |
+| 11 | A setup step's output, before reuse | Folders by size, time and mode; files by content | Everything by content | This branch's, with Gemini's fail-closed checks |
+
+Also from this branch, already taken by Gemini in `00bbfb1`: every core in the
+cloud; a private repository refused CI; Cargo's lock taken as a reader.
+
+**What this branch's tests say of the result.** The 144 Python acceptance
+cases were run against the merged gate. 139 passed. The five that did not:
+three held the stop of row 1 (removed: Gemini's Go test
+`TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass` holds the new
+behaviour); one read a warning about the old broker, which is deleted (G9);
+one read the old input of row 9. Gemini's Go tests (unit and end-to-end) pass.
+
+**Before the merge, the other way.** GPT's witness tests, as Gemini carries
+them, were run against this branch as it stood: seven failed. A chmod-only
+commit changed no key; a failed tool probe keyed steps; a probe's children
+outlived its timeout; an unreadable lane or queue counted as idle; a marker
+without an identity freed its lane; a failed replacement lost the stored
+outputs; a missing declared setup output passed. Those were real faults in
+this branch, and their fixes came from GPT.
+
+## 2. What GPT's branch and `main` have that the merged gate does not
+
+Not ported. Each is a candidate for the consolidation, with the witness on its
+own branch. Read from commit subjects and the code they name; not run here.
+
+| From | What | Why it matters |
+|---|---|---|
+| `main` | Every key names its repository | Two repositories with the same files share a pass today. GPT has a witness for the same fault ("Reproduce cross-repository Class A pass reuse") |
+| `main` | Every product a reused step relies on is checked by content before reuse | A product swapped for one of the same size and time is reused today |
+| `main` | Class A stores no pass if a tool its key names changed while the checks ran | A toolchain update during a run |
+| `main` | On Windows a step starts suspended and runs once its Job Object owns it | A child started before ownership escapes |
+| `main` | Workspaces that name one target folder share it | Another answer to what `seed()` does here by copying; the two should be raced |
+| `main` | A token whose holder was killed goes back to the pool | Lost compile places after a crash |
+| `main` | A sample Tauri 2 app qualified through the gate | A more real fixture than the qualification app |
+| GPT | A runner is bound to its broker attempt; an active claim is required before a runner starts; the runner lock is held during settlement | Races between broker and runner |
+| GPT | Scope shrinkage and replay of an interrupted request are refused; cancellation by run id | The one-door run as one durable thing |
+| GPT | Target evidence that is unreadable or not a regular file is refused | Fail closed |
+| GPT | An independent compiler laboratory (strace on Linux) | Evidence that does not come from the gate's own counters |
+| GPT | Shared-target and dependency-reuse measurements against native Cargo | Bears on the cache question |
+
+## 3. Left open for the owner or the consolidation
+
+- **The line cap.** Rev 5 keeps G7's 7,100. The merged gate is 7,170 and its
+  test allows 7,200. The owner told this branch the cap does not apply to it;
+  Gemini held to 7,100. One number is needed.
+- **Rev 5 and row 1 disagree.** Rev 5 says D15 "still stops an unexpected
+  cache miss". The owner's row 1 lets the build go on. Rev 5 needs the
+  amendment before it is accepted as written.
+- **Section 2** above: which of those the one gate takes.
+- **One guard this branch held that the merged gate no longer shows.** The
+  mutation `cargo-copies-stamped-sample` (Cargo's copies of its own products
+  judged by their time, rustright#5) made the sample's identical second run
+  build again on this branch; on the merged gate the sample passes with the
+  mutation in. Either the fault cannot arise there or the sample no longer
+  reaches it. Not settled; the mutation is taken out of the script and named
+  here.
+- **A rebuild the audit may not see.** The mutation `new-commit-not-expected`
+  makes the gate forget that it moved `.git/HEAD` and `GATE_COMMIT`. On this
+  branch the audit then named the rebuilt crate as unexplained. On the merged
+  gate, with no stand-in installed, the step shows two crates compiled and
+  none reused, and nothing is noted. Under row 1 this costs a line in the log,
+  not a wrong build, but the log is now the only signal: for Gemini's review.
+  The mutation is taken out of the script and named here.
+- **Python still to port to Go:** `acceptance/test_fixes.py`,
+  `test_gate.py`, `test_review_regressions.py` (141 cases), and
+  `mutation-check.sh` (about 160 mutations; Gemini's `e2e/mutation_test.go`
+  holds 12). `checks/class_a.py`, `standard/check.py`, the lab, the race and
+  the sample's `qualify.py` are tools, not tests of the gate's code.

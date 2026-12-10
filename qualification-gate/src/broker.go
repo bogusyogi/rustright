@@ -19,11 +19,8 @@ import (
 func runLock(id string) string     { return p("jobs", id, "run.lock") }
 func runningFile(id string) string { return p("state", "running", id+".json") }
 
-// runningJobs is every job a runner has, or is about to have.
-// scanDir lists a folder of the gate's state. A folder that is not there is
-// empty; one that cannot be read is an error, never "empty": Windows may
-// report a file in a folder's place as missing, so that is looked at apart.
-// (This and what follows from it are from GPT's branch.)
+// Windows may report a directory read of a regular file as missing. Verify
+// the path separately before treating a missing directory as empty.
 func scanDir(dir string) ([]string, error) {
 	ids, err := listNames(dir, ".json")
 	if os.IsNotExist(err) {
@@ -36,14 +33,13 @@ func scanDir(dir string) ([]string, error) {
 
 func scanLane(lane string) ([]string, error) { return scanDir(p("state", lane)) }
 
-// runningJobs is the jobs running. One whose record cannot be read is still
-// there, and is marked so that nothing takes its place for free.
+// runningJobs is every job a runner has, or is about to have.
 func runningJobs() []M {
-	out := []M{}
 	ids, err := scanLane("running")
 	if err != nil {
 		return []M{{"_unreadable": true}}
 	}
+	out := []M{}
 	for _, id := range ids {
 		state := readJSON(runningFile(id))
 		out = append(out, either(state != nil && str(state, "id") == id, state, M{"id": id, "_unreadable": true}))
@@ -135,7 +131,7 @@ func seed(release, cwd string) {
 	// taken: between two of its steps. A job's tests compile nothing (G11), so its folder is not counted then.
 	inUse := map[string]bool{}
 	for _, job := range runningJobs() {
-		if truthy(job["_unreadable"]) { // which folders are in use cannot be told: copy from none
+		if truthy(job["_unreadable"]) {
 			return
 		}
 		inUse[held(job)] = true
@@ -184,9 +180,7 @@ func cargoLocked(release string) (func(), bool, bool) {
 	return done, true, len(held) > 0
 }
 
-// copyOutputs returns a problem, or "" when every declared output was stored.
-// The new outputs are made beside the old and take their place whole: a
-// failure leaves what was stored before as it was (from GPT's branch).
+// copyOutputs stages declared outputs and atomically swaps them into place.
 func copyOutputs(target string, step planStep) string {
 	if len(step.Outputs) == 0 {
 		return ""
@@ -205,11 +199,9 @@ func copyOutputs(target string, step planStep) string {
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	replacement := filepath.Join(stage, "new")
+	replacement, backup := filepath.Join(stage, "new"), filepath.Join(stage, "previous")
 	for _, rel := range step.Outputs {
-		src := filepath.Join(target, filepath.FromSlash(rel))
-		dest := filepath.Join(replacement, filepath.FromSlash(rel))
-		var err error
+		src, dest := filepath.Join(target, filepath.FromSlash(rel)), filepath.Join(replacement, filepath.FromSlash(rel))
 		switch {
 		case isDir(src):
 			err = copyTree(src, dest)
@@ -226,28 +218,26 @@ func copyOutputs(target string, step planStep) string {
 	if sums == nil {
 		return "could not read declared outputs"
 	}
-	backup := filepath.Join(stage, "previous")
-	err = settled(func() error { return os.Rename(destRoot, backup) })
-	if err != nil && !os.IsNotExist(err) {
+	if err = settled(func() error { return os.Rename(destRoot, backup) }); err != nil && !os.IsNotExist(err) {
 		return err.Error()
 	}
 	hadPrevious := err == nil
 	restore := func(problem error) string {
 		if hadPrevious {
-			if err := settled(func() error { return os.Rename(backup, destRoot) }); err != nil {
+			if rerr := settled(func() error { return os.Rename(backup, destRoot) }); rerr != nil {
 				clean = false
-				return fmt.Sprintf("%v; previous outputs remain at %s: %v", problem, backup, err)
+				return fmt.Sprintf("%v; previous outputs remain at %s: %v", problem, backup, rerr)
 			}
 		}
 		return problem.Error()
 	}
-	if err := settled(func() error { return os.Rename(replacement, destRoot) }); err != nil {
+	if err = settled(func() error { return os.Rename(replacement, destRoot) }); err != nil {
 		return restore(err)
 	}
-	if err := writeJSON(sumsFile(step.Key), sums); err != nil {
-		if removeErr := os.RemoveAll(destRoot); removeErr != nil {
+	if err = writeJSON(sumsFile(step.Key), sums); err != nil {
+		if rerr := os.RemoveAll(destRoot); rerr != nil {
 			clean = !hadPrevious
-			return fmt.Sprintf("%v; could not remove uncommitted outputs: %v", err, removeErr)
+			return fmt.Sprintf("%v; could not remove uncommitted outputs: %v", err, rerr)
 		}
 		return restore(err)
 	}
@@ -293,6 +283,12 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	ws := cfg.workspace(wsID)
 	if ws == nil {
 		return refuse(fmt.Sprintf("the step list declares no workspace %q", wsID))
+	}
+	if err := cfg.checkContext(); err != nil {
+		return refuse(err.Error())
+	}
+	if ws.TimeoutS > stepTimeoutS { // G16; a list that asks for more is refused when it is read, and here again
+		return refuse(fmt.Sprintf("over-60m: workspace %q asks for %d seconds, and no step may run longer than %d", wsID, ws.TimeoutS, stepTimeoutS))
 	}
 	if str(job, "steps_digest") != cfg.digest() {
 		return refuse("step-list-changed: the step list in force is not the " +
@@ -360,6 +356,12 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, "workspace:"+wsID, cfg.context(), notePid,
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
 		failed = !ok
+		if ok {
+			if problem := setupCopyProblem(repo, sha, src, filepath.Join(base, "index")); problem != "" {
+				report = append(report, M{"name": "setup:verify", "status": "fail", "reason": "edited-the-commit", "tail": problem})
+				failed = true
+			}
+		}
 		for _, entry := range report { // what a setup step made again no journal describes: this job's rebuilds are not judged by it
 			if entry["status"] == "pass" {
 				noteSync(base, nil, false)
@@ -378,10 +380,19 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			built = append(built, step)
 		}
 	}
+	stopSample := make(chan struct{})
+	sampleStats := make(chan M, 1)
+	go sampleHostMetrics(filepath.Join(jobDir, "metrics.jsonl"), stopSample, sampleStats)
 	func() {
 		defer endLease(lease)
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
 	}()
+	close(stopSample)
+	if stats := <-sampleStats; stats != nil {
+		for k, v := range stats {
+			budget[k] = v
+		}
+	}
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
@@ -464,7 +475,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				continue
 			}
-			bound := setLease(lease, job, step, src, want)
+			bound := setLease(lease, job, step)
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"] = target
 			}
@@ -481,14 +492,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["log"] = logPath
 			problem := ""
 			ok := code == 0
-			found, surprise := auditReview(base, src, ws, step, want, logPath, lease, ok, str(job, "id"))
-			if found != nil {
+			if found := auditReview(base, src, str(job, "repo"), sha, ws, step, want, logPath, ok, str(job, "id")); found != nil {
 				entry["cache"] = found
-			}
-			if surprise != "" {
-				ok, problem = false, surprise
-				entry["reason"] = "unexpected-rebuild"
-				noteMiss(str(job, "repo"), M{"commit": str(job, "commit"), "workspace": ws.ID, "step": entry["name"], "job": str(job, "id"), "what": surprise})
 			}
 			// The job builds a commit. A step that changes the commit's
 			// own files has built something else: put them back and fail.
@@ -604,12 +609,15 @@ func outcomeOf(result M) string {
 func finishJob(job M, result M, started any) bool {
 	id := str(job, "id")
 	result["outcome"] = outcomeOf(result)
-	result["job"], result["id"] = id, id
+	result["job"], result["id"] = id, id // "id" is the name the receipt contract reads
 	for _, f := range []string{"repo", "commit", "workspace", "to"} {
 		result[f] = job[f]
 	}
 	if started != nil {
 		result["started"] = started
+	}
+	if rkey, vd := str(job, "repo_key"), str(job, "class_a_sha256"); rkey != "" && vd != "" {
+		result["class_a_verdict"] = p("verdicts", rkey, str(job, "commit"), vd+".json")
 	}
 	result["ended"] = now()
 	written := writeJSON(p("jobs", id, "result.json"), result) == nil
@@ -617,12 +625,41 @@ func finishJob(job M, result M, started any) bool {
 	return written
 }
 
-// A result is terminal only after the runner releases both locks.
+func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
+	f, _ := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if f != nil {
+		defer f.Close()
+	}
+	samples, minFree, peakUsed := 0, -1.0, 0.0
+	record := func() {
+		total, free, ok := memoryMB()
+		if !ok {
+			return
+		}
+		used := total - free
+		samples, peakUsed, minFree = samples+1, max(peakUsed, used), either(minFree < 0 || free < minFree, free, minFree)
+		if f != nil {
+			_, _ = fmt.Fprintf(f, "{\"ts\":%.3f,\"mem_total_mb\":%.1f,\"mem_free_mb\":%.1f,\"mem_used_mb\":%.1f}\n", now(), total, free, used)
+		}
+	}
+	record()
+	tk := time.NewTicker(time.Second)
+	defer tk.Stop()
+	for {
+		select {
+		case <-stop:
+			out <- either(samples == 0, M(nil), M{"samples": samples, "min_mem_free_mb": round3(minFree), "peak_mem_used_mb": round3(peakUsed)})
+			return
+		case <-tk.C:
+			record()
+		}
+	}
+}
+
 func over(id string) bool {
 	return isFile(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
 }
 
-// jobFile reads a job's file. A missing or broken one is a job with only a name.
 func jobFile(path, id string) M {
 	job := readJSON(path)
 	if job == nil {
@@ -703,31 +740,41 @@ func held(job M) string { return str(job, "repo_key") + "\x00" + str(job, "works
 // testsRunning settles test runs whose runner died, and returns the
 // workspaces whose tests are still running.
 func testsRunning() map[string]bool {
-	busy := map[string]bool{}
 	ids, err := scanLane("testing")
 	if err != nil {
 		return map[string]bool{"": true}
 	}
+	busy := map[string]bool{}
 	for _, id := range ids {
-		marker := readJSON(testingPath(id))
-		if str(marker, "id") != id || str(marker, "repo_key") == "" || str(marker, "workspace") == "" {
-			busy[""] = true // a marker that does not say whose it is holds everything, and is given no result
-			continue
-		}
-		if lockHeld(testsLock(id)) {
-			busy[held(marker)] = true
-			continue
-		}
-		if !isFile(p("jobs", id, "result.json")) {
-			if pid, ok := num(marker, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-				endGroup(int(pid))
+		func(id string) {
+			lock := &OsLock{path: testsLock(id)}
+			acquired := lock.acquire()
+			if acquired {
+				defer lock.release()
 			}
-			if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
+			path := testingPath(id)
+			marker := readJSON(path)
+			if str(marker, "id") != id || str(marker, "repo_key") == "" || str(marker, "workspace") == "" {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					busy[""] = true
+				}
+				return
+			}
+			if !acquired {
 				busy[held(marker)] = true
-				continue
+				return
 			}
-		}
-		remove(testingPath(id))
+			if !isFile(p("jobs", id, "result.json")) {
+				if pid, ok := num(marker, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
+					endGroup(int(pid))
+				}
+				if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
+					busy[held(marker)] = true
+					return
+				}
+			}
+			remove(path)
+		}(id)
 	}
 	return busy
 }
@@ -740,7 +787,7 @@ func nextJob(running []M) string {
 		busy[held(job)], building[str(job, "repo_key")] = true, true
 		busy[""] = busy[""] || truthy(job["_unreadable"])
 	}
-	if busy[""] { // what is running or testing cannot be told: nothing starts
+	if busy[""] {
 		return ""
 	}
 	warm, _ := filepath.Glob(p("builds", "*", "target", "*", "release", ".fingerprint"))
@@ -833,39 +880,60 @@ func dispatchJob(path, tokens string) {
 func settle() []M {
 	alive := []M{}
 	for _, state := range runningJobs() {
-		jobID := str(state, "id")
-		started, _ := num(state, "started")
-		if truthy(state["_unreadable"]) || lockHeld(runLock(jobID)) || (!truthy(state["runner_started"]) && now()-started < 20) {
-			alive = append(alive, state)
-			continue
-		}
-		// Only durable markers prove handover, read once the lock is free: a
-		// runner writes them before it lets go, so one ending now is not dead.
-		if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {
-			remove(runningFile(jobID))
-			continue
-		}
-		// Its runner never started: the broker that was starting it died first.
-		// The job never ran, so it goes back to the queue, once.
-		if state["runner_started"] == false && !truthy(state["requeued"]) && isFile(p("jobs", jobID, "job.json")) {
-			job := jobFile(p("jobs", jobID, "job.json"), jobID)
-			job["requeued"] = true
-			if writeJSON(p("queue", jobID+".json"), job) == nil {
-				remove(runningFile(jobID))
+		func(state M) {
+			jobID := str(state, "id")
+			started, _ := num(state, "started")
+			if truthy(state["_unreadable"]) || (!truthy(state["runner_started"]) && now()-started < 20) {
+				alive = append(alive, state)
+				return
 			}
-			continue
-		}
-		dropLeases(jobID)
-		reason := "the runner stopped while this job was running"
-		if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-			endGroup(int(pid))
-			reason += "; what it left running was ended"
-		}
-		if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
-			remove(runningFile(jobID))
-		} else {
-			alive = append(alive, state)
-		}
+			lock := &OsLock{path: runLock(jobID)}
+			if !lock.acquire() {
+				alive = append(alive, state)
+				return
+			}
+			defer lock.release()
+			// Re-read under the runner lock so a runner that just claimed or finished is never misread.
+			current := readJSON(runningFile(jobID))
+			if str(current, "id") != jobID {
+				if _, err := os.Lstat(runningFile(jobID)); !os.IsNotExist(err) {
+					alive = append(alive, state)
+				}
+				return
+			}
+			state = current
+			started, _ = num(state, "started")
+			if !truthy(state["runner_started"]) && now()-started < 20 {
+				alive = append(alive, state)
+				return
+			}
+			// Only durable markers prove handover, read under the runner lock.
+			if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {
+				remove(runningFile(jobID))
+				return
+			}
+			// Its runner never started: the broker that was starting it died first.
+			// The job never ran, so it goes back to the queue, once.
+			if state["runner_started"] == false && !truthy(state["requeued"]) && isFile(p("jobs", jobID, "job.json")) {
+				job := jobFile(p("jobs", jobID, "job.json"), jobID)
+				job["requeued"] = true
+				if writeJSON(p("queue", jobID+".json"), job) != nil || !remove(runningFile(jobID)) {
+					alive = append(alive, state)
+				}
+				return
+			}
+			dropLeases(jobID)
+			reason := "the runner stopped while this job was running"
+			if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
+				endGroup(int(pid))
+				reason += "; what it left running was ended"
+			}
+			if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
+				remove(runningFile(jobID))
+			} else {
+				alive = append(alive, state)
+			}
+		}(state)
 	}
 	return alive
 }

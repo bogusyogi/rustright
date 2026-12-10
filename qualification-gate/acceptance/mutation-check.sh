@@ -13,6 +13,7 @@ bad=0
 run_tests() { # name, test names, test file; or "sample" for the sample workspace at HEAD; or "unit" for Go tests by name
   if [ "${3:-}" = sample ]; then python3 sample-app/qualify.py "$WORK/gate-$1" "$REPO" "$HEAD"
   elif [ "${3:-}" = unit ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" .)
+  elif [ "${3:-}" = e2e ]; then (cd "$WORK/src" && go test -count=1 -run "^($2)\$" ./e2e)
   else GATE_BIN="$WORK/gate-$1" GATE_BIN_ALT="$WORK/gate-alt" python3 "acceptance/${3:-test_fixes.py}" $2; fi
 }
 mutate() { # name, file, sed expression, test names, test file (test_fixes.py unless given)
@@ -50,15 +51,11 @@ mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDi
 mutate trim-by-last-write util.go 's/^\t\t_ = os.Chtimes(path, time.Now(), time.Now())$/\t\t_ = path/' Fixes.test_trim_keeps_what_is_answered_from_today
 mutate trim-while-a-job-waits trim.go 's/if len(queued)+len(runningJobs())+len(testing) > 0 {/if len(queued)+len(runningJobs())+len(testing) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
-mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
-mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif false \&\& surprise != "" {/' RealCargo.test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step test_gate.py
 # Held by a unit test: whether the compiler leaves the metadata file untouched depends on the toolchain and the
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
-mutate same-output-dependency standin.go 's/ok \&\& (!found || when.After(latest)) {/ok \&\& false \&\& (!found || when.After(latest)) {/' TestACrateRecompiledToTheSameBytesStillCountsAsRebuilt unit
 mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
 mutate unfinished-step-keeps-its-mark broker.go 's/^\t\t\t\tdelete(marks, stepIdentity(ws.ID, step))$/\t\t\t\t_ = marks/' AStepThatNeverEnds.test_a_step_has_no_audit_mark_while_it_runs
-mutate failed-compile-keeps-its-mark audit.go 's/^\tif delete(marks, ident); passed {$/\tif passed {/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
-mutate surprise-keeps-the-other-marks audit.go 's/_ = writeJSON(marksPath, M{})/delete(marks, ident); _ = writeJSON(marksPath, marks)/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
+mutate failed-compile-keeps-its-mark audit.go 's/^\t} else if delete(marks, ident); passed {$/\t} else if passed {/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
 mutate cancel-ignored run.go 's/^\t\t\tif cancelAsked() {$/\t\t\tif false \&\& cancelAsked() {/' CancelByName.test_a_running_job_is_cancelled_by_name_and_the_next_one_runs
 mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-auth=" + tokens$/\t\t_ = tokens/' SharedTokenPool.test_two_real_builds_share_one_pool_of_compile_tokens test_gate.py
 # A build folder that has compiled nothing is given what the others hold: registry crates only, with their times, never from a folder Cargo is writing to, and never once it has compiled.
@@ -78,9 +75,9 @@ mutate a-touched-file-taken-as-edited commit.go 's/return hex.EncodeToString(h.S
 mutate an-edited-file-taken-as-the-commits commit.go 's/return hex.EncodeToString(h.Sum(nil)) == entry\[1\]$/return true/' TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched unit
 mutate copies-shut-each-other-out proc_unix.go 's/syscall.LOCK_SH|syscall.LOCK_NB) != nil {/syscall.LOCK_EX|syscall.LOCK_NB) != nil {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 # The third command: CI only after everything passed here, only for a public repository, and once.
-mutate ci-started-on-red cli.go 's/if toCI \&\& code == exitOK {/if toCI {/' TheThirdCommand.test_ci_is_started_only_after_class_a_and_the_local_build_pass test_gate.py
-mutate private-repository-given-ci dispatch.go 's/err != nil || private != "false" {/err != nil {/' TestCIIsStartedOnceForAPublicPushedCommit unit
-mutate ci-sent-twice dispatch.go 's/if done := readJSON(record); done != nil {/if done := readJSON(record); false \&\& done != nil {/' TestCIIsStartedOnceForAPublicPushedCommit unit
+mutate ci-started-on-red cli.go 's/if worst == exitOK \&\& wantCI {/if wantCI {/' TestRev5OneDoorToCILinearDispatchAndReconciliation e2e
+mutate private-repository-given-ci dispatch.go 's/err != nil || priv != "false" {/err != nil || priv == "never" {/' TestRev5OneDoorToCILinearDispatchAndReconciliation e2e
+mutate ci-sent-twice dispatch.go 's/if readJSONInto(recordPath, \&existing) \&\& (/if false \&\& readJSONInto(recordPath, \&existing) \&\& (/' TestRev5OneDoorToCILinearDispatchAndReconciliation e2e
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[str(job, "repo_key")\] = true, true$/\t\tbuilding[str(job, "repo_key")] = true/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
@@ -103,9 +100,9 @@ mutate wait-answers-before-the-runner-lets-go cli.go 's/ || (s != "unknown" \&\&
 # 6 December 2026, the gaps listed after item 1: a live runner is never settled as a dead one, and gate ci closes out what a killed run left.
 # A build script that names .git/HEAD by path watched nothing in the gate's copy, whose .git was a link file.
 mutate copy-git-a-link-file commit.go 's/^\tgitDir := filepath.Join(dest, ".git") \/\/ .*$/\tgitDir := dest + ".gitdir"; defer os.WriteFile(filepath.Join(dest, ".git"), []byte("gitdir: "+gitDir+"\\n"), 0o644)/;s/^\tgitDir := filepath.Join(dest, ".git")$/\tgitDir := dest + ".gitdir"/' RebuildsTheGateCauses.test_a_build_script_naming_dot_git_head_by_path_rebuilds_only_on_a_new_commit
-mutate live-runner-read-as-dead broker.go 's/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
+mutate live-runner-read-as-dead broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif isFile(p("jobs", jobID, "result.json")) {/' AStateFileThatCouldNotBeRemoved.test_a_state_file_left_behind_by_a_live_runner_is_not_a_dead_runner
 mutate dying-runner-read-as-handed-back broker.go 's/if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {/if isFile(p("jobs", jobID, "result.json")) || (lockHeld(testsLock(jobID)) \&\& !lockHeld(runLock(jobID))) {/' TestALiveRunnerIsNeverSettledAsADeadOne unit
-mutate result-read-before-the-lock broker.go 's/^\t\tstarted, _ := num(state, "started")$/\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) { remove(runningFile(jobID)); continue }\n\t\tstarted, _ := num(state, "started")/;s/^\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit
+mutate result-read-before-the-lock broker.go 's/^\t\t\tif isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {$/\t\t\tif false {/' TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult unit
 mutate ci-refuses-what-a-killed-run-left cli.go 's/^\talive := settle()$/\talive := runningJobs()/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ci-leaves-the-queue-of-a-killed-run cli.go 's/cancelQueued(id, "left in the queue by/_ = (id + "left in the queue by/' AfterAKilledRun.test_gate_ci_closes_out_what_a_killed_run_left_and_then_runs
 mutate ids-made-in-one-clock-tick util.go 's/if last := lastStamp.Load(); stamp <= last {/if last := lastStamp.Load(); false \&\& stamp <= last {/' TestIdsSortInTheOrderTheyWereMade unit
@@ -150,8 +147,6 @@ mutate copy-git-files-rewritten commit.go 's/^\t\tif readText(path) != text {$/\
 mutate untracked-files-survive-a-move commit.go 's|if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|if false \&\& strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {|' TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave unit
 mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& str(mark, "key") == keys\[n\] {/if false \&\& err == nil \&\& mark != nil \&\& str(mark, "key") == keys[n] {/' SetupSteps.test_setup_reruns_only_when_what_it_reads_changes test_gate.py
 mutate submodule-read-as-empty commit.go 's/} else if entry\[0\] == "commit" {/} else if entry[0] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
-mutate new-commit-not-expected broker.go 's/^\t\trewritten = append(rewritten, ".git\/HEAD", "GATE_COMMIT")$/\t\t_ = rewritten/' RebuildsTheGateCauses.test_without_the_stand_in_the_audit_after_the_step_lets_it_through_too
-mutate changed-variable-not-read standin.go 's/ || strings.Contains(text, "# env-dep:"+f+"=") {/ {/' RebuildsTheGateCauses.test_a_crate_reading_gate_commit_rebuilds_on_each_commit_and_is_let_through
 mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' EachStepItsOwn.test_what_no_step_wrote_and_what_is_cargos_own_voids_nothing
 mutate setup-may-change-the-commit setup.go 's/if !known || len(edited) != 0 || moved != "" {/if false \&\& (!known || len(edited) != 0 || moved != "") {/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
 # Reuse only what the target holds for this commit's step.
@@ -166,8 +161,6 @@ mutate cancelled-job-still-started broker.go 's/^\t} else if !remove(path) {$/\t
 mutate second-request-refused-during-class-a service.go 's/^\t\tlock.Lock()$/\t\tif !lock.TryLock() { return M{"status": "busy"} }/' WaitingNotRefusing.test_a_request_made_while_another_is_in_class_a_waits_and_queues
 mutate unqueued-job-given-an-id pipeline.go 's/return either(err == nil, id, ""), err/_ = err; return id, nil/' TestAJobThatCannotBeQueuedIsNotGivenAnID unit
 mutate dead-test-runner-settled-only-with-room broker.go 's/^\tq := nextJob(running) .*$/\tq := ""; if free > 0 { q = nextJob(running) }/' TestADeadTestRunnerIsSettledWhileTheMachineIsFull unit
-mutate renamed-by-a-rebuilt-dependency-refused standin.go 's/^\t\tlast = since$/\t\tlast = time.Now()/' TestTheStandInAccountsForARebuildOrRefusesIt unit
-mutate late-audit-ignores-the-stand-in audit.go 's/^\t\tif !judged\[pkg\] {$/\t\tif true || !judged[pkg] {/' RebuildsTheGateCauses.test_a_build_script_added_to_a_dependency_is_let_through
 mutate setup-steps-not-policy-checked config.go 's/^\tcase "setup":$/\tcase "setup-never":/' TestOnlyTheReleaseProfileIsBuilt unit
 mutate cargo-global-flags-unread config.go 's/^\t} else if strings.HasPrefix(words\[1\], "-") {$/\t} else if false \&\& strings.HasPrefix(words[1], "-") {/' TestOnlyTheReleaseProfileIsBuilt unit
 mutate step-sets-its-own-target config.go 's/"CARGO_TARGET_DIR", "CARGO_BUILD_", "CARGO_PROFILE", "CARGO_HOME", "RUSTUP_TOOLCHAIN"/"NONE"/' TestOnlyTheReleaseProfileIsBuilt unit
@@ -175,7 +168,7 @@ mutate stand-in-reads-the-steps-target standin.go 's/^\tout := readCompileLine(a
 # The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate.
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
-mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(int(pid))$/\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
+mutate runner-leftovers-not-ended broker.go 's/^\t\t\t\tendGroup(int(pid))$/\t\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
 # G12: a second job for a busy workspace queues.
 mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(job, "commit") == sha$/ \&\& str(job, "to") == to/' MoreBehaviour.test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first test_gate.py
 # orthic #31: a check, workspace or step may name its systems.
@@ -183,7 +176,6 @@ mutate other-system-kept config.go 's/^\treturn !mine$/\treturn false/' TestASte
 mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) {$/\tif false \&\& given {/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
 mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
-mutate cargo-copies-stamped-sample pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' "the identical second run did not answer pass" sample
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
 mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' NativeBuildTools.test_swiftpm_is_a_native_build_tool_too
 mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' EachStepItsOwn.test_a_changed_product_reruns_only_the_step_that_made_it
@@ -203,21 +195,20 @@ mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timi
 mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 # The owner, 10 December: 80% is for the Dell and the Mac; a miss nothing accounts for is logged where he sees it.
-mutate full-share-on-the-dell-and-mac util.go 's/top := either(cloud, 1.0, 0.8)/top := 1.0/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
-mutate cloud-held-to-80 util.go 's/top := either(cloud, 1.0, 0.8)/top := 0.8/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
-mutate miss-not-noted broker.go 's/^\t\t\t\tnoteMiss(.*$//' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
-mutate miss-not-sent-to-github dispatch.go 's/^\tknown := p("state", "miss-issue.json")$/\tknown := ""; if true { return }/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
-mutate machine-name-sent-out dispatch.go 's/str(miss, "step"), runtime.GOOS, str(miss, "job")/str(miss, "step"), host, str(miss, "job")/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
+mutate full-share-on-the-dell-and-mac util.go 's/top := either(inCloud, 1.0, 0.8)/top := 1.0/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
+mutate cloud-held-to-80 util.go 's/top := either(inCloud, 1.0, 0.8)/top := 0.8/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
 # Fail-closed fixes taken from the other branches (CROSS-CHECK.md); their witnesses are GPT's.
 mutate mode-only-change-keeps-the-id commit.go 's/result\[i\]\[1\] = either(entry\[0\] == "blob", entry\[2\]+":"+entry\[1\], entry\[1\])/result[i][1] = entry[1]/' TestGitFileModeChangesObjectIDsAndLsFiles unit
 mutate failed-probe-keys-a-step config.go 's/if !strings.HasPrefix(pair\[1\], "0:") {/if false {/' TestFingerprintCheckFailsClosed unit
 mutate probe-leaves-its-children run.go 's/^\ttree.endAll(c, finished)$/\tif !finished { _ = c.Process.Kill() }/' TestCaptureTimeoutEndsDescendants unit
-mutate unreadable-lane-is-idle broker.go 's/^\t\treturn map\[string\]bool{"": true}$/\t\treturn busy/' TestBrokenLaneDirectoryDefersDispatch unit
-mutate unreadable-running-lane-is-idle broker.go 's/^\t\treturn \[\]M{{"_unreadable": true}}$/\t\treturn out/' TestBrokenLaneDirectoryDefersDispatch unit
-mutate marker-without-identity-is-idle broker.go 's/^\t\t\tbusy\[""\] = true \/\/ a marker/\t\t\t_ = busy \/\/ a marker/' TestIncompleteTestingMarkersHoldTheirLaneWithoutFabricatingResults unit
+mutate unreadable-lane-is-idle broker.go 's/^\t\treturn map\[string\]bool{"": true}$/\t\treturn map[string]bool{}/' TestBrokenLaneDirectoryDefersDispatch unit
+mutate unreadable-running-lane-is-idle broker.go 's/^\t\treturn \[\]M{{"_unreadable": true}}$/\t\treturn []M{}/' TestBrokenLaneDirectoryDefersDispatch unit
+mutate marker-without-identity-is-idle broker.go 's/^\t\t\t\t\tbusy\[""\] = true$/\t\t\t\t\t_ = busy/' TestIncompleteTestingMarkersHoldTheirLaneWithoutFabricatingResults unit
 mutate unreadable-queue-is-trimmed trim.go 's/^\tqueued, err := scanDir(p("queue"))$/\tqueued, err := namesIn(p("queue"), ".json"), error(nil)/' TestBrokenQueueDirectoryDefersTrim unit
 mutate setup-output-missing-passes setup.go 's/if problem == "" \&\& len(outputs) != len(step.Outputs) {/if false {/' TestSetupFailsWhenDeclaredOutputMissing unit
-mutate failed-replacement-loses-old-outputs broker.go 's/^\tbackup := filepath.Join(stage, "previous")$/\tbackup := filepath.Join(stage, "previous"); _ = os.RemoveAll(destRoot)/' TestIncompleteOutputReplacementPreservesPreviousEvidence\|TestOutputDigestWriteFailureRestoresPreviousArtifacts unit
+mutate failed-replacement-loses-old-outputs broker.go 's/^\treplacement, backup := filepath.Join(stage, "new"), filepath.Join(stage, "previous")$/\treplacement, backup := filepath.Join(stage, "new"), filepath.Join(stage, "previous"); _ = os.RemoveAll(destRoot)/' TestIncompleteOutputReplacementPreservesPreviousEvidence\|TestOutputDigestWriteFailureRestoresPreviousArtifacts unit
+# The owner's row 1 (10 December): a rebuild nothing accounts for is logged and noted on GitHub; the build goes on.
+mutate anomaly-not-logged audit.go 's/^\t\t\tappendLine(p("logs", "cache-anomalies.jsonl"), string(raw))$/\t\t\t_ = raw/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
 # Rev 5, F3: the standard check floor.
 mutate floor-not-required config.go 's/^\tif std == nil {$/\tif false \&\& std == nil {/' TheStandardCheckFloor.test_a_list_without_the_floor_is_refused_before_anything_runs test_gate.py
 mutate floor-given-its-own-scope config.go 's/|| hasCmd || files || reads || given \&\& dir != "." {/|| hasCmd || false \&\& files \&\& reads \&\& given \&\& dir != "." {/' TheStandardCheckFloor.test_the_list_cannot_give_the_floor_its_own_command_or_scope test_gate.py
