@@ -171,6 +171,13 @@ func main() {
 			fmt.Println("test failed")
 			os.Exit(1)
 		}
+	case "swallow":
+		// swallow: asks the compiler stand-in to compile, as a build script would, and hides that it was refused
+		c := exec.Command(os.Getenv("RUSTC_WRAPPER"), selfPath, "--crate-name", "forbidden")
+		if err := c.Run(); err == nil {
+			fmt.Println("the stand-in let a compile through")
+			os.Exit(1)
+		}
 	case "edit":
 		// edit <file> <content>
 		if len(args) < 2 {

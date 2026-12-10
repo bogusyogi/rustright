@@ -221,6 +221,25 @@ func (b *envBox) startServices() {
 	b.t.Fatal("gate serve / broker did not become ready")
 }
 
+// startService starts one of the two services, for a test that needs a request taken while nothing builds.
+func (b *envBox) startService(svc string) {
+	b.t.Helper()
+	c := exec.Command(b.bin, svc)
+	c.Env = b.envList()
+	if err := c.Start(); err != nil {
+		b.t.Fatalf("start %s: %v", svc, err)
+	}
+	b.procs = append(b.procs, c)
+	key := map[string]string{"serve": "gate", "broker": "broker"}[svc]
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		var st map[string]any
+		if code, out, _ := b.gate("status", "--json"); code == 0 && json.Unmarshal([]byte(out), &st) == nil && st[key] == true {
+			return
+		}
+	}
+	b.t.Fatalf("gate %s did not become ready", svc)
+}
+
 func (b *envBox) stopServices() {
 	for _, p := range b.procs {
 		if p.Process != nil {
