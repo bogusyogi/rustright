@@ -2,7 +2,10 @@
 
 package e2e_test
 
-import "syscall"
+import (
+	"os/exec"
+	"syscall"
+)
 
 func pidAlive(pid int) bool {
 	if pid <= 0 {
@@ -32,3 +35,8 @@ func openAsAReader(path string) (func(), bool) {
 	}
 	return func() { _ = syscall.Close(fd) }, true
 }
+
+// apart starts a program in a process group of its own, so it and all it starts can be killed together.
+func apart(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+
+func killAll(c *exec.Cmd) { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }

@@ -65,6 +65,31 @@ func main() {
 		fmt.Print(text)
 		return
 	}
+	if exe == "cmake" || exe == "clang" || exe == "swift" {
+		// A native build tool, as cmake or xcodebuild would be: it notes when it ran, works a while, and may
+		// start another native tool by name, as cmake starts a compiler.
+		if len(os.Args) == 2 && os.Args[1] == "--version" {
+			fmt.Println("fake tool 1.0")
+			return
+		}
+		note := func(kind string) { // a file for each line: two tools that start together cannot write over each other
+			line := fmt.Sprintf("%s %f %s %d\n", kind, nowSec(), exe, os.Getpid())
+			_ = os.WriteFile(filepath.Join(os.Getenv("TOOLLOG"), fmt.Sprintf("%s-%d", kind, os.Getpid())), []byte(line), 0o644)
+		}
+		note("start")
+		time.Sleep(1500 * time.Millisecond)
+		for _, a := range os.Args[1:] {
+			if a == "nested" {
+				c := exec.Command("clang", "-c", "x.c")
+				c.Stdout, c.Stderr = os.Stdout, os.Stderr
+				if err := c.Run(); err != nil {
+					os.Exit(1)
+				}
+			}
+		}
+		note("end")
+		return
+	}
 	if exe == "gh" {
 		logFile := os.Getenv("MOCK_GH_LOG")
 		if logFile == "" {

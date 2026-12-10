@@ -131,8 +131,8 @@ mutate ancestry-not-walked standin.go 's/^\t\tpid, _ = procOf(pid)$/\t\tpid = 0/
 mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 # RR-7 (a) and (b): native build tools.
-mutate native-tool-without-a-lease native.go 's/^\t\tif _, why := liveLease("compile"); why != "" {$/\t\tif _, why := liveLease("compile"); false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
-mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
+mutate native-tool-without-a-lease native.go 's/^\t\tif _, why := liveLease("compile"); why != "" {$/\t\tif _, why := liveLease("compile"); false \&\& why != "" {/' TestNativeAToolIsRefusedOutsideAStepThatMayCompile e2e
+mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' TestNativeAToolIsRefusedOutsideAStepThatMayCompile e2e
 # The allowance is a sum the broker keeps (D41): a job's own compiler is counted, an ended job is not, and unused tokens move on.
 mutate own-place-not-counted broker.go 's/^\t\tfree -= 1 + int(n)$/\t\tfree -= int(n)/' TestTheAllowanceIsASumTheBrokerKeeps unit
 mutate ended-job-still-counted broker.go 's/^\t\t\tdelete(s.held, id)$/\t\t\t_ = id/' TestTheAllowanceIsASumTheBrokerKeeps unit
@@ -177,7 +177,7 @@ mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) 
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
 mutate cargo-copies-stamped pipeline.go 's/^\t\treturn "a copy Cargo makes"$/\t\t_ = dir/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit
-mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' NativeBuildTools.test_swiftpm_is_a_native_build_tool_too
+mutate swiftpm-not-stood-in native.go 's/, "swift", "swiftc"}/}/' TestNativeSwiftPMIsANativeBuildToolToo e2e
 mutate one-product-voids-every-step pipeline.go 's/if str(owners, rel) == "" {/if true {/' TestStepsAChangedProductRerunsOnlyTheStepThatMadeIt e2e
 # Only what a step itself wrote is its product; Cargo's working folders are Cargo's.
 mutate what-was-there-before-is-a-product broker.go 's/^\t\t\tbefore, _ := fileEvidence(target, false) .*$/\t\t\tbefore := M{}/' TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing e2e
