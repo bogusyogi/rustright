@@ -101,6 +101,22 @@ own branch. Read from commit subjects and the code they name; not run here.
   having been through JSON as they are in `gate run`. One line, plain
   output only; left for after the review so the source under review does
   not move.
+- **CI asks for one Windows machine and one Mac (11 December).** The
+  workflow had five jobs a system. On run 48640115112 GitHub placed one of
+  the five Mac jobs and cancelled the other four after fifteen minutes
+  ("not acquired by Runner", "capacity constraints" on macOS arm64), as on
+  the run before. It is now one job a system that does the parts in turn
+  (the gate's own Class A, compile and tests through the gate; the sample;
+  the lab; the standard's tests; the race), each part reported even if an
+  earlier one failed, and one Linux job for a sample of the mutations. The
+  build-chain measurement job is out of the workflow: its numbers are in
+  `QUALIFICATION-CLAUDE.md`, and `bench/chain.py` stays for the kache race.
+  That same run is where the ported tests first met Windows: 145 of the
+  149 end-to-end tests passed there (791 s), and the four that failed were
+  the test's own writing of a signing step (a Windows path with doubled
+  backslashes, which a shell takes and the gate's reading of plain words
+  rightly does not). The gate was right; the test is fixed. On macOS the
+  whole suite passed inside the gate's build step.
 - **The acceptance tests are Go (11 December).** `acceptance/test_gate.py`,
   `test_fixes.py` and `test_review_regressions.py` are ported whole and
   deleted: every case that held on the merged gate passes in Go against

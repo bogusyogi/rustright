@@ -59,12 +59,19 @@ func asks(t *testing.T, sealedDigest, interpreterDigest string) *authority {
 		"workspaces": []any{map[string]any{"id": "ws1", "dir": "ws1", "reads": []any{"ws1"},
 			"b":     []any{stepCmd("ask", b.bin, "compile", a.answers)},
 			"build": []any{stepCmd("ask", b.bin, "sign", a.answers)},
-			"package": []any{map[string]any{"cmd": stepCmd(a.signer, b.bin, "sign", a.answers),
+			"package": []any{map[string]any{"cmd": plainWords(testStepBin, a.signer, b.bin, "sign", a.answers),
 				"signs": []any{map[string]any{"program": testStepBin, "sha256": interpreterDigest},
 					map[string]any{"program": a.signer, "sha256": sealedDigest}}}}}},
 	}
 	a.sha = a.commit("asks")
 	return a
+}
+
+// plainWords is a command as a step that signs must be written: words, each in plain double quotes, nothing for a
+// shell to read. (stepCmd writes a Windows path with its backslashes doubled, which a shell takes and the gate's
+// own reading of plain words does not.)
+func plainWords(words ...string) string {
+	return `"` + strings.Join(words, `" "`) + `"`
 }
 
 func (a *authority) ws() map[string]any { return a.cfg["workspaces"].([]any)[0].(map[string]any) }
@@ -147,8 +154,8 @@ func TestAuthorityASigningStepIsPlainWordsNamingTheSealedProgram(t *testing.T) {
 	signer := a.packageStep()["cmd"].(string)
 	a.b.startService("serve")
 	for _, cmd := range []string{
-		signer + " && " + stepCmd("ask", "x", "sign", "y"),        // a shell would run a second program
-		q(testStepBin) + " ask " + signer[len(q(testStepBin))+1:], // not the sealed program that is run
+		signer + " && " + plainWords(testStepBin, "ask", "x", "sign", "y"),          // a shell would run a second program
+		plainWords(testStepBin) + " ask " + signer[len(plainWords(testStepBin))+1:], // not the sealed program that is run
 	} {
 		a.packageStep()["cmd"] = cmd
 		a.commit("a signing step that is not plain")
