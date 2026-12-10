@@ -15,6 +15,14 @@ through `gate ci` on a two-core Linux machine; the full tables are in
 The qualification app follows every rule here, and is the example to copy:
 `bench/qualapp.py` writes it, its step list included.
 
+**The check.** `standard/check.py` reads an app's committed files and names
+each rule here it breaks (S1, S2, S4, P1, P2, P3, P5, B1, R1), without
+compiling. An app keeps a copy and runs it as a check in its step list, so
+Class A refuses a commit that breaks the standard before anything compiles;
+the qualification app does (`gate-standard/check.py`).
+`standard/test_check.py` holds that it passes that app and names each rule
+broken. T1 and R2 are for review.
+
 ## 1. The step list (`gate.json` in the commit, G10)
 
 **S1. Every check, workspace and setup step declares `reads`: the folders and

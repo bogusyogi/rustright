@@ -167,4 +167,5 @@ jobs:
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
+          python3 qualification-gate/standard/test_check.py
           python3 qualification-gate/bench/bench.py --gate "$RUNNER_TEMP/gate$ext" --work "$RUNNER_TEMP/bench" --sides ci,resident,plain,budget

@@ -281,9 +281,9 @@ class Lab:
             env.update(self.noise)
         return env
 
-    def submit(self, sha, to="package"):
+    def submit(self, sha, to="package", workspace=None):
         """A request to the resident gate: the reply, without waiting for its jobs."""
-        done = run([self.gate, "run", str(self.repo), "--to", to, "--commit", sha, "--json"], env=self.genv())
+        done = run([self.gate, "run", str(self.repo), "--to", to, "--commit", sha, "--json"] + (["--workspace", workspace] if workspace else []), env=self.genv())
         try:
             return done, json.loads(done.stdout[done.stdout.index("{"):])
         except ValueError:
@@ -716,6 +716,39 @@ class Lab:
         if self.judge(second, want, got, programs=False):
             self.both(third)
 
+    def ev_late(self):
+        """A wide build of one workspace is under way and holds every compile place when a job
+        of the other workspace arrives. The late job must start before the wide one ends: the
+        broker keeps for it the next place that comes back."""
+        bottom = [c for c in ["mac", "codegen"] + self.world.layers[0] if "t_lib" not in self.world.users(c)]
+        if not (self.resident and self.world.two and bottom and self.budget >= 2):
+            return self.ev_edit()
+        wide = self.rng.choice(bottom)
+        self.world.bump(wide)
+        first = self.commit("edit " + wide)
+        self.world.bump("t_lib")
+        second = self.commit("edit t_lib")
+        self.what = "edit %s (app) builds wide, and edit t_lib (tools) arrives while it holds every place" % wide
+        want = self.referee(first)
+        for ws, more in self.referee(second).items():
+            want[ws] = want[ws] | more
+        since, started = self.mark(), time.time()
+        before = {ws: self.snap(target) for ws, target in self.targets.items()}
+        done1, reply1 = self.submit(first, workspace="app")
+        deadline = time.time() + 120
+        while time.time() < deadline and self.compiles(since)[1] < self.budget:
+            time.sleep(0.02)
+        asked = time.time()
+        done2, reply2 = self.submit(second, workspace="tools")
+        jobs = [self.result(j["job"]) for reply in (reply1, reply2) for j in reply.get("jobs", [])]
+        wide_job = [j for j in jobs if j.get("workspace") == "app"]
+        late_job = [j for j in jobs if j.get("workspace") == "tools"]
+        if wide_job and late_job and late_job[0].get("started", 0) >= wide_job[0].get("ended", 0) and wide_job[0].get("ended", 0) - asked > 1:
+            self.found("late-waited", "tools was asked %.1f s before app's wide build ended, and started only after it" % (wide_job[0]["ended"] - asked))
+        got = self.seen(done1, {"status": reply1.get("status"), "cached": []}, jobs, before, since, started)
+        if self.judge(second, want, got, programs=False):
+            self.both(second)
+
     def stopped(self, how):
         """Stop a job in the middle of its compiles, then ask for the same commit again."""
         name, sha = self.busy_edit()
@@ -772,7 +805,7 @@ class Lab:
         return self.stopped("its runner killed") if self.resident else self.ev_edit()
 
     EVENTS = (("edit", 6), ("docs", 2), ("empty", 1), ("tag", 1), ("back", 2), ("stray", 2), ("lost", 1), ("damaged", 1),
-              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1), ("cargo_damage", 1), ("trim", 1), ("cold", 2))
+              ("flavour", 1), ("noise", 1), ("class_a", 1), ("swap", 1), ("feature", 1), ("queue", 2), ("cancel", 2), ("kill", 1), ("cargo_damage", 1), ("trim", 1), ("cold", 2), ("late", 2))
 
     def go(self):
         try:

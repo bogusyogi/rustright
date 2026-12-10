@@ -44,6 +44,9 @@ func leased() bool { _, why := liveLease("compile"); return why == "" }
 // inTree: this process descends from root, the command a gate step started
 // (the gate recorded it).
 func inTree(root int) bool {
+	if sessionFirst && inSession(root) {
+		return true
+	}
 	for pid, hops := os.Getpid(), 0; pid > 1 && hops < 64; hops++ {
 		if pid == root {
 			return true
@@ -52,6 +55,9 @@ func inTree(root int) bool {
 	}
 	return false
 }
+
+// sessionFirst: ask the session before walking up the tree. Only a test turns it off, to hold the walk.
+var sessionFirst = true
 
 // liveLease is the lease of the step running now, if the asker may use it
 // for this operation: the lease is live, the asker is inside the process

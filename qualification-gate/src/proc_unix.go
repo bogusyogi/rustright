@@ -62,6 +62,11 @@ var psTable = sync.OnceValue(func() map[int][2]string {
 	return table
 })
 
+// inSession: a step's command starts a session of its own, and leads its process group. A process can move only
+// to a group of its own session, and cannot join a session, so a process in that group is in the step's tree.
+// One call, where the walk up the tree is a lookup for each step (on macOS, a ps).
+func inSession(root int) bool { return root > 1 && syscall.Getpgrp() == root }
+
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { endGroup(c.Process.Pid) }
 
 func (t *procTree) close() {}

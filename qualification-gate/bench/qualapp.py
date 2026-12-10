@@ -150,6 +150,9 @@ def write(root, weight=24):
         path.write_text(text, newline="\n")
 
     put("docs/README.md", "The qualification app.\n")
+    # One toolchain for every workspace (STANDARD.md P2). An app pins a version; this app follows the
+    # machine's stable, so that the race does not download another compiler on every runner.
+    put("rust-toolchain.toml", '[toolchain]\nchannel = "stable"\n')
     put(".gitignore", "target/\ndist/\n")
     put("app/Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["crates/macros", "crates/core", "crates/store", "crates/engine", "crates/cli"]\n')
     put("app/crates/macros/Cargo.toml", manifest("macros", [], "\n[lib]\nproc-macro = true\n"))
@@ -291,12 +294,16 @@ fn main() {
     println!("{}{}", include_str!("../../dist/index.txt").trim(), record.weight() + Desk0::make(OWN).weight());
 }
 '''))
+    # The standard's own check, as an app keeps it: a copy in the repository, run by Class A.
+    put("gate-standard/check.py", (pathlib.Path(__file__).resolve().parent.parent / "standard" / "check.py").read_text())
     put("gate.json", json.dumps(steps(), indent=1) + "\n")
 
 
 def steps():
     """The step list, as STANDARD.md says an app writes it."""
-    checks, spaces = [], []
+    checks = [{"id": "standard", "cmd": "%s gate-standard/check.py" % PY,
+               "reads": ["gate.json", "gate-standard", "rust-toolchain.toml", "app", "tools", "desk"]}]
+    spaces = []
     shared = ["app/crates/core", "app/crates/macros"]
     for ws, reads, at in (("app", ["app"], ""), ("tools", ["tools"] + shared, ""), ("desk", ["desk"] + shared, " --manifest-path src-tauri/Cargo.toml")):
         checks.append({"id": ws + "-format", "cmd": "cargo fmt --all%s -- --check" % at, "dir": ws, "reads": reads})

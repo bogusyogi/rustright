@@ -860,6 +860,8 @@ func TestTheLeaseCarriesWhatMayRebuildAndRefusalsAreReadOnce(t *testing.T) {
 // RR-3. A lease is bound to the process tree of the step it was given to,
 // to that step's stage and to one operation. Its name alone is nothing.
 func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
+	sessionFirst = false // the walk up the tree is what is held here; the session has its own test
+	defer func() { sessionFirst = true }()
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	name := newLease("job1")

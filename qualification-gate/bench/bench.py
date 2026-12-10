@@ -97,6 +97,8 @@ class Bench:
 
     def make(self):
         qualapp.write(self.repo, self.weight)
+        if self.breach:  # the standard's own check would refuse the commit: what breaking a rule costs is what is measured
+            self.steps["checks"] = [c for c in self.steps["checks"] if c["id"] != "standard"]
         if self.breach == "reads-all":  # every workspace and check reads the whole repository
             for item in self.steps["checks"] + self.steps["workspaces"]:
                 item["reads"] = ["."]

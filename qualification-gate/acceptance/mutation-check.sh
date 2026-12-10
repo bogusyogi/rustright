@@ -131,6 +131,7 @@ mutate any-descendant-of-the-signer-may-sign standin.go 's/case op == "sign" \&\
 mutate signing-step-run-by-a-shell run.go 's/if w := words(cmd); direct \&\& w != nil {/if w := words(cmd); false \&\& direct \&\& w != nil {/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
 mutate signing-step-may-be-any-command config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if false \&\& w == nil {/' CallerBoundAuthority.test_a_signing_step_is_plain_words_naming_the_sealed_program
 mutate interpreter-may-be-unpinned config.go 's/} else if w == nil || len(w) <= n || w\[n\] != program {/} else if w == nil || !strings.Contains(step.Cmd, program) {/' CallerBoundAuthority.test_an_interpreter_that_is_not_pinned_is_refused
+mutate another-session-taken-for-the-steps proc_unix.go 's/return root > 1 \&\& syscall.Getpgrp() == root }/return root > 1 }/' TestAStepsSessionIsItsTree unit
 mutate ancestry-not-walked standin.go 's/^\t\tpid, _ = procOf(pid)$/\t\tpid = 0/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
 mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit

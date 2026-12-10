@@ -36,6 +36,9 @@ func procOf(pid int) (int, string) {
 	return 0, ""
 }
 
+// inSession: Windows has no sessions of this kind; the walk up the tree answers.
+func inSession(int) bool { return false }
+
 // olderParent is parent if it still runs and was started before pid, else 0.
 // Windows gives the id of a process that has ended to a new one, so a process
 // started later under the parent's old id is not pid's parent.

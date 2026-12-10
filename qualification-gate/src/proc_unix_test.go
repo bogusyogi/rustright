@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"syscall"
 	"testing"
 )
 
@@ -19,5 +20,18 @@ func TestThePsTableNamesAProcesssParent(t *testing.T) {
 	row, ok := psTable()[os.Getpid()]
 	if !ok || row[0] != strconv.Itoa(os.Getppid()) || row[1] == "" {
 		t.Fatalf("the table says %v for this process; its parent is %d", row, os.Getppid())
+	}
+}
+
+// A step's command leads a session of its own: whatever runs in that session is
+// in the step's tree, and a root that is not this process's session is not
+// taken for it on that ground.
+func TestAStepsSessionIsItsTree(t *testing.T) {
+	sid := syscall.Getpgrp()
+	if !inTree(sid) {
+		t.Fatal("a process in the step's session was not taken as in its tree")
+	}
+	if inSession(sid + 1000000) {
+		t.Fatal("another session was taken for this process's")
 	}
 }

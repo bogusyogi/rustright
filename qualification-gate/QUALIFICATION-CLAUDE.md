@@ -100,9 +100,12 @@ slower than the gate on every request on every system.
 5. **The gate asks git less.** A request that ran a job asked git 77 times, a
    process each, about 50 ms on Windows; now 36. On Windows the edit to the
    frontend went from 5.7 s (slower than plain Cargo's 4.1 s) to 4.5 s.
-6. **On macOS the stand-in reads the process table once** for each compile,
-   not once for each step up the tree. Every compile goes through the stand-in
-   (the rebuild stop, D15).
+6. **The stand-in finds its step in one call.** Every compile goes through
+   the stand-in (the rebuild stop, D15), which must know it runs inside a
+   step. A step's command leads a process group of its own, which no process
+   outside can join, so being in that group answers it; only otherwise does
+   the stand-in walk up the process tree, and on macOS it then reads the
+   process table once, not once for each step up.
 
 **What each app rule is worth.** `STANDARD.md` says what an app does to get
 these results. The race was run again with the app breaking one rule, on the
@@ -215,7 +218,7 @@ Then, on 10 December (see "Faster than plain Cargo" above):
 10. **On macOS the stand-in reads the process table once,** not once for each
     step up the tree.
 
-Production Go is 7,209 lines; the cap is 7,300 on the owner's words of 10
+Production Go is 7,268 lines; the cap is 7,300 on the owner's words of 10
 December (`DECISIONS.md`). No command, setting or step-list key was added or
 removed. The services no longer rewrite a file every second to say they are
 alive: a service holds its lock for as long as it lives, and that is what is
@@ -290,6 +293,51 @@ build had nearly ended. That is how Cargo holds tokens, it is listed under
 "What is not done", and the test no longer depends on it. The test passed
 on Linux and Windows in the run after.
 
+## Against the rulings, one by one
+
+Each of the owner's numbered rulings (D1 to D42 in the SSOT of the loop
+review, G1 to G16 in his record) against this branch as it stands. "Not
+touched" means the branch changes nothing the ruling governs.
+
+| Ruling | What it says | This branch |
+|---|---|---|
+| D1 | Class A runs first, in the gate; no compile without a passing verdict | Kept. The lab finds any compile before Class A passes (`compile-before-class-a`): none |
+| D2 | A compile needs a passing verdict for the same commit, tree, repository and workspace | Kept: the job is refused `class-a-not-passed` otherwise |
+| D3 | Tests compile with `--no-run`; the test programs run apart | Kept. The lab finds any compile in the test lane: none. `STANDARD.md` S5 |
+| D4 | One build folder and one Cargo per app; parallel work from inside it | Changed by the owner on 5 December (workspaces side by side, from one pool of tokens). What D4 was for, each crate compiled once, now holds for crates from a registry, across workspaces and apps. An app's own crates are compiled in each workspace that uses them |
+| D5 | The broker alone decides how many builds run and in what order | Kept: a first build's wait is decided in the broker's queue |
+| D6 | Builds come from the chosen commit, through the gate's copy | Kept, not touched |
+| D7 | Release only | Kept. `STANDARD.md` S4 and P5; the standard's check refuses a debug compile or another profile |
+| D8, D10, D13, D17, D25, D34, D35 | Broker handover, receipts trusted, Dell and Mac delivered apart, builds outside the broker, gate pins, local publication, no administrator step | Not touched |
+| D9 | No cancelling a running job for priority | Kept: a first build waits in the queue; nothing running is stopped |
+| D11 | A result is stored only under the key of the request that ran it | Kept: no key changed. The git answers the gate now keeps are those that cannot change |
+| D12 | Linux runs direct, with no broker | As at the starting commit, which has a broker on every system; not touched |
+| D14 | The gate's tests use the real broker, never a mock | Kept: the lab, the race and the acceptance suite run the gate's own programs |
+| D15 | A miss that was not expected stops the build and says why | Kept: every compile still goes through the stand-in. A build folder given another's crates starts with nothing to compare against, as a new one always did |
+| D20 | The test takes nothing from the gate's own reporting | Kept: the lab and the race count compiles with their own `rustc` in front of the real one, read the folders from the disk and time the requests by the clock. The race reads the job files only to say where time went |
+| D24 | Nothing runs with a visible window | Kept, not touched |
+| D27 | Full confidence first; a build is never the check | The checks this branch added are run before any build; the race and the lab build only their own test apps |
+| D31 | No stray child processes | Kept. The lab finds any compile left running after a job ends: none |
+| D32 | One compile call per workspace, naming all its crates | Kept: `STANDARD.md` S5 uses `--workspace` |
+| D33, D42 | Each machine builds only its own targets; no remote execution | Kept: build folders are shared only on one machine |
+| D38 | Nothing waits for another run except in a queue the system owns | Kept: a first build waits in the broker's queue, nowhere else |
+| D41 | One pool of compile places per machine, at most 80% of it | Kept. The lab finds any moment with more compiles than the budget: none. This is why plain Cargo, with every core, still wins two requests on three cores |
+| D16, D18, D19, D21–D23, D26, D28–D30, D36, D37, D39, D40 | How tests, reviews, agents and plans are run | Not about the gate's code |
+| G1, G9 | Go live; the old gate and broker deleted | Not touched |
+| G2 | Class A runs once per request | Kept, not touched |
+| G3 | Reused products checked by SHA-256 | Narrowed, for the owner to confirm: Cargo's working folders are left to Cargo (`DECISIONS.md`) |
+| G4 | A verdict is written once at a path keyed by its digest | Kept, not touched |
+| G5 | `gate trim` after 14 days | Kept; it now goes by the last use |
+| G6, G8 | Keys in folders only an administrator can write | Not touched |
+| G7 | The line cap | Raised to 7,300 on the owner's words of 10 December; production Go is 7,268 lines |
+| G10 | Each repository's step list in `gate.json` | Kept; the qualification app's is one |
+| G11 | A running test never holds up a compile | Kept, not touched |
+| G12 | One job per workspace; a second queues | Kept. The lab's `queue` event finds a refusal: none |
+| G13 | Less compile time, no compile to find bugs, the most work inside the limit | Measured: the lab, and the race |
+| G14 | Apps fitted to the gate | `STANDARD.md`, and its check (`standard/check.py`) for Class A |
+| G15 | The Blueprint check leaves the gate, for Membrane | Not done on this branch; it is the Pulse lane's work |
+| G16 | No build over 60 minutes without his approval | Kept: every CI job here has a limit of 60 minutes or less |
+
 ## What is not done
 
 Said plainly, so nobody reads silence as a pass.
@@ -298,11 +346,14 @@ Said plainly, so nobody reads silence as a pass.
   with a gate built to believe it has four cores. The machine this was written
   on has two, a budget of one.
 - **A job that arrives late can wait for a wide build.** Cargo keeps a token
-  for as long as it has a crate ready for it, and the broker cannot take one
-  out of Cargo's hands. A job that arrives while one build holds every place
-  starts when that build has fewer crates ready than tokens. The machine is
-  fully used while it waits, so nothing is lost in total; the late job only
-  starts later than it could. The lab has no event for it yet.
+  for as long as it has a crate ready for it; the broker keeps for the late
+  job the next one that comes back. The lab's `late` event finds a late job
+  that waited for the whole wide build, but the lab's worlds build in a few
+  seconds, so it holds only against waiting that long.
+- **The Tauri layout is in the race, not in the lab.** The qualification app's
+  third workspace is laid out as a Tauri app; the race passes it on three
+  systems and the gate was faster there on each. The lab's worlds keep the
+  frontend inside the workspace's folder.
 - **The Windows pool was written without a Windows machine.** It is a named
   semaphore for each job. Only CI has run it.
 - **Processor use is not measured.** The lab counts compiles at once against

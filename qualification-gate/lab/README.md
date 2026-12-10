@@ -88,6 +88,7 @@ compiled; holding 1 does not count it as written.
 | feature | a default feature is switched |
 | queue | a second commit while the first is building, and a check of a third (resident seeds) |
 | cancel, kill | a job is cancelled, or its runner killed, in the middle of its compiles, then asked again (resident seeds) |
+| late | a wide build of one workspace holds every compile place when a job of the other arrives; the late job must start before the wide one ends (resident seeds, a budget of two or more) |
 | cold | one workspace is not asked for in three weeks and `gate trim` removes it; then an edit. Its build folder starts with nothing compiled |
 
 About four seeds in ten run the resident services (`gate serve`, `gate
