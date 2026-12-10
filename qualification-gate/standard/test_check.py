@@ -94,9 +94,9 @@ class TheStandard(unittest.TestCase):
 
     def test_cargo_check_beside_clippy_and_a_command_in_two_stages(self):
         self.steps(lambda cfg: cfg["workspaces"][0]["b"].insert(0, "cargo check --workspace --locked --offline --release"))
-        self.assertEqual(self.broken(), ["S6"])
+        self.assertEqual(self.broken(), ["S7"])
         self.steps(lambda cfg: (cfg["workspaces"][0]["b"].pop(0), cfg["workspaces"][0]["b"].append(cfg["workspaces"][0]["build"][0])))
-        self.assertEqual(self.broken(), ["S6"])
+        self.assertEqual(self.broken(), ["S7"])
 
     def test_a_compiler_wrapper_anywhere(self):
         self.steps(lambda cfg: cfg.update(env=["RUSTC_WRAPPER"]))

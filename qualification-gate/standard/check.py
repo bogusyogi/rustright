@@ -136,16 +136,16 @@ def check(repo):
     if not any(rel.endswith("rust-toolchain.toml") or rel.endswith("rust-toolchain") for rel in files):
         say("P2", "no rust-toolchain.toml committed")
 
-    # S6: nothing is compiled twice. `cargo check` beside clippy or a build type-checks every crate again and
+    # S7: nothing is compiled twice. `cargo check` beside clippy or a build type-checks every crate again and
     # shares nothing with either; the same command in two stages runs twice.
     for space in steps.get("workspaces", []):
         seen = {}
         cmds = [(kind, step if isinstance(step, str) else step.get("cmd", "")) for kind in ("b", "build", "package", "tests") for step in space.get(kind, [])]
         if any(re.search(r"\bcargo\s+check\b", c) for _, c in cmds) and any(re.search(r"\bcargo\s+(clippy|build)\b", c) for _, c in cmds):
-            say("S6", "workspace %s: `cargo check` runs beside clippy or a build, which check the same crates again" % space.get("id"))
+            say("S7", "workspace %s: `cargo check` runs beside clippy or a build, which check the same crates again" % space.get("id"))
         for kind, cmd in cmds:
             if COMPILES.search(cmd) and " ".join(cmd.split()) in seen and seen[" ".join(cmd.split())] != kind:
-                say("S6", "workspace %s: %r runs in %s and again in %s" % (space.get("id"), cmd, seen[" ".join(cmd.split())], kind))
+                say("S7", "workspace %s: %r runs in %s and again in %s" % (space.get("id"), cmd, seen[" ".join(cmd.split())], kind))
             seen.setdefault(" ".join(cmd.split()), kind)
 
     # W1: the gate owns the compiler wrapper. No sccache or other wrapper in the step list, Cargo's config or a workflow.

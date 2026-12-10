@@ -17,7 +17,7 @@ The qualification app follows every rule here, and is the example to copy:
 
 **The check, and how an app is kept to the standard.** `standard/check.py`
 reads an app's committed files and names each rule here it breaks (S1, S2, S4,
-S6, W1, C1, P1, P2, P3, P5, B1, R1), without compiling. It is the standard
+S7, W1, C1, P1, P2, P3, P5, B1, R1), without compiling. It is the standard
 check a machine pins as its floor (`ARCHITECTURE.md`, "Step lists"; Rev 5,
 F3): the app's list only names it, `{"id": "standard", "standard": true}`,
 and the gate runs the pinned copy over the whole commit and refuses a copy
@@ -79,7 +79,7 @@ given the machine's own variables (paths, home, proxy, certificates) and the
 ones named there, and nothing else from the shell that asked. Two machines and
 a CI runner then build the same thing.
 
-**S6. Nothing is compiled twice.** No `cargo check` in a workspace that runs
+**S7. Nothing is compiled twice.** No `cargo check` in a workspace that runs
 clippy or a build: clippy checks every crate, dependencies included, and
 shares nothing with `cargo check` or with the build. No command in two
 stages. Measured on the qualification app, clippy alone is 38% of a first
