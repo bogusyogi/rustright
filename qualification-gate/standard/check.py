@@ -22,6 +22,9 @@ import sys
 
 COMPILES = re.compile(r"\bcargo\s+(build|test|clippy|check|doc|rustc)\b")
 PROFILE = re.compile(r"^\[profile\.([^\]]+)\]\s*$")
+# Settings that only say what Cargo's release profile already is: they change nothing.
+DEFAULTS = {"panic = \"unwind\"", "opt-level = 3", "lto = false", "codegen-units = 16", "debug = false", "debug = 0",
+            "incremental = false", "overflow-checks = false", "debug-assertions = false"}
 WATCHES_GIT = re.compile(r"""rerun-if-changed=[^"\n]*\.git\b|\bgit\b["',\s]+["']?(rev-parse|describe|log)|GATE_COMMIT""")
 
 
@@ -89,16 +92,12 @@ def check(repo):
             say("R1", "workspace %s: no Cargo.lock committed in its folder" % space.get("id"))
 
     # P1, P5: one release profile everywhere, and no other profile.
-    release = {}
-    for rel, text in manifests.items():
-        tables = profiles(text)
-        for name in tables:
+    for rel, text in sorted(manifests.items()):
+        for name, table in sorted(profiles(text).items()):
             if name != "release" and not name.startswith("release.package"):
                 say("P5", "%s: [profile.%s] is not allowed: release only (D7)" % (rel, name))
-        release[rel] = tables.get("release", [])
-    for rel, table in sorted(release.items()):
-        if table:
-            say("P1", "%s: [profile.release] sets %s; the standard is Cargo's default, with no such table" % (rel, ", ".join(table)))
+            elif [line for line in table if line not in DEFAULTS]:
+                say("P1", "%s: [profile.%s] sets %s; the standard is Cargo's default release profile" % (rel, name, ", ".join(l for l in table if l not in DEFAULTS)))
 
     # P3: no registry vendored inside the repository.
     for rel in files:

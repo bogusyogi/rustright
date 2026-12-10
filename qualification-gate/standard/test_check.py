@@ -60,6 +60,16 @@ class TheStandard(unittest.TestCase):
             fh.write("\n[profile.release]\ncodegen-units = 4\n")
         self.assertEqual(self.broken(), ["P1"])
 
+    def test_a_setting_that_is_already_cargos_default(self):
+        with open(self.repo / "app" / "Cargo.toml", "a") as fh:
+            fh.write('\n[profile.release]\npanic = "unwind"\nopt-level = 3\n')
+        self.assertEqual(self.broken(), [])
+
+    def test_a_profile_for_one_package(self):
+        with open(self.repo / "app" / "Cargo.toml", "a") as fh:
+            fh.write('\n[profile.release.package.core_types]\nopt-level = "s"\n')
+        self.assertEqual(self.broken(), ["P1"])
+
     def test_a_dev_profile(self):
         with open(self.repo / "app" / "Cargo.toml", "a") as fh:
             fh.write("\n[profile.dev]\nopt-level = 1\n")
