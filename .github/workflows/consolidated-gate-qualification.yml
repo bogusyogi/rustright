@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: "Fill an empty Go build cache instead of stopping on the miss (D15). Only with the owner's approval."
+        description: "Fill an empty Go build cache instead of stopping on the miss. Only with the owner's approval."
         type: boolean
         default: false
 permissions:
@@ -49,7 +49,7 @@ jobs:
           go-version: '1.24.4'
           cache: true
           cache-dependency-path: qualification-gate/src/go.mod
-      - name: Stop on a Go cache miss (D15)
+      - name: Stop on a Go cache miss
         if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
         shell: bash
         run: |
@@ -96,7 +96,7 @@ jobs:
           go-version: '1.24.4'
           cache: true
           cache-dependency-path: qualification-gate/src/go.mod
-      - name: Stop on a Go cache miss (D15)
+      - name: Stop on a Go cache miss
         if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
         shell: bash
         run: |
@@ -132,7 +132,7 @@ jobs:
           go-version: '1.24.4'
           cache: true
           cache-dependency-path: qualification-gate/src/go.mod
-      - name: Stop on a Go cache miss (D15)
+      - name: Stop on a Go cache miss
         if: steps.go.outputs.cache-hit != 'true' && inputs.seed != true
         shell: bash
         run: |

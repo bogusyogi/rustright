@@ -178,7 +178,7 @@ class Fixes(t.Base):
         self.assertEqual(reply["status"], "pass", reply)
 
     def test_a_tool_changed_between_two_requests_is_seen_by_the_second(self):
-        # 9 December 2026 (Gemini's review, finding 17): a fingerprint was kept
+        # 9 December 2026: a fingerprint was kept
         # for a minute, so a toolchain changed within it reused the old passes.
         self.make_toy()
         version = os.path.join(self.tmp, "tool-version.txt")
@@ -198,7 +198,7 @@ class Fixes(t.Base):
         self.assertEqual(reply["status"], "queued", ("a tool changed seconds ago reused the old tool's passes", reply))
 
     def test_a_broker_started_with_other_values_is_not_answered_from_the_services(self):
-        # 9 December 2026 (Gemini's review, finding 17): the service keyed with
+        # 9 December 2026: the service keyed with
         # its own environment, while steps run with the broker's.
         self.make_toy()
         cfg = t.toy_config()
@@ -1900,7 +1900,7 @@ class ReuseHoldsTheCommitsOwnBuild(t.Base):
         self.assertIn("left from an earlier build", json.dumps(result))
 
     def test_a_build_relinked_by_another_commits_step_is_not_answered_as_held(self):
-        # Claude's review, finding 3: X --to build, then Y --to b, which relinks
+        # X --to build, then Y --to b, which relinks
         # the binary for Y, then X --to build again.
         self.make_workspace()
         app = "release/app" + t.EXE
