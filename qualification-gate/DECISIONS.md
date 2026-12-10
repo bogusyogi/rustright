@@ -220,8 +220,8 @@ that start from the same commit, `58fb676`.) What the branch decides is in
 `QUALIFICATION-CLAUDE.md`. Two of its choices change what an app or an
 installation sees:
 
-- **Narrower than G3 as built, and the owner's to confirm: Cargo's working
-  folders are left to Cargo.** A step's products are checked by size, time,
+- **Narrower than G3 as built, confirmed by the owner on 10 December (below):
+  Cargo's working folders are left to Cargo.** A step's products are checked by size, time,
   mode and SHA-256, as G3 says. The files in `deps`, `build`, `incremental`
   and `.fingerprint` are no longer on the gate's record. Before, they were
   held by size, time and mode. What is given up: a file in `deps` replaced by
@@ -272,6 +272,20 @@ from them on this branch:
   compiled. From its second build on it runs beside the others, as ruled on
   5 December. A workspace that takes nothing from a registry never waits.
   The cap went to 7,300 for this, and later to 7,400 for asking git less.
+
+**10 December 2026, his answers to three questions put to him on this branch:**
+
+- **Release profile: Cargo's default, in every workspace of every app**
+  (orthic #32). Chose "Cargo's default (Recommended)" after the measurement
+  in `QUALIFICATION-CLAUDE.md` (any LTO: a cold build 1.4 to 2 times as long,
+  an edit 5 to 8 times). `STANDARD.md` P1 requires it, and its check refuses
+  any `[profile.release]` setting.
+- **G3: Cargo's working folders are left to Cargo.** Chose "Keep it
+  (Recommended)". Everything a step produces and the gate hands on is still
+  checked by SHA-256.
+- **D41 on small machines: 80% of the cores, rounded down.** Chose "Keep 80%,
+  rounded down". On two cores the gate compiles one crate at a time, and plain
+  Cargo with both cores wins a large build there; that is accepted.
 
 ## The R2.2 rulings that bind the producer
 

@@ -96,8 +96,9 @@ def check(repo):
             if name != "release" and not name.startswith("release.package"):
                 say("P5", "%s: [profile.%s] is not allowed: release only (D7)" % (rel, name))
         release[rel] = tables.get("release", [])
-    if len({json.dumps(v) for v in release.values()}) > 1:
-        say("P1", "the workspaces' [profile.release] differ: %s" % "; ".join("%s %s" % (k, v or "(Cargo's default)") for k, v in sorted(release.items())))
+    for rel, table in sorted(release.items()):
+        if table:
+            say("P1", "%s: [profile.release] sets %s; the standard is Cargo's default, with no such table" % (rel, ", ".join(table)))
 
     # P3: no registry vendored inside the repository.
     for rel in files:

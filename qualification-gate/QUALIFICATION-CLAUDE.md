@@ -145,7 +145,7 @@ every change. With one compile at a time, fat LTO with one unit cost less
 than thin LTO; with more cores that order may differ.
 
 How fast each program runs was not measured; the app does too little for
-that to mean anything. The choice is the owner's.
+that to mean anything. The owner chose Cargo's default on 10 December.
 
 ## What the lab found at the starting commit
 
@@ -335,7 +335,7 @@ touched" means the branch changes nothing the ruling governs.
 | D16, D18, D19, D21–D23, D26, D28–D30, D36, D37, D39, D40 | How tests, reviews, agents and plans are run | Not about the gate's code |
 | G1, G9 | Go live; the old gate and broker deleted | Not touched |
 | G2 | Class A runs once per request | Kept, not touched |
-| G3 | Reused products checked by SHA-256 | Narrowed, for the owner to confirm: Cargo's working folders are left to Cargo (`DECISIONS.md`) |
+| G3 | Reused products checked by SHA-256 | Narrowed, confirmed by the owner on 10 December: Cargo's working folders are left to Cargo (`DECISIONS.md`) |
 | G4 | A verdict is written once at a path keyed by its digest | Kept, not touched |
 | G5 | `gate trim` after 14 days | Kept; it now goes by the last use |
 | G6, G8 | Keys in folders only an administrator can write | Not touched |
@@ -392,11 +392,7 @@ Said plainly, so nobody reads silence as a pass.
 
 ## For the owner
 
-One choice on this branch is narrower than a ruling as built, and is recorded
-in `DECISIONS.md` under "The branch `qualification/claude`": Cargo's working
-folders are no longer on the gate's record. G3 is kept for what a step wrote
-and for what the gate hands on. A file in `deps` replaced by hand is no longer
-noticed by the gate.
-
-The declared-only step environment needs no ruling. It follows the `"env"`
-key that was already here, and G14.
+Answered on 10 December (`DECISIONS.md`): Cargo's default release profile for
+every app; G3 narrowed as built here; 80% of the cores, rounded down, on small
+machines too. Still open: running the race on the Dell and the Mac, and each
+app taking up `STANDARD.md` and its check.

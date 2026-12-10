@@ -70,17 +70,15 @@ a CI runner then build the same thing.
 
 ## 2. Cargo settings
 
-**P1. One release profile in every workspace of every app.** The gate gives a
-build folder that has compiled nothing the registry crates other build folders
-hold (`ARCHITECTURE.md`, "Compiled once for the machine"). A crate built under
-another profile is another unit, and is compiled again. A second workspace
-with a release profile of its own (only `codegen-units` differed) made the
-first build take 109.1 s against 95.9 s. Which profile is the owner's to
-choose (orthic #32). Recommended until he does: Cargo's default release
-profile, written nowhere, in every workspace of every app. It was the
-cheapest to build by far. What each costs to build is measured in
-`QUALIFICATION-CLAUDE.md`: any LTO made a cold build 1.4 to 2 times as long
-and an edit 5 to 8 times, against Cargo's default.
+**P1. Cargo's default release profile, in every workspace of every app: no
+`[profile.release]` table** (the owner's choice of 10 December, orthic #32).
+Measured on the qualification app, any LTO made a cold build 1.4 to 2 times
+as long and an edit 5 to 8 times (`QUALIFICATION-CLAUDE.md`). And the gate
+gives a build folder that has compiled nothing the registry crates other
+build folders hold (`ARCHITECTURE.md`, "Compiled once for the machine"): a
+crate built under another profile is another unit, compiled again. A second
+workspace with a release profile of its own (only `codegen-units` differed)
+made the first build take 109.1 s against 95.9 s.
 
 **P2. One toolchain for every app on a machine, pinned in
 `rust-toolchain.toml`.** Units built by another compiler are not used either.
