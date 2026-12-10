@@ -134,6 +134,16 @@ own branch. Read from commit subjects and the code they name; not run here.
   `--json` answers were right and are unchanged. Fourteen lines of `cli.go`,
   each held by a test and a mutation. These and the review's fixes above are
   the only changes to the gate's source since `b7fa939`.
+- **Green on Windows and macOS after the review's fixes (11 December).** CI
+  run 48662060973 at `86b063a`, started by `gate ci . --to ci` after Class A,
+  the compile and every test had passed on the cloud machine: on each system
+  the gate's own Class A (`go run ./selfcheck`), its compile and all its
+  tests through the gate, the lab (12 seeds, no findings) and the race with
+  `gate-standard` pinned as the floor all passed, and the Linux job caught
+  its sample of the mutations. All 157 mutations were caught on the cloud
+  machine at the same source. The race's times are in
+  `QUALIFICATION-CLAUDE.md` (run 48655379652, the same gate source): the
+  gate is faster than plain Cargo on every request on both systems.
 - **CI asks for one Windows machine and one Mac (11 December).** The
   workflow had five jobs a system. On run 48640115112 GitHub placed one of
   the five Mac jobs and cancelled the other four after fifteen minutes
