@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,8 @@ type M = map[string]any
 
 var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
 	"artifacts", "logs", "state", "owner", "leases", "bin", filepath.Join("state", "testing"), filepath.Join("state", "running")}
+
+func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 func home() string {
 	path := os.Getenv("GATE_HOME")
@@ -109,10 +112,17 @@ func words(cmd string) []string {
 
 func readJSONInto(path string, v any) bool {
 	var b []byte
-	if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {
-		return false
+	read := func() (err error) { b, err = os.ReadFile(path); return }
+	err := settled(read)
+	// A Windows atomic replace can briefly look absent or yield partial bytes.
+	for attempt := 0; runtime.GOOS == "windows" && attempt < 3; attempt++ {
+		if (err == nil && json.Valid(b)) || (err != nil && !os.IsNotExist(err)) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+		err = settled(read)
 	}
-	return json.Unmarshal(b, v) == nil
+	return err == nil && json.Unmarshal(b, v) == nil
 }
 
 // readJSON returns nil when the file is missing, unreadable or not an object.
@@ -239,7 +249,7 @@ func logTail(path string) string {
 
 func coreShare() float64 {
 	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		v = 0.8
 	}
 	return math.Min(0.8, math.Max(0.05, v)) // never above D41's 80%

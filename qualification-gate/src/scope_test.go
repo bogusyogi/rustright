@@ -78,13 +78,9 @@ func TestScopeSize(t *testing.T) {
 	// 6,097): signed receipts and publication claims made and checked in Go,
 	// remembered enrolment, caller-bound authorisation, a final result from
 	// `gate ci`, validated reuse, and waiting on the same job. 7,100.
-	// 10 December 2026, Adrian, to the agent of the branch qualification/claude,
-	// when told that reusing compiled crates between build folders was 28 lines
-	// over: "Don't worry about the cap. Just get the goal met without looping".
-	// Set to 7,400 for that work (DECISIONS.md, "The branch qualification/claude"):
-	// 7,200 first, 7,300 for a workspace's first build waiting for its
-	// repository's, then 7,400 for asking git less on Windows. It is still a cap.
-	const limit = 7400
+	// 10 December 2026 (Rev 5 G7): build/CI signing (receipt.go, sign.go) retired
+	// per Section 5 and G10; cap restored to G7's 7,100 non-test Go lines.
+	const limit = 7100
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -111,8 +107,8 @@ func TestScopeCommands(t *testing.T) {
 	// (RR-3): a step's process asks whether it may compile or sign.
 	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
 	// trim the gate's home.
-	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "enrol", "help", "run", "serve",
-		"standin", "status", "trim", "verdict-path", "verify-receipt", "version", "wait"}
+	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "run", "serve",
+		"standin", "status", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
@@ -123,11 +119,10 @@ func TestScopeSettings(t *testing.T) {
 	want := []string{
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME",
-		// where the owner's public key is, when it is kept out of the
-		// gate's home (6 December 2026 review)
-		"GATE_OWNER_KEY", "GATE_OWNER_ONLY",
-		// set for steps
-		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
+		// Rev 5 policy guards (G10/F3 standard floor, D15 cold guard, G16 60m approval, B04 workflow)
+		"GATE_ALLOW_COLD", "GATE_ALLOW_LONG_BUILD", "GATE_CI_WORKFLOW", "GATE_REFUSE_COLD", "GATE_STANDARD_FLOOR",
+		// set for steps and gate-internal CI dispatch
+		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE",
 		// from the broker to a job's runner: the shared token pool (5 December 2026)
 		"GATE_TOKENS"}
 	sort.Strings(want)

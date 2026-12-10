@@ -1,0 +1,11 @@
+[package]
+name = "rightapp-qa-env"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The one owner of environment reads in the qa-e2e workspace. Its own clippy.toml drops only the environment bans.
+[dependencies]
+
+[lints]
+workspace = true

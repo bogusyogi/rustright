@@ -220,9 +220,6 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(repo) || !commitExists(repo, sha) {
 		return refuse("the commit is not in that repository")
 	}
-	if _, err := signingKey(); err != nil && (enrolled() || str(job, "nonce") != "") {
-		return refuse("no-receipt-key: a signed receipt was asked for, or this machine is enrolled, and its key cannot be used: " + err.Error())
-	}
 	if !ownsTrees() {
 		return refuse("no-process-ownership: this system gives the gate no Job Object, so nothing could end what a step starts")
 	}
@@ -236,6 +233,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	ws := cfg.workspace(wsID)
 	if ws == nil {
 		return refuse(fmt.Sprintf("the step list declares no workspace %q", wsID))
+	}
+	if ws.TimeoutS > 3600 && strings.TrimSpace(os.Getenv("GATE_ALLOW_LONG_BUILD")) != sha {
+		return refuse(fmt.Sprintf("over-60m-unapproved: workspace %q timeout_s=%d exceeds G16 60-minute limit; set GATE_ALLOW_LONG_BUILD=%s after owner approval", wsID, ws.TimeoutS, sha))
 	}
 	if str(job, "steps_digest") != cfg.digest() {
 		return refuse("step-list-changed: the step list in force is not the " +
@@ -255,6 +255,10 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	base := p("builds", rkey, "ws", wsID)
 	src := filepath.Join(base, "src")
 	target := p("builds", rkey, "target", wsID)
+	if strings.TrimSpace(os.Getenv("GATE_REFUSE_COLD")) == "1" && !exists(filepath.Join(target, ".gate-last-built.json")) &&
+		strings.TrimSpace(os.Getenv("GATE_ALLOW_COLD")) != sha {
+		return refuse(fmt.Sprintf("unexpected-cold-cache: workspace %q has no warm target (D15/A22); authorize with GATE_ALLOW_COLD=%s", wsID, sha))
+	}
 	_ = os.MkdirAll(target, 0o755)
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.
@@ -320,10 +324,19 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			built = append(built, step)
 		}
 	}
+	stopSample := make(chan struct{})
+	sampleStats := make(chan M, 1)
+	go sampleHostMetrics(filepath.Join(jobDir, "metrics.jsonl"), stopSample, sampleStats)
 	func() {
 		defer endLease(lease)
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
 	}()
+	close(stopSample)
+	if stats := <-sampleStats; stats != nil {
+		for k, v := range stats {
+			budget[k] = v
+		}
+	}
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
@@ -552,13 +565,47 @@ func finishJob(job M, result M, started any) bool {
 	if started != nil {
 		result["started"] = started
 	}
-	result["ended"] = now()
-	if err := attest(job, result); err != nil {
-		result["status"], result["outcome"], result["reason"] = "fail", "infrastructure", "the result could not be signed: "+err.Error()
+	if rkey, vd := str(job, "repo_key"), str(job, "class_a_sha256"); rkey != "" && vd != "" {
+		result["class_a_verdict"] = p("verdicts", rkey, str(job, "commit"), vd+".json")
 	}
+	result["ended"] = now()
 	written := writeJSON(p("jobs", id, "result.json"), result) == nil
 	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
 	return written
+}
+
+func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
+	f, _ := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if f != nil {
+		defer f.Close()
+	}
+	samples, minFree, peakUsed := 0, -1.0, 0.0
+	record := func() {
+		total, free, ok := memoryMB()
+		if !ok {
+			return
+		}
+		used := total - free
+		samples, peakUsed = samples+1, max(peakUsed, used)
+		if minFree < 0 || free < minFree {
+			minFree = free
+		}
+		if f != nil {
+			_, _ = fmt.Fprintf(f, "{\"ts\":%.3f,\"mem_total_mb\":%.1f,\"mem_free_mb\":%.1f,\"mem_used_mb\":%.1f}\n", now(), total, free, used)
+		}
+	}
+	record()
+	tk := time.NewTicker(time.Second)
+	defer tk.Stop()
+	for {
+		select {
+		case <-stop:
+			out <- either(samples == 0, M(nil), M{"samples": samples, "min_mem_free_mb": round3(minFree), "peak_mem_used_mb": round3(peakUsed)})
+			return
+		case <-tk.C:
+			record()
+		}
+	}
 }
 
 // A result is terminal only after the runner releases both locks.

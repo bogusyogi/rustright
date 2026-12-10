@@ -27,13 +27,15 @@ const (
 const usage = `gate: a small gate and broker. Class A first, then Class B, then the heavy
 compiles, one workspace at a time.
 
-  gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
+  gate run [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
   gate status [job] [--json]   show the services, the queue and recent jobs, or one job
   gate wait <job>... [--timeout S]   wait for jobs to finish
-  gate cancel <job>       cancel a job that has not started
+  gate cancel <job>       stop a job by name, queued or running
   gate serve              run the gate service (always on)
   gate broker             run the broker (always on)
+  gate ci [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
+                          run one request to its end in this process, with its own GATE_HOME
   gate doctor             show the setup
   gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
                           stored results, and workspaces not built in that time
@@ -283,15 +285,25 @@ func printRun(reply M) {
 
 func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
+func normalizeTo(to string) (execTo string, wantCI bool, ok bool) {
+	switch to {
+	case "compile":
+		return "build", false, true
+	case "ci":
+		return "build", true, true
+	}
+	return to, false, stageIndex(to) >= 0
+}
+
 func cmdRun(args []string) int {
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
+	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--nonce N] [--json] [--timeout S]")
+		eprint("usage: gate run [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
 		return exitUsage
 	}
-	to := a.one("to", "check")
-	if stageIndex(to) < 0 {
-		eprint("gate run: --to must be one of: " + strings.Join(stages, ", "))
+	execTo, wantCI, ok := normalizeTo(a.one("to", "check"))
+	if !ok {
+		eprint("gate run: --to must be one of: " + strings.Join(stages, ", ") + ", compile, ci")
 		return exitUsage
 	}
 	timeout, err := strconv.Atoi(a.one("timeout", "600"))
@@ -300,7 +312,7 @@ func cmdRun(args []string) int {
 		return exitUsage
 	}
 	abs, _ := filepath.Abs(pathArg(a.pos))
-	req := M{"op": "run", "path": abs, "to": to, "workspaces": nil, "commit": nil, "nonce": a.one("nonce", "")}
+	req := M{"op": "run", "path": abs, "to": execTo, "workspaces": nil, "commit": nil}
 	if ws := a.val["workspace"]; len(ws) > 0 {
 		req["workspaces"] = ws
 	}
@@ -317,6 +329,9 @@ func cmdRun(args []string) int {
 			"this request is %s, and `gate status %s` gives its answer.", timeout, str(reply, "request"), str(reply, "request")))
 		return exitTimeout
 	}
+	if wantCI {
+		return finishRunCI(a, reply, timeout)
+	}
 	a.show(reply, printRun)
 	switch str(reply, "status") {
 	case "pass", "queued":
@@ -325,6 +340,43 @@ func cmdRun(args []string) int {
 		return exitFailed
 	}
 	return exitUsage
+}
+
+func finishRunCI(a *parsed, reply M, timeout int) int {
+	reply["to"] = "ci"
+	status := str(reply, "status")
+	if status == "queued" {
+		deadline, allPassed, results := time.Now().Add(time.Duration(timeout)*time.Second), true, []M{}
+		for _, j := range objs(reply["jobs"]) {
+			for jid := str(j, "job"); ; time.Sleep(150 * time.Millisecond) {
+				if res := readJSON(p("jobs", jid, "result.json")); res != nil && over(jid) {
+					results, allPassed = append(results, res), allPassed && str(res, "status") == "pass"
+					break
+				}
+				if time.Now().After(deadline) {
+					reply["status"] = "timeout"
+					a.show(reply, printRun)
+					return exitTimeout
+				}
+			}
+		}
+		reply["job_results"] = results
+		if !allPassed {
+			reply["status"] = "fail"
+			a.show(reply, printRun)
+			return exitFailed
+		}
+		status = "pass"
+	}
+	if status == "pass" {
+		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
+		reply["dispatch"] = disp
+		reply["status"] = either(disp.Status == "dispatched", "pass", disp.Status)
+		a.show(reply, printRun)
+		return either(disp.Status == "dispatched", exitOK, exitFailed)
+	}
+	a.show(reply, printRun)
+	return either(status == "class-a-failed", exitFailed, exitUsage)
 }
 
 func jobState(jobID string) M {
@@ -523,13 +575,13 @@ func cmdCI(args []string) int {
 		eprint("gate ci needs GATE_HOME set to a folder that is this run's own")
 		return exitUsage
 	}
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
+	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [path] [--to check|b|build|package] [--commit SHA] [--workspace ID] [--timeout S]")
+		eprint("usage: gate ci [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID] [--timeout S]")
 		return exitUsage
 	}
-	to := a.one("to", "check")
-	if stageIndex(to) < 0 {
+	execTo, wantCI, ok := normalizeTo(a.one("to", "check"))
+	if !ok {
 		return exitUsage
 	}
 	timeout, err := strconv.Atoi(a.one("timeout", "86400"))
@@ -565,7 +617,10 @@ func cmdCI(args []string) int {
 		eprint(err.Error())
 		return exitDown
 	}
-	reply := pipelineRun(pathArg(a.pos), to, a.val["workspace"], a.one("commit", ""), a.one("nonce", ""))
+	reply := pipelineRun(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""))
+	if wantCI {
+		reply["to"] = "ci"
+	}
 	results := []M{}
 	// With --json there is one answer, printed when every job has ended:
 	// "final" is never "queued".
@@ -581,6 +636,14 @@ func cmdCI(args []string) int {
 	}
 	switch str(reply, "status") {
 	case "pass":
+		if wantCI {
+			disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
+			reply["dispatch"] = disp
+			if disp.Status != "dispatched" {
+				reply["status"] = disp.Status
+				return final(exitFailed, disp.Status)
+			}
+		}
 		return final(exitOK, "pass")
 	case "class-a-failed":
 		return final(exitFailed, "fail")
@@ -633,6 +696,14 @@ func cmdCI(args []string) int {
 	if cancelled {
 		return final(exitTimeout, "timeout")
 	}
+	if worst == exitOK && wantCI {
+		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
+		reply["dispatch"] = disp
+		if disp.Status != "dispatched" {
+			reply["status"] = disp.Status
+			return final(exitFailed, disp.Status)
+		}
+	}
 	return final(worst, either(worst == exitOK, "pass", "fail"))
 }
 
@@ -649,8 +720,7 @@ func cmdDoctor() int {
 		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts beside a running one only above %d%% free\n",
 			free, total, int(memoryFloor*100))
 	}
-	mode := either(ownerOnly(), "   (owner lists only)", "   (gate.json in a commit is accepted where there is no owner list)")
-	fmt.Printf("owner step lists: %s%s\n", p("owner"), mode)
+	fmt.Printf("step lists: repo-owned committed gate.json (G10); optional override folder %s\n", p("owner"))
 	fmt.Printf("process ownership: %s\n", ownershipMode())
 	standin := standinPath()
 	fmt.Printf("compiler stand-in: %s\n", either(standin != "", standin, "not installed (gate standin install)"))
@@ -771,7 +841,7 @@ func cmdInspect(args []string) int {
 		return exitUsage
 	}
 	rkey, _ := repoKey(repo)
-	out := M{"repo": repo, "commit": sha, "repo_key": rkey, "owner_only": ownerOnly()}
+	out := M{"repo": repo, "commit": sha, "repo_key": rkey}
 	cfg, source, err := resolveConfig(repo, sha)
 	if err != nil {
 		out["error"] = err.Error()
@@ -822,10 +892,6 @@ func cliMain(args []string) int {
 		return cmdInspect(rest)
 	case "authorize":
 		return cmdAuthorize(rest)
-	case "enrol":
-		return cmdEnrol()
-	case "verify-receipt":
-		return cmdVerifyReceipt(rest)
 	case "version", "--version", "-V":
 		fmt.Println("simple-gate", version)
 		return exitOK

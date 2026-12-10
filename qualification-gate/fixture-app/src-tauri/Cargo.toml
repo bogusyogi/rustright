@@ -1,0 +1,63 @@
+[package]
+name = "rightapp"
+version = "0.1.0"
+description = "RightApp desktop shell"
+edition = "2021"
+rust-version = "1.98.0"
+publish = false
+
+[lib]
+name = "rightapp"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "rightapp"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rightapp-protocol = { path = "../crates/protocol" }
+tauri = { version = "2", features = ["protocol-asset"] }
+serde_json = "1"
+
+# Tauri plugin crates: exact, equal to their npm counterparts (@tauri-apps/plugin-*).
+tauri-plugin-os = "=2.4.0"
+tauri-plugin-process = "=2.4.0"
+tauri-plugin-updater = "=2.14.1"
+
+# RightKit shared crates: exact registry pins only (no path/git/vendored copies), equal to
+# packages/release/rightkit-versions.json `registry` (the published set). The mandatory owners (ownership-mandatory-set.json,
+# profile desktop) are all declared in this workspace and wired by the shell, see README "Foundation owners".
+# M1 window host: rightkit-tauri-shell hosts the window (hardened webview, window state, single instance, watchdog). `logs`
+# registers the renderer log commands @rightkit/logs invokes (M15); `license` (with `host-services`) registers the settings,
+# legal-receipt and licence commands under one caller policy (src/services.rs). Its default `wv2-0_39` matches Tauri 2.12.
+rightkit-tauri-shell = { version = "=0.8.14", features = ["logs", "license"] }
+# M1 device identity (rightkit-device `credentials` keeps it in the OS credential store, M11).
+rightkit-device = { version = "=0.5.2", features = ["credentials"] }
+rightkit-credentials = "=0.5.12"
+# M3 engine supervision: EngineSupervisor over the owned sidecar (restart budget, per-call deadline, no replay).
+rightkit-job-queue = { version = "=0.6.2", default-features = false, features = ["supervisor"] }
+rightkit-child-process = "=0.5.17"
+# M6 the release-or-test decision (rightkit_daemon::mode) is reached through rightapp-protocol; M8 safe file writes likewise.
+rightkit-daemon = "=0.9.5"
+rightkit-fs = { version = "=0.5.3", features = ["fs"] }
+# M16 crash reporting: the window host installs the process hook first thing.
+rightkit-crash = { version = "=0.4.4", default-features = false }
+# M15 logging (the shell's `logs` feature brings it in; declared so the owner is visible here).
+rightkit-logs = { version = "=0.4.5", default-features = false }
+# M10 settings: the settings document and the legal receipt's document (src/services.rs).
+rightkit-app-settings = { version = "=0.4.5", default-features = false }
+# M12/M13 licence: the native licence client (`client`), disabled until the app registers its appKey, host and key.
+rightkit-license = { version = "=0.3.6", default-features = false, features = ["client"] }
+# M17 HTTP: the app's first-party client, pinned to the licence host.
+rightkit-http = { version = "=0.4.1", default-features = false }
+# M20 QA: the control service, in the one build (ADR-0005, accepted). Its owner endpoint binds only in a session
+# rightkit-qa launched with a valid owner pass; a customer's copy cannot be driven. QA drives the installed app (qa-e2e/).
+rightkit-control = "=0.6.3"
+
+[features]
+default = []
+# Tauri's embedded-frontend mode (`tauri build` selects it).
+custom-protocol = ["tauri/custom-protocol"]

@@ -26,9 +26,10 @@ them.
 
 | Path | What it is |
 | --- | --- |
-| `qualification-gate/src/` | The gate. 7,100 lines of Go, with a test that fails if it grows past the cap of 7,100. |
-| `qualification-gate/acceptance/` | The acceptance tests. They drive the real program with real Cargo. |
-| `qualification-gate/sample-app/` | Two Rust workspaces (33 crates, written by `generate.py`) shaped like RightKit's and CodeRight's, which the gate must take through every stage on every push: cold, warm, and six edits. |
+| `qualification-gate/src/` | The gate. Under 7,100 lines of Go (`TestScopeSize`), standard library only. |
+| `qualification-gate/src/e2e/` | Native Go black-box acceptance, real Cargo, sample-app, fixture-app, ownership/recovery, Rev 5, and A13 mutation tests. Zero Python required. |
+| `qualification-gate/sample-app/` | Two Rust workspaces (33 crates) shaped like RightKit's and CodeRight's, qualified cold, warm, stray-file, and leaf-edit through the gate. |
+| `qualification-gate/fixture-app/` | Production-shaped Tauri + RightKit qualification fixture (`A26`). |
 | `qualification-gate/ARCHITECTURE.md` | How it is built and why. |
 | `qualification-gate/HANDOFF.md` | What is required of it, what is proven, and what work remains. |
 | `qualification-gate/DECISIONS.md` | The owner's decisions that bind the gate, quoted with their dates. |
@@ -39,12 +40,11 @@ them.
 
 ```
 cd qualification-gate/src
-go build -o gate .
-go vet ./... && go test ./...
-cd .. && python3 -m unittest discover -s acceptance -v
+go build -trimpath -o gate .
+go vet ./... && go test -race -count=1 ./...
 ```
 
-The acceptance tests need Go, Python 3, Git and a Rust toolchain.
+The full unit + black-box acceptance + Cargo qualification suite needs Go, Git and a Rust toolchain (no Python required).
 
 ## Use
 
@@ -52,10 +52,11 @@ The acceptance tests need Go, Python 3, Git and a Rust toolchain.
 gate serve                      # the gate service, always on
 gate broker                     # the broker, always on
 gate run --to check             # the cheap checks on the commit at HEAD
-gate run --to build             # checks, then queue what still has to compile
+gate run --to compile           # checks, then queue what still has to compile (alias: --to build)
+gate run --to ci                # linear Class A -> compile -> gate-internal CI dispatch
 gate status [job]               # the queue and recent jobs, or one job
 gate cancel <job>               # stop a job by name
-gate ci <path> --to build --commit <sha>   # the same pipeline in one process, for hosted CI
+gate ci <path> --to compile --commit <sha> # the same pipeline in one process, for hosted CI
 ```
 
 `gate help` lists every command and the exit codes.

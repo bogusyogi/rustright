@@ -9,10 +9,7 @@ import (
 	"time"
 )
 
-// cmdTrim removes what was last used more than N days ago (14 unless --days
-// says): ended jobs, logs, stored outputs, Class A results and verdicts, and
-// a workspace's copy and target not asked for in that time. Each is made again
-// when it is next asked for. It is refused while a job is queued, running or testing.
+// cmdTrim removes entries last used more than N days ago (default 14); refused while busy.
 func cmdTrim(args []string) int {
 	days := 14
 	if len(args) == 2 && args[0] == "--days" {
@@ -25,46 +22,54 @@ func cmdTrim(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: gate trim [--days N]")
 		return exitUsage
 	}
+	for _, dir := range []string{p("queue"), p("state", "testing")} {
+		if _, err := os.ReadDir(dir); err != nil && !os.IsNotExist(err) {
+			fmt.Fprintln(os.Stderr, "gate: not trimmed: cannot read", dir+":", err)
+			return 1
+		}
+	}
 	if len(namesIn(p("queue"), ".json"))+len(runningJobs())+len(namesIn(p("state", "testing"), ".json")) > 0 {
 		fmt.Fprintln(os.Stderr, "gate: not trimmed: a job is queued, running or testing. Try again when the gate is idle.")
 		return 1
 	}
-	cutoff, removed := time.Now().AddDate(0, 0, -days), 0
-	older := func(path string) bool {
-		info, err := os.Lstat(path)
-		return err == nil && info.ModTime().Before(cutoff)
+	cutoff, removed, failed := time.Now().AddDate(0, 0, -days), 0, false
+	erase := func(path string, fn func(string) error) bool {
+		err := settled(func() error { return fn(path) })
+		if err != nil && !os.IsNotExist(err) {
+			eprint(fmt.Sprintf("gate: could not trim %s: %v", path, err))
+			failed = true
+		}
+		return err == nil
 	}
-	in := func(dir string) []string {
+	older := func(path string) bool { info, err := os.Lstat(path); return err == nil && info.ModTime().Before(cutoff) }
+	in := func(dir string) (paths []string) {
 		entries, _ := os.ReadDir(dir)
-		paths := []string{}
 		for _, e := range entries {
 			paths = append(paths, filepath.Join(dir, e.Name()))
 		}
-		return paths
+		return
 	}
 	for _, dir := range []string{p("jobs"), p("logs"), p("artifacts"), p("cache")} {
 		for _, path := range in(dir) {
 			if dir == p("cache") {
 				for _, file := range in(path) {
-					if older(file) && os.Remove(file) == nil {
+					if older(file) && erase(file, os.Remove) {
 						removed++
 					}
 				}
-			} else if older(path) && os.RemoveAll(path) == nil {
+			} else if older(path) && erase(path, os.RemoveAll) {
 				removed++
 			}
 		}
 	}
-	// A verdict a kept receipt names is kept with it, however old.
 	named := map[string]bool{}
 	for _, job := range in(p("jobs")) {
-		gate, _ := readJSON(filepath.Join(job, "result.json"))["provenance"].(map[string]any)
-		payload, _ := gate["payload"].(map[string]any)
-		gate, _ = payload["gate"].(map[string]any)
-		named[filepath.Clean(str(gate, "classA"))] = true
+		if vp := str(readJSON(filepath.Join(job, "result.json")), "class_a_verdict"); vp != "" {
+			named[filepath.Clean(vp)] = true
+		}
 	}
 	_ = filepath.Walk(p("verdicts"), func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() && older(path) && !named[filepath.Clean(path)] && os.Remove(path) == nil {
+		if err == nil && !info.IsDir() && older(path) && !named[filepath.Clean(path)] && erase(path, os.Remove) {
 			removed++
 		}
 		return nil
@@ -73,13 +78,11 @@ func cmdTrim(args []string) int {
 		for _, ws := range in(filepath.Join(repo, "ws")) {
 			target := filepath.Join(repo, "target", filepath.Base(ws))
 			marker := filepath.Join(target, ".gate-last-built.json")
-			if older(marker) || (!exists(marker) && older(ws)) {
-				if os.RemoveAll(target) == nil && os.RemoveAll(ws) == nil {
-					removed++
-				}
+			if (older(marker) || (!exists(marker) && older(ws))) && erase(target, os.RemoveAll) && erase(ws, os.RemoveAll) {
+				removed++
 			}
 		}
 	}
 	fmt.Printf("gate: removed %d entries older than %d days\n", removed, days)
-	return 0
+	return either(failed, 1, 0)
 }

@@ -267,10 +267,10 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string, shares bool) (string, error) {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, shares bool) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
-		"steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce, "class_a_sha256": verdict, "shares_crates": shares})
+		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "shares_crates": shares})
 	return either(err == nil, id, ""), err
 }
 
@@ -293,14 +293,21 @@ func sharesCrates(repo, sha, dir string) bool {
 // rewritten, and kept by gate trim while a receipt names it. Returns the
 // digest, which the jobs admitted on it carry to their receipts.
 func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
-	scans := []M{}
-	for _, check := range classA["checks"].([]M) {
-		scans = append(scans, M{"id": check["id"], "status": either(check["status"] == "pass" || check["status"] == "cached", "pass", "fail")})
+	scans := make([]VerdictScan, 0)
+	for _, c := range classA["checks"].([]M) {
+		scans = append(scans, VerdictScan{ID: str(c, "id"), Status: either(c["status"] == "pass" || c["status"] == "cached", "pass", "fail")})
 	}
-	status := either(classA["status"] == "pass", "pass", "fail")
-	raw, _ := json.MarshalIndent(M{
-		"schema": "rightkit.class-a-verdict/1", "scanCount": len(scans), "policyDigest": policy, "producer": "simple-gate", "commit": sha, "tree": tree, "repoKey": rkey,
-		"workspace": ".", "status": status, "scans": scans, "written_at": now()}, "", " ")
+	elapsed, _ := num(classA, "seconds")
+	slowest, _ := classA["slowest"].([]SlowCheck)
+	ruleIDs, _ := classA["rule_ids"].([]string)
+	counts, _ := classA["counts"].(ClassACounts)
+	v := ClassAVerdict{
+		Schema: "rightkit.class-a-verdict/1", ScanCount: len(scans), PolicyDigest: policy, StepListSHA256: policy,
+		Producer: "simple-gate", Commit: sha, Tree: tree, RepoKey: rkey, Workspace: ".",
+		Status: either(classA["status"] == "pass", "pass", "fail"), Seconds: elapsed, BudgetS: 180.0,
+		WithinBudget: elapsed <= 180.0, Counts: counts, RuleIDs: ruleIDs, Slowest: slowest, Scans: scans, WrittenAt: now(),
+	}
+	raw, _ := json.MarshalIndent(v, "", " ")
 	digest, kept := sha256Hex(raw), p("verdicts", rkey, sha, sha256Hex(raw)+".json")
 	if !exists(kept) {
 		if err := writeBytes(kept, raw); err != nil {
@@ -316,7 +323,7 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 // The run is of a commit: HEAD of the repository, or the one named. The
 // working tree is never read, so uncommitted changes are simply not part
 // of it.
-func pipelineRun(path, to string, only []string, rev, nonce string) M {
+func pipelineRun(path, to string, only []string, rev string) M {
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 	}
@@ -421,7 +428,7 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 				busy = append(busy, held)
 				continue
 			}
-			if len(toRun) == 0 && nonce == "" { // a receipt is asked for: the job runs, reusing every step
+			if len(toRun) == 0 {
 				cached = append(cached, ws.ID)
 				continue
 			}
@@ -435,7 +442,7 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 		return out
 	}
 	for _, item := range todo {
-		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict, sharesCrates(repo, sha, cfg.workspace(item.ws).Dir))
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, sharesCrates(repo, sha, cfg.workspace(item.ws).Dir))
 		if err != nil {
 			return stop("could not queue the job", err)
 		}

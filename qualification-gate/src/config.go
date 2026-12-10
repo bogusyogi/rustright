@@ -1,14 +1,9 @@
-// The step list of a repository.
+// The step list of a repository (gate.json).
 //
-// The owner's list is the one in force: a file named <repository folder>.json
-// in the gate home's owner folder. Agents can only send a repository, a
-// commit and a stage, so a commit cannot change what is checked.
-//
-// A gate started with GATE_OWNER_ONLY=0 also accepts gate.json read from the
-// commit itself, for a repository that has no owner list, with or without an
-// owner key: the key then governs only the owner lists there are
-// (DECISIONS.md G10). A repository whose list was once taken under the key,
-// and every repository while a named key is missing, never fall back.
+// Per Rev 5 G10, each repository owns its committed gate.json (no owner-held
+// lists or build/CI signing). An optional unsigned override at
+// <GATE_HOME>/owner/<repo>.json is also accepted when explicitly placed there.
+// Every problem with a step list is reported together.
 package main
 
 import (
@@ -27,7 +22,7 @@ import (
 const (
 	configFile    = "gate.json"
 	checkTimeoutS = 600
-	stepTimeoutS  = 3 * 60 * 60
+	stepTimeoutS  = 60 * 60 // Rev 5 G16: 60-minute cap unless explicitly authorized via GATE_ALLOW_LONG_BUILD
 )
 
 var (
@@ -464,23 +459,45 @@ func (c *Config) context() Context {
 	return ctx
 }
 
-// ownerOnly is true unless the gate was started with GATE_OWNER_ONLY=0.
-// Then, and only then, a repository with no owner list may use the
-// gate.json in the commit.
-func ownerOnly() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("GATE_OWNER_ONLY"))) {
-	case "0", "false", "no", "off":
-		return false
-	}
-	return true
-}
-
 func ownerPath(repo string) (string, error) {
 	name, err := repoName(repo)
 	if err != nil {
 		return "", err
 	}
 	return p("owner", name+".json"), nil
+}
+
+var weakenTokens = []string{"--skip", "--no-verify", "--allow-missing", "--force-pass"}
+
+func isNoopCommand(cmd string) bool {
+	s := strings.ToLower(strings.TrimSpace(cmd))
+	if s == "" || s == "true" || s == ":" || s == "exit 0" || s == "cmd /c exit 0" {
+		return true
+	}
+	return strings.HasPrefix(s, "echo ") || strings.HasPrefix(s, "printf ") || strings.HasPrefix(s, "rem ")
+}
+
+func checkStandardFloor(cfg *Config) error {
+	req := strings.TrimSpace(os.Getenv("GATE_STANDARD_FLOOR"))
+	if req == "" {
+		return nil
+	}
+	for _, c := range cfg.Checks {
+		if c.ID != req && !strings.Contains(c.Cmd, req) {
+			continue
+		}
+		if isNoopCommand(c.Cmd) {
+			return &ConfigError{Problems: []string{fmt.Sprintf("standard Class A floor %q cannot be a no-op command: %q", req, c.Cmd)}}
+		}
+		lower := strings.ToLower(c.Cmd)
+		for _, w := range weakenTokens {
+			if strings.Contains(lower, w) {
+				return &ConfigError{Problems: []string{fmt.Sprintf("standard Class A floor %q cannot use weakening flag %s", req, w)}}
+			}
+		}
+		return nil
+	}
+	return &ConfigError{Problems: []string{fmt.Sprintf("missing mandatory standard Class A floor entry %q (G10/F3)", req)}}
 }
 
 // resolveConfig is the step list in force for that repository and commit,
@@ -543,36 +560,24 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	signedOnce := p("attestation", "signed-"+filepath.Base(path))
+	var text, name, source string
 	if isFile(path) {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, "", err
 		}
-		if err := verifyOwnerList(path, b); err != nil {
-			return nil, "", err
-		}
-		if exists(ownerKeySeen()) { // remembered: removing a signed list must not hand the repository to its gate.json
-			_ = os.WriteFile(signedOnce, nil, 0o644)
-		}
-		cfg, err := parseConfig(string(b), filepath.Base(path))
-		if err != nil {
-			return nil, "", err
-		}
-		return cfg, "owner: " + path, nil
+		text, name, source = string(b), filepath.Base(path), "owner: "+path
+	} else if raw, ok := readCommitFile(repo, sha, configFile); ok {
+		text, name, source = raw, configFile, "commit: "+configFile
+	} else {
+		return nil, "", fmt.Errorf("no %s in the commit (and no override at %s)", configFile, path)
 	}
-	if key := os.Getenv("GATE_OWNER_KEY"); ownerOnly() || exists(signedOnce) || (key != "" && !isFile(key)) {
-		return nil, "", fmt.Errorf("this gate runs owner step lists only, and there is none at %s. "+
-			"Put the repository's step list there. (A gate started with GATE_OWNER_ONLY=0 "+
-			"also accepts %s from the commit.)", path, configFile)
-	}
-	text, ok := readCommitFile(repo, sha, configFile)
-	if !ok {
-		return nil, "", fmt.Errorf("no owner step list at %s and no %s in the commit", path, configFile)
-	}
-	cfg, err := parseConfig(text, configFile)
+	cfg, err := parseConfig(text, name)
 	if err != nil {
 		return nil, "", err
 	}
-	return cfg, "commit: " + configFile, nil
+	if err := checkStandardFloor(cfg); err != nil {
+		return nil, "", err
+	}
+	return cfg, source, nil
 }

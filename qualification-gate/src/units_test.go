@@ -5,10 +5,6 @@ package main
 // program are in ../acceptance.
 
 import (
-	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
@@ -674,12 +670,16 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	}
 }
 
-func TestOwnerListsOnlyUnlessSwitchedOff(t *testing.T) {
-	for value, want := range map[string]bool{"": true, "1": true, "yes": true, "0": false, "false": false} {
-		t.Setenv("GATE_OWNER_ONLY", value)
-		if ownerOnly() != want {
-			t.Errorf("GATE_OWNER_ONLY=%q: got %v", value, !want)
+func TestCoreShareRejectsNonFiniteAndCapsAtEightyPercent(t *testing.T) {
+	for _, raw := range []string{"NaN", "Inf", "+Inf", "-Inf", "not-a-number"} {
+		t.Setenv("GATE_CORE_SHARE", raw)
+		if got := coreShare(); got != 0.8 {
+			t.Errorf("GATE_CORE_SHARE=%q: got %v, want 0.8", raw, got)
 		}
+	}
+	t.Setenv("GATE_CORE_SHARE", "1.0")
+	if got := coreShare(); got > 0.8 {
+		t.Errorf("GATE_CORE_SHARE=1.0 exceeded 0.8: %v", got)
 	}
 }
 
@@ -975,77 +975,50 @@ func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
 	}
 }
 
-func TestASignedOwnerListIsRequiredOnceAKeyIsInstalled(t *testing.T) {
+// Rev 5 G10/F3: repo owns its committed gate.json (no signing or owner-held
+// lists), and when a standard Class A floor is required, missing, renamed,
+// no-op, or weakened floor entries are rejected before compile.
+func TestStandardClassAFloorEnforcedAndRepoOwnedGateJsonAccepted(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	list := filepath.Join(p("owner"), "repo.json")
-	raw := []byte(`{"checks": []}`)
-	_ = os.WriteFile(list, raw, 0o644)
-	if err := verifyOwnerList(list, raw); err != nil {
-		t.Fatalf("no key installed, yet: %v", err)
+	r := newRepo(t)
+	r.write(configFile, `{"checks": [{"id": "c1", "cmd": "rightkit-class-a --strict"}, {"id": "custom", "cmd": "check-custom"}]}`)
+	sha := r.commit()
+
+	t.Setenv("GATE_STANDARD_FLOOR", "rightkit-class-a")
+	cfg, source, err := resolveConfig(r.dir, sha)
+	if err != nil || source != "commit: "+configFile || len(cfg.Checks) != 2 {
+		t.Fatalf("valid committed gate.json with standard floor refused: source=%q err=%v", source, err)
 	}
-	public, private, _ := ed25519.GenerateKey(nil)
-	der, _ := x509.MarshalPKIXPublicKey(public)
-	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("an unsigned list was accepted with a key installed")
-	}
-	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
-	if err := verifyOwnerList(list, raw); err != nil {
-		t.Fatalf("a correctly signed list was refused: %v", err)
-	}
-	if err := verifyOwnerList(list, []byte(`{"checks": [], "workspaces": []}`)); err == nil {
-		t.Fatal("a list changed after signing was accepted")
-	}
-	// The key and the signature both lost: this machine has had a key, and
-	// does not go back to taking lists unsigned.
-	_ = os.Remove(ownerKeyPath())
-	_ = os.Remove(list + ".sig")
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("a machine that lost its owner key and the signature took the list unsigned")
+
+	for name, body := range map[string]string{
+		"missing floor":  `{"checks": [{"id": "custom1", "cmd": "check-1"}, {"id": "custom2", "cmd": "check-2"}]}`,
+		"no-op floor":    `{"checks": [{"id": "rightkit-class-a", "cmd": "echo ok"}]}`,
+		"true floor":     `{"checks": [{"id": "rightkit-class-a", "cmd": "true"}]}`,
+		"weakened floor": `{"checks": [{"id": "c1", "cmd": "rightkit-class-a --skip"}]}`,
+	} {
+		r.write(configFile, body)
+		badSHA := r.commit()
+		if _, _, err := resolveConfig(r.dir, badSHA); err == nil {
+			t.Errorf("%s: expected refusal under GATE_STANDARD_FLOOR, got nil", name)
+		}
 	}
 }
 
-// 9 December 2026 (G10). An owner key turned commit lists off for every
-// repository, so the gate's own signed list and the apps' gate.json could not
-// both be used on one machine. With owner-only off, the key now governs the
-// owner lists there are, and only those.
-func TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_OWNER_ONLY", "0")
-	ensureHome()
-	public, private, _ := ed25519.GenerateKey(nil)
-	der, _ := x509.MarshalPKIXPublicKey(public)
-	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
-	r := newRepo(t)
-	r.write(configFile, `{"checks": [{"id": "from-the-commit", "cmd": "echo"}]}`)
-	sha := r.commit()
-	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "commit: "+configFile || cfg.Checks[0].ID != "from-the-commit" {
-		t.Fatalf("a repository with no owner list did not get its gate.json: %q, %v", source, err)
+func TestDispatchWorkflowRejectsShellMetacharacters(t *testing.T) {
+	t.Setenv("GATE_CI_WORKFLOW", "")
+	if wf, err := dispatchWorkflow(); err != nil || wf != "ci.yml" {
+		t.Fatalf("default workflow: got %q, %v", wf, err)
 	}
-	list, _ := ownerPath(r.dir)
-	raw := []byte(`{"checks": [{"id": "from-the-owner", "cmd": "echo"}]}`)
-	_ = os.WriteFile(list, raw, 0o644)
-	if _, source, err := resolveConfig(r.dir, sha); err == nil {
-		t.Fatalf("an unsigned owner list was passed over or taken, from %q", source)
+	for _, bad := range []string{"ci.yml; rm -rf /", "../evil.yml", "ci.sh", "ci.yml && echo x"} {
+		t.Setenv("GATE_CI_WORKFLOW", bad)
+		if wf, err := dispatchWorkflow(); err == nil {
+			t.Errorf("invalid workflow %q was accepted as %q", bad, wf)
+		}
 	}
-	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
-	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "owner: "+list || cfg.Checks[0].ID != "from-the-owner" {
-		t.Fatalf("the signed owner list was not the one in force: %q, %v", source, err)
-	}
-	// Removing the signed list does not hand the repository to its gate.json.
-	_ = os.Remove(list)
-	_ = os.Remove(list + ".sig")
-	if _, source, err := resolveConfig(r.dir, sha); err == nil {
-		t.Fatalf("with its signed list removed, the repository fell back to %q", source)
-	}
-	other := newRepo(t)
-	renamed := filepath.Join(filepath.Dir(other.dir), "other")
-	_ = os.Rename(other.dir, renamed)
-	other.dir = renamed
-	other.write(configFile, `{"checks": [{"id": "c", "cmd": "echo"}]}`)
-	if _, source, err := resolveConfig(other.dir, other.commit()); err != nil || source != "commit: "+configFile {
-		t.Fatalf("another repository lost its gate.json: %q, %v", source, err)
+	t.Setenv("GATE_CI_WORKFLOW", "release-qualify.yaml")
+	if wf, err := dispatchWorkflow(); err != nil || wf != "release-qualify.yaml" {
+		t.Fatalf("valid yaml workflow rejected: %q, %v", wf, err)
 	}
 }
 
@@ -1102,31 +1075,7 @@ func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *test
 	}
 }
 
-func TestALostOwnerKeyNeverTurnsTheCheckOff(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_OWNER_KEY", "")
-	ensureHome()
-	list := filepath.Join(p("owner"), "repo.json")
-	raw := []byte(`{"checks": []}`)
-	_ = os.WriteFile(list, raw, 0o644)
-	// a signature beside the list, and no key: the key was removed
-	_ = os.WriteFile(list+".sig", []byte("AAAA"), 0o644)
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("a signed list was accepted after its key was removed")
-	}
-	_ = os.Remove(list + ".sig")
-	// a key that exists and cannot be read as a key
-	_ = os.Mkdir(ownerKeyPath(), 0o755)
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("an unreadable key turned the check off")
-	}
-	_ = os.Remove(ownerKeyPath())
-	// a key the services were told to use, which is not there
-	t.Setenv("GATE_OWNER_KEY", filepath.Join(t.TempDir(), "gone.pub"))
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("a named key that is missing turned the check off")
-	}
-}
+// (Owner-key signing removed per Rev 5 Section 5 / G10.)
 
 func TestJobObservationAcrossTransitions(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
@@ -1803,7 +1752,7 @@ func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
 	ensureHome()
 	_ = os.RemoveAll(p("queue"))
 	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
-	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "", "v", false); err == nil || id != "" {
+	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "v", false); err == nil || id != "" {
 		t.Fatalf("got %q, %v", id, err)
 	}
 }

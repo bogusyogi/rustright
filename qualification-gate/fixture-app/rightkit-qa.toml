@@ -1,0 +1,34 @@
+# Rust QA harness config. There is one build (ADR-0005, GATE-CONTRACT GC-A07): QA drives the installed app through the owner door
+# of its rightkit-control service, on the owner's real data under the [snapshot] below, with system audio muted and no network.
+# `rightkit-qa journeys run --root <app root>` reads this file and journeys.toml from the app root.
+app = "rightapp"
+app_root = "."
+scenarios = ["tests/scenarios"]
+default_tier = "fast"
+
+[engine]
+# The engine under test is the one inside the installed bundle (Tauri `externalBin`). Windows names it through env
+# RIGHTKIT_QA_ENGINE (%LOCALAPPDATA%\RightApp\rightapp-engine.exe).
+binary = { darwin = "/Applications/RightApp.app/Contents/MacOS/rightapp-engine" }
+
+[ui]
+# The installed app. Windows names the installed exe through env RIGHTKIT_QA_UI_BINARY (%LOCALAPPDATA%\RightApp\rightapp.exe).
+# The whole bundle, not the executable inside it: the runner copies it with its signature intact.
+binaries = { darwin = "/Applications/RightApp.app" }
+window_label = "main"
+mode = "hidden"
+package = "rightapp"
+bin = "rightapp"
+workspace_root = "."
+cargo_toml = "src-tauri/Cargo.toml"
+rust_sources = ["src-tauri/src/lib.rs"]
+package_json = "package.json"
+startup_timeout_s = 90
+
+[audio]
+system_mute = true
+
+# Real data, snapshot and restore (rightkit#1437): required. The run refuses to start while the app runs.
+[snapshot]
+app_name = "rightapp"
+process_names = ["RightApp", "rightapp-engine"]

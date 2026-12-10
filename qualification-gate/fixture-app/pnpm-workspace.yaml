@@ -1,0 +1,28 @@
+# This template is its own workspace root, so pnpm never resolves the enclosing RightKit workspace.
+packages:
+  - "."
+
+allowBuilds:
+  esbuild: true
+# Keep the tauri adapter on the template's current logs patch for release admission.
+overrides:
+  '@rightkit/tauri@0.4.7>@rightkit/logs': '0.1.7'
+  '@rightkit/qa@0.7.0>@rightkit/qa-chrome': '0.1.12'
+# Pin-by-exact-version is the RightKit rule; the release-age guard needs an explicit allowance for
+# each freshly published @rightkit version this app pins. Keep this list equal to package.json.
+minimumReleaseAgeExclude:
+  - '@rightkit/app-update@0.4.8'
+  - '@rightkit/legal-ui@0.4.2'
+  - '@rightkit/legal@0.6.4'
+  - '@rightkit/license@0.3.6'
+  - '@rightkit/logs@0.1.7'
+  - '@rightkit/onboarding@0.6.12'
+  - '@rightkit/platform-ui@0.4.5'
+  - '@rightkit/qa-chrome@0.1.12'
+  - '@rightkit/qa@0.7.0'
+  - '@rightkit/react-shell@0.7.10'
+  - '@rightkit/release@0.6.97'
+  - '@rightkit/settings-ui@0.7.9'
+  - '@rightkit/tauri-shell@0.1.4'
+  - '@rightkit/tauri@0.4.7'
+  - '@rightkit/theme@0.3.4'

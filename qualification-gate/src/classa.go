@@ -599,17 +599,37 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 		ordered = append(ordered, row)
 	}
-	cached, failed := 0, 0
+	cached, failed, skipped := 0, 0, 0
+	ruleIDs, slowest := make([]string, 0, len(ordered)), make([]SlowCheck, 0, len(ordered))
 	for _, row := range ordered {
+		if id := str(row, "id"); id != "" {
+			ruleIDs = append(ruleIDs, id)
+			if sec, ok := num(row, "seconds"); ok {
+				slowest = append(slowest, SlowCheck{ID: id, Seconds: round3(sec)})
+			}
+		}
 		switch row["status"] {
 		case "cached":
 			cached++
 		case "fail":
 			failed++
+		case "not-run":
+			skipped++
 		}
 	}
-	status := either(!setupOK || failed > 0, "fail", "pass")
-	return M{"status": status, "checks": ordered, "setup": setupReport,
-		"seconds": round3(time.Since(started).Seconds()),
-		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed}}, nil
+	slices.Sort(ruleIDs)
+	slices.SortFunc(slowest, func(a, b SlowCheck) int {
+		if a.Seconds != b.Seconds {
+			return either(a.Seconds > b.Seconds, -1, 1)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	if len(slowest) > 3 {
+		slowest = slowest[:3]
+	}
+	elapsed := round3(time.Since(started).Seconds())
+	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
+		"seconds": elapsed, "budget_s": 180.0, "within_budget": elapsed <= 180.0, "slowest": slowest,
+		"rule_ids": ruleIDs, "step_list_sha256": cfg.digest(),
+		"counts": ClassACounts{Total: len(ordered), Cached: cached, Ran: ran, Failed: failed, Skipped: skipped}}, nil
 }

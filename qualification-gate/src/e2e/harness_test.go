@@ -1,0 +1,323 @@
+package e2e_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+var (
+	gateBin     string
+	gateAltBin  string
+	testStepBin string
+	exeExt      string
+)
+
+func TestMain(m *testing.M) {
+	if runtime.GOOS == "windows" {
+		exeExt = ".exe"
+	}
+	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mkdtemp:", err)
+		os.Exit(2)
+	}
+	defer os.RemoveAll(binDir)
+
+	srcDir, err := filepath.Abs("..")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "abs:", err)
+		os.Exit(2)
+	}
+	build := func(out string, dir string, args ...string) {
+		cmdArgs := append([]string{"build", "-trimpath"}, args...)
+		cmdArgs = append(cmdArgs, "-o", out)
+		if dir == srcDir {
+			cmdArgs = append(cmdArgs, ".")
+		} else {
+			cmdArgs = append(cmdArgs, filepath.Join("testdata", "teststep", "main.go"))
+		}
+		c := exec.Command("go", cmdArgs...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+		if raw, err := c.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "build %s failed: %v\n%s\n", out, err, raw)
+			os.Exit(2)
+		}
+	}
+	gateBin = filepath.Join(binDir, "gate"+exeExt)
+	gateAltBin = filepath.Join(binDir, "gate-alt"+exeExt)
+	testStepBin = filepath.Join(binDir, "teststep"+exeExt)
+	wd, _ := os.Getwd()
+	build(gateBin, srcDir)
+	build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
+	build(testStepBin, wd)
+
+	os.Exit(m.Run())
+}
+
+// envBox is a fully isolated test environment (isolated GATE_HOME, CARGO_HOME, repo, and services).
+type envBox struct {
+	t         *testing.T
+	tmp       string
+	home      string
+	cargoHome string
+	repo      string
+	ledger    string
+	bin       string
+	env       map[string]string
+	procs     []*exec.Cmd
+}
+
+func newBox(t *testing.T) *envBox {
+	t.Helper()
+	tmp := t.TempDir()
+	b := &envBox{
+		t:         t,
+		tmp:       tmp,
+		home:      filepath.Join(tmp, "home"),
+		cargoHome: filepath.Join(tmp, "cargo-home"),
+		repo:      filepath.Join(tmp, "repo"),
+		ledger:    filepath.Join(tmp, "ledger.jsonl"),
+		bin:       gateBin,
+		env:       map[string]string{},
+	}
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			b.env[k] = v
+		}
+	}
+	// Isolate from any live host Gate / Cargo configuration on the machine.
+	for _, clear := range []string{
+		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY", "GATE_STANDARD_FLOOR",
+		"GATE_REFUSE_COLD", "GATE_ALLOW_COLD", "GATE_ALLOW_LONG_BUILD", "GATE_CI_WORKFLOW",
+		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+	} {
+		delete(b.env, clear)
+	}
+	b.env["GATE_HOME"] = b.home
+	b.env["CARGO_HOME"] = b.cargoHome
+	b.env["CARGO_NET_OFFLINE"] = "true"
+	b.env["GATE_TEST_LEDGER"] = b.ledger
+
+	_ = os.MkdirAll(b.home, 0o755)
+	_ = os.MkdirAll(b.cargoHome, 0o755)
+	_ = os.MkdirAll(b.repo, 0o755)
+	_ = os.WriteFile(b.ledger, nil, 0o644)
+
+	b.git("init", "-q")
+	b.git("config", "user.email", "e2e@orthic.local")
+	b.git("config", "user.name", "E2E")
+	b.git("config", "core.autocrlf", "false")
+	t.Cleanup(b.stopServices)
+	return b
+}
+
+func (b *envBox) envList() []string {
+	out := make([]string, 0, len(b.env))
+	for k, v := range b.env {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func (b *envBox) git(args ...string) string {
+	b.t.Helper()
+	return b.gitIn(b.repo, args...)
+}
+
+func (b *envBox) gitIn(dir string, args ...string) string {
+	b.t.Helper()
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	c.Env = b.envList()
+	raw, err := c.CombinedOutput()
+	if err != nil {
+		b.t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, raw)
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func (b *envBox) write(rel, content string) {
+	b.t.Helper()
+	full := filepath.Join(b.repo, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *envBox) writeConfig(cfg any) {
+	b.t.Helper()
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.write("gate.json", string(raw))
+}
+
+func (b *envBox) commit(msg string) string {
+	b.t.Helper()
+	b.git("add", "-A")
+	b.git("commit", "-q", "-m", msg)
+	return b.git("rev-parse", "HEAD")
+}
+
+func (b *envBox) gate(args ...string) (int, string, string) {
+	return b.gateIn(b.repo, args...)
+}
+
+func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
+	b.t.Helper()
+	c := exec.Command(b.bin, args...)
+	c.Dir = dir
+	c.Env = b.envList()
+	var stdout, stderr bytes.Buffer
+	c.Stdout, c.Stderr = &stdout, &stderr
+	err := c.Run()
+	code := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			b.t.Fatalf("gate %v failed to run: %v", args, err)
+		}
+	}
+	return code, stdout.String(), stderr.String()
+}
+
+func (b *envBox) startServices() {
+	b.t.Helper()
+	for _, svc := range []string{"serve", "broker"} {
+		c := exec.Command(b.bin, svc)
+		c.Env = b.envList()
+		if err := c.Start(); err != nil {
+			b.t.Fatalf("start %s: %v", svc, err)
+		}
+		b.procs = append(b.procs, c)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		code, out, _ := b.gate("status", "--json")
+		if code == 0 {
+			var st map[string]any
+			if json.Unmarshal([]byte(out), &st) == nil && st["gate"] == true && st["broker"] == true {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	b.t.Fatal("gate serve / broker did not become ready")
+}
+
+func (b *envBox) stopServices() {
+	for _, p := range b.procs {
+		if p.Process != nil {
+			_ = p.Process.Kill()
+			_, _ = p.Process.Wait()
+		}
+	}
+	b.procs = nil
+}
+
+func (b *envBox) runJSON(to string, extra ...string) (int, map[string]any) {
+	b.t.Helper()
+	args := append([]string{"run", "--to", to, "--json"}, extra...)
+	code, out, errOut := b.gate(args...)
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		b.t.Fatalf("gate %v bad JSON (code %d): %v\nstdout: %s\nstderr: %s", args, code, err, out, errOut)
+	}
+	return code, m
+}
+
+func (b *envBox) ciJSON(to string, extra ...string) (int, map[string]any) {
+	b.t.Helper()
+	args := append([]string{"ci", b.repo, "--to", to, "--json"}, extra...)
+	code, out, errOut := b.gate(args...)
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		b.t.Fatalf("gate %v bad JSON (code %d): %v\nstdout: %s\nstderr: %s", args, code, err, out, errOut)
+	}
+	return code, m
+}
+
+func (b *envBox) waitJobs(reply map[string]any) (int, []map[string]any) {
+	b.t.Helper()
+	jobs, _ := reply["jobs"].([]any)
+	var ids []string
+	for _, j := range jobs {
+		ids = append(ids, j.(map[string]any)["job"].(string))
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	args := append([]string{"wait"}, ids...)
+	args = append(args, "--timeout", "120")
+	code, _, _ := b.gate(args...)
+	var results []map[string]any
+	for _, id := range ids {
+		raw, err := os.ReadFile(filepath.Join(b.home, "jobs", id, "result.json"))
+		if err != nil {
+			b.t.Fatalf("missing result.json for %s: %v", id, err)
+		}
+		var res map[string]any
+		if err := json.Unmarshal(raw, &res); err != nil {
+			b.t.Fatalf("corrupt result.json for %s: %v", id, err)
+		}
+		results = append(results, res)
+	}
+	return code, results
+}
+
+func (b *envBox) ledgerEvents(kind string) []map[string]any {
+	b.t.Helper()
+	raw, _ := os.ReadFile(b.ledger)
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal([]byte(line), &ev) == nil && (kind == "" || ev["kind"] == kind) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func (b *envBox) installMockGH() (binDir, logFile string) {
+	b.t.Helper()
+	binDir = filepath.Join(b.tmp, "mock-bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	dst := filepath.Join(binDir, "gh"+exeExt)
+	raw, err := os.ReadFile(testStepBin)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, raw, 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	logFile = filepath.Join(binDir, "gh-calls.log")
+	b.env["PATH"] = binDir + string(os.PathListSeparator) + b.env["PATH"]
+	return binDir, logFile
+}
+
+func q(s string) string { return fmt.Sprintf("%q", s) }
+
+func stepCmd(args ...string) string {
+	parts := []string{q(testStepBin)}
+	for _, a := range args {
+		parts = append(parts, q(a))
+	}
+	return strings.Join(parts, " ")
+}

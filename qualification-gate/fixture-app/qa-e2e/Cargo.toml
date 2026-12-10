@@ -1,0 +1,42 @@
+[package]
+name = "rightapp-qa-e2e"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+publish = false
+description = "Native QA of the RightApp desktop app on rightkit-qa: drives the installed app through the owner door (ADR-0005)."
+
+[workspace]
+members = ["crates/env"]
+
+[dependencies]
+rightkit-qa = { version = "=0.10.22", default-features = false }
+rightapp-qa-env = { path = "crates/env" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+panic = "unwind"
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+allow_attributes = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+unused_result_ok = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+
+[lints]
+workspace = true
