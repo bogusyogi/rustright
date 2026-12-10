@@ -198,6 +198,12 @@ it runs, and the step fails with the reason `unexpected-rebuild` and the
 outcome `infrastructure`. The next request is let through once, so the
 workspace can be rebuilt deliberately instead of by accident.
 
+Every such stop is noted where the owner sees it, without changing the job's
+result: a line in `<GATE_HOME>/logs/cache-misses.jsonl`; for a repository on
+GitHub, a comment on that repository's issue "Gate: rebuilds nothing accounts
+for", which the gate opens the first time; and under GitHub Actions, a line in
+the run's summary instead. The machine's name stays in the gate's own log.
+
 ## Sharing the machine
 
 - **One job per workspace.** Another commit for a workspace that has a job
@@ -207,7 +213,8 @@ workspace can be rebuilt deliberately instead of by accident.
 - **Different workspaces run side by side.** The broker starts another job
   while there are cores in the budget and at least 20% of memory is free.
 - **The allowance is a sum the broker keeps.** The budget is 80% of the cores,
-  rounded down (D41). Every running job has one compiler of its own, the one
+  rounded down (D41), on the Dell and the Mac; in the cloud (a GitHub Actions
+  runner, or Linux) it is every core (the owner, 10 December 2026). Every running job has one compiler of its own, the one
   Cargo runs without asking, and a pool of tokens (a jobserver) that only the
   broker fills. A job's own compiler and its tokens, added up over the jobs
   running, are never more than the budget. A job alone is given all of it.

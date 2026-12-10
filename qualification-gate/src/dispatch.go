@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -60,4 +63,48 @@ func dispatchCI(repo, sha string) (M, error) {
 	}
 	sent["status"], sent["said"] = "dispatched", either(said != "", said, "started "+cfg.CI.Workflow+" for "+sha)
 	return sent, writeJSON(record, sent)
+}
+
+// noteMiss records a rebuild nothing accounts for (D15) where the owner can
+// see it, and never changes the job's result: a line in the gate's own
+// logs/cache-misses.jsonl; under GitHub Actions, a line in the run's summary;
+// elsewhere, for a repository on GitHub, a comment on that repository's
+// issue "Gate: rebuilds nothing accounts for", opened the first time.
+func noteMiss(repo string, miss M) {
+	host, _ := os.Hostname()
+	miss["at"], miss["system"] = now(), runtime.GOOS
+	line := fmt.Sprintf("`%s` workspace `%s`, step `%s`, on %s, job `%s`: %s", str(miss, "commit"), str(miss, "workspace"),
+		str(miss, "step"), runtime.GOOS, str(miss, "job"), strings.Join(strings.Fields(str(miss, "what")), " "))
+	add := func(path, text string) {
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, _ = f.WriteString(text)
+			_ = f.Close()
+		}
+	}
+	local := copyMap(miss)
+	local["host"] = host // the machine's name stays on the machine
+	add(p("logs", "cache-misses.jsonl"), strings.Join(strings.Fields(string(encodeJSON(local))), " ")+"\n")
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		if summary := os.Getenv("GITHUB_STEP_SUMMARY"); summary != "" {
+			add(summary, "- **Gate: a rebuild nothing accounts for.** "+line+"\n")
+		}
+		return
+	}
+	origin, _ := gitLine(repo, "remote", "get-url", "origin")
+	m := githubSlug.FindStringSubmatch(origin)
+	if m == nil {
+		return
+	}
+	known := p("state", "miss-issue-"+digestOf(m[1])+".json")
+	if n := str(readJSON(known), "number"); n != "" {
+		if _, err := ghRun("api", "repos/"+m[1]+"/issues/"+n+"/comments", "-f", "body="+line); err == nil {
+			return
+		}
+	}
+	n, err := ghRun("api", "repos/"+m[1]+"/issues", "-f", "title=Gate: rebuilds nothing accounts for", "-f",
+		"body=The gate stops a build when Cargo starts to recompile a crate that nothing the gate changed accounts for (D15). "+
+			"Each time it does, on any machine, it is noted here.\n\n"+line, "--jq", ".number")
+	if err == nil {
+		_ = writeJSON(known, M{"number": n, "repo": m[1]})
+	}
 }

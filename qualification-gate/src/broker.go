@@ -427,6 +427,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if surprise != "" {
 				ok, problem = false, surprise
 				entry["reason"] = "unexpected-rebuild"
+				noteMiss(str(job, "repo"), M{"commit": str(job, "commit"), "workspace": ws.ID, "step": entry["name"], "job": str(job, "id"), "what": surprise})
 			}
 			// The job builds a commit. A step that changes the commit's
 			// own files has built something else: put them back and fail.

@@ -246,16 +246,26 @@ func logTail(path string) string {
 
 // -- the machine budget -------------------------------------------------------
 
-func coreShare() float64 {
+// cloud is true where nobody works at the machine: a GitHub Actions runner,
+// or Linux (the Dell is Windows and the Mac is macOS; Linux is a cloud
+// container). The owner, 10 December 2026: "80% applies purely to my dell
+// and mac, not cloud".
+func cloud() bool { return runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" }
+
+func coreShare() float64 { return coreShareOn(cloud()) }
+
+func coreShareOn(cloud bool) float64 {
+	top := either(cloud, 1.0, 0.8) // on the Dell and the Mac never above D41's 80%
 	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
 	if err != nil {
-		v = 0.8
+		v = top
 	}
-	return math.Min(0.8, math.Max(0.05, v)) // never above D41's 80%
+	return math.Min(top, math.Max(0.05, v))
 }
 
-// jobsFor is the machine's budget: a share of the cores, 80% by default,
-// rounded down so it is never more than the share. A build gets all of it.
+// jobsFor is the machine's budget: a share of the cores (80% on the Dell and
+// the Mac, all of them in the cloud), rounded down so it is never more than
+// the share. A build gets all of it.
 func jobsFor(share float64, cores int) int {
 	return max(1, int(float64(cores)*share))
 }

@@ -107,9 +107,16 @@ func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
 	if want := []int{1, 1, 6, 12, 25}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("budget: got %v, want %v", got, want)
 	}
-	t.Setenv("GATE_CORE_SHARE", "1")
-	if coreShare() != 0.8 {
-		t.Fatalf("a share of %v was taken, above 80%% of the cores", coreShare())
+	// 80% is for the Dell and the Mac; in the cloud every core is the gate's
+	for _, c := range []struct {
+		set   string
+		cloud bool
+		want  float64
+	}{{"1", false, 0.8}, {"", false, 0.8}, {"1", true, 1}, {"", true, 1}, {"0.5", true, 0.5}, {"0.5", false, 0.5}} {
+		t.Setenv("GATE_CORE_SHARE", c.set)
+		if got := coreShareOn(c.cloud); got != c.want {
+			t.Fatalf("GATE_CORE_SHARE=%q, cloud %v: a share of %v, want %v", c.set, c.cloud, got, c.want)
+		}
 	}
 	t.Setenv("GATE_CORE_SHARE", "")
 	budget := cargoBudget(true)

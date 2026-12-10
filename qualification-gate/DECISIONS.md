@@ -330,6 +330,16 @@ And: "the gate cap doesn't apply to you". What follows on this branch:
   gate's home), since the floor's programs are installed there, not in the
   commit. Which program is the floor is `@rightkit/release`'s to name; until a
   machine pins one, nothing is required.
+- **80% is for the Dell and the Mac.** The owner, 10 December, 19:56 IST: "80%
+  applies purely to my dell and mac, not cloud. I couldn't give a shit if
+  cloud is 100%". The gate takes every core on a GitHub Actions runner and on
+  Linux (a cloud container), and at most 80% anywhere else. This narrows his
+  D41 answer of the same day.
+- **A cache miss is logged where he can see it.** His words, the same message:
+  "the gate cache miss needs to be somehow logged maybe in GitHub so we can
+  see". Each rebuild nothing accounts for (D15) is noted in the gate's log and
+  on one issue of the repository on GitHub (`ARCHITECTURE.md`, "The rebuild
+  stop"). The stop itself stays.
 - **No owner-held lists (Rev 5, section 5).** The gate reads only the commit's
   `gate.json`; `<GATE_HOME>/owner/` and `GATE_OWNER_ONLY` are gone. The lab,
   the race and the sample app commit their step lists. A job is still refused

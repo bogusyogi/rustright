@@ -1445,6 +1445,9 @@ class StandInWithRealCargo(RealCargo):
         # rewrote core. The build behind it does not run.
         step = self.step(result, "b:1")
         self.assertEqual((step["status"], step["reason"]), ("fail", "unexpected-rebuild"))
+        # and it is noted in the gate's own log, for the owner to see (and on GitHub, where the repository is)
+        noted = [json.loads(line) for line in self.read(util.p("logs", "cache-misses.jsonl")).splitlines()]
+        self.assertEqual([(n["workspace"], n["step"], n["commit"]) for n in noted], [("main", "b:1", result["commit"])])
         self.assertEqual(self.step(result)["status"], "not-run")
         self.assertEqual([u["crate"] for u in step["cache"]["unexpected"]],
                          ["core_lib v0.1.0"])

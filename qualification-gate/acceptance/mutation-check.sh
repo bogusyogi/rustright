@@ -202,6 +202,12 @@ mutate rustdoc-needs-no-lease standin.go 's/compile \&\& !leased() {$/compile \&
 mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "tmp" || name == "deps" ||/' StandInWithRealCargo.test_a_timings_report_written_by_the_tests_does_not_rerun_the_build test_gate.py
 mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
+# The owner, 10 December: 80% is for the Dell and the Mac; a miss nothing accounts for is logged where he sees it.
+mutate full-share-on-the-dell-and-mac util.go 's/top := either(cloud, 1.0, 0.8)/top := 1.0/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
+mutate cloud-held-to-80 util.go 's/top := either(cloud, 1.0, 0.8)/top := 0.8/' TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured unit
+mutate miss-not-noted broker.go 's/^\t\t\t\tnoteMiss(.*$//' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
+mutate miss-not-sent-to-github dispatch.go 's/^\tif m == nil {$/\tif true {/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
+mutate machine-name-sent-out dispatch.go 's/str(miss, "step"), runtime.GOOS, str(miss, "job")/str(miss, "step"), host, str(miss, "job")/' TestARebuildNothingAccountsForIsNotedOnGitHub unit
 # Rev 5, F3: the standard check floor.
 mutate floor-not-required config.go 's/^\tif std == nil {$/\tif false \&\& std == nil {/' TheStandardCheckFloor.test_a_list_without_the_floor_is_refused_before_anything_runs test_gate.py
 mutate floor-given-its-own-scope config.go 's/|| hasCmd || files || reads || given \&\& dir != "." {/|| hasCmd || false \&\& files \&\& reads \&\& given \&\& dir != "." {/' TheStandardCheckFloor.test_the_list_cannot_give_the_floor_its_own_command_or_scope test_gate.py
