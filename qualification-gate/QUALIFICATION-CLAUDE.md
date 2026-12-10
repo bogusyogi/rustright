@@ -80,6 +80,27 @@ compile two crates at once out of three cores (D41), and plain Cargo three.
 It lost it at `c09f021` too (82.0 s against 71.7 s). Every other request,
 and the whole series, it wins on both systems.
 
+**At `1e263db`**, with every core in the cloud (the owner, 10 December: 80%
+is for the Dell and the Mac), CI run 48573186790, the gate wins every request
+on both systems:
+
+| Request | Windows, 4 of 4 cores | | macOS, 3 of 3 cores | |
+|---|---:|---:|---:|---:|
+| | **gate** | plain | **gate** | plain |
+| cold | **77.2** | 100.8 | **64.0** | 82.3 |
+| again | **0.28** | 4.52 | **0.09** | 5.30 |
+| docs | **0.65** | 4.63 | **0.33** | 5.59 |
+| leaf | **4.90** | 6.49 | **3.07** | 7.61 |
+| root | **21.6** | 26.4 | **23.6** | 23.8 |
+| tools | **5.76** | 8.23 | **5.79** | 6.59 |
+| front | **4.51** | 5.69 | **3.69** | 3.83 |
+| both | **7.50** | 11.09 | **6.06** | 6.42 |
+| second | **22.4** | 108.2 | **19.4** | 72.5 |
+| **all** | **144.7** | 276.1 | **126.0** | 214.0 |
+
+The macOS cold build, lost at 80%, is won. On macOS the library edit and the
+frontend edit are within a few tenths of a second: read those two as even.
+
 At `5f4764c` (one git process after each step instead of two), every job
 green again. All requests: Windows 144.9 s through the gate against 256.7 s
 plain, with every request the gate's but the frontend edit (4.37 s against
