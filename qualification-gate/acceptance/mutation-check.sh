@@ -114,9 +114,9 @@ mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, 
 mutate ci-json-answers-before-the-jobs-end cli.go 's/^\tif !a.flag\["json"\] {\n\t\tprintRun(reply)/X/;s/^\t\tprintRun(reply)$/\t\tprintRun(reply)\n\t}\n\tif a.flag["json"] {\n\t\tprintJSON(reply)/' TestAnswerGateCIJSONIsOneDocumentGivenWhenEveryJobHasEnded e2e
 mutate refused-list-problems-not-printed service.go 's/^\tout, _ := v.(\[\]string) .*$/\tvar out []string/' TestAnswerARefusedListSaysWhatIsWrong e2e
 mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.pos\[0\]+".req.json")) {/if false {/' TestAnswerARequestThatOutlastsItsAskerIsObservedNotAskedAgain e2e
-mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\& setupOK/hit := passed/' WhatSetupLeftIsChecked.test_a_removed_setup_output_stops_the_whole_request_being_reused
-mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = digestOf(files)/found[rel] = len(files)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
-mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
+mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\& setupOK/hit := passed/' TestSetupARemovedOutputStopsTheWholeRequestBeingReused e2e
+mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = digestOf(files)/found[rel] = len(files)/' TestSetupAnOutputWithOtherContentIsNotWhatWasLeft e2e
+mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' TestSetupARemovedOutputOfTheChecksSetupRunsTheChecksAgain e2e
 # RR-3: caller-bound authority.
 mutate lease-not-bound-to-the-callers-tree standin.go 's/^\tcase !inTree(int(root)):$/\tcase false \&\& !inTree(int(root)):/' CallerBoundAuthority.test_a_lease_copied_out_of_a_running_step_is_refused
 mutate any-step-may-sign standin.go 's/"ops": \[\]string{either(len(step.Signs) > 0, "sign", "compile")}}/"ops": []string{"sign", "compile"}}/' CallerBoundAuthority.test_each_step_may_do_its_own_operation_and_no_other
@@ -148,7 +148,7 @@ mutate untracked-files-survive-a-move commit.go 's|if strings.TrimSpace(readText
 mutate setup-products-not-kept setup.go 's/if err == nil \&\& mark != nil \&\& str(mark, "key") == keys\[n\] {/if false \&\& err == nil \&\& mark != nil \&\& str(mark, "key") == keys[n] {/' SetupSteps.test_setup_reruns_only_when_what_it_reads_changes test_gate.py
 mutate submodule-read-as-empty commit.go 's/} else if entry\[0\] == "commit" {/} else if entry[0] == "no-such-type" {/' TestReadsThatTakeInASubmoduleAreRefused unit
 mutate cargo-scratch-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "none" || rel == "cargo-timings" || name == "deps" ||/' TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing e2e
-mutate setup-may-change-the-commit setup.go 's/if !known || len(edited) != 0 || moved != "" {/if false \&\& (!known || len(edited) != 0 || moved != "") {/' TheCopyIsTheCommit.test_a_setup_step_that_changes_a_committed_file_fails_class_a
+mutate setup-may-change-the-commit setup.go 's/if !known || len(edited) != 0 || moved != "" {/if false \&\& (!known || len(edited) != 0 || moved != "") {/' TestSetupAStepThatChangesACommittedFileFailsClassA e2e
 # Reuse only what the target holds for this commit's step.
 mutate stored-outputs-reused-from-another-build pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\& (len(step.Outputs) == 0 ||/hit = hit \&\& (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) \&\& (len(step.Outputs) == 0 ||/' ReuseHoldsTheCommitsOwnBuild.test_a_package_of_one_commit_holds_that_commits_binary
 mutate any-build-of-the-step-reused pipeline.go 's/hit = hit \&\& str(lastBuilt, stepName(class, n)) == k \&\&/hit = hit \&\& truthy(lastBuilt[stepName(class, n)]) \&\&/' ReuseHoldsTheCommitsOwnBuild.test_a_class_b_record_is_replaced_when_another_commit_builds
@@ -156,7 +156,7 @@ mutate tests-blind-to-build-commands pipeline.go 's/^\t\t\textra.Builds = digest
 mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(last, other.Name)$/\t\t\t\t\t\t\t\t_ = v/' ReuseHoldsTheCommitsOwnBuild.test_a_step_that_rewrites_another_steps_output_takes_away_its_record
 mutate stored-output-mode-ignored pipeline.go 's/^\t\t\tvalue += ":" + info.Mode().String()$/\t\t\t_ = info/' TestAStoredOutputThatLostItsModeIsNotReused unit
 mutate output-links-dropped broker.go 's/^\t\t\t\terr = os.Symlink(link, target)$/\t\t\t\terr = copyFile(path, target+link[:0])/' TestLinksInAStoredOutputStayLinks unit
-mutate per-file-check-skipped-after-setup classa.go 's/^\t\t\t\titem.todo = append(item.todo, pair\[0\])$/\t\t\t\t_ = pair/' WhatSetupLeftIsChecked.test_a_per_file_check_runs_on_every_file_again_when_its_setup_runs_again
+mutate per-file-check-skipped-after-setup classa.go 's/^\t\t\t\titem.todo = append(item.todo, pair\[0\])$/\t\t\t\t_ = pair/' TestSetupAPerFileCheckRunsOnEveryFileAgainWhenItsSetupRunsAgain e2e
 mutate cancelled-job-still-started broker.go 's/^\t} else if !remove(path) {$/\t} else if remove(path) \&\& false {/' TestAJobCancelledAsItIsChosenIsNotStarted unit
 mutate second-request-refused-during-class-a service.go 's/^\t\tlock.Lock()$/\t\tif !lock.TryLock() { return M{"status": "busy"} }/' TestAnswerARequestMadeWhileAnotherIsInClassAWaitsAndQueues e2e
 mutate unqueued-job-given-an-id pipeline.go 's/return either(err == nil, id, ""), err/_ = err; return id, nil/' TestAJobThatCannotBeQueuedIsNotGivenAnID unit

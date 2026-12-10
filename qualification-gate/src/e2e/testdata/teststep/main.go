@@ -113,6 +113,28 @@ func main() {
 			}
 		}
 		return
+	case "setup":
+		// setup <ledger> <name> <src>: a setup step that leaves <name>-installed.txt, with what <src> holds
+		if len(args) < 3 {
+			os.Exit(2)
+		}
+		appendEvent(args[0], map[string]any{"kind": "setup", "name": args[1], "at": nowSec()})
+		text, err := os.ReadFile(args[2])
+		if err != nil || os.WriteFile(args[1]+"-installed.txt", text, 0o644) != nil {
+			fmt.Println("setup could not install:", err)
+			os.Exit(1)
+		}
+		return
+	case "needs":
+		// needs <file>: fails unless the file is there
+		if len(args) < 1 {
+			os.Exit(2)
+		}
+		if _, err := os.ReadFile(args[0]); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
 	case "sleep":
 		// sleep <seconds>: a check or step that takes its time and passes
 		if len(args) > 0 {
