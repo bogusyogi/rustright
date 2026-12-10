@@ -1322,7 +1322,8 @@ class RealCargo(Base):
 
     def read_outside(self):
         self.write_outside("first")
-        self.write("core/src/lib.rs", "pub fn two() -> u32 {\n    include_str!(r\"%s\").len() as u32 * 0 + 2\n}\n"
+        # rustfmt would wrap the line where the temporary folder's path is long (macOS, Windows)
+        self.write("core/src/lib.rs", "#[rustfmt::skip]\npub fn two() -> u32 {\n    include_str!(r\"%s\").len() as u32 * 0 + 2\n}\n"
                    % os.path.join(self.tmp, "outside.txt"))
         self.commit_all("core reads a file outside the repository")
 
