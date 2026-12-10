@@ -58,6 +58,8 @@ def check(repo):
 
     # S1, S2: reads everywhere, never the whole repository; setup steps declare what they make.
     for check_ in steps.get("checks", []):
+        if check_.get("standard") is True:  # the machine's floor: the gate gives it the whole commit
+            continue
         if not check_.get("reads") or any(r.strip("./") == "" for r in check_.get("reads", [])):
             say("S1", "check %s: 'reads' must name what it reads, and not the whole repository" % check_.get("id"))
     for space in steps.get("workspaces", []):

@@ -34,6 +34,7 @@ Requests, in order
             time on this machine (its own repository, its own build folders)
 """
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -94,11 +95,20 @@ class Bench:
         self.shas[name] = must(["git", "rev-parse", "HEAD"], self.repo).strip()
 
     breach = None
+    # The standard's check as the machine's floor (Rev 5, F3): the gate runs it
+    # as floor.json pins it, and the step list only names it. A breach takes
+    # the check out, which a floor would refuse, so a breach runs with none.
+    FLOOR = [sys.executable, str(pathlib.Path(__file__).resolve().parent.parent / "standard" / "check.py")]
+
+    def floor(self):
+        return not self.breach
 
     def make(self):
         qualapp.write(self.repo, self.weight)
         if self.breach:  # the standard's own check would refuse the commit: what breaking a rule costs is what is measured
             self.steps["checks"] = [c for c in self.steps["checks"] if c["id"] != "standard"]
+        else:
+            self.steps["checks"] = [{"id": "standard", "standard": True} if c["id"] == "standard" else c for c in self.steps["checks"]]
         if self.breach == "reads-all":  # every workspace and check reads the whole repository
             for item in self.steps["checks"] + self.steps["workspaces"]:
                 item["reads"] = ["."]
@@ -147,7 +157,10 @@ class Bench:
         must(["git", "fetch", "-q", "origin"], ref, self.env())
         must(["git", "checkout", "-q", "--detach", sha], ref, self.env())
         for check in self.steps["checks"]:
-            must(check["cmd"], ref / check.get("dir", "."), self.env(**more), shell=True)
+            if check.get("standard"):
+                must(self.FLOOR, ref, self.env(**more))
+            else:
+                must(check["cmd"], ref / check.get("dir", "."), self.env(**more), shell=True)
         for space in self.steps["workspaces"]:
             env = self.env(CARGO_TARGET_DIR=str(self.work / side / ("target-two" if second else "target") / space["id"]), **more)
             for kind in ("setup", "b", "build", "package", "tests"):
@@ -163,6 +176,9 @@ class Bench:
         home = self.work / side / "home"
         if not home.is_dir():
             home.mkdir(parents=True)  # the steps are each repository's own gate.json
+            if self.floor():
+                digests = [hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in self.FLOOR]
+                (home / "floor.json").write_text(json.dumps({"cmd": self.FLOOR, "sha256": digests}))
             must([self.gate, "standin", "install"], env=self.env(GATE_HOME=str(home)))
         return home
 

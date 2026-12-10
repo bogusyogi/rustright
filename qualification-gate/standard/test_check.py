@@ -43,6 +43,14 @@ class TheStandard(unittest.TestCase):
         done = subprocess.run([sys.executable, "gate-standard/check.py"], cwd=str(self.repo), stdout=subprocess.PIPE, text=True)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "app standard: met"))
 
+    def test_the_floor_entry_is_not_held_to_reads(self):
+        # Rev 5, F3: where a machine pins the standard check, the list names it
+        # and the gate runs it over the whole commit
+        self.steps(lambda cfg: cfg["checks"].__setitem__(0, {"id": "standard", "standard": True}))
+        self.assertEqual(self.broken(), [])
+        self.steps(lambda cfg: cfg["checks"].__setitem__(0, {"id": "standard", "standard": "yes", "cmd": "true"}))
+        self.assertEqual(self.broken(), ["S1"])
+
     def test_reads_of_the_whole_repository(self):
         self.steps(lambda cfg: cfg["workspaces"][0].update(reads=["."]))  # app
         self.assertEqual(self.broken(), ["S1"])

@@ -19,7 +19,11 @@ The qualification app follows every rule here, and is the example to copy:
 each rule here it breaks (S1, S2, S4, P1, P2, P3, P5, B1, R1), without
 compiling. An app keeps a copy and runs it as a check in its step list, so
 Class A refuses a commit that breaks the standard before anything compiles;
-the qualification app does (`gate-standard/check.py`).
+the qualification app does (`gate-standard/check.py`). Where a machine pins
+the standard check as its floor (`ARCHITECTURE.md`, "Step lists"; Rev 5, F3),
+the list names it as `{"id": "standard", "standard": true}` instead, and the
+gate runs the pinned check over the whole commit; S1 does not apply to that
+entry. The race pins this check that way.
 `standard/test_check.py` holds that it passes that app and names each rule
 broken. T1 and R2 are for review.
 
