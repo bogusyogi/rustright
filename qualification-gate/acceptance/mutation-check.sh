@@ -210,9 +210,9 @@ mutate failed-replacement-loses-old-outputs broker.go 's/^\treplacement, backup 
 # The owner's row 1 (10 December): a rebuild nothing accounts for is logged and noted on GitHub; the build goes on.
 mutate anomaly-not-logged audit.go 's/^\t\t\tappendLine(p("logs", "cache-anomalies.jsonl"), string(raw))$/\t\t\t_ = raw/' TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise unit
 # Rev 5, F3: the standard check floor.
-mutate floor-not-required config.go 's/^\tif std == nil {$/\tif false \&\& std == nil {/' TheStandardCheckFloor.test_a_list_without_the_floor_is_refused_before_anything_runs test_gate.py
-mutate floor-given-its-own-scope config.go 's/|| hasCmd || files || reads || given \&\& dir != "." {/|| hasCmd || false \&\& files \&\& reads \&\& given \&\& dir != "." {/' TheStandardCheckFloor.test_the_list_cannot_give_the_floor_its_own_command_or_scope test_gate.py
-mutate floor-program-not-checked classa.go 's/err != nil || got != check.Pins\[i+1\] {/false \&\& (err != nil || got != check.Pins[i+1]) {/' TheStandardCheckFloor.test_the_floor_runs_as_pinned_and_a_changed_program_fails test_gate.py
-mutate floor-pass-kept-across-pins classa.go 's/strings.Join(append(\[\]string{check.Cmd}, check.Pins...), "\\x00")/check.Cmd/' TheStandardCheckFloor.test_the_floor_runs_as_pinned_and_a_changed_program_fails test_gate.py
+mutate floor-not-required config.go 's/^\tif std == nil {$/\tif false \&\& std == nil {/' TestTheStandardCheckFloorAndTheCommitsOwnStepList unit
+mutate floor-given-its-own-scope config.go 's/|| hasCmd || files || reads || given \&\& dir != "." {/|| hasCmd || false \&\& files \&\& reads \&\& given \&\& dir != "." {/' TestTheStandardCheckFloorAndTheCommitsOwnStepList unit
+mutate floor-program-not-checked classa.go 's/err != nil || got != check.Pins\[i+1\] {/false \&\& (err != nil || got != check.Pins[i+1]) {/' TestFloorRunsAsPinnedAndAChangedProgramFailsClassA e2e
+mutate floor-pass-kept-across-pins classa.go 's/strings.Join(append(\[\]string{check.Cmd}, check.Pins...), "\\x00")/check.Cmd/' TestFloorRunsAsPinnedAndAChangedProgramFailsClassA e2e
 # SSOT D10: a reused step names the job that passed it, for admission to follow.
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

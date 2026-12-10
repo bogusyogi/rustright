@@ -979,24 +979,6 @@ sys.exit(1 if any("BAD" in open(f).read() for f in sys.argv[1:]) else 0)
         self.assertEqual(reply["status"], "pass")
 
 
-class TheCommitsStepList(Base):
-    """Rev 5: each repository owns its committed gate.json; there are no
-    owner-held lists."""
-
-    def test_the_commits_list_is_in_force_and_a_commit_without_one_is_refused(self):
-        self.make_toy()
-        self.start_services(broker=False)
-        code, reply = self.run_json("check")
-        self.assertEqual((code, reply["status"], reply["steps_from"]), (0, "pass", "commit: gate.json"))
-        sh(self.repo, "git", "rm", "-q", "gate.json")
-        self.commit_all("no step list")
-        open(self.ledger, "w").close()
-        code, reply = self.run_json("check")
-        self.assertEqual((code, reply["status"]), (2, "no-config"))
-        self.assertIn("no gate.json in the commit", reply["error"])
-        self.assertEqual(self.ledger_lines(), [])
-
-
 SETUP_PY = """import json, os, sys, time
 name = sys.argv[1]
 with open(os.environ["GATE_TEST_LEDGER"], "a") as fh:
@@ -1967,86 +1949,6 @@ elif args.startswith("workflow run"):
 
 FLOOR_PY = LEDGER_PY + """append_event({"kind": "floor", "argv": sys.argv[1:], "cwd": os.getcwd()})
 """
-
-
-class TheStandardCheckFloor(Base):
-    """Rev 5, F3: with a floor pinned on the machine, every step list runs the
-    shared standard check, as pinned. A list without it, or one that names it
-    with its own command or scope, is refused before anything runs."""
-
-    def setUp(self):
-        super().setUp()
-        self.floor = os.path.join(self.tmp, "shared", "floor.py")   # outside the repository
-        os.makedirs(os.path.dirname(self.floor))
-        with open(self.floor, "w") as fh:
-            fh.write(FLOOR_PY)
-
-    def pin(self):
-        self.write_floor(self.floor, "--all")
-
-    def refused(self, cfg, words):
-        self.write("gate.json", json.dumps(cfg, indent=1))
-        self.commit_all("a list")
-        code, out = self.gate("ci", self.repo, "--to", "build")
-        self.assertNotEqual(code, 0, out)
-        self.assertIn(words, out)
-        # refused before anything ran: no check, no floor, no step
-        self.assertEqual((self.checks_run(), self.ledger_lines("floor"), self.labels()), ([], [], []), out)
-
-    def test_a_list_without_the_floor_is_refused_before_anything_runs(self):
-        self.make_toy()
-        self.pin()
-        cfg = toy_config()
-        cfg["checks"] += [{"id": "extra%d" % n, "cmd": cfg["checks"][0]["cmd"]} for n in range(5)]   # eight checks
-        self.refused(cfg, "no standard check")
-        # the standard check's own program, named as an ordinary check, is not the floor
-        renamed = toy_config()
-        renamed["checks"].append({"id": "standard", "cmd": '"%s" "%s" --all' % (sys.executable, self.floor)})
-        self.refused(renamed, "no standard check")
-
-    def test_the_list_cannot_give_the_floor_its_own_command_or_scope(self):
-        self.make_toy()
-        self.pin()
-        for changed in ({"cmd": PY + " -c pass"}, {"dir": "ws1"}, {"reads": ["ws1"]}, {"files": ["*.txt"]}):
-            cfg = toy_config()
-            cfg["checks"].append(dict({"id": "standard", "standard": True}, **changed))
-            self.refused(cfg, "the standard check is")
-        cfg = toy_config()
-        cfg["checks"] += [{"id": "standard", "standard": True}, {"id": "again", "standard": True}]
-        self.refused(cfg, "one standard check")
-
-    def test_the_floor_runs_as_pinned_and_a_changed_program_fails(self):
-        cfg = toy_config()
-        cfg["checks"].append({"id": "standard", "standard": True})
-        self.make_toy(cfg)
-        # named, and no floor on this machine: refused
-        code, out = self.gate("ci", self.repo, "--to", "build")
-        self.assertNotEqual(code, 0, out)
-        self.assertIn("pins none", out)
-        self.pin()
-        code, out = self.gate("ci", self.repo, "--to", "build")
-        self.assertEqual(code, 0, out)
-        ran = self.ledger_lines("floor")
-        self.assertEqual([r["argv"] for r in ran], [["--all"]])
-        self.assertEqual(os.path.basename(ran[0]["cwd"]), "check-src")    # the commit's root
-        self.assertTrue(self.labels())
-        # a new floor pinned: the same commit's check is not taken from the old one's pass
-        with open(self.floor, "a") as fh:
-            fh.write("# a new version\n")
-        self.pin()
-        code, out = self.gate("ci", self.repo, "--to", "build")
-        self.assertEqual((code, len(self.ledger_lines("floor"))), (0, 2), out)
-        # the floor's program changed on the machine: Class A fails, nothing is built
-        with open(self.floor, "a") as fh:
-            fh.write("# changed\n")
-        self.write("ws1/src.txt", "changed\n")
-        self.commit_all("next")
-        before = len(self.labels())
-        code, out = self.gate("ci", self.repo, "--to", "build")
-        self.assertNotEqual(code, 0, out)
-        log = out.split("FAIL standard (exit 126)  log: ")[1].split("\n")[0]
-        self.assertIn("not the standard check", self.read(log))
-        self.assertEqual((len(self.ledger_lines("floor")), len(self.labels())), (2, before))
 
 
 class HundredCrates(StandInWithRealCargo):
