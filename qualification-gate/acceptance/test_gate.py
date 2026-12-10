@@ -557,7 +557,9 @@ class TheFiveTests(Base):
         span = lambda group: (min(s["start"] for s in group), max(s["end"] for s in group))
         (a_start, a_end), (b_start, b_end) = span(first), span(second)
         self.assertTrue(a_start < b_end and b_start < a_end,
-                        "the two workspaces did not build at the same time")
+                        "the two workspaces did not build at the same time: ws1 %.2f-%.2f, ws2 %.2f-%.2f; jobs %s"
+                        % (a_start, a_end, b_start, b_end,
+                           [(r["workspace"], r.get("started"), r.get("ended")) for r in results + after]))
         # the same workspace's second job waited for its first, and reused
         # what the first had passed
         self.assertGreaterEqual(after[0]["started"], results[0]["ended"])
