@@ -55,16 +55,8 @@ func cmdTrim(args []string) int {
 			}
 		}
 	}
-	// A verdict a kept receipt names is kept with it, however old.
-	named := map[string]bool{}
-	for _, job := range in(p("jobs")) {
-		gate, _ := readJSON(filepath.Join(job, "result.json"))["provenance"].(map[string]any)
-		payload, _ := gate["payload"].(map[string]any)
-		gate, _ = payload["gate"].(map[string]any)
-		named[filepath.Clean(str(gate, "classA"))] = true
-	}
 	_ = filepath.Walk(p("verdicts"), func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() && older(path) && !named[filepath.Clean(path)] && os.Remove(path) == nil {
+		if err == nil && !info.IsDir() && older(path) && os.Remove(path) == nil {
 			removed++
 		}
 		return nil

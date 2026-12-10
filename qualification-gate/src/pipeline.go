@@ -267,10 +267,10 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, nonce, verdict string, shares bool) (string, error) {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, shares bool) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
-		"steps_digest": stepsDigest, "id": id, "created": now(), "nonce": nonce, "class_a_sha256": verdict, "shares_crates": shares})
+		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "shares_crates": shares})
 	return either(err == nil, id, ""), err
 }
 
@@ -290,8 +290,7 @@ func sharesCrates(repo, sha, dir string) bool {
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
 // reads as R0, and a copy at a path keyed by its digest: written once, never
-// rewritten, and kept by gate trim while a receipt names it. Returns the
-// digest, which the jobs admitted on it carry to their receipts.
+// rewritten. Returns the digest, which the jobs admitted on it carry.
 func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	scans := []M{}
 	for _, check := range classA["checks"].([]M) {
@@ -316,7 +315,7 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 // The run is of a commit: HEAD of the repository, or the one named. The
 // working tree is never read, so uncommitted changes are simply not part
 // of it.
-func pipelineRun(path, to string, only []string, rev, nonce string) M {
+func pipelineRun(path, to string, only []string, rev string) M {
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 	}
@@ -421,7 +420,7 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 				busy = append(busy, held)
 				continue
 			}
-			if len(toRun) == 0 && nonce == "" { // a receipt is asked for: the job runs, reusing every step
+			if len(toRun) == 0 {
 				cached = append(cached, ws.ID)
 				continue
 			}
@@ -435,7 +434,7 @@ func pipelineRun(path, to string, only []string, rev, nonce string) M {
 		return out
 	}
 	for _, item := range todo {
-		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), nonce, verdict, sharesCrates(repo, sha, cfg.workspace(item.ws).Dir))
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, sharesCrates(repo, sha, cfg.workspace(item.ws).Dir))
 		if err != nil {
 			return stop("could not queue the job", err)
 		}

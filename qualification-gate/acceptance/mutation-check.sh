@@ -50,10 +50,6 @@ mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDigest(path)/return stamp/' ReviewRegressions.test_a_product_changed_with_its_size_time_and_mode_kept_is_not_reused test_review_regressions.py
 mutate trim-by-last-write util.go 's/^\t\t_ = os.Chtimes(path, time.Now(), time.Now())$/\t\t_ = path/' Fixes.test_trim_keeps_what_is_answered_from_today
 mutate trim-while-a-job-waits trim.go 's/len(namesIn(p("state", "testing"), ".json")) > 0 {/len(namesIn(p("state", "testing"), ".json")) < 0 {/' Fixes.test_trim_removes_only_what_is_old_and_never_while_a_job_waits
-mutate key-folder-the-gate-can-write receipt.go 's/if f, err := os.CreateTemp(keyDir, ".probe"); err == nil {/if f, err := os.CreateTemp(keyDir, ".probe"); false \&\& err == nil {/' TestAKeyFolderTheGateCanWriteIsNotSignedFrom unit
-mutate key-folder-not-enrolled receipt.go 's/return keyDir != "" || exists(enrolledPath())/return exists(enrolledPath())/' TestAKeyFolderTheGateCanWriteIsNotSignedFrom unit
-mutate receipt-names-the-rewritten-verdict receipt.go 's/verdict := p("verdicts", str(job, "repo_key"), str(job, "commit"), digest+".json")/verdict := p("verdicts", str(job, "repo_key"), str(job, "commit")+".json")/' SignedReceipts.test_a_receipt_still_verifies_after_another_request_and_a_trim
-mutate trim-removes-a-kept-receipts-verdict trim.go 's/older(path) \&\& !named\[filepath.Clean(path)\] \&\&/older(path) \&\&/' SignedReceipts.test_a_receipt_still_verifies_after_another_request_and_a_trim
 mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
 mutate rebuild-not-stopped standin.go 's/if why := unaccounted(args); why != "" {/if why := unaccounted(args); false \&\& why != "" {/' StandInWithRealCargo.test_a_rebuild_nothing_accounts_for_is_stopped_before_it_compiles test_gate.py
 mutate rebuild-only-noted broker.go 's/^\t\t\tif surprise != "" {$/\t\t\tif false \&\& surprise != "" {/' RealCargo.test_without_the_stand_in_an_unexpected_rebuild_still_fails_the_step test_gate.py
@@ -119,16 +115,6 @@ mutate one-failed-read-is-a-missing-file util.go 's/if settled(func() (err error
 mutate a-started-job-read-as-unknown cli.go 's/if state\["status"\] == "unknown" \&\& isDir(p("jobs", jobID)) {/if false \&\& isDir(p("jobs", jobID)) {/' TestAStartedJobIsNeverUnknown unit
 mutate queue-file-removed-without-a-running-file broker.go 's/^\tif writeJSON(runningFile(jobID), state) != nil {$/\tif writeJSON(runningFile(jobID), state) != nil \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
 mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, result, state\["started"\]) {$/\tif !finishJob(job, result, state["started"]) \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
-# Item 2: signed receipts and remembered enrolment.
-mutate nonce-not-compared receipt.go 's/{"nonce", text(\([a-z]*\), "nonce"), nonce}/{"nonce", nonce, nonce}/g' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
-mutate receipt-pins-not-compared receipt.go 's/if text(payload, "host") != pin.host {/if false {/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
-mutate receipt-signature-not-checked receipt.go 's/len(sig) != 64 || !ecdsa.Verify(/len(sig) != 64 || false \&\& !ecdsa.Verify(/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
-mutate reused-request-gets-no-receipt pipeline.go 's/if len(toRun) == 0 \&\& nonce == "" {/if len(toRun) == 0 {/' SignedReceipts.test_the_same_request_again_still_gets_its_own_receipt
-mutate unsigned-when-a-receipt-was-asked broker.go 's/if _, err := signingKey(); err != nil \&\& (enrolled()/if _, err := signingKey(); false \&\& err != nil \&\& (enrolled()/' SignedReceipts.test_without_enrolment_a_result_is_unsigned_and_a_receipt_cannot_be_had
-mutate lost-key-falls-back-to-unsigned receipt.go 's/^\tif !enrolled() {$/\tif _, err := loadReceiptKey(); err != nil {/' TestAnEnrolledMachineWithoutItsKeyRefuses unit
-mutate claim-in-the-receipts-domain receipt.go 's/key.envelope(publicationSchema, publicationDomain, claim)/key.envelope(publicationSchema, provenanceDomain, claim)/' TestASignedReceiptVerifiesAndEveryChangeIsRefused unit
-mutate canonical-bytes-changed receipt.go 's/sort.Strings(keys)/_ = sort.Strings/' TestTheOldSignedVectorsVerifyUnderTheseCanonicalBytes unit
-mutate lost-owner-key-turns-signing-off sign.go 's/ \&\& !exists(ownerKeySeen()) {/ {/' TestASignedOwnerListIsRequiredOnceAKeyIsInstalled unit
 mutate ci-json-answers-before-the-jobs-end cli.go 's/^\tif !a.flag\["json"\] {\n\t\tprintRun(reply)/X/;s/^\t\tprintRun(reply)$/\t\tprintRun(reply)\n\t}\n\tif a.flag["json"] {\n\t\tprintJSON(reply)/' OneAnswer.test_gate_ci_json_is_one_answer_given_when_every_job_has_ended
 mutate refused-list-problems-not-printed service.go 's/^\tout, _ := v.(\[\]string) .*$/\tvar out []string/' OneAnswer.test_plain_gate_ci_says_what_is_wrong_with_a_refused_list
 mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.pos\[0\]+".req.json")) {/if false {/' OneAnswer.test_a_request_that_outlasts_its_asker_is_observed_not_asked_again
@@ -148,10 +134,6 @@ mutate another-session-taken-for-the-steps proc_unix.go 's/return root > 1 \&\& 
 mutate ancestry-not-walked standin.go 's/^\t\tpid, _ = procOf(pid)$/\t\tpid = 0/' TestALeaseIsBoundToItsStepsProcessTreeAndOperation unit
 mutate a-job-that-never-ran-is-interrupted broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
 mutate a-job-that-never-ran-is-queued-for-ever broker.go 's/if state\["runner_started"\] == false \&\& !truthy(state\["requeued"\]) \&\& /if state["runner_started"] == false \&\& /' TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce unit
-# Item 3 of 7 December: what the receipt contract's consumers compare.
-mutate receipt-in-the-gates-own-words receipt.go 's/"pass": "SUCCEEDED"/"pass": "pass"/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
-mutate snapshot-said-unchanged-after-an-edit receipt.go 's/unchanged = unchanged \&\& str(step, "reason") != "edited-the-commit"/unchanged = true/' SignedReceipts.test_a_step_that_edits_the_commit_is_signed_as_having_changed_it
-mutate class-a-verdict-not-bound receipt.go 's/"classA": verdict, "classASha256": digest}/"classA": verdict, "classASha256": sha256Hex(nil)}/' SignedReceipts.test_a_job_asked_for_with_a_nonce_gives_a_receipt_that_verifies
 # RR-7 (a) and (b): native build tools.
 mutate native-tool-without-a-lease native.go 's/^\t\tif _, why := liveLease("compile"); why != "" {$/\t\tif _, why := liveLease("compile"); false \&\& why != "" {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
 mutate native-stand-ins-not-first-on-the-path run.go 's/if strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/if false \&\& strings.EqualFold(name, "PATH") \&\& isDir(nativeDir()) {/' NativeBuildTools.test_a_native_tool_is_refused_outside_a_step_that_may_compile
@@ -181,9 +163,6 @@ mutate rewritten-output-keeps-its-record broker.go 's/^\t\t\t\t\t\t\t\tdelete(la
 mutate stored-output-mode-ignored pipeline.go 's/^\t\t\tvalue += ":" + info.Mode().String()$/\t\t\t_ = info/' TestAStoredOutputThatLostItsModeIsNotReused unit
 mutate output-links-dropped broker.go 's/^\t\t\t\terr = os.Symlink(link, target)$/\t\t\t\terr = copyFile(path, target+link[:0])/' TestLinksInAStoredOutputStayLinks unit
 mutate per-file-check-skipped-after-setup classa.go 's/^\t\t\t\titem.todo = append(item.todo, pair\[0\])$/\t\t\t\t_ = pair/' WhatSetupLeftIsChecked.test_a_per_file_check_runs_on_every_file_again_when_its_setup_runs_again
-mutate verdict-read-at-completion receipt.go 's|^\tdigest := str(job, "class_a_sha256")$|\tdigest := sha256Hex([]byte(readText(p("verdicts", str(job, "repo_key"), str(job, "commit")+".json"))))|' SignedReceipts.test_a_receipt_names_the_class_a_verdict_its_job_was_admitted_on
-mutate receipt-signed-without-its-tree receipt.go 's/^\t\treturn fmt.Errorf("the commit.s tree cannot be read: %v", err)$/\t\t_ = err/' TestAReceiptIsNotSignedWithoutItsTreeOrItsVerdict unit
-mutate receipt-signed-without-its-verdict receipt.go 's/err != nil || digest == "" || sha256Hex(raw) != digest {/false \&\& (err != nil || digest == "" || sha256Hex(raw) != digest) {/' TestAReceiptIsNotSignedWithoutItsTreeOrItsVerdict unit
 mutate cancelled-job-still-started broker.go 's/^\t} else if !remove(path) {$/\t} else if remove(path) \&\& false {/' TestAJobCancelledAsItIsChosenIsNotStarted unit
 mutate second-request-refused-during-class-a service.go 's/^\t\tlock.Lock()$/\t\tif !lock.TryLock() { return M{"status": "busy"} }/' WaitingNotRefusing.test_a_request_made_while_another_is_in_class_a_waits_and_queues
 mutate unqueued-job-given-an-id pipeline.go 's/return either(err == nil, id, ""), err/_ = err; return id, nil/' TestAJobThatCannotBeQueuedIsNotGivenAnID unit
@@ -199,9 +178,6 @@ mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffer
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
 mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(int(pid))$/\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
 # G10: the owner key governs only the owner lists there are.
-mutate owner-key-turns-commit-lists-off config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || exists(ownerKeyPath()) || exists(signedOnce) ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
-mutate signed-list-removed-falls-back config.go 's/ownerOnly() || exists(signedOnce) ||/ownerOnly() || false ||/' TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest unit
-mutate missing-named-key-falls-back config.go 's/|| (key != "" \&\& !isFile(key)) {/|| (key == "never") {/' ReviewRegressions.test_configured_owner_key_prevents_unsigned_commit_fallback test_review_regressions.py
 # G12: a second job for a busy workspace queues.
 mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(job, "commit") == sha$/ \&\& str(job, "to") == to/' MoreBehaviour.test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first test_gate.py
 # orthic #31: a check, workspace or step may name its systems.
@@ -229,5 +205,4 @@ mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timi
 mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
 # SSOT D10: a reused step names the job that passed it, for admission to follow.
-mutate reused-step-names-no-job receipt.go 's/^\t\t\tsteps\[len(steps)-1\].(M)\["passedIn"\] = in$/\t\t\t_ = in/' SignedReceipts.test_a_receipt_names_the_job_that_passed_each_step_it_reused
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

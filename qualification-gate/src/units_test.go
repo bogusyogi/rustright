@@ -5,10 +5,6 @@ package main
 // program are in ../acceptance.
 
 import (
-	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
@@ -987,80 +983,6 @@ func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
 	}
 }
 
-func TestASignedOwnerListIsRequiredOnceAKeyIsInstalled(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	list := filepath.Join(p("owner"), "repo.json")
-	raw := []byte(`{"checks": []}`)
-	_ = os.WriteFile(list, raw, 0o644)
-	if err := verifyOwnerList(list, raw); err != nil {
-		t.Fatalf("no key installed, yet: %v", err)
-	}
-	public, private, _ := ed25519.GenerateKey(nil)
-	der, _ := x509.MarshalPKIXPublicKey(public)
-	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("an unsigned list was accepted with a key installed")
-	}
-	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
-	if err := verifyOwnerList(list, raw); err != nil {
-		t.Fatalf("a correctly signed list was refused: %v", err)
-	}
-	if err := verifyOwnerList(list, []byte(`{"checks": [], "workspaces": []}`)); err == nil {
-		t.Fatal("a list changed after signing was accepted")
-	}
-	// The key and the signature both lost: this machine has had a key, and
-	// does not go back to taking lists unsigned.
-	_ = os.Remove(ownerKeyPath())
-	_ = os.Remove(list + ".sig")
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("a machine that lost its owner key and the signature took the list unsigned")
-	}
-}
-
-// 9 December 2026 (G10). An owner key turned commit lists off for every
-// repository, so the gate's own signed list and the apps' gate.json could not
-// both be used on one machine. With owner-only off, the key now governs the
-// owner lists there are, and only those.
-func TestTheOwnerKeyGovernsOwnerListsAndLeavesGateJsonToTheRest(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_OWNER_ONLY", "0")
-	ensureHome()
-	public, private, _ := ed25519.GenerateKey(nil)
-	der, _ := x509.MarshalPKIXPublicKey(public)
-	_ = os.WriteFile(ownerKeyPath(), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644)
-	r := newRepo(t)
-	r.write(configFile, `{"checks": [{"id": "from-the-commit", "cmd": "echo"}]}`)
-	sha := r.commit()
-	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "commit: "+configFile || cfg.Checks[0].ID != "from-the-commit" {
-		t.Fatalf("a repository with no owner list did not get its gate.json: %q, %v", source, err)
-	}
-	list, _ := ownerPath(r.dir)
-	raw := []byte(`{"checks": [{"id": "from-the-owner", "cmd": "echo"}]}`)
-	_ = os.WriteFile(list, raw, 0o644)
-	if _, source, err := resolveConfig(r.dir, sha); err == nil {
-		t.Fatalf("an unsigned owner list was passed over or taken, from %q", source)
-	}
-	_ = os.WriteFile(list+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))), 0o644)
-	if cfg, source, err := resolveConfig(r.dir, sha); err != nil || source != "owner: "+list || cfg.Checks[0].ID != "from-the-owner" {
-		t.Fatalf("the signed owner list was not the one in force: %q, %v", source, err)
-	}
-	// Removing the signed list does not hand the repository to its gate.json.
-	_ = os.Remove(list)
-	_ = os.Remove(list + ".sig")
-	if _, source, err := resolveConfig(r.dir, sha); err == nil {
-		t.Fatalf("with its signed list removed, the repository fell back to %q", source)
-	}
-	other := newRepo(t)
-	renamed := filepath.Join(filepath.Dir(other.dir), "other")
-	_ = os.Rename(other.dir, renamed)
-	other.dir = renamed
-	other.write(configFile, `{"checks": [{"id": "c", "cmd": "echo"}]}`)
-	if _, source, err := resolveConfig(other.dir, other.commit()); err != nil || source != "commit: "+configFile {
-		t.Fatalf("another repository lost its gate.json: %q, %v", source, err)
-	}
-}
-
 // orthic #31, 9 December 2026: a step list had no way to say "Windows only"
 // or "Mac only", so apps left their native code out of the gate. A check, a
 // workspace or a step may now name its systems, and is left out elsewhere.
@@ -1111,32 +1033,6 @@ func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *test
 	}
 	if got := offPolicy([]string{"rustc", "-vV"}, target); got != "" {
 		t.Fatalf("a question to the compiler was refused: %q", got)
-	}
-}
-
-func TestALostOwnerKeyNeverTurnsTheCheckOff(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_OWNER_KEY", "")
-	ensureHome()
-	list := filepath.Join(p("owner"), "repo.json")
-	raw := []byte(`{"checks": []}`)
-	_ = os.WriteFile(list, raw, 0o644)
-	// a signature beside the list, and no key: the key was removed
-	_ = os.WriteFile(list+".sig", []byte("AAAA"), 0o644)
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("a signed list was accepted after its key was removed")
-	}
-	_ = os.Remove(list + ".sig")
-	// a key that exists and cannot be read as a key
-	_ = os.Mkdir(ownerKeyPath(), 0o755)
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("an unreadable key turned the check off")
-	}
-	_ = os.Remove(ownerKeyPath())
-	// a key the services were told to use, which is not there
-	t.Setenv("GATE_OWNER_KEY", filepath.Join(t.TempDir(), "gone.pub"))
-	if err := verifyOwnerList(list, raw); err == nil {
-		t.Fatal("a named key that is missing turned the check off")
 	}
 }
 
@@ -1815,7 +1711,7 @@ func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
 	ensureHome()
 	_ = os.RemoveAll(p("queue"))
 	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
-	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "", "v", false); err == nil || id != "" {
+	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "v", false); err == nil || id != "" {
 		t.Fatalf("got %q, %v", id, err)
 	}
 }

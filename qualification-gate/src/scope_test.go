@@ -86,7 +86,9 @@ func TestScopeSize(t *testing.T) {
 	// repository's, then 7,400 for asking git less on Windows. It is still a cap.
 	// 7,500 for `gate ci --to ci` (the owner's third command, 10 December), before
 	// the build signing his design drops comes out.
-	const limit = 7500
+	// 10 December 2026: that signing taken out (receipts, enrolment, signed
+	// step lists; 6,890 lines), and the cap brought down to 7,000.
+	const limit = 7000
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -113,8 +115,10 @@ func TestScopeCommands(t *testing.T) {
 	// (RR-3): a step's process asks whether it may compile or sign.
 	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
 	// trim the gate's home.
-	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "enrol", "help", "run", "serve",
-		"standin", "status", "trim", "verdict-path", "verify-receipt", "version", "wait"}
+	// "enrol" and "verify-receipt" taken out on 10 December 2026, with signed receipts: the owner's
+	// design of that day has no signing in the build (DECISIONS.md, "three commands").
+	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "run", "serve",
+		"standin", "status", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
@@ -125,9 +129,9 @@ func TestScopeSettings(t *testing.T) {
 	want := []string{
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME",
-		// where the owner's public key is, when it is kept out of the
-		// gate's home (6 December 2026 review)
-		"GATE_OWNER_KEY", "GATE_OWNER_ONLY",
+		// whether gate.json in the commit is taken when there is no owner list
+		// (GATE_OWNER_KEY went with signing, 10 December 2026)
+		"GATE_OWNER_ONLY",
 		// set for steps
 		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
 		// from the broker to a job's runner: the shared token pool (5 December 2026)

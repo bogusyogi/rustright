@@ -5,10 +5,9 @@
 // commit and a stage, so a commit cannot change what is checked.
 //
 // A gate started with GATE_OWNER_ONLY=0 also accepts gate.json read from the
-// commit itself, for a repository that has no owner list, with or without an
-// owner key: the key then governs only the owner lists there are
-// (DECISIONS.md G10). A repository whose list was once taken under the key,
-// and every repository while a named key is missing, never fall back.
+// commit itself, for a repository that has no owner list (DECISIONS.md G10).
+// Step lists are not signed: the owner's design of 10 December 2026 has no
+// signing in the build.
 package main
 
 import (
@@ -559,17 +558,10 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	signedOnce := p("attestation", "signed-"+filepath.Base(path))
 	if isFile(path) {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, "", err
-		}
-		if err := verifyOwnerList(path, b); err != nil {
-			return nil, "", err
-		}
-		if exists(ownerKeySeen()) { // remembered: removing a signed list must not hand the repository to its gate.json
-			_ = os.WriteFile(signedOnce, nil, 0o644)
 		}
 		cfg, err := parseConfig(string(b), filepath.Base(path))
 		if err != nil {
@@ -577,7 +569,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		}
 		return cfg, "owner: " + path, nil
 	}
-	if key := os.Getenv("GATE_OWNER_KEY"); ownerOnly() || exists(signedOnce) || (key != "" && !isFile(key)) {
+	if ownerOnly() {
 		return nil, "", fmt.Errorf("this gate runs owner step lists only, and there is none at %s. "+
 			"Put the repository's step list there. (A gate started with GATE_OWNER_ONLY=0 "+
 			"also accepts %s from the commit.)", path, configFile)

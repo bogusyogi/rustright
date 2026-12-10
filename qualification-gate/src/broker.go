@@ -220,9 +220,6 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(repo) || !commitExists(repo, sha) {
 		return refuse("the commit is not in that repository")
 	}
-	if _, err := signingKey(); err != nil && (enrolled() || str(job, "nonce") != "") {
-		return refuse("no-receipt-key: a signed receipt was asked for, or this machine is enrolled, and its key cannot be used: " + err.Error())
-	}
 	if !ownsTrees() {
 		return refuse("no-process-ownership: this system gives the gate no Job Object, so nothing could end what a step starts")
 	}
@@ -545,7 +542,7 @@ func outcomeOf(result M) string {
 func finishJob(job M, result M, started any) bool {
 	id := str(job, "id")
 	result["outcome"] = outcomeOf(result)
-	result["job"], result["id"] = id, id // "id" is the name the receipt contract reads
+	result["job"], result["id"] = id, id
 	for _, f := range []string{"repo", "commit", "workspace", "to"} {
 		result[f] = job[f]
 	}
@@ -553,9 +550,6 @@ func finishJob(job M, result M, started any) bool {
 		result["started"] = started
 	}
 	result["ended"] = now()
-	if err := attest(job, result); err != nil {
-		result["status"], result["outcome"], result["reason"] = "fail", "infrastructure", "the result could not be signed: "+err.Error()
-	}
 	written := writeJSON(p("jobs", id, "result.json"), result) == nil
 	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
 	return written

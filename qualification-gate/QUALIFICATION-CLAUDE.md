@@ -318,7 +318,8 @@ touched" means the branch changes nothing the ruling governs.
 | D5 | The broker alone decides how many builds run and in what order | Kept: a first build's wait is decided in the broker's queue |
 | D6 | Builds come from the chosen commit, through the gate's copy | Kept, not touched |
 | D7 | Release only | Kept. `STANDARD.md` S4 and P5; the standard's check refuses a debug compile or another profile |
-| D8, D10, D13, D17, D25, D34, D35 | Broker handover, receipts trusted, Dell and Mac delivered apart, builds outside the broker, gate pins, local publication, no administrator step | Not touched |
+| D10 | Receipts trusted | Superseded by the owner on 10 December: the gate signs nothing, so there are no receipts to trust (`DECISIONS.md`, "Three commands, no signing") |
+| D8, D13, D17, D25, D34, D35 | Broker handover, Dell and Mac delivered apart, builds outside the broker, gate pins, local publication, no administrator step | Not touched |
 | D9 | No cancelling a running job for priority | Kept: a first build waits in the queue; nothing running is stopped |
 | D11 | A result is stored only under the key of the request that ran it | Kept: no key changed. The git answers the gate now keeps are those that cannot change |
 | D12 | Linux runs direct, with no broker | As at the starting commit, which has a broker on every system; not touched |
@@ -385,14 +386,28 @@ Said plainly, so nobody reads silence as a pass.
 - **Not looked at on this branch:** repository identity in cache keys, setup
   keys without toolchain identity, a declared output left by an earlier
   commit, `gate trim` racing a job that is just starting, process ownership on
-  Windows and after a restart, and everything about receipts against a step
-  that sets out to deceive the gate. None of them showed in the lab. The first
+  Windows and after a restart. None of them showed in the lab. The first
   three can be made into lab events.
-- **Not run on the Dell or the Mac.**
+- **Not run on the Dell or the Mac.** Qualification is in the cloud, on
+  GitHub's Windows and macOS runners, by the owner's decision of 10 December.
 
 ## For the owner
 
 Answered on 10 December (`DECISIONS.md`): Cargo's default release profile for
 every app; G3 narrowed as built here; 80% of the cores, rounded down, on small
-machines too. Still open: running the race on the Dell and the Mac, and each
-app taking up `STANDARD.md` and its check.
+machines too.
+
+Built on 10 December for the owner's three commands (`DECISIONS.md`, "Three
+commands, no signing"):
+
+| Command | What it runs |
+| --- | --- |
+| `gate ci . --to check` | Class A only |
+| `gate ci . --to package` | Class A, then every local step of every workspace |
+| `gate ci . --to ci` | Both, then, only if they passed, the repository's CI for that commit (public repositories only; once per commit) |
+
+No push starts CI. Build signing, receipts and signed step lists are out of
+the gate. RightKit's release pipeline read those receipts, so its R2.2
+consumer has to be retired on RightKit's side.
+
+Still open: each app taking up `STANDARD.md` and its check.

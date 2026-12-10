@@ -101,7 +101,7 @@ embed a commit.** No `rerun-if-changed` on `.git` or anything in it, no
 `git rev-parse` or `git describe`, no reading `GATE_COMMIT`. The crate and
 everything built from it recompiles on every commit, under the gate as under
 plain Cargo. A version comes from `Cargo.toml`; a binary is tied to its commit
-by the gate's receipt.
+by the gate's job result, which names the commit.
 
 **B2. A build script watches only files of its own package and writes only
 into `OUT_DIR`.** A file generated into the source changes the commit, and the

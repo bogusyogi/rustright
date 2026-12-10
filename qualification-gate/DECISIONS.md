@@ -313,6 +313,15 @@ And: "the gate cap doesn't apply to you". What follows on this branch:
   repository's root is the gate's own step list; the workflow has no push
   trigger, takes the commit as its input, runs Class A and the build through
   the gate first in each job, and runs on Windows and macOS only.
+- **Signing is out of the build.** Taken out of the gate after `e3a2aed`:
+  signed receipts and publication claims, `gate enrol`, `gate verify-receipt`,
+  `--nonce`, the install-time key folder, signed owner step lists and
+  `GATE_OWNER_KEY` (6,890 lines of Go after, from 7,434; the cap is back to
+  7,000). An owner list is still preferred over a commit's `gate.json`, and is
+  used unsigned. G6 and the receipt parts of R1 are superseded by this.
+  Application release signing by a sealed package step (`signs`, `gate
+  authorize --operation sign`) stays: it signs an application, not a build.
+  RightKit's R2.2 consumer of the receipts has to be retired on RightKit's side.
 
 ## The R2.2 rulings that bind the producer
 

@@ -4,6 +4,25 @@ Written 7 December 2026 at `717764d`; updated 8 December with the owner's
 decisions of that day and the Dell agent's install notes (`b8d04ea`, merged),
 and 9 December with G10 (step lists in each repository), the Mac's privacy
 grant (rustright#2) and the return install.
+> **10 December 2026: signing taken out.** The gate after `e3a2aed` signs
+> nothing (`DECISIONS.md`, "Three commands, no signing"), and qualification runs
+> in the cloud, not on these machines. Where this page says otherwise, the
+> following no longer applies, and is kept only as the record of the 8 December
+> install:
+>
+> - the key folder and `-ldflags "-X main.keyDir=..."` (Phase 2 step 1; the
+>   variable is gone, and Go ignores the flag);
+> - enrolment and pins: Phase 2 step 3, `brokerDigest`, `gate enrol`,
+>   `gate verify-receipt`, `--nonce` (Phase 2 step 9, C5, Phase 3 step 4);
+> - the owner public key, `GATE_OWNER_KEY`, `.sig` files, `owner-key-seen` and
+>   `attestation/signed-*.json` (Phase 2 step 4, return install A3, A4, C2, C3).
+>   A list in `<GATE_HOME>/owner/<repository>.json` is used as it is, unsigned;
+>   with `GATE_OWNER_ONLY=0`, a repository without one uses its commit's
+>   `gate.json`.
+>
+> Application release signing by a package step (`RECEIPTS.md`, "Authority
+> inside a job") is unchanged.
+
 These are instructions for the owner and the agent that installs the gate on
 the Dell and the Mac. The commands are the gate's own, each covered by the tests
 named in `CONTRACT-AUDIT.md`.

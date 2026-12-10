@@ -68,13 +68,10 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
 
 - The owner's list is `<GATE_HOME>/owner/<repository folder>.json`. It is
   outside the repository, so an agent working in the repository cannot edit it.
-- An owner's list can be signed. With an owner key in place, an unsigned or
-  altered list is refused.
 - A `gate.json` inside the commit is used only when the gate was started with
   owner-only mode switched off (`GATE_OWNER_ONLY=0`) and the repository has
-  no owner list. An owner key governs the owner lists only. On the Dell and the
-  Mac each app carries its list this way, unsigned, and the gate's own list is
-  an owner list under the key (`DECISIONS.md`, G10).
+  no owner list (`DECISIONS.md`, G10). Neither kind of list is signed: the
+  owner's design of 10 December 2026 has no signing in the build.
 - A check, a workspace or a single step may name the systems it is for:
   `"systems": ["windows"]`, `["macos"]`, `["linux"]` or several. On any other
   system it is left out of the list when the list is read, so one `gate.json`
@@ -270,41 +267,29 @@ folder).
 
 | Folder | Holds |
 | --- | --- |
-| `owner/` | Owner step lists and their signatures (under G10, the gate's own). |
+| `owner/` | Owner step lists. |
 | `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
 | `jobs/<job>/` | One job's logs and its `result.json`. |
 | `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit, rewritten on each request. |
-| `verdicts/<repository>/<commit>/<sha256>.json` | The verdict a receipt names, keyed by its digest, written once and kept by `gate trim` while that receipt is kept. |
+| `verdicts/<repository>/<commit>/<sha256>.json` | The verdict a job was admitted on, keyed by its digest, written once. |
 | `cache/`, `artifacts/` | Stored passes, and the sums of the outputs they stand on. |
 | `builds/<repository>/` | The gate's copies of the source, and the permanent build folders. |
 | `leases/` | What the stand-in reads to decide whether a compile is allowed. |
 | `state/`, `logs/`, `bin/` | What is running now, the service logs, and the stand-in binary. |
-| `attestation/` | The receipt key and the enrolment mark, unless the install set a key folder (below). |
 
 `gate trim [--days N]` (RR-8) removes what was last used more than N days ago,
 14 by default. A request marks what it relied on as used that day, so a
 workspace that is answered from what is stored is in use however long ago it
 was built. It removes ended jobs, logs, stored outputs, Class A results and
 verdicts, and a workspace's copy and target not asked for in that time. Each
-is made again when next asked for. A receipt whose verdict was trimmed can no longer
-have its Class A digest compared, so consumers check receipts when they are
-admitted. Trim is refused while any job is queued, running or testing. A job
+is made again when next asked for. Trim is refused while any job is queued, running or testing. A job
 queued while trim runs can find its target gone and builds it again from cold.
-
-**The install-time key folder.** An install can build the gate with
-`-ldflags "-X main.keyDir=PATH"`, a folder outside the gate's home that only an
-administrator can write. The receipt key and the enrolment mark then live
-there; `gate enrol` is run by the administrator. The machine always counts as
-enrolled, so a missing key refuses every job. The gate does not sign while the
-account it runs as can write that folder; it checks by trying to create a file
-there. That account must therefore not be an administrator, and must be able
-to read the key. This is applied only at checkpoint 6 (`PROTECTION.md`).
 
 A job's `result.json` gives `status` (`pass`, `fail`, `refused`, `cancelled`,
 `interrupted`),
 `outcome` (`pass`, `code-failure`, `infrastructure`, `refused`, `cancelled`)
 and one entry per step. That file and the verdict file are the gate's answer.
-Neither is signed yet; signed receipts are item 2 of the handoff.
+Neither is signed (`RECEIPTS.md`).
 
 The gate's own files are written whole or not at all: to a temporary file,
 then moved into place. Windows refuses to replace or remove a file while
@@ -329,8 +314,8 @@ end on it until it has a result.
 | `broker.go` | Starting jobs, workspace ownership, runners, the machine's allowance. |
 | `standin.go`, `audit.go` | The compiler stand-in and the rebuild stop. |
 | `commit.go`, `setup.go` | The gate's copies of a commit. |
-| `config.go`, `sign.go` | Step lists and their signatures. |
-| `receipt.go` | Signed receipts, enrolment and the key folder. |
+| `config.go` | Step lists. |
+| `dispatch.go` | Sending CI for a commit (`gate ci --to ci`). |
 | `trim.go` | `gate trim`. |
 | `native.go` | The native build tool stand-ins. |
 | `run.go`, `lock.go`, `util.go` | Running a command, locks, shared helpers. |

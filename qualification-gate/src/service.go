@@ -82,7 +82,7 @@ func dispatchRequest(req M) M {
 		lock := lockFor(path)
 		lock.Lock()
 		defer lock.Unlock()
-		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"), str(req, "nonce"))
+		return pipelineRun(path, to, stringsOf(req["workspaces"]), str(req, "commit"))
 	}
 	return M{"status": "error", "error": fmt.Sprintf("unknown request %q", str(req, "op"))}
 }

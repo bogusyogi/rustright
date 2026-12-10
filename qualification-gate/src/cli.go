@@ -288,9 +288,9 @@ func printRun(reply M) {
 func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
 func cmdRun(args []string) int {
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
+	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--nonce N] [--json] [--timeout S]")
+		eprint("usage: gate run [path] [--to check|b|build|package] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
 		return exitUsage
 	}
 	to := a.one("to", "check")
@@ -304,7 +304,7 @@ func cmdRun(args []string) int {
 		return exitUsage
 	}
 	abs, _ := filepath.Abs(pathArg(a.pos))
-	req := M{"op": "run", "path": abs, "to": to, "workspaces": nil, "commit": nil, "nonce": a.one("nonce", "")}
+	req := M{"op": "run", "path": abs, "to": to, "workspaces": nil, "commit": nil}
 	if ws := a.val["workspace"]; len(ws) > 0 {
 		req["workspaces"] = ws
 	}
@@ -527,7 +527,7 @@ func cmdCI(args []string) int {
 		eprint("gate ci needs GATE_HOME set to a folder that is this run's own")
 		return exitUsage
 	}
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout", "nonce"}, []string{"json"})
+	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
 		eprint("usage: gate ci [path] [--to check|b|build|package|ci] [--commit SHA] [--workspace ID] [--timeout S]")
 		return exitUsage
@@ -577,7 +577,7 @@ func cmdCI(args []string) int {
 		eprint(err.Error())
 		return exitDown
 	}
-	reply := pipelineRun(pathArg(a.pos), to, a.val["workspace"], a.one("commit", ""), a.one("nonce", ""))
+	reply := pipelineRun(pathArg(a.pos), to, a.val["workspace"], a.one("commit", ""))
 	results := []M{}
 	// With --json there is one answer, printed when every job has ended:
 	// "final" is never "queued".
@@ -843,10 +843,6 @@ func cliMain(args []string) int {
 		return cmdInspect(rest)
 	case "authorize":
 		return cmdAuthorize(rest)
-	case "enrol":
-		return cmdEnrol()
-	case "verify-receipt":
-		return cmdVerifyReceipt(rest)
 	case "version", "--version", "-V":
 		fmt.Println("simple-gate", version)
 		return exitOK

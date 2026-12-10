@@ -112,14 +112,6 @@ class ReviewRegressions(t.Base):
         self.assertFalse(os.path.exists(t.util.p('state','broker.alive')))
         self.assertEqual(self.artifact('ws1','ws1-build'),'one\n')
 
-    def test_configured_owner_key_prevents_unsigned_commit_fallback(self):
-        self.make_toy()
-        self.env['GATE_OWNER_KEY'] = os.path.join(self.tmp,'missing-protected-key.pem')
-        self.start_services()
-        code, reply = self.run_json('build')
-        self.assertEqual(reply['status'],'no-config',reply)
-        self.assertEqual(reply['jobs'],[])
-
     def test_tampered_verdict_is_refused_even_with_cached_checks(self):
         sha = self.make_toy()
         self.start_services(broker=False)
