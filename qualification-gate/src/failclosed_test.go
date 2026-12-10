@@ -10,7 +10,8 @@ func TestGitFileModeChangesObjectIDsAndLsFiles(t *testing.T) {
 	r.write("script.sh", "#!/bin/sh\necho hi\n")
 	sha1 := r.commit()
 	r.git("update-index", "--chmod=+x", "script.sh")
-	sha2 := r.commit()
+	r.git("commit", "-q", "-m", "chmod +x")
+	sha2 := r.git("rev-parse", "HEAD")
 	ids1, err := objectIDs(r.dir, sha1, []string{"script.sh"})
 	if err != nil {
 		t.Fatal(err)
