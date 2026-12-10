@@ -50,7 +50,7 @@ mutate named-target-not-release standin.go 's/if parts\[0\] == "release" || (len
 mutate products-checked-by-stamp-only pipeline.go 's/return stamp + ":" + fileDigest(path)/return stamp/' TestRegressionAProductReplacedAtTheSameSizeIsNotReused e2e
 mutate trim-by-last-write util.go 's/^\t\t_ = os.Chtimes(path, time.Now(), time.Now())$/\t\t_ = path/' TestFixesTrimKeepsWhatIsAnsweredFromToday e2e
 mutate trim-while-a-job-waits trim.go 's/if len(queued)+len(runningJobs())+len(testing) > 0 {/if len(queued)+len(runningJobs())+len(testing) < 0 {/' TestFixesTrimRemovesOnlyWhatIsOldAndNeverWhileAJobWaits e2e
-mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' MoreBehaviour.test_a_second_overlapping_run_is_refused_and_names_the_first test_gate.py
+mutate overlap-is-queued pipeline.go 's/return job != nil \&\& str(job, "repo_key") == rkey/return false \&\& job != nil \&\& str(job, "repo_key") == rkey/' TestMoreASecondOverlappingRunIsRefusedAndNamesTheFirst e2e
 # Held by a unit test: whether the compiler leaves the metadata file untouched depends on the toolchain and the
 # machine (on the hosted Linux runner it does not), so the acceptance test of the same case cannot be the witness everywhere.
 mutate manifest-change-refused audit.go 's/name == "Cargo.lock" || name == "Cargo.toml" ||/name == "Cargo.lock" ||/' StandInWithRealCargo.test_a_changed_feature_list_is_not_called_unexpected test_gate.py
@@ -170,7 +170,7 @@ mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffer
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
 mutate runner-leftovers-not-ended broker.go 's/^\t\t\t\tendGroup(int(pid))$/\t\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
 # G12: a second job for a busy workspace queues.
-mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(job, "commit") == sha$/ \&\& str(job, "to") == to/' MoreBehaviour.test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first test_gate.py
+mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(job, "commit") == sha$/ \&\& str(job, "to") == to/' TestMoreASecondJobForABusyWorkspaceQueuesAndRunsAfterTheFirst e2e
 # orthic #31: a check, workspace or step may name its systems.
 mutate other-system-kept config.go 's/^\treturn !mine$/\treturn false/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) {$/\tif false \&\& given {/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
@@ -186,7 +186,7 @@ mutate package-commands-key-the-tests pipeline.go 's/for _, class := range class
 mutate a-steps-reads-ignored pipeline.go 's/return either(len(s.Reads) > 0, s.Reads, ws.Reads)/return either(false, s.Reads, ws.Reads)/' TestStepsAFileOneStepDoesNotReadDoesNotRerunIt e2e
 mutate tests-not-keyed-on-what-built-them pipeline.go 's/if class == "test" \&\& !slices.Contains(reads, path) {/if false \&\& !slices.Contains(reads, path) {/' TestStepsAFileOneStepDoesNotReadDoesNotRerunIt e2e
 # coderight job 01796761994642236000-61ee92: a restart deleted a waiting request.
-mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$/\tpruneRequests(0)/' MoreBehaviour.test_a_request_waiting_when_the_service_restarts_is_still_answered test_gate.py
+mutate startup-drops-waiting-requests service.go 's/^\tpruneRequests(time.Hour)$/\tpruneRequests(0)/' TestMoreARequestWaitingWhenTheServiceRestartsIsStillAnswered e2e
 # Doctests compile inside rustdoc: it is held to the lease like the compiler.
 mutate rustdoc-not-behind-standin broker.go 's/^\t\tenv\["RUSTC_WRAPPER"\], env\["RUSTDOC"\] = wrapper, wrapper$/\t\tenv["RUSTC_WRAPPER"] = wrapper/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
 mutate rustdoc-needs-no-lease standin.go 's/compile \&\& !leased() {$/compile \&\& false {/' StandInWithRealCargo.test_a_doctest_compiles_only_where_compiling_is_allowed test_gate.py
