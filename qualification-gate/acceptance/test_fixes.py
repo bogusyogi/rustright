@@ -794,65 +794,6 @@ class Integrity(t.Base):
         self.assertEqual(results[0]["steps"][-1]["reason"], "edited-the-commit")     # and it is caught again
 
 
-class OneAnswer(t.Base):
-    """RR-4 and RR-6: the caller gets one final answer, is told what is wrong
-    with a refused list, and is never told to ask twice."""
-
-    def ci(self, *extra):
-        proc = subprocess.run([self.binary, "ci", self.repo] + list(extra), env=self.env, cwd=self.repo,
-                              capture_output=True, text=True)
-        return proc.returncode, proc.stdout, proc.stderr
-
-    def test_gate_ci_json_is_one_answer_given_when_every_job_has_ended(self):
-        self.make_toy()
-        code, out, err = self.ci("--to", "build", "--workspace", "ws1", "--json")
-        answer = json.loads(out)                      # one document, nothing before or after it
-        self.assertEqual((code, answer["final"]), (0, "pass"), out + err)
-        self.assertEqual([r["status"] for r in answer["results"]], ["pass"])
-        self.assertEqual(answer["results"][0]["job"], answer["jobs"][0]["job"])
-        # a step that fails: the final answer says so, and the exit code agrees
-        self.write("ws1/src.txt", "FAILB\n")
-        self.commit_all("fails")
-        code, out, err = self.ci("--to", "build", "--workspace", "ws1", "--json")
-        answer = json.loads(out)
-        self.assertEqual((code, answer["final"], answer["results"][0]["status"]), (1, "fail", "fail"), out + err)
-
-    def test_plain_gate_ci_says_what_is_wrong_with_a_refused_list(self):
-        self.make_toy()
-        cfg = json.loads(self.read(self.repo, "gate.json"))
-        cfg["workspaces"][0]["b"] = ["cargo clippy --workspace"]      # not the release profile
-        self.write("gate.json", json.dumps(cfg))
-        self.commit_all("another profile")
-        code, out, err = self.ci("--to", "b")
-        self.assertEqual(code, 2, out + err)
-        self.assertIn("the step list has problems", out)
-        self.assertIn("release", out.split("the step list has problems", 1)[1])
-        code, out, err = self.ci("--to", "b", "--json")
-        answer = json.loads(out)
-        self.assertEqual((code, answer["final"], bool(answer["problems"])), (2, "refused", True))
-
-    def test_a_request_that_outlasts_its_asker_is_observed_not_asked_again(self):
-        self.make_toy()
-        cfg = json.loads(self.read(self.repo, "gate.json"))
-        cfg["checks"].append({"id": "slow", "cmd": '%s -c "import time; time.sleep(4)"' % t.PY})
-        self.write("gate.json", json.dumps(cfg))
-        self.commit_all("a slow check")
-        self.start_services()
-        code, out = self.gate("run", self.repo, "--to", "check", "--timeout", "1")
-        self.assertEqual(code, 4, out)
-        self.assertNotIn("again for the result", out)
-        request = out.split("this request is ", 1)[1].split(",", 1)[0].strip()
-        code, out = self.gate("status", request, "--json")
-        self.assertEqual(json.loads(out)["status"], "checking", out)
-        # asking again meanwhile waits for the first answer and starts nothing a second time
-        code, again = self.run_json("check")
-        self.assertEqual((again["status"], again["class_a"]["counts"]["ran"]), ("pass", 0), again)
-        answer = self.wait_for(lambda: (lambda r: r if r.get("status") == "pass" else None)(
-            json.loads(self.gate("status", request, "--json")[1])))
-        self.assertEqual(answer["class_a"]["status"], "pass")
-
-
-
 class WhatSetupLeftIsChecked(t.Base):
     """RR-5: a matching key is not proof that the files are there. What a
     setup step declared it leaves is looked at before anything is reused,
@@ -1615,25 +1556,6 @@ class RebuildsTheGateCauses(t.Base):
             code, reply = self.run_json("build")
             code, results = self.wait(reply)
             self.assertEqual((code, results[0]["status"]), (0, "pass"), results)
-
-class WaitingNotRefusing(t.Base):
-    """G12: a second request queues behind the first, also while the first
-    is still in Class A."""
-
-    def test_a_request_made_while_another_is_in_class_a_waits_and_queues(self):
-        cfg = t.toy_config()
-        cfg["checks"].append({"id": "slow", "cmd": "%s -c \"import time; time.sleep(2)\"" % t.PY, "reads": ["docs"]})
-        self.make_toy(cfg)
-        self.start_services()
-        first = subprocess.Popen([self.binary, "run", self.repo, "--to", "build", "--workspace", "ws1", "--json"],
-                                 env=self.env, stdout=subprocess.PIPE, text=True)
-        time.sleep(0.8)
-        code, second = self.run_json("build", "--workspace", "ws2")
-        out, _ = first.communicate(timeout=60)
-        self.assertEqual(json.loads(out)["status"], "queued")
-        self.assertEqual(second["status"], "queued", second)
-        self.wait(second)
-
 
 class AStepThatNeverEnds(t.Base):
     """A runner killed in the middle of a step never reports on it. What the

@@ -111,9 +111,9 @@ mutate one-failed-read-is-a-missing-file util.go 's/^\terr := settled(read)$/\te
 mutate a-started-job-read-as-unknown cli.go 's/if state\["status"\] == "unknown" \&\& isDir(p("jobs", jobID)) {/if false \&\& isDir(p("jobs", jobID)) {/' TestAStartedJobIsNeverUnknown unit
 mutate queue-file-removed-without-a-running-file broker.go 's/^\tif writeJSON(runningFile(jobID), state) != nil {$/\tif writeJSON(runningFile(jobID), state) != nil \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
 mutate running-file-removed-without-a-result broker.go 's/^\tif !finishJob(job, result, state\["started"\]) {$/\tif !finishJob(job, result, state["started"]) \&\& false {/' TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs unit
-mutate ci-json-answers-before-the-jobs-end cli.go 's/^\tif !a.flag\["json"\] {\n\t\tprintRun(reply)/X/;s/^\t\tprintRun(reply)$/\t\tprintRun(reply)\n\t}\n\tif a.flag["json"] {\n\t\tprintJSON(reply)/' OneAnswer.test_gate_ci_json_is_one_answer_given_when_every_job_has_ended
-mutate refused-list-problems-not-printed service.go 's/^\tout, _ := v.(\[\]string) .*$/\tvar out []string/' OneAnswer.test_plain_gate_ci_says_what_is_wrong_with_a_refused_list
-mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.pos\[0\]+".req.json")) {/if false {/' OneAnswer.test_a_request_that_outlasts_its_asker_is_observed_not_asked_again
+mutate ci-json-answers-before-the-jobs-end cli.go 's/^\tif !a.flag\["json"\] {\n\t\tprintRun(reply)/X/;s/^\t\tprintRun(reply)$/\t\tprintRun(reply)\n\t}\n\tif a.flag["json"] {\n\t\tprintJSON(reply)/' TestAnswerGateCIJSONIsOneDocumentGivenWhenEveryJobHasEnded e2e
+mutate refused-list-problems-not-printed service.go 's/^\tout, _ := v.(\[\]string) .*$/\tvar out []string/' TestAnswerARefusedListSaysWhatIsWrong e2e
+mutate timed-out-request-cannot-be-observed cli.go 's/if exists(p("requests", a.pos\[0\]+".req.json")) {/if false {/' TestAnswerARequestThatOutlastsItsAskerIsObservedNotAskedAgain e2e
 mutate reuse-decided-before-setup-is-looked-at pipeline.go 's/hit := passed \&\& setupOK/hit := passed/' WhatSetupLeftIsChecked.test_a_removed_setup_output_stops_the_whole_request_being_reused
 mutate setup-output-known-by-size-only setup.go 's/found\[rel\] = digestOf(files)/found[rel] = len(files)/' WhatSetupLeftIsChecked.test_a_setup_output_with_other_content_is_not_what_was_left
 mutate checks-reused-without-their-setup classa.go 's/if rkey, err := repoKey(repo); err != nil || !setupIntact(/if rkey, err := repoKey(repo); err != nil \&\& !setupIntact(/' WhatSetupLeftIsChecked.test_a_removed_output_of_the_checks_setup_runs_the_checks_again
@@ -158,7 +158,7 @@ mutate stored-output-mode-ignored pipeline.go 's/^\t\t\tvalue += ":" + info.Mode
 mutate output-links-dropped broker.go 's/^\t\t\t\terr = os.Symlink(link, target)$/\t\t\t\terr = copyFile(path, target+link[:0])/' TestLinksInAStoredOutputStayLinks unit
 mutate per-file-check-skipped-after-setup classa.go 's/^\t\t\t\titem.todo = append(item.todo, pair\[0\])$/\t\t\t\t_ = pair/' WhatSetupLeftIsChecked.test_a_per_file_check_runs_on_every_file_again_when_its_setup_runs_again
 mutate cancelled-job-still-started broker.go 's/^\t} else if !remove(path) {$/\t} else if remove(path) \&\& false {/' TestAJobCancelledAsItIsChosenIsNotStarted unit
-mutate second-request-refused-during-class-a service.go 's/^\t\tlock.Lock()$/\t\tif !lock.TryLock() { return M{"status": "busy"} }/' WaitingNotRefusing.test_a_request_made_while_another_is_in_class_a_waits_and_queues
+mutate second-request-refused-during-class-a service.go 's/^\t\tlock.Lock()$/\t\tif !lock.TryLock() { return M{"status": "busy"} }/' TestAnswerARequestMadeWhileAnotherIsInClassAWaitsAndQueues e2e
 mutate unqueued-job-given-an-id pipeline.go 's/return either(err == nil, id, ""), err/_ = err; return id, nil/' TestAJobThatCannotBeQueuedIsNotGivenAnID unit
 mutate dead-test-runner-settled-only-with-room broker.go 's/^\tq := nextJob(running) .*$/\tq := ""; if free > 0 { q = nextJob(running) }/' TestADeadTestRunnerIsSettledWhileTheMachineIsFull unit
 mutate setup-steps-not-policy-checked config.go 's/^\tcase "setup":$/\tcase "setup-never":/' TestOnlyTheReleaseProfileIsBuilt unit

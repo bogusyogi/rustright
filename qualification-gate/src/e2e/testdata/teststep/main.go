@@ -101,6 +101,14 @@ func main() {
 	switch mode {
 	case "pass":
 		return
+	case "sleep":
+		// sleep <seconds>: a check or step that takes its time and passes
+		if len(args) > 0 {
+			if v, err := strconv.ParseFloat(args[0], 64); err == nil {
+				time.Sleep(time.Duration(v * float64(time.Second)))
+			}
+		}
+		return
 	case "fail":
 		code := 1
 		if len(args) > 0 {
