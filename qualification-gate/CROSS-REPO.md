@@ -9,6 +9,20 @@ were found on `qualification/gemini` (`BUILD-AND-CI-AUDIT.md` there) and are
 repeated here so one file holds the list; items marked *(audit)* come from the
 read of every CI run in rightkit and rustright on 10 December.
 
+## 0. Enforcement that is not a file an agent can edit
+
+The owner, 10 December 2026, 23:53 IST: "We need to make sure the gate and
+standardisation's thing is enforced, not just by a file which can be bypassed".
+On the Dell and the Mac, the block on compiling outside the gate is a line of
+Cargo's configuration: it prevents accidents, and an agent that edits it gets
+round it. The standardisation is not complete until these three hold:
+
+| # | Where | What | Why an agent cannot skip it |
+|---|---|---|---|
+| E1 | GitHub, each public repository | The dispatch-only workflow runs Class A through the gate before anything is built, and branch protection requires its check to merge to the default branch. | Branch protection is changed only by a repository administrator. |
+| E2 | `right-release`, every app | It builds or uploads an installer only for a commit whose gate result on that machine says pass for the package stage, read from the gate's own `result.json`, not from a file in the repository. | Nothing ships that did not pass; this covers private repositories, which have no CI. |
+| E3 | The Dell and the Mac | The gate program and `floor.json` are installed where only an administrator can write; agents run as an account that is not one. | The program and the pinned check cannot be replaced from an agent's shell. |
+
 ## 1. RightKit: the entry into the gate (`@rightkit/release`)
 
 Apps reach the gate through `rightkit-gate` (`packages/release/bin/rightkit-gate.mjs`),
