@@ -77,6 +77,7 @@ mutate copied-from-a-running-jobs-folder broker.go 's/^\t\tinUse\[held(job)\] = 
 # After a step, a file of the copy whose time moved is compared with the commit by its blob id and mode.
 mutate a-touched-file-taken-as-edited commit.go 's/return hex.EncodeToString(h.Sum(nil)) == entry\[1\]$/return false/' TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched unit
 mutate an-edited-file-taken-as-the-commits commit.go 's/return hex.EncodeToString(h.Sum(nil)) == entry\[1\]$/return true/' TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched unit
+mutate copies-shut-each-other-out proc_unix.go 's/syscall.LOCK_SH|syscall.LOCK_NB) != nil {/syscall.LOCK_EX|syscall.LOCK_NB) != nil {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate a-copy-loses-its-time broker.go 's/^\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())$/\t\t_ = st/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate one-job-at-a-time broker.go 's/^\tif q != "" \&\& free > 0 \&\& (len(running) == 0 || roomForAnother()) {$/\tif q != "" \&\& free > 0 \&\& len(running) == 0 {/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py
 mutate same-workspace-overlaps broker.go 's/^\t\tbusy\[held(job)\], building\[str(job, "repo_key")\] = true, true$/\t\tbuilding[str(job, "repo_key")] = true/' TheFiveTests.test_5_workspaces_build_together_from_one_pool_and_a_workspace_never_overlaps test_gate.py

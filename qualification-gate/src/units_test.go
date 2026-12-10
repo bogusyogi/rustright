@@ -271,6 +271,18 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 			t.Errorf("%s: its time was not kept: %v", rel, info.ModTime())
 		}
 	}
+	// Two build folders that have compiled nothing may copy from one folder at the same time.
+	held, free, _ := cargoLocked(p("builds", "one", "target", "app", "release"))
+	again, both, _ := cargoLocked(p("builds", "one", "target", "app", "release"))
+	if !free || !both {
+		t.Error("two copies could not read one folder at the same time")
+	}
+	if again != nil {
+		again()
+	}
+	if held != nil {
+		held()
+	}
 	if got := readText(filepath.Join(release, "deps", "libserde_core-7777.rlib")); got != "app" {
 		t.Errorf("a crate was taken from another folder than the rest: %q", got)
 	}
