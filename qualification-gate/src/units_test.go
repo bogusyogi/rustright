@@ -1496,7 +1496,7 @@ func TestTheAuditLetsTheNextRunThroughAfterAFailureOrASurprise(t *testing.T) {
 		t.Fatal("a surprise leaves marks, so the next run is not let through")
 	}
 	raw := strings.TrimSpace(readText(p("logs", "cache-anomalies.jsonl")))
-	if !strings.Contains(raw, `"lost v0.3.0"`) || !strings.Contains(raw, `"deadbeef"`) {
+	if !strings.Contains(raw, `"lost v0.3.0"`) || !strings.Contains(raw, `"deadbeef"`) || !strings.Contains(raw, `"bogusyogi/rustright"`) || !strings.Contains(raw, `"anomaly_key"`) {
 		t.Fatalf("cache-anomalies.jsonl missing expected record: %q", raw)
 	}
 }

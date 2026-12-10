@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -705,6 +706,17 @@ func cmdDoctor() int {
 		fmt.Printf("cargo on this PATH: %s\n", cargo)
 	} else {
 		fmt.Println("cargo on this PATH: NOT FOUND")
+	}
+	if runtime.GOOS == "windows" {
+		if lld, err := exec.LookPath("lld-link"); err == nil {
+			configured := strings.Contains(strings.ToLower(readText(cargoConfig())), "lld-link")
+			fmt.Printf("windows fast linker: %s (%s)\n", lld, either(configured, "configured in cargo config", "tip: add [target.x86_64-pc-windows-msvc] linker = \"lld-link.exe\""))
+		} else {
+			fmt.Println("windows fast linker: lld-link not on PATH (using MSVC link.exe)")
+		}
+	}
+	if w := os.Getenv("RUSTC_WRAPPER"); w != "" {
+		fmt.Printf("caller RUSTC_WRAPPER: %s (scrubbed from gate steps automatically)\n", w)
 	}
 	if self, err := os.Executable(); err == nil {
 		fmt.Printf("this program: %s\n", self)

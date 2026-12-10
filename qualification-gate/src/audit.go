@@ -1,5 +1,5 @@
 // Cargo rebuild audit: compare actual compiler work with changes since a step passed.
-// Unexplained rebuilds fail qualification; a refusal permits controlled recovery.
+// Unexplained rebuilds are observed and logged to logs/cache-anomalies.jsonl without failing valid builds.
 package main
 
 import (
@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -261,12 +262,16 @@ func auditReview(base, src, repo, sha string, ws *Workspace, step planStep, want
 	if len(surprises) > 0 {
 		found["unexpected"] = surprises
 		stamp := time.Now().Format("2006-01-02 15:04:05")
+		sig := make([]string, 0, len(surprises))
 		for _, item := range surprises {
+			sig = append(sig, str(item, "crate")+"|"+str(item, "reason"))
 			appendLine(p("logs", "cache-alerts.log"), fmt.Sprintf("%s  job=%s  workspace=%s  step=%s  crate=%s  reason=%s",
 				stamp, jobID, ws.ID, step.Name, item["crate"], item["reason"]))
 		}
+		slices.Sort(sig)
 		if raw, err := json.Marshal(M{
-			"ts": now(), "repo": repo, "commit": sha, "job": jobID, "workspace": ws.ID,
+			"ts": now(), "issue_repo": "bogusyogi/rustright", "anomaly_key": digestOf([]any{ws.ID, step.Name, sig})[:16],
+			"repo": repo, "commit": sha, "job": jobID, "workspace": ws.ID,
 			"step": step.Name, "compiled": len(seen.compiled), "reused": len(seen.fresh),
 			"unexpected": surprises,
 		}); err == nil {

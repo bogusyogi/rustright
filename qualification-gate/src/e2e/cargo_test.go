@@ -103,7 +103,7 @@ func TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass(t *testing.T) 
 	if err := json.Unmarshal([]byte(firstLine), &anom); err != nil {
 		t.Fatalf("cache-anomalies.jsonl is not valid JSONL (%q): %v", string(anomRaw), err)
 	}
-	if anom["commit"] != driftSHA || anom["workspace"] != "main" {
+	if anom["commit"] != driftSHA || anom["workspace"] != "main" || anom["issue_repo"] != "bogusyogi/rustright" || anom["anomaly_key"] == "" {
 		t.Fatalf("unexpected anomaly record: %v", anom)
 	}
 	_ = os.Remove(filepath.Join(b.cargoHome, "config.toml"))

@@ -200,3 +200,45 @@ Read-only audit via `gh` CLI across all **28 public non-archived repositories** 
 | **Phase 4 — Anomaly Issue Filer + Cleanup** | Small standalone consumer (in Legion or scheduled script) that tails `GATE_HOME/logs/cache-anomalies.jsonl` and files deduplicated issues on **`bogusyogi/rustright`**; clean stale `.github/workflows` on `rustright` `main` and `sellright` Dependabot noise. | **~1–2 hours** |
 
 **Total realistic ETA from right now to full end-to-end "done" across gate + Dell/Mac cutover + all core repos:** **~1 focused working day (~6–10 hours of execution, with zero blockers on the gate itself).**
+
+---
+
+## 6. Actionable Improvements Checklist & Branch Scope Status
+
+*Everything scoped to `qualification/gemini` is completed directly on this branch. All host-level changes, cross-branch `main` cleanups, and downstream repository edits are intentionally marked **TBD** pending collective weigh-in across branches before touching shared machines or other repos.*
+
+### Bucket 1: Inside `bogusyogi/rustright` (`qualification/gemini`)
+- **[DONE]** **Anomaly deduplication & issue target ([audit.go](src/audit.go)):** Every record appended to `GATE_HOME/logs/cache-anomalies.jsonl` now carries `"issue_repo": "bogusyogi/rustright"` and a deterministic 16-hex `"anomaly_key"` (order-independent hash of workspace, step, and unexpected crate/reason pairs).
+- **[DONE]** **Host-health hints in `gate doctor` ([cli.go](src/cli.go)):** Reports whether `lld-link.exe` is on `PATH` and configured in Cargo's config on Windows, and notes when caller `RUSTC_WRAPPER` is set (automatically scrubbed from gate steps by `stepEnv()`).
+- **[DONE]** **Clean up `sample-app/steps.json` ([steps.json](sample-app/steps.json)):** Moved `tools`'s `cargo clippy` from `build` into `b`, and removed the redundant `cargo build --examples` from `main.tests` (`main.build` already compiles `--all-targets`).
+- **[DONE]** **Fast Class A gate job in CI ([consolidated-gate-qualification.yml](../.github/workflows/consolidated-gate-qualification.yml)):** Added a fast `class-a` job (`gofmt`, `go vet`, `shellcheck`) gating the 3-OS `native` matrix (`needs: class-a`).
+- **[TBD — on merge to `main`]** Delete the 6 stale lab workflows living on other branches (`before-the-fix.yml`, `gpt-*.yml`, `install-commands.yml`, `scratch.yml`) and make `main` `workflow_dispatch`-only.
+
+### Bucket 2: Dell & Mac Host Speed + Live Cutover *(TBD — outside this branch, pending collective weigh-in)*
+- **[TBD]** Enable `lld-link.exe` in Dell `~/.cargo/config.toml` (`[target.x86_64-pc-windows-msvc]\nlinker = "lld-link.exe"`).
+- **[TBD]** Place `GATE_HOME` and `CARGO_HOME` on a Windows 11 Dev Drive (ReFS) + Defender exclusions.
+- **[TBD]** On Mac Apple Silicon: keep built-in `ld_prime` (unset linker) and run `sudo spctl developer-mode enable-terminal`.
+- **[TBD]** Soak the new binary in an isolated `GATE_HOME` against one real production app (`rightkit` or `legion`) on Dell & Mac, verify zero flashing windows + one live `gh workflow run`, then cut over `C:\Program Files\RustRight\gate.exe` and `D:\RustRightGate\hooks\pre-push`.
+- **[TBD]** Optional `$0/mo` private-repo CI: self-hosted GHA runners on Dell Win11 + Mac Apple Silicon (`cirruslabs/tart` APFS ephemeral VMs), with Blacksmith PAYG (`$0–$30/mo`) for overflow.
+
+### Bucket 3: Downstream Repo `gate.json` & CI Workflows *(TBD — outside this branch, pending collective weigh-in)*
+*Strict migration rule: land **Script 3 (`gate run --to ci` + `workflow_dispatch` inputs `expected_sha`, `expected_tree`, `gate_run_id`) FIRST**, verify live, **then** remove `push:`/`pull_request:` CI triggers.*
+
+- **[TBD]** **Caching fixes across `rightkit`, `legion`, `swiftright`, `rightpass`, `playright`:**
+  - Remove `restore-cache: ${{ github.event_name != 'push' }}` / `save-cache: ${{ github.event_name == 'workflow_dispatch' }}` in `rightkit/ci.yml` (5 jobs).
+  - Remove `sccache-action`, `SCCACHE_GHA_ENABLED`, and `RUSTC_WRAPPER=sccache` across `legion`, `rightpass`, `playright`, `swiftright`, `ember`.
+  - Flip `cache-workspace-crates: false` → `true` (`rightpass`, `playright`, `legion/release-candidate.yml`, `swiftright`).
+  - Cache `GATE_HOME`, pnpm store, and Go build cache cleanly; replace `"reads": ["."]` in `legion/gate.json` and `playright/gate.json` with narrow paths.
+  - Benchmark **`Hurry`** (`attunehq/hurry`) on one ephemeral CI runner as a package-level upgrade over `Swatinem/rust-cache` (no `RUSTC_WRAPPER` conflict).
+- **[TBD]** **Missed / duplicated / misplaced checks across core repos:**
+  - `rightkit`: add `scripts/preflight.mjs` to local Class A; stop installing Rust+Zig+Go & cold-compiling Go (`cache: false`) inside `hygiene` Class A.
+  - `legion`: move 20-min Python `core-tests` out of Class A into `tests`; remove hardcoded `if [[ "true" == "true" ]]`; stop re-installing Class A scan tools inside Windows/macOS compile jobs; add `cargo doc --no-deps`; switch from `rightkit-gate` to RustRight `gate`.
+  - `playright`: remove duplicated `cargo build --release -p playright-engine -p playright-stream-server` + `stage-sidecars.mjs` from `b`; add `"systems": ["windows"]` to NSIS `package`; add `cargo audit`/`deny`/`tsc`/`brand:check` to Class A; pass `--lib --bins --tests` to `tests`; gate & cache `dev-build.yml`.
+  - `rightpass`: add `gate.json`; fix `push: [main]` → `master`; remove duplicate `clippy` from `scripts/dev-app.sh`; gate & cache `dev-build.yml`/`web.yml`/`extension.yml` behind Class A.
+  - `swiftright`: add Class A (`actionlint`, `shellcheck`, `cargo fmt`, `cargo deny`, `cargo audit`) and Class B (`clippy`, `doc`); avoid re-downloading Swift 6.4.0 MSI on every Windows run.
+  - Shared Rust optimizations: drop standalone `cargo check` wherever `clippy` or `build` runs; add `cargo-machete` to Class A; add `cargo-hakari` (`workspace-hack`) + align shared `Cargo.lock` versions to maximize `seed()` hit rates; add `[profile.dev.package."*"] debug = false` & `lto = "thin"`; evaluate `cargo-nextest`.
+  - App forks (`zapfast`, `photocraft`, `gridcraft`) & `sellright`: move `fmt`/static checks into fast Class A; stop compiling `cargo-audit` from source every run (`zapfast`); pin reusable workflows instead of `@main`; stop weekly Dependabot `github_actions` failures on `sellright`.
+
+### Bucket 4: Automated Cache-Anomaly Issue Filer *(TBD — outside the gate binary)*
+- **[TBD]** Standalone consumer (in Legion or a scheduled script) that tails `GATE_HOME/logs/cache-anomalies.jsonl` and files deduplicated GitHub issues against **`bogusyogi/rustright`** using `anomaly_key`.
+

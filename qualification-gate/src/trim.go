@@ -53,7 +53,10 @@ func cmdTrim(args []string) int {
 		}
 		return err == nil
 	}
-	older := func(path string) bool { info, err := os.Lstat(path); return err == nil && info.ModTime().Before(cutoff) }
+	older := func(path string) bool {
+		info, err := os.Lstat(path)
+		return err == nil && info.ModTime().Before(cutoff)
+	}
 	in := func(dir string) (paths []string) {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
