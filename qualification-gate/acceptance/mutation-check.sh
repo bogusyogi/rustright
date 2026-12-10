@@ -66,7 +66,7 @@ mutate no-shared-pool broker.go 's/^\t\tenv\["CARGO_MAKEFLAGS"\] = "--jobserver-
 mutate cold-folder-given-nothing broker.go 's/^\tseed(filepath.Join(target, "release"), cwd)$/\t_ = seed/' CompiledOnceForTheMachine.test_what_one_workspace_compiled_is_not_compiled_again_for_another
 mutate the-workspaces-own-crates-given broker.go 's/\\r?\\nversion = "\[^"\]+"\\r?\\nsource = `)$/`)/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate a-folder-that-has-compiled-given-more broker.go 's/range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {/range others {/' "TestAColdBuildFolderIsGivenWhatOthersCompiled" unit
-mutate copied-from-a-folder-cargo-writes-to broker.go 's/^\t\tif !free { \/\/ not from a folder Cargo is writing to now$/\t\tif !free \&\& false {/' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
+mutate copied-from-a-folder-cargo-writes-to broker.go 's/^\t\tif !free || (!locks /\t\tif !free \&\& false || (!locks /' TestAColdBuildFolderIsGivenWhatOthersCompiled unit
 mutate crates-taken-from-two-folders broker.go 's/^\t\treturn \/\/ the one that holds the most of what the workspace needs, and only that one$/\t\t_ = 0/' "TestAColdBuildFolderIsGivenWhatOthersCompiled|CompiledOnceForTheMachine.test_a_crate_and_its_dependency_come_from_the_same_folder" unit
 # A workspace's first build waits for its repository's running job only when it shares registry crates, nothing on the machine is free to copy from, and it has not built before.
 mutate first-build-does-not-wait broker.go 's/(busy\[held(job)\] || first) {/(busy[held(job)] || first \&\& false) {/' "TestAWorkspacesFirstBuildWaitsForItsRepositorysJob|CompiledOnceForTheMachine.test_a_first_build_goes_first_and_the_rest_reuse_it" unit

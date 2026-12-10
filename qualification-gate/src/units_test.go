@@ -228,7 +228,8 @@ func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
 	put("builds", "one", "target", "busy", "release", "deps", "libonly_busy-5555.rlib")
 	put("builds", "one", "target", "app", "release", ".cargo-lock")
 	// A folder a running job of the gate builds in, which holds the most, with no lock of Cargo's in it
-	// (Cargo may not have started, or names its locks otherwise): nothing is taken from it.
+	// (Cargo may not have started, or names its locks otherwise): nothing is taken from it. A running job's
+	// folder whose Cargo lock can be taken (between two of its steps) could be; the acceptance tests hold that.
 	_ = writeJSON(runningFile("job-9"), M{"repo_key": "one", "workspace": "running"})
 	for _, name := range []string{"libserde-0a1b.rlib", "liblibc-4c4c.rlib", "libserde_core-7777.rlib", "libonly_running-8888.rlib"} {
 		_ = os.WriteFile(put("builds", "one", "target", "running", "release", "deps", name), []byte("running"), 0o644)

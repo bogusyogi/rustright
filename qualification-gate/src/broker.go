@@ -110,23 +110,22 @@ func seed(release, cwd string) {
 		}
 		return out
 	}
-	inUse := map[string]bool{} // the folders of the gate's jobs that are running or testing now
+	// The folders of the gate's jobs that are running now. One is copied from only while Cargo's lock there can be
+	// taken: between two of its steps. A job's tests compile nothing (G11), so its folder is not counted then.
+	inUse := map[string]bool{}
 	for _, job := range runningJobs() {
 		inUse[held(job)] = true
-	}
-	for _, id := range namesIn(p("state", "testing"), ".json") {
-		inUse[held(readJSON(testingPath(id)))] = true
 	}
 	others, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
 	sort.SliceStable(others, func(a, b int) bool { return len(wanted(others[a], "deps")) > len(wanted(others[b], "deps")) })
 	for _, other := range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {
 		ws := filepath.Dir(other)
-		if other == release || !isDir(filepath.Join(other, ".fingerprint")) || inUse[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)] {
+		if other == release || !isDir(filepath.Join(other, ".fingerprint")) {
 			continue
 		}
-		done, free := cargoLocked(other)
-		if !free { // not from a folder Cargo is writing to now
-			continue
+		done, free, locks := cargoLocked(other)
+		if !free || (!locks && inUse[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]) {
+			continue // not from a folder Cargo is writing to now, nor from a running job's whose Cargo could not be held off
 		}
 		for _, area := range []string{".fingerprint", "build", "deps"} {
 			for _, name := range wanted(other, area) {
@@ -140,7 +139,8 @@ func seed(release, cwd string) {
 
 // cargoLocked takes, as Cargo takes them, the locks Cargo keeps in a build folder (their names have changed between
 // Cargo's versions: those there are taken), so a Cargo that starts there meanwhile waits. false: Cargo holds one now.
-func cargoLocked(release string) (func(), bool) {
+// The last answer says whether there was any lock to take.
+func cargoLocked(release string) (func(), bool, bool) {
 	var held []func()
 	done := func() {
 		for _, f := range held {
@@ -152,12 +152,12 @@ func cargoLocked(release string) (func(), bool) {
 			f, ok := lockAsCargo(path)
 			if !ok {
 				done()
-				return nil, false
+				return nil, false, true
 			}
 			held = append(held, f)
 		}
 	}
-	return done, true
+	return done, true, len(held) > 0
 }
 
 // copyOutputs returns a problem, or "" when every declared output was stored.
