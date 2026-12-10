@@ -196,6 +196,11 @@ LINE-AUDIT.md, then the Windows PID-reuse fix, within the 7,100 cap"):
   - Production Go is **7,100**, at the cap. RR-7 (c), the high case of 4b and
     anything else now need lines found first (section 2, JUDGEMENT), or a
     decision from the owner.
+- 10 December: on Windows and macOS an example's program has no hashed
+  build beside it, and was read as a copy that matched nothing, so every
+  identical repeat voided the step that built it (first seen on CI's Windows
+  sample). `copyOf` now counts a file in `examples` as a copy only of the same
+  example's hashed files: 0 net lines. Production Go stays **7,100**.
 - rustright#5, 9 December: Cargo's copies (beside `deps`, in `examples`) are
   checked only to be there (`pipeline.go`, `fileStamp`): +5 lines. Found from
   the JUDGEMENT list:

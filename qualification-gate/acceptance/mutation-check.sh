@@ -258,6 +258,8 @@ mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(
 mutate other-system-kept config.go 's/^\treturn !mine$/\treturn false/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 mutate any-systems-taken config.go 's/^\tif given \&\& (!ok || len(names) == 0) {$/\tif false \&\& given {/' TestAStepListLeavesOutWhatIsForAnotherSystem unit
 # rustright#5: Cargo's copies of what is in deps are Cargo's.
+mutate unhashed-example-read-as-copy pipeline.go 's/either(deps || len(from) > 0, append(from, ""), nil)/append(from, "")/' TestAnExampleCargoDidNotHashIsAProductNotACopy unit
+mutate example-copy-of-any-example pipeline.go 's/ \&\& n\[:len(n)-17\] == stem//' TestAnExampleCargoDidNotHashIsAProductNotACopy unit
 mutate cargo-copies-stamped pipeline.go 's/if from := copyOf(path); from != nil {/if from := copyOf(path); false \&\& from != nil {/' StandInWithRealCargo.test_a_warm_repeat_compiles_nothing_after_cargo_copies_an_example_again test_gate.py
 mutate cargo-copies-stamped-sample pipeline.go 's/if from := copyOf(path); from != nil {/if from := copyOf(path); false \&\& from != nil {/' "the identical second run did not answer pass" sample
 mutate cargo-links-unread pipeline.go 's/if "link to "+link == stamp {/if "link to "+link != stamp {/' TestALinkCargoMakesBesideDepsKeepsTheTargetIntact unit

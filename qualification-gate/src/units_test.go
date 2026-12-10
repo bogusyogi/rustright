@@ -1681,6 +1681,43 @@ func TestAnIntermediateEditedInPlaceVoidsItsStep(t *testing.T) {
 	}
 }
 
+// On Windows and macOS Cargo names an example's program without a hash, in
+// examples, and makes no other: it is a product like any other, not a copy,
+// so an untouched one keeps its step and one edited in place voids it. Where
+// Cargo does hash it, the unhashed file beside it is still its copy.
+func TestAnExampleCargoDidNotHashIsAProductNotACopy(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("release/deps/libapp-0123456789abcdef.rlib", "built")
+	write("release/examples/serve_once.exe", "program")
+	write("release/examples/serve_once.pdb", "symbols")
+	write("release/examples/list-0123456789abcdef", "listing")
+	write("release/examples/list", "listing")
+	files, err := fileEvidence(root, false)
+	owners := M{}
+	for rel := range files {
+		owners[rel] = "b:3"
+	}
+	marker := M{"files": files, "owners": owners}
+	if void, all, _ := targetVoids(root, marker, true); err != nil || all || len(void) > 0 {
+		t.Fatalf("an untouched example was read as changed: %v %v %v", void, all, err)
+	}
+	if copyOf(filepath.Join(root, "release", "examples", "list")) == nil {
+		t.Fatal("the unhashed copy of a hashed example was not read as a copy")
+	}
+	write("release/examples/serve_once.exe", "PROGRAM")
+	sums.Range(func(k, _ any) bool { sums.Delete(k); return true })
+	if void, _, _ := targetVoids(root, marker, true); len(void) == 0 {
+		t.Fatal("an example program edited in place was reused")
+	}
+}
+
 // A runner that ends while the broker settles keeps its own result: the
 // broker reads the result only after it finds the run lock free, and the
 // runner writes it before letting the lock go.
