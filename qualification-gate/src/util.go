@@ -110,7 +110,15 @@ func words(cmd string) []string {
 
 func readJSONInto(path string, v any) bool {
 	var b []byte
-	if settled(func() (err error) { b, err = os.ReadFile(path); return }) != nil {
+	read := func() (err error) { b, err = os.ReadFile(path); return }
+	err := settled(read)
+	// Windows can answer "not found" at the instant a file is replaced: look
+	// again, briefly, before taking it as missing.
+	for again := 0; os.IsNotExist(err) && runtime.GOOS == "windows" && again < 3; again++ {
+		time.Sleep(2 * time.Millisecond)
+		err = settled(read)
+	}
+	if err != nil {
 		return false
 	}
 	return json.Unmarshal(b, v) == nil
