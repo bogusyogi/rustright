@@ -321,7 +321,20 @@ And: "the gate cap doesn't apply to you". What follows on this branch:
   used unsigned. G6 and the receipt parts of R1 are superseded by this.
   Application release signing by a sealed package step (`signs`, `gate
   authorize --operation sign`) stays: it signs an application, not a build.
-  RightKit's R2.2 consumer of the receipts has to be retired on RightKit's side.
+  RightKit's R2.2 consumer of the receipts has to be retired on RightKit's side
+  (rightkit#2200).
+- **F3, the standard check floor (Rev 5, section 5).** Built as Rev 5 words it:
+  a list missing the shared standard Class A entry, or one whose entry does not
+  resolve to the pinned rule set, is refused before compilation; a renamed or
+  no-op floor is refused too. The pin is per machine (`floor.json` in the
+  gate's home), since the floor's programs are installed there, not in the
+  commit. Which program is the floor is `@rightkit/release`'s to name; until a
+  machine pins one, nothing is required.
+- **No owner-held lists (Rev 5, section 5).** The gate reads only the commit's
+  `gate.json`; `<GATE_HOME>/owner/` and `GATE_OWNER_ONLY` are gone. The lab,
+  the race and the sample app commit their step lists. A job is still refused
+  if the list in force changed after it was queued, which now means the
+  machine's floor changed.
 
 ## The R2.2 rulings that bind the producer
 

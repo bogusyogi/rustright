@@ -66,12 +66,23 @@ The gate holds no rules of its own. Each repository's checks and steps are in
 a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
 `build`, `package` and `tests`.
 
-- The owner's list is `<GATE_HOME>/owner/<repository folder>.json`. It is
-  outside the repository, so an agent working in the repository cannot edit it.
-- A `gate.json` inside the commit is used only when the gate was started with
-  owner-only mode switched off (`GATE_OWNER_ONLY=0`) and the repository has
-  no owner list (`DECISIONS.md`, G10). Neither kind of list is signed: the
-  owner's design of 10 December 2026 has no signing in the build.
+- The list is `gate.json` at the root of the commit asked for: each
+  repository owns its committed list (`DECISIONS.md`, G10; Rev 5: no
+  owner-held lists, no signing). A commit without one is refused. A commit's
+  list cannot change after the commit is made; what a commit cannot take out
+  is the machine's standard check, below.
+- **The standard check (Rev 5, F3).** A machine can pin the shared Class A
+  check every list must run: `<GATE_HOME>/floor.json`,
+  `{"cmd": [words], "sha256": [digests]}`, where the digests pin the first
+  words, which are absolute paths (an interpreter, then its script). A list
+  runs it as `{"id": "standard", "standard": true}` in `checks`, with no
+  command, folder, `reads` or `files` of its own: the gate gives the words,
+  runs them without a shell at the commit's root over the whole commit, and
+  checks each digest first. With a floor pinned, a list without that entry,
+  or one that gives it a command or scope, is refused before anything runs.
+  A pass is kept under the pinned digests, so a new floor runs again. With no
+  floor pinned nothing is required, and `gate doctor` says so. What the floor
+  runs is RightKit's (`@rightkit/release`); the gate only holds lists to it.
 - A check, a workspace or a single step may name the systems it is for:
   `"systems": ["windows"]`, `["macos"]`, `["linux"]` or several. On any other
   system it is left out of the list when the list is read, so one `gate.json`
@@ -267,7 +278,7 @@ folder).
 
 | Folder | Holds |
 | --- | --- |
-| `owner/` | Owner step lists. |
+| `floor.json` | The standard check every step list must run, if this machine pins one. |
 | `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
 | `jobs/<job>/` | One job's logs and its `result.json`. |
 | `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit, rewritten on each request. |

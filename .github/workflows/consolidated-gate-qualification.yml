@@ -38,8 +38,6 @@ jobs:
       - name: Class A and the gate's own build, through the gate, before anything else
         shell: bash
         working-directory: ${{ github.workspace }}
-        env:
-          GATE_OWNER_ONLY: '0'
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
@@ -83,8 +81,6 @@ jobs:
       - name: Class A and the gate's own build, through the gate, before anything else
         shell: bash
         working-directory: ${{ github.workspace }}
-        env:
-          GATE_OWNER_ONLY: '0'
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
@@ -121,8 +117,6 @@ jobs:
       - name: Class A and the gate's own build, through the gate, before anything else
         shell: bash
         working-directory: ${{ github.workspace }}
-        env:
-          GATE_OWNER_ONLY: '0'
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
@@ -161,8 +155,6 @@ jobs:
       - name: Class A and the gate's own build, through the gate, before anything else
         shell: bash
         working-directory: ${{ github.workspace }}
-        env:
-          GATE_OWNER_ONLY: '0'
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
@@ -203,8 +195,6 @@ jobs:
       - name: Class A and the gate's own build, through the gate, before anything else
         shell: bash
         working-directory: ${{ github.workspace }}
-        env:
-          GATE_OWNER_ONLY: '0'
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi

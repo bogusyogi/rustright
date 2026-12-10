@@ -233,22 +233,6 @@ class Fixes(t.Base):
         self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
         self.assertEqual(reply["class_a"]["checks"][0]["edited"], ["a.txt"])
 
-    # -- whose step list ------------------------------------------------------
-    def test_a_step_list_in_the_commit_is_not_accepted_by_default(self):
-        # 0.4.0 accepted the commit's gate.json unless told otherwise, so a
-        # commit could change what it was checked against.
-        self.make_toy()
-        del self.env["GATE_OWNER_ONLY"]
-        self.start_services(broker=False)
-        code, reply = self.run_json("check")
-        self.assertEqual((code, reply["status"]), (2, "no-config"))
-        self.assertIn("owner step lists only", reply["error"])
-        self.assertEqual(self.ledger_lines(), [])
-        util.write_json(util.p("owner", "repo.json"), t.toy_config())
-        code, reply = self.run_json("check")
-        self.assertEqual((code, reply["status"]), (0, "pass"))
-        self.assertTrue(reply["steps_from"].startswith("owner: "))
-
     # -- the compiler stand-in -------------------------------------------------
     def test_the_stand_in_refuses_whatever_is_not_a_question(self):
         # 0.4.0's stand-in refused only a command line naming a crate, so a

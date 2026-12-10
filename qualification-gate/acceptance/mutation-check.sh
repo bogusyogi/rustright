@@ -38,7 +38,6 @@ mutate per-file-versions classa.go 's/done, known := readFileRecord(item.slot)/d
 mutate environment run.go 's/ || !(machineEnv\[upper\] || keep\[upper\]) {/ {/' Fixes.test_steps_do_not_inherit_compiler_settings_unless_declared
 mutate check-edits classa.go 's/if changed := differs(); len(changed) > 0 {/if changed := differs(); false \&\& len(changed) > 0 {/' "Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice Fixes.test_a_single_check_that_edits_a_tracked_file_fails"
 mutate checks-run-again-to-name-the-editor classa.go 's/^\t\t\t\tedited\[item.check.ID\] = changed$/\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)/' Fixes.test_a_check_that_edits_a_tracked_file_fails_and_no_check_is_run_twice
-mutate owner-lists config.go 's/case "0", "false", "no", "off":/case "0", "false", "no", "off", "":/' Fixes.test_a_step_list_in_the_commit_is_not_accepted_by_default
 mutate stand-in standin.go 's/return crate, !probe || (crate != "" \&\& crate != "___")/return crate, crate != "" \&\& crate != "___" \&\& !probe/' Fixes.test_the_stand_in_refuses_whatever_is_not_a_question
 # The three rulings of 5 December 2026.
 # The testing marker is what hands the broker back: without it the job still counts as building.
@@ -177,7 +176,6 @@ mutate stand-in-reads-the-steps-target standin.go 's/^\tout := readCompileLine(a
 mutate sample-rebuilds-every-crate commit.go 's/^\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)$/\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false/' "rebuilt more than the edit affects" sample
 mutate recovery-discards-state broker.go 's/if finishJob(state, M{"status": "interrupted", "steps": \[\]M{}, "reason": reason}, state\["started"\]) {/if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) || true {/' TestRecoveryRetainsStateUntilResultIsWritten unit
 mutate runner-leftovers-not-ended broker.go 's/^\t\t\tendGroup(int(pid))$/\t\t\t_ = pid/' OwnershipAndRecovery.test_a_killed_runner_is_cleaned_up_and_the_next_job_runs test_gate.py
-# G10: the owner key governs only the owner lists there are.
 # G12: a second job for a busy workspace queues.
 mutate second-commit-refused pipeline.go 's/ \&\& str(job, "to") == to \&\& str(job, "commit") == sha$/ \&\& str(job, "to") == to/' MoreBehaviour.test_a_second_job_for_a_busy_workspace_queues_and_runs_after_the_first test_gate.py
 # orthic #31: a check, workspace or step may name its systems.
@@ -204,5 +202,10 @@ mutate rustdoc-needs-no-lease standin.go 's/compile \&\& !leased() {$/compile \&
 mutate timings-report-stamped pipeline.go 's/(rel == "tmp" || rel == "cargo-timings" || name == "deps" ||$/(rel == "tmp" || name == "deps" ||/' StandInWithRealCargo.test_a_timings_report_written_by_the_tests_does_not_rerun_the_build test_gate.py
 mutate compiler-note-stamped pipeline.go 's/ || rel == ".rustc_info.json"))/))/' StandInWithRealCargo.test_clippy_as_the_last_compile_step_does_not_rerun_the_build test_gate.py
 mutate windows-reasons-unread audit.go 's|strings.ReplaceAll(reason, "\\\\", "/")|reason|' TestAuditNamesOnlyTheRebuildsNothingAccountsFor unit
+# Rev 5, F3: the standard check floor.
+mutate floor-not-required config.go 's/^\tif std == nil {$/\tif false \&\& std == nil {/' TheStandardCheckFloor.test_a_list_without_the_floor_is_refused_before_anything_runs test_gate.py
+mutate floor-given-its-own-scope config.go 's/|| hasCmd || files || reads || given \&\& dir != "." {/|| hasCmd || false \&\& files \&\& reads \&\& given \&\& dir != "." {/' TheStandardCheckFloor.test_the_list_cannot_give_the_floor_its_own_command_or_scope test_gate.py
+mutate floor-program-not-checked classa.go 's/err != nil || got != check.Pins\[i+1\] {/false \&\& (err != nil || got != check.Pins[i+1]) {/' TheStandardCheckFloor.test_the_floor_runs_as_pinned_and_a_changed_program_fails test_gate.py
+mutate floor-pass-kept-across-pins classa.go 's/strings.Join(append(\[\]string{check.Cmd}, check.Pins...), "\\x00")/check.Cmd/' TheStandardCheckFloor.test_the_floor_runs_as_pinned_and_a_changed_program_fails test_gate.py
 # SSOT D10: a reused step names the job that passed it, for admission to follow.
 [ "$bad" = 0 ] && echo "every fix and ruling is held by its test" || { echo "PROBLEM: see above"; exit 1; }

@@ -44,7 +44,6 @@ func TestAStepsSessionIsItsTree(t *testing.T) {
 // notes what it was asked.
 func TestCIIsStartedOnceForAPublicPushedCommit(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_OWNER_ONLY", "0")
 	ensureHome()
 	r := newRepo(t)
 	r.write("gate.json", `{"checks": [{"id": "a", "cmd": "true"}], "workspaces": [{"id": "w", "dir": ".", "b": ["true"]}], "ci": {"workflow": "ci.yml"}}`)

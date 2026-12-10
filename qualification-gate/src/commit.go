@@ -130,17 +130,6 @@ func commonDir(repo string) (string, error) {
 	return filepath.Abs(realPath(common))
 }
 
-// repoName is the folder name of the main checkout, used to find the
-// owner's step list. A linked worktree gives the same name as its main
-// repository.
-func repoName(repo string) (string, error) {
-	common, err := commonDir(repo)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Base(filepath.Dir(common)), nil
-}
-
 func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse", sha+"^{tree}") }
 
 // dirty lists tracked files that differ from HEAD, and untracked files git

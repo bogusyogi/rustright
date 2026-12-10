@@ -154,15 +154,15 @@ def git(repo, *args, data=None, env=None):
 
 def commit_with(repo, parent, what, path, find, put):
     """The commit `parent` with one file changed, made without a working tree."""
-    before = git(repo, "show", "%s:%s" % (parent, path))
-    if before.count(find) != 1:
+    before = git(repo, "show", "%s:%s" % (parent, path)) if find is not None else b""
+    if find is not None and before.count(find) != 1:
         fail("%s: the text to change is not in %s exactly once" % (what, path))
     with tempfile.TemporaryDirectory(prefix="gate-sample-index-") as tmp:
         env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"),
                    GIT_AUTHOR_NAME="sample", GIT_AUTHOR_EMAIL="sample@example.invalid",
                    GIT_COMMITTER_NAME="sample", GIT_COMMITTER_EMAIL="sample@example.invalid")
         git(repo, "read-tree", parent, env=env)
-        blob = git(repo, "hash-object", "-w", "--stdin", data=before.replace(find, put)).decode().strip()
+        blob = git(repo, "hash-object", "-w", "--stdin", data=before.replace(find, put) if find is not None else put).decode().strip()
         git(repo, "update-index", "--cacheinfo", "100644,%s,%s" % (blob, path), env=env)
         tree = git(repo, "write-tree", env=env).decode().strip()
         return git(repo, "commit-tree", tree, "-p", parent, "-m", "sample: " + what, env=env).decode().strip()
@@ -291,9 +291,9 @@ def main():
     gate, repo, commit = (os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3])
     here = pathlib.Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="gate-sample-") as home:
-        owner = pathlib.Path(home, "owner")
-        owner.mkdir(parents=True)
-        (owner / (pathlib.Path(repo).name + ".json")).write_text((here / "steps.json").read_text())
+        # The sample's steps are its commit's gate.json: one commit on top,
+        # made without a working tree, puts them there.
+        commit = commit_with(repo, commit, "the sample's steps", "gate.json", None, (here / "steps.json").read_bytes())
         env = dict(os.environ, GATE_HOME=home, RUSTDOCFLAGS="-D warnings")
         installed = subprocess.run([gate, "standin", "install"], env=env, capture_output=True, text=True)
         if installed.returncode != 0:

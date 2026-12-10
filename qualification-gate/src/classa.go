@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -227,7 +228,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 			}
 			item.mode = "whole"
 			item.inputs = inputs
-			item.key = cacheKey("check", check.ID, check.Cmd, inputs, item.extra)
+			item.key = cacheKey("check", check.ID, strings.Join(append([]string{check.Cmd}, check.Pins...), "\x00"), inputs, item.extra)
 			item.hit = cacheGet(item.key)
 		}
 		out = append(out, item)
@@ -420,8 +421,16 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 	total := 0.0
 	takeSlot()
 	defer giveSlot()
+	for i := 0; i+1 < len(check.Pins); i += 2 { // the standard check runs only as pinned
+		raw, err := os.ReadFile(check.Pins[i])
+		if got := sha256Hex(raw); err != nil || got != check.Pins[i+1] {
+			_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
+			_ = os.WriteFile(logPath, fmt.Appendf(nil, "%s is not the standard check floor.json pins (%v, sha256 %s)\n", check.Pins[i], err, got), 0o644)
+			return outcome{126, 0, false, logPath}
+		}
+	}
 	for _, cmd := range checkCommands(check, todo, perFile) {
-		code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, float64(check.TimeoutS), nil)
+		code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, logPath, float64(check.TimeoutS), nil)
 		total += seconds
 		if code != 0 {
 			return outcome{code, total, timedOut, logPath}

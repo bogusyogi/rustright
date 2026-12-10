@@ -129,9 +129,8 @@ func TestScopeSettings(t *testing.T) {
 	want := []string{
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME",
-		// whether gate.json in the commit is taken when there is no owner list
-		// (GATE_OWNER_KEY went with signing, 10 December 2026)
-		"GATE_OWNER_ONLY",
+		// (GATE_OWNER_KEY went with signing, and GATE_OWNER_ONLY with owner
+		// step lists, 10 December 2026: Rev 5)
 		// set for steps
 		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
 		// from the broker to a job's runner: the shared token pool (5 December 2026)

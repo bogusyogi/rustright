@@ -162,9 +162,7 @@ class Bench:
     def home(self, side):
         home = self.work / side / "home"
         if not home.is_dir():
-            (home / "owner").mkdir(parents=True)
-            for repo in (self.repo, self.second):
-                (home / "owner" / (repo.name + ".json")).write_text(json.dumps(self.steps, indent=1))
+            home.mkdir(parents=True)  # the steps are each repository's own gate.json
             must([self.gate, "standin", "install"], env=self.env(GATE_HOME=str(home)))
         return home
 

@@ -670,8 +670,9 @@ func cmdDoctor() int {
 		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts beside a running one only above %d%% free\n",
 			free, total, int(memoryFloor*100))
 	}
-	mode := either(ownerOnly(), "   (owner lists only)", "   (gate.json in a commit is accepted where there is no owner list)")
-	fmt.Printf("owner step lists: %s%s\n", p("owner"), mode)
+	fmt.Printf("step lists: %s in each commit\n", configFile)
+	fmt.Printf("standard check: %s\n", either(isFile(p("floor.json")), p("floor.json")+" is required of every step list",
+		"none pinned: step lists are not held to one ("+p("floor.json")+")"))
 	fmt.Printf("process ownership: %s\n", ownershipMode())
 	standin := standinPath()
 	fmt.Printf("compiler stand-in: %s\n", either(standin != "", standin, "not installed (gate standin install)"))
@@ -792,7 +793,7 @@ func cmdInspect(args []string) int {
 		return exitUsage
 	}
 	rkey, _ := repoKey(repo)
-	out := M{"repo": repo, "commit": sha, "repo_key": rkey, "owner_only": ownerOnly()}
+	out := M{"repo": repo, "commit": sha, "repo_key": rkey}
 	cfg, source, err := resolveConfig(repo, sha)
 	if err != nil {
 		out["error"] = err.Error()

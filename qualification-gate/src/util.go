@@ -24,7 +24,7 @@ import (
 type M = map[string]any
 
 var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
-	"artifacts", "logs", "state", "owner", "leases", "bin", filepath.Join("state", "testing"), filepath.Join("state", "running")}
+	"artifacts", "logs", "state", "leases", "bin", filepath.Join("state", "testing"), filepath.Join("state", "running")}
 
 func home() string {
 	path := os.Getenv("GATE_HOME")

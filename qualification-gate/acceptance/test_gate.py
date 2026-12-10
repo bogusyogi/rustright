@@ -57,7 +57,7 @@ class util:
     @staticmethod
     def ensure_home():
         for name in ("requests", "queue", "jobs", "cache", "builds", "verdicts",
-                     "artifacts", "logs", "state", "owner", "leases", "bin"):
+                     "artifacts", "logs", "state", "leases", "bin"):
             os.makedirs(util.p(name), exist_ok=True)
 
     @staticmethod
@@ -70,8 +70,6 @@ class util:
 
     @staticmethod
     def write_json(path, obj):
-        if os.path.basename(os.path.dirname(path)) == "owner":
-            obj = declared(obj)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = "%s.tmp.%d" % (path, os.getpid())
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -242,11 +240,8 @@ class Base(unittest.TestCase):
         self.home = os.path.join(self.tmp, "home")
         self.ledger = os.path.join(self.tmp, "ledger.jsonl")
         open(self.ledger, "w").close()
-        # Most tests keep the step list in the commit, which the gate only
-        # accepts when it is started with GATE_OWNER_ONLY=0.
         self.env = TestEnv(os.environ, GATE_HOME=self.home,
-                           GATE_TEST_LEDGER=self.ledger, GATE_OWNER_ONLY="0",
-                           CARGO_NET_OFFLINE="true")
+                           GATE_TEST_LEDGER=self.ledger, CARGO_NET_OFFLINE="true")
         self.procs = {}
         self.binary = GATE
         os.environ["GATE_HOME"] = self.home
@@ -278,6 +273,17 @@ class Base(unittest.TestCase):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", newline="\n") as fh:
             fh.write(text)
+
+    def write_floor(self, script, *args):
+        """Pins `script` as this machine's standard check, run with `args`."""
+        if not os.path.exists(script):
+            with open(script, "w") as fh:
+                fh.write(FLOOR_PY)
+        def sha(path):
+            with open(path, "rb") as fh:
+                return hashlib.sha256(fh.read()).hexdigest()
+        util.write_json(util.p("floor.json"), {"cmd": [sys.executable, script] + list(args),
+                                               "sha256": [sha(sys.executable), sha(script)]})
 
     def commit_all(self, message="change"):
         sh(self.repo, "git", "add", "-A")
@@ -820,15 +826,16 @@ class ReportedDefects(Base):
                    '.strip() == "ok" else 1)\n')
         self.write("good/code.txt", "ok\n")
         self.write("bad/code.txt", "broken\n")
-        owner = {"checks": [{"id": "c", "cmd": "%s ../chk.py" % PY, "dir": "good",
-                             "reads": ["chk.py"]}]}
+        cfg = {"checks": [{"id": "c", "cmd": "%s ../chk.py" % PY, "dir": "good",
+                           "reads": ["chk.py"]}]}
+        self.write("gate.json", json.dumps(cfg))
         self.commit_all()
-        util.write_json(util.p("owner", "repo.json"), owner)
         self.start_services(broker=False)
         code, reply = self.run_json("check")
         self.assertEqual(reply["status"], "pass")
-        owner["checks"][0]["dir"] = "bad"
-        util.write_json(util.p("owner", "repo.json"), owner)
+        cfg["checks"][0]["dir"] = "bad"          # what the check reads is the same
+        self.write("gate.json", json.dumps(cfg))
+        self.commit_all()
         code, reply = self.run_json("check")
         self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
 
@@ -844,13 +851,16 @@ class ReportedDefects(Base):
         self.assertEqual(os.listdir(util.p("queue")), [])
 
     def test_a_job_is_refused_if_the_step_list_changed_after_it_was_queued(self):
-        sha = self.make_toy()
+        # a commit's gate.json cannot change; the machine's standard check can
+        cfg = toy_config()
+        cfg["checks"].append({"id": "standard", "standard": True})
+        self.make_toy(cfg)
+        floor = os.path.join(self.tmp, "floor.py")
+        self.write_floor(floor, "--all")
         self.start_services(broker=False)
         code, reply = self.run_json("b", "--workspace", "ws1")
         self.assertEqual(reply["status"], "queued")
-        cfg = toy_config()
-        cfg["workspaces"][0]["b"] = ["%s -c pass" % PY]
-        util.write_json(util.p("owner", "repo.json"), cfg)
+        self.write_floor(floor, "--more")
         self.start_services(gate=False)
         code, results = self.wait(reply)
         self.assertEqual(results[0]["status"], "refused")
@@ -969,45 +979,21 @@ sys.exit(1 if any("BAD" in open(f).read() for f in sys.argv[1:]) else 0)
         self.assertEqual(reply["status"], "pass")
 
 
-class OwnerStepList(Base):
+class TheCommitsStepList(Base):
+    """Rev 5: each repository owns its committed gate.json; there are no
+    owner-held lists."""
 
-    def owner_file(self):
-        return util.p("owner", "repo.json")
-
-    def test_the_owners_list_wins_over_the_commits(self):
+    def test_the_commits_list_is_in_force_and_a_commit_without_one_is_refused(self):
         self.make_toy()
-        owner = {"checks": [{"id": "owner-rule", "reads": ["ws1"],
-                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}]}
-        util.write_json(self.owner_file(), owner)
         self.start_services(broker=False)
         code, reply = self.run_json("check")
-        self.assertEqual(reply["status"], "pass")
-        self.assertTrue(reply["steps_from"].startswith("owner: "))
-        self.assertEqual(self.checks_run(), ["owner-rule"])
-
-    def test_a_commit_cannot_remove_the_owners_checks(self):
-        self.make_toy()
-        owner = {"checks": [{"id": "owner-rule", "reads": ["ws1"],
-                             "cmd": "%s tools/check.py owner-rule ws1/src.txt" % PY}]}
-        util.write_json(self.owner_file(), owner)
-        self.write("ws1/src.txt", "BAD\n")
-        self.write("gate.json", json.dumps({"checks": [], "workspaces": [
-            {"id": "ws1", "dir": "ws1",
-             "build": ["%s ../tools/step.py ws1-build src.txt" % PY]}]}))
-        self.commit_all("weaken the in-repo list and break the rule")
-        self.start_services()
-        code, reply = self.run_json("build")
-        self.assertEqual((code, reply["status"]), (1, "class-a-failed"))
-        self.assertEqual(reply["jobs"], [])
-        self.assertEqual(self.labels(), [])
-
-    def test_owner_only_mode_refuses_a_repository_with_no_owner_list(self):
-        self.make_toy()
-        self.env["GATE_OWNER_ONLY"] = "1"
-        self.start_services(broker=False)
+        self.assertEqual((code, reply["status"], reply["steps_from"]), (0, "pass", "commit: gate.json"))
+        sh(self.repo, "git", "rm", "-q", "gate.json")
+        self.commit_all("no step list")
+        open(self.ledger, "w").close()
         code, reply = self.run_json("check")
         self.assertEqual((code, reply["status"]), (2, "no-config"))
-        self.assertIn("owner step lists only", reply["error"])
+        self.assertIn("no gate.json in the commit", reply["error"])
         self.assertEqual(self.ledger_lines(), [])
 
 
@@ -2112,6 +2098,90 @@ elif args.startswith("api repos/acme/thing/commits/"):
 elif args.startswith("workflow run"):
     print("https://github.com/acme/thing/actions/runs/1")
 """
+
+
+FLOOR_PY = LEDGER_PY + """append_event({"kind": "floor", "argv": sys.argv[1:], "cwd": os.getcwd()})
+"""
+
+
+class TheStandardCheckFloor(Base):
+    """Rev 5, F3: with a floor pinned on the machine, every step list runs the
+    shared standard check, as pinned. A list without it, or one that names it
+    with its own command or scope, is refused before anything runs."""
+
+    def setUp(self):
+        super().setUp()
+        self.floor = os.path.join(self.tmp, "shared", "floor.py")   # outside the repository
+        os.makedirs(os.path.dirname(self.floor))
+        with open(self.floor, "w") as fh:
+            fh.write(FLOOR_PY)
+
+    def pin(self):
+        self.write_floor(self.floor, "--all")
+
+    def refused(self, cfg, words):
+        self.write("gate.json", json.dumps(cfg, indent=1))
+        self.commit_all("a list")
+        code, out = self.gate("ci", self.repo, "--to", "build")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(words, out)
+        # refused before anything ran: no check, no floor, no step
+        self.assertEqual((self.checks_run(), self.ledger_lines("floor"), self.labels()), ([], [], []), out)
+
+    def test_a_list_without_the_floor_is_refused_before_anything_runs(self):
+        self.make_toy()
+        self.pin()
+        cfg = toy_config()
+        cfg["checks"] += [{"id": "extra%d" % n, "cmd": cfg["checks"][0]["cmd"]} for n in range(5)]   # eight checks
+        self.refused(cfg, "no standard check")
+        # the standard check's own program, named as an ordinary check, is not the floor
+        renamed = toy_config()
+        renamed["checks"].append({"id": "standard", "cmd": '"%s" "%s" --all' % (sys.executable, self.floor)})
+        self.refused(renamed, "no standard check")
+
+    def test_the_list_cannot_give_the_floor_its_own_command_or_scope(self):
+        self.make_toy()
+        self.pin()
+        for changed in ({"cmd": PY + " -c pass"}, {"dir": "ws1"}, {"reads": ["ws1"]}, {"files": ["*.txt"]}):
+            cfg = toy_config()
+            cfg["checks"].append(dict({"id": "standard", "standard": True}, **changed))
+            self.refused(cfg, "the standard check is")
+        cfg = toy_config()
+        cfg["checks"] += [{"id": "standard", "standard": True}, {"id": "again", "standard": True}]
+        self.refused(cfg, "one standard check")
+
+    def test_the_floor_runs_as_pinned_and_a_changed_program_fails(self):
+        cfg = toy_config()
+        cfg["checks"].append({"id": "standard", "standard": True})
+        self.make_toy(cfg)
+        # named, and no floor on this machine: refused
+        code, out = self.gate("ci", self.repo, "--to", "build")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("pins none", out)
+        self.pin()
+        code, out = self.gate("ci", self.repo, "--to", "build")
+        self.assertEqual(code, 0, out)
+        ran = self.ledger_lines("floor")
+        self.assertEqual([r["argv"] for r in ran], [["--all"]])
+        self.assertEqual(os.path.basename(ran[0]["cwd"]), "check-src")    # the commit's root
+        self.assertTrue(self.labels())
+        # a new floor pinned: the same commit's check is not taken from the old one's pass
+        with open(self.floor, "a") as fh:
+            fh.write("# a new version\n")
+        self.pin()
+        code, out = self.gate("ci", self.repo, "--to", "build")
+        self.assertEqual((code, len(self.ledger_lines("floor"))), (0, 2), out)
+        # the floor's program changed on the machine: Class A fails, nothing is built
+        with open(self.floor, "a") as fh:
+            fh.write("# changed\n")
+        self.write("ws1/src.txt", "changed\n")
+        self.commit_all("next")
+        before = len(self.labels())
+        code, out = self.gate("ci", self.repo, "--to", "build")
+        self.assertNotEqual(code, 0, out)
+        log = out.split("FAIL standard (exit 126)  log: ")[1].split("\n")[0]
+        self.assertIn("not the standard check", self.read(log))
+        self.assertEqual((len(self.ledger_lines("floor")), len(self.labels())), (2, before))
 
 
 class TheThirdCommand(Base):

@@ -682,15 +682,6 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	}
 }
 
-func TestOwnerListsOnlyUnlessSwitchedOff(t *testing.T) {
-	for value, want := range map[string]bool{"": true, "1": true, "yes": true, "0": false, "false": false} {
-		t.Setenv("GATE_OWNER_ONLY", value)
-		if ownerOnly() != want {
-			t.Errorf("GATE_OWNER_ONLY=%q: got %v", value, !want)
-		}
-	}
-}
-
 func TestPatternsMatchAsTheStepListSays(t *testing.T) {
 	for _, c := range []struct {
 		path, pattern string

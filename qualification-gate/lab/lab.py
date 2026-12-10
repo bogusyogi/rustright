@@ -112,11 +112,11 @@ class Lab:
         for space in self.spaces:
             must(["cargo", "generate-lockfile", "--offline"], self.repo / space["dir"], self.env())
             must(["cargo", "fmt", "--all"], self.repo / space["dir"], self.env())
+        (self.repo / "gate.json").write_text(json.dumps(self.world.steps(), indent=1) + "\n", newline="\n")
         must(["git", "init", "-q", "-b", "main", str(self.repo)])
         must(["git", "config", "core.autocrlf", "false"], self.repo)
         self.commit("the world")
-        (self.home / "owner").mkdir(parents=True)
-        (self.home / "owner" / (self.repo.name + ".json")).write_text(json.dumps(self.world.steps(), indent=1))
+        self.home.mkdir(parents=True)
         must([self.gate, "standin", "install"], env=self.env(GATE_HOME=str(self.home)))
         if self.resident:
             self.services(True)

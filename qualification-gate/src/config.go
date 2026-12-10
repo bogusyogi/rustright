@@ -1,13 +1,6 @@
-// The step list of a repository.
-//
-// The owner's list is the one in force: a file named <repository folder>.json
-// in the gate home's owner folder. Agents can only send a repository, a
-// commit and a stage, so a commit cannot change what is checked.
-//
-// A gate started with GATE_OWNER_ONLY=0 also accepts gate.json read from the
-// commit itself, for a repository that has no owner list (DECISIONS.md G10).
-// Step lists are not signed: the owner's design of 10 December 2026 has no
-// signing in the build.
+// The step list of a repository: gate.json in the commit (DECISIONS.md G10,
+// and Rev 5: no owner-held lists, no signing). What a commit cannot take out
+// is the machine's standard check (applyFloor).
 package main
 
 import (
@@ -54,6 +47,10 @@ type Check struct {
 	Reads    []string `json:"reads"`
 	Files    []string `json:"files"`
 	TimeoutS int      `json:"timeout_s"`
+	// The standard check: its command, and the digests of its programs as
+	// path then SHA-256, come from this machine's floor.json, not the list.
+	Standard bool     `json:"standard,omitempty"`
+	Pins     []string `json:"pins,omitempty"`
 }
 
 type Workspace struct {
@@ -322,6 +319,25 @@ func parseConfig(text, name string) (*Config, error) {
 			id, hasID = item["id"].(string)
 			cmd, hasCmd = item["cmd"].(string)
 		}
+		if ok && item["standard"] != nil {
+			_, files := item["files"]
+			_, reads := item["reads"]
+			if dir, given := item["dir"]; item["standard"] != true || !hasID || hasCmd || files || reads || given && dir != "." {
+				problems = append(problems, where+`: the standard check is {"id": ..., "standard": true}, with no 'cmd', 'dir', 'reads' or 'files': `+
+					"the gate gives its command, and it reads the whole commit from its root")
+				continue
+			}
+			if !otherSystem(item, where, &problems) {
+				idAndDir(item, id, where, seen, &problems)
+				if seen[floorKey] {
+					problems = append(problems, where+": a step list has one standard check")
+				}
+				seen[floorKey] = true
+				cfg.Checks = append(cfg.Checks, Check{ID: id, Dir: ".", Reads: []string{"."}, Standard: true,
+					TimeoutS: parseTimeout(item["timeout_s"], checkTimeoutS, where, &problems)})
+			}
+			continue
+		}
 		if !ok || !hasID || !hasCmd {
 			problems = append(problems, where+" needs an 'id' and a 'cmd'")
 			continue
@@ -479,27 +495,6 @@ func (c *Config) context() Context {
 	return ctx
 }
 
-// ownerOnly is true unless the gate was started with GATE_OWNER_ONLY=0.
-// Then, and only then, a repository with no owner list may use the
-// gate.json in the commit.
-func ownerOnly() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("GATE_OWNER_ONLY"))) {
-	case "0", "false", "no", "off":
-		return false
-	}
-	return true
-}
-
-func ownerPath(repo string) (string, error) {
-	name, err := repoName(repo)
-	if err != nil {
-		return "", err
-	}
-	return p("owner", name+".json"), nil
-}
-
-// resolveConfig is the step list in force for that repository and commit,
-// and where it came from. The owner's file wins over the commit's gate.json.
 // cargoPolicy is the owner's rule that only the release profile is ever
 // built, in the gate's own target folder, with the gate's share of the
 // cores. It reads a step that calls cargo directly; a step that calls
@@ -553,34 +548,75 @@ func cargoPolicy(cmd string) string {
 	return ""
 }
 
+// resolveConfig is the step list in force for that repository and commit,
+// and where it came from: the commit's own gate.json (Rev 5: each repository
+// owns its committed list; there are no owner-held lists), held to this
+// machine's standard check.
 func resolveConfig(repo, sha string) (*Config, string, error) {
-	path, err := ownerPath(repo)
-	if err != nil {
-		return nil, "", err
-	}
-	if isFile(path) {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil, "", err
-		}
-		cfg, err := parseConfig(string(b), filepath.Base(path))
-		if err != nil {
-			return nil, "", err
-		}
-		return cfg, "owner: " + path, nil
-	}
-	if ownerOnly() {
-		return nil, "", fmt.Errorf("this gate runs owner step lists only, and there is none at %s. "+
-			"Put the repository's step list there. (A gate started with GATE_OWNER_ONLY=0 "+
-			"also accepts %s from the commit.)", path, configFile)
-	}
 	text, ok := readCommitFile(repo, sha, configFile)
 	if !ok {
-		return nil, "", fmt.Errorf("no owner step list at %s and no %s in the commit", path, configFile)
+		return nil, "", fmt.Errorf("no %s in the commit", configFile)
 	}
 	cfg, err := parseConfig(text, configFile)
+	if err == nil {
+		err = applyFloor(cfg)
+	}
 	if err != nil {
 		return nil, "", err
 	}
 	return cfg, "commit: " + configFile, nil
+}
+
+// floorKey marks the standard check among the ids seen; no id has a NUL.
+const floorKey = "\x00standard"
+
+// applyFloor holds a step list to this machine's standard check (Rev 5, F3):
+// <GATE_HOME>/floor.json, {"cmd": [words], "sha256": [digests]}, pins the
+// shared Class A check every list must run, the words it runs with, and the
+// SHA-256 of its first programs, which must be absolute paths. A list that
+// leaves the standard check out is refused before anything runs; the list
+// cannot change its command, flags or scope. With no floor.json, nothing is
+// required, and gate doctor says so.
+func applyFloor(cfg *Config) error {
+	var std *Check
+	for i := range cfg.Checks {
+		if cfg.Checks[i].Standard {
+			std = &cfg.Checks[i]
+		}
+	}
+	raw, err := os.ReadFile(p("floor.json"))
+	if os.IsNotExist(err) {
+		if std != nil {
+			return &ConfigError{[]string{"the step list names the standard check, and this machine pins none in " + p("floor.json")}}
+		}
+		return nil
+	}
+	var pin struct {
+		Cmd    []string `json:"cmd"`
+		Sha256 []string `json:"sha256"`
+	}
+	var quoted []string
+	if err == nil && json.Unmarshal(raw, &pin) == nil {
+		for _, w := range pin.Cmd {
+			quoted = append(quoted, either(strings.Contains(w, " "), `"`+w+`"`, w))
+		}
+	}
+	cmd := strings.Join(quoted, " ")
+	if err != nil || len(pin.Sha256) == 0 || len(pin.Sha256) > len(pin.Cmd) || !slices.Equal(words(cmd), pin.Cmd) {
+		return fmt.Errorf("%s must be {\"cmd\": [the standard check's words], \"sha256\": [the digest of each program it names first]} (%v)", p("floor.json"), err)
+	}
+	for i, sum := range pin.Sha256 {
+		if !filepath.IsAbs(pin.Cmd[i]) || len(sum) != 64 || !isLeaseName(sum[:32]) || !isLeaseName(sum[32:]) {
+			return fmt.Errorf("%s: each pinned program is an absolute path with its SHA-256", p("floor.json"))
+		}
+	}
+	if std == nil {
+		return &ConfigError{[]string{`the step list has no standard check: add {"id": "standard", "standard": true} to 'checks'. ` +
+			"This machine holds every list to the shared Class A check in " + p("floor.json")}}
+	}
+	std.Cmd = cmd
+	for i, sum := range pin.Sha256 {
+		std.Pins = append(std.Pins, pin.Cmd[i], sum)
+	}
+	return nil
 }

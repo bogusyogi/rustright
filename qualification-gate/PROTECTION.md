@@ -81,9 +81,10 @@ the gate on 10 December 2026, under the owner's design of that day: no signing i
 the build or in CI (`DECISIONS.md`, "Three commands, no signing"). Their text is
 in this file's history up to commit `e3a2aed`.
 
-What protects the step list now is the owner list itself: a gate started without
-`GATE_OWNER_ONLY=0` takes a repository's steps only from
-`<GATE_HOME>/owner/<repository>.json`, never from the commit.
+What holds a step list now is the standard check (Rev 5, F3): with
+`<GATE_HOME>/floor.json` pinned, every commit's `gate.json` must run the shared
+Class A check as pinned, or it is refused before anything runs
+(`ARCHITECTURE.md`, "Step lists"). Owner-held lists were taken out the same day.
 
 ## 6. What the owner does, in order
 
