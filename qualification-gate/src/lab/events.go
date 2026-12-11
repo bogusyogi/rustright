@@ -433,8 +433,16 @@ func (l *lab) evLate() {
 	want := l.refereeBoth(first, second)
 	since, started, before := l.mark(), time.Now(), l.snapTargets()
 	done1, reply1 := l.submit(first, "package", "app")
+	// Until the wide build holds every place. A small world's build may never be that wide on a machine with
+	// many cores: then until it has had two compiles at once for a moment, or is over. (The lab waited two
+	// minutes for a width that never came, and then asked after the wide build had ended, which holds nothing.)
+	var two time.Time
 	for deadline := time.Now().Add(120 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if _, most := l.compiles(since); most >= l.budget {
+		_, most := l.peek(since)
+		if most >= 2 && two.IsZero() {
+			two = time.Now()
+		}
+		if most >= l.budget || (!two.IsZero() && time.Since(two) > 300*time.Millisecond) || l.over(jobsIn(reply1)) {
 			break
 		}
 	}
@@ -463,6 +471,16 @@ func (l *lab) evLate() {
 	}
 }
 
+// over says whether every one of those jobs has its result.
+func (l *lab) over(ids []string) bool {
+	for _, id := range ids {
+		if _, err := os.Stat(filepath.Join(l.home, "jobs", id, "result.json")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // stopped stops a job in the middle of its compiles, then asks for the same commit again.
 func (l *lab) stopped(how string) {
 	name, sha := l.busyEdit()
@@ -472,7 +490,7 @@ func (l *lab) stopped(how string) {
 	d, reply := l.submit(sha, "package", "")
 	ids := jobsIn(reply)
 	for deadline := time.Now().Add(120 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if starts, _ := l.compiles(since); len(starts) > 0 {
+		if starts, _ := l.peek(since); starts > 0 || l.over(ids) {
 			break
 		}
 	}

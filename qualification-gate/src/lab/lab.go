@@ -395,6 +395,21 @@ func (l *lab) compiles(since int64) ([]compile, int) {
 	return starts, most
 }
 
+// peek is how many compiles have started from byte `since` of the shim's log, and the most at once, while a build
+// is under way and nothing has been killed: a compile with no end is taken as running, without asking the system.
+func (l *lab) peek(since int64) (starts, most int) {
+	running := 0
+	for _, line := range l.logLines(since) {
+		if strings.HasPrefix(line, "S ") {
+			starts, running = starts+1, running+1
+		} else if strings.HasPrefix(line, "E ") {
+			running--
+		}
+		most = max(most, running)
+	}
+	return starts, most
+}
+
 // there says whether that process is still running. One that has ended and waits to be collected is not.
 func there(pid string) bool {
 	if runtime.GOOS == "windows" {
