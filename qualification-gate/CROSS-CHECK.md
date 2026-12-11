@@ -267,14 +267,30 @@ own branch. Read from commit subjects and the code they name; not run here.
   - *CI is five machines at once* (Windows: tests, lab 1-6, lab 7-12;
     macOS: tests, lab), where it was one machine a system doing everything
     in turn for 45 to 65 minutes.
-  - *Versions*: the workflow pins the latest released Rust (1.100.1, was
-    1.98.0), Go (1.27.5, was 1.24.4), actions/checkout (v7.0.1) and
-    actions/setup-go (v7.1.0). The gate has no dependencies. The
+  - *Versions*: the workflow pins the latest released Go (1.27.5, was
+    1.24.4), actions/checkout (v7.0.1) and actions/setup-go (v7.1.0), and
+    Rust 1.99.1 (was 1.98.0). The gate has no dependencies. The
     qualification app's six crates are on their newest major versions and
     resolve to the newest release on each run. The cloud machine that asks
-    builds with Rust 1.99.1 (uploaded by the owner; it cannot download
-    1.100.1) and Go 1.24.7 (it cannot download 1.27.5): CI is where the
-    newest of each is proven.
+    builds with Rust 1.99.1 (uploaded by the owner) and Go 1.24.7 (it
+    cannot download 1.27.5, which CI proves).
+  - **The latest Rust, 1.100.1, is not yet usable with the gate, and
+    asking for it is how that was found.** CI run 48700153262 ran on
+    1.100.1. Cargo 1.100 keeps what it compiles in a new layout: each
+    unit under `build/<package>/<hash>/out`, no `deps` and no
+    `.fingerprint` folder. Every job still built and passed. What was
+    lost: the gate gives a build folder that has compiled nothing the
+    registry crates another holds by copying files it finds by the old
+    layout, so on 1.100.1 they were compiled again for each workspace
+    (two `TestOnce` tests on Windows and macOS; the lab's
+    `compiled-twice`); and the lab found steps run again that nothing had
+    changed, after stray files, a cancel and a killed runner
+    (`reran-unchanged`). 68 findings in 12 seeds on macOS, none on
+    1.99.1. Cargo's changelog says the layout "is not a stable
+    interface" and the old one is being removed, so the gate has to read
+    the new one before any app moves past 1.99. That is the first piece
+    of work after this freeze (`CROSS-REPO.md`, "Start here"); it needs
+    1.100.1 on the machine that does it.
 - **All 162 mutations caught in one pass** (11 December, on the cloud
   machine, gate source as at `2a384c6`: after one pass and the setup fix).
   `go run ./selfcheck mutations`, exit 0, "every fix and ruling is held by

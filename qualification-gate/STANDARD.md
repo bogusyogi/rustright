@@ -126,6 +126,9 @@ made the first build take 109.1 s against 95.9 s.
 
 **P2. One toolchain for every app on a machine, pinned in
 `rust-toolchain.toml`.** Units built by another compiler are not used either.
+The release is 1.99.1 until the gate reads the build layout Cargo 1.100
+introduced: on 1.100.1 builds pass but registry crates are not shared
+between build folders (found in CI on 11 December; `CROSS-CHECK.md`).
 
 **P3. Dependencies come from crates.io or a git repository, through
 `Cargo.lock`, and are not vendored into the repository.** Cargo compiles a

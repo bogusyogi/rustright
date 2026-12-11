@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -84,7 +85,8 @@ type envBox struct {
 // compiles run at once on a budget it sets from the number of cores, or real Cargo building a workspace with
 // every core. Another test's work would be inside that measurement. (Until 11 December 2026 every test ran alone,
 // for no better reason than that the Python suite they were ported from did. GATE_E2E_ALONE=1 runs them so
-// still.)
+// still.) The rule is held where a step list is written: a test that is not named here and writes a list with a
+// Cargo command in it fails, and says to add its name.
 var alone = func() map[string]bool {
 	names := map[string]bool{}
 	for _, name := range strings.Fields(`
@@ -104,7 +106,16 @@ var alone = func() map[string]bool {
 		TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps TestNativeAToolRunsOnABudgetOfOne
 		TestNativeSwiftPMIsANativeBuildToolToo TestNativeToolsOfTwoJobsShareTheOneAllowance
 		TestOnceACrateAndItsDependencyComeFromTheSameFolder TestOnceAFirstBuildGoesFirstAndTheRestReuseIt
-		TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens`) {
+		TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens
+		TestAnswerARefusedListSaysWhatIsWrong TestOnceAFolderThatHasCompiledIsCargosAndIsGivenNothing
+		TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother TestRebuildsABuildScriptAddedToADependencyIsLetThrough
+		TestRebuildsABuildScriptNamingDotGitHeadByPathRebuildsOnlyOnANewCommit
+		TestRebuildsABuildScriptWatchingAFolderOutsideItsPackageIsLetThrough
+		TestRebuildsABuildScriptWatchingHeadRebuildsOnEachCommitAndIsLetThrough
+		TestRebuildsACrateReadingGateCommitRebuildsOnEachCommitAndIsLetThrough
+		TestRebuildsWithoutTheStandInTheAuditAfterTheStepLetsItThroughToo TestRecoveryCargoRebuildsOnlyTheCrateThatChanged
+		TestRegressionADeletedProgramIsBuiltAgain TestReuseAClassBRecordIsReplacedWhenAnotherCommitBuilds
+		TestReuseAPackageOfOneCommitHoldsThatCommitsBinary`) {
 		names[name] = true
 	}
 	return names
@@ -112,12 +123,25 @@ var alone = func() map[string]bool {
 
 var atOnce sync.Map // the tests already told to run with the others
 
+var realCargo = regexp.MustCompile(`cargo (build|test|clippy|check|doc|run|rustc|metadata|fmt)`)
+
+// runsAlone says whether a test is one of those that measure the machine.
+func runsAlone(t *testing.T) bool {
+	return alone[strings.SplitN(t.Name(), "/", 2)[0]] || os.Getenv("GATE_E2E_ALONE") != ""
+}
+
 func newBox(t *testing.T) *envBox {
 	t.Helper()
-	if _, told := atOnce.LoadOrStore(t.Name(), true); !told && !alone[strings.SplitN(t.Name(), "/", 2)[0]] && os.Getenv("GATE_E2E_ALONE") == "" {
+	if _, told := atOnce.LoadOrStore(t.Name(), true); !told && !runsAlone(t) {
 		t.Parallel()
 	}
-	tmp := t.TempDir()
+	// The test's folder is removed here and not by t.TempDir: a runner is a process of its own and may write its
+	// last files a moment after the test's last assertion, which t.TempDir calls a failure of the test at once
+	// (macOS, 11 December, twice). Removal is tried for a quarter of a minute before it is one.
+	tmp, err := os.MkdirTemp("", "gate-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
 	b := &envBox{
 		t:         t,
 		tmp:       tmp,
@@ -158,6 +182,15 @@ func newBox(t *testing.T) *envBox {
 	t.Cleanup(func() {
 		b.stopServices()
 		b.settle()
+		var left error
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			if left = os.RemoveAll(tmp); left == nil || time.Now().After(deadline) {
+				break
+			}
+		}
+		if left != nil {
+			t.Errorf("the test's folder was still being written to a quarter of a minute after it ended: %v", left)
+		}
 	})
 	return b
 }
@@ -225,6 +258,9 @@ func (b *envBox) writeConfig(cfg any) {
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		b.t.Fatal(err)
+	}
+	if realCargo.Match(raw) && !runsAlone(b.t) {
+		b.t.Fatalf("%s writes a step list with a Cargo command and runs with the other tests: add its name to `alone` in harness_test.go", b.t.Name())
 	}
 	b.write("gate.json", string(raw))
 }

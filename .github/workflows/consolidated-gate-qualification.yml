@@ -14,8 +14,12 @@ name: Consolidated Gate qualification
 # 144 requests over four runs, about twice as fast over the series) and left this workflow on 11 December 2026,
 # on the owner's word. It is kept for ad hoc runs: `go run ./bench --gate <gate>` in qualification-gate/src.
 #
-# Versions, as of 11 December 2026, each the latest released: Rust 1.100.1, Go 1.27.5, actions/checkout v7.0.1,
-# actions/setup-go v7.1.0. The gate has no dependencies of its own (Go's standard library only).
+# Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, each the latest
+# released, and Rust 1.99.1, which is one release behind on purpose. Cargo 1.100 keeps what it compiles in a new
+# layout (build/<package>/<hash>/out in place of deps and .fingerprint), and on it the gate no longer gives one
+# build folder the registry crates another has compiled, and runs some steps again that nothing changed (run
+# 48700153262: two tests and the lab's findings on 1.100.1). Rust goes to the latest when the gate reads the new
+# layout: CROSS-REPO.md, "Start here". The gate has no dependencies of its own (Go's standard library only).
 on:
   workflow_dispatch:
     inputs:
@@ -59,7 +63,7 @@ jobs:
           cache: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 11 December 2026
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.99.1'
           components: clippy, rustfmt
       - name: The commit the gate passed, and the gate built from it
         id: gate
@@ -110,7 +114,7 @@ jobs:
           cache: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 11 December 2026
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.99.1'
           components: clippy, rustfmt
       - name: Class A and the gate's own compile, through the gate, before anything else (its tests run in the Qualify jobs)
         shell: bash
