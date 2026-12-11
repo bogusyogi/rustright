@@ -179,6 +179,8 @@ func newBox(t *testing.T) *envBox {
 	b.git("config", "user.email", "e2e@orthic.local")
 	b.git("config", "user.name", "E2E")
 	b.git("config", "core.autocrlf", "false")
+	b.git("config", "commit.gpgsign", "false") // a machine that signs every commit must not make a test wait on its signer
+	b.git("config", "tag.gpgsign", "false")
 	t.Cleanup(func() {
 		b.stopServices()
 		b.settle()

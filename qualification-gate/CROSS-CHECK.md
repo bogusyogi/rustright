@@ -265,6 +265,12 @@ own branch. Read from commit subjects and the code they name; not run here.
   | 1.10 Dead code | True | The `unexpected-rebuild` outcome and `clearLeases` are removed |
   | 2 Five documents contradict the source | All five true | `HANDOFF.md`, `CONTRACT-AUDIT.md`, `INSTALL.md`, `DECISIONS.md` and `QUALIFICATION-CLAUDE.md` amended |
 
+  After these fixes: CI run 48705674670 at `bc616c8` is green on Windows
+  and macOS in 12 minutes, and all 170 mutations are caught (157 in one
+  pass that was stopped, the last 13 after it; one of the 157 had failed
+  for the machine's commit signer being down, and the tests' repositories
+  no longer sign).
+
   Left for the owner to place (`CROSS-REPO.md`): 1.6, admission on measured
   memory, a floor of free disk and a raised open-file limit for builds, as
   the old broker had, before large builds on the Dell and the Mac; 1.8, a
