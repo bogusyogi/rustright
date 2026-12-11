@@ -309,23 +309,31 @@ own branch. Read from commit subjects and the code they name; not run here.
     resolve to the newest release on each run. The cloud machine that asks
     builds with Rust 1.99.1 (uploaded by the owner) and Go 1.24.7 (it
     cannot download 1.27.5, which CI proves).
-  - **The latest Rust, 1.100.1, is not yet usable with the gate, and
-    asking for it is how that was found.** CI run 48700153262 ran on
-    1.100.1. Cargo 1.100 keeps what it compiles in a new layout: each
-    unit under `build/<package>/<hash>/out`, no `deps` and no
-    `.fingerprint` folder. Every job still built and passed. What was
-    lost: the gate gives a build folder that has compiled nothing the
-    registry crates another holds by copying files it finds by the old
-    layout, so on 1.100.1 they were compiled again for each workspace
-    (two `TestOnce` tests on Windows and macOS; the lab's
-    `compiled-twice`); and the lab found steps run again that nothing had
-    changed, after stray files, a cancel and a killed runner
-    (`reran-unchanged`). 68 findings in 12 seeds on macOS, none on
-    1.99.1. Cargo's changelog says the layout "is not a stable
-    interface" and the old one is being removed, so the gate has to read
-    the new one before any app moves past 1.99. That is the first piece
-    of work after this freeze (`CROSS-REPO.md`, "Start here"); it needs
-    1.100.1 on the machine that does it.
+  - **Rust 1.100.1, the latest, is what CI runs since 11 December; the
+    gate reads Cargo 1.100's build layout and the one before it.** How it
+    was found: CI run 48700153262 was the first on 1.100.1. Cargo 1.100
+    keeps what it compiles in a new layout: each unit under
+    `build/<package>/<hash>/{fingerprint,out,run}`, with no `deps` and no
+    `.fingerprint` folder. Every job still built and passed, but the gate
+    found the registry crates another build folder holds by the old
+    layout, so they were compiled again for each workspace (two `TestOnce`
+    tests on Windows and macOS; 68 findings in 12 lab seeds on macOS,
+    none on 1.99.1). CI went back to 1.99.1 for a day. The change, in
+    three places: `seed()` in `broker.go` copies a registry package's
+    whole folder `build/<package>` where a folder has no `.fingerprint`;
+    `hasCompiled()` reads a folder as Cargo's by its fingerprints in
+    either place; `cargoFolder()` in `pipeline.go` knows a profile folder
+    by Cargo's lock file where there is no `deps`. Two unit tests and
+    five mutations hold the new layout; the old one keeps its own. The
+    lab reads both. Checked on the cloud machine on both releases: every
+    test, and the lab on 4 seeds of 8 events with no finding (the gate
+    from before the change: 16 findings in 2 seeds of 6 on 1.100.1).
+    One thing Cargo 1.100 itself changed for the better: two builds of a
+    cdylib with different features no longer write one file, so
+    CodeRight's step list from before `928dc407` passes on 1.100 where it
+    is refused on 1.99; its test holds each. Cargo's changelog says the
+    layout "is not a stable interface": a later Cargo may move it again,
+    and the two `TestOnce` tests and the lab are what will say so.
 - **All 162 mutations caught in one pass** (11 December, on the cloud
   machine, gate source as at `2a384c6`: after one pass and the setup fix).
   `go run ./selfcheck mutations`, exit 0, "every fix and ruling is held by

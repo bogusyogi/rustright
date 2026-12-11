@@ -233,7 +233,8 @@ func (l *lab) evCargoDamage() {
 		for _, base := range b[1:] {
 			for _, pattern := range []string{"lib" + name + "-*", name + "-*"} {
 				gone, _ := filepath.Glob(filepath.Join(base, "release", "deps", pattern))
-				for _, path := range gone {
+				since, _ := filepath.Glob(filepath.Join(base, "release", "build", "*", "*", "out", pattern)) // Cargo 1.100 and later
+				for _, path := range append(gone, since...) {
 					_ = os.Remove(path)
 				}
 			}

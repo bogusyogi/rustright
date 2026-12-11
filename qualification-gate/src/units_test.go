@@ -1803,3 +1803,88 @@ func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
 		}
 	}
 }
+
+// Since Cargo 1.100 a build folder has no deps and no .fingerprint: each package has a folder, build/<package>,
+// holding everything compiled of it. A folder that has compiled nothing is given the lock file's registry
+// packages whole, with their times, and a folder that has compiled is given nothing.
+func TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	put := func(parts ...string) string {
+		path := p(parts...)
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(path, old, old)
+		return path
+	}
+	from := []string{"builds", "one", "target", "app", "release"}
+	in := func(parts ...string) []string { return append(append([]string{}, from...), parts...) }
+	put(in(".cargo-lock")...)
+	put(in("build", "serde", "0a1b0a1b0a1b0a1b", "fingerprint", "lib-serde")...)
+	put(in("build", "serde", "0a1b0a1b0a1b0a1b", "out", "libserde-0a1b0a1b0a1b0a1b.rlib")...)
+	put(in("build", "serde", "77aa77aa77aa77aa", "run", "out", "made.rs")...)
+	put(in("build", "only-dash", "1212121212121212", "out", "libonly_dash-1212121212121212.rlib")...)
+	put(in("build", "own_crate", "9f9f9f9f9f9f9f9f", "fingerprint", "lib-own_crate")...)
+	put(in("build", "not_asked", "1234123412341234", "out", "libnot_asked-1234123412341234.rlib")...)
+	put(in("build", "plain")...) // a file of a package's name is not a package's folder
+	lock := put("lock", "Cargo.lock")
+	registry := "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+	_ = os.WriteFile(lock, []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"+registry+
+		"\n[[package]]\nname = \"only-dash\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"plain\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"own_crate\"\nversion = \"0.1.0\"\n"), 0o644)
+	if !hasCompiled(p(from...)) || hasCompiled(p("builds", "two", "target", "app", "release")) {
+		t.Fatal("which folder has compiled was read wrongly")
+	}
+	release := p("builds", "two", "target", "app", "release")
+	seed(release, p("lock"))
+	for rel, want := range map[string]bool{
+		"build/serde/0a1b0a1b0a1b0a1b/fingerprint/lib-serde":                      true,
+		"build/serde/0a1b0a1b0a1b0a1b/out/libserde-0a1b0a1b0a1b0a1b.rlib":         true,
+		"build/serde/77aa77aa77aa77aa/run/out/made.rs":                            true,
+		"build/only-dash/1212121212121212/out/libonly_dash-1212121212121212.rlib": true,  // the lock names only-dash
+		"build/own_crate/9f9f9f9f9f9f9f9f/fingerprint/lib-own_crate":              false, // the workspace's own: no source in the lock
+		"build/not_asked/1234123412341234/out/libnot_asked-1234123412341234.rlib": false, // not in the lock at all
+		"build/plain": false, // a file, not a package's folder
+	} {
+		info, err := os.Stat(filepath.Join(release, filepath.FromSlash(rel)))
+		if (err == nil) != want {
+			t.Errorf("%s: given %v, want %v", rel, err == nil, want)
+		} else if want && !info.ModTime().Equal(old) {
+			t.Errorf("%s: its time was not kept: %v", rel, info.ModTime())
+		}
+	}
+	// The folder has compiled now (its fingerprints are there): it is Cargo's, and nothing more is put there.
+	put(in("build", "serde", "eeeeeeeeeeeeeeee", "out", "libserde-eeeeeeeeeeeeeeee.rlib")...)
+	seed(release, p("lock"))
+	if exists(filepath.Join(release, "build", "serde", "eeeeeeeeeeeeeeee")) {
+		t.Error("a build folder that had compiled something was given more")
+	}
+}
+
+// Cargo 1.100's profile folder has no deps; its lock file marks it. Its working folder, build, is still not a
+// product, and the files beside it are still the copies Cargo makes.
+func TestAProfileFolderWithoutDepsIsStillCargos(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"release/.cargo-lock", "release/app", "release/examples/demo", "release/build/app/0123456789abcdef/out/app-0123456789abcdef", "made/build/report.txt"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(rel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := fileEvidence(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, in := files["release/build/app/0123456789abcdef/out/app-0123456789abcdef"]; in {
+		t.Errorf("Cargo's working folder was recorded: %v", files)
+	}
+	if files["release/app"] != "a copy Cargo makes" || files["release/examples/demo"] != "a copy Cargo makes" {
+		t.Errorf("Cargo's copies were not read as copies: %v", files)
+	}
+	if got, _ := files["made/build/report.txt"].(string); got == "" || got == "a copy Cargo makes" {
+		t.Errorf("a step's own build folder was read as Cargo's: %v", files)
+	}
+}

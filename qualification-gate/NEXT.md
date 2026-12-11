@@ -28,8 +28,8 @@ What was done on 11 December, in the order it matters:
 3. The end-to-end tests run at once, except 45 that measure the machine or
    run real Cargo (`alone` in `src/e2e/harness_test.go`).
 4. The race is out of CI and kept as a tool. CI is five machines at once.
-5. Rust is pinned to 1.99.1 in CI. **The gate does not yet work properly on
-   Rust 1.100**: see step 2.
+5. Rust is pinned to 1.100.1, the latest, in CI. The gate reads Cargo
+   1.100's build layout and the one before it.
 
 ## Next steps, in order
 
@@ -39,27 +39,10 @@ What was done on 11 December, in the order it matters:
    minutes locally and 12 to 18 in CI. Read the run with
    `gh api repos/bogusyogi/rustright/actions/runs/<id>/jobs`.
 
-2. **Make the gate read Cargo 1.100's build layout.** This is the largest
-   open piece. Cargo 1.100 keeps what it compiles under
-   `build/<package>/<hash>/out`, with no `deps` and no `.fingerprint`
-   folder. On it every build passes, but:
-   - registry crates are compiled again for each build folder (the copying
-     in `seed()` in `broker.go` finds files by the old layout);
-   - the lab finds steps run again that nothing changed, after stray files,
-     a cancel and a killed runner.
-
-   Evidence: CI run 48700153262 (Rust 1.100.1): two `TestOnce` tests failed
-   on Windows and macOS, and the macOS lab had 68 findings in 12 seeds.
-   It needs Rust 1.100.1 on the machine that does the work. The owner was
-   about to provide the standalone installer
-   (`rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz` and its `.sha256`); the
-   1.99.1 one he uploaded was verified against its checksum and installed
-   under a prefix, then linked with `rustup toolchain link`. Do the same.
-   Start with the lab on 1.100.1 (`go run ./lab --gate <gate> --seeds 1-4
-   --events 8`): its findings are the work list. Also check `snap()` in
-   `src/lab/lab.go`, which reads `deps`, `build` and `examples`. Done when
-   the lab and every test are green on 1.100.1; then raise the pin in
-   `.github/workflows/consolidated-gate-qualification.yml`.
+2. **Done, 11 December: the gate reads Cargo 1.100's build layout** and
+   the one before it. CI runs Rust 1.100.1. `CROSS-CHECK.md` section 3 has
+   what changed and how it was checked. Every machine's installed gate must
+   be rebuilt from `main` to have it (and the doctest fix): `INSTALL.md`.
 
 3. **Resources, before large builds on the Dell and the Mac** (the Dell
    review, 1.6): admission on a job's measured peak of memory (the peak is
@@ -90,8 +73,8 @@ What was done on 11 December, in the order it matters:
 
 ## Waiting on the owner
 
-- **Merge first, or steps 2 and 3 first?** Recommended: merge first. Apps
-  pin Rust 1.99.1 until step 2 is done.
+- **Merge first, or steps 2 and 3 first?** Merged on 11 December; step 2 is
+  done. Apps can pin Rust 1.100.1 (Q4 in `CROSS-REPO.md`).
 - **HeardRight** (Q2): may its patch be pushed and HeardRight built through
   the gate? Its own rules ask for his express approval for both. The patch
   was never committed anywhere; it has to be written again from

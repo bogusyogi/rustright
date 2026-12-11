@@ -307,13 +307,14 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\tfor _, other := range either(isDir(filepath.Join(release, \".fingerprint\")), nil, others) {",
+    "old": "\tfor _, other := range either(hasCompiled(release), nil, others) {",
     "new": "\tfor _, other := range others {"
    }
   ],
   "where": "unit",
   "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled"
+   "TestAColdBuildFolderIsGivenWhatOthersCompiled",
+   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
   ]
  },
  {
@@ -2472,5 +2473,61 @@
    "TestACallThatNamesNoToolIsRustdocsUnlessItsSourceIsStandardInput"
   ],
   "why": "The Dell, 11 December 2026: on Rust 1.100.1 a doctest's compile reached the stand-in with no compiler named and was handed to rustdoc."
+ },
+ {
+  "name": "a-folder-of-package-folders-not-read-as-compiled",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\treturn isDir(filepath.Join(release, \".fingerprint\")) || len(found) > 0",
+    "new": "\treturn isDir(filepath.Join(release, \".fingerprint\")) || len(found) < 0"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
+  ]
+ },
+ {
+  "name": "package-folders-not-given",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tfor _, area := range either(isDir(filepath.Join(other, \".fingerprint\")), []string{\".fingerprint\", \"build\", \"deps\"}, []string{\"build\"}) {",
+    "new": "\t\tfor _, area := range either(isDir(filepath.Join(other, \".fingerprint\")), []string{\".fingerprint\", \"build\", \"deps\"}, []string{\"deps\"}) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
+  ]
+ },
+ {
+  "name": "a-file-of-a-packages-name-given",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tif (e.IsDir() && names[name]) || (i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], \"lib\")])) {",
+    "new": "\t\t\t\tif names[name] || (i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], \"lib\")])) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
+  ]
+ },
+ {
+  "name": "a-profile-folder-without-deps-not-cargos",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\treturn isDir(filepath.Join(dir, \"deps\")) || isFile(filepath.Join(dir, \".cargo-lock\")) || isFile(filepath.Join(dir, \".cargo-build-lock\"))",
+    "new": "\treturn isDir(filepath.Join(dir, \"deps\"))"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAProfileFolderWithoutDepsIsStillCargos"
+  ]
  }
 ]

@@ -25,7 +25,7 @@ list is enough.
 | Q1 | Which checks make up the floor every app must pass (R5)? | `gate-standard` as it is (the build-shape rules of `STANDARD.md`), with RightKit's own scans added by RightKit when it names them. |
 | Q2 | HeardRight first (A5): may its patch be pushed and HeardRight built through the gate? | Yes. It is the smallest real app and the patch already meets the standard. |
 | Q3 | One pass (lint while compiling) on for every app, or app by app? | On for every app as it is fitted: 13 to 21% less time measured, and the lint still fails the build. |
-| Q4 | One Rust release for every app (P2): which? | 1.99.1 now, pinned in each app's `rust-toolchain.toml` with `rustfmt` and `clippy`; the latest (1.100.1 today) as soon as the gate reads Cargo's new build layout (step 0 below), raised in every app together from then on. |
+| Q4 | One Rust release for every app (P2): which? | The latest, 1.100.1 on 11 December 2026, pinned in each app's `rust-toolchain.toml` with `rustfmt` and `clippy`, and raised in every app together from then on. The gate reads Cargo 1.100's build layout and the one before (step 0 below, done), so an app still on 1.99 builds meanwhile. |
 | Q5 | Dependencies brought to their latest versions in each app as it is fitted? | Yes, as its own commit in each app (`cargo update`, and a newer major version where one exists), through the gate like any other change. |
 | Q6 | Branch protection on each public repository (E1) and an administrator-only install on the Dell and the Mac (E3): who does them? | The owner: both need an administrator, which no agent is. |
 | Q7 | The gate's line cap for the merge to `main`. | 7,450 (the source is 7,321 lines after the fixes to the Dell review of 11 December); Gemini held 7,100 before those fixes existed. |
@@ -35,7 +35,7 @@ is checked by something that already exists.
 
 | Step | What | Items | Done when |
 |---|---|---|---|
-| 0 | The gate reads Cargo 1.100's build layout. On 1.100.1 every build passes, but registry crates are compiled again for each build folder and some steps run again that nothing changed (CI run 48700153262; `CROSS-CHECK.md` section 3). Needs Rust 1.100.1 on the machine that does the work. | this repository | the lab and every test green on 1.100.1; the workflow's pin raised |
+| 0 | **Done, 11 December.** The gate reads Cargo 1.100's build layout and the one before it (`CROSS-CHECK.md` section 3). A machine's installed gate must be rebuilt from `main` to have it. | this repository | the lab and every test green on 1.100.1 and on 1.99.1; the workflow's pin raised to 1.100.1 |
 | 0b | Resources, from the Dell review (1.6): admission on a job's measured peak of memory, a floor of free disk, and a raised open-file limit for builds, as the old broker had. Before large builds are trusted on the Dell and the Mac. | this repository | each has a test; the Mac's 11 October case (two large builds at once) is refused admission |
 | 1 | Merge the gate to rustright `main`; its dispatch-only workflow replaces the push workflow | section 3, first row | `gate ci . --to ci` on `main` is green |
 | 2 | The Dell and the Mac run the merged gate, with the floor pinned | H1, H2, H3 | `gate doctor` clean on each; the race at 80% recorded |

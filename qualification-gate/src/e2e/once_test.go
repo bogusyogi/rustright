@@ -116,16 +116,19 @@ func sorted(names []string) string {
 	return fmt.Sprint(out)
 }
 
+// depsNamed is the compiled files of that name in a build folder, as paths below its release folder: in deps
+// until Cargo 1.100, and in build/<package>/<hash>/out since.
 func depsNamed(t *testing.T, target, prefix, suffix string) (names []string) {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(target, "release", "deps"))
-	if err != nil {
-		t.Fatal(err)
+	release := filepath.Join(target, "release")
+	old, _ := filepath.Glob(filepath.Join(release, "deps", prefix+"*"+suffix))
+	since, _ := filepath.Glob(filepath.Join(release, "build", "*", "*", "out", prefix+"*"+suffix))
+	for _, path := range append(old, since...) {
+		rel, _ := filepath.Rel(release, path)
+		names = append(names, rel)
 	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), prefix) && strings.HasSuffix(e.Name(), suffix) {
-			names = append(names, e.Name())
-		}
+	if len(old)+len(since) == 0 && !exists(filepath.Join(release, "deps")) && !exists(filepath.Join(release, "build")) {
+		t.Fatalf("%s holds nothing Cargo compiled", release)
 	}
 	return names
 }
@@ -145,8 +148,8 @@ func TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother(t *testing.T) 
 	if len(unit) != 1 {
 		t.Fatalf("the first folder's vend_a: %v", unit)
 	}
-	here, err1 := os.Stat(filepath.Join(first, "release", "deps", unit[0]))
-	there, err2 := os.Stat(filepath.Join(second, "release", "deps", unit[0]))
+	here, err1 := os.Stat(filepath.Join(first, "release", unit[0]))
+	there, err2 := os.Stat(filepath.Join(second, "release", unit[0]))
 	if err1 != nil || err2 != nil || here.Size() != there.Size() || !here.ModTime().Equal(there.ModTime()) {
 		t.Fatalf("a copy keeps the time of what it copies: %v %v %v %v", here, err1, there, err2)
 	}
@@ -217,8 +220,12 @@ func TestOnceAFolderThatHasCompiledIsCargosAndIsGivenNothing(t *testing.T) {
 	cargoBuilt(t, b, "one")
 	second, _ := cargoBuilt(t, b, "two")
 	// Something lands in the first folder that the lock file names. The second has compiled: nothing is copied.
-	planted := "libvend_a-0000000000000000.rlib"
-	if err := os.WriteFile(filepath.Join(filepath.Dir(second), "one", "release", "deps", planted), []byte("not a library\n"), 0o644); err != nil {
+	held := depsNamed(t, filepath.Join(filepath.Dir(second), "one"), "libvend_a-", ".rlib")
+	if len(held) != 1 {
+		t.Fatalf("the first folder's vend_a: %v", held)
+	}
+	planted := filepath.Join(filepath.Dir(held[0]), "libvend_a-0000000000000000.rlib") // beside the real one
+	if err := os.WriteFile(filepath.Join(filepath.Dir(second), "one", "release", planted), []byte("not a library\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	b.write("two/src/lib.rs", "pub fn f() -> u32 {\n    vend_a::a() + 1\n}\n")
@@ -226,7 +233,7 @@ func TestOnceAFolderThatHasCompiledIsCargosAndIsGivenNothing(t *testing.T) {
 	if _, compiled := cargoBuilt(t, b, "two"); fmt.Sprint(compiled) != "[two]" {
 		t.Fatalf("after an edit to two, Cargo compiled: %v", compiled)
 	}
-	if exists(filepath.Join(second, "release", "deps", planted)) {
+	if exists(filepath.Join(second, "release", planted)) {
 		t.Fatal("a folder that has compiled was given a file from another")
 	}
 }

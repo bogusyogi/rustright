@@ -39,8 +39,19 @@ func TestWroteIsWhatChangedOnTheDiskNamedByCrate(t *testing.T) {
 		"examples/show-0123456789abcdef.d":                  {3, 3},
 		"deps/libfour-0123456789abcdef.some.unknown.suffix": {3, 3},
 	}
+	// and as Cargo 1.100 lays a folder out: each package's files under build/<package>/<hash>
+	for rel, s := range map[string]stamp{
+		"build/five/0123456789abcdef/out/libfive-0123456789abcdef.rlib": {4, 4},
+		"build/five/0123456789abcdef/out/build_script_build":            {4, 4},
+		"build/five/0123456789abcdef/run/output":                        {4, 4},
+		"build/five/0123456789abcdef/fingerprint/lib-five.json":         {4, 4},
+		"build/six-pack/0123456789abcdef/out/six_pack-0123456789abcdef": {4, 4},
+	} {
+		after[rel] = s
+	}
 	got := wrote(before, after)
-	want := units{{"deps", "two", "rmeta"}: true, {"deps", "app", "program"}: true, {"build", "three", "script"}: true,
+	want := units{{"deps", "five", "rlib"}: true, {"build", "five", "script"}: true, {"build", "five", "ran"}: true, {"deps", "six_pack", "program"}: true,
+		{"deps", "two", "rmeta"}: true, {"deps", "app", "program"}: true, {"build", "three", "script"}: true,
 		{"build", "three", "ran"}: true, {"examples", "show", "d"}: true}
 	if len(got) != len(want) {
 		t.Fatalf("wrote: %v, want %v", got.list(), want.list())

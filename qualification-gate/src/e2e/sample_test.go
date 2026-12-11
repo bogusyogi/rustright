@@ -218,7 +218,8 @@ func TestSampleASecondCommitForABusyWorkspaceQueuesAndRunsAfter(t *testing.T) {
 
 func TestSampleCodeRightsStepListBefore928dc407HasItsTestsRefused(t *testing.T) {
 	// A plain release build after `cargo test --no-run` rebuilds the cdylib without its dev-dependency's
-	// feature, so the tests would compile it again.
+	// feature, so the tests would compile it again. That holds until Cargo 1.100, where both builds of the cdylib
+	// wrote one file in deps; since then each has a folder of its own, nothing is compiled again, and the list passes.
 	s := newSampleBox(t)
 	s.cfg["workspaces"].([]any)[0].(map[string]any)["build"] = []any{"cargo build --workspace --locked --release"}
 	s.writeConfig(s.cfg)
@@ -227,6 +228,12 @@ func TestSampleCodeRightsStepListBefore928dc407HasItsTestsRefused(t *testing.T) 
 	done := s.result(t, s.oneJob(t, "main"))
 	test := stepNamed(done, "test:1")
 	tail, _ := test["tail"].(string)
+	if !exists(filepath.Join(done["target"].(string), "release", "deps")) {
+		if done["status"] != "pass" || test["status"] != "pass" {
+			t.Fatalf("CodeRight's old step list, with a folder for each build of the cdylib: %v", done)
+		}
+		return
+	}
 	if done["status"] != "fail" || test["status"] != "fail" || !strings.Contains(tail, "this test step tried to compile Rust") || !strings.Contains(tail, "shell") {
 		t.Fatalf("CodeRight's old step list: %v", done)
 	}

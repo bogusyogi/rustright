@@ -137,7 +137,7 @@ func fileEvidence(root string, content bool) (M, error) {
 		// Not products: the gate's marker, and Cargo's own: its working folders (deps, and build, incremental
 		// and .fingerprint beside it), its scratch folder for tests, its --timings report, its note of the compiler.
 		if name := info.Name(); !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings" || name == "deps" ||
-			((name == "build" || name == "incremental" || name == ".fingerprint") && isDir(filepath.Join(filepath.Dir(path), "deps")))) {
+			((name == "build" || name == "incremental" || name == ".fingerprint") && cargoFolder(filepath.Dir(path)))) {
 			return filepath.SkipDir
 		}
 		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {
@@ -164,7 +164,7 @@ func fileEvidence(root string, content bool) (M, error) {
 // deps and in examples, need only be there (rustright#5). An older gate's
 // record holds Cargo's working files by size, time and mode; it still reads.
 func fileStamp(path, rel string, info os.FileInfo) string {
-	if dir := filepath.Dir(path); isDir(filepath.Join(dir, "deps")) || (filepath.Base(dir) == "examples" && isDir(filepath.Join(dir, "..", "deps"))) {
+	if dir := filepath.Dir(path); cargoFolder(dir) || (filepath.Base(dir) == "examples" && cargoFolder(filepath.Dir(dir))) {
 		return "a copy Cargo makes"
 	}
 	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
@@ -174,6 +174,12 @@ func fileStamp(path, rel string, info os.FileInfo) string {
 		}
 	}
 	return stamp + ":" + fileDigest(path)
+}
+
+// cargoFolder says whether dir is a folder Cargo builds a profile in: it has deps (until Cargo 1.100), or Cargo's
+// own lock for the folder (every version; 1.100 has no deps).
+func cargoFolder(dir string) bool {
+	return isDir(filepath.Join(dir, "deps")) || isFile(filepath.Join(dir, ".cargo-lock")) || isFile(filepath.Join(dir, ".cargo-build-lock"))
 }
 
 func fileDigest(path string) string {

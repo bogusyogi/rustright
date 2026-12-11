@@ -210,6 +210,15 @@ func onDisk(target string) map[string]fileSeen {
 			seen[strings.TrimPrefix(folder+"/"+e.Name(), "/")] = fileSeen{info.Size(), info.ModTime().UnixNano(), hex.EncodeToString(sum[:])}
 		}
 	}
+	// Cargo 1.100 and later keep what the compiler writes under build/<package>/<hash>/out: read as deps was.
+	since, _ := filepath.Glob(filepath.Join(release, "build", "*", "*", "out", "*"))
+	for _, path := range since {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			raw, _ := os.ReadFile(path)
+			sum := sha256.Sum256(raw)
+			seen["deps/"+filepath.Base(path)] = fileSeen{info.Size(), info.ModTime().UnixNano(), hex.EncodeToString(sum[:])}
+		}
+	}
 	return seen
 }
 

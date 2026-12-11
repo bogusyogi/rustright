@@ -117,12 +117,18 @@ func seed(release, cwd string) {
 			names[strings.ReplaceAll(m[1], "-", "_")] = true
 		}
 	}
-	wanted := func(other, area string) (out []string) {
-		entries, _ := os.ReadDir(filepath.Join(other, area))
-		for _, e := range entries {
-			name := strings.ReplaceAll(e.Name(), "-", "_")
-			if i := strings.LastIndex(name, "_"); i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], "lib")]) {
-				out = append(out, e.Name())
+	// What of another folder the workspace's lock file names, as (area, name). Until Cargo 1.100 a folder held
+	// every crate's files side by side, named crate-hash, in deps, build and .fingerprint. Since 1.100 each
+	// package has a folder of its own, build/<package>, with everything of it inside.
+	wanted := func(other string) (out [][2]string) {
+		for _, area := range either(isDir(filepath.Join(other, ".fingerprint")), []string{".fingerprint", "build", "deps"}, []string{"build"}) {
+			entries, _ := os.ReadDir(filepath.Join(other, area))
+			for _, e := range entries {
+				name := strings.ReplaceAll(e.Name(), "-", "_")
+				i := strings.LastIndex(name, "_")
+				if (e.IsDir() && names[name]) || (i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], "lib")])) {
+					out = append(out, [2]string{area, e.Name()})
+				}
 			}
 		}
 		return out
@@ -137,24 +143,29 @@ func seed(release, cwd string) {
 		inUse[held(job)] = true
 	}
 	others, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
-	sort.SliceStable(others, func(a, b int) bool { return len(wanted(others[a], "deps")) > len(wanted(others[b], "deps")) })
-	for _, other := range either(isDir(filepath.Join(release, ".fingerprint")), nil, others) {
+	sort.SliceStable(others, func(a, b int) bool { return len(wanted(others[a])) > len(wanted(others[b])) })
+	for _, other := range either(hasCompiled(release), nil, others) {
 		ws := filepath.Dir(other)
-		if other == release || !isDir(filepath.Join(other, ".fingerprint")) {
+		if other == release || !hasCompiled(other) {
 			continue
 		}
 		done, free, locks := cargoLocked(other)
 		if !free || (!locks && inUse[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]) {
 			continue // not from a folder Cargo is writing to now, nor from a running job's whose Cargo could not be held off
 		}
-		for _, area := range []string{".fingerprint", "build", "deps"} {
-			for _, name := range wanted(other, area) {
-				_ = copyTree(filepath.Join(other, area, name), filepath.Join(release, area, name))
-			}
+		for _, it := range wanted(other) {
+			_ = copyTree(filepath.Join(other, it[0], it[1]), filepath.Join(release, it[0], it[1]))
 		}
 		done()
 		return // the one that holds the most of what the workspace needs, and only that one
 	}
+}
+
+// hasCompiled says whether Cargo has compiled anything in a build folder's profile folder: its fingerprints are
+// there, in .fingerprint until Cargo 1.100 and in build/<package>/<hash>/fingerprint since.
+func hasCompiled(release string) bool {
+	found, _ := filepath.Glob(filepath.Join(release, "build", "*", "*", "fingerprint"))
+	return isDir(filepath.Join(release, ".fingerprint")) || len(found) > 0
 }
 
 // cargoLocked takes, as Cargo takes them, the locks Cargo keeps in a build folder (their names have changed between
@@ -817,9 +828,12 @@ func nextJob(running []M) string {
 	if busy[""] {
 		return ""
 	}
-	warm, _ := filepath.Glob(p("builds", "*", "target", "*", "release", ".fingerprint"))
+	warm, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
 	idle := slices.ContainsFunc(warm, func(dir string) bool { // a build folder that has compiled, and no job uses now
-		ws := filepath.Dir(filepath.Dir(dir))
+		ws := filepath.Dir(dir)
+		if !hasCompiled(dir) {
+			return false
+		}
 		return !busy[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]
 	})
 	for _, id := range namesIn(p("queue"), ".json") {

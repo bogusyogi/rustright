@@ -50,10 +50,11 @@ import (
 var shimSource []byte
 
 var (
-	exe    = map[bool]string{true: ".exe", false: ""}[runtime.GOOS == "windows"]
-	hashed = regexp.MustCompile(`^(?:lib)?([A-Za-z0-9_]+)-[0-9a-f]{16}(\..+)?$`)
-	ran    = map[string]bool{"out": true, "output": true, "stderr": true, "invoked.timestamp": true, "root-output": true}
-	final  = map[string]bool{"": true, ".rlib": true, ".rmeta": true, ".d": true, ".so": true, ".dylib": true, ".dll": true, ".exe": true,
+	exe      = map[bool]string{true: ".exe", false: ""}[runtime.GOOS == "windows"]
+	unitHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	hashed   = regexp.MustCompile(`^(?:lib)?([A-Za-z0-9_]+)-[0-9a-f]{16}(\..+)?$`)
+	ran      = map[string]bool{"out": true, "output": true, "stderr": true, "invoked.timestamp": true, "root-output": true}
+	final    = map[string]bool{"": true, ".rlib": true, ".rmeta": true, ".d": true, ".so": true, ".dylib": true, ".dll": true, ".exe": true,
 		".pdb": true, ".lib": true, ".a": true, ".dll.lib": true, ".dll.exp": true}
 	// What a caller's shell may hold that must not change a build (the referee never has them).
 	clean = map[string]bool{"RUSTFLAGS": true, "RUSTDOCFLAGS": true, "RUSTC": true, "RUSTC_WRAPPER": true, "RUSTC_WORKSPACE_WRAPPER": true,
@@ -70,6 +71,13 @@ type done struct {
 }
 
 func (d done) both() string { return d.out + d.err }
+
+func either[T any](when bool, a, b T) T {
+	if when {
+		return a
+	}
+	return b
+}
 
 func tail(s string, n int) string {
 	if len(s) > n {
@@ -311,6 +319,21 @@ func wrote(before, after map[string]stamp) units {
 		}
 		parts := strings.Split(rel, "/")
 		if len(parts) < 2 {
+			continue
+		}
+		// Cargo 1.100 and later: build/<package>/<hash>/out holds what the compiler wrote for the package's
+		// crates and its build script, and run what the script wrote when it ran.
+		if parts[0] == "build" && len(parts) >= 5 && unitHash.MatchString(parts[2]) {
+			file := parts[len(parts)-1]
+			named := hashed.FindStringSubmatch(file)
+			switch {
+			case parts[3] == "run" && ran[parts[4]]:
+				out[unit{"build", strings.ReplaceAll(parts[1], "-", "_"), "ran"}] = true
+			case parts[3] == "out" && len(parts) == 5 && strings.HasPrefix(file, "build_script_build"):
+				out[unit{"build", strings.ReplaceAll(parts[1], "-", "_"), "script"}] = true
+			case parts[3] == "out" && len(parts) == 5 && named != nil && final[named[2]]:
+				out[unit{"deps", named[1], either(named[2] == "", "program", strings.TrimPrefix(named[2], "."))}] = true
+			}
 			continue
 		}
 		named := hashed.FindStringSubmatch(parts[1])
@@ -705,7 +728,7 @@ func (l *lab) seen(d done, reply map[string]any, jobs []map[string]any, before m
 			l.found("compiled-twice", "a registry crate was compiled twice in one request: %v", key)
 		} else if len(cold) > 0 && len(before) > 0 {
 			for rel := range held {
-				if strings.HasPrefix(rel, "deps/lib"+start.crate+start.unit+".") {
+				if strings.HasPrefix(rel[strings.LastIndex(rel, "/")+1:], "lib"+start.crate+start.unit+".") {
 					l.found("compiled-what-was-there", "%v was compiled for a build folder that had compiled nothing (%v), while another held it", key, cold)
 					break
 				}
