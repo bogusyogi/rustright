@@ -2,3 +2,10 @@ __pycache__/
 *.pyc
 /qualification-gate/src/gate
 /qualification-gate/src/gate.exe
+# Written at the repository's root by the tools an agent's checkout runs (Legion, RightKit, pnpm, Cargo). Not the
+# gate's: without this every gate built in such a checkout says "with changes not committed" (Go counts untracked
+# files). Anchored to the root, so a stray file in the gate's own folders still shows.
+/.legion/
+/.rightkit/
+/node_modules/
+/target/
