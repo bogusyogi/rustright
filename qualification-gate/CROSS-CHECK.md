@@ -296,8 +296,9 @@ own branch. Read from commit subjects and the code they name; not run here.
   - *The lab stays*: plain Cargo there is the referee that says what should
     have been compiled, and it runs only when the gate's own source
     changes. On Windows it is halved between two machines.
-  - *CI is five machines at once* (Windows: tests, lab 1-6, lab 7-12;
-    macOS: tests, lab), where it was one machine a system doing everything
+  - *CI is six machines at once* (tests, lab 1-6 and lab 7-12 on each of
+    Windows and macOS; five until 11 December, when the macOS lab on one
+    machine was the longest job at 20 to 24 minutes), where it was one machine a system doing everything
     in turn for 45 to 65 minutes. The first green run on that layout,
     48702356674 at `82d7005` (Rust 1.99.1, Go 1.27.5, the tests at once),
     took 18 minutes: Windows tests 14, the two Windows labs 11 and 13,

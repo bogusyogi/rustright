@@ -6,85 +6,57 @@ one writer on it at a time. The owner is Adrian; he reads on a phone, in IST.
 
 ## State
 
-- **Tip `2b0277a`.** The gate's source last changed at `bc616c8`; the commit
-  after it touches the test harness and documents only.
-- **CI is green at `bc616c8`** on Windows and macOS: run 48705674670, 12
-  minutes. The run before it, 48702356674 at `82d7005`, was the first green
-  one on the split layout.
-- **All 170 mutations are caught** (`go run ./selfcheck mutations` in
-  `qualification-gate/src`).
-- **The gate passes on its own repository** (`gate ci . --to ci` at
-  `bc616c8`). Not rerun at `2b0277a`: do that first (step 1 below).
-- **Not merged to `main`.** Not installed on the Dell or the Mac. Nothing has
-  been changed in any other repository.
+Reconciled with `CROSS-REPO.md` on 11 December, 14:15 IST. Where the two
+differ, that is a mistake: fix both.
 
-What was done on 11 December, in the order it matters:
-
-1. The lab and the race are Go (`src/lab`, `src/bench`). No Python is left.
-2. A review from the Dell of `9c854ca` found real defects; every finding was
-   checked and the true ones fixed, each with a test that failed first.
-   `CROSS-CHECK.md` section 3 has the table. The biggest: cache keys named
-   neither the repository nor the toolchain.
-3. The end-to-end tests run at once, except 45 that measure the machine or
-   run real Cargo (`alone` in `src/e2e/harness_test.go`).
-4. The race is out of CI and kept as a tool. CI is five machines at once.
-5. Rust is pinned to 1.100.1, the latest, in CI. The gate reads Cargo
-   1.100's build layout and the one before it.
+- **`main` is the only branch.** Tip `220eb1a` when this was written.
+- **CI is green at `220eb1a`** on Windows and macOS, Rust 1.100.1: run
+  48742796425, 24 minutes. The run before it, 48736309507 at `bdb6236`,
+  was the first green one on Cargo 1.100's build layout.
+- **The gate reads Cargo 1.100's build layout and the one before it.**
+  Every test and the lab were also run on Rust 1.99.1 on the cloud machine.
+- **Mutations: 175.** The last complete pass caught all 170 there were then
+  (before the Cargo 1.100 change). Since then: the five new ones are
+  caught; a pass on the changed source was stopped after 35 when it found
+  one not caught (the ranking in `seed()`), which was fixed at `220eb1a`
+  and is caught again. **A complete pass at the tip has not been run.**
+- **The gate passes on its own repository** at `220eb1a`
+  (`gate ci . --to ci`).
+- **The source is 7,368 lines** (`wc -l` on the non-test Go files in
+  `src`), under a limit of 7,450.
+- **Not installed on the Dell or the Mac** from `main`. The Dell has an
+  older build. Nothing has been changed in any other repository.
+- **HeardRight's patch does not exist.** It was written on 10 December and
+  never committed anywhere. It has to be written again.
 
 ## Next steps, in order
 
-1. **Run the gate on itself at the tip and let it start CI.** From the
-   repository's root, with a gate built from the tip:
-   `GATE_HOME=<a folder of its own> <gate> ci . --to ci`. Expect about four
-   minutes locally and 12 to 18 in CI. Read the run with
-   `gh api repos/bogusyogi/rustright/actions/runs/<id>/jobs`.
+The order is `CROSS-REPO.md`'s ("Start here", order of work). In this
+repository:
 
-2. **Done, 11 December: the gate reads Cargo 1.100's build layout** and
-   the one before it. CI runs Rust 1.100.1. `CROSS-CHECK.md` section 3 has
-   what changed and how it was checked. Every machine's installed gate must
-   be rebuilt from `main` to have it (and the doctest fix): `INSTALL.md`.
-
-3. **Resources, before large builds on the Dell and the Mac** (the Dell
-   review, 1.6): admission on a job's measured peak of memory (the peak is
-   already sampled in `broker.go` and thrown away), a floor of free disk,
-   and a raised open-file limit for the steps the gate starts. The old
-   broker had all three. Also 1.8: a way to recover from an unreadable test
-   record without deleting it by hand.
-
-4. **Fewer `git` starts on a request.** The gate starts 47 `git` programs
-   for a two-workspace request. On Windows that is about a second before
-   the first job, and it is why two small requests out of 180 tied with
-   plain Cargo. Recorded in `QUALIFICATION-CLAUDE.md`, "Where the gate's
-   fixed time goes".
-
-5. **Gemini's second look** at the gate's source (rustright#15). The last
-   note there asks it to review `bc616c8` or later and to look hardest at
-   `context` and `toolchainDir` in `config.go`. No reply yet.
-
-6. **The merge to `main`, then the cross-repository work.**
-   `CROSS-REPO.md` opens with "Start here": the rulings the owner still has
-   to give (Q1 to Q7) and the order of work. `main` was fast-forwarded
-   to this branch on 11 December (`269e4e6`). The two other branches can
-   be deleted: Gemini's audit (`BUILD-AND-CI-AUDIT.md`) is in this folder
-   unchanged and its other documents are older copies of the ones here;
-   the three documents that existed only on the GPT branch are in
-   `archive/gpt/`. The code on those two branches is not kept anywhere
-   else: tag their tips first if it should be.
+1. **A complete mutation pass at the tip** (about 50 minutes on two cores;
+   CI runs only three).
+2. **Resources** (step 0b there): admission on a job's measured peak of
+   memory, with a cautious figure for a workspace never built before; a
+   floor of free disk; a raised open-file limit. Also a way to recover from
+   an unreadable test record without deleting it by hand (the Dell review,
+   1.8).
+3. **What the two reviews of 11 December found** (GPT's and Gemini's;
+   `CROSS-REPO.md`, "The reviews of 11 December"): each waits for the
+   owner's ruling before anything is built.
+4. **Fewer `git` starts on a request** (47 for a two-workspace request;
+   `QUALIFICATION-CLAUDE.md`, "Where the gate's fixed time goes").
+5. **Gemini's second look** at the source (rustright#15): no reply. Its
+   review of the plan on 11 December read the source at `main`.
 
 ## Waiting on the owner
 
-- **Merge first, or steps 2 and 3 first?** Merged on 11 December; step 2 is
-  done. Apps can pin Rust 1.100.1 (Q4 in `CROSS-REPO.md`).
-- **HeardRight** (Q2): may its patch be pushed and HeardRight built through
-  the gate? Its own rules ask for his express approval for both. The patch
-  was never committed anywhere; it has to be written again from
-  `STANDARD.md` (a `gate.json` with `reads` on every check and step, the
-  standard's check named, Cargo's default release profile) and checked with
-  `gate-standard` until it says "app standard: met".
-- **The line cap** (Q7): the gate is 7,321 lines under a limit of 7,450;
-  Gemini held 7,100 before the review's fixes existed.
+- **Q1 to Q7** in `CROSS-REPO.md`, and the rulings the two reviews ask for.
+- **HeardRight** (Q2): its own rules ask for his express approval to push
+  to it and to build it. The patch is written again first, from
+  `STANDARD.md`, and checked with `gate-standard`.
 - **"Update all dependencies"**: done in this repository. Whether he meant
-  the app repositories too was asked and not answered.
+  the app repositories too was asked and not answered (Q5).
 
 ## How to check the gate
 
@@ -94,7 +66,7 @@ All from `qualification-gate/src`:
 |---|---|---|
 | Class A | `go run -buildvcs=false ./selfcheck` | three lines, each "pass" |
 | Every test | `go test -count=1 -timeout 45m ./...` | about 4.5 minutes on two cores |
-| Every mutation | `go run ./selfcheck mutations` | about 25 minutes; "every fix and ruling is held by its test" |
+| Every mutation | `go run ./selfcheck mutations` | about 50 minutes on two cores; "every fix and ruling is held by its test" |
 | The lab | `go run ./lab --gate <gate> --seeds 1-12 --events 10` | "findings 0" |
 | The race (ad hoc) | `go run ./bench --gate <gate> --sides ci,plain` | the gate faster on every request |
 

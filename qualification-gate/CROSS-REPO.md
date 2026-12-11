@@ -11,11 +11,14 @@ read of every CI run in rightkit and rustright on 10 December.
 
 ## Start here
 
-**State on 11 December.** The gate, on `main` since 11 December (it was `qualification/claude`), is the one to
-merge: every test, the lab, the race and all 162 mutations pass on Linux,
-Windows and macOS (`CROSS-CHECK.md` section 3 has the runs). What is still
-outside it: Gemini's second look at two changes (rustright#15), and the
-Dell and the Mac running it. Neither blocks the rulings below.
+**State on 11 December, 14:15 IST** (reconciled with `NEXT.md`, which has
+the detail). The gate is on `main`, the only branch. CI is green at
+`220eb1a` on Windows and macOS on Rust 1.100.1 (run 48742796425). Open in
+this repository: a complete mutation pass at the tip (175 mutations; the
+last complete pass was of 170), the resource limits (step 0b), and what
+the two reviews of 11 December found (below). The gate is not installed
+from `main` on the Dell or the Mac. HeardRight's patch does not exist and
+has to be written again. Nothing has been done in any other repository.
 
 **Rulings the work waits for.** Each has a recommendation; a yes to the
 list is enough.
@@ -23,12 +26,12 @@ list is enough.
 | # | Question | Recommended |
 |---|---|---|
 | Q1 | Which checks make up the floor every app must pass (R5)? | `gate-standard` as it is (the build-shape rules of `STANDARD.md`), with RightKit's own scans added by RightKit when it names them. |
-| Q2 | HeardRight first (A5): may its patch be pushed and HeardRight built through the gate? | Yes. It is the smallest real app and the patch already meets the standard. |
+| Q2 | HeardRight first (A5): may its patch be pushed and HeardRight built through the gate? | Yes, as the first app. Its patch has to be written again first (it was never committed) and held to `gate-standard`; then one bounded trial on both machines. |
 | Q3 | One pass (lint while compiling) on for every app, or app by app? | On for every app as it is fitted: 13 to 21% less time measured, and the lint still fails the build. |
 | Q4 | One Rust release for every app (P2): which? | The latest, 1.100.1 on 11 December 2026, pinned in each app's `rust-toolchain.toml` with `rustfmt` and `clippy`, and raised in every app together from then on. The gate reads Cargo 1.100's build layout and the one before (step 0 below, done), so an app still on 1.99 builds meanwhile. |
 | Q5 | Dependencies brought to their latest versions in each app as it is fitted? | Yes, as its own commit in each app (`cargo update`, and a newer major version where one exists), through the gate like any other change. |
 | Q6 | Branch protection on each public repository (E1) and an administrator-only install on the Dell and the Mac (E3): who does them? | The owner: both need an administrator, which no agent is. |
-| Q7 | The gate's line cap for the merge to `main`. | 7,450 (the source is 7,321 lines after the fixes to the Dell review of 11 December); Gemini held 7,100 before those fixes existed. |
+| Q7 | The gate's line cap for the merge to `main`. | 7,450 for now: the source is 7,368 lines, 82 under it. Step 0b will not fit in 82 lines, so the cap is set again when 0b lands, by what 0b needed. |
 
 **Order of work.** Each step is one pull request or one machine, and each
 is checked by something that already exists.
@@ -37,12 +40,12 @@ is checked by something that already exists.
 |---|---|---|---|
 | 0 | **Done, 11 December.** The gate reads Cargo 1.100's build layout and the one before it (`CROSS-CHECK.md` section 3). A machine's installed gate must be rebuilt from `main` to have it. | this repository | the lab and every test green on 1.100.1 and on 1.99.1; the workflow's pin raised to 1.100.1 |
 | 0b | Resources, from the Dell review (1.6): admission on a job's measured peak of memory, a floor of free disk, and a raised open-file limit for builds, as the old broker had. Before large builds are trusted on the Dell and the Mac. | this repository | each has a test; the Mac's 11 October case (two large builds at once) is refused admission |
-| 1 | Merge the gate to rustright `main`; its dispatch-only workflow replaces the push workflow | section 3, first row | `gate ci . --to ci` on `main` is green |
-| 2 | The Dell and the Mac run the merged gate, with the floor pinned | H1, H2, H3 | `gate doctor` clean on each; the race at 80% recorded |
+| 1 | **Done, 11 December.** The gate is on rustright `main`, the only branch; its workflow starts only when the gate asks. | section 3, first row | `gate ci . --to ci` on `main` is green (run 48742796425) |
+| 2 | The Dell and the Mac run the gate from `main`. **The floor is not pinned yet**: a machine that pins it refuses every step list that does not name the standard check, which is every app until it is fitted, and this repository. | H1, H2 | `gate doctor` clean on each; the gate passes on this repository on each; the race at 80% recorded |
 | 3 | RightKit's door: three commands, no nonce, every stage to the Go gate, receipts retired, the floor named | R1 to R5 | an app reaches all three commands through `rightkit-gate` |
 | 4 | HeardRight fitted and built through the gate | A1 to A5 | `gate-standard` says met; first build, same again (nothing runs), one edit |
 | 5 | Every other app, one at a time, the same way | A1 to A4, section 3 | the same three for each |
-| 6 | Enforcement | E1, E2, E3 | a commit that fails Class A cannot merge, ship or be built outside the gate |
+| 6 | Enforcement, and the floor pinned on each machine once every app there names the standard check | E1, E2, E3, H3 | a commit that fails Class A cannot merge or ship; what "cannot be built outside the gate" can mean is one of the rulings below |
 | 7 | RightKit's clean-ups | R6 to R11 | each has its own check in the table |
 
 Steps 3 and 4 can start together. Step 5 waits for step 3 only where an app
@@ -54,6 +57,30 @@ plain Cargo; the same commit again 0.2 s against 4 s; a small edit 3 to 5 s
 against 5 to 7 s; a second repository's first build 14 s against 61 s.
 The race against plain Cargo was how that was established and is not part
 of any app's build; it leaves the gate's own CI after its next run.
+
+## The reviews of 11 December
+
+GPT and Gemini each reviewed this file, `STANDARD.md` and Gemini's audit
+against `main`. Both said: the gate compiles correctly, and the plan claims
+more than is built. What both found, checked against the source where it
+could be, and what each needs. Nothing here is built until the owner rules.
+
+| # | Finding | Checked | Needs |
+|---|---|---|---|
+| V1 | The floor is pinned too early (step 2). | True: `applyFloor` in `config.go`. | Fixed above: pinned last. |
+| V2 | `floor.json` and the gate's results are in `<GATE_HOME>`, which the account that builds can write; with no `floor.json` there is no floor. E2 and E3 rest on both. | True. | A ruling: the floor read from a folder only an administrator writes; `right-release` asks the gate itself, not a file. |
+| V3 | Clearing `RUSTC_WRAPPER` compiles outside the gate. | True, and written in `standin.go`. | A ruling: Gemini says call it a guard against accidents and rely on E1 and E2; GPT wants the operating system to stop it. |
+| V4 | The workflow is started on `main` with the commit as an input, so its check may not attach to a pull request's commit; anyone signed in can start it by hand. | Not checked. | A trial on a real pull request before E1 is claimed; if it fails, the workflow posts a status on the commit it checked out. |
+| V5 | `gate-standard` checks less than `STANDARD.md` says: that a toolchain file exists, not which release; the one named workflow, not every workflow; and it fails a repository with no Rust. | Not checked line by line. | The checker and the page made to agree (Q1). |
+| V6 | Resources: two first builds have no measured peak, so admission needs a cautious figure for an unknown workspace. | True; not built. | Step 0b. |
+| V7 | One pass (Q3): measured on the qualification app only. | True. | Once per app: a lint planted in each kind of target fails the build. |
+| V8 | Dependencies (Q5): newer major versions mixed into fitting an app hide which change broke it. | A judgement. | Compatible updates with the fitting; major versions each their own change. |
+| V9 | The installed gate cannot be told from another build: every one says 0.5.0. | True. | The commit built in and printed by `gate doctor`. |
+| V10 | If the gate breaks on a release day, `INSTALL.md` says unblock Cargo, which E2 then refuses to ship. | True as written. | A ruling: fix forward only (GPT), or the last good gate kept beside the new one (Gemini). |
+| V11 | Apps with no row here: Zapfast, Photocraft, Gridcraft, Ember, SellRight, and the private apps by name. RightPass already has a `gate.json`. RightKit's publish workflow has changed since R6 was written. | Not checked: other repositories. | Each named as fitted, or left out on the owner's word; R6 read again. |
+| V12 | Twelve fixes on the old branches were never brought over (`CROSS-CHECK.md` section 2). | True that they are listed there. | Each kept or dropped, in writing. |
+| V13 | The workflow builds the gate before its Class A runs. | True: the gate that runs Class A has to be built first. | Said plainly in the workflow, as the one exception. |
+| V14 | A rebuild nothing accounts for in a private repository is noted on a public issue with the repository's name, commit and crates. | True. | **Ruled, 11 December, 14:07 IST: not an issue.** The fault is the gate's; the note stays as it is. |
 
 ## 0. Enforcement that is not a file an agent can edit
 
@@ -102,7 +129,7 @@ standardisation I asked for."
 | A3 | `"ci": {"workflow": ..., "ref": ...}` in `gate.json`, and a workflow with no push or pull-request trigger that takes the commit as input. Public repositories only. | The third command. The owner: "no push will create a CI, but that has to be implemented first": the dispatch path is proven on a repository before its push trigger is removed. |
 | A4 | No step compiles twice: no `cargo check` beside clippy; no `cargo build` inside `b` and again in `build`; test steps pass `--lib --bins --tests` so they compile nothing. Where the owner's one-pass switch is on, no clippy step at all. | Measured: clippy is 38% of a first build and shares nothing with the compile. *(Gemini)* names playright's duplicated build and rightpass's clippy after two builds. |
 | A6 | The pinned Rust release and the dependencies at their latest (Q4, Q5): `rust-toolchain.toml` names the one release every app uses, with `rustfmt` and `clippy`; `cargo update` as its own commit. | The owner, 11 December: "are we on the latest rust version and latest version of every dependency? If not, update." A unit built by another compiler is not reused between apps (`STANDARD.md` P2). |
-| A5 | HeardRight: a patch for A1 and A2 was written on 10 December and not pushed (its AGENTS.md needs the owner's approval for pushes). Brought up to the standard as it is on 11 December (the floor entry in place of a copy of the check; Cargo's default release profile; `reads` on every check and step; a setup step with `reads` and `outputs`) and held to `gate-standard`: "app standard: met". Not built through the gate: a HeardRight build also needs the owner's approval. | Kept as a patch only; the owner has the file |
+| A5 | **The patch does not exist any more: it was never committed and has to be written again.** What it was: HeardRight: a patch for A1 and A2 was written on 10 December and not pushed (its AGENTS.md needs the owner's approval for pushes). Brought up to the standard as it is on 11 December (the floor entry in place of a copy of the check; Cargo's default release profile; `reads` on every check and step; a setup step with `reads` and `outputs`) and held to `gate-standard`: "app standard: met". Not built through the gate: a HeardRight build also needs the owner's approval. | To be written again |
 
 Candidates measured or proposed, not adopted: a faster linker on Windows
 (`lld-link`; no difference on the small qualification app here, 20 to 40% on
@@ -135,5 +162,6 @@ was not reachable from this session and is not verified here.
 Rulings changed or narrowed on 10 December that the register should carry:
 D10 (receipts trusted) superseded; D41 (80% of the cores) applies to the Dell
 and the Mac only; G6 and the receipt parts of R1 superseded; G10 extended (no
-owner-held lists at all); D15 unchanged, with each stop now noted on
-`bogusyogi/rustright`.
+owner-held lists at all); D15's stop superseded (`DECISIONS.md`, 10
+December, 23:05 to 23:16): a rebuild nothing accounts for is logged and
+noted on `bogusyogi/rustright`, and the build goes on.

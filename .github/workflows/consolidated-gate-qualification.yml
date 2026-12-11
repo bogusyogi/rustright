@@ -45,7 +45,8 @@ jobs:
           - {os: windows-latest, part: lab, seeds: 1-6}
           - {os: windows-latest, part: lab, seeds: 7-12}
           - {os: macos-latest, part: tests}
-          - {os: macos-latest, part: lab, seeds: 1-12}
+          - {os: macos-latest, part: lab, seeds: 1-6}
+          - {os: macos-latest, part: lab, seeds: 7-12}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     defaults:
