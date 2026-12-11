@@ -1,5 +1,19 @@
 # Contract audit (handoff item 4)
 
+> **11 December 2026: where the tests are now, and two rows that changed.**
+> The Python files this page names are gone. Every case is a Go test in
+> `src/e2e` under the same words; `CROSS-CHECK.md` section 3 has the table
+> of which class went to which file (G to `letgo`, `outside`, `core` and
+> others; F to `fixes`, `setup`, `once`, `native`; R to `regressions`), and
+> `sample-app/qualify.py` is `src/e2e/qualify_test.go`. "Mutation" is now
+> `go run ./selfcheck mutations` (`src/selfcheck/mutations.json`). Nothing
+> runs on a push: CI is started by `gate ci . --to ci`. The row "No GitHub
+> API, routing or workflow dispatch in the gate" no longer holds and is
+> marked below: since 10 December the third command starts a repository's
+> workflow through `gh` (`src/dispatch.go`), on the owner's ruling of that
+> day. The row on an unexpected rebuild follows `HANDOFF.md` as amended: it
+> is noted and the build goes on.
+
 Each line of the handoff's "Binding behavior" and "Owner acceptance", mapped to
 the tests that hold it. Test names are classes and methods in
 `acceptance/test_gate.py` (G), `acceptance/test_fixes.py` (F),
@@ -44,7 +58,7 @@ push. "Gap" means no executable evidence yet. Written 7 December 2026, at
 | No needless process starts, snapshots or repeated work | U `TestPlanningDoesNotStartAGitProcessPerCheck`; S (warm run compiles nothing) | |
 | Local `gate run`; hosted `gate ci`, same implementation, no resident daemons | R `test_direct_ci_does_not_start_services`; G `Consolidation.test_gate_ci_runs_one_request_to_its_end_with_a_gate_of_its_own`; F `OneAnswer.test_gate_ci_json_is_one_answer_given_when_every_job_has_ended` (RR-4) | |
 | Protected merge and release consume verified evidence | F `SignedReceipts` (five tests), `AcceptedByRightKit` (RightKit's own verifier on a real receipt) | Consumption is RightKit's (the separate migration). Nothing is protected before item 6 |
-| No GitHub API, routing or workflow dispatch in the gate | Structural: no such call in `src/` (searched 7 December); U `TestScopeNoDependencies` (standard library only) | |
+| ~~No GitHub API, routing or workflow dispatch in the gate~~ Superseded 10 December: `gate ci --to ci` starts the repository's own workflow through `gh` (`src/dispatch.go`; `TestRev5…` and `TestConsolidation…` in `src/e2e`). No other GitHub call. | Was: structural: no such call in `src/` (searched 7 December); U `TestScopeNoDependencies` (standard library only) | |
 | Line cap | U `TestScopeSize` (7,100) | |
 
 ## Owner acceptance: the five failure conditions

@@ -68,6 +68,7 @@ var (
 	setJob       = k32.NewProc("SetInformationJobObject")
 	assignJob    = k32.NewProc("AssignProcessToJobObject")
 	terminateJob = k32.NewProc("TerminateJobObject")
+	resumeProc   = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
 	lockFileEx   = k32.NewProc("LockFileEx")
 )
 
@@ -92,6 +93,7 @@ var _ [int(unsafe.Sizeof(extendedLimit{})) - 144]byte
 
 const (
 	createNewProcessGroup  = 0x00000200
+	createSuspended        = 0x00000004
 	detachedProcess        = 0x00000008
 	createNoWindow         = 0x08000000
 	createBreakawayFromJob = 0x01000000
@@ -146,7 +148,7 @@ func ownTree(c *exec.Cmd) *procTree {
 	if c.SysProcAttr == nil {
 		c.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	c.SysProcAttr.CreationFlags |= createNewProcessGroup
+	c.SysProcAttr.CreationFlags |= createNewProcessGroup | createSuspended // it runs once the job owns it
 	t := &procTree{}
 	if t.job, t.has = newJob(); !t.has {
 		c.Err = errors.New("the gate has no Job Object to own this command's process tree")
@@ -154,15 +156,22 @@ func ownTree(c *exec.Cmd) *procTree {
 	return t
 }
 
-// adopt puts the started command in the job. If that fails the command is
-// ended at once and false returned: it is not run where nothing owns its tree.
+// adopt puts the started, still suspended command in the job and lets it
+// run, so nothing it starts is outside the job (the review of 9c854ca, 1.3:
+// it was started running and put in the job a moment later). If that fails
+// the command is ended at once and false returned: it is not run where
+// nothing owns its tree.
 func (t *procTree) adopt(c *exec.Cmd) bool {
-	// PROCESS_SET_QUOTA | PROCESS_TERMINATE
-	h, err := syscall.OpenProcess(0x0100|0x0001, false, uint32(c.Process.Pid))
+	// PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME
+	h, err := syscall.OpenProcess(0x0100|0x0001|0x0800, false, uint32(c.Process.Pid))
 	if err == nil {
 		ok, _, _ := assignJob.Call(t.job, uintptr(h))
-		_ = syscall.CloseHandle(h)
+		status := uintptr(1)
 		if ok != 0 {
+			status, _, _ = resumeProc.Call(uintptr(h))
+		}
+		_ = syscall.CloseHandle(h)
+		if status == 0 {
 			return true
 		}
 	}
@@ -194,8 +203,10 @@ func ownershipMode() string {
 
 // On Windows the Job Object ends every child when the runner dies, so there
 // is no group left to find or end.
-func groupAlive(pid int) bool { return false }
-func endGroup(pid int)        {}
+func groupAlive(pid int) bool    { return false }
+func endGroup(pid int)           {}
+func bootID() string             { return "" } // nothing is ended by number here
+func leaderStart(pid int) string { return "" }
 
 // spawnDetached starts a process that keeps running if its parent dies.
 // The returned channel is closed when it exits.

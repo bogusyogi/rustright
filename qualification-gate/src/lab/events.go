@@ -249,12 +249,10 @@ func (l *lab) evCargoDamage() {
 	l.world.bump("app")
 	sha = l.commit("edit app", false)
 	l.referee(sha)
-	if got = l.ask(sha); !got.ok {
-		if !strings.Contains(why(got), "unexpected-rebuild") {
-			l.found("gate-failed", "%s", why(got))
-		}
+	if got = l.ask(sha); !got.ok { // the rebuild is noted, not stopped (the owner, 10 December): a failure is the gate's
+		l.found("gate-failed", "%s", why(got))
 		if got = l.ask(sha); !got.ok {
-			l.found("gate-failed-twice", "after the stop for the damaged folder: %s", why(got))
+			l.found("gate-failed-twice", "after the damaged folder: %s", why(got))
 			return
 		}
 	}

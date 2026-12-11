@@ -318,7 +318,9 @@ And: "the gate cap doesn't apply to you". What follows on this branch:
   `--nonce`, the install-time key folder, signed owner step lists and
   `GATE_OWNER_KEY` (6,890 lines of Go after, from 7,434; the cap is back to
   7,000). An owner list is still preferred over a commit's `gate.json`, and is
-  used unsigned. G6 and the receipt parts of R1 are superseded by this.
+  used unsigned. (Superseded later the same day by "No owner-held lists"
+  below: `<GATE_HOME>/owner/` and `GATE_OWNER_ONLY` are gone, and the source
+  follows that.) G6 and the receipt parts of R1 are superseded by this.
   Application release signing by a sealed package step (`signs`, `gate
   authorize --operation sign`) stays: it signs an application, not a build.
   RightKit's R2.2 consumer of the receipts has to be retired on RightKit's side

@@ -308,7 +308,17 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	base := p("builds", rkey, "ws", wsID)
 	src := filepath.Join(base, "src")
 	target := p("builds", rkey, "target", wsID)
-	_ = os.MkdirAll(target, 0o755)
+	// gate trim removes build folders nobody has used for weeks, under its lock, after seeing no job. A job
+	// that was started just after it looked waits here until it is done, and marks its own folder as used:
+	// trim does not take a folder away under a build (the review of 9c854ca, 1.4).
+	for retention := (&OsLock{path: workspaceRetentionLock()}); ; time.Sleep(100 * time.Millisecond) {
+		if retention.acquire() {
+			_ = os.MkdirAll(target, 0o755)
+			used(filepath.Join(target, ".gate-last-built.json"), base)
+			retention.release()
+			break
+		}
+	}
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.
 	moved := strings.TrimSpace(readText(filepath.Join(src, ".git", "HEAD"))) != sha
@@ -408,6 +418,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyTest && !failed {
 		id := str(job, "id")
 		marker := M{"id": id, "repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to, "started": now(), "runner_pid": os.Getpid()}
+		// Only once the tests are on record: giving the job's place back without that record would leave it in
+		// no lane while its tests run, and another job could then take the workspace (the review of 9c854ca, 1.7,
+		// asked for the place back either way; a machine that cannot write the record keeps the place instead).
 		if writeJSON(testingPath(id), marker) == nil {
 			giveBack()
 		}
@@ -415,7 +428,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		delete(testEnv, "CARGO_MAKEFLAGS")
 		delete(testEnv, "GATE_LEASE")
 		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, func(pid int) {
-			marker["step_pid"] = pid
+			marker["step_pid"], marker["boot"], marker["leader_start"] = pid, bootID(), leaderStart(pid)
 			_ = writeJSON(testingPath(id), marker)
 		})...)
 	} else {
@@ -599,7 +612,7 @@ func outcomeOf(result M) string {
 	case "fail":
 		for _, step := range objs(result["steps"]) {
 			if str(step, "status") == "fail" {
-				if strings.HasPrefix(str(step, "name"), "setup:") || str(step, "reason") == "unexpected-rebuild" {
+				if strings.HasPrefix(str(step, "name"), "setup:") {
 					return "infrastructure"
 				}
 				return "code-failure"
@@ -710,7 +723,7 @@ func runJob(jobID string) int {
 	}
 	notePid := func(pid int) {
 		if !given {
-			state["step_pid"] = pid
+			state["step_pid"], state["boot"], state["leader_start"] = pid, bootID(), leaderStart(pid)
 			_ = writeJSON(runningFile(jobID), state)
 		}
 	}
@@ -740,6 +753,17 @@ func runJob(jobID string) int {
 // Each job owns its workspace through the test stage.
 func held(job M) string { return str(job, "repo_key") + "\x00" + str(job, "workspace") }
 
+// stepGroup is the process group a dead runner's step left, if it is still
+// there and still the gate's own: recorded on this boot of the machine, and
+// led, while its leader lives, by the process that started then. A number
+// is given out again, after a restart and within one, and a group ended by
+// number alone could be anyone's.
+func stepGroup(state M) int {
+	pid, _ := num(state, "step_pid")
+	ours := func() bool { at := leaderStart(int(pid)); return at == "" || at == str(state, "leader_start") }
+	return either(pid > 0 && str(state, "boot") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)
+}
+
 // testsRunning settles test runs whose runner died, and returns the
 // workspaces whose tests are still running.
 func testsRunning() map[string]bool {
@@ -768,8 +792,8 @@ func testsRunning() map[string]bool {
 				return
 			}
 			if !isFile(p("jobs", id, "result.json")) {
-				if pid, ok := num(marker, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-					endGroup(int(pid))
+				if pid := stepGroup(marker); pid > 0 {
+					endGroup(pid)
 				}
 				if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
 					busy[held(marker)] = true
@@ -927,8 +951,8 @@ func settle() []M {
 			}
 			dropLeases(jobID)
 			reason := "the runner stopped while this job was running"
-			if pid, ok := num(state, "step_pid"); ok && pid > 0 && groupAlive(int(pid)) {
-				endGroup(int(pid))
+			if pid := stepGroup(state); pid > 0 {
+				endGroup(pid)
 				reason += "; what it left running was ended"
 			}
 			if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {

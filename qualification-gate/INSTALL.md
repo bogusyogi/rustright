@@ -24,6 +24,20 @@ grant (rustright#2) and the return install.
 > Application release signing by a package step (`RECEIPTS.md`, "Authority
 > inside a job") is unchanged.
 
+> **11 December 2026: do not follow the body of this page as written.** It
+> is the record of the 8 and 9 December installs, and several of its steps
+> name things the gate no longer has: `gate enrol`, `GATE_OWNER_ONLY`,
+> `GATE_OWNER_KEY`, the key folder and `-ldflags "-X main.keyDir=..."`. An
+> installer who runs them fails at `gate enrol`. What an install is today:
+> build the gate (`go build -trimpath -o <folder>/gate .` in
+> `qualification-gate/src`) and the standard's check (below) into a folder
+> only an administrator can write; set `GATE_HOME`; pin the floor (below);
+> `gate standin install`; `gh` signed in for the account the gate runs as;
+> start `gate serve` and `gate broker`; `gate doctor` must be clean. None of
+> the launchers' signing or owner-list settings are set. The page is
+> rewritten when the merged gate goes onto the Dell and the Mac
+> (`CROSS-REPO.md`, H1), from what that install shows.
+>
 > **11 December 2026: the standard check, and no Python.** The app standard's
 > check (`STANDARD.md`) is a Go program in this repository. To make it this
 > machine's floor, so that every step list that names

@@ -77,6 +77,21 @@ func ownershipMode() string { return "process group" }
 // groupAlive: is anything left in the process group that pid led?
 func groupAlive(pid int) bool { return pid > 1 && syscall.Kill(-pid, 0) == nil }
 
+// bootID names this boot of the machine.
+func bootID() string {
+	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		return strings.TrimSpace(string(raw))
+	}
+	out, _ := exec.Command("sysctl", "-n", "kern.boottime").Output()
+	return strings.TrimSpace(string(out))
+}
+
+// leaderStart is when process pid started, as ps gives it; "" once it has exited.
+func leaderStart(pid int) string {
+	out, _ := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	return strings.TrimSpace(string(out))
+}
+
 // endGroup ends whatever is left of that process group.
 func endGroup(pid int) {
 	if pid > 1 {

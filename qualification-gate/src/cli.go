@@ -580,6 +580,8 @@ func cmdCI(args []string) int {
 		eprint(err.Error())
 		return exitDown
 	}
+	watchStopSignals() // before Class A: a check this process has running is ended with it
+	endOnStop = true
 	reply := pipelineRun(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""))
 	if wantCI {
 		reply["to"] = "ci"
@@ -619,7 +621,6 @@ func cmdCI(args []string) int {
 	for _, j := range objs(reply["jobs"]) {
 		pending[str(j, "job")] = true
 	}
-	watchStopSignals()
 	scheduler := newScheduler()
 	worst := exitOK
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)

@@ -28,7 +28,7 @@ list is enough.
 | Q4 | One Rust release for every app (P2): which? | 1.99.1 now, pinned in each app's `rust-toolchain.toml` with `rustfmt` and `clippy`; the latest (1.100.1 today) as soon as the gate reads Cargo's new build layout (step 0 below), raised in every app together from then on. |
 | Q5 | Dependencies brought to their latest versions in each app as it is fitted? | Yes, as its own commit in each app (`cargo update`, and a newer major version where one exists), through the gate like any other change. |
 | Q6 | Branch protection on each public repository (E1) and an administrator-only install on the Dell and the Mac (E3): who does them? | The owner: both need an administrator, which no agent is. |
-| Q7 | The gate's line cap for the merge to `main`. | 7,250 (the source is 7,213 lines); Gemini holds 7,100, which needs about 115 lines of comment cut. |
+| Q7 | The gate's line cap for the merge to `main`. | 7,450 (the source is 7,321 lines after the fixes to the Dell review of 11 December); Gemini held 7,100 before those fixes existed. |
 
 **Order of work.** Each step is one pull request or one machine, and each
 is checked by something that already exists.
@@ -36,6 +36,7 @@ is checked by something that already exists.
 | Step | What | Items | Done when |
 |---|---|---|---|
 | 0 | The gate reads Cargo 1.100's build layout. On 1.100.1 every build passes, but registry crates are compiled again for each build folder and some steps run again that nothing changed (CI run 48700153262; `CROSS-CHECK.md` section 3). Needs Rust 1.100.1 on the machine that does the work. | this repository | the lab and every test green on 1.100.1; the workflow's pin raised |
+| 0b | Resources, from the Dell review (1.6): admission on a job's measured peak of memory, a floor of free disk, and a raised open-file limit for builds, as the old broker had. Before large builds are trusted on the Dell and the Mac. | this repository | each has a test; the Mac's 11 October case (two large builds at once) is refused admission |
 | 1 | Merge the gate to rustright `main`; its dispatch-only workflow replaces the push workflow | section 3, first row | `gate ci . --to ci` on `main` is green |
 | 2 | The Dell and the Mac run the merged gate, with the floor pinned | H1, H2, H3 | `gate doctor` clean on each; the race at 80% recorded |
 | 3 | RightKit's door: three commands, no nonce, every stage to the Go gate, receipts retired, the floor named | R1 to R5 | an app reaches all three commands through `rightkit-gate` |

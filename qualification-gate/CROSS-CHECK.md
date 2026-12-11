@@ -72,11 +72,11 @@ own branch. Read from commit subjects and the code they name; not run here.
 
 ## 3. Left open for the owner or the consolidation
 
-- **The line cap.** Rev 5 keeps G7's 7,100. The gate is 7,213 lines after
-  the review's fixes and its test allows 7,250, raised on purpose on 11
-  December with the reason written beside it. The owner told this branch the
-  cap does not apply to it; Gemini holds 7,100 for the merge to `main` and
-  says about 75 lines of comment would get there. One number is needed.
+- **The line cap.** Rev 5 keeps G7's 7,100. The gate is 7,321 lines after
+  the fixes to the Dell review of 11 December and its test allows 7,450,
+  raised on purpose with the reason beside it. The owner told this branch
+  the cap does not apply to it; Gemini held 7,100 for the merge to `main`
+  before those fixes existed. One number is needed (`CROSS-REPO.md`, Q7).
 - **Rev 5 and row 1 disagree.** Rev 5 says D15 "still stops an unexpected
   cache miss". The owner's row 1 lets the build go on. Rev 5 needs the
   amendment before it is accepted as written.
@@ -247,6 +247,32 @@ own branch. Read from commit subjects and the code they name; not run here.
   step's inputs differ), with a test and two mutations. The world's
   frontend step is a script for each shell now, named by `systems`, in
   place of a Python script.
+- **The review of `9c854ca` on the Dell (11 December, a static read by a
+  new model), checked finding by finding against the source.** It was right
+  on almost all of it. Each fix has a test that failed first and a
+  mutation, except where said.
+
+  | Finding | Checked | What was done |
+  |---|---|---|
+  | 1.1 Keys do not name the repository | True: a second repository with the same files was given the first's Class A pass | The repository's key is in every key's context (as on `main` and `qualification/gpt`). `TestIdentityASecondRepositoryWithTheSameFilesRunsItsOwnChecks` |
+  | 1.2 The toolchain is not in the keys; tool commands asked in the wrong folder | True, and the most serious: a changed compiler or a changed `rust-toolchain.toml` (which no workspace's `reads` named) ran nothing again | The context holds the commit's toolchain file nearest the step's folder and what `rustc -vV` says in a folder that holds that file, with the step's environment. Declared tool commands are asked there too. Two tests |
+  | 1.2b A recorded process group is ended by number | True on Linux and macOS | Ended only if recorded on this boot and still led by the process that started then (ported from `main`). `TestADeadRunnersGroupIsEndedOnlyWhileItIsStillTheGatesOwn` |
+  | 1.3 Windows: a child can start before the step is in its Job Object | True | Started suspended and resumed once the job owns it (ported from `main`). No test of its own: every Windows step now goes through it in CI |
+  | 1.4 `gate trim` can remove a starting job's build folder | True | A job waits for trim's lock before it touches its build folder. `TestIdentityAJobWaitsWhileGateTrimHoldsTheBuildFolders` |
+  | 1.5 Per-file records are not marked as used | True | Marked when read. `TestIdentityAPerFileRecordThatIsUsedIsNotTrimmed` |
+  | 1.7 The test lane keeps its place if the record cannot be written | True as read; the fix asked for is not made | Giving the place back without the record would leave the job in no lane while its tests run, and another job could take the workspace. Kept, with the reason in the code |
+  | 1.9 `gate ci` watches for an interrupt only after Class A | True | Watched from the start; a check it has running is ended with its tree. `TestInterruptGateCIEndsTheCheckItHasRunning` |
+  | 1.10 Dead code | True | The `unexpected-rebuild` outcome and `clearLeases` are removed |
+  | 2 Five documents contradict the source | All five true | `HANDOFF.md`, `CONTRACT-AUDIT.md`, `INSTALL.md`, `DECISIONS.md` and `QUALIFICATION-CLAUDE.md` amended |
+
+  Left for the owner to place (`CROSS-REPO.md`): 1.6, admission on measured
+  memory, a floor of free disk and a raised open-file limit for builds, as
+  the old broker had, before large builds on the Dell and the Mac; 1.8, a
+  way to recover from an unreadable test record without deleting it by
+  hand; the 180 s Class A budget, recorded and not enforced. Not taken as
+  defects: the path a copied registry crate may embed (unproven either
+  way), and a whole request refused while one of its workspaces is busy
+  (intended).
 - **The inefficiencies the owner named on 11 December, and what was done.**
   He asked why a CI run takes an hour, why the tests run one after another,
   whether the comparison with plain Cargo is permanent, and whether

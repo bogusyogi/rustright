@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,5 +161,35 @@ func TestIdentityAPerFileRecordThatIsUsedIsNotTrimmed(t *testing.T) {
 	ask("after the trim")
 	if got := ran(b, "check", "each"); got != first {
 		t.Fatalf("a record in use was trimmed: the per-file check ran %d times, %d before the trim", got, first)
+	}
+}
+
+// From the same review (1.4). gate trim looks for jobs, then removes old build folders under a lock nothing else
+// took: a job started just after it looked could have its folder removed under it. A job now waits for that lock
+// before it touches its build folder.
+func TestIdentityAJobWaitsWhileGateTrimHoldsTheBuildFolders(t *testing.T) {
+	b := identityRepo(t)
+	if err := os.MkdirAll(filepath.Join(b.home, "state"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	release := hold(t, filepath.Join(b.home, "state", "workspace-retention.lock")) // as gate trim holds it
+	asked := make(chan string, 1)
+	go func() {
+		code, out, errOut := b.gate("ci", b.repo, "--to", "b", "--json")
+		asked <- fmt.Sprint(code, " ", out, errOut)
+	}()
+	select {
+	case got := <-asked:
+		release()
+		t.Fatalf("the job ran while the build folders were held: %s", got)
+	case <-time.After(3 * time.Second):
+	}
+	if n := ran(b, "step", "ws1-b"); n != 0 {
+		release()
+		t.Fatalf("the job's step ran %d times while the build folders were held", n)
+	}
+	release()
+	if got := <-asked; !strings.HasPrefix(got, "0 ") || ran(b, "step", "ws1-b") != 1 {
+		t.Fatalf("once the folders were let go the job must run and pass: %s", got)
 	}
 }

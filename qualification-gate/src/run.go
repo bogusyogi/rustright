@@ -112,6 +112,11 @@ func refusalProblem(path string) string {
 // before its cap: no guard, no measurement, no idle timer.
 var cancelFile string
 
+// endOnStop is set by `gate ci`, which runs Class A in the process a person
+// may interrupt: a command it has running is then ended with its tree, not
+// left behind in a session of its own (the review of 9c854ca, 1.9).
+var endOnStop bool
+
 func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
 
 // direct runs cmd's words without a shell, so that the process started is
@@ -174,6 +179,9 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 			if cancelAsked() {
 				finished, cancelled, waiting = false, true, false
 				fmt.Fprintf(out, "\nstopped: this job was cancelled by name (gate cancel)\n")
+			} else if endOnStop && stopping.Load() {
+				finished, waiting = false, false
+				fmt.Fprintf(out, "\nstopped: the gate was told to stop\n")
 			}
 		}
 	}

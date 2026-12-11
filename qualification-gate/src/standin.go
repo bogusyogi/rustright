@@ -382,14 +382,6 @@ func offPolicy(args []string, target string) string {
 	return "only the release profile is built, and this compile is in the '" + parts[0] + "' profile"
 }
 
-// clearLeases is called when no runner is alive: no lease can be valid.
-func clearLeases() {
-	entries, _ := os.ReadDir(p("leases"))
-	for _, e := range entries {
-		remove(p("leases", e.Name()))
-	}
-}
-
 func lastLines(path string, last int) (int, []string) {
 	lines := splitLines(strings.ToValidUTF8(readText(path), "�"))
 	return len(lines), lastN(lines, last)

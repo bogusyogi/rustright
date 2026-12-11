@@ -1614,7 +1614,7 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\t\t\tendGroup(int(pid))",
+    "old": "\t\t\t\tendGroup(pid)",
     "new": "\t\t\t\t_ = pid"
    }
   ],
@@ -2394,5 +2394,68 @@
   ],
   "expect": "a record in use was trimmed",
   "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.5."
+ },
+ {
+  "name": "group-ended-whatever-the-boot",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
+    "new": "\treturn either(pid > 0 && groupAlive(int(pid)) && ours(), int(pid), 0)"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestADeadRunnersGroupIsEndedOnlyWhileItIsStillTheGatesOwn"
+  ],
+  "expect": "would have been ended",
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.2b."
+ },
+ {
+  "name": "group-ended-whoever-leads-it",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
+    "new": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && (ours() || true), int(pid), 0)"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestADeadRunnersGroupIsEndedOnlyWhileItIsStillTheGatesOwn"
+  ],
+  "expect": "would have been ended",
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.2b."
+ },
+ {
+  "name": "job-does-not-wait-for-trim",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tif retention.acquire() {",
+    "new": "\t\tif retention.acquire() || true {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIdentityAJobWaitsWhileGateTrimHoldsTheBuildFolders"
+  ],
+  "expect": "while the build folders were held",
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.4."
+ },
+ {
+  "name": "interrupted-ci-leaves-its-check",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\tendOnStop = true",
+    "new": "\tendOnStop = false"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestInterruptGateCIEndsTheCheckItHasRunning"
+  ],
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.9."
  }
 ]

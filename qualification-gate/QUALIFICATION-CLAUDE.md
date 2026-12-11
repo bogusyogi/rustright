@@ -184,7 +184,13 @@ three runs before, on the same system: 27.56 s against 38.72 s, 38.61 s
 against 58.18 s, and 39.91 s against 50.66 s. Every other request of the
 run was faster through the gate.
 
-The count over the four runs, two systems and two races: 144 requests, 142
+Run 48695336018 (`df2cd39`) was the last with the race in CI: green on
+both systems, the gate faster on every request of both races. Totals:
+Windows 136.95 s against plain Cargo's 256.60 s, and in one pass 117.64 s
+against 230.98 s; macOS 104.36 s against 182.25 s, and in one pass 72.81 s
+against 146.69 s.
+
+The count over the five runs, two systems and two races: 180 requests, 178
 faster through the gate, 2 not (by 0.15 s and 0.47 s), both in the one-pass
 race, each on a runner that was slow for part of the job. The race runs
 one side's nine requests, then the next side's, so a slow stretch of a
@@ -503,8 +509,11 @@ Then, on 10 December (see "Faster than plain Cargo" above):
 10. **On macOS the stand-in reads the process table once,** not once for each
     step up the tree.
 
-Production Go is 7,334 lines; the cap is 7,400 on the owner's words of 10
-December (`DECISIONS.md`). No command, setting or step-list key was added or
+Production Go was 7,334 lines then, under a cap of 7,400 on the owner's
+words of 10 December (`DECISIONS.md`). On 11 December it is 7,321 lines
+under a limit of 7,450: 7,213 after the merge with Gemini's base, and the
+fixes to the Dell review of that day since (`src/scope_test.go` has each
+step and its reason). No command, setting or step-list key was added or
 removed. The services no longer rewrite a file every second to say they are
 alive: a service holds its lock for as long as it lives, and that is what is
 asked.
@@ -617,7 +626,7 @@ touched" means the branch changes nothing the ruling governs.
 | G4 | A verdict is written once at a path keyed by its digest | Kept, not touched |
 | G5 | `gate trim` after 14 days | Kept; it now goes by the last use |
 | G6, G8 | Keys in folders only an administrator can write | Not touched |
-| G7 | The line cap | Raised to 7,400 on the owner's words of 10 December; production Go is 7,334 lines |
+| G7 | The line cap | 7,450 on 11 December for the Dell review's fixes; production Go is 7,321 lines (it was 7,334 under 7,400 on 10 December, and 7,213 after the merge with Gemini's base). Gemini holds 7,100 for `main`: the owner's number is needed (`CROSS-REPO.md`, Q7) |
 | G10 | Each repository's step list in `gate.json` | Kept; the qualification app's is one |
 | G11 | A running test never holds up a compile | Kept, not touched |
 | G12 | One job per workspace; a second queues | Kept. The lab's `queue` event finds a refusal: none |
