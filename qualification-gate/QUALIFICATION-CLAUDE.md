@@ -168,9 +168,30 @@ system: 5.10 s against 6.46 s, and 3.95 s against 5.61 s. On that request
 the gate builds the two workspaces at once and plain Cargo one after the
 other; on the slow runner the two builds took 9.6 s of step time between
 them against plain Cargo's 6.2 s, so running them at once gained nothing
-that time. Nothing in the gate was changed for it: it is 0.15 s on one
-request of one run, across three runs, two systems and two races (108
-requests, 107 faster).
+that time. Nothing in the gate was changed for it.
+
+Run 48689948626 (`b2fa9e0`): green on both systems, the lab 12 seeds each
+with no findings (the first run with the lab's shorter wait). Totals:
+
+| | Windows: ci | resident | plain | budget | macOS: ci | resident | plain | budget |
+|---|---|---|---|---|---|---|---|---|
+| lint step, then compile | 97.14 | 98.77 | 186.66 | 185.07 | 90.09 | 92.96 | 193.19 | 184.32 |
+| one pass | 79.45 | | 139.34 | | 84.57 | | 161.71 | |
+
+**One request in this run was not faster either.** macOS, one pass, the
+cold build: the gate 50.98 s, plain Cargo 50.51 s. The same request in the
+three runs before, on the same system: 27.56 s against 38.72 s, 38.61 s
+against 58.18 s, and 39.91 s against 50.66 s. Every other request of the
+run was faster through the gate.
+
+The count over the four runs, two systems and two races: 144 requests, 142
+faster through the gate, 2 not (by 0.15 s and 0.47 s), both in the one-pass
+race, each on a runner that was slow for part of the job. The race runs
+one side's nine requests, then the next side's, so a slow stretch of a
+shared runner falls on one side. That is a weakness of the measurement and
+is said here as one: the two misses are not explained away by it, and a
+race that takes the sides in turn for each request would show whether they
+are the runner's or the gate's.
 
 ## Faster than plain Cargo (10 December)
 
