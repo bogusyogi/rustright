@@ -145,6 +145,33 @@ on macOS for the work it did in 131 s earlier), totals in seconds:
 The gate was faster than plain Cargo on every request of both races on
 both systems.
 
+Run 48681447690 (`ce4ebf1`) was the first with the Go race as well, and
+with no Python anywhere: green on both systems, the lab again 12 seeds
+each with no findings. The Windows runner was slow that hour (plain Cargo
+took 265 s for the work it did in 172 s in the run before). Totals:
+
+| | Windows: ci | resident | plain | budget | macOS: ci | resident | plain | budget |
+|---|---|---|---|---|---|---|---|---|
+| lint step, then compile | 142.35 | 141.06 | 265.46 | 271.94 | 82.37 | 83.82 | 172.66 | 174.39 |
+| one pass | 127.43 | | 243.52 | | 71.26 | | 134.43 | |
+
+Reuse in that run, from each job's own log: the app's first build compiled
+the registry crates once (33 on macOS, 37 on Windows); the second
+workspace's first build compiled none of them; the third compiled the 5 it
+alone uses; and a second repository's first build compiled none at all.
+
+**One request in that run was not faster.** Windows, one pass, `both` (an
+edit in each of two workspaces): the gate 7.37 s, plain Cargo 7.22 s. Every
+other request of the run was faster through the gate, on both systems and
+in both races. The same request in the two runs before, on the same
+system: 5.10 s against 6.46 s, and 3.95 s against 5.61 s. On that request
+the gate builds the two workspaces at once and plain Cargo one after the
+other; on the slow runner the two builds took 9.6 s of step time between
+them against plain Cargo's 6.2 s, so running them at once gained nothing
+that time. Nothing in the gate was changed for it: it is 0.15 s on one
+request of one run, across three runs, two systems and two races (108
+requests, 107 faster).
+
 ## Faster than plain Cargo (10 December)
 
 On the owner's words of 10 December ("Faster than plain cargo, cache reused,
