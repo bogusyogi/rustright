@@ -1,0 +1,2 @@
+# The gate reads its own source byte for byte (gofmt, the mutations): one line ending on every machine.
+* text=auto eol=lf
