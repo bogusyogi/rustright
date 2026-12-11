@@ -292,7 +292,10 @@ own branch. Read from commit subjects and the code they name; not run here.
     changes. On Windows it is halved between two machines.
   - *CI is five machines at once* (Windows: tests, lab 1-6, lab 7-12;
     macOS: tests, lab), where it was one machine a system doing everything
-    in turn for 45 to 65 minutes.
+    in turn for 45 to 65 minutes. The first green run on that layout,
+    48702356674 at `82d7005` (Rust 1.99.1, Go 1.27.5, the tests at once),
+    took 18 minutes: Windows tests 14, the two Windows labs 11 and 13,
+    macOS tests 7, macOS lab 18.
   - *Versions*: the workflow pins the latest released Go (1.27.5, was
     1.24.4), actions/checkout (v7.0.1) and actions/setup-go (v7.1.0), and
     Rust 1.99.1 (was 1.98.0). The gate has no dependencies. The
