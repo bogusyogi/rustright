@@ -1,7 +1,7 @@
 # Handoff: where the gate stands and what to do next
 
 Written 11 December 2026, 09:40 IST, at the end of a long session, for the
-chat that takes over. Branch `qualification/claude` of `bogusyogi/rustright`;
+chat that takes over. Branch `main` of `bogusyogi/rustright` (the only branch since 11 December);
 one writer on it at a time. The owner is Adrian; he reads on a phone, in IST.
 
 ## State

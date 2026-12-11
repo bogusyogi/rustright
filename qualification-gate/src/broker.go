@@ -143,7 +143,16 @@ func seed(release, cwd string) {
 		inUse[held(job)] = true
 	}
 	others, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
-	sort.SliceStable(others, func(a, b int) bool { return len(wanted(others[a])) > len(wanted(others[b])) })
+	// The folder that holds the most of the crates: counted where the compiled crates are, one entry each.
+	most := func(other string) (n int) {
+		for _, it := range wanted(other) {
+			if it[0] == either(isDir(filepath.Join(other, ".fingerprint")), "deps", "build") {
+				n++
+			}
+		}
+		return n
+	}
+	sort.SliceStable(others, func(a, b int) bool { return most(others[a]) > most(others[b]) })
 	for _, other := range either(hasCompiled(release), nil, others) {
 		ws := filepath.Dir(other)
 		if other == release || !hasCompiled(other) {

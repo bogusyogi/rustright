@@ -27,6 +27,6 @@
  ],
  "ci": {
   "workflow": "consolidated-gate-qualification.yml",
-  "ref": "qualification/claude"
+  "ref": "main"
  }
 }

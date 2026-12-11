@@ -11,7 +11,7 @@ read of every CI run in rightkit and rustright on 10 December.
 
 ## Start here
 
-**State on 11 December.** The gate on `qualification/claude` is the one to
+**State on 11 December.** The gate, on `main` since 11 December (it was `qualification/claude`), is the one to
 merge: every test, the lab, the race and all 162 mutations pass on Linux,
 Windows and macOS (`CROSS-CHECK.md` section 3 has the runs). What is still
 outside it: Gemini's second look at two changes (rustright#15), and the
