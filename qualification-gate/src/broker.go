@@ -656,6 +656,7 @@ func finishJob(job M, result M, started any) bool {
 		result["class_a_verdict"] = p("verdicts", rkey, str(job, "commit"), vd+".json")
 	}
 	result["ended"] = now()
+	result["gate_commit"] = gateCommit()
 	written := writeJSON(p("jobs", id, "result.json"), result) == nil
 	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
 	return written
@@ -802,7 +803,7 @@ func testsRunning() map[string]bool {
 			path := testingPath(id)
 			marker := readJSON(path)
 			if str(marker, "id") != id || str(marker, "repo_key") == "" || str(marker, "workspace") == "" {
-				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) && !(acquired && setAside(path, id, "tests")) {
 					busy[""] = true
 				}
 				return
@@ -925,6 +926,27 @@ func dispatchJob(path, tokens string) {
 	}
 }
 
+// setAside recovers from a lane's record that cannot be read (the Dell review, 1.8). Unread, it keeps every
+// workspace waiting, since it could hold any of them. The caller holds the job's lock, so no runner has it; once
+// the record is a minute old (not one being replaced this instant) it is moved to state/damaged, and the job,
+// if it had no result, ends as interrupted. The log says so.
+func setAside(path, id, lane string) bool {
+	info, err := os.Stat(path)
+	if err == nil && time.Since(info.ModTime()) < time.Minute {
+		return false
+	}
+	if !isFile(p("jobs", id, "result.json")) && !finishJob(jobFile(p("jobs", id, "job.json"), id),
+		M{"status": "interrupted", "steps": []M{}, "reason": "its " + lane + " record could not be read and no runner held it"}, nil) {
+		return false
+	}
+	_ = os.MkdirAll(p("state", "damaged"), 0o755)
+	if os.Rename(path, p("state", "damaged", lane+"-"+id+".json")) != nil {
+		return false
+	}
+	logLine("broker", fmt.Sprintf("set aside %s's unreadable %s record (state/damaged); no runner held it", id, lane))
+	return true
+}
+
 // settle closes out what dead runners left behind, and returns the jobs
 // still running.
 func settle() []M {
@@ -933,7 +955,15 @@ func settle() []M {
 		func(state M) {
 			jobID := str(state, "id")
 			started, _ := num(state, "started")
-			if truthy(state["_unreadable"]) || (!truthy(state["runner_started"]) && now()-started < 20) {
+			if truthy(state["_unreadable"]) {
+				if lock := (&OsLock{path: runLock(jobID)}); jobID == "" || !lock.acquire() {
+					alive = append(alive, state)
+				} else if func() bool { defer lock.release(); return !setAside(runningFile(jobID), jobID, "running") }() {
+					alive = append(alive, state)
+				}
+				return
+			}
+			if !truthy(state["runner_started"]) && now()-started < 20 {
 				alive = append(alive, state)
 				return
 			}

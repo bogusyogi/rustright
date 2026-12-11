@@ -1888,3 +1888,75 @@ func TestAProfileFolderWithoutDepsIsStillCargos(t *testing.T) {
 		t.Errorf("a step's own build folder was read as Cargo's: %v", files)
 	}
 }
+
+// Every build of the gate says 0.5.0. Which commit it was built from is printed by `gate doctor` and `gate
+// version`, and written in every job's result, so an installed gate can be told from main.
+func TestTheGateSaysWhichCommitItWasBuiltFrom(t *testing.T) {
+	saved := commit
+	defer func() { commit = saved }()
+	commit = "0123456789abcdef0123456789abcdef01234567"
+	if gateCommit() != commit {
+		t.Fatalf("the commit set at build time was not used: %s", gateCommit())
+	}
+	commit = ""
+	if got := gateCommit(); got == "" {
+		t.Fatal("a gate built without its commit says nothing")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	commit = "fedcba9876543210fedcba9876543210fedcba98"
+	finishJob(M{"id": "job-commit", "repo": "r", "commit": "c", "workspace": "w", "to": "build"}, M{"status": "pass"}, nil)
+	if got := str(readJSON(p("jobs", "job-commit", "result.json")), "gate_commit"); got != commit {
+		t.Fatalf("the result does not say which gate wrote it: %q", got)
+	}
+}
+
+// The Dell review, 1.8: a lane's record that cannot be read kept every workspace waiting until someone deleted
+// it by hand. Once no runner holds its job and it is a minute old, the gate sets it aside and goes on; the job
+// ends as interrupted. A fresh one, or one whose runner is alive, still keeps the workspaces waiting.
+func TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	old := time.Now().Add(-2 * time.Minute)
+	plant := func(path, id string) {
+		_ = writeJSON(p("jobs", id, "job.json"), M{"id": id, "repo": "r", "repo_key": "k", "commit": "c", "workspace": "w", "to": "build"})
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(path, old, old)
+	}
+	plant(testingPath("t-old"), "t-old")
+	if busy := testsRunning(); busy[""] {
+		t.Fatalf("an old unreadable test record no runner holds still keeps every workspace waiting: %v", busy)
+	}
+	if exists(testingPath("t-old")) || !isFile(p("state", "damaged", "tests-t-old.json")) {
+		t.Fatal("the unreadable test record was not set aside")
+	}
+	if got := str(readJSON(p("jobs", "t-old", "result.json")), "status"); got != "interrupted" {
+		t.Fatalf("its job ended %q", got)
+	}
+	plant(runningFile("r-old"), "r-old")
+	if alive := settle(); len(alive) != 0 || exists(runningFile("r-old")) {
+		t.Fatalf("an old unreadable running record no runner holds was kept: %v", alive)
+	}
+	if got := str(readJSON(p("jobs", "r-old", "result.json")), "status"); got != "interrupted" {
+		t.Fatalf("its job ended %q", got)
+	}
+	// A fresh one is not set aside: it may be one being replaced this instant.
+	plant(testingPath("t-new"), "t-new")
+	_ = os.Chtimes(testingPath("t-new"), time.Now(), time.Now())
+	if busy := testsRunning(); !busy[""] || !exists(testingPath("t-new")) {
+		t.Fatal("a fresh unreadable test record was set aside")
+	}
+	// One whose runner holds the job's lock is not set aside, however old.
+	_ = os.Chtimes(testingPath("t-new"), old, old)
+	held := &OsLock{path: testsLock("t-new")}
+	if !held.acquire() {
+		t.Fatal("could not hold the tests lock")
+	}
+	defer held.release()
+	if busy := testsRunning(); !busy[""] || !exists(testingPath("t-new")) {
+		t.Fatal("an unreadable test record whose runner holds its lock was set aside")
+	}
+}

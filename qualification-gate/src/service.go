@@ -67,7 +67,7 @@ func stringsOf(v any) []string {
 func dispatchRequest(req M) M {
 	switch str(req, "op") {
 	case "ping":
-		return M{"status": "ok", "version": version, "pid": os.Getpid()}
+		return M{"status": "ok", "version": version, "gate_commit": gateCommit(), "pid": os.Getpid()}
 	case "run":
 		path := either(str(req, "path") != "", str(req, "path"), ".")
 		to := either(str(req, "to") != "", str(req, "to"), "check")

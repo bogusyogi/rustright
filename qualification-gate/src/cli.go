@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,25 @@ import (
 
 // version is the gate's version. It is in no cache key.
 var version = "0.5.0"
+
+// commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
+// what Go records of the build. Every build says "0.5.0", so this is how one installed gate is told from another.
+var commit = ""
+
+func gateCommit() string {
+	if commit != "" {
+		return commit
+	}
+	rev, dirty := "", false
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			rev = either(s.Key == "vcs.revision", s.Value, rev)
+			dirty = dirty || (s.Key == "vcs.modified" && s.Value == "true")
+		}
+	}
+	return either(rev == "", "unknown (built without its commit: go build in the repository, or -ldflags -X main.commit=<sha>)",
+		rev+either(dirty, " with changes not committed", ""))
+}
 
 const (
 	exitOK      = 0
@@ -683,8 +703,8 @@ func sayDispatch(quiet bool, status, workflow, reason string) {
 func cmdDoctor() int {
 	ensureHome()
 	budget := cargoBudget(false)
-	fmt.Printf("simple-gate %s (Go)\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   budget: %v, shared via one token pool\n",
-		version, home(), up("gate"), up("broker"), budget["cores"], budget["budget"])
+	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   budget: %v, shared via one token pool\n",
+		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"])
 	if total, free, ok := memoryMB(); ok {
 		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts above %d%% free\n", free, total, int(memoryFloor*100))
 	}
@@ -852,7 +872,7 @@ func cliMain(args []string) int {
 	case "authorize":
 		return cmdAuthorize(rest)
 	case "version", "--version", "-V":
-		fmt.Println("simple-gate", version)
+		fmt.Println("simple-gate", version, gateCommit())
 		return exitOK
 	case "help", "--help", "-h":
 		fmt.Println(usage)

@@ -2529,5 +2529,80 @@
   "tests": [
    "TestAProfileFolderWithoutDepsIsStillCargos"
   ]
+ },
+ {
+  "name": "unreadable-test-record-never-set-aside",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tif _, err := os.Lstat(path); !os.IsNotExist(err) && !(acquired && setAside(path, id, \"tests\")) {",
+    "new": "\t\t\t\tif _, err := os.Lstat(path); !os.IsNotExist(err) && !(acquired && false) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt"
+  ],
+  "why": "The Dell review, 1.8: an unreadable test record kept every workspace waiting until deleted by hand."
+ },
+ {
+  "name": "unreadable-test-record-set-aside-while-its-runner-holds-it",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tif _, err := os.Lstat(path); !os.IsNotExist(err) && !(acquired && setAside(path, id, \"tests\")) {",
+    "new": "\t\t\t\tif _, err := os.Lstat(path); !os.IsNotExist(err) && !setAside(path, id, \"tests\") {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt"
+  ],
+  "why": "A record whose runner is alive is not set aside, however old."
+ },
+ {
+  "name": "fresh-unreadable-record-set-aside",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tif err == nil && time.Since(info.ModTime()) < time.Minute {",
+    "new": "\tif err == nil && time.Since(info.ModTime()) < 0 {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt"
+  ],
+  "why": "A record being replaced this instant can look unreadable; only one a minute old is set aside."
+ },
+ {
+  "name": "unreadable-running-record-never-set-aside",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t} else if func() bool { defer lock.release(); return !setAside(runningFile(jobID), jobID, \"running\") }() {",
+    "new": "\t\t\t\t} else if func() bool { defer lock.release(); return true }() {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt"
+  ],
+  "why": "The Dell review, 1.8, for the running lane."
+ },
+ {
+  "name": "result-does-not-name-the-gate",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tresult[\"gate_commit\"] = gateCommit()",
+    "new": "\tresult[\"gate_commit\"] = version"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheGateSaysWhichCommitItWasBuiltFrom"
+  ],
+  "why": "Every build says 0.5.0: the commit is how an installed gate is told from main (B8)."
  }
 ]
