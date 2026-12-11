@@ -293,6 +293,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !ownsTrees() {
 		return refuse("no-process-ownership: this system gives the gate no Job Object, so nothing could end what a step starts")
 	}
+	if why := diskShort(); why != "" {
+		return refuse(why)
+	}
 	cfg, source, err := resolveConfig(repo, sha)
 	if err != nil {
 		if _, bad := err.(*ConfigError); bad {
@@ -425,6 +428,12 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		for k, v := range stats {
 			budget[k] = v
 		}
+		// What this workspace's job added to the memory in use: the most seen is what the broker plans with.
+		if grew, ok := num(stats, "grew_mb"); ok {
+			if before, known := num(readJSON(memoryFile(rkey, wsID)), "grew_mb"); !known || grew > before {
+				_ = writeJSON(memoryFile(rkey, wsID), M{"grew_mb": grew, "job": str(job, "id")})
+			}
+		}
 	}
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
@@ -444,7 +453,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		if writeJSON(testingPath(id), marker) == nil {
 			giveBack()
 		}
-		testEnv := env.with("GATE_LANE", "test")
+		// Tests run beside other jobs' compiles and hold no place (G11). Their threads are held to the budget, not
+		// every core, so the machine's share is not exceeded by one test run (D41; the audit of 11 December, R1).
+		testEnv := env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 		delete(testEnv, "CARGO_MAKEFLAGS")
 		delete(testEnv, "GATE_LEASE")
 		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, func(pid int) {
@@ -667,13 +678,14 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 	if f != nil {
 		defer f.Close()
 	}
-	samples, minFree, peakUsed := 0, -1.0, 0.0
+	samples, minFree, peakUsed, firstUsed := 0, -1.0, 0.0, 0.0
 	record := func() {
 		total, free, ok := memoryMB()
 		if !ok {
 			return
 		}
 		used := total - free
+		firstUsed = either(samples == 0, used, firstUsed)
 		samples, peakUsed, minFree = samples+1, max(peakUsed, used), either(minFree < 0 || free < minFree, free, minFree)
 		if f != nil {
 			_, _ = fmt.Fprintf(f, "{\"ts\":%.3f,\"mem_total_mb\":%.1f,\"mem_free_mb\":%.1f,\"mem_used_mb\":%.1f}\n", now(), total, free, used)
@@ -685,7 +697,8 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 	for {
 		select {
 		case <-stop:
-			out <- either(samples == 0, M(nil), M{"samples": samples, "min_mem_free_mb": round3(minFree), "peak_mem_used_mb": round3(peakUsed)})
+			out <- either(samples == 0, M(nil), M{"samples": samples, "min_mem_free_mb": round3(minFree), "peak_mem_used_mb": round3(peakUsed),
+				"grew_mb": round3(max(0, peakUsed-firstUsed))})
 			return
 		case <-tk.C:
 			record()
@@ -1027,13 +1040,15 @@ type scheduler struct {
 	pools  map[string]*jobPool
 	held   M // job: the tokens the broker gave it and has not taken back
 	turn   int
-	back   chan string // a token claimed from this job has come back
-	asked  string      // the job a token is being claimed from
+	back   chan string        // a token claimed from this job has come back
+	asked  string             // the job a token is being claimed from
+	began  map[string]float64 // job: memory in use when it was started, MB
 }
 
 func newScheduler() *scheduler {
 	held := readJSON(p("state", "grants.json"))
-	return &scheduler{budget: budgetNow(), pools: map[string]*jobPool{}, held: either(held == nil, M{}, held), back: make(chan string, 64)}
+	return &scheduler{budget: budgetNow(), pools: map[string]*jobPool{}, held: either(held == nil, M{}, held), back: make(chan string, 64),
+		began: map[string]float64{}}
 }
 
 // share counts what the running jobs hold, after taking back every token
@@ -1058,6 +1073,7 @@ func (s *scheduler) share(running []M) int {
 			}
 			delete(s.pools, id)
 			delete(s.held, id)
+			delete(s.began, id)
 			s.asked = either(s.asked == id, "", s.asked)
 			continue
 		}
@@ -1071,6 +1087,24 @@ func (s *scheduler) share(running []M) int {
 	return free
 }
 
+// roomFor: may the queued job start beside those running? What it needs (memoryNeed) must fit in the memory free
+// less what each running job may still take: its need, less what memory in use has grown since it started (all of
+// its need when that is not known). A fifth of the memory stays free above that. Two first builds started a moment
+// apart are not both admitted on memory neither has used yet. It only ever delays a start: a job alone runs.
+func (s *scheduler) roomFor(q string, running []M) bool {
+	total, free, ok := memoryNow()
+	if !ok {
+		return true
+	}
+	job := readJSON(q)
+	left := free - memoryNeed(str(job, "repo_key"), str(job, "workspace"), total)
+	for _, r := range running {
+		start, known := s.began[str(r, "id")]
+		left -= max(0, memoryNeed(str(r, "repo_key"), str(r, "workspace"), total)-either(known, max(0, total-free-start), 0))
+	}
+	return left >= memoryFloor*total
+}
+
 func (s *scheduler) dispatch(running []M) bool {
 	was := digestOf(s.held)
 	for ; len(s.back) > 0; s.asked = "" { // a token claimed from a job is the broker's again
@@ -1080,8 +1114,11 @@ func (s *scheduler) dispatch(running []M) bool {
 	}
 	free, started := s.share(running), false
 	q := nextJob(running) // asked at every pass: it also settles a test runner that died, when there is no room too
-	if q != "" && free > 0 && (len(running) == 0 || roomForAnother()) {
+	if q != "" && free > 0 && (len(running) == 0 || s.roomFor(q, running)) {
 		id := strings.TrimSuffix(filepath.Base(q), ".json")
+		if total, free, ok := memoryNow(); ok {
+			s.began[id] = total - free
+		}
 		pool, auth := openPool(id, true)
 		if pool != nil || len(running) == 0 {
 			s.pools[id], s.held[id] = pool, either(pool == nil, float64(s.budget-1), 0)

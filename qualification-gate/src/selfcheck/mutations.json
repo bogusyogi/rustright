@@ -521,7 +521,7 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\tif q != \"\" && free > 0 && (len(running) == 0 || roomForAnother()) {",
+    "old": "\tif q != \"\" && free > 0 && (len(running) == 0 || s.roomFor(q, running)) {",
     "new": "\tif q != \"\" && free > 0 && len(running) == 0 {"
    }
   ],
@@ -1831,8 +1831,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\tif crate, compile := compileAsked(args); compile && !leased() {",
-    "new": "\t\tif crate, compile := compileAsked(args); compile && false {"
+    "old": "\t\tif crate, compile := compileAsked(line); compile && !leased() {",
+    "new": "\t\tif crate, compile := compileAsked(line); compile && false {"
    }
   ],
   "where": "e2e",
@@ -2604,5 +2604,155 @@
    "TestTheGateSaysWhichCommitItWasBuiltFrom"
   ],
   "why": "Every build says 0.5.0: the commit is how an installed gate is told from main (B8)."
+ },
+ {
+  "name": "file-limit-not-handed-on",
+  "file": "proc_unix.go",
+  "changes": [
+   {
+    "old": "\t\tif syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: want, Max: lim.Max}) == nil {",
+    "new": "\t\tif syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: lim.Cur, Max: lim.Max}) == nil {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestWhatTheGateStartsMayOpenManyFiles"
+  ],
+  "why": "The Dell review, 1.6: programs the gate starts inherit the limit on open files it sets."
+ },
+ {
+  "name": "running-jobs-not-counted-for-memory",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tleft -= max(0, memoryNeed(str(r, \"repo_key\"), str(r, \"workspace\"), total)-either(known, max(0, total-free-start), 0))",
+    "new": "\t\tleft -= 0 * either(known, start, 0)"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTwoFirstBuildsAreNotBothAdmittedOnMemoryNeitherHasUsedYet"
+  ],
+  "why": "The Dell review, 1.6: two first builds both admitted on memory neither had used yet."
+ },
+ {
+  "name": "unknown-start-counted-as-taken",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tleft -= max(0, memoryNeed(str(r, \"repo_key\"), str(r, \"workspace\"), total)-either(known, max(0, total-free-start), 0))",
+    "new": "\t\tleft -= max(0, memoryNeed(str(r, \"repo_key\"), str(r, \"workspace\"), total)-either(known, max(0, total-free-start), total))"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTwoFirstBuildsAreNotBothAdmittedOnMemoryNeitherHasUsedYet"
+  ],
+  "why": "A job the broker did not start is counted at its whole need."
+ },
+ {
+  "name": "workspace-memory-not-kept",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\tif before, known := num(readJSON(memoryFile(rkey, wsID)), \"grew_mb\"); !known || grew > before {",
+    "new": "\t\t\tif before, known := num(readJSON(memoryFile(rkey, wsID)), \"grew_mb\"); known && grew > before && false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestCoreTheFiveInvariantsAndGateVersionStability"
+  ],
+  "why": "What a workspace's job added to memory is what its next job is admitted on."
+ },
+ {
+  "name": "job-started-with-the-disk-under-the-floor",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tif why := diskShort(); why != \"\" {",
+    "new": "\tif why := diskShort(); why == \"\" && false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestCoreAJobIsRefusedWhenTheGatesDiskIsUnderTheFloor"
+  ],
+  "why": "The Dell review, 1.6: no job starts, and nothing is seeded, below a floor of free disk."
+ },
+ {
+  "name": "any-actions-runner-takes-every-core",
+  "file": "util.go",
+  "changes": [
+   {
+    "old": "\t\treturn os.Getenv(\"RUNNER_ENVIRONMENT\") == \"github-hosted\"",
+    "new": "\t\treturn true"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestEveryCoreIsOnlyForAHostedRunnerOrLinuxThatIsNotWSL"
+  ],
+  "why": "The audit of 11 December, R5: a self-hosted runner on the Dell or the Mac took every core."
+ },
+ {
+  "name": "wsl-takes-every-core",
+  "file": "util.go",
+  "changes": [
+   {
+    "old": "\treturn runtime.GOOS == \"linux\" && !strings.Contains(strings.ToLower(readText(osRelease)), \"microsoft\")",
+    "new": "\treturn runtime.GOOS == \"linux\""
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestEveryCoreIsOnlyForAHostedRunnerOrLinuxThatIsNotWSL"
+  ],
+  "why": "WSL on the Dell is the Dell: 80%."
+ },
+ {
+  "name": "tests-run-on-every-core",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\ttestEnv := env.with(\"GATE_LANE\", \"test\", \"RUST_TEST_THREADS\", either(env[\"RUST_TEST_THREADS\"] != \"\", env[\"RUST_TEST_THREADS\"], jobs))",
+    "new": "\t\ttestEnv := env.with(\"GATE_LANE\", \"test\")"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestCoreTestsRunOnTheBudgetsThreadsNotEveryCore"
+  ],
+  "why": "The audit of 11 December, R1: tests beside compiles took every core."
+ },
+ {
+  "name": "a-response-file-taken-for-a-program",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tif line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], \"-\") || strings.HasPrefix(args[0], \"@\")) {",
+    "new": "\tif line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], \"-\")) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAResponseFileIsReadBeforeTheToolIsChosen"
+  ],
+  "why": "The Dell, 11 December 2026, pulse on Windows: `@cargo-argfile` was run as the program and every workspace with doctests failed at b."
+ },
+ {
+  "name": "the-tool-chosen-from-the-words-not-the-file",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t\treturn unnamedTool(line), true",
+    "new": "\t\treturn unnamedTool(append(line[:0:0], args...)), true"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAResponseFileIsReadBeforeTheToolIsChosen"
+  ],
+  "why": "A doctest's compile in a response file is rustc's: the file's contents decide."
  }
 ]

@@ -257,7 +257,7 @@ func TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps(t *te
 	// token based". 0.4.0 ran one workspace at a time. Now different workspaces build side by side, every
 	// compiler drawing from one shared pool of tokens, and one workspace still never has two jobs at once.
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
-	if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" {
+	if everyCore() {
 		most = 1.0
 	}
 	if int(float64(runtime.NumCPU())*most) < 2 {

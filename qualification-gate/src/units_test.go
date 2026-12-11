@@ -1960,3 +1960,112 @@ func TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt(t *testing.T) {
 		t.Fatal("an unreadable test record whose runner holds its lock was set aside")
 	}
 }
+
+// The Dell review, 1.6, and the Mac on 11 October: two large first builds started a moment apart both saw the
+// memory free, since neither had used any yet, and both were started. A job beside others is admitted only if
+// its need (the most its workspace's jobs have added, or a quarter of the machine if never measured) fits in what
+// is free less what the running jobs may still take, with a fifth of the memory left over.
+func TestTwoFirstBuildsAreNotBothAdmittedOnMemoryNeitherHasUsedYet(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	saved := memoryNow
+	defer func() { memoryNow = saved }()
+	total, free := 16000.0, 12000.0
+	memoryNow = func() (float64, float64, bool) { return total, free, true }
+	queued := p("queue", "b.json")
+	_ = writeJSON(queued, M{"id": "b", "repo_key": "k", "workspace": "second"})
+	s := newScheduler()
+	running := []M{{"id": "a", "repo_key": "k", "workspace": "first"}}
+	s.began["a"] = total - free // started a moment ago at 4,000 MB in use
+	// Neither measured: a quarter each. 12,000 free - 4,000 (a may still take) - 4,000 (b) = 4,000 >= 3,200: room.
+	if !s.roomFor(queued, running) {
+		t.Fatal("two workspaces that each fit were not both admitted")
+	}
+	// Each measured at 5,000: 12,000 - 5,000 - 5,000 = 2,000 < 3,200. The second waits.
+	for _, ws := range []string{"first", "second"} {
+		_ = writeJSON(memoryFile("k", ws), M{"grew_mb": 5000.0})
+	}
+	if s.roomFor(queued, running) {
+		t.Fatal("a second large first build was admitted on memory the first had not used yet")
+	}
+	// The first has now taken its 5,000: what it may still take is nothing, and 7,000 free less 5,000 is not enough.
+	free = 7000
+	if s.roomFor(queued, running) {
+		t.Fatal("admitted with too little left")
+	}
+	// Measured small, the second fits beside it.
+	_ = writeJSON(memoryFile("k", "second"), M{"grew_mb": 1000.0})
+	if !s.roomFor(queued, running) {
+		t.Fatal("a small job was kept waiting beside a large one that had taken what it needs")
+	}
+	// A running job the broker did not start (before a restart) is counted at its whole need.
+	delete(s.began, "a")
+	free = 9000
+	if s.roomFor(queued, running) {
+		t.Fatal("a job whose start the broker does not know was counted as having taken its memory")
+	}
+}
+
+// The audit of 11 December, R5: "cloud" (every core) was Linux, or GITHUB_ACTIONS set. A self-hosted runner on the
+// Dell or the Mac sets that too, and WSL on the Dell is Linux. Every core is for a GitHub-hosted runner, or Linux
+// that is not WSL; anything else keeps the 80%.
+func TestEveryCoreIsOnlyForAHostedRunnerOrLinuxThatIsNotWSL(t *testing.T) {
+	saved := osRelease
+	defer func() { osRelease = saved }()
+	dir := t.TempDir()
+	plain, wsl := filepath.Join(dir, "plain"), filepath.Join(dir, "wsl")
+	_ = os.WriteFile(plain, []byte("6.8.0-1017-azure\n"), 0o644)
+	_ = os.WriteFile(wsl, []byte("5.15.167.4-microsoft-standard-WSL2\n"), 0o644)
+	for _, c := range []struct {
+		actions, runner, release string
+		want                     bool
+	}{
+		{"true", "github-hosted", plain, true},
+		{"true", "self-hosted", plain, false},
+		{"true", "", plain, false},
+		{"", "", plain, runtime.GOOS == "linux"},
+		{"", "", wsl, false},
+	} {
+		t.Setenv("GITHUB_ACTIONS", c.actions)
+		t.Setenv("RUNNER_ENVIRONMENT", c.runner)
+		osRelease = c.release
+		if got := cloud(); got != c.want {
+			t.Errorf("GITHUB_ACTIONS=%q RUNNER_ENVIRONMENT=%q on %s: every core %v, want %v", c.actions, c.runner, filepath.Base(c.release), got, c.want)
+		}
+	}
+}
+
+// The Dell, 11 December 2026, pulse on Windows: Cargo handed the stand-in a long rustdoc line as one response
+// file, `@...\cargo-argfile.XXXX`. The stand-in read that first word as the program to run and failed every
+// workspace with doctests at its b stage. What the call is for is decided by what the file holds; the original
+// words are passed on, for rustc and rustdoc read the file themselves.
+func TestAResponseFileIsReadBeforeTheToolIsChosen(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return "@" + path
+	}
+	doctest := file("doctest", "--edition=2021\r\n--crate-type\r\nbin\r\n-o\r\nrust_out\r\n-\r\n") // as Windows writes it
+	rustdoc := file("rustdoc", "--crate-type\nlib\n--crate-name\nhub\n--test\nsrc/lib.rs\n")
+	probe := file("probe", "-\n--crate-name\n___\n--print=file-names\n")
+	for _, c := range []struct {
+		args           []string
+		tool           string
+		unnamed, asked bool
+	}{
+		{[]string{doctest}, "rustc", true, true},
+		{[]string{rustdoc}, "rustdoc", true, true},
+		{[]string{"--edition=2021", "-"}, "rustc", true, true},
+		{[]string{"/usr/bin/rustc", rustdoc}, "", false, true},
+		{[]string{"/usr/bin/rustc", probe}, "", false, false},               // a probe in a file is still a probe
+		{[]string{"@" + filepath.Join(dir, "gone")}, "rustdoc", true, true}, // never a program to run
+	} {
+		tool, unnamed := unnamedCall(c.args)
+		if _, asked := compileAsked(expanded(c.args)); tool != c.tool || unnamed != c.unnamed || asked != c.asked {
+			t.Errorf("%v: (%q, %v, compile %v), want (%q, %v, compile %v)", c.args, tool, unnamed, asked, c.tool, c.unnamed, c.asked)
+		}
+	}
+}

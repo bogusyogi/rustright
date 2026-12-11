@@ -270,7 +270,7 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 	// workspaces, one pool.
 	requireCargo(t)
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
-	if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" {
+	if everyCore() {
 		most = 1.0
 	}
 	if int(float64(runtime.NumCPU())*most) < 2 {

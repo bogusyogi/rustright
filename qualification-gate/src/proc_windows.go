@@ -299,3 +299,6 @@ func lockAsCargo(path string) (func(), bool) {
 }
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt} }
+
+// raiseFileLimit: Windows has no per-process limit of this kind to raise.
+func raiseFileLimit() uint64 { return 0 }

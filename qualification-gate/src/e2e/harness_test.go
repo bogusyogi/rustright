@@ -164,6 +164,9 @@ func newBox(t *testing.T) *envBox {
 	if n := runtime.NumCPU(); n > 5 && os.Getenv("GATE_E2E_FULL_BUDGET") == "" {
 		b.env["GATE_CORE_SHARE"] = fmt.Sprint(4.01 / float64(n))
 	}
+	// The tests' workspaces are tiny, and only a unit test is about memory: a workspace never measured
+	// is taken to need 2% of the machine here, not a quarter, so a runner short of memory still runs two at once.
+	b.env["GATE_UNKNOWN_MEMORY_SHARE"] = "0.02"
 	// Isolate from any live host Gate / Cargo configuration on the machine.
 	for _, clear := range []string{
 		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
@@ -462,4 +465,14 @@ func stepCmd(args ...string) string {
 		parts = append(parts, q(a))
 	}
 	return strings.Join(parts, " ")
+}
+
+// everyCore is the gate's rule for a machine it may use every core of (cloud in util.go): a GitHub-hosted runner,
+// or Linux that is not WSL. Elsewhere it keeps 80% (D41).
+func everyCore() bool {
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+	}
+	raw, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	return runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(string(raw)), "microsoft")
 }

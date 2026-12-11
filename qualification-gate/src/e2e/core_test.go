@@ -90,6 +90,10 @@ func TestCoreTheFiveInvariantsAndGateVersionStability(t *testing.T) {
 		if _, hasSamples := budget["samples"]; !hasSamples {
 			t.Fatalf("expected host telemetry samples in budget: %v", budget)
 		}
+		// What the job added to the memory in use is kept for the workspace: the broker admits its next job on it.
+		if found, _ := filepath.Glob(filepath.Join(b.home, "state", "memory", "*", r["workspace"].(string)+".json")); len(found) != 1 {
+			t.Fatalf("the memory %s's job took was not kept: %v", r["workspace"], found)
+		}
 	}
 
 	// 2. Identical repeat queues nothing and compiles nothing.
@@ -480,5 +484,66 @@ func TestCoreNativeBlueprintCrossPlatformWitness(t *testing.T) {
 	wcode, res := b.waitJobs(reply)
 	if wcode != 0 {
 		t.Fatalf("job after fresh blueprint failed: %v", res)
+	}
+}
+
+// The Dell review, 1.6: a job does not start, and seeds nothing, when the gate's disk is under the floor. It ends
+// refused at once and says how much is free and what to do; nothing of the workspace is built or copied.
+func TestCoreAJobIsRefusedWhenTheGatesDiskIsUnderTheFloor(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	b.env["GATE_DISK_FLOOR_MB"] = "1e12" // more than any disk has
+	b.startServices()
+	code, reply := b.runJSON("build")
+	if code != 0 || reply["status"] != "queued" {
+		t.Fatalf("expected queued build, got %d %v", code, reply)
+	}
+	_, results := b.waitJobs(reply)
+	for _, r := range results {
+		if reason, _ := r["reason"].(string); r["status"] != "refused" || !strings.Contains(reason, "under the floor") {
+			t.Fatalf("a job started with the disk under the floor: %v", r)
+		}
+	}
+	if len(results) == 0 || len(b.ledgerEvents("step")) != 0 {
+		t.Fatalf("steps ran with the disk under the floor: %d results, %d steps", len(results), len(b.ledgerEvents("step")))
+	}
+	if built, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "target", "*", "release")); len(built) != 0 {
+		t.Fatalf("a build folder was made: %v", built)
+	}
+}
+
+// Tests hold no place and run beside other jobs' compiles (G11). Their threads are held to the budget, not to every
+// core, so a test run does not take the share the gate leaves the machine (D41; the audit of 11 December, R1). A
+// step list that names its own number keeps it.
+func TestCoreTestsRunOnTheBudgetsThreadsNotEveryCore(t *testing.T) {
+	for _, own := range []string{"", "3"} {
+		b := newBox(t)
+		out := filepath.Join(b.tmp, "threads.txt")
+		b.write("app/a.txt", "one\n")
+		cfg := map[string]any{
+			"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+			"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"},
+				"b": []string{stepCmd("pass")}, "tests": []string{stepCmd("env", out, "RUST_TEST_THREADS", "GATE_JOBS")}}},
+		}
+		if own != "" {
+			cfg["env"] = []string{"RUST_TEST_THREADS"}
+			b.env["RUST_TEST_THREADS"] = own
+		}
+		b.writeConfig(cfg)
+		b.commit("tests that say their threads")
+		b.startServices()
+		_, reply := b.runJSON("b")
+		if code, res := b.waitJobs(reply); code != 0 {
+			t.Fatalf("the job failed: %v", res)
+		}
+		got, _ := os.ReadFile(out)
+		threads, jobs, _ := strings.Cut(string(got), ":")
+		want := jobs
+		if own != "" {
+			want = own
+		}
+		if threads != want || jobs == "" {
+			t.Fatalf("the tests ran on %q threads; the budget is %q, the step list asked %q", threads, jobs, own)
+		}
 	}
 }

@@ -249,7 +249,17 @@ func logTail(path string) string {
 
 // cloud is true on GitHub Actions and Linux (Dell is Windows, Mac is macOS).
 // Owner ruling (10 Dec 2026): 80% cap applies purely to Dell and Mac, not cloud.
-func cloud() bool { return runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" }
+// cloud: a machine the gate may use every core of (the 80% is for the Dell and the Mac): a GitHub-hosted runner,
+// or Linux that is not Windows' WSL (WSL on the Dell is the Dell). GITHUB_ACTIONS alone is not enough: a
+// self-hosted runner on the Dell or the Mac sets it too (the audit of 11 December, R5).
+func cloud() bool {
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+	}
+	return runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(readText(osRelease)), "microsoft")
+}
+
+var osRelease = "/proc/sys/kernel/osrelease" // Linux's own name for itself; WSL's says "microsoft"
 
 func coreShare() float64 { return coreShareOn(cloud()) }
 
@@ -274,10 +284,41 @@ func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 // another job is started beside the ones running.
 const memoryFloor = 0.20
 
-// roomForAnother: does memory allow another job beside those running? It only ever delays a start.
-func roomForAnother() bool {
-	total, free, ok := memoryMB()
-	return !ok || free >= memoryFloor*total
+// memoryNow is (total, free) memory in MB, as the broker reads it; a test sets it.
+var memoryNow = memoryMB
+
+// unknownNeed is the share of the machine's memory a workspace never measured is taken to need: a quarter, or
+// GATE_UNKNOWN_MEMORY_SHARE (the tests' workspaces are tiny and are about other things).
+func unknownNeed() float64 {
+	if v, err := strconv.ParseFloat(os.Getenv("GATE_UNKNOWN_MEMORY_SHARE"), 64); err == nil && v > 0 && v <= 1 {
+		return v
+	}
+	return 0.25
+}
+
+// diskShort says why a job may not start for want of disk, or "" (the Dell review, 1.6). A build that fills the
+// disk fails half way and can leave Cargo's folder damaged; seeding a new build folder copies every registry crate.
+// The floor is 5 GB, or GATE_DISK_FLOOR_MB.
+func diskShort() string {
+	floor := 5120.0
+	if v, err := strconv.ParseFloat(os.Getenv("GATE_DISK_FLOOR_MB"), 64); err == nil && v >= 0 {
+		floor = v
+	}
+	if free, ok := diskFreeMB(home()); ok && free < floor {
+		return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space, or run gate trim", free, home(), floor)
+	}
+	return ""
+}
+
+func memoryFile(rkey, ws string) string { return p("state", "memory", rkey, ws+".json") }
+
+// memoryNeed is the most memory a workspace's job has been seen to add to what was in use when it started; a
+// workspace never measured is taken to need a quarter of the machine (the Dell review, 1.6).
+func memoryNeed(rkey, ws string, total float64) float64 {
+	if grew, ok := num(readJSON(memoryFile(rkey, ws)), "grew_mb"); ok {
+		return grew
+	}
+	return unknownNeed() * total
 }
 
 // used marks what a request relied on as used today: gate trim goes by the last use.

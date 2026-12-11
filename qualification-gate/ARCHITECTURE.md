@@ -277,11 +277,11 @@ folder first on its `PATH`. A stand-in runs the real tool (the next one of
 that name on the `PATH`) only under a live compile lease, from inside the
 step's tree: never in a Class A check, a setup or test step, a step that
 only signs, or outside the gate. A one-word question (`--version`, `--help`)
-is not a build. While the outermost native tool runs it holds one token of
-the machine's one allowance, the pool cargo draws from; a tool started under
-cargo, which already holds a token for it, or under another native tool takes
-no second token, so nothing waits on itself. What a tool runs in parallel
-inside itself is not yet counted (RR-7 (c), only if measurement asks).
+is not a build. A native tool runs on its job's own place, or on the place
+Cargo gave the build script that started it; it takes no token of its own,
+so nothing waits on itself (as above, "Native build tools"). What a tool runs
+in parallel inside itself is not counted: measured first (`CROSS-REPO.md`,
+O8), changed only if it goes over the budget.
 
 Like the Rust stand-in, these catch mistakes and skipped steps; they are not
 a wall. A tool started by its full path is not seen (an Xcode or Android

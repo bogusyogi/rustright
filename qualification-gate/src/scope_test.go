@@ -89,7 +89,11 @@ func TestScopeSize(t *testing.T) {
 	// 7,450 since 11 December 2026: the review of 9c854ca on the Dell found that keys named neither the
 	// repository nor the toolchain, that a recorded process was ended without knowing it was still the gate's, and
 	// six smaller faults of ownership and recovery. Their fixes are code the gate did not have.
-	const limit = 7450
+	// 7,650 since 11 December 2026: the blockers before the gate is installed (CROSS-REPO.md, section 2):
+	// admission on memory, a floor of disk, the open-file limit, recovery from an unreadable lane record, the
+	// gate's own commit, and every core only on a hosted runner. The owner, 10 December: "Don't worry about the
+	// cap. Just get the goal met".
+	const limit = 7650
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -127,7 +131,7 @@ func TestScopeSettings(t *testing.T) {
 	got := found(`"(GATE_[A-Z_]+)"`, sourceFiles(t))
 	want := []string{
 		// read by the services
-		"GATE_CORE_SHARE", "GATE_HOME",
+		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE",
 		// from the broker to a job's runner: the shared token pool (5 December 2026)

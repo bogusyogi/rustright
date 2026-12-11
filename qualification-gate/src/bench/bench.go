@@ -562,7 +562,7 @@ func (b *bench) plainBudget() int {
 	if b.budget > 0 {
 		return b.budget
 	}
-	if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" {
+	if everyCore() {
 		return runtime.NumCPU()
 	}
 	return max(1, int(float64(runtime.NumCPU())*0.8))
@@ -683,4 +683,13 @@ func main() {
 	if !*keep && !given {
 		_ = os.RemoveAll(*work)
 	}
+}
+
+// everyCore is the gate's rule for a machine it may use every core of (cloud in util.go).
+func everyCore() bool {
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+	}
+	raw, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	return runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(string(raw)), "microsoft")
 }

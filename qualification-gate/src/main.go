@@ -15,6 +15,7 @@ import (
 )
 
 func main() {
+	raiseFileLimit()
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe")
 	if strings.HasPrefix(name, "gate-rustc") {
 		os.Exit(standinMain(os.Args[1:]))

@@ -156,14 +156,16 @@ func standinMain(args []string) int {
 	// doctests itself, so it is held to the lease too. rustdoc may in turn
 	// start this program as the compiler of a doctest, again naming none
 	// (the Dell, 11 December, Rust 1.100.1: `gate-rustc --edition=2021 ... -`
-	// was handed to rustdoc and failed): that one is rustc's.
-	if strings.HasPrefix(args[0], "-") {
-		if crate, compile := compileAsked(args); compile && !leased() {
+	// was handed to rustdoc and failed): that one is rustc's. What a response
+	// file holds is read for every question; the words as given are passed on.
+	line := expanded(args)
+	if tool, unnamed := unnamedCall(args); unnamed {
+		if crate, compile := compileAsked(line); compile && !leased() {
 			return refuseCompile(crate)
 		}
-		return passThrough("gate-rustc:", realTool(unnamedTool(args)), args)
+		return passThrough("gate-rustc:", realTool(tool), args)
 	}
-	if crate, compile := compileAsked(args); compile {
+	if crate, compile := compileAsked(line); compile {
 		if !leased() {
 			return refuseCompile(crate)
 		}
@@ -174,6 +176,16 @@ func standinMain(args []string) int {
 		}
 	}
 	return passThrough("gate-rustc:", args[0], args[1:])
+}
+
+// unnamedCall says whether a call names no program first, and which one it is for. A first word that is an
+// option names none; nor does a response file, `@path`, which is how Cargo hands over a long line (on Windows,
+// pulse's rustdoc lines: the Dell, 11 December), so its contents decide. A program is never named inside one.
+func unnamedCall(args []string) (tool string, unnamed bool) {
+	if line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[0], "@")) {
+		return unnamedTool(line), true
+	}
+	return "", false
 }
 
 // unnamedTool is the program a command line that names none is for. A

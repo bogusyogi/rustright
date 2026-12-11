@@ -255,7 +255,7 @@ func TestNativeToolsOfTwoJobsShareTheOneAllowance(t *testing.T) {
 	// a budget of two and two jobs: each tool runs on its own job's place, so the two may run at once and
 	// nothing waits; the compiler that one of them starts runs on the same place, or it would wait for ever
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
-	if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" {
+	if everyCore() {
 		most = 1.0
 	}
 	if int(float64(runtime.NumCPU())*most) < 2 {

@@ -185,7 +185,7 @@ func TestOnceAFirstBuildGoesFirstAndTheRestReuseIt(t *testing.T) {
 	// Two workspaces of a repository that has never built, asked together on a budget of two: the second waits
 	// for the first and is given what it compiled. Each crate is compiled once.
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
-	if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" {
+	if everyCore() {
 		most = 1.0
 	}
 	if int(float64(runtime.NumCPU())*most) < 2 {

@@ -3,9 +3,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -63,5 +65,26 @@ func TestADeadRunnersGroupIsEndedOnlyWhileItIsStillTheGatesOwn(t *testing.T) {
 		if got := stepGroup(state); got != 0 {
 			t.Fatalf("a group %s would have been ended: %d", what, got)
 		}
+	}
+}
+
+// The Dell review, 1.6: what the gate starts inherits a raised limit on open files, not the one the gate found
+// (macOS gives 256). Go raises its own and hands the old one on unless the program sets it itself.
+func TestWhatTheGateStartsMayOpenManyFiles(t *testing.T) {
+	var lim syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim); err != nil || lim.Max < 512 {
+		t.Skip("no limit to raise here:", lim, err)
+	}
+	defer syscall.Setrlimit(syscall.RLIMIT_NOFILE, &lim)
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 256, Max: lim.Max}); err != nil {
+		t.Fatal(err)
+	}
+	got := raiseFileLimit()
+	out, err := exec.Command("sh", "-c", "ulimit -n").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != fmt.Sprint(got) || got < 512 {
+		t.Fatalf("a program the gate starts may open %s files; the gate set %d", strings.TrimSpace(string(out)), got)
 	}
 }

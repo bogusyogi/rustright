@@ -157,3 +157,20 @@ func lockAsCargo(path string) (func(), bool) {
 }
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
+
+// raiseFileLimit lifts the limit on open files to what the machine allows (at most 65,536) for the gate and
+// everything it starts (the Dell review, 1.6; the old broker did it). Go raises its own limit at start but gives
+// the programs it starts the limit it found, on macOS 256, too few for a linker or a wide build. A limit set here
+// is the one they inherit.
+func raiseFileLimit() uint64 {
+	var lim syscall.Rlimit
+	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim) != nil {
+		return 0
+	}
+	for _, want := range []uint64{min(lim.Max, 65536), min(lim.Max, 10240)} { // macOS refuses more than OPEN_MAX
+		if syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: want, Max: lim.Max}) == nil {
+			return want
+		}
+	}
+	return lim.Cur
+}
