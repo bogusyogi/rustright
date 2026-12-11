@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// The standard's check passes an app laid out as the qualification app is (bench/qualapp.py writes that one, and
+// The standard's check passes an app laid out as the qualification app is (bench/qualapp.go writes that one, and
 // the race takes it through this check as the machine's floor) and names each rule an app breaks.
 
 const flags = "--workspace --locked --offline --release"

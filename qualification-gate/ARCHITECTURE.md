@@ -358,10 +358,12 @@ end on it until it has a result.
   failing seed is replayed.
 - `src/*_test.go`: unit tests, and a scope test that pins the commands, the
   settings and the size of the source.
-- `acceptance/`: tests that drive the built program with real Git and real
+- `src/e2e/`: tests that drive the built program with real Git and real
   Cargo, including a 100-crate workspace.
-- `sample-app/`: the sample, written by `sample-app/generate.py`, which also
-  records its crate graph in `graph.json`. It has two workspaces that share
+- `src/bench/` (Go, `go run ./bench --gate <gate>`): the race with plain
+  Cargo on the qualification app, which `qualapp.go` writes.
+- `sample-app/`: the sample, committed as it was written, with its crate
+  graph in `graph.json`. It has two workspaces that share
   crates, as RightKit's do: `main`, with 27 crates, and `tools`, with 6, which
   uses two of `main`'s by path. It has:
   - a proc macro;

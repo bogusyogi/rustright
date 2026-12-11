@@ -163,7 +163,7 @@ own branch. Read from commit subjects and the code they name; not run here.
   the lab; the standard's tests; the race), each part reported even if an
   earlier one failed, and one Linux job for a sample of the mutations. The
   build-chain measurement job is out of the workflow: its numbers are in
-  `QUALIFICATION-CLAUDE.md`, and `bench/chain.py` stays for the kache race.
+  `QUALIFICATION-CLAUDE.md`.
   That same run is where the ported tests first met Windows: 145 of the
   149 end-to-end tests passed there (791 s), and the four that failed were
   the test's own writing of a signing step (a Windows path with doubled
@@ -247,10 +247,15 @@ own branch. Read from commit subjects and the code they name; not run here.
   step's inputs differ), with a test and two mutations. The world's
   frontend step is a script for each shell now, named by `systems`, in
   place of a Python script.
-- **Python that is left:** `bench/` (the race, the qualification app's
-  writer, the build-chain measurement) and `sample-app/generate.py` (wrote
-  the committed sample; not run by anything). The owner's ruling was Go
-  "unless Python is absolutely necessary", and none of these is necessary
-  in Python, only already written: the race is next. No machine that only builds apps needs Python
-  for the gate any more; these run only where the gate itself is
-  qualified.
+- **No Python is left** (11 December). The race is Go (`src/bench`:
+  `bench.go`, `qualapp.go`, the app's sources in `app/`; `go run ./bench
+  --gate <gate>`). The Go writer's app was compared with the Python
+  writer's at three weights: every source file the same byte for byte, and
+  the step list the same but for the frontend's step, which is a script for
+  each shell in place of a Python script. The Go race ran end to end on
+  Linux (both races, every side). `bench/chain.py` and `bench/profiles.py`
+  (one-off measurements, their numbers in `QUALIFICATION-CLAUDE.md`) and
+  `sample-app/generate.py` (wrote the committed sample; nothing ran it) are
+  removed, not ported: they are in the history up to `1d51d93`. The kache
+  measurement behind the gate ran once from that commit (CI run
+  48678133060); its step is out of the workflow.

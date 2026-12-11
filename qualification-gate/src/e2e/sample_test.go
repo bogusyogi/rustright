@@ -12,7 +12,7 @@ import (
 )
 
 // From acceptance/test_gate.py (TheSampleWorkspaces), ported 11 December 2026. The sample
-// (sample-app/generate.py: two workspaces, 33 crates) with the stand-in, for what needs the services: the two
+// (sample-app: two workspaces, 33 crates) with the stand-in, for what needs the services: the two
 // workspaces at once, tests that hold up no other compile (G11), a second commit that queues (G12), and
 // CodeRight's step list before 928dc407. qualify_test.go takes the same workspaces through cold, identical
 // and six edits.

@@ -17,7 +17,7 @@ import (
 // From sample-app/qualify.py, ported 11 December 2026. The sample workspaces through the gate: cold, the same
 // again, then six edits.
 //
-// The sample (generate.py, graph.json) has two workspaces that share crates: main (27 crates) and tools (6, on two
+// The sample (sample-app, graph.json) has two workspaces that share crates: main (27 crates) and tools (6, on two
 // of main's by path). It has a proc macro, a build script that watches a folder, another that reads a file,
 // examples (one built a second time with a feature, as RightKit's are: rustright#5), several binaries, and
 // CodeRight's Tauri shape (a cdylib whose dev-dependency changes a feature set between the test build and the

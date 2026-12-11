@@ -52,14 +52,58 @@ macOS one failed after its assertions had passed, for a fault of the test
 harness (a job it left was still writing when its folder was removed),
 fixed in `86b063a`.
 
+### One pass: lint while compiling (11 December, CI run 48671764721)
+
+Gate source `0f2d08c`. The owner's ruling of 10 December: check and compile
+in one pass, behind a per-workspace switch (`"one_pass": true`,
+`STANDARD.md` S8). The same run raced the app both ways. In one pass the
+app has no clippy step and every crate is compiled by clippy's own
+compiler; plain Cargo does the same on its side, so both sides do the same
+work. Totals over the nine requests, seconds:
+
+| | Windows (4 cores): ci | plain | macOS (3 cores): ci | plain |
+|---|---|---|---|---|
+| lint step, then compile | 106.93 | 206.12 | 62.04 | 130.68 |
+| one pass | 93.16 | 166.16 | 49.24 | 108.53 |
+| one pass saves | 13% | 19% | 21% | 17% |
+
+One pass, request by request:
+
+| Request | Windows: ci | plain | macOS: ci | plain |
+|---|---|---|---|---|
+| cold | 48.91 | 62.70 | 27.56 | 38.72 |
+| again | 0.24 | 3.43 | 0.06 | 2.81 |
+| docs | 0.48 | 3.34 | 0.12 | 2.80 |
+| leaf | 3.62 | 4.71 | 1.40 | 3.58 |
+| root | 13.93 | 15.30 | 7.21 | 9.95 |
+| tools | 3.82 | 5.22 | 1.62 | 3.86 |
+| front | 3.12 | 3.39 | 1.21 | 2.82 |
+| both | 5.10 | 6.46 | 2.06 | 4.66 |
+| second | 13.94 | 61.62 | 8.00 | 39.34 |
+| **all** | **93.16** | **166.16** | **49.24** | **108.53** |
+
+The gate is faster than plain Cargo on every request in one pass too. The
+whole run passed on both systems: Class A, the gate's compile and every Go
+test through the gate, the lab (12 seeds each, no findings), both races,
+and the mutation sample on Linux. The runner's times moved between runs
+(this run's two-pass totals are higher than the table above for the same
+work), so the two rows of the first table are compared within the run.
+
+In this run's log the one-pass race printed, for the second repository's
+first build, a line saying `cli` was compiled because its source had
+changed. That line was the race's own mistake, not the gate's: the Python
+race read the log of the request before (it chose a log by time, and the
+request before had ended less than a second earlier). The Go race reads
+the job's own log.
+
 ## Faster than plain Cargo (10 December)
 
 On the owner's words of 10 December ("Faster than plain cargo, cache reused,
 [...] Compare against ssot every step of the way"; `DECISIONS.md`, "The branch
 `qualification/claude`").
 
-**The race** (`bench/bench.py`) builds the qualification app
-(`bench/qualapp.py`: three workspaces, 42 crates from crates.io, one of them
+**The race** (`bench/bench.py` then; `src/bench`, in Go, since 11 December)
+builds the qualification app (`qualapp`: three workspaces, 42 crates from crates.io, one of them
 laid out as a Tauri app) through a series of commits, once through the gate
 and once with plain Cargo in an ordinary checkout, the same commands and the
 same checks on both sides, and times nothing but the requests. Seconds for
@@ -207,7 +251,8 @@ same machine (two cores, through `gate ci`):
 **What a release profile costs to build** (orthic #32: one profile for every
 app, after a benchmark). Plain Cargo at the gate's budget on two cores, the
 app workspace's `cargo test --no-run` and `cargo build`, cold and after an
-edit to the library everything uses (`bench/profiles.py`):
+edit to the library everything uses (`bench/profiles.py`, in the history
+up to `1d51d93`):
 
 | `[profile.release]` | Cold | Edit to the shared library | Program |
 |---|---:|---:|---:|
@@ -227,7 +272,8 @@ that to mean anything. The owner chose Cargo's default on 10 December.
 
 ## The build chain, measured (10 December, CI run 48586948462)
 
-`bench/chain.py`, plain Cargo on the qualification app, fresh checkout and
+`bench/chain.py` (in the history up to `1d51d93`), plain Cargo on the
+qualification app, fresh checkout and
 empty target for each line. Seconds for clippy, the tests' programs and the
 build of all three workspaces. It decides nothing; nothing here is adopted yet.
 

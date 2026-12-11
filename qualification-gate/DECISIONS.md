@@ -345,7 +345,7 @@ And: "the gate cap doesn't apply to you". What follows on this branch:
   "one of them duplicates the other"; "measure sscache and any other
   alternatives [...] We don't need 2 but we do need the best. [...] my dell
   and mac build multiple apps and maximising cache use is one of the pillars
-  of the gate work"; "faster linkers". `bench/chain.py` measures each with
+  of the gate work"; "faster linkers". `bench/chain.py` measured each with
   plain Cargo on the qualification app, in CI on three systems. It decides
   nothing; what is adopted is recorded here when it is.
 - **No owner-held lists (Rev 5, section 5).** The gate reads only the commit's

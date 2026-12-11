@@ -7,13 +7,13 @@ not the gate to apps (G14). An app that breaks a rule still builds through the
 gate; it loses what the rule is worth, and the fix is in the app.
 
 Each rule says what breaking it costs. Where the cost was measured, the number
-is from the race on the qualification app (`bench/`), the app being built with
+is from the race on the qualification app (`src/bench`), the app being built with
 the rule broken and nothing else changed. "Seconds" are for the whole request
 through `gate ci` on a two-core Linux machine; the full tables are in
 `QUALIFICATION-CLAUDE.md`.
 
 The qualification app follows every rule here, and is the example to copy:
-`bench/qualapp.py` writes it, its step list included.
+`src/bench/qualapp.go` writes it, its step list included.
 
 **The check, and how an app is kept to the standard.** `src/standard` is a
 Go program, built as `gate-standard`, that reads an app's committed files and
@@ -29,7 +29,7 @@ one new version of the check and one changed pin on each machine; every app
 is judged by it on its next run. It needs nothing on the machine but git: no
 Python, no packages. `src/standard/main_test.go` holds that the check passes
 an app laid out as the standard says and names each rule broken, and the race
-(`bench/bench.py`) takes the qualification app through it as the floor on
+(`src/bench`) takes the qualification app through it as the floor on
 every run. T1 and R2 are for review. Not yet in the check: that an app's
 workflow is the shared template byte for byte, and a least version of
 `@rightkit/release`; both wait for RightKit to name them (`CROSS-REPO.md`).
@@ -93,8 +93,10 @@ workspace's, so an app can turn it on one workspace at a time, and it is in
 the steps' keys, so a workspace built one way is never taken for the other.
 A clippy step beside it lints the same crates again and breaks S7. (The
 owner, 10 December: check and compile, "one of them duplicates the other";
-adopted behind a switch. Its measured gain through the gate is in
-`QUALIFICATION-CLAUDE.md`.)
+adopted behind a switch. Measured through the gate on the qualification
+app, CI run 48671764721: the race's nine requests took 13% less time on
+Windows and 21% less on macOS than with a lint step; the table is in
+`QUALIFICATION-CLAUDE.md`, "One pass".)
 
 **W1. The gate's stand-in is the only compiler wrapper.** No sccache, no
 `RUSTC_WRAPPER`, no `rustc-wrapper` in the step list, in Cargo's config or in
