@@ -122,3 +122,19 @@ func holdUnreadable(t *testing.T, path string) (release func()) {
 	}
 	return func() { _ = syscall.CloseHandle(h) }
 }
+
+// A program the gate starts must never open a window: the runner has no
+// console, so a console child started without CREATE_NO_WINDOW gets its own
+// (every `rustc -vV` probe did, 11 December).
+func TestEveryCommandTheGateOwnsOrQuietsOpensNoWindow(t *testing.T) {
+	for name, build := range map[string]func() *exec.Cmd{
+		"owned tree": func() *exec.Cmd { c := exec.Command("rustc", "-vV"); ownTree(c); return c },
+		"quiet":      func() *exec.Cmd { c := exec.Command("git", "--version"); quiet(c); return c },
+		"shell":      func() *exec.Cmd { return shellCommand("echo hi") },
+	} {
+		a := build().SysProcAttr
+		if a == nil || !a.HideWindow || a.CreationFlags&createNoWindow == 0 {
+			t.Errorf("%s: would open a console window: %+v", name, a)
+		}
+	}
+}

@@ -148,7 +148,10 @@ func ownTree(c *exec.Cmd) *procTree {
 	if c.SysProcAttr == nil {
 		c.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	c.SysProcAttr.CreationFlags |= createNewProcessGroup | createSuspended // it runs once the job owns it
+	// The runner is detached and has no console, so a console program started
+	// without CREATE_NO_WINDOW opens a window of its own (every `rustc -vV` did).
+	c.SysProcAttr.HideWindow = true
+	c.SysProcAttr.CreationFlags |= createNoWindow | createNewProcessGroup | createSuspended // it runs once the job owns it
 	t := &procTree{}
 	if t.job, t.has = newJob(); !t.has {
 		c.Err = errors.New("the gate has no Job Object to own this command's process tree")
