@@ -244,7 +244,7 @@ on 11 December, *reported* means only the audit says so):
 | H1 | Install the gate from `main` by the elevated install of `INSTALL.md` (B9); remove `GATE_OWNER_KEY`, `GATE_OWNER_ONLY`, the key folder and the owner lists from each launcher *(Dell: installed `e015b560`, `GATE_OWNER_KEY` removed, stale `pre-push` message fixed; re-install at P0 tip + Mac pending)* | P0 |
 | H2 | `gh` signed in for the account the gate runs as | H1 |
 | H3 | The floor pinned, once every app built on that machine names the standard check (a machine that pins it refuses every list that does not, this repository's included) | B7, R5, the apps on it fitted |
-| H4 | Candidates, each measured on the machine before it stays *(Gemini)*: `lld-link` on the Dell **(**enabled in `C:\Users\adrds\.cargo\config.toml`, verified by `gate doctor` `configured in cargo config`**)**; the gate's home on a Dev Drive with Defender exclusions *(pending)*; `spctl developer-mode enable-terminal` on the Mac *(pending)* | H1 |
+| H4 | Candidates, each measured on the machine before it stays *(Gemini)*: `lld-link` on the Dell **(**enabled in the Dell's user Cargo config on 11 Dec, before it was measured; `gate doctor` shows it configured**)**; the gate's home on a Dev Drive with Defender exclusions *(pending)*; `spctl developer-mode enable-terminal` on the Mac *(pending)* | H1 |
 
 ## 10. The reviews and audits of 11 December
 
@@ -326,3 +326,80 @@ for one that runs with the others; a new test without a weight gets the median.
   (`newBox` in `harness_test.go`).
 - Five Macs at once were once more than GitHub would place within fifteen
   minutes; the workflow asks for four.
+
+## 15. What the record says, and what holds each row now
+
+The SSOT records the previous gate's work (`bogusyogi/rustright-archive`,
+`docs/audits/loop-2026-11-10/SSOT.md`, section 5: 113 regression rows). On
+11 December this gate repeated its central loop: three fixes in one day
+(`f087bac` the doctest call, `5fe12b6` a response file, `f7d2e1a` the build
+record), each for the one call shape the last real run met, while the
+qualification had never taken a real app through. The rows say why.
+
+**The loop, and the rule that ends it.** Cause C5 in the SSOT: a stage
+claimed working without a real app reaching it (L29, L44, L46, L47, L48,
+L59); cause C2: a release per fault (L30, L89, L92, L106, and L77 "what the
+fuck are you building another gate for, when there are so many open
+issues"). From 11 December:
+
+1. **No gate goes onto the Dell or the Mac until real apps have run through
+   it end to end, on both machines, at that commit**, and every failure of
+   those runs is in one list (the Dell: Pulse; the Mac: Membrane; here:
+   every app reachable on Linux).
+2. **One fix commit per list**, not per fault; then one qualification run;
+   then one install on both machines at once (L35: machines on different
+   gates).
+3. **The qualification has a fake app at the size of the largest real app**
+   (crate count, dependencies per crate, doctests, build scripts, a
+   Tauri-shaped cdylib and frontend), run on Windows and macOS in CI, so the
+   shapes real apps make (long command lines put in a response file on
+   Windows) appear in CI first. Its call shapes are checked against those
+   recorded from real runs (the job logs of the Dell's and the Mac's runs).
+
+**Rows about how the gate behaves, against this gate** (rows about agent
+conduct, C1 and C3, are rules for whoever works here, section 13, and are
+not listed one by one):
+
+| Row | What went wrong in the old gate | In this gate |
+|---|---|---|
+| L1, L99 | The installed gate could not pass a replacement; no route to a first pack | No install-time check: a gate is a program copied in (B9). Not applicable |
+| L11 | An agent redirected the cache by a variable; four runs cold | **Open**: `GATE_HOME` is a variable; a run with its own home has its own cache and budget (audit R5). Closed only with D1 and E3 |
+| L19 | A killed run's lock blocked builds until reboot | OS locks, released when the holder dies: `TestKilledGateCIClosesOutWhatAKilledRunLeftAndThenRuns`, `TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult` |
+| L24, L27 | Two compiles of one crate side by side on one folder | Steps of a workspace in order, one job per workspace: `TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps`, mutation `same-workspace-overlaps` |
+| L25 | 545 `git` starts per run | **Open**: 63 for a two-workspace request (audit G1 to G3; Q6) |
+| L26 | A key held values that change every run | `TestTheKeyHasNoGateVersionHostOrTimeInIt`; the per-request tool answers are now keyed on a sorted environment (B11, unpushed) |
+| L42 | A run answered from the cache gave the package stage no target | `TestReuseAPackageOfOneCommitHoldsThatCommitsBinary` |
+| L59 | The Mac kept no process record | Sessions on Unix, Job Objects on Windows; e2e tests on macOS CI |
+| L66, L67, L74, L75 | A host lock held for a whole run; every job of a repository in a line; a second run refused | `TestSampleASecondCommitForABusyWorkspaceQueuesAndRunsAfter`, `TestFixesAQueuedJobIsNotRefusedBecauseAnotherCommitWasChecked`, `TestAnswerARequestMadeWhileAnotherIsInClassAWaitsAndQueues`, `TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce` |
+| L84, L86, L87 | Cache not warm; dev and QA builds compiled twice | One release profile (P1); `seed` gives a new build folder what another compiled (`TestOnce...`); **real-app warm repeats not yet measured on the machines** (rule 1) |
+| L85 | Visible windows on the laptops | `TestEveryCommandTheGateOwnsOrQuietsOpensNoWindow` |
+| L94 | A change of cache keys stopped runs store by store | Not applicable: a miss runs the step, it never stops a run (D15 superseded) |
+| L96, L112 | Gaps between broker jobs; jobs of one target sent together waited behind a cold build | No gap guard. **Open**: other workspaces wait for a repository's whole first job (audit F1, O1) |
+| L100 | A busy broker read as silent | Liveness by lock and alive files, not by a reply: `TestKilledGateCIStillRefusesAHomeInWhichARunnerIsAlive` |
+| L101, L102 | Admission refused runs with no release; cross-target rows sent to Windows | Not applicable: no release admission in the gate; it builds for the machine it runs on |
+| L105 | No zero-build check before a build | Class A first, nothing queued when it fails: `TestCoreTheFiveInvariantsAndGateVersionStability` |
+| L111 | Unparseable records stopped a run | B5: `TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt` |
+| L80 | macOS privacy blocks a launchd job from `/Volumes/D` | **Open**: the Mac's gate home on the internal disk (section 9, H1) |
+
+**Orthic's fault list of 9 December** (`orthic`,
+`reviews/2026-12-09-gate/FAULT-LIST.md`), its gate rows against this gate:
+1 (a changed file reran every step) held by
+`TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord`; 2
+(timings, dSYM) by `TestStandInATimingsReportWrittenByTheTestsDoesNotRerunTheBuild`
+and `TestALinkCargoMakesBesideDepsKeepsTheTargetIntact`; 3 (trim of a
+workspace answered from cache) by `TestFixesTrimKeepsWhatIsAnsweredFromToday`;
+4 (`.git/HEAD` by path) by
+`TestRebuildsABuildScriptNamingDotGitHeadByPathRebuildsOnlyOnANewCommit`; 5
+(a queued commit refused) by
+`TestFixesAQueuedJobIsNotRefusedBecauseAnotherCommitWasChecked`; 6 (the
+share above 80%; a native tool's token) by `coreShareOn` and native tools
+taking no token; 7 (checks rerun one at a time) by mutation
+`checks-run-again-to-name-the-editor`; 8 (tests keyed on package commands)
+by `TestReuseTestsRunAgainWhenTheStepsThatBuildWhatTheyTestChange`; 10 (one
+target per workspace) by `seed` and the ruling of 10 December; 12 (a new
+gate reruns everything) by `TestFive4dChangingTheGateInvalidatesNothing`.
+**Still open: 9** (a Tauri app's frontend outputs above `src-tauri`: setup
+outputs may not leave the workspace) **and 11** (a step that writes a file
+and then compiles): both are in the real-app batch (rule 1). Its app rows
+(14 to 35) are each app's, re-read against the `gate.json` pushed to the
+apps on 11 December when each is fitted.
