@@ -40,7 +40,7 @@ var (
 
 // tracked is the files of the commit being checked, by their paths in the repository.
 func tracked(repo string) (map[string]bool, error) {
-	out, err := exec.Command("git", "-C", repo, "ls-files", "-z").Output()
+	out, err := quiet(exec.Command("git", "-C", repo, "ls-files", "-z")).Output()
 	if err != nil {
 		return nil, err
 	}
