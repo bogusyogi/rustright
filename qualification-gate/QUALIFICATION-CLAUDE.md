@@ -199,6 +199,23 @@ Whether the two near-ties were the runner's or the gate's is therefore not
 settled by a run; the next ad hoc race, on the Dell at 80% of its cores,
 will show it.
 
+**Where the gate's fixed time goes** (measured 11 December on Linux, every
+program start traced, for a request with an edit in each of two
+workspaces). The gate started 47 `git` programs: 14 before the first step
+(resolving the commit, reading its tree and tags, moving the check copy),
+7 in each job's runner for the same, and one `git diff-index` after every
+step, which is how a step that edits a committed file is caught and
+named. On Linux and macOS a program start costs a few milliseconds and the
+whole of it is 0.2 to 0.5 s of a request. On Windows a start costs tens of
+milliseconds: the runs show 0.9 to 1.2 s before the first job is queued,
+against about 1.1 s for plain Cargo's own `git fetch`, checkout and
+checks. So on Windows the gate does not win a small request on its fixed
+time; it wins on the steps (reuse, and two workspaces at once), and when
+a runner gives the two workspaces no more speed than one, a small request
+can tie. Fewer `git` starts (one process asked several questions) would
+cut that fixed time. It is not done here: it is a change to how the gate
+reads a commit, and belongs after the merge with its own review.
+
 ## Faster than plain Cargo (10 December)
 
 On the owner's words of 10 December ("Faster than plain cargo, cache reused,
