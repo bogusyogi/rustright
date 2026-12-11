@@ -224,17 +224,8 @@ func (b *bench) commit(name string) {
 // which a floor would refuse, so a breach runs with none.
 func (b *bench) floor() bool { return b.breach == "" }
 
-func (b *bench) make() {
-	if b.toolchain == "" {
-		said := strings.Fields(must(nil, "", "rustc", "-V"))
-		if len(said) < 2 {
-			stop("rustc -V: %v", said)
-		}
-		b.toolchain = said[1]
-	}
-	if err := writeApp(b.repo, b.weight, b.toolchain); err != nil {
-		stop("%v", err)
-	}
+// broken has the app break the one rule asked for, and writes its step list.
+func (b *bench) broken() {
 	if b.breach != "" { // the standard's own check would refuse the commit: what breaking a rule costs is what is measured
 		b.steps.Checks = b.steps.Checks[1:]
 	}
@@ -258,6 +249,20 @@ func (b *bench) make() {
 	if err := writeSteps(b.repo, b.steps); err != nil {
 		stop("%v", err)
 	}
+}
+
+func (b *bench) make() {
+	if b.toolchain == "" {
+		said := strings.Fields(must(nil, "", "rustc", "-V"))
+		if len(said) < 2 {
+			stop("rustc -V: %v", said)
+		}
+		b.toolchain = said[1]
+	}
+	if err := writeApp(b.repo, b.weight, b.toolchain); err != nil {
+		stop("%v", err)
+	}
+	b.broken()
 	// Resolve, fetch and format. Needs the network.
 	for _, ws := range []string{"app", "tools", "desk/src-tauri"} {
 		for _, cmd := range [][]string{{"cargo", "generate-lockfile"}, {"cargo", "fetch", "--locked"}, {"cargo", "fmt", "--all"}} {

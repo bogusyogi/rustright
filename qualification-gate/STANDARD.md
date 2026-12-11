@@ -164,3 +164,26 @@ folder, never elsewhere in the build folder or the repository.**
 **R2. What a check can find is found by a check** (G13, D1): `cargo fmt
 --check` and the lint and audit rules the app needs run as checks, before any
 compile.
+
+## 6. Confirmed on the qualification app
+
+The settings above are not a proposal: the qualification app (`src/bench`,
+inside this repository) has every one of them, and each is held in one of
+four ways on every run.
+
+| Held by | Settings | Where |
+|---|---|---|
+| The standard's own check, pinned as the machine's floor, run by the gate in Class A before anything compiles | S1, S2, S4, S7, W1, C1, P1, P2, P3, P5, B1, R1, and that the check is named | Every race: Linux on the machine that asks, Windows and macOS in CI (runs 48662060973 and 48671764721, both green) |
+| A Go test that writes the app, runs the check on it, and has the app break a rule | The app meets the standard, with a lint step and in one pass; `reads: ["."]` is refused as S1, a setup step with no `reads` as S2, a release profile of its own as P1 | `src/bench/bench_test.go`, in the gate's own build step on all three systems |
+| The gate itself, whatever the app says | S4 (another profile is refused), S6 (a step gets only the declared variables), S8 (the switch is in the keys), B2 (a step that edits a committed file fails) | `src/e2e`, each with a mutation: `TestStandInAScriptCannotBuildAnotherProfile`, `TestFixesStepsDoNotInheritCompilerSettingsUnlessDeclared`, `TestStandInOnePassLintsWhileItCompiles`, `TestIntegrityABuildStepThatChangesTheCommitsFilesFails` |
+| The race's times | S3 (the Tauri layout: `desk/`), S5 (the steps' order and shape), S8 (one pass), P1 and S1 (what breaking them costs) | `QUALIFICATION-CLAUDE.md` |
+
+Left to review, because no program can see them from the committed files:
+P4 (the same features across workspaces), T1 (where a test writes) and R2
+(that what a check can find is a check).
+
+HeardRight is the first real app fitted to these settings. The fitted
+`gate.json` and Cargo settings exist as a patch, and the standard's check
+says "app standard: met" on it. The patch is not pushed and HeardRight has
+not been built through the gate: its own rules ask for the owner's express
+approval for both (`CROSS-REPO.md`, A5).

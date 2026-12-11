@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,5 +82,41 @@ func TestAnEditRaisesOnlyTheFilesOwnNumber(t *testing.T) {
 	after, _ := os.ReadFile(path)
 	if want := strings.Replace(string(before), "const OWN: u64 = 1;", "const OWN: u64 = 3;", 1); string(after) != want {
 		t.Fatalf("two edits must leave the number at 3 and the rest alone")
+	}
+}
+
+// The apps-side settings, confirmed: the qualification app as the race writes it meets the app standard by the
+// standard's own check, and each rule the race can have it break is named by that check. (Cargo.lock comes from
+// the network in the race; here a placeholder stands for it, which is all rule R1 looks for.)
+func TestTheQualificationAppMeetsTheAppStandardAndEachBreachIsNamed(t *testing.T) {
+	check := filepath.Join(t.TempDir(), "gate-standard"+exe)
+	build := exec.Command("go", "build", "-o", check, "../standard")
+	build.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	if raw, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the standard's check: %v\n%s", err, raw)
+	}
+	for breach, rule := range map[string]string{"": "", "reads-all": "S1", "setup-unread": "S2", "own-profile": "P1"} {
+		for _, onePass := range []bool{false, true} {
+			b := &bench{repo: filepath.Join(t.TempDir(), "qual"), breach: breach, onePass: onePass, steps: appSteps(onePass), shas: map[string]string{}}
+			if err := writeApp(b.repo, 2, "1.90.0"); err != nil {
+				t.Fatal(err)
+			}
+			b.broken()
+			for _, ws := range []string{"app", "tools", "desk/src-tauri"} {
+				if err := os.WriteFile(filepath.Join(b.repo, filepath.FromSlash(ws), "Cargo.lock"), []byte("# stands for the lock file\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(nil, "", "git", "init", "-q", "-b", "main", b.repo)
+			b.commit("the app")
+			said := run(b.env(), b.repo, check)
+			text := said.out + said.err
+			if breach == "" && (said.code != 0 || !strings.Contains(text, "app standard: met")) {
+				t.Fatalf("the qualification app (one pass: %v) does not meet the standard:\n%s", onePass, text)
+			}
+			if breach != "" && (said.code == 0 || !strings.Contains(text, rule+" ")) {
+				t.Fatalf("the app with %s must be refused for %s (one pass: %v):\n%s", breach, rule, onePass, text)
+			}
+		}
 	}
 }
