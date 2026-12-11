@@ -2457,5 +2457,20 @@
    "TestInterruptGateCIEndsTheCheckItHasRunning"
   ],
   "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.9."
+ },
+ {
+  "name": "a-doctest-compile-is-handed-to-rustdoc",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t\t\treturn \"rustc\"",
+    "new": "\t\t\treturn \"rustdoc\""
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestACallThatNamesNoToolIsRustdocsUnlessItsSourceIsStandardInput"
+  ],
+  "why": "The Dell, 11 December 2026: on Rust 1.100.1 a doctest's compile reached the stand-in with no compiler named and was handed to rustdoc."
  }
 ]

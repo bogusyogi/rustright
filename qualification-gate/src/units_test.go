@@ -655,6 +655,22 @@ func TestTheStandInTreatsOnlyQuestionsAsQuestions(t *testing.T) {
 	}
 }
 
+// The Dell, 11 December 2026, Rust 1.100.1: rustdoc started the stand-in as the compiler of a doctest, with no
+// compiler named first and the source on standard input. The stand-in took every such call for rustdoc's.
+func TestACallThatNamesNoToolIsRustdocsUnlessItsSourceIsStandardInput(t *testing.T) {
+	for args, want := range map[string]string{
+		"--edition=2021 --crate-type bin --error-format json -o /tmp/doctest/rust_out -": "rustc",
+		"--edition=2021 - --crate-name doctest -C opt-level=3":                           "rustc",
+		"--crate-type lib --crate-name core_types --test src/lib.rs -o target/doc":       "rustdoc",
+		"--crate-name app src/lib.rs -o target/doc --error-format=json":                  "rustdoc",
+		"-vV": "rustdoc",
+	} {
+		if got := unnamedTool(strings.Fields(args)); got != want {
+			t.Errorf("%q is %s's, not %s's", args, want, got)
+		}
+	}
+}
+
 func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	t.Setenv("RUSTFLAGS", "--cfg shell")
 	t.Setenv("MAKEFLAGS", "-j99")

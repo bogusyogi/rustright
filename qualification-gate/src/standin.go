@@ -153,12 +153,15 @@ func standinMain(args []string) int {
 		return 2
 	}
 	// Run as RUSTDOC, Cargo names no compiler first: rustdoc compiles
-	// doctests itself, so it is held to the lease too.
+	// doctests itself, so it is held to the lease too. rustdoc may in turn
+	// start this program as the compiler of a doctest, again naming none
+	// (the Dell, 11 December, Rust 1.100.1: `gate-rustc --edition=2021 ... -`
+	// was handed to rustdoc and failed): that one is rustc's.
 	if strings.HasPrefix(args[0], "-") {
 		if crate, compile := compileAsked(args); compile && !leased() {
 			return refuseCompile(crate)
 		}
-		return passThrough("gate-rustc:", realTool("rustdoc"), args)
+		return passThrough("gate-rustc:", realTool(unnamedTool(args)), args)
 	}
 	if crate, compile := compileAsked(args); compile {
 		if !leased() {
@@ -171,6 +174,18 @@ func standinMain(args []string) int {
 		}
 	}
 	return passThrough("gate-rustc:", args[0], args[1:])
+}
+
+// unnamedTool is the program a command line that names none is for. A
+// doctest's source reaches its compiler on standard input, written "-";
+// Cargo never gives rustdoc its input that way.
+func unnamedTool(args []string) string {
+	for _, a := range args {
+		if a == "-" {
+			return "rustc"
+		}
+	}
+	return "rustdoc"
 }
 
 // passThrough runs the real program with this one's stdin, stdout and
