@@ -96,6 +96,55 @@ race read the log of the request before (it chose a log by time, and the
 request before had ended less than a second earlier). The Go race reads
 the job's own log.
 
+### kache behind the gate, raced once (11 December, CI run 48678133060)
+
+The owner, 10 December: "race kache once behind the gate"; kept only if it
+clearly beats the gate alone (`DECISIONS.md`). Cargo takes one compiler
+wrapper and the gate's stand-in is it, so kache went where the compiler is
+named: `RUSTC` was a small program that hands each compile to kache with
+the real compiler, declared in the step list so that it is in the keys.
+Gate source `1d51d93`, the same app and requests, seconds:
+
+| Request | macOS (3 cores): gate alone | gate with kache |
+|---|---|---|
+| cold | 50.08 | 62.26 |
+| again | 0.08 | 0.16 |
+| docs | 0.18 | 0.23 |
+| leaf | 2.41 | 3.13 |
+| root | 14.02 | 14.05 |
+| tools | 2.65 | 3.09 |
+| front | 2.52 | 2.67 |
+| both | 3.69 | 6.52 |
+| second | 15.35 | 10.29 |
+| **all** | **90.97** | **102.38** |
+
+On Windows the gate alone passed all nine requests (84.80 s in that step);
+with kache the first build failed inside kache: "daemon compilation did not
+complete; the compiler will not be run again locally: incomplete compiler
+execution response". Why its daemon gave up was not looked into.
+
+**kache is not kept.** It is slower over the series on macOS, it does not
+build on Windows as raced, and its one gain (a second repository's first
+build, 5 s) is on a request where the gate alone is already four to five
+times faster than plain Cargo. The gate's own reuse is the one cache. The
+measurement's step is out of the workflow and its script out of the
+repository (history, `1d51d93`).
+
+### The lab and the race in Go, first runs in CI (11 December)
+
+Run 48678133060 (`1d51d93`) was the first with the Go lab on Windows and
+macOS: 12 seeds on each, no findings. The same run's races, on runners
+that were slower that hour than in the runs above (plain Cargo took 193 s
+on macOS for the work it did in 131 s earlier), totals in seconds:
+
+| | Windows: ci | resident | plain | budget | macOS: ci | resident | plain | budget |
+|---|---|---|---|---|---|---|---|---|
+| lint step, then compile | 91.24 | 91.92 | 171.97 | 164.56 | 84.05 | 77.57 | 192.67 | 205.48 |
+| one pass | 71.17 | | 134.30 | | 74.15 | | 156.66 | |
+
+The gate was faster than plain Cargo on every request of both races on
+both systems.
+
 ## Faster than plain Cargo (10 December)
 
 On the owner's words of 10 December ("Faster than plain cargo, cache reused,

@@ -367,6 +367,15 @@ whose work RightKit's entry is:
 - **One cache: the gate's own. sccache is dropped.** kache is raced behind the
   gate once; it is kept only if it clearly beats the gate alone. mbx is not
   tried: it keeps a core budget of its own.
+  **The race was run on 11 December (CI run 48678133060) and kache is not
+  kept.** On macOS the gate with kache behind it took 102.38 s over the nine
+  requests against 90.97 s for the gate alone: slower cold (62.26 s against
+  50.08 s), faster only on a second repository's first build (10.29 s
+  against 15.35 s). On Windows kache's daemon failed the first build
+  ("daemon compilation did not complete"), so the gate with kache did not
+  build the app at all. The gate's own reuse is the one cache
+  (`STANDARD.md` W1); the measurement's step and script are out of the
+  repository (`QUALIFICATION-CLAUDE.md`, "kache behind the gate").
 - **The CI audit is not continued now.** "3 no, we will fix all repos together
   once we merge the gates". The audit's findings are in `CROSS-REPO.md`.
 - **RightKit's entry into the gate is this lane's.** "what is rightkits to

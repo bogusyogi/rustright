@@ -247,6 +247,11 @@ own branch. Read from commit subjects and the code they name; not run here.
   step's inputs differ), with a test and two mutations. The world's
   frontend step is a script for each shell now, named by `systems`, in
   place of a Python script.
+- **All 162 mutations caught in one pass** (11 December, on the cloud
+  machine, gate source as at `2a384c6`: after one pass and the setup fix).
+  `go run ./selfcheck mutations`, exit 0, "every fix and ruling is held by
+  its test". Each mutation breaks one fix in a copy of the source and the
+  test named for it must fail.
 - **No Python is left** (11 December). The race is Go (`src/bench`:
   `bench.go`, `qualapp.go`, the app's sources in `app/`; `go run ./bench
   --gate <gate>`). The Go writer's app was compared with the Python
