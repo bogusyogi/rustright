@@ -102,7 +102,9 @@ func TestScopeSize(t *testing.T) {
 	// 8,100: the parallelization the audit of 11 December named (O1 to O7: first builds start after the first
 	// compile step, the broker does not wait for runners, a check's batches at once, a waiting request gives its
 	// place back), and a cargo on the PATH that is not Cargo's own named before a request runs (rustright#1).
-	const limit = 8100
+	// 8,200 since 12 December: the release path (E2): each passing step with outputs names their SHA-256, a
+	// workspace answered from the store names its kept package, and `gate stored` reads them by commit.
+	const limit = 8200
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -129,8 +131,10 @@ func TestScopeCommands(t *testing.T) {
 	// (RR-3): a step's process asks whether it may compile or sign.
 	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
 	// trim the gate's home.
+	// "stored" added on 12 December 2026, asked for by Adrian for release (E2): what the gate keeps of a commit's
+	// outputs and their recorded SHA-256, read only.
 	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "run", "serve",
-		"standin", "status", "trim", "verdict-path", "version", "wait"}
+		"standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}

@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -135,4 +136,57 @@ func TestIntegrityAStepThatMovesHeadToAnotherCommitWithTheSameFilesFails(t *test
 		t.Fatalf("the repository's own HEAD moved: %s", now)
 	}
 	editsTheCommit(t, b) // no pass was stored, the copy was put back, and it is caught again
+}
+
+// E2, 12 December: right-release publishes only bytes whose SHA-256 the gate recorded for the commit. A workspace
+// answered entirely from the store had no job, and the reply named neither the stored package nor its digests.
+// Every passing package step's entry, the reply for a cached workspace and `gate stored` now say both.
+func TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	b.startServices()
+	_, reply := b.runJSON("package", "--workspace", "ws1")
+	code, results := b.waitJobs(reply)
+	if code != 0 {
+		t.Fatalf("the package request: %v", results)
+	}
+	step := stepNamed(results[0], "package:1")
+	folder := fmt.Sprint(step["artifacts"])
+	raw, err := os.ReadFile(filepath.Join(folder, "ws1-pack.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	if got := fmt.Sprint(step["sha256"].(map[string]any)["ws1-pack.out"]); got != digest {
+		t.Fatalf("the built step's recorded digest: %s, the file's %s", got, digest)
+	}
+	// The same request again: nothing runs, and the reply still says where the package is and what it is.
+	_, reply = b.runJSON("package", "--workspace", "ws1")
+	if reply["status"] != "pass" || len(reply["jobs"].([]any)) != 0 {
+		t.Fatalf("the identical request ran something: %v", reply)
+	}
+	kept := reply["stored"].(map[string]any)["ws1"].([]any)
+	var pack map[string]any
+	for _, k := range kept {
+		if k.(map[string]any)["step"] == "package:1" {
+			pack = k.(map[string]any)
+		}
+	}
+	if pack == nil || pack["folder"] != folder || fmt.Sprint(pack["sha256"].(map[string]any)["ws1-pack.out"]) != digest {
+		t.Fatalf("the cached workspace's reply: %v", reply["stored"])
+	}
+	// gate stored reads the same, runs nothing, and passes only with Class A passed and every output kept.
+	code, out, _ := b.gate("stored", b.repo, "--workspace", "ws1")
+	if code != 0 || !strings.Contains(out, digest) || !strings.Contains(out, `"class_a": "pass"`) {
+		t.Fatalf("gate stored: %d\n%s", code, out)
+	}
+	b.write("ws1/src.txt", "a commit not packaged\n")
+	b.commit("not packaged")
+	if _, reply := b.runJSON("check"); reply["status"] != "pass" { // Class A passes; nothing is packaged
+		t.Fatalf("Class A of the second commit: %v", reply)
+	}
+	if code, out, _ := b.gate("stored", b.repo, "--workspace", "ws1"); code == 0 || !strings.Contains(out, `"class_a": "pass"`) ||
+		!strings.Contains(out, "package:1") {
+		t.Fatalf("gate stored for a commit never packaged: %d\n%s", code, out)
+	}
 }

@@ -219,7 +219,16 @@ func (l *lab) env(more ...string) []string {
 		}
 		env[name] = value
 	}
-	env["PATH"] = strings.Join([]string{filepath.Join(l.dir, "shim"), l.bin, env["PATH"]}, string(os.PathListSeparator))
+	// A gate installed on this machine puts its native stand-ins (cmake, cc, ...) first on the PATH: plain Cargo would
+	// start them, and they refuse to run outside a gate step (the Mac, 11 December). The lab's PATH leaves them out;
+	// its own gate puts its own in its steps.
+	var kept []string
+	for _, dir := range filepath.SplitList(env["PATH"]) {
+		if !(filepath.Base(dir) == "native" && filepath.Base(filepath.Dir(dir)) == "bin") {
+			kept = append(kept, dir)
+		}
+	}
+	env["PATH"] = strings.Join(append([]string{filepath.Join(l.dir, "shim"), l.bin}, kept...), string(os.PathListSeparator))
 	// An empty RUSTC_WRAPPER is Cargo's own way to say "no wrapper", over its config: on a machine where
 	// `gate standin block` wrote one into ~/.cargo/config.toml, plain Cargo here is still plain.
 	for k, v := range map[string]string{"RUSTC_WRAPPER": "", "LAB_FLAVOUR": l.flavour, "CARGO_NET_OFFLINE": "true", "GIT_AUTHOR_NAME": "lab",

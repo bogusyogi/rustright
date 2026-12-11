@@ -38,6 +38,21 @@ grant (rustright#2) and the return install.
 > rewritten when the merged gate goes onto the Dell and the Mac
 > (`CROSS-REPO.md`, H1), from what that install shows.
 >
+> **12 December 2026: no administrator** (the owner's decision, `DECISIONS.md`).
+> The gate and `gate-standard` install in a folder the build account itself
+> writes, with no UAC prompt and no `sudo`, so an install needs no one at the
+> machine: on the Mac `~/Library/RustRight/bin` and the gate's home
+> `~/Library/RustRight/home` on the internal disk (a home under `/Volumes/...` is
+> blocked by macOS privacy control for launchd agents); on the Dell
+> `%LOCALAPPDATA%\RustRight\bin`, or the folder already installed. The services
+> are the account's own: launchd agents in `~/Library/LaunchAgents` on the Mac, the
+> account's scheduled tasks on the Dell. Every step on this page that says "as
+> administrator", the key folder, enrolment and `sudo` is retired. Against a
+> swapped gate: the agents' hooks ask the owner before writing the gate's folder,
+> and `gate doctor` prints the installed gate's commit and SHA-256, to compare
+> with the qualified commit (`CROSS-REPO.md`). Accepted limit: a program of the
+> build account can replace the gate and what records it.
+>
 > **11 December 2026: the standard check, and no Python.** The app standard's
 > check (`STANDARD.md`) is a Go program in this repository. To make it this
 > machine's floor, so that every step list that names
@@ -45,7 +60,7 @@ grant (rustright#2) and the return install.
 >
 > 1. In `qualification-gate/src`: `go build -trimpath -o <folder>/gate-standard ./standard`
 >    (`gate-standard.exe` on the Dell), into the folder the gate itself is
->    installed in, where only an administrator can write.
+>    installed in.
 > 2. Write `<GATE_HOME>/floor.json`:
 >    `{"cmd": ["<folder>/gate-standard"], "sha256": ["<its SHA-256>"]}`.
 >    `shasum -a 256` on the Mac and `Get-FileHash` on the Dell give the digest.

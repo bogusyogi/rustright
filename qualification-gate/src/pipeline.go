@@ -234,6 +234,25 @@ func outputSums(root string) M {
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
 
+// stored is what the gate keeps of a step's declared outputs: the folder, and each file's SHA-256 as recorded when
+// the step passed (E2, 11 December: right-release publishes only these bytes, and a workspace answered from the
+// store named neither). Nil when the step declares no outputs or none are kept.
+func stored(step planStep) M {
+	sums := readJSON(sumsFile(step.Key))
+	if len(step.Outputs) == 0 || len(sums) == 0 {
+		return nil
+	}
+	files := M{}
+	for rel, v := range sums {
+		value := fmt.Sprint(v)
+		if !strings.HasPrefix(value, "link to ") {
+			value, _, _ = strings.Cut(value, ":") // the digest, without the file's mode recorded beside it
+		}
+		files[rel] = value
+	}
+	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": files}
+}
+
 // outputsStored is true only when every declared output is there and every
 // stored file still has the content it was stored with. A stored output
 // that was changed, cut short or half removed is never served: the step
@@ -417,7 +436,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"] = "class-a-failed"
 		return out
 	}
-	jobs, cached, busy := []M{}, []string{}, []M{}
+	jobs, cached, busy, kept := []M{}, []string{}, []M{}, M{}
 	type planned struct {
 		ws    string
 		toRun []string
@@ -445,12 +464,24 @@ func pipelineRun(path, to string, only []string, rev string) M {
 			}
 			if len(toRun) == 0 {
 				cached = append(cached, ws.ID)
+				var outputs []M // where what it made is kept, and its digests: a cached workspace has no job to say so
+				for _, step := range steps {
+					if s := stored(step); s != nil {
+						outputs = append(outputs, s)
+					}
+				}
+				if len(outputs) > 0 {
+					kept[ws.ID] = outputs
+				}
 				continue
 			}
 			todo = append(todo, planned{ws.ID, toRun})
 		}
 	}
 	out["cached"] = cached
+	if len(kept) > 0 {
+		out["stored"] = kept
+	}
 	if len(busy) > 0 {
 		// Nothing of this request is queued.
 		out["status"], out["busy"] = "busy", busy

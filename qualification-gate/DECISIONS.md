@@ -524,3 +524,14 @@ strip = "symbols"
 and nothing else of its own (`panic = "unwind"`, Cargo's default, may stay). `lto`, `codegen-units`,
 `opt-level`, `debug` and every other profile stay refused. The table is required, not only allowed: a mix of
 workspaces with and without it would compile two sets of units and share neither. `gate-standard` P1 holds it.
+
+## 12 December 2026: the gate installs without an administrator (option B)
+
+Until now (E3, 10 December; the installs of 8 and 9 December) the gate and `gate-standard` went where only an
+administrator could write, so that no agent could swap in a gate that passes everything. It never caught
+anything, and every install needed the owner at the machine: the Mac was left on the old gate because he was not.
+Adrian, 12 December 01:49 IST: install in a folder the build account writes, with no UAC and no `sudo`. Against a
+swap: the agents' hooks ask the owner before writing the gate's folder, `gate doctor` prints the installed gate's
+commit and SHA-256 to compare with the qualified commit, and the floor pins `gate-standard`'s SHA-256. Accepted: a
+program of the build account can replace the gate and what records it. When Pulse/Prana's approval (Touch ID)
+exists, installs ask through it.

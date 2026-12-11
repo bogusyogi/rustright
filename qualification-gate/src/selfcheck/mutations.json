@@ -3686,5 +3686,50 @@
    "TestTheReleaseProfileIsTheOneTableEverywhere"
   ],
   "expect": "the table with Cargo's own default beside it"
+ },
+ {
+  "name": "a-cached-workspace-names-no-package",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\tout[\"stored\"] = kept",
+    "new": "\t\t_ = kept"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
+  ],
+  "expect": "panic: | the cached workspace's reply"
+ },
+ {
+  "name": "a-built-step-names-no-digests",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\tentry[\"sha256\"] = s[\"sha256\"] // what is kept in its artifacts folder, as recorded (E2)",
+    "new": "\t\t\t_ = s // what is kept in its artifacts folder, as recorded (E2)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
+  ],
+  "expect": "the built step's recorded digest | panic:"
+ },
+ {
+  "name": "stored-passes-a-commit-never-packaged",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tmissing, code = append(missing, step.Name), exitFailed",
+    "new": "\t\t\t\tmissing = append(missing, step.Name)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
+  ],
+  "expect": "gate stored for a commit never packaged"
  }
 ]

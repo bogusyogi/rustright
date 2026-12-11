@@ -2,7 +2,9 @@ package main
 
 import (
 	"math/rand"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -59,6 +61,19 @@ func TestWroteIsWhatChangedOnTheDiskNamedByCrate(t *testing.T) {
 	for u := range want {
 		if !got[u] {
 			t.Fatalf("wrote: %v, want %v", got.list(), want.list())
+		}
+	}
+}
+
+// The Mac, 11 December: an installed gate's native stand-ins first on the PATH refused plain Cargo's cmake, and
+// every seed stopped at its first build. The lab's PATH leaves them out.
+func TestAnInstalledGatesStandInsAreNotOnTheLabsPath(t *testing.T) {
+	native := filepath.Join(t.TempDir(), "home", "bin", "native")
+	t.Setenv("PATH", native+string(os.PathListSeparator)+"/usr/bin")
+	l := &lab{dir: t.TempDir(), bin: t.TempDir()}
+	for _, kv := range l.env() {
+		if strings.HasPrefix(kv, "PATH=") && strings.Contains(kv, native) {
+			t.Fatalf("an installed gate's stand-ins are on the lab's PATH: %s", kv)
 		}
 	}
 }

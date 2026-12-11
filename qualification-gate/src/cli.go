@@ -58,6 +58,8 @@ compiles, one workspace at a time.
   gate ci [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           run one request to its end in this process, with its own GATE_HOME
   gate doctor [repo]      show the setup; with a repository, whether its steps can run here
+  gate stored [path] [--commit SHA] [--to package] [--workspace ID]
+                          what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
   gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
                           stored results, and workspaces not built in that time
   gate standin install|block|unblock|status
@@ -717,6 +719,12 @@ func cmdDoctor(args []string) int {
 	budget := cargoBudget(false)
 	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   budget: %v, shared via one token pool\n",
 		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"])
+	// The installed program and its digest, to compare with the qualified commit: the install is the build
+	// account's own (DECISIONS.md, 12 December), so this is how a swapped gate is seen.
+	if self, err := os.Executable(); err == nil {
+		raw, _ := os.ReadFile(self)
+		fmt.Printf("gate program: %s sha256 %s\n", self, sha256Hex(raw))
+	}
 	if total, free, ok := memoryMB(); ok {
 		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts above %d%% free\n", free, total, int(memoryFloor*100))
 	}
@@ -752,6 +760,68 @@ func cmdDoctor(args []string) int {
 		fmt.Printf("this program: %s\n", self)
 	}
 	return exitOK
+}
+
+// cmdStored is `gate stored`: for a commit, what the gate keeps of each workspace's declared outputs up to a stage,
+// with every file's SHA-256 as recorded when its step passed, and the commit's Class A. It reads and runs nothing:
+// what right-release publishes (E2), found without the gate's layout and whether the workspace was built now or
+// answered from the store. Exit 0 only when Class A passed and every step asked for has its outputs kept.
+func cmdStored(args []string) int {
+	a, err := parseArgs(args, []string{"to", "commit", "workspace"}, nil)
+	if err != nil || len(a.pos) > 1 {
+		eprint("usage: gate stored [path] [--commit SHA] [--to build|package] [--workspace ID]")
+		return exitUsage
+	}
+	ensureHome()
+	repo, err := toplevel(either(len(a.pos) == 1, strings.Join(a.pos, ""), "."))
+	if err != nil {
+		eprint("gate stored: " + err.Error())
+		return exitUsage
+	}
+	sha, err := resolveRev(repo, a.one("commit", "HEAD"))
+	if err != nil {
+		eprint("gate stored: " + err.Error())
+		return exitUsage
+	}
+	to, _, ok := normalizeTo(a.one("to", "package"))
+	if !ok {
+		return exitUsage
+	}
+	cfg, _, err := resolveConfig(repo, sha)
+	rkey, kerr := repoKey(repo)
+	if err != nil || kerr != nil {
+		eprint(fmt.Sprintf("gate stored: the step list or the repository cannot be read: %v %v", err, kerr))
+		return exitFailed
+	}
+	classA := either(str(readJSON(p("verdicts", rkey, sha+".json")), "status") != "", str(readJSON(p("verdicts", rkey, sha+".json")), "status"), "none")
+	out, code := M{"commit": sha, "to": to, "class_a": classA}, either(classA == "pass", exitOK, exitFailed)
+	spaces := M{}
+	for i := range cfg.Workspaces {
+		ws := &cfg.Workspaces[i]
+		if one := a.one("workspace", ""); one != "" && one != ws.ID {
+			continue
+		}
+		steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
+		if err != nil {
+			eprint("gate stored: " + err.Error())
+			return exitFailed
+		}
+		kept, missing := []M{}, []string{}
+		for _, step := range steps {
+			if len(step.Outputs) == 0 {
+				continue
+			}
+			if s := stored(step); s != nil && !step.Run {
+				kept = append(kept, s)
+			} else {
+				missing, code = append(missing, step.Name), exitFailed
+			}
+		}
+		spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
+	}
+	out["workspaces"] = spaces
+	printJSON(out)
+	return code
 }
 
 // doctorRepo is `gate doctor <repo>`: whether the step list at the repository's HEAD can run on this machine,
@@ -908,6 +978,8 @@ func cliMain(args []string) int {
 		return cmdCI(rest)
 	case "doctor":
 		return cmdDoctor(rest)
+	case "stored":
+		return cmdStored(rest)
 	case "trim":
 		return cmdTrim(rest)
 	case "standin":

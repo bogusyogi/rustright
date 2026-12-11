@@ -658,6 +658,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 		}
+		if s := stored(step); s != nil && (entry["status"] == "pass" || entry["status"] == "cached") {
+			entry["sha256"] = s["sha256"] // what is kept in its artifacts folder, as recorded (E2)
+		}
 		report = append(report, entry)
 	}
 	return report
