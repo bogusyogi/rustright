@@ -53,6 +53,9 @@ const (
 	bundleCmd = "@echo off\r\nif not exist dist mkdir dist\r\ncopy /y web\\index.src dist\\index.txt >nul\r\n"
 )
 
+// releaseProfile is the one release profile every workspace of every app has (the owner, 11 December, Option B).
+const releaseProfile = "\n[profile.release]\nstrip = \"symbols\"\n"
+
 func source(name string) string {
 	raw, err := sources.ReadFile("app/" + name)
 	if err != nil {
@@ -100,7 +103,7 @@ func writeApp(root string, weight int, toolchain string) error {
 	// it does not have without rustfmt and clippy (the Dell, 11 December).
 	put("rust-toolchain.toml", fmt.Sprintf("[toolchain]\nchannel = %q\ncomponents = [\"rustfmt\", \"clippy\"]\n", toolchain))
 	put(".gitignore", "target/\ndist/\n")
-	put("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/macros\", \"crates/core\", \"crates/store\", \"crates/engine\", \"crates/cli\"]\n")
+	put("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/macros\", \"crates/core\", \"crates/store\", \"crates/engine\", \"crates/cli\"]\n"+releaseProfile)
 	put("app/crates/macros/Cargo.toml", manifest("macros", "\n[lib]\nproc-macro = true\n"))
 	put("app/crates/macros/src/lib.rs", source("macros.rs"))
 	put("app/crates/core/Cargo.toml", manifest("core_types", "", deps["serde"], deps["serde_json"], deps["thiserror"], pathDep("macros", "../macros")))
@@ -113,13 +116,13 @@ func writeApp(root string, weight int, toolchain string) error {
 	put("app/crates/cli/src/main.rs", source("cli.rs"))
 	put("app/crates/cli/tests/runs.rs", source("runs.rs"))
 	put("app/pack.cmake", source("pack.cmake"))
-	put("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n")
+	put("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n"+releaseProfile)
 	put("tools/tool/Cargo.toml", manifest("tool", "", deps["clap"], deps["serde"], deps["serde_json"], pathDep("core_types", "../../app/crates/core"), pathDep("macros", "../../app/crates/macros")))
 	put("tools/tool/src/main.rs", lib("Tool", small, "use clap::Parser;\n", "tool.rs"))
 	put("desk/web/index.src", "the screen\n")
 	put("desk/bundle.sh", bundleSh)
 	put("desk/bundle.cmd", bundleCmd)
-	put("desk/src-tauri/Cargo.toml", "[workspace]\n\n"+manifest("desk", "", deps["serde"], deps["serde_json"], pathDep("core_types", "../../app/crates/core"), pathDep("macros", "../../app/crates/macros")))
+	put("desk/src-tauri/Cargo.toml", "[workspace]\n\n"+manifest("desk", "", deps["serde"], deps["serde_json"], pathDep("core_types", "../../app/crates/core"), pathDep("macros", "../../app/crates/macros"))+releaseProfile)
 	put("desk/src-tauri/src/main.rs", lib("Desk", small, "", "desk.rs"))
 	if failed == nil {
 		failed = writeSteps(root, appSteps(false))

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -158,13 +159,32 @@ func seed(release, cwd string) {
 		if other == release || !hasCompiled(other) {
 			continue
 		}
+		// Cargo writing there now for a job of the gate's (a step of the job it is copied from) is waited for, two
+		// minutes at most, rather than the folder passed over for a cold build (O1). A Cargo of no job's is not.
 		done, free, locks := cargoLocked(other)
-		if !free || (!locks && inUse[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]) {
+		ofAJob := inUse[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]
+		for wait := time.Now().Add(2 * time.Minute); !free && ofAJob && time.Now().Before(wait); done, free, locks = cargoLocked(other) {
+			time.Sleep(200 * time.Millisecond)
+		}
+		if !free || (!locks && ofAJob) {
 			continue // not from a folder Cargo is writing to now, nor from a running job's whose Cargo could not be held off
 		}
-		for _, it := range wanted(other) {
-			_ = copyTree(filepath.Join(other, it[0], it[1]), filepath.Join(release, it[0], it[1]))
+		// A few at once (O6, 11 December): one after another, a large app's registry crates took most of a minute.
+		items, work, wg := wanted(other), make(chan [2]string), sync.WaitGroup{}
+		for n := 0; n < min(4, max(1, len(items))); n++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for it := range work {
+					_ = copyTree(filepath.Join(other, it[0], it[1]), filepath.Join(release, it[0], it[1]))
+				}
+			}()
 		}
+		for _, it := range items {
+			work <- it
+		}
+		close(work)
+		wg.Wait()
 		done()
 		return // the one that holds the most of what the workspace needs, and only that one
 	}
@@ -475,7 +495,10 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
 	ws *Workspace, sha, target, base, src string, notePid func(int)) []M {
 	report := []M{}
+	var listed M // the build folder as the step just before left it, when that step listed it (O4)
 	for n, step := range steps {
+		previous := listed
+		listed = nil
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
 		if step.Why != "" {
 			entry["why"] = step.Why
@@ -488,6 +511,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["status"] = "not-run"
 		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
+			if step.Class == "b" || step.Class == "build" { // its folder holds what that step compiled (O1)
+				markCompiled(str(job, "id"))
+			}
 		default:
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
 			if moved := copyIdentity(sha, src); moved != "" {
@@ -510,7 +536,13 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			remove(cachePath(step.Key))
-			before, _ := fileEvidence(target, false) // what is there before the step: not its products
+			// What is there before the step, not its products: as the step before left it, when it listed the folder
+			// after it ran; nothing of the gate's between two steps writes there (O4, 11 December: the folder was
+			// listed twice between every two steps, hashing large bundles each time).
+			before := previous
+			if before == nil {
+				before, _ = fileEvidence(target, false)
+			}
 			want, lease := expected(base, ws, step), env["GATE_LEASE"]
 			if marks := readJSON(marksFile(base, ws.ID)); marks != nil { // a step that never ends leaves no mark: the next run is not judged by it
 				delete(marks, stepIdentity(ws.ID, step))
@@ -575,6 +607,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 				last[step.Name] = step.Key
 				after, err := fileEvidence(target, false)
+				if err == nil {
+					listed = after
+				}
 				files, _ := last["files"].(M)
 				owners, _ := last["owners"].(M)
 				files, owners = either(files == nil, M{}, files), either(owners == nil, M{}, owners)
@@ -608,6 +643,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if ok {
 				cachePut(step.Key, step.Class, ws.ID, sha, str(job, "id"), seconds, step.Cmd, step.Inputs, step.Extra)
 				entry["status"] = "pass"
+				if step.Class == "b" || step.Class == "build" { // what its repository's other first builds wait for (O1)
+					markCompiled(str(job, "id"))
+				}
 			} else {
 				failed = true
 				entry["status"] = "fail"
@@ -703,6 +741,13 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 		case <-tk.C:
 			record()
 		}
+	}
+}
+
+// markCompiled says, once, when a job's first compile step passed (O1).
+func markCompiled(id string) {
+	if f, err := os.OpenFile(p("jobs", id, "compiled"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
+		_ = f.Close()
 	}
 }
 
@@ -845,19 +890,24 @@ func testsRunning() map[string]bool {
 func nextJob(running []M) string {
 	busy, building := testsRunning(), map[string]bool{}
 	for _, job := range running {
-		busy[held(job)], building[str(job, "repo_key")] = true, true
+		// A job building its repository's crates for the first time holds up the repository's other first builds
+		// only until its first compile step has passed: from then they take what it compiled (O1, 11 December: they
+		// waited for its whole job, its tests included, with most cores idle).
+		busy[held(job)] = true
+		building[str(job, "repo_key")] = building[str(job, "repo_key")] || !isFile(p("jobs", str(job, "id"), "compiled"))
 		busy[""] = busy[""] || truthy(job["_unreadable"])
 	}
 	if busy[""] {
 		return ""
 	}
-	warm, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
-	idle := slices.ContainsFunc(warm, func(dir string) bool { // a build folder that has compiled, and no job uses now
-		ws := filepath.Dir(dir)
-		if !hasCompiled(dir) {
-			return false
-		}
-		return !busy[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]
+	// A build folder that has compiled, and no job uses now. Looked for only when a first build asks (O3, 11
+	// December: every pass globbed every build folder, 7% of a core with nothing queued).
+	idle := sync.OnceValue(func() bool {
+		warm, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
+		return slices.ContainsFunc(warm, func(dir string) bool {
+			ws := filepath.Dir(dir)
+			return hasCompiled(dir) && !busy[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]
+		})
 	})
 	for _, id := range namesIn(p("queue"), ".json") {
 		path := p("queue", id+".json")
@@ -866,7 +916,7 @@ func nextJob(running []M) string {
 		// A workspace's first build, when it takes crates from a registry, waits while a job of its repository
 		// builds and no build folder on the machine is free to copy from. It then starts with what that job
 		// compiled (seed): the crates they share are compiled once. From its second build on it runs beside the others.
-		first := building[rkey] && truthy(job["shares_crates"]) && !idle && !isFile(lastBuiltFile(rkey, str(job, "workspace")))
+		first := building[rkey] && truthy(job["shares_crates"]) && !isFile(lastBuiltFile(rkey, str(job, "workspace"))) && !idle()
 		if job != nil && rkey != "" && (busy[held(job)] || first) {
 			continue
 		}
@@ -921,22 +971,26 @@ func dispatchJob(path, tokens string) {
 		}
 		return
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if isFile(resultPath) || runnerUp(jobID) {
-			return
+	// The pass goes on while the runner starts (O2, 11 December: each start held the broker for as long as the
+	// runner took to come up, and every job behind it waited). One that never comes up is failed here, within the
+	// 20 seconds settle leaves a runner to start.
+	go func() {
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+			if isFile(resultPath) || runnerUp(jobID) {
+				return
+			}
+			select {
+			case <-gone:
+				deadline = time.Now()
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
-		select {
-		case <-gone:
-			deadline = time.Now()
-		case <-time.After(50 * time.Millisecond):
+		if !isFile(resultPath) && !runnerUp(jobID) {
+			if finishJob(job, M{"status": "fail", "steps": []M{}, "reason": "the runner did not start"}, started) {
+				remove(runningFile(jobID))
+			}
 		}
-	}
-	if !isFile(resultPath) && !runnerUp(jobID) {
-		if finishJob(job, M{"status": "fail", "steps": []M{}, "reason": "the runner did not start"}, started) {
-			remove(runningFile(jobID))
-		}
-	}
+	}()
 }
 
 // setAside recovers from a lane's record that cannot be read (the Dell review, 1.8). Unread, it keeps every
@@ -1169,7 +1223,11 @@ func brokerServe() int {
 	scheduler := newScheduler()
 	for !stopping.Load() {
 		if !scheduler.dispatch(settle()) {
-			time.Sleep(100 * time.Millisecond)
+			select { // a token given back wakes the broker at once (O2)
+			case id := <-scheduler.back:
+				scheduler.back <- id
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
 	}
 	// Jobs in hand keep running in their runners and write their own results.

@@ -183,7 +183,7 @@ func TestOnceACrateAndItsDependencyComeFromTheSameFolder(t *testing.T) {
 
 func TestOnceAFirstBuildGoesFirstAndTheRestReuseIt(t *testing.T) {
 	// Two workspaces of a repository that has never built, asked together on a budget of two: the second waits
-	// for the first and is given what it compiled. Each crate is compiled once.
+	// for the first one's first compile step and is given what it compiled. Each crate is compiled once.
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
 	if everyCore() {
 		most = 1.0
@@ -193,6 +193,11 @@ func TestOnceAFirstBuildGoesFirstAndTheRestReuseIt(t *testing.T) {
 	}
 	b := registryRepo(t)
 	b.env["GATE_CORE_SHARE"] = fmt.Sprint(2.01 / float64(runtime.NumCPU()))
+	// A step after the compile: the second first build starts while the first is still in it (O1).
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": []map[string]any{
+		{"id": "one", "dir": "one", "reads": []string{"one", ".cargo"}, "b": []string{"cargo build --locked --offline --release", stepCmd("sleep", "2")}},
+		{"id": "two", "dir": "two", "reads": []string{"two", ".cargo"}, "b": []string{"cargo build --locked --offline --release", stepCmd("sleep", "2")}}}})
+	b.commit("a step after the compile")
 	b.startServices()
 	_, reply := b.runJSON("b")
 	if len(jobIDs(reply)) != 2 {
@@ -206,8 +211,13 @@ func TestOnceAFirstBuildGoesFirstAndTheRestReuseIt(t *testing.T) {
 	if second["started"].(float64) < first["started"].(float64) {
 		first, second = second, first
 	}
-	if second["started"].(float64) < first["ended"].(float64) {
-		t.Fatalf("the second first build did not wait: it started at %v, the first ended at %v", second["started"], first["ended"])
+	// It waits for the first one's first compile step, not for its whole job (O1, 11 December).
+	marker, err := os.Stat(filepath.Join(b.home, "jobs", first["id"].(string), "compiled"))
+	if err != nil || second["started"].(float64) < float64(marker.ModTime().UnixNano())/1e9-0.01 {
+		t.Fatalf("the second first build did not wait for the first one's first compile step: it started at %v (%v %v)", second["started"], marker, err)
+	}
+	if second["started"].(float64) >= first["ended"].(float64) {
+		t.Fatalf("the second first build waited for the first one's whole job: it started at %v, the first ended at %v", second["started"], first["ended"])
 	}
 	if compiled := compiledIn(t, second); fmt.Sprint(compiled) != fmt.Sprint([]string{second["workspace"].(string)}) {
 		t.Fatalf("the second workspace compiled the registry crate again: %v", compiled)

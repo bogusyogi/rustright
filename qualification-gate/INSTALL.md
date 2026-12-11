@@ -182,7 +182,13 @@ on the Mac the grant in 8); the install agent does the rest.
    replacements. Sign it before step 3, because signing changes the
    program's SHA-256, which is its `brokerDigest`.
 9. **Check.** `gate doctor` must show both services up, the stand-in installed,
-   compiles outside the gate refused, and process ownership available. Then run
+   compiles outside the gate refused, and process ownership available, and no
+   `PROBLEM:` line. One it names is a `cargo` on the PATH that is not Cargo's
+   own (the old system left `cargo.cmd` first on the Dell's PATH, and a gate
+   step's builds went to its deleted broker: rustright#1). Remove that file, or
+   its folder from the PATH, and run `gate doctor` again; a request that runs
+   cargo is refused until then. Then `gate doctor <repo>` for each app: every
+   program its steps name must be found. Then run
    Phase 1 steps 7 again, against the real home, with `--nonce`, and verify the
    receipt with `gate verify-receipt` and the recorded pins.
 10. **The old broker.** Stop it, remove it from logon and delete it, with no

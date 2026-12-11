@@ -118,7 +118,7 @@ fully qualified gate, not one job's minutes. No coverage is given up for time.
 | Q2 | Queue time measured apart from running time | job `created_at` against `started_at` for every job of a run | done | run 48753870013: all 17 jobs started 2 to 4 s after they were created |
 | Q3 | **The Windows lab gap** (run 48742796425: gate 795 s, plain Cargo 554 s) | cause found and each part either fixed or measured | cause found; one part fixed | see below |
 | Q4 | The 45 e2e tests that run alone: 39 do not measure the machine (audit, section 5). Give each a core share of one place and run them with the others; keep alone only those that count compiles at once. Then put the slow ones into journeys where one box serves several | the e2e step under 5 minutes on a Windows runner, same tests, same mutations | done here; CI run pending | 11 Dec: six tests run alone, the ones that measure the machine; the sample's four cold builds are two journeys; a test that repeated five mutations is in the mutation list; the 20 s race loop is its three handover moments. The whole suite on the cloud machine (2 cores): 6 min 25 s to 3 min 19 s; unit 64 s to 17 s |
-| Q5 | Mutations say what their failure must say (`expect`): 14 of 175 do, so an unrelated failure can count as a catch. Add it to the rest, then run unit mutations two or three at a time per machine | every mutation has `expect` | in progress | 11 Dec: a catch now needs a named test's failure; mutations run half the cores at once; each catch prints what its test said, from which `expect` is set |
+| Q5 | Mutations say what their failure must say (`expect`): 14 of 175 do, so an unrelated failure can count as a catch. Add it to the rest, then run unit mutations two or three at a time per machine | every mutation has `expect` | **done 11 Dec** | 11 Dec: a catch now needs a named test's failure; mutations run half the cores at once; each catch prints what its test said, from which `expect` is set |
 | Q6 | Fixed time per request on Windows: 63 `git` starts for a two-workspace request, 22 of them asked again after a failure (audit G1 to G3); a 15 ms wait on every missing JSON file (G5) | the start trace on a Windows runner before and after | open | |
 
 **Q3, the Windows lab gap.** Read from the lab's log, event by event: the gap
@@ -143,16 +143,16 @@ From the audit of 11 December against the owner's contract ("maximum
 parallelisation within the managed resources"); each needs a measurement
 before and after.
 
-| # | What | Why |
-|---|---|---|
-| O1 | A repository's other workspaces start when the first build's first compile step has passed, not when its whole job has (audit F1); `seed` waits for Cargo's lock instead of skipping the folder | 10 to 40% of a first build's time with most cores idle |
-| O2 | The broker starts every job that fits in one pass and does not wait for a runner inside the pass (F2); wakes when a token comes back instead of sleeping 100 ms (F4) | a late job start; places dealt to jobs not compiling |
-| O3 | The broker stops globbing every build folder on every pass (F3) | 7% of a core idle, more on Windows |
-| O4 | A step's "after" file list is the next step's "before" (F9) | hashing large bundles before every step |
-| O5 | Class A's batches run under its slot count, not one after another; a second check copy when the first is busy (F5, F7) | Class A on large change sets; two agents on one repository |
-| O6 | `seed` copies with a few workers (F8) | first builds of large apps |
-| O7 | A request place is given back while `--to ci` waits for its jobs (F6) | eight waiting requests stop the service answering |
-| O8 | Measure what a build script's own tools run beside Cargo's (a CMake dependency in two workspaces; doctests under `cargo test --doc`) and a token lost to a killed compiler inside a running job; change only what goes over | the audit's R3, R8; the old branches' token fix |
+| # | What | Why | Status |
+|---|---|---|---|
+| O1 | A repository's other workspaces start when the first build's first compile step has passed, not when its whole job has (audit F1); `seed` waits for Cargo's lock instead of skipping the folder | 10 to 40% of a first build's time with most cores idle | **done 11 Dec**: a job marks its first compile step; `seed` waits (2 min at most) for a gate job's Cargo; `TestOnceAFirstBuildGoesFirstAndTheRestReuseIt`, mutation |
+| O2 | The broker starts every job that fits in one pass and does not wait for a runner inside the pass (F2); wakes when a token comes back instead of sleeping 100 ms (F4) | a late job start; places dealt to jobs not compiling | **done 11 Dec**: a runner's start is watched apart from the pass; a token given back wakes the broker |
+| O3 | The broker stops globbing every build folder on every pass (F3) | 7% of a core idle, more on Windows | **done 11 Dec**: only when a first build asks |
+| O4 | A step's "after" file list is the next step's "before" (F9) | hashing large bundles before every step | **done 11 Dec** |
+| O5 | Class A's batches run under its slot count, not one after another; a second check copy when the first is busy (F5, F7) | Class A on large change sets; two agents on one repository | **batches done 11 Dec** (`TestAPerFileChecksBatchesRunAtOnce`, mutation). The second copy is open: requests for one repository share one lock, which has to be split first; it matters only with two agents on one repository at once |
+| O6 | `seed` copies with a few workers (F8) | first builds of large apps | **done 11 Dec**: four |
+| O7 | A request place is given back while `--to ci` waits for its jobs (F6) | eight waiting requests stop the service answering | **done 11 Dec** (`TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering`, mutation) |
+| O8 | Measure what a build script's own tools run beside Cargo's (a CMake dependency in two workspaces; doctests under `cargo test --doc`) and a token lost to a killed compiler inside a running job; change only what goes over | the audit's R3, R8; the old branches' token fix | at the first real runs: a measurement on the Dell and the Mac |
 
 ## 8. The twelve fixes on the old branches
 
@@ -437,6 +437,11 @@ or a Windows short name, was taken for one outside the gate's target folder (`re
 folders above; `TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt`). The A26 fixture's red Class A request
 asked for a compile, which G3 now refuses first on a runner without pnpm (it asks `--to check`). One standard
 finding duplicated another, so its mutation could not be caught (removed).
+
+**The lanes of 11 December** (the owner signed off the unified list, 18:34; Option B on the release profile,
+18:41): this repository's items C1 to C10 (the checker's corrections C1 to C7 and the speed work O1 to O7 are in
+the commit after `9324295`); RightKit's and the apps' items M1 to M14 and the per-app list go to the RightKit agent
+on the Dell or the Mac. The owner holds the full list.
 
 Not the gate's, and left to their phases. **R12 (the Dell, Pulse's Windows package job, setup step 3):** every
 RightKit packaging command runs the app check, whose lint-waiver rule anchors on `merge-base <commit>

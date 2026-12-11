@@ -95,6 +95,11 @@ func finishServiceCI(reply M, workspaces []string, req M) M {
 	reply["to"] = "ci"
 	status := str(reply, "status")
 	if status == "queued" {
+		// Its place is given back while it only waits for its jobs (O7, 11 December: eight requests waiting on CI
+		// held every place, and the service answered nothing else).
+		if giveBack, ok := req["_place"].(func() func()); ok {
+			defer giveBack()()
+		}
 		waitS, ok := num(req, "timeout")
 		deadline, allPassed, results := time.Now().Add(time.Duration(either(ok && waitS > 0, int(waitS), 600))*time.Second), true, []M{}
 		for _, j := range objs(reply["jobs"]) {
@@ -123,13 +128,14 @@ func finishServiceCI(reply M, workspaces []string, req M) M {
 	return reply
 }
 
-func handleRequest(name string) {
+func handleRequest(name string, place func() func()) {
 	path := p("requests", name)
 	rid := strings.TrimSuffix(name, ".req.json")
 	req := readJSON(path)
 	if req == nil {
 		req = M{}
 	}
+	req["_place"] = place
 	var reply M
 	func() {
 		// one bad request must not stop the service
@@ -191,8 +197,17 @@ func serve() int {
 			quietSince = time.Now()
 			go func(name string) {
 				workers <- struct{}{}
-				defer func() { <-workers }()
-				handleRequest(name)
+				held := true
+				defer func() {
+					if held {
+						<-workers
+					}
+				}()
+				handleRequest(name, func() func() { // gives the place back; what it returns takes one again
+					<-workers
+					held = false
+					return func() { workers <- struct{}{}; held = true }
+				})
 			}(name)
 		}
 		for name := range seen {

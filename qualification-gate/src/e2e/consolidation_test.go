@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // From acceptance/test_gate.py (Consolidation, SharedTokenPool), ported 11 December 2026. What was ported in on
@@ -430,5 +431,53 @@ func TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns(t *testin
 	}
 	if code, out, _ := b.gate("doctor", b.repo); code == 0 || !strings.Contains(out, "missing: gate-no-such-packager") {
 		t.Fatalf("gate doctor on the repository: %d\n%s", code, out)
+	}
+}
+
+// O7, 11 December: a `--to ci` request held its place in the service for as long as its jobs ran, and eight of
+// them waiting left the service answering nothing else. A request that only waits gives its place back.
+func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) {
+	b := newBox(t)
+	b.installMockGH()
+	hold := filepath.Join(b.tmp, "hold")
+	_ = os.WriteFile(hold, nil, 0o644)
+	var spaces []map[string]any
+	for n := 0; n < 9; n++ {
+		id := fmt.Sprintf("w%d", n)
+		b.write(id+"/a.txt", "1\n")
+		spaces = append(spaces, map[string]any{"id": id, "dir": id, "reads": []string{id}, "b": []string{stepCmd("hold", hold)}})
+	}
+	b.writeConfig(map[string]any{"ci": map[string]any{"workflow": "ci.yml"},
+		"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"w0"}}}, "workspaces": spaces})
+	b.commit("nine workspaces whose builds wait")
+	b.git("remote", "add", "origin", "https://github.com/example/app.git")
+	b.startServices()
+	done := make(chan string, 9)
+	for n := 0; n < 9; n++ {
+		go func(id string) {
+			_, out, _ := b.gate("run", "--to", "ci", "--workspace", id, "--timeout", "120")
+			done <- out
+		}(fmt.Sprintf("w%d", n))
+	}
+	waitFor(t, "eight jobs queued or running", func() bool { // as many as the service has places
+		queued, _ := filepath.Glob(filepath.Join(b.home, "queue", "*.json"))
+		started, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "job.json"))
+		return len(queued)+len(started) >= 8
+	})
+	answered := make(chan int, 1)
+	go func() { code, _, _ := b.gate("run", "--to", "check"); answered <- code }()
+	select {
+	case code := <-answered:
+		if code != 0 {
+			t.Fatalf("the check request beside nine waiting on CI: %d", code)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("nine requests waiting on CI left the service answering nothing else")
+	}
+	_ = os.Remove(hold)
+	for n := 0; n < 9; n++ {
+		if out := <-done; !strings.Contains(out, "CI: dispatched") {
+			t.Fatalf("a request waiting on CI: %s", out)
+		}
 	}
 }

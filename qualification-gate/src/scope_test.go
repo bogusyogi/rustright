@@ -99,7 +99,10 @@ func TestScopeSize(t *testing.T) {
 	// gate cannot start refused before anything runs, an unnamed compiler call held to the rule, and a setup step
 	// with no outputs held to what it made. The 7,927 lines are all of it; the standard's own rules are not counted.
 	// 7,960: CI on that batch found a path not made yet under a linked folder taken for one outside (realPath).
-	const limit = 7960
+	// 8,100: the parallelization the audit of 11 December named (O1 to O7: first builds start after the first
+	// compile step, the broker does not wait for runners, a check's batches at once, a waiting request gives its
+	// place back), and a cargo on the PATH that is not Cargo's own named before a request runs (rustright#1).
+	const limit = 8100
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

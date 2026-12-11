@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2103,5 +2104,62 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(real)
 	if got := realPath(filepath.Join(link, "debug", "deps")); got != filepath.Join(want, "debug", "deps") {
 		t.Fatalf("a folder not made yet under a link: %s", got)
+	}
+}
+
+// rustright#1: the old system's cargo.cmd, first on the Dell's PATH, took a gate step's builds to a broker that no
+// longer existed. A cargo that is not Cargo's own is named, by gate doctor and before a request runs.
+func TestACargoThatIsNotCargosOwnIsNamed(t *testing.T) {
+	cargoHome, other := t.TempDir(), t.TempDir()
+	t.Setenv("CARGO_HOME", cargoHome)
+	exe := either(runtime.GOOS == "windows", ".exe", "")
+	_ = os.MkdirAll(filepath.Join(cargoHome, "bin"), 0o755)
+	for _, dir := range []string{filepath.Join(cargoHome, "bin"), other} {
+		if err := os.WriteFile(filepath.Join(dir, "cargo"+exe), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", filepath.Join(cargoHome, "bin")+string(os.PathListSeparator)+other)
+	if shim := cargoShim(); shim != "" {
+		t.Fatalf("Cargo's own was named: %s", shim)
+	}
+	t.Setenv("PATH", other+string(os.PathListSeparator)+filepath.Join(cargoHome, "bin"))
+	if shim := cargoShim(); !strings.Contains(shim, "not Cargo's own") {
+		t.Fatalf("another cargo first on the PATH: %q", shim)
+	}
+	cfg := &Config{Workspaces: []Workspace{{ID: "w", B: []Step{{Cmd: "cargo build --release --locked"}}}}}
+	if missing := cfg.missingPrograms("b", nil); len(missing) != 1 || !strings.Contains(missing[0], "not Cargo's own") {
+		t.Fatalf("a request that runs cargo, with another first on the PATH: %v", missing)
+	}
+}
+
+// O5, 11 December: a per-file check's batches ran one after another in one slot. They run at once, each in a slot.
+func TestAPerFileChecksBatchesRunAtOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the batch command is a POSIX shell's")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	if budgetNow() < 2 {
+		t.Skip("a budget of one runs one batch at a time")
+	}
+	src := t.TempDir()
+	var todo []string
+	for n := 0; n < 250; n++ { // three batches of at most a hundred
+		todo = append(todo, fmt.Sprintf("f%03d", n))
+	}
+	cmd := `touch r.$$; sleep 0.5; ls r.* | wc -l > c.$$; rm r.$$; true`
+	item := &planItem{check: &Check{ID: "per-file", Cmd: cmd, TimeoutS: 60}, mode: "files", todo: todo}
+	if got := runCheck(src, item, t.TempDir(), stepEnv(nil)); got.code != 0 {
+		t.Fatalf("the check: %+v", got)
+	}
+	counts, _ := filepath.Glob(filepath.Join(src, "c.*"))
+	most := 0
+	for _, c := range counts {
+		n, _ := strconv.Atoi(strings.TrimSpace(readText(c)))
+		most = max(most, n)
+	}
+	if len(counts) != 3 || most < 2 {
+		t.Fatalf("%d batches, at most %d at once", len(counts), most)
 	}
 }

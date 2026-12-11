@@ -254,6 +254,14 @@ func main() {
 	switch mode {
 	case "pass":
 		return
+	case "hold":
+		// hold <file>: waits while the file is there (a minute at most), and passes
+		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if _, err := os.Stat(args[0]); err != nil {
+				break
+			}
+		}
+		return
 	case "litter":
 		// litter: a step that leaves a product, a file in Cargo's deps folder, and a file in Cargo's scratch folder
 		target := os.Getenv("GATE_TARGET_DIR")

@@ -16,6 +16,9 @@ import (
 
 const flags = "--workspace --locked --offline --release"
 
+// release is the one release profile every workspace of every app has (the owner, 11 December, Option B).
+const release = "\n[profile.release]\nstrip = \"symbols\"\n"
+
 type app struct {
 	t    *testing.T
 	repo string
@@ -54,11 +57,11 @@ func newApp(t *testing.T) *app {
 	t.Helper()
 	a := &app{t: t, repo: t.TempDir()}
 	a.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
-	a.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/core\"]\n")
+	a.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/core\"]\n"+release)
 	a.write("app/crates/core/Cargo.toml", "[package]\nname = \"core_types\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	a.write("app/crates/core/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
-	a.write("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n")
-	a.write("desk/src-tauri/Cargo.toml", "[workspace]\n\n[package]\nname = \"desk\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	a.write("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n"+release)
+	a.write("desk/src-tauri/Cargo.toml", "[workspace]\n\n[package]\nname = \"desk\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"+release)
 	for _, ws := range []string{"app", "tools", "desk/src-tauri"} { // only their presence is read
 		a.write(ws+"/Cargo.lock", "version = 4\n")
 	}
@@ -350,14 +353,16 @@ func TestARepositoryWithNoRustIsNotHeldToCargosRules(t *testing.T) {
 	}
 	a.expect("[]", "a repository with no Rust")
 	a.write("web/Cargo.toml", "[package]\nname = \"w\"\nversion = \"0.1.0\"\n")
-	a.expect("[P2 R1 S5]", "Rust added with no pin, no lock and no lint or tests")
+	a.expect("[P1 P2 R1 S5]", "Rust added with no pin, no lock, no release table and no lint or tests")
 }
 
 // G4: profiles in every manifest, flags in Cargo's configuration, and other workflows that compile.
 func TestProfilesAnywhereFlagsInCargosConfigurationAndWorkflowsThatCompile(t *testing.T) {
 	a := newApp(t)
 	a.write("probe/Cargo.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n[profile.release]\nlto = true\n")
-	a.expect("[P1]", "a profile in a manifest the step list does not name")
+	a.expect("[]", "a profile in a manifest no workspace compiles (a fixture, a spike)")
+	a.write("tools/Cargo.toml", "[package]\nname = \"tools\"\nversion = \"0.1.0\"\n\n[profile.release]\nlto = true\n")
+	a.expect("[P1]", "a profile in a package that is its workspace's Cargo root")
 	a = newApp(t)
 	a.write(".cargo/config.toml", "[build]\nrustflags = [\"-C\", \"target-cpu=native\"]\n")
 	a.expect("[P6]", "flags in Cargo's configuration")
@@ -398,7 +403,7 @@ func TestWhatABuildReadsIsInItsReads(t *testing.T) {
 	a.write("app/probe/src/main.rs", "const T: &str = include_str!(\"../../../legal/terms.txt\");\nfn main() {}\n")
 	a.expect("[]", "a Cargo root of its own inside the folder")
 	// A member the workspace's root names, outside its reads.
-	a.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/core\", \"../legal/*\"]\n")
+	a.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/core\", \"../legal/*\"]\n"+release)
 	a.write("legal/notice/Cargo.toml", "[package]\nname = \"notice\"\nversion = \"0.1.0\"\n")
 	a.expect("[S1]", "a member outside the reads")
 }
@@ -453,9 +458,41 @@ func TestATauriAppsInputsTheStepsAndCargosOwnFolder(t *testing.T) {
 	a.expect("[]", "b and build leave the sidecar out and a package step makes it")
 
 	a = newApp(t)
-	a.steps(func(cfg map[string]any) { workspace(cfg, 1)["tests"] = []any{} })
+	a.steps(func(cfg map[string]any) { delete(workspace(cfg, 1), "tests") })
 	a.expect("[S5]", "a workspace with no tests step")
+	a.steps(func(cfg map[string]any) { workspace(cfg, 1)["tests"] = []any{} })
+	a.expect("[]", "tests named as run elsewhere: an end-to-end harness that needs the installed app (C6)")
 	a = newApp(t)
 	a.write("scripts/release.sh", "cp target/release/app dist/\n")
 	a.expect("[R3]", "a script that looks in Cargo's own build folder")
+}
+
+// 11 December (Savant, Gemini): four rules said too much or too little.
+func TestTheCheckerSaysNoMoreThanItShould(t *testing.T) {
+	a := newApp(t)
+	a.write("app/crates/core/tests/refresh_matches_build.rs", "// git rev-parse HEAD is compared here\nfn main() { let _ = std::process::Command::new(\"git\"); }\n")
+	a.expect("[]", "a test file whose name ends in build.rs (C3)")
+	a.write("app/crates/core/build.rs", "fn main() { println!(\"cargo:rustc-env=BUILD_CHANNEL=stable\"); }\n")
+	a.write("app/crates/core/src/lib.rs", "pub const CHANNEL: &str = env!(\"BUILD_CHANNEL\");\n")
+	a.expect("[]", "a variable the crate's own build script sets (C4)")
+	a.write("docs/results/run.sh", "./target/release/app --bench\n")
+	a.write("scripts/release.test.mjs", "assert(!out.includes('target/release'))\n")
+	a.expect("[]", "target/release in a document and in a test (C5)")
+	a.steps(func(cfg map[string]any) {
+		ws := workspace(cfg, 0)
+		ws["build"] = []any{"cargo build --workspace --locked --offline --release --all-features"}
+	})
+	a.expect("[P4]", "a compile with every feature on")
+}
+
+// The owner, 11 December, Option B: every workspace's Cargo root has `[profile.release]` with strip = "symbols"
+// and nothing else of its own.
+func TestTheReleaseProfileIsTheOneTableEverywhere(t *testing.T) {
+	a := newApp(t)
+	a.write("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n")
+	a.expect("[P1]", "a workspace without the table")
+	a.write("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n"+release+"panic = \"unwind\"\n")
+	a.expect("[]", "the table with Cargo's own default beside it")
+	a.write("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n"+release+"lto = \"thin\"\n")
+	a.expect("[P1]", "the table with a setting of its own beside it")
 }

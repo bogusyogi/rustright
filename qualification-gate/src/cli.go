@@ -734,6 +734,9 @@ func cmdDoctor(args []string) int {
 	}
 	cargo, err := exec.LookPath("cargo")
 	fmt.Printf("cargo on this PATH: %s\n", either(err == nil, cargo, "NOT FOUND"))
+	if shim := cargoShim(); shim != "" {
+		fmt.Println("PROBLEM: " + shim)
+	}
 	if runtime.GOOS == "windows" {
 		if lld, err := exec.LookPath("lld-link"); err == nil {
 			configured := strings.Contains(strings.ToLower(readText(cargoConfig())), "lld-link")

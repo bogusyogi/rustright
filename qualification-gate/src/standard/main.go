@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -37,6 +38,8 @@ var (
 	defaults = map[string]bool{`panic = "unwind"`: true, "opt-level = 3": true, "lto = false": true, "codegen-units = 16": true,
 		"debug = false": true, "debug = 0": true, "incremental = false": true, "overflow-checks = false": true, "debug-assertions = false": true}
 	ciInputs = []string{"expected_sha", "expected_tree", "request_id"}
+	// P1, the owner's Option B (11 December): the release profile's one setting of its own.
+	releaseTable = `strip = "symbols"`
 	// P2: the one toolchain every app pins, with the components its checks run.
 	toolchain   = "1.100.1"
 	channel     = regexp.MustCompile(`(?m)^\s*channel\s*=\s*"([^"]*)"`)
@@ -77,7 +80,9 @@ func profiles(text string) map[string][]string {
 			name = ""
 			if m := profileTable.FindStringSubmatch(line); m != nil {
 				name = m[1]
-				found[name] = []string{}
+				if _, again := found[name]; !again { // a table written twice is one table, as Cargo reads it
+					found[name] = []string{}
+				}
 			}
 		} else if name != "" && line != "" && !strings.HasPrefix(line, "#") {
 			found[name] = append(found[name], strings.Join(strings.Fields(line), " "))
@@ -156,10 +161,19 @@ type stepList struct {
 		B       []json.RawMessage `json:"b"`
 		Build   []json.RawMessage `json:"build"`
 		Package []json.RawMessage `json:"package"`
-		Tests   []json.RawMessage `json:"tests"`
+		// Tests named as an empty list are compiled here and run elsewhere: an end-to-end harness that needs the
+		// installed app (C6). Left out, they are missing.
+		Tests *[]json.RawMessage `json:"tests"`
 	} `json:"workspaces"`
 	CI  json.RawMessage `json:"ci"`
 	Env []string        `json:"env"`
+}
+
+func testsOf(tests *[]json.RawMessage) []json.RawMessage {
+	if tests == nil {
+		return nil
+	}
+	return *tests
 }
 
 // namesWhatItReads is false for no 'reads' at all and for one that is the whole repository.
@@ -234,12 +248,17 @@ func check(repo string) ([]string, error) {
 		for _, stage := range []struct {
 			kind  string
 			steps []json.RawMessage
-		}{{"b", ws.B}, {"build", ws.Build}, {"package", ws.Package}, {"tests", ws.Tests}} {
+		}{{"b", ws.B}, {"build", ws.Build}, {"package", ws.Package}, {"tests", testsOf(ws.Tests)}} {
 			for _, raw := range stage.steps {
 				cmd := stepOf(raw).Cmd
 				commands[ws.ID] = append(commands[ws.ID], command{stage.kind, cmd})
 				if compiles.MatchString(cmd) && !(strings.Contains(cmd, "--release") && strings.Contains(cmd, "--locked")) {
 					say("S4", "workspace %s: %q must be --release --locked", ws.ID, cmd)
+				}
+				// P4: --all-features turns on every optional dependency, including those no other workspace asks
+				// for, and the crates they share are built twice (Pulse #16, 11 December). Name the features.
+				if compiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
+					say("P4", "workspace %s: %q compiles with --all-features; name the features it needs", ws.ID, cmd)
 				}
 			}
 		}
@@ -261,7 +280,10 @@ func check(repo string) ([]string, error) {
 			if strings.Count(inner, "/") > 1 {
 				continue
 			}
-			if strings.HasSuffix(inner, "Cargo.toml") && strings.Contains(read(rel), "[workspace]") {
+			// a Cargo root: the manifest at the workspace's folder, or, with none there, a workspace's manifest one
+			// below (a Tauri app's src-tauri); another root below one at the folder is not this workspace's
+			if inner == "Cargo.toml" || path.Base(inner) == "Cargo.toml" && strings.Contains(read(rel), "[workspace]") &&
+				!files[strings.TrimPrefix(path.Join(base, "Cargo.toml"), "./")] {
 				manifests[rel] = read(rel)
 			}
 			cargo = cargo || strings.HasSuffix(inner, "Cargo.toml")
@@ -272,14 +294,15 @@ func check(repo string) ([]string, error) {
 		}
 	}
 
-	// P1, P5: one release profile everywhere, and no other profile: in every manifest the commit has, not only
-	// the step list's workspaces' (G4: a probe or tool's own Cargo root compiled with its own profile).
+	// P1, P5: one release profile everywhere, and no other profile, in the Cargo roots the step list's workspaces
+	// compile: Cargo reads a profile there only. A manifest the gate never builds (a fixture, a spike) is not held
+	// to it (11 December: RightKit's 230 consumer fixtures were).
 	manifestNames, rust := map[string]bool{}, false
+	for rel := range manifests {
+		manifestNames[rel] = true
+	}
 	for rel := range files {
-		if path.Base(rel) == "Cargo.toml" {
-			manifestNames[rel], rust = true, true
-			manifests[rel] = read(rel)
-		}
+		rust = rust || path.Base(rel) == "Cargo.toml"
 	}
 	for _, rel := range sorted(manifestNames) {
 		tables := profiles(manifests[rel])
@@ -290,15 +313,20 @@ func check(repo string) ([]string, error) {
 		for _, name := range sorted(names) {
 			var own []string
 			for _, line := range tables[name] {
-				if !defaults[line] {
+				if !defaults[line] && !(name == "release" && line == releaseTable) {
 					own = append(own, line)
 				}
 			}
 			if name != "release" && !strings.HasPrefix(name, "release.package") {
 				say("P5", "%s: [profile.%s] is not allowed: release only (D7)", rel, name)
 			} else if len(own) > 0 {
-				say("P1", "%s: [profile.%s] sets %s; the standard is Cargo's default release profile", rel, name, strings.Join(own, ", "))
+				say("P1", "%s: [profile.%s] sets %s; the standard is `[profile.release]` with %s and nothing else", rel, name, strings.Join(own, ", "), releaseTable)
 			}
+		}
+		// The owner, 11 December (Option B): every workspace's Cargo root has the table, so every build folder on
+		// the machine compiles the same units and shares them.
+		if !slices.Contains(tables["release"], releaseTable) {
+			say("P1", "%s has no `[profile.release]` with %s: every workspace of every app has it", rel, releaseTable)
 		}
 	}
 
@@ -447,7 +475,7 @@ func check(repo string) ([]string, error) {
 
 	// B1: no build script watches the commit or reads it.
 	for _, rel := range sorted(files) {
-		if strings.HasSuffix(rel, "build.rs") && watchesGit.MatchString(read(rel)) {
+		if path.Base(rel) == "build.rs" && watchesGit.MatchString(read(rel)) { // not refresh_matches_build.rs (C3)
 			say("B1", "%s watches or reads the commit", rel)
 		}
 	}

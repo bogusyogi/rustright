@@ -82,7 +82,9 @@ refuses any other profile.
 The test step runs what `b` compiled and compiles nothing (D3, G11). Leave out
 `--lib` in a workspace with no library. Doctests compile, so `cargo test --doc`
 is a `b` step if the app has any. Every Rust workspace has a lint (or
-`one_pass`), a `cargo test --no-run` and a tests step.
+`one_pass`), a `cargo test --no-run` and a tests step. An end-to-end harness
+whose tests need the installed app writes `"tests": []`: compiled here, run
+elsewhere, and said so; a workspace with no `tests` at all fails.
 
 **S6. A variable a build reads is named in the step list's `env`.** A step is
 given the machine's own variables (paths, home, proxy, certificates) and the
@@ -128,8 +130,14 @@ request, schedule). Every compile goes through the gate.
 
 ## 2. Cargo settings
 
-**P1. Cargo's default release profile, in every workspace of every app: no
-`[profile.release]` table** (the owner's choice of 10 December, orthic #32).
+**P1. One release profile, in every workspace of every app: the Cargo root has
+exactly `[profile.release]` with `strip = "symbols"`, and nothing else of its
+own** (`panic = "unwind"`, Cargo's default, may stay). The owner, 11 December,
+Option B: RightKit's template (orthic #35) and the 10 December ruling (orthic
+#32, no table) disagreed; the table is kept and is the same everywhere, so every
+build folder still compiles the same units. A workspace without it fails as one
+with LTO does. Only the Cargo roots the step list's workspaces compile are held
+to it: Cargo reads a profile nowhere else.
 Measured on the qualification app, any LTO made a cold build 1.4 to 2 times
 as long and an edit 5 to 8 times (`QUALIFICATION-CLAUDE.md`). And the gate
 gives a build folder that has compiled nothing the registry crates other
@@ -154,7 +162,9 @@ the commit is at a path of its own, so a crate vendored inside the repository
 is compiled once for each workspace.
 
 **P4. Crates several workspaces use ask for the same features where they
-can.** A dependency built with other features is another unit.
+can.** A dependency built with other features is another unit. No compile uses
+`--all-features`: it turns on every optional dependency, those no other
+workspace asks for too (Pulse #16); name the features.
 
 **P5. No `[profile.dev]`, `[profile.test]` or custom profiles** (D7). P1 and
 P5 hold in every manifest the commit has, not only the step list's.
@@ -191,6 +201,8 @@ folder, never elsewhere in the build folder or the repository.**
 
 **R3. Nothing names `target/release`.** The gate builds in its own folder; a
 script finds what was built through `CARGO_TARGET_DIR` or the step's outputs.
+Documents (`docs/`) and tests, where the words are a record or an assertion,
+are not held to it.
 
 **R2. What a check can find is found by a check** (G13, D1): `cargo fmt
 --check` and the lint and audit rules the app needs run as checks, before any

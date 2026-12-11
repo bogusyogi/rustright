@@ -509,3 +509,18 @@ Kept by G7.
 And, the same day: "Do not implement or modify RightKit yourself" and "Report
 genuine cross-repository contract contradictions instead of inventing separate
 mechanisms."
+
+## 11 December 2026: the release profile is one table, everywhere (Option B)
+
+RightKit's release template (`packages/release/templates/cargo-profiles.toml`, orthic #35) set
+`[profile.release]` with `strip = "symbols"`; the ruling of 10 December (orthic #32) allowed no table. Adrian,
+11 December, 18:41 IST, chose Option B: every workspace of every app has exactly
+
+```toml
+[profile.release]
+strip = "symbols"
+```
+
+and nothing else of its own (`panic = "unwind"`, Cargo's default, may stay). `lto`, `codegen-units`,
+`opt-level`, `debug` and every other profile stay refused. The table is required, not only allowed: a mix of
+workspaces with and without it would compile two sets of units and share neither. `gate-standard` P1 holds it.

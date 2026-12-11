@@ -21,6 +21,8 @@ var (
 	fetches      = regexp.MustCompile(`\b(?:reqwest|ureq|attohttpc|curl|hyper)::|Command::new\(\s*"(?:curl|wget)(?:\.exe)?"`)
 	writesFiles  = regexp.MustCompile(`\bfs::(?:write|copy|create_dir_all|rename)\b|\bFile::create\b|\bOpenOptions\b`)
 	targetFolder = regexp.MustCompile(`\btarget[/\\]+release\b`)
+	setsEnv      = regexp.MustCompile(`cargo::?rustc-env=([A-Za-z_][A-Za-z0-9_]*)=`)
+	notScripts   = regexp.MustCompile(`(^|/)docs/|\.test\.[a-z]+$|_test\.[a-z]+$|(^|/)tests?/`)
 	memberList   = regexp.MustCompile(`(?s)\bmembers\s*=\s*\[(.*?)\]`)
 	quoted       = regexp.MustCompile(`"([^"]+)"`)
 	// Set by Cargo for every compile and build script, or given to every step by the gate (run.go, machineEnv);
@@ -119,7 +121,7 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 			return cmds
 		}
 		b, build := compileSteps(ws.B), compileSteps(ws.Build)
-		commands = append(append(append(commands, b...), build...), compileSteps(ws.Tests)...)
+		commands = append(append(append(commands, b...), build...), compileSteps(testsOf(ws.Tests))...)
 		inline := strings.Join(commands, "\n")
 		reads := append(append([]string{}, ws.Reads...), made...)
 
@@ -181,12 +183,18 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 			}
 		}
 		if len(crates) > 0 {
-			if !(ws.OnePass || cargoClippy.MatchString(strings.Join(b, "\n"))) || !strings.Contains(strings.Join(b, "\n"), "--no-run") || len(ws.Tests) == 0 {
-				say("S5", "workspace %s: 'b' lints and compiles the tests, and 'tests' runs them (a lint, a `cargo test --no-run`, a tests step)", ws.ID)
+			if !(ws.OnePass || cargoClippy.MatchString(strings.Join(b, "\n"))) || !strings.Contains(strings.Join(b, "\n"), "--no-run") || ws.Tests == nil {
+				say("S5", "workspace %s: 'b' lints and compiles the tests, and 'tests' runs them (a lint, a `cargo test --no-run`, a tests step; "+
+					"\"tests\": [] for tests that run only against the installed app)", ws.ID)
 			}
 		}
 
 		for _, crate := range crates {
+			// What the crate's own build script sets for its compile (cargo:rustc-env) is not the machine's (C4).
+			own := map[string]bool{}
+			for _, m := range setsEnv.FindAllStringSubmatch(read(path.Join(crate, "build.rs")), -1) {
+				own[m[1]] = true
+			}
 			for _, f := range sorted(files) {
 				if owner(f, files) != crate {
 					continue
@@ -207,7 +215,7 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 					}
 					for _, m := range names {
 						name := strings.Join(m[1:], "")
-						if !cargoSets.MatchString(name) && !declared[strings.ToUpper(name)] && !strings.Contains(inline, name+"=") {
+						if !cargoSets.MatchString(name) && !own[name] && !declared[strings.ToUpper(name)] && !strings.Contains(inline, name+"=") {
 							say("S6", "workspace %s: %s reads the variable %s, which the step list's 'env' does not name", ws.ID, f, name)
 						}
 					}
@@ -251,6 +259,7 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 	// nothing, or an old build.
 	for _, f := range sorted(files) {
 		data := path.Ext(f) == ".json" && path.Base(f) != "package.json" && !strings.HasPrefix(path.Base(f), "tauri")
+		data = data || notScripts.MatchString(f) // documents and tests, where the words are a record or an assertion (C5)
 		if scripted[path.Ext(f)] && !data && targetFolder.MatchString(read(f)) {
 			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", f)
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -81,6 +82,24 @@ func commandsOf(line string) (out []string) {
 	return append(out, line[start:])
 }
 
+// cargoShim says when the cargo a step would start is not Cargo's own: a script of another tool first on the PATH
+// (rustright#1: the old system's cargo.cmd on the Dell sent a gate step's builds to a broker that no longer
+// existed). Cargo's own is the one in Cargo's home, where rustup puts it.
+func cargoShim() string {
+	found, err := exec.LookPath("cargo")
+	if err != nil {
+		return ""
+	}
+	own := filepath.Join(filepath.Dir(cargoConfig()), "bin", "cargo")
+	ext := strings.ToLower(filepath.Ext(found))
+	if ext == ".cmd" || ext == ".bat" || ext == ".ps1" || isFile(own) || isFile(own+".exe") {
+		if real := realPath(found); ext != ".exe" && ext != "" || real != realPath(own) && real != realPath(own+".exe") {
+			return fmt.Sprintf("cargo on this PATH is %s, not Cargo's own (%s): remove what comes first (INSTALL.md)", found, own)
+		}
+	}
+	return ""
+}
+
 // missingPrograms is the programs the steps of a request to `to` name that are not on this machine, each with
 // the first step that names it.
 func (c *Config) missingPrograms(to string, only []string) []string {
@@ -121,6 +140,10 @@ func (c *Config) missingPrograms(to string, only []string) []string {
 	for name, cmd := range first {
 		if _, err := exec.LookPath(name); err != nil {
 			missing = append(missing, fmt.Sprintf("%s (for: %s)", name, cmd))
+		} else if strings.TrimSuffix(strings.ToLower(name), ".exe") == "cargo" {
+			if shim := cargoShim(); shim != "" {
+				missing = append(missing, shim)
+			}
 		}
 	}
 	sort.Strings(missing)

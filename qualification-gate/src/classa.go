@@ -418,9 +418,6 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 		}
 		todo = adjusted
 	}
-	total := 0.0
-	takeSlot()
-	defer giveSlot()
 	for i := 0; i+1 < len(check.Pins); i += 2 { // the standard check runs only as pinned
 		raw, err := os.ReadFile(check.Pins[i])
 		if got := sha256Hex(raw); err != nil || got != check.Pins[i+1] {
@@ -429,14 +426,40 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 			return outcome{126, 0, false, logPath}
 		}
 	}
-	for _, cmd := range checkCommands(check, todo, perFile) {
-		code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, logPath, float64(check.TimeoutS), nil)
-		total += seconds
-		if code != 0 {
-			return outcome{code, total, timedOut, logPath}
+	// A per-file check's batches run at once, each in a slot of its own (O5, 11 December: they ran one after
+	// another in one slot while others stood free), each to a log of its own, put together in order after.
+	cmds := checkCommands(check, todo, perFile)
+	got := make([]outcome, len(cmds))
+	var wg sync.WaitGroup
+	for i, cmd := range cmds {
+		wg.Add(1)
+		go func(i int, cmd string) {
+			defer wg.Done()
+			takeSlot()
+			defer giveSlot()
+			log := either(len(cmds) == 1, logPath, fmt.Sprintf("%s.%d", logPath, i+1))
+			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, log, float64(check.TimeoutS), nil)
+			got[i] = outcome{code, seconds, timedOut, log}
+		}(i, cmd)
+	}
+	wg.Wait()
+	result := outcome{0, 0, false, logPath}
+	var joined []byte
+	for _, o := range got {
+		result.seconds += o.seconds
+		if result.code == 0 && o.code != 0 {
+			result.code, result.timedOut = o.code, o.timedOut
+		}
+		if o.logPath != logPath {
+			raw, _ := os.ReadFile(o.logPath)
+			joined = append(joined, raw...)
+			remove(o.logPath)
 		}
 	}
-	return outcome{0, total, false, logPath}
+	if len(cmds) > 1 {
+		_ = os.WriteFile(logPath, joined, 0o644)
+	}
+	return result
 }
 
 // restoreFiles puts tracked files of a gate-owned copy back as the commit
