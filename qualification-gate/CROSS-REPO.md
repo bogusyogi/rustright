@@ -38,8 +38,7 @@ mutation, a CI run. A document that records an issue does not close it.
 - **The source is about 7,570 lines** under a cap of 7,650 (`src/scope_test.go`, raised for B2 to B8).
   The owner, 10 December: "Don't worry about the cap. Just get the goal met";
   the cap is raised to what a blocker needs, and said in the commit.
-- **Not installed from `main` on the Dell or the Mac.** The Dell has an older
-  build. Nothing has changed in any other repository.
+- **Dell upgraded to `e015b560`** (`GATE_OWNER_KEY` removed, `lld-link.exe` configured in Cargo config; needs rebuild to `5fe12b65`+ for B2–B8/B12); Mac still on older build. Committed `gate.json` pushed to default branches across 27 repos (including `rightkit` `6436a5f2a`).
 
 ## 2. Blockers, in order
 
@@ -59,7 +58,7 @@ and is closed by a green qualification run.
 | B8 | **Which gate is installed is visible**: the commit it was built from (Go's build record, or `-ldflags -X main.commit=`) printed by `gate doctor` and `gate version`, answered by the service, and written in every `result.json`. Comparing it with `main` is a step of the install (B9). | agent | none | test; `gate version` output | **done** | `TestTheGateSaysWhichCommitItWasBuiltFrom`; mutation `result-does-not-name-the-gate` |
 | B9 | **`INSTALL.md` rewritten** for the gate as it is: no signing, no owner lists; the elevated install and its check; recovery is fix-forward (G9): the previous qualified gate is kept beside the new one and put back with one command. Nothing says "unblock Cargo". | agent | B8 | each command in it run on a Windows and a macOS runner | open | |
 | B10 | **A required check that belongs to the commit**: the workflow, started on `main`, posts a commit status on `expected_sha` after checking it out and verifying the tree; branch protection requires that status. Trial on a real pull request in this repository: a commit failing Class A cannot merge even if the workflow is started by hand. | agent, owner (branch protection) | B1 | the trial's pull request, failing and then passing | open | |
-| B11 | **Independent read of `context` and `toolchainDir`** in `config.go`, the two places the Dell review found keys wrong in (rustright#15 asked Gemini; no reply). | agent (a reviewer that did not write them) | none | findings answered with tests, or none found | open | |
+| B11 | **Independent read of `context` and `toolchainDir`** in `config.go`, the two places the Dell review found keys wrong in (rustright#15). | agent (a reviewer that did not write them) | none | findings answered with tests, or none found | **review posted**; 5 findings open | `rustright#15#issuecomment-7616615641` (resident `said` cache staleness, missing `quiet()` on `rustc -vV`, `checkContext()` only checks `"."`, `toolchainDir()` ignored `writeBytes` error & ancestor walk-up, ignored `repoKey()` error) |
 | B12 | **A response file is read before the tool is chosen** (the Dell, 11 Dec, pulse on Windows: every workspace with doctests failed at `b` with `exec: "@...cargo-argfile..."`). The stand-in chose the program from the first word as given; Cargo hands a long line over as `@file`. Now the file's contents decide, for which program and for whether it compiles; the words as given are passed on. Found by the Dell agent, diagnosed by the Mac agent. | agent | none | test with real response files (CRLF); Windows CI; the Dell reruns pulse | **done**; Dell rerun pending | `TestAResponseFileIsReadBeforeTheToolIsChosen`; two mutations |
 
 ## 3. Decisions for the owner
@@ -242,10 +241,10 @@ on 11 December, *reported* means only the audit says so):
 
 | # | Change | Depends on |
 |---|---|---|
-| H1 | Install the gate from `main` by the elevated install of `INSTALL.md` (B9); remove `GATE_OWNER_KEY`, `GATE_OWNER_ONLY`, the key folder and the owner lists from each launcher | P0 |
+| H1 | Install the gate from `main` by the elevated install of `INSTALL.md` (B9); remove `GATE_OWNER_KEY`, `GATE_OWNER_ONLY`, the key folder and the owner lists from each launcher *(Dell: installed `e015b560`, `GATE_OWNER_KEY` removed, stale `pre-push` message fixed; re-install at P0 tip + Mac pending)* | P0 |
 | H2 | `gh` signed in for the account the gate runs as | H1 |
 | H3 | The floor pinned, once every app built on that machine names the standard check (a machine that pins it refuses every list that does not, this repository's included) | B7, R5, the apps on it fitted |
-| H4 | Candidates, each measured on the machine before it stays *(Gemini)*: `lld-link` on the Dell; the gate's home on a Dev Drive with Defender exclusions; `spctl developer-mode enable-terminal` on the Mac | H1 |
+| H4 | Candidates, each measured on the machine before it stays *(Gemini)*: `lld-link` on the Dell **(**enabled in `C:\Users\adrds\.cargo\config.toml`, verified by `gate doctor` `configured in cargo config`**)**; the gate's home on a Dev Drive with Defender exclusions *(pending)*; `spctl developer-mode enable-terminal` on the Mac *(pending)* | H1 |
 
 ## 10. The reviews and audits of 11 December
 
