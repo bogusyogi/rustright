@@ -21,7 +21,7 @@
     "go build -buildvcs=false -o gate-built ."
    ],
    "build": [
-    "go test -count=1 -timeout 45m ./..."
+    "go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard"
    ]
   }
  ],

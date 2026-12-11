@@ -75,11 +75,16 @@ jobs:
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
           echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
           echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
-      # gate.json at the root: Class A, then the gate's own compile, then every Go test, unit and end to end with
-      # real Cargo. Nothing else of the commit is built before this has passed Class A.
-      - name: Class A, the gate's own compile and every test, through the gate
+      # gate.json at the root: Class A, then the gate's own compile, then the unit tests. Nothing else of the
+      # commit is built before this has passed Class A.
+      - name: Class A, the gate's own compile and the unit tests, through the gate
         if: ${{ contains(matrix.part, 'tests') }}
         run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to package --commit "${{ inputs.expected_sha }}"
+      # The end-to-end tests run real Cargo, one at a time. They run here and not on the machine that asked
+      # (11 December 2026): there they held a developer's cores against the builds of other repositories.
+      - name: Every end-to-end test, with real Cargo
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'tests') }}
+        run: cd qualification-gate/src && go test -count=1 -timeout 45m ./e2e
       # A machine that does not run the tests still runs Class A here, through the gate, before the lab or a race.
       - name: Class A, through the gate
         if: ${{ !contains(matrix.part, 'tests') }}
