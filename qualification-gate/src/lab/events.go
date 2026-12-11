@@ -494,9 +494,11 @@ func (l *lab) stopped(how string) {
 			break
 		}
 	}
+	cancelled := 0.0
 	for _, job := range ids {
 		if how == "cancelled" {
 			run(l.genv(), "", l.gate, "cancel", job)
+			cancelled = float64(time.Now().UnixNano()) / 1e9
 			continue
 		}
 		var state map[string]any
@@ -521,6 +523,11 @@ func (l *lab) stopped(how string) {
 	time.Sleep(1500 * time.Millisecond)
 	if left := l.alive(since); len(left) > 0 {
 		l.found("process-left", "after the job was %s these compiles were still running: %v", how, left)
+	}
+	// A cancelled job stops: the compiler is not started for it again once the cancel has been taken. (The gate
+	// looks for a cancel three times a second; two seconds is for a slow machine to end the step's processes.)
+	if late := l.startedAfter(since, cancelled+2); cancelled > 0 && len(late) > 0 {
+		l.found("cancel-ignored", "compiles started more than two seconds after the job was cancelled (%v): %v", statuses, late)
 	}
 	first := l.seen(d, map[string]any{"status": "queued", "cached": []any{}}, ended, before, since, started)
 	again := l.ask(sha)

@@ -30,7 +30,7 @@ After each event the gate must have:
 | 5 | started no compiler for a commit whose Class A fails, and none in the test lane | 2 |
 | 6 | never had more compiles running at once than its budget, and on a budget of two or more had two at once in a first build | 3 |
 | 7 | queued a second commit and a third request, not refused them | 3 |
-| 8 | left no compile running after a job was cancelled or its runner killed | 3 |
+| 8 | left no compile running after a job was cancelled or its runner killed, and started none more than two seconds after a cancel | 3 |
 | 9 | compiled no crate from a registry twice in one request, and none for a build folder that had compiled nothing while another build folder held it | 1 |
 
 Nothing here is the gate's own report. Compiles are counted by a program named
@@ -134,6 +134,30 @@ that cannot be made to fail here is not yet a finding about the gate.
   embeds the file. Plain Cargo compiled nothing. Fixed in `setup.go`: what a
   setup step left goes on a move only when the step's inputs differ; held by
   `TestSetupThatRunsAgainForAVariableRunsOverWhatItLeft` and two mutations.
+
+## Held against broken gates
+
+On 11 December the Go lab was run (4 seeds, 8 events each) against twelve
+gates built with one fix removed each, taken from `selfcheck/mutations.json`.
+It is not the lab's work to catch every mutation: each has a Go test that
+does. This shows which kinds of fault the worlds and events reach.
+
+| The gate was broken so that | The lab said |
+|---|---|
+| what a setup step left is never kept on a move | `extra-compile` (17) |
+| a build folder that has compiled nothing is given nothing | `compiled-twice`, `compiled-what-was-there` |
+| a file given to a build folder loses its time | `compiled-twice`, `compiled-what-was-there` |
+| an older commit is answered from what a newer one stored | `stale-kept`, `wrong-program` |
+| a package whose content changed is still handed on | `wrong-program` |
+| the same request again runs Cargo | `reran-unchanged` (42) |
+| each job has compile places of its own | `over-allowance` |
+
+Five were not reached, because no world has the shape: a test step that
+tries to compile, a step with narrower `reads` than its workspace, a file
+left in the gate's copy of the commit, a file there whose time alone
+changed, and a cancel that is not taken (the worlds' builds end within the
+two seconds the lab allows a cancel; the lab does hold that no compile
+starts after that). Each of the five is held by its own test in `src/e2e`.
 
 ## What the lab does not do
 

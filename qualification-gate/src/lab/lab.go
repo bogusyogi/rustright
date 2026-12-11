@@ -410,6 +410,19 @@ func (l *lab) peek(since int64) (starts, most int) {
 	return starts, most
 }
 
+// startedAfter is the crates whose compile the shim saw start, from byte `since` of its log, later than that time.
+func (l *lab) startedAfter(since int64, at float64) (late []string) {
+	for _, line := range l.logLines(since) {
+		part := strings.Fields(line)
+		if len(part) >= 4 && part[0] == "S" {
+			if when, _ := strconv.ParseFloat(part[2], 64); when > at {
+				late = append(late, part[3])
+			}
+		}
+	}
+	return late
+}
+
 // there says whether that process is still running. One that has ended and waits to be collected is not.
 func there(pid string) bool {
 	if runtime.GOOS == "windows" {
