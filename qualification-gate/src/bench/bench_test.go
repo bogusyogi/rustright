@@ -120,3 +120,25 @@ func TestTheQualificationAppMeetsTheAppStandardAndEachBreachIsNamed(t *testing.T
 		}
 	}
 }
+
+// The sides take each request in turn and the side that goes first moves on by one each time, so no side is
+// always first on a cold disk and a slow stretch of the machine does not fall on one side's whole series.
+func TestTheSidesTakeEachRequestInTurn(t *testing.T) {
+	b := &bench{}
+	turns := b.turns([]string{"ci", "plain"})
+	if len(turns) != 2*len(requests) || turns[0] != [2]string{"ci", "cold"} || turns[1] != [2]string{"plain", "cold"} ||
+		turns[2] != [2]string{"plain", "again"} || turns[3] != [2]string{"ci", "again"} {
+		t.Fatalf("the turns: %v", turns)
+	}
+	first := map[string]int{}
+	for i := 0; i < len(turns); i += 2 {
+		first[turns[i][0]]++
+	}
+	if first["ci"] != 5 || first["plain"] != 4 {
+		t.Fatalf("who went first: %v", first)
+	}
+	b.blocks = true
+	if turns = b.turns([]string{"ci", "plain"}); turns[len(requests)-1] != [2]string{"ci", "second"} || turns[len(requests)] != [2]string{"plain", "cold"} {
+		t.Fatalf("in blocks: %v", turns)
+	}
+}

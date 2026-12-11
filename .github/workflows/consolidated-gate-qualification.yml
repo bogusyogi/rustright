@@ -4,8 +4,13 @@ name: Consolidated Gate qualification
 # on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. Each job runs Class A
 # again here, through the gate, before anything else of the commit is built.
 #
-# One job for each system does everything in turn, so a run asks for one Windows machine and one Mac. (Five jobs
-# a system asked for five Macs at once; GitHub cancelled the ones it could not place within fifteen minutes.)
+# The work is in three parts: the gate's own tests, the lab, and the races. On Windows each part has a machine of
+# its own; on macOS the tests and the lab share one and the races have another, so a run asks for three Windows
+# machines and two Macs and ends in about half an hour. (One machine a system took 45 to 65 minutes. Five Macs at
+# once was too many: GitHub cancelled the ones it could not place within fifteen minutes.)
+#
+# Versions, as of 11 December 2026, each the latest released: Rust 1.100.1, Go 1.27.5, actions/checkout v7.0.1,
+# actions/setup-go v7.1.0. The gate has no dependencies of its own (Go's standard library only).
 on:
   workflow_dispatch:
     inputs:
@@ -23,27 +28,33 @@ permissions:
   contents: read
 jobs:
   qualify:
-    name: Qualify
+    name: Qualify (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          - {os: windows-latest, part: tests}
+          - {os: windows-latest, part: lab}
+          - {os: windows-latest, part: races}
+          - {os: macos-latest, part: tests and lab}
+          - {os: macos-latest, part: races}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.24.4'
+          go-version: '1.27.5'
           cache: false
-      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 11 December 2026
         with:
+          toolchain: '1.100.1'
           components: clippy, rustfmt
       - name: The commit the gate passed, and the gate built from it
         id: gate
@@ -58,24 +69,29 @@ jobs:
       # gate.json at the root: Class A, then the gate's own compile, then every Go test, unit and end to end with
       # real Cargo. Nothing else of the commit is built before this has passed Class A.
       - name: Class A, the gate's own compile and every test, through the gate
+        if: ${{ contains(matrix.part, 'tests') }}
         run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to package --commit "${{ inputs.expected_sha }}"
+      # A machine that does not run the tests still runs Class A here, through the gate, before the lab or a race.
+      - name: Class A, through the gate
+        if: ${{ !contains(matrix.part, 'tests') }}
+        run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to check --commit "${{ inputs.expected_sha }}"
       # The parts below each run whether or not an earlier one failed, so one run reports them all. (The sample
       # workspaces, cold, the same again and six edits, are one of the tests above.)
       # Random repositories and random events, each done by plain Cargo and by
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'lab') }}
         run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --seeds "1-12" --events 10 --work "$RUNNER_TEMP/lab"
       # The same commits and the same commands under plain Cargo and through
       # the gate, on an app with real dependencies. It fails only if the gate
       # does not pass a request plain Cargo passes; the times are printed. The app is held to the app standard by
       # the standard's own check, pinned as this machine's floor.
       - name: A fair race with plain Cargo on the qualification app
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'races') }}
         run: cd qualification-gate/src && go run -buildvcs=false ./bench --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench" --sides ci,resident,plain,budget
       # The same app with "one_pass" on each workspace and no clippy step: lint and compile in one go, on both sides.
       - name: The same race in one pass (lint while compiling)
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'races') }}
         run: cd qualification-gate/src && go run -buildvcs=false ./bench --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench-one-pass" --one-pass --sides ci,plain
 
   mutation:
@@ -90,16 +106,17 @@ jobs:
         shell: bash
         working-directory: qualification-gate
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.24.4'
+          go-version: '1.27.5'
           cache: false
-      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 11 December 2026
         with:
+          toolchain: '1.100.1'
           components: clippy, rustfmt
       - name: Class A and the gate's own compile, through the gate, before anything else (its tests run in the Qualify jobs)
         shell: bash

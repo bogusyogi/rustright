@@ -1,6 +1,6 @@
 # What this gate needs changed in other repositories
 
-Nothing here has been done. The owner, 10 December 2026: "Anything that
+Nothing here has been done in any other repository. The owner, 10 December 2026: "Anything that
 touches other repositories should go in an md and my decisions should be
 documented as well before consolidation", and "we will fix all repos together
 once we merge the gates". His decisions are in `DECISIONS.md`. This file lists
@@ -8,6 +8,50 @@ the changes, by repository, with what each depends on. Items marked *(Gemini)*
 were found on `qualification/gemini` (`BUILD-AND-CI-AUDIT.md` there) and are
 repeated here so one file holds the list; items marked *(audit)* come from the
 read of every CI run in rightkit and rustright on 10 December.
+
+## Start here
+
+**State on 11 December.** The gate on `qualification/claude` is the one to
+merge: every test, the lab, the race and all 162 mutations pass on Linux,
+Windows and macOS (`CROSS-CHECK.md` section 3 has the runs). What is still
+outside it: Gemini's second look at two changes (rustright#15), and the
+Dell and the Mac running it. Neither blocks the rulings below.
+
+**Rulings the work waits for.** Each has a recommendation; a yes to the
+list is enough.
+
+| # | Question | Recommended |
+|---|---|---|
+| Q1 | Which checks make up the floor every app must pass (R5)? | `gate-standard` as it is (the build-shape rules of `STANDARD.md`), with RightKit's own scans added by RightKit when it names them. |
+| Q2 | HeardRight first (A5): may its patch be pushed and HeardRight built through the gate? | Yes. It is the smallest real app and the patch already meets the standard. |
+| Q3 | One pass (lint while compiling) on for every app, or app by app? | On for every app as it is fitted: 13 to 21% less time measured, and the lint still fails the build. |
+| Q4 | One Rust release for every app (P2): which? | The latest, 1.100.1 today, pinned in each app's `rust-toolchain.toml` with `rustfmt` and `clippy`, raised in every app together from then on. |
+| Q5 | Dependencies brought to their latest versions in each app as it is fitted? | Yes, as its own commit in each app (`cargo update`, and a newer major version where one exists), through the gate like any other change. |
+| Q6 | Branch protection on each public repository (E1) and an administrator-only install on the Dell and the Mac (E3): who does them? | The owner: both need an administrator, which no agent is. |
+| Q7 | The gate's line cap for the merge to `main`. | 7,250 (the source is 7,213 lines); Gemini holds 7,100, which needs about 115 lines of comment cut. |
+
+**Order of work.** Each step is one pull request or one machine, and each
+is checked by something that already exists.
+
+| Step | What | Items | Done when |
+|---|---|---|---|
+| 1 | Merge the gate to rustright `main`; its dispatch-only workflow replaces the push workflow | section 3, first row | `gate ci . --to ci` on `main` is green |
+| 2 | The Dell and the Mac run the merged gate, with the floor pinned | H1, H2, H3 | `gate doctor` clean on each; the race at 80% recorded |
+| 3 | RightKit's door: three commands, no nonce, every stage to the Go gate, receipts retired, the floor named | R1 to R5 | an app reaches all three commands through `rightkit-gate` |
+| 4 | HeardRight fitted and built through the gate | A1 to A5 | `gate-standard` says met; first build, same again (nothing runs), one edit |
+| 5 | Every other app, one at a time, the same way | A1 to A4, section 3 | the same three for each |
+| 6 | Enforcement | E1, E2, E3 | a commit that fails Class A cannot merge, ship or be built outside the gate |
+| 7 | RightKit's clean-ups | R6 to R11 | each has its own check in the table |
+
+Steps 3 and 4 can start together. Step 5 waits for step 3 only where an app
+reaches the gate through RightKit's door.
+
+**What an app pays and gets, for whoever fits one** (Windows runner, the
+qualification app, run 48678133060): first build 47 s against 66 s under
+plain Cargo; the same commit again 0.2 s against 4 s; a small edit 3 to 5 s
+against 5 to 7 s; a second repository's first build 14 s against 61 s.
+The race against plain Cargo was how that was established and is not part
+of any app's build; it leaves the gate's own CI after its next run.
 
 ## 0. Enforcement that is not a file an agent can edit
 
@@ -55,6 +99,7 @@ standardisation I asked for."
 | A2 | The standard check in `checks` (as the floor entry once R5 is done). | Rev 5, F3 |
 | A3 | `"ci": {"workflow": ..., "ref": ...}` in `gate.json`, and a workflow with no push or pull-request trigger that takes the commit as input. Public repositories only. | The third command. The owner: "no push will create a CI, but that has to be implemented first": the dispatch path is proven on a repository before its push trigger is removed. |
 | A4 | No step compiles twice: no `cargo check` beside clippy; no `cargo build` inside `b` and again in `build`; test steps pass `--lib --bins --tests` so they compile nothing. Where the owner's one-pass switch is on, no clippy step at all. | Measured: clippy is 38% of a first build and shares nothing with the compile. *(Gemini)* names playright's duplicated build and rightpass's clippy after two builds. |
+| A6 | The pinned Rust release and the dependencies at their latest (Q4, Q5): `rust-toolchain.toml` names the one release every app uses, with `rustfmt` and `clippy`; `cargo update` as its own commit. | The owner, 11 December: "are we on the latest rust version and latest version of every dependency? If not, update." A unit built by another compiler is not reused between apps (`STANDARD.md` P2). |
 | A5 | HeardRight: a patch for A1 and A2 was written on 10 December and not pushed (its AGENTS.md needs the owner's approval for pushes). Brought up to the standard as it is on 11 December (the floor entry in place of a copy of the check; Cargo's default release profile; `reads` on every check and step; a setup step with `reads` and `outputs`) and held to `gate-standard`: "app standard: met". Not built through the gate: a HeardRight build also needs the owner's approval. | Kept as a patch only; the owner has the file |
 
 Candidates measured or proposed, not adopted: a faster linker on Windows

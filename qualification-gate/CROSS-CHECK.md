@@ -247,6 +247,20 @@ own branch. Read from commit subjects and the code they name; not run here.
   step's inputs differ), with a test and two mutations. The world's
   frontend step is a script for each shell now, named by `systems`, in
   place of a Python script.
+- **CI in about half the time, and a fairer race** (11 December, after the
+  owner asked why a run takes an hour). A run is the proof of the gate, not
+  a build of an app: the gate's 151 end-to-end tests, the lab (12
+  repositories, each built by the gate and by plain Cargo) and two races
+  in which plain Cargo builds the app from cold several times. On one
+  machine a system that took 45 to 65 minutes. The same work is now on
+  three Windows machines (tests, lab, races) and two Macs (tests and lab,
+  races). A machine that does not run the tests runs Class A through the
+  gate before its part. The race's sides now take each request in turn,
+  and the side that goes first moves on by one each request: before, one
+  side did all nine requests and then the next, so a slow stretch of a
+  shared runner fell on one side (the two requests in 144 that were not
+  faster through the gate were each on such a runner). `--blocks` runs it
+  the old way.
 - **All 162 mutations caught in one pass** (11 December, on the cloud
   machine, gate source as at `2a384c6`: after one pass and the setup fix).
   `go run ./selfcheck mutations`, exit 0, "every fix and ruling is held by

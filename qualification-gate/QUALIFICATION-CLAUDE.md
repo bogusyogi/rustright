@@ -189,9 +189,10 @@ faster through the gate, 2 not (by 0.15 s and 0.47 s), both in the one-pass
 race, each on a runner that was slow for part of the job. The race runs
 one side's nine requests, then the next side's, so a slow stretch of a
 shared runner falls on one side. That is a weakness of the measurement and
-is said here as one: the two misses are not explained away by it, and a
-race that takes the sides in turn for each request would show whether they
-are the runner's or the gate's.
+is said here as one: the two misses are not explained away by it. From
+`src/bench` after `9c854ca` the sides take each request in turn, which
+shows whether they were the runner's or the gate's; the runs from then on
+are recorded below.
 
 ## Faster than plain Cargo (10 December)
 

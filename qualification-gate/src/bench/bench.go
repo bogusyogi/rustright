@@ -20,6 +20,10 @@
 // Each side keeps its own build folders from one request to the next, as it would in use. Nothing is timed but the
 // commands themselves.
 //
+// The sides take each request in turn, and the side that goes first moves on by one with each request. (Until 11
+// December 2026 one side did all nine requests, then the next: on a shared machine a slow stretch then fell on
+// one side. --blocks runs it that way still.)
+//
 // Requests, in order
 //
 //	cold      the first build
@@ -144,7 +148,7 @@ type answer struct {
 type bench struct {
 	gate, work, repo, second, standard, breach, toolchain string
 	weight, budget                                        int
-	onePass                                               bool
+	onePass, blocks                                       bool
 	steps                                                 stepList
 	shas                                                  map[string]string
 	procs                                                 []*exec.Cmd
@@ -534,11 +538,42 @@ func (b *bench) stopServices() {
 
 // -- the race --------------------------------------------------------------------------------------------------
 
+// turns is each request with the side that takes it, in the order they are run.
+func (b *bench) turns(sides []string) (out [][2]string) {
+	if b.blocks {
+		for _, side := range sides {
+			for _, name := range requests {
+				out = append(out, [2]string{side, name})
+			}
+		}
+		return out
+	}
+	for i, name := range requests {
+		for j := range sides {
+			out = append(out, [2]string{sides[(i+j)%len(sides)], name})
+		}
+	}
+	return out
+}
+
+// plainBudget is the gate's budget of compiles for the side that holds plain Cargo to it: the one a gate job
+// reported, or, before any has run, the gate's own rule (every core on a cloud machine, 80% elsewhere).
+func (b *bench) plainBudget() int {
+	if b.budget > 0 {
+		return b.budget
+	}
+	if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" {
+		return runtime.NumCPU()
+	}
+	return max(1, int(float64(runtime.NumCPU())*0.8))
+}
+
 func (b *bench) race(sides []string) map[string]map[string]answer {
 	table := map[string]map[string]answer{}
 	defer b.stopServices()
-	for _, side := range sides {
-		for _, name := range requests {
+	for _, turn := range b.turns(sides) {
+		{
+			side, name := turn[0], turn[1]
 			sha, second, repo := b.shas[name], name == "second", b.repo
 			if second {
 				repo = b.second
@@ -548,11 +583,7 @@ func (b *bench) race(sides []string) map[string]map[string]answer {
 			case "plain":
 				got = b.plain(side, sha, 0, second)
 			case "budget":
-				jobs := b.budget
-				if jobs == 0 {
-					jobs = max(1, int(float64(runtime.NumCPU())*0.8))
-				}
-				got = b.plain(side, sha, jobs, second)
+				got = b.plain(side, sha, b.plainBudget(), second)
 			case "ci", "alone":
 				got = b.ci(side, sha, repo, side == "alone" && name == "cold")
 			case "resident":
@@ -586,6 +617,7 @@ func main() {
 	breach := flag.String("breach", "", "the app breaks one rule of STANDARD.md, to measure what that rule is worth: reads-all, own-profile or setup-unread")
 	onePass := flag.Bool("one-pass", false, "the app says one_pass: no clippy step, lint while compiling (plain Cargo does the same)")
 	toolchain := flag.String("toolchain", "", "the Rust release the app pins (the one installed, by its number, if not given)")
+	blocks := flag.Bool("blocks", false, "one side does every request, then the next side (the sides take each request in turn if not given)")
 	keep := flag.Bool("keep", false, "keep the work folder")
 	report := flag.String("report", "", "write the times to this file")
 	flag.Parse()
@@ -612,7 +644,7 @@ func main() {
 	*gate, _ = filepath.Abs(*gate)
 	*standard, _ = filepath.Abs(*standard)
 	b := &bench{gate: *gate, work: *work, repo: filepath.Join(*work, "qual"), standard: *standard, breach: *breach, weight: *weight,
-		onePass: *onePass, toolchain: *toolchain, steps: appSteps(*onePass), shas: map[string]string{}}
+		onePass: *onePass, blocks: *blocks, toolchain: *toolchain, steps: appSteps(*onePass), shas: map[string]string{}}
 	var sides []string
 	for _, s := range strings.Split(*sideList, ",") {
 		if s != "" {
