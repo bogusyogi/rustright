@@ -475,9 +475,13 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 		t.Fatal("nine requests waiting on CI left the service answering nothing else")
 	}
 	_ = os.Remove(hold)
-	for n := 0; n < 9; n++ {
-		if out := <-done; !strings.Contains(out, "CI: dispatched") {
-			t.Fatalf("a request waiting on CI: %s", out)
+	var outs []string
+	for n := 0; n < 9; n++ { // every one answered: one CI start for the commit, the others told it is under way
+		outs = append(outs, <-done)
+	}
+	for _, out := range outs {
+		if !strings.Contains(out, "CI: dispatched") && !strings.Contains(out, "CI: pending") {
+			t.Fatalf("a request waiting on CI was not answered: %s", out)
 		}
 	}
 }

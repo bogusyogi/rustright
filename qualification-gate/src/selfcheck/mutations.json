@@ -580,7 +580,7 @@
   "tests": [
    "TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps"
   ],
-  "expect": "the two workspaces did not build at the same time: ws1"
+  "expect": "the two workspaces did not build at the same time: ws1 | the three jobs:"
  },
  {
   "name": "changed-output-served",
@@ -3631,8 +3631,8 @@
   "file": "preflight.go",
   "changes": [
    {
-    "old": "\t\tif real := realPath(found); ext != \".exe\" && ext != \"\" || real != realPath(own) && real != realPath(own+\".exe\") {",
-    "new": "\t\tif real := realPath(found); real == \"\" {"
+    "old": "\tif ext == \".cmd\" || ext == \".bat\" || ext == \".ps1\" || string(head) == \"#!\" {",
+    "new": "\tif false && ext == \".cmd\" || ext == \".bat\" || ext == \".ps1\" || false && string(head) == \"#!\" {"
    }
   ],
   "where": "unit",

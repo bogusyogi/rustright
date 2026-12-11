@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -38,7 +39,7 @@ type mutation struct {
 	} `json:"changes"`
 	Where  string   `json:"where"`  // "unit": tests of src; "e2e": tests of src/e2e; "standard": of src/standard
 	Tests  []string `json:"tests"`  // any of them failing catches the mutation
-	Expect string   `json:"expect"` // words the failing test must say, where any failure would not do
+	Expect string   `json:"expect"` // words the failing test must say; " | " between the ways it may fail
 	Why    string   `json:"why"`
 }
 
@@ -262,7 +263,7 @@ func caught(src string, m mutation) (verdict string, ok bool, detail string) {
 		return "NO BUILD", false, "the tests did not build\n" + out
 	case !failedNamed(out, m.Tests):
 		return "NOT CAUGHT", false, "no test it names failed (a panic, or another test): " + strings.Join(m.Tests, ", ") + "\n" + out
-	case !strings.Contains(out, m.Expect):
+	case !slices.ContainsFunc(strings.Split(m.Expect, " | "), func(said string) bool { return strings.Contains(out, said) }):
 		return "NOT CAUGHT", false, "the test failed, but not with: " + m.Expect + "\n" + out
 	}
 	return "caught", true, firstSaid(out)

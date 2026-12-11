@@ -192,6 +192,10 @@ func (l *lab) evCold() {
 		spaces = append(spaces, ws)
 	}
 	sort.Strings(spaces)
+	if len(spaces) == 0 { // nothing has built (a seed whose requests failed): nothing to trim
+		l.what = "gate trim: nothing has built"
+		return
+	}
 	ws, name := pick(l.rng, spaces), pick(l.rng, l.world.names())
 	l.what = fmt.Sprintf("gate trim removes %s after three weeks unused, then edit %s", ws, name)
 	l.aged("builds/*/ws/"+ws, "builds/*/target/"+ws+"/.gate-last-built.json")

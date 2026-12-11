@@ -2110,20 +2110,18 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 // rustright#1: the old system's cargo.cmd, first on the Dell's PATH, took a gate step's builds to a broker that no
 // longer existed. A cargo that is not Cargo's own is named, by gate doctor and before a request runs.
 func TestACargoThatIsNotCargosOwnIsNamed(t *testing.T) {
-	cargoHome, other := t.TempDir(), t.TempDir()
-	t.Setenv("CARGO_HOME", cargoHome)
-	exe := either(runtime.GOOS == "windows", ".exe", "")
-	_ = os.MkdirAll(filepath.Join(cargoHome, "bin"), 0o755)
-	for _, dir := range []string{filepath.Join(cargoHome, "bin"), other} {
-		if err := os.WriteFile(filepath.Join(dir, "cargo"+exe), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	own, other := t.TempDir(), t.TempDir()
+	program, script := filepath.Join(own, "cargo"), filepath.Join(other, "cargo")
+	if runtime.GOOS == "windows" {
+		program, script = program+".exe", script+".cmd"
 	}
-	t.Setenv("PATH", filepath.Join(cargoHome, "bin")+string(os.PathListSeparator)+other)
+	_ = os.WriteFile(program, []byte("\x7fELF or MZ: a program"), 0o755)
+	_ = os.WriteFile(script, []byte("#!/bin/sh\nexec old-broker cargo \"$@\"\n"), 0o755)
+	t.Setenv("PATH", own+string(os.PathListSeparator)+other)
 	if shim := cargoShim(); shim != "" {
 		t.Fatalf("Cargo's own was named: %s", shim)
 	}
-	t.Setenv("PATH", other+string(os.PathListSeparator)+filepath.Join(cargoHome, "bin"))
+	t.Setenv("PATH", other+string(os.PathListSeparator)+own)
 	if shim := cargoShim(); !strings.Contains(shim, "not Cargo's own") {
 		t.Fatalf("another cargo first on the PATH: %q", shim)
 	}

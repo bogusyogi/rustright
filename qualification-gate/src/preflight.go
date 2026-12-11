@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -84,18 +85,21 @@ func commandsOf(line string) (out []string) {
 
 // cargoShim says when the cargo a step would start is not Cargo's own: a script of another tool first on the PATH
 // (rustright#1: the old system's cargo.cmd on the Dell sent a gate step's builds to a broker that no longer
-// existed). Cargo's own is the one in Cargo's home, where rustup puts it.
+// existed). Cargo, rustup's proxy for it and a toolchain's own copy (rustup puts that folder first on the PATH of
+// what Cargo starts) are programs; a shim is a script: .cmd, .bat or .ps1, or a file that starts "#!".
 func cargoShim() string {
 	found, err := exec.LookPath("cargo")
 	if err != nil {
 		return ""
 	}
-	own := filepath.Join(filepath.Dir(cargoConfig()), "bin", "cargo")
 	ext := strings.ToLower(filepath.Ext(found))
-	if ext == ".cmd" || ext == ".bat" || ext == ".ps1" || isFile(own) || isFile(own+".exe") {
-		if real := realPath(found); ext != ".exe" && ext != "" || real != realPath(own) && real != realPath(own+".exe") {
-			return fmt.Sprintf("cargo on this PATH is %s, not Cargo's own (%s): remove what comes first (INSTALL.md)", found, own)
-		}
+	head := make([]byte, 2)
+	if f, err := os.Open(found); err == nil {
+		_, _ = f.Read(head)
+		_ = f.Close()
+	}
+	if ext == ".cmd" || ext == ".bat" || ext == ".ps1" || string(head) == "#!" {
+		return fmt.Sprintf("cargo on this PATH is %s, a script, not Cargo's own: remove it, or its folder from the PATH (INSTALL.md)", found)
 	}
 	return ""
 }
