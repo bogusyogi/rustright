@@ -80,9 +80,15 @@ What was done on 11 December, in the order it matters:
 
 6. **The merge to `main`, then the cross-repository work.**
    `CROSS-REPO.md` opens with "Start here": the rulings the owner still has
-   to give (Q1 to Q7) and the order of work. Before the merge, tag the tips
-   of `main`, `qualification/gemini` and `qualification/gpt`; they can be
-   deleted after it.
+   to give (Q1 to Q7) and the order of work. The tips of `main`,
+   `qualification/gemini` and `qualification/gpt` as they were on 11
+   December are kept as the tags `archive/main-2026-12-11`,
+   `archive/qualification-gemini` and `archive/qualification-gpt`, so the
+   two other branches can be deleted. Gemini's audit is already in this
+   folder, unchanged; its other documents there are older copies of the
+   ones here. Three documents exist only under the GPT tag:
+   `GPT_TAKEOVER_HANDOFF.md`, `ONE_DOOR_CONTINUATION.md` and
+   `QUALIFICATION_REPORT.md`.
 
 ## Waiting on the owner
 

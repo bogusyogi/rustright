@@ -5,7 +5,7 @@ touches other repositories should go in an md and my decisions should be
 documented as well before consolidation", and "we will fix all repos together
 once we merge the gates". His decisions are in `DECISIONS.md`. This file lists
 the changes, by repository, with what each depends on. Items marked *(Gemini)*
-were found on `qualification/gemini` (`BUILD-AND-CI-AUDIT.md` there) and are
+were found by Gemini (`BUILD-AND-CI-AUDIT.md`, in this folder) and are
 repeated here so one file holds the list; items marked *(audit)* come from the
 read of every CI run in rightkit and rustright on 10 December.
 
