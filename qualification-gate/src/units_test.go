@@ -2111,18 +2111,34 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 // longer existed. A cargo that is not Cargo's own is named, by gate doctor and before a request runs.
 func TestACargoThatIsNotCargosOwnIsNamed(t *testing.T) {
 	own, other := t.TempDir(), t.TempDir()
-	program, script := filepath.Join(own, "cargo"), filepath.Join(other, "cargo")
+	program, script := filepath.Join(own, "cargo"), filepath.Join(other, "cargo.cmd")
 	if runtime.GOOS == "windows" {
-		program, script = program+".exe", script+".cmd"
+		program += ".exe"
+	} else {
+		t.Setenv("PATHEXT", "") // only Windows starts a .cmd by its bare name
 	}
-	_ = os.WriteFile(program, []byte("\x7fELF or MZ: a program"), 0o755)
-	_ = os.WriteFile(script, []byte("#!/bin/sh\nexec old-broker cargo \"$@\"\n"), 0o755)
+	_ = os.WriteFile(program, []byte("MZ: a program"), 0o755)
+	_ = os.WriteFile(script, []byte("@echo off\r\nold-broker cargo %*\r\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(other, "cargo"), []byte("#!/bin/sh\nexec rustup run stable cargo \"$@\"\n"), 0o755)
+	for found, want := range map[[2]string]bool{{`C:\\old\\cargo.cmd`, "windows"}: true, {`C:\\old\\cargo.BAT`, "windows"}: true,
+		{`C:\\Users\\me\\.cargo\\bin\\cargo.exe`, "windows"}: false, {"/opt/homebrew/opt/rustup/bin/cargo", "darwin"}: false} {
+		if isShim(found[0], found[1]) != want {
+			t.Errorf("%s on %s taken for a shim: %v", found[0], found[1], !want)
+		}
+	}
 	t.Setenv("PATH", own+string(os.PathListSeparator)+other)
 	if shim := cargoShim(); shim != "" {
 		t.Fatalf("Cargo's own was named: %s", shim)
 	}
 	t.Setenv("PATH", other+string(os.PathListSeparator)+own)
-	if shim := cargoShim(); !strings.Contains(shim, "not Cargo's own") {
+	shim := cargoShim()
+	if runtime.GOOS != "windows" {
+		if shim != "" { // Homebrew's rustup is a script first on the PATH, and Cargo's own
+			t.Fatalf("a script cargo outside Windows was named: %s", shim)
+		}
+		return
+	}
+	if !strings.Contains(shim, "not Cargo's own") {
 		t.Fatalf("another cargo first on the PATH: %q", shim)
 	}
 	cfg := &Config{Workspaces: []Workspace{{ID: "w", B: []Step{{Cmd: "cargo build --release --locked"}}}}}

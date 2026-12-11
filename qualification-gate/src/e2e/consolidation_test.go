@@ -281,7 +281,7 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 	var workspaces []map[string]any
 	for _, ws := range []string{"wa", "wb"} {
 		var names, quoted []string
-		for n := 0; n < 6; n++ {
+		for n := 0; n < 10; n++ { // a wide phase long enough that the two jobs' wide phases meet, on any machine
 			names = append(names, fmt.Sprintf("k%s%d", ws, n))
 			quoted = append(quoted, fmt.Sprintf("%q", names[n]))
 		}
@@ -306,7 +306,7 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 		t.Fatalf("the wrapper: %v", err)
 	}
 	b.writeConfig(map[string]any{"env": []string{"RUSTC_WRAPPER", "WRAPLOG"}, "checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": workspaces})
-	b.commit("two workspaces of six crates each")
+	b.commit("two workspaces of ten crates each")
 	// a budget of two and two jobs: one compiler of its own for each, and no token to spare
 	b.env["RUSTC_WRAPPER"], b.env["WRAPLOG"] = wrapper, log
 	b.env["GATE_CORE_SHARE"] = fmt.Sprint(2.01 / float64(runtime.NumCPU()))
@@ -351,11 +351,11 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 			peak = now
 		}
 	}
-	// Twelve crates, each compiled once. Without the pools each job would run two compilers: four at once.
+	// Twenty crates, each compiled once. Without the pools each job would run two compilers: four at once.
 	// With them: one each while both jobs run, two for the one that is left when the other has ended. Never
 	// more than the budget (D41).
-	if len(events) != 24 || peak != 2 {
-		t.Fatalf("%d starts and ends, and at most %d compilers at once; wanted 24 and 2", len(events), peak)
+	if len(events) != 40 || peak != 2 {
+		t.Fatalf("%d starts and ends, and at most %d compilers at once; wanted 40 and 2", len(events), peak)
 	}
 	// They build side by side for most of the time either of them takes.
 	s0, e0 := results[0]["started"].(float64), results[0]["ended"].(float64)

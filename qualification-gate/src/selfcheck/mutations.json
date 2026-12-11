@@ -288,9 +288,10 @@
   ],
   "where": "e2e",
   "tests": [
+   "TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps",
    "TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens"
   ],
-  "expect": "compilers at once; wanted 24 and 2"
+  "expect": "a step's token pool and jobs | compilers at once; wanted 40 and 2"
  },
  {
   "name": "cold-folder-given-nothing",
@@ -3631,15 +3632,15 @@
   "file": "preflight.go",
   "changes": [
    {
-    "old": "\tif ext == \".cmd\" || ext == \".bat\" || ext == \".ps1\" || string(head) == \"#!\" {",
-    "new": "\tif false && ext == \".cmd\" || ext == \".bat\" || ext == \".ps1\" || false && string(head) == \"#!\" {"
+    "old": "\treturn system == \"windows\" && (ext == \".cmd\" || ext == \".bat\" || ext == \".ps1\")",
+    "new": "\treturn false && system == \"windows\" && (ext == \".cmd\" || ext == \".bat\" || ext == \".ps1\")"
    }
   ],
   "where": "unit",
   "tests": [
    "TestACargoThatIsNotCargosOwnIsNamed"
   ],
-  "expect": "another cargo first on the PATH"
+  "expect": "taken for a shim: false | another cargo first on the PATH"
  },
  {
   "name": "check-batches-one-after-another",
