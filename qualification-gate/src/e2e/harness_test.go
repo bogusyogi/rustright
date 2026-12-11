@@ -157,6 +157,13 @@ func newBox(t *testing.T) *envBox {
 			b.env[k] = v
 		}
 	}
+	// A test's gate has a home of its own, so it shares no compile budget with a gate installed on the machine:
+	// on a machine with many cores each would take most of them (the Dell, 11 December: these tests beside a
+	// Membrane build). A test's gate is held to about four compiles unless the test sets its own share or the
+	// machine is small. GATE_E2E_FULL_BUDGET=1 gives the gate's own default back.
+	if n := runtime.NumCPU(); n > 5 && os.Getenv("GATE_E2E_FULL_BUDGET") == "" {
+		b.env["GATE_CORE_SHARE"] = fmt.Sprint(4.01 / float64(n))
+	}
 	// Isolate from any live host Gate / Cargo configuration on the machine.
 	for _, clear := range []string{
 		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
