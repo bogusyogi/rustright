@@ -1,231 +1,305 @@
-# What this gate needs changed in other repositories
+# The plan: the gate, and every repository it reaches
 
-Nothing here has been done in any other repository. The owner, 10 December 2026: "Anything that
-touches other repositories should go in an md and my decisions should be
-documented as well before consolidation", and "we will fix all repos together
-once we merge the gates". His decisions are in `DECISIONS.md`. This file lists
-the changes, by repository, with what each depends on. Items marked *(Gemini)*
-were found by Gemini (`BUILD-AND-CI-AUDIT.md`, in this folder) and are
-repeated here so one file holds the list; items marked *(audit)* come from the
-read of every CI run in rightkit and rustright on 10 December.
+This is the one operative document: state, blockers, the order of work,
+what each repository needs, and the rules for whoever works here. Other files
+in this folder are evidence and history (`DECISIONS.md` holds the owner's
+rulings; `CROSS-CHECK.md`, `QUALIFICATION-CLAUDE.md`, `BUILD-AND-CI-AUDIT.md`,
+`archive/gpt/` the measurements and reviews behind them). Where this file and
+another disagree, this file is corrected or the other is marked history.
 
-## Start here
+The owner, 10 December 2026: "Anything that touches other repositories should
+go in an md and my decisions should be documented as well before
+consolidation". 11 December: "No new architecture, no scope expansion, no
+reduced coverage, no unnecessary complexity. Finish the gate." Engineering
+choices are made by the agent and written here; only the decisions in
+section 3 wait for him.
 
-**State on 11 December, 14:15 IST.** This file is the one place for the state,
-the plan and the handoff (`NEXT.md` was folded into it on 11 December).
+Every task below has: what, who (agent or owner), depends on, done when,
+status, evidence. A task is closed only with evidence: a commit, a test, a
+mutation, a CI run. A document that records an issue does not close it.
 
-- **`main` is the only branch.** Tip `220eb1a` when this was written.
-- **CI is green at `220eb1a`** on Windows and macOS, Rust 1.100.1: run
-  48742796425, 24 minutes. The run before it, 48736309507 at `bdb6236`,
-  was the first green one on Cargo 1.100's build layout.
-- **The gate reads Cargo 1.100's build layout and the one before it.**
-  Every test and the lab were also run on Rust 1.99.1 on the cloud machine.
-- **Mutations: 175.** The last complete pass caught all 170 there were then
-  (before the Cargo 1.100 change). Since then: the five new ones are
-  caught; a pass on the changed source was stopped after 35 when it found
-  one not caught (the ranking in `seed()`), which was fixed at `220eb1a`
-  and is caught again. **A complete pass at the tip has not been run.**
-- **The gate passes on its own repository** at `220eb1a`
-  (`gate ci . --to ci`).
-- **The source is 7,368 lines** (`wc -l` on the non-test Go files in
-  `src`), under a limit of 7,450.
-- **Not installed on the Dell or the Mac** from `main`. The Dell has an
-  older build. Nothing has been changed in any other repository.
-- **HeardRight's patch does not exist.** It was written on 10 December and
-  never committed anywhere. It has to be written again.
+## 1. State on 11 December 2026, 15:40 IST
 
-**Rulings the work waits for.** Each has a recommendation; a yes to the
-list is enough.
+- **`main` is the only branch that moves.** The old branches
+  `qualification/claude`, `qualification/gemini` and `qualification/gpt` are
+  still on GitHub; nothing reads them. Delete:
+  `git push origin --delete qualification/claude qualification/gemini qualification/gpt`.
+  The three documents only the GPT branch had are in `archive/gpt/`;
+  Gemini's audit is `BUILD-AND-CI-AUDIT.md`. Their code is kept nowhere
+  else; tag the tips first if it should be (`archive/gpt`, `archive/gemini`).
+- **The gate reads Cargo 1.100's build layout and the one before it.** CI
+  runs Rust 1.100.1 (green at `220eb1a`, run 48742796425); the old layout
+  was run on 1.99.1 on the cloud machine.
+- **Qualification is now one CI run** (`060bfcc`): every mutation (175, on six
+  Linux machines), every end-to-end test (three Windows machines, one Mac),
+  twelve lab seeds on each of Windows and macOS (four and three machines),
+  Class A and the unit tests. Nothing runs after a failed Class A. First run
+  of this layout: 48753870013, in progress.
+- **The source is 7,368 lines** under a cap of 7,450 (`src/scope_test.go`).
+  The owner, 10 December: "Don't worry about the cap. Just get the goal met";
+  the cap is raised to what a blocker needs, and said in the commit.
+- **Not installed from `main` on the Dell or the Mac.** The Dell has an older
+  build. Nothing has changed in any other repository.
 
-| # | Question | Recommended |
+## 2. Blockers, in order
+
+These stand between `main` and the gate being installed and trusted. Each is
+shown by a failing test (or a lab finding) before it is fixed, gets a mutation,
+and is closed by a green qualification run.
+
+| # | What | Who | Depends on | Done when | Status | Evidence |
+|---|---|---|---|---|---|---|
+| B1 | **Qualification of the final source in one run**: every mutation, every e2e test on Windows and macOS, the lab's twelve seeds on each, Class A, unit tests. Selfcheck holds that sharding leaves nothing out and runs nothing twice. | agent | none | a green run of the workflow at the tip that is installed | layout done; first run in progress | `060bfcc`; run 48753870013 |
+| B2 | **Memory admission**: a job is admitted on its measured peak (recorded per workspace) or, never built, a cautious figure; two first builds that do not both fit are not both started; on macOS file-backed and purgeable pages count as available; a waiting job does not hold back a place (audit F11, R6). | agent | none | tests: two large first builds on a small memory figure run one after the other; a recorded peak admits two that fit; mutations | open | |
+| B3 | **Disk floor**: no job starts and no `seed` copies below a floor of free space; the step says why (audit R7). | agent | none | test with a reported free space below the floor; mutation | open | |
+| B4 | **Open-file limit** raised for the steps the gate starts, as the old broker did (Dell review 1.6). | agent | none | test reads the limit inside a step | open | |
+| B5 | **An unreadable test record** is recovered by the gate, not deleted by hand (Dell review 1.8). | agent | none | test plants an unreadable record; the next request goes on and says what it did | open | |
+| B6 | **The budget is the machine's, not the environment's** (audit R5, R3, R2, R1): "cloud" (100%) only on a hosted CI runner, not from `GITHUB_ACTIONS` alone or from Linux inside WSL; each job told its share (`CARGO_BUILD_JOBS`, `GATE_JOBS`) not the whole budget; Class A's slots drawn from the same count as compiles or stated; test threads (`RUST_TEST_THREADS`) set from the budget so tests running beside compiles stay inside it (G11 holds: tests still never hold up a compile). | agent | none | tests for each; `ARCHITECTURE.md` lines 246 and 280 made to agree on native tools | open | |
+| B7 | **`gate-standard` checks what `STANDARD.md` says**: the exact Rust release and `rustfmt`/`clippy` in `rust-toolchain.toml`; every workflow file, not only the named one, for push or pull-request triggers; a repository with no Rust (this one) is not failed for missing Cargo files; the page and the checker say the same about release tables. This is the floor every app passes (was Q1). | agent | none | a test per rule, each failing before | open | |
+| B8 | **Which gate is installed is visible**: the commit built into the binary, printed by `gate doctor` and written in every `result.json`; `gate doctor` says when it differs from `main`. | agent | none | test; `gate doctor` output | open | |
+| B9 | **`INSTALL.md` rewritten** for the gate as it is: no signing, no owner lists; the elevated install and its check; recovery is fix-forward (G9): the previous qualified gate is kept beside the new one and put back with one command. Nothing says "unblock Cargo". | agent | B8 | each command in it run on a Windows and a macOS runner | open | |
+| B10 | **A required check that belongs to the commit**: the workflow, started on `main`, posts a commit status on `expected_sha` after checking it out and verifying the tree; branch protection requires that status. Trial on a real pull request in this repository: a commit failing Class A cannot merge even if the workflow is started by hand. | agent, owner (branch protection) | B1 | the trial's pull request, failing and then passing | open | |
+| B11 | **Independent read of `context` and `toolchainDir`** in `config.go`, the two places the Dell review found keys wrong in (rustright#15 asked Gemini; no reply). | agent (a reviewer that did not write them) | none | findings answered with tests, or none found | open | |
+
+## 3. Decisions for the owner
+
+Only these. Everything else is decided in this file and can be overruled.
+
+| # | Decision | Recommended | Why it is his |
+|---|---|---|---|
+| D1 | **The gate's service runs under an account of its own on the Dell and the Mac**, which alone can write the gate's home (results, verdicts, the floor). Without it, a process running as the owner can write a passing `result.json` or remove `floor.json`, and E2 and E3 guard against accidents, not against an agent that sets out to get round them. | Yes. | A new account on his machines. G8 keeps his own accounts as the build accounts; this does not change that, the build still runs as him through the service. |
+| D2 | **HeardRight**: may its patch be pushed and HeardRight built through the gate? Its own `AGENTS.md` asks for his express approval for both. | Yes, as the first app (phase P3). | Its rules say so. |
+| D3 | **Which repositories are in the suite.** Named in the audits but in no plan: Zapfast, Photocraft, Gridcraft, Ember, SellRight; private: CodeRight, Pulse, ViewRight, MailRight, and any other. Each is fitted (phase P5) or its workflows are switched off and it is left out. | Ask per repository. | Only he knows which are kept. |
+
+## 4. Rulings already made (not reopened without a new reason)
+
+| Topic | Ruling | Where |
 |---|---|---|
-| Q1 | Which checks make up the floor every app must pass (R5)? | `gate-standard` as it is (the build-shape rules of `STANDARD.md`), with RightKit's own scans added by RightKit when it names them. |
-| Q2 | HeardRight first (A5): may its patch be pushed and HeardRight built through the gate? | Yes, as the first app. Its patch has to be written again first (it was never committed) and held to `gate-standard`; then one bounded trial on both machines. |
-| Q3 | One pass (lint while compiling) on for every app, or app by app? | On for every app as it is fitted: 13 to 21% less time measured, and the lint still fails the build. |
-| Q4 | One Rust release for every app (P2): which? | The latest, 1.100.1 on 11 December 2026, pinned in each app's `rust-toolchain.toml` with `rustfmt` and `clippy`, and raised in every app together from then on. The gate reads Cargo 1.100's build layout and the one before (step 0 below, done), so an app still on 1.99 builds meanwhile. |
-| Q5 | Dependencies brought to their latest versions in each app as it is fitted? | Yes, as its own commit in each app (`cargo update`, and a newer major version where one exists), through the gate like any other change. |
-| Q6 | Branch protection on each public repository (E1) and an administrator-only install on the Dell and the Mac (E3): who does them? | The owner: both need an administrator, which no agent is. |
-| Q7 | The gate's line cap for the merge to `main`. | 7,450 for now: the source is 7,368 lines, 82 under it. Step 0b will not fit in 82 lines, so the cap is set again when 0b lands, by what 0b needed. |
+| Three commands | `--to check`, `--to compile`, `--to ci`; no manual step; no signing in build or CI | `DECISIONS.md`, 10 Dec 16:2x |
+| No push starts CI | CI starts only by `gate ci --to ci`; a repository's dispatch path is proven before its push trigger goes | same |
+| Cores | 80% rounded down on the Dell and the Mac; all cores on hosted cloud machines | `DECISIONS.md`, 10 Dec |
+| Release profile | Cargo's default in every workspace of every app; no dev profile | `DECISIONS.md`, 10 Dec; `STANDARD.md` P1 |
+| One cache | the gate's own; sccache dropped; nothing else behind it | `DECISIONS.md`, 10 Dec 22:50 |
+| One pass (lint while compiling) | adopted behind a switch, per workspace. **Default on for each app fitted**, after a one-time check that a lint planted in each kind of target (lib, bin, test, example, bench) fails the build (task A7). | same; GPT's and Gemini's reviews |
+| Rust release (was Q4) | 1.100.1 in every app, raised together; a new release is qualified (both CI systems, the lab, `TestOnce`) before any app moves | 11 Dec; this file |
+| Dependencies (was Q5) | compatible updates (`cargo update`) in the commit that fits an app; each newer major version its own change after the app builds through the gate | owner 11 Dec "latest of every dependency"; reviews |
+| A rebuild nothing accounts for | logged, noted on a `bogusyogi/rustright` issue, the build goes on (D15's stop superseded); the note may name a private repository | `DECISIONS.md`, 10 Dec 23:05; owner 11 Dec 14:07 |
+| Recovery | fix forward; the old broker is gone (G9). Keeping the previous version of this gate is not the old broker. | `DECISIONS.md` G9 |
+| RightKit's door | this lane's; apps reach the gate through `rightkit-gate`, Legion included | `DECISIONS.md`, 10 Dec 22:50 |
+| Local block on compiling outside the gate | a guard against accidents (`RUSTC_WRAPPER` can be cleared). Enforcement is at merge (E1) and release (E2), not by stopping compilers in the operating system: that would be new architecture. | engineering, 11 Dec |
+| Line cap | a stated figure, raised to what the work needs | `DECISIONS.md`, 10 Dec: "Don't worry about the cap" |
+| Tests and tools | Go; no Python | `DECISIONS.md`, 10 Dec 23:05 |
+| One writer | one agent works in this repository at a time | `DECISIONS.md`, 10 Dec |
 
-**Order of work.** Each step is one pull request or one machine, and each
-is checked by something that already exists.
+## 5. The order of work
 
-| Step | What | Items | Done when |
+One order. A phase starts when the tasks it depends on are closed.
+
+| Phase | What | Tasks | Depends on | Done when | Status |
+|---|---|---|---|---|---|
+| P0 | **Finish the gate** | B1 to B11 | none | every B closed | in progress |
+| P0q | **Qualification time** (in parallel with P0; not a blocker) | Q1 to Q6 (section 6) | none | each with its measurement | in progress |
+| P1 | **The Dell and the Mac run the gate from `main`** | H1, H2, H4; D1 if yes | P0, D1 | `gate doctor` clean and showing `main`'s commit on each; the gate passes on this repository on each; the race at 80% recorded | not started |
+| P2 | **RightKit's door** | R1 to R6, R11 | P1 for R3 (the machines run the merged gate) | an app reaches all three commands through `rightkit-gate`; publishing needs a gate pass on the commit it publishes | not started |
+| P3 | **HeardRight, the first app** | A1 to A7 for HeardRight | P1, P2, D2 | `gate-standard` met; cold build, same again (nothing runs), one edit, on both machines; one pass checked (A7); the installed app's own checks pass; packaging and signing on both systems unchanged | not started |
+| P4 | **Enforcement for HeardRight** | E1, E2, E3, H3 | P3, B10, D1 | a commit failing Class A cannot merge (public) or be released (any) | not started |
+| P5 | **Every other app**, one at a time, the same way | A1 to A7 per app (section 9); E1 to E3 for each | P4, D3 | the P3 and P4 checks for each | not started |
+| P6 | **RightKit's clean-ups** | R7 to R10 | P2 | each has its own check | not started |
+| P7 | **The rulings register in Orthic** | section 11 | none | the register carries them | not started |
+
+## 6. Qualification time (P0q)
+
+The owner, 11 December: the measure is the whole time from a change to a
+fully qualified gate, not one job's minutes. No coverage is given up for time.
+
+| # | What | Done when | Status | Evidence |
+|---|---|---|---|---|
+| Q1 | Split the e2e tests over machines by measured weight; the lab and the mutations too; prove nothing left out or doubled | selfcheck tests `TestEveryEndToEndTestIsInExactlyOnePart`, `TestEveryMutationIsInExactlyOnePart`; a green run | done; run pending | `060bfcc`; weights from a timed run on the cloud machine |
+| Q2 | Queue time measured apart from running time | job `created_at` against `started_at` for every job of a run | done | run 48753870013: all 17 jobs started 2 to 4 s after they were created |
+| Q3 | **The Windows lab gap** (run 48742796425: gate 795 s, plain Cargo 554 s) | cause found and each part either fixed or measured | cause found; one part fixed | see below |
+| Q4 | The 45 e2e tests that run alone: 39 do not measure the machine (audit, section 5). Give each a core share of one place and run them with the others; keep alone only those that count compiles at once. Then put the slow ones into journeys where one box serves several | the e2e step under 5 minutes on a Windows runner, same tests, same mutations | open | |
+| Q5 | Mutations say what their failure must say (`expect`): 14 of 175 do, so an unrelated failure can count as a catch. Add it to the rest, then run unit mutations two or three at a time per machine | every mutation has `expect` | open | |
+| Q6 | Fixed time per request on Windows: 63 `git` starts for a two-workspace request, 22 of them asked again after a failure (audit G1 to G3); a 15 ms wait on every missing JSON file (G5) | the start trace on a Windows runner before and after | open | |
+
+**Q3, the Windows lab gap.** Read from the lab's log, event by event: the gap
+is on edits and cancels (2 to 8 s each); on no-op commits the gate is faster.
+Two causes:
+
+1. *The harness.* The lab counted, on the gate's side only, the repeat
+   request it makes after each event to see that nothing runs, and Class A,
+   which plain Cargo does not run. Fixed in the lab: the repeat is printed
+   apart and not counted; Class A, time in steps and time in jobs are printed
+   for each seed.
+2. *The gate, on Windows.* Every compile's stand-in took a snapshot of every
+   process for each step up the tree (fixed in `060bfcc`: one snapshot, as
+   macOS reads `ps` once); every request starts about 60 `git` programs, and
+   a Windows process start costs several times a macOS one (Q6).
+
+The next run's lab lines say how much of the gap is left, and where.
+
+## 7. Optimisations (after P0, not blockers)
+
+From the audit of 11 December against the owner's contract ("maximum
+parallelisation within the managed resources"); each needs a measurement
+before and after.
+
+| # | What | Why |
+|---|---|---|
+| O1 | A repository's other workspaces start when the first build's first compile step has passed, not when its whole job has (audit F1); `seed` waits for Cargo's lock instead of skipping the folder | 10 to 40% of a first build's time with most cores idle |
+| O2 | The broker starts every job that fits in one pass and does not wait for a runner inside the pass (F2); wakes when a token comes back instead of sleeping 100 ms (F4) | a late job start; places dealt to jobs not compiling |
+| O3 | The broker stops globbing every build folder on every pass (F3) | 7% of a core idle, more on Windows |
+| O4 | A step's "after" file list is the next step's "before" (F9) | hashing large bundles before every step |
+| O5 | Class A's batches run under its slot count, not one after another; a second check copy when the first is busy (F5, F7) | Class A on large change sets; two agents on one repository |
+| O6 | `seed` copies with a few workers (F8) | first builds of large apps |
+| O7 | A request place is given back while `--to ci` waits for its jobs (F6) | eight waiting requests stop the service answering |
+
+## 8. The twelve fixes on the old branches
+
+`CROSS-CHECK.md` section 2 listed them as not ported. Each, against the source
+at `060bfcc`:
+
+| From | Fix | Disposition |
+|---|---|---|
+| `main` (old) | Every key names its repository | **In.** `context()` in `config.go` (Dell review, 11 Dec) |
+| `main` (old) | A reused product is checked by content | **In** for products outside Cargo's working folders (`fileStamp`, SHA-256); Cargo's own files are left to Cargo (G3 as narrowed, 10 Dec). Held by `review_b7fa939_test.go` "the same size and time, other content" |
+| `main` (old) | Class A stores no pass if a tool changed during the run | **Not needed.** A tool is in the key, read before the checks run; a changed tool gives a different key next time. A pass stored under the old tool's key is the old tool's |
+| `main` (old) | Windows: a step starts suspended and runs once its Job Object owns it | **In.** `proc_windows.go` (11 Dec) |
+| `main` (old) | Workspaces that name one target folder share it | **Not taken.** One build folder per workspace with `seed` copying registry crates is the ruling (`DECISIONS.md`, 10 Dec); measured 14 s against 61 s for a second repository's first build |
+| `main` (old) | A token whose holder was killed goes back to the pool | **Partly.** A job's places come back when the job ends; inside a running job, a token held by a killed compiler is lost until then. Kept as O8 if measured to matter |
+| `main` (old) | A sample Tauri 2 app qualified | **Covered by P3**: HeardRight is a real Tauri app; the sample app has CodeRight's Tauri shape |
+| GPT | A runner is bound to its broker attempt; claim before start; runner lock held while settling | **In.** `claim` in `broker.go`; boot and leader guard (11 Dec); `TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult` |
+| GPT | Scope shrinkage and replay of an interrupted request refused; cancel by run id | **Not needed.** A request is not replayed; jobs are cancelled by id (`gate cancel`) |
+| GPT | Unreadable or non-regular target evidence refused | **In.** `fileEvidence` fails closed when content is read; `broker.go` handles a directory read as a regular file on Windows |
+| GPT | A compiler lab using strace | **Superseded** by the Go lab, which judges by the files plain Cargo and the gate write, not by the gate's counters |
+| GPT | Shared-target and reuse measurements | **Superseded** by the race (gate faster on 178 of 180 requests, `QUALIFICATION-CLAUDE.md`) |
+
+## 9. Every repository
+
+### Enforcement (E1 to E3)
+
+The owner, 10 December, 23:53 IST: "enforced, not just by a file which can be
+bypassed".
+
+| # | Where | What | Holds against |
 |---|---|---|---|
-| 0 | **Done, 11 December.** The gate reads Cargo 1.100's build layout and the one before it (`CROSS-CHECK.md` section 3). A machine's installed gate must be rebuilt from `main` to have it. | this repository | the lab and every test green on 1.100.1 and on 1.99.1; the workflow's pin raised to 1.100.1 |
-| 0b | Resources, from the Dell review (1.6): admission on a job's measured peak of memory, a floor of free disk, and a raised open-file limit for builds, as the old broker had. Before large builds are trusted on the Dell and the Mac. | this repository | each has a test; the Mac's 11 October case (two large builds at once) is refused admission |
-| 1 | **Done, 11 December.** The gate is on rustright `main`, the only branch; its workflow starts only when the gate asks. | section 3, first row | `gate ci . --to ci` on `main` is green (run 48742796425) |
-| 2 | The Dell and the Mac run the gate from `main`. **The floor is not pinned yet**: a machine that pins it refuses every step list that does not name the standard check, which is every app until it is fitted, and this repository. | H1, H2 | `gate doctor` clean on each; the gate passes on this repository on each; the race at 80% recorded |
-| 3 | RightKit's door: three commands, no nonce, every stage to the Go gate, receipts retired, the floor named | R1 to R5 | an app reaches all three commands through `rightkit-gate` |
-| 4 | HeardRight fitted and built through the gate | A1 to A5 | `gate-standard` says met; first build, same again (nothing runs), one edit |
-| 5 | Every other app, one at a time, the same way | A1 to A4, section 3 | the same three for each |
-| 6 | Enforcement, and the floor pinned on each machine once every app there names the standard check | E1, E2, E3, H3 | a commit that fails Class A cannot merge or ship; what "cannot be built outside the gate" can mean is one of the rulings below |
-| 7 | RightKit's clean-ups | R6 to R11 | each has its own check in the table |
+| E1 | GitHub, each public repository | The dispatch-only workflow runs Class A through the gate first; it posts a status on the commit it checked (B10); branch protection requires that status; no other workflow builds or publishes without it | a merge of a commit that failed Class A, whoever starts the workflow |
+| E2 | `right-release`, every app | It runs the package stage through the installed gate for the commit and publishes only the bytes whose SHA-256 the gate recorded for that commit. It does not read a `result.json` someone hands it. RightKit's exact-archive checks in `publish-direct.yml` stay; only the signed receipts go (R4) | a release of a commit that did not pass, or of other bytes. Against an agent that writes the gate's home: D1 |
+| E3 | The Dell and the Mac | The gate program, `gate-standard` and `floor.json` are installed by an elevated install where an unelevated process cannot write (UAC and a password for `sudo`, no NOPASSWD, as G8 has it); the gate reads the floor from there, not from its home; on a machine that pins a floor, its absence is an error. With D1, the gate's home too | replacing the gate, the floor or the standard check from an agent's shell |
 
-Steps 3 and 4 can start together. Step 5 waits for step 3 only where an app
-reaches the gate through RightKit's door.
-
-**What an app pays and gets, for whoever fits one** (Windows runner, the
-qualification app, run 48678133060): first build 47 s against 66 s under
-plain Cargo; the same commit again 0.2 s against 4 s; a small edit 3 to 5 s
-against 5 to 7 s; a second repository's first build 14 s against 61 s.
-The race against plain Cargo was how that was established and is not part
-of any app's build; it leaves the gate's own CI after its next run.
-
-**In this repository, in order** (step 0b and the rulings in the table above come first for anything outside it):
-
-1. **A complete mutation pass at the tip** (about 50 minutes on two cores;
-   CI runs only three).
-2. **Resources** (step 0b there): admission on a job's measured peak of
-   memory, with a cautious figure for a workspace never built before; a
-   floor of free disk; a raised open-file limit. Also a way to recover from
-   an unreadable test record without deleting it by hand (the Dell review,
-   1.8).
-3. **What the two reviews of 11 December found** (GPT's and Gemini's;
-   "The reviews of 11 December", below): each waits for the
-   owner's ruling before anything is built.
-4. **Fewer `git` starts on a request** (47 for a two-workspace request;
-   `QUALIFICATION-CLAUDE.md`, "Where the gate's fixed time goes").
-5. **Gemini's second look** at the source (rustright#15): no reply. Its
-   review of the plan on 11 December read the source at `main`.
-
-**Waiting on the owner.**
-
-- **Q1 to Q7** above, and the rulings the two reviews ask for.
-- **HeardRight** (Q2): its own rules ask for his express approval to push
-  to it and to build it. The patch is written again first, from
-  `STANDARD.md`, and checked with `gate-standard`.
-- **"Update all dependencies"**: done in this repository. Whether he meant
-  the app repositories too was asked and not answered (Q5).
-
-## The reviews of 11 December
-
-GPT and Gemini each reviewed this file, `STANDARD.md` and Gemini's audit
-against `main`. Both said: the gate compiles correctly, and the plan claims
-more than is built. What both found, checked against the source where it
-could be, and what each needs. Nothing here is built until the owner rules.
-
-| # | Finding | Checked | Needs |
-|---|---|---|---|
-| V1 | The floor is pinned too early (step 2). | True: `applyFloor` in `config.go`. | Fixed above: pinned last. |
-| V2 | `floor.json` and the gate's results are in `<GATE_HOME>`, which the account that builds can write; with no `floor.json` there is no floor. E2 and E3 rest on both. | True. | A ruling: the floor read from a folder only an administrator writes; `right-release` asks the gate itself, not a file. |
-| V3 | Clearing `RUSTC_WRAPPER` compiles outside the gate. | True, and written in `standin.go`. | A ruling: Gemini says call it a guard against accidents and rely on E1 and E2; GPT wants the operating system to stop it. |
-| V4 | The workflow is started on `main` with the commit as an input, so its check may not attach to a pull request's commit; anyone signed in can start it by hand. | Not checked. | A trial on a real pull request before E1 is claimed; if it fails, the workflow posts a status on the commit it checked out. |
-| V5 | `gate-standard` checks less than `STANDARD.md` says: that a toolchain file exists, not which release; the one named workflow, not every workflow; and it fails a repository with no Rust. | Not checked line by line. | The checker and the page made to agree (Q1). |
-| V6 | Resources: two first builds have no measured peak, so admission needs a cautious figure for an unknown workspace. | True; not built. | Step 0b. |
-| V7 | One pass (Q3): measured on the qualification app only. | True. | Once per app: a lint planted in each kind of target fails the build. |
-| V8 | Dependencies (Q5): newer major versions mixed into fitting an app hide which change broke it. | A judgement. | Compatible updates with the fitting; major versions each their own change. |
-| V9 | The installed gate cannot be told from another build: every one says 0.5.0. | True. | The commit built in and printed by `gate doctor`. |
-| V10 | If the gate breaks on a release day, `INSTALL.md` says unblock Cargo, which E2 then refuses to ship. | True as written. | A ruling: fix forward only (GPT), or the last good gate kept beside the new one (Gemini). |
-| V11 | Apps with no row here: Zapfast, Photocraft, Gridcraft, Ember, SellRight, and the private apps by name. RightPass already has a `gate.json`. RightKit's publish workflow has changed since R6 was written. | Not checked: other repositories. | Each named as fitted, or left out on the owner's word; R6 read again. |
-| V12 | Twelve fixes on the old branches were never brought over (`CROSS-CHECK.md` section 2). | True that they are listed there. | Each kept or dropped, in writing. |
-| V13 | The workflow builds the gate before its Class A runs. | True: the gate that runs Class A has to be built first. | Said plainly in the workflow, as the one exception. |
-| V14 | A rebuild nothing accounts for in a private repository is noted on a public issue with the repository's name, commit and crates. | True. | **Ruled, 11 December, 14:07 IST: not an issue.** The fault is the gate's; the note stays as it is. |
-
-## 0. Enforcement that is not a file an agent can edit
-
-The owner, 10 December 2026, 23:53 IST: "We need to make sure the gate and
-standardisation's thing is enforced, not just by a file which can be bypassed".
-On the Dell and the Mac, the block on compiling outside the gate is a line of
-Cargo's configuration: it prevents accidents, and an agent that edits it gets
-round it. The standardisation is not complete until these three hold:
-
-| # | Where | What | Why an agent cannot skip it |
-|---|---|---|---|
-| E1 | GitHub, each public repository | The dispatch-only workflow runs Class A through the gate before anything is built, and branch protection requires its check to merge to the default branch. | Branch protection is changed only by a repository administrator. |
-| E2 | `right-release`, every app | It builds or uploads an installer only for a commit whose gate result on that machine says pass for the package stage, read from the gate's own `result.json`, not from a file in the repository. | Nothing ships that did not pass; this covers private repositories, which have no CI. |
-| E3 | The Dell and the Mac | The gate program and `floor.json` are installed where only an administrator can write; agents run as an account that is not one. | The program and the pinned check cannot be replaced from an agent's shell. |
-
-## 1. RightKit: the entry into the gate (`@rightkit/release`)
+### RightKit: the entry into the gate (`@rightkit/release`)
 
 Apps reach the gate through `rightkit-gate` (`packages/release/bin/rightkit-gate.mjs`),
 which sends a stage either to the Go gate (`gate/go-door.mjs`) or to the old
 JavaScript gate (`gate/legacy-main.mjs`). The owner: "The entry into the gate
-that's in rihhtkit is in your lane. That's how apps build and that's the
-standardisation I asked for."
+that's in rihhtkit is in your lane."
 
 | # | Change | Why | Depends on |
 |---|---|---|---|
-| R1 | The door offers the three commands and nothing else: `--to check`, `--to compile`, `--to ci`. `ci` maps to `gate ci --to ci`. | The owner's three commands (10 December). The door's stage map today is check, compile, package, with no `ci`. | The merged gate's command names (a conflict between branches: `CROSS-CHECK.md`) |
-| R2 | The door stops passing `--nonce`. | The gate signs nothing and now refuses the option as unknown: a caller that passes it gets a usage error. | Merged gate |
-| R3 | Every stage goes to the Go gate; `SWITCHED_STAGES` (today only `check`) and `legacy-main.mjs` are retired. | One door. Today compile and package still run the old gate. | R1, and the Dell and Mac running the merged gate |
-| R4 | The checks of signed receipts are retired: `receipt-signature.mjs`, `gate-release-admission.mjs`, `app-acceptance-admission.mjs`, `qualification-verify.mjs`, `ci-compile-admission.mjs`, `clippy-route.mjs`, `pack-digest.mjs`, `scripts/ci/test-support/provenance-signer.mjs`, and their use in `.github/workflows/publish-direct.yml`. Admission reads the gate's unsigned `result.json` (status, outcome, commit, workspace, steps). | No signing in the build or CI. Filed as rightkit#2200 before the owner said this lane does it. | Merged gate |
-| R5 | RightKit names the standard Class A check: one program at a pinned version, with its SHA-256, that every app's `gate.json` runs as `{"id": "standard", "standard": true}`. Each machine's `<GATE_HOME>/floor.json` pins it. | Rev 5, F3. The gate holds a list to the floor only where a machine pins one; until RightKit names the program nothing is required. `gate-standard` (`src/standard`, Go, nothing needed on the machine but git) in this repository is the candidate for the build-shape rules; RightKit's own scans are the rest. For the consolidation: the same rules as a `gate standard` command would make the floor the gate binary itself, with no second program to ship or pin. | Owner: which checks make up the floor |
-| R6 | `publish-npm-owner.yml` is closed, or made to require a green Class A on the commit. | *(audit)* 20 of its 22 publishes went out on commits whose own Class A had failed; 17 were `packages/release`. | None |
-| R7 | Class A in `ci.yml` took a median of 998 s from 8 December (10 to 200 s before). Find the cause. | *(audit)* Cause not established. *(Gemini)* names `hygiene` installing Rust, Zig and Go and compiling Go with `cache: false`, and caches turned off on push. | None |
-| R8 | Checks that need no compile move into Class A: the recipe hash, the lockfile closure, the version pin conflict, "version already on crates.io". | *(audit)* Found only after a full build in the runs read. | None |
-| R9 | `publish-direct` stops retrying uploads that cannot succeed. | *(audit)* 179 failed retries against 5 publish runs that never uploaded. | None |
-| R10 | `scripts/preflight.mjs` runs in local Class A, not first in CI. | *(Gemini)* | R5 |
-| R11 | CI templates (`@rightkit/ci` rust-hybrid): no `sccache`, no `RUSTC_WRAPPER`; the workflow has no push trigger and is started by `gate ci --to ci` with the commit as its input; Class A and the build go through the gate first in each job. | The gate owns `RUSTC_WRAPPER`; sccache is dropped (owner, 10 December); no push starts CI. *(Gemini)* found `RUSTC_WRAPPER=sccache` passed into the gate in rightpass and playright. | R1 |
+| R1 | The door offers the three commands: `--to check`, `--to compile`, `--to ci`. Packaging is reached through `right-release` (E2), not a fourth command | The owner's three commands. The door's map today: check, compile, package, no `ci` | none |
+| R2 | The door stops passing `--nonce` | the gate refuses it | none |
+| R3 | Every stage goes to the Go gate: `SWITCHED_STAGES`, the unit route `UNIT_SWITCHED_STAGES` and `legacy-main.mjs` retired; the door waits on whole-repository requests, not only queued units (GPT read it waits only for some) | one door | R1; P1 |
+| R4 | Signed receipts retired (`receipt-signature.mjs`, `gate-release-admission.mjs`, `app-acceptance-admission.mjs`, `qualification-verify.mjs`, `ci-compile-admission.mjs`, `clippy-route.mjs`, `pack-digest.mjs`, `scripts/ci/test-support/provenance-signer.mjs`, their use in `publish-direct.yml`). **The exact-archive checks stay**; admission is E2 | no signing; GPT: the archive checks are real protection | E2 |
+| R5 | RightKit's own scans join the floor beside `gate-standard` (B7); each machine pins the floor (H3) | Rev 5, F3 | B7 |
+| R6 | `publish-npm-owner.yml` publishes only a commit with a gate pass. Read again first: GPT found a main-green prerequisite and `@rightkit/release` excluded since the audit; main-green rests on push CI, which goes | 20 of 22 publishes were on commits whose Class A had failed (audit, 10 Dec) | P2 |
+| R7 | Class A in `ci.yml` took a median 998 s from 8 December: measure each step | *(audit)*; *(Gemini)*: `hygiene` installs Rust, Zig and Go with `cache: false` | none |
+| R8 | Checks that need no compile move into Class A (recipe hash, lockfile closure, version pin conflict, version already published) | found only after a full build | none |
+| R9 | `publish-direct` stops retrying uploads that cannot succeed | 179 failed retries | none |
+| R10 | `scripts/preflight.mjs` runs in local Class A | *(Gemini)* | R5 |
+| R11 | CI templates (`@rightkit/ci`) and RightKit's own hand-written `ci.yml`: no sccache, no `RUSTC_WRAPPER`, no push trigger, started by `gate ci --to ci`, Class A and the build through the gate in every job, the gate's home and package stores cached | *(Gemini)*: `RUSTC_WRAPPER=sccache` in rightpass and playright | R1 |
 
-## 2. Every app repository (the app standard)
+### Each app
 
-`STANDARD.md` is the standard and `gate-standard` (`src/standard`) its check. Per app:
+The standard is `STANDARD.md`; its check `gate-standard` (B7). For each app:
 
-| # | Change | Why |
+| # | Change |
+|---|---|
+| A1 | A committed `gate.json` that meets the standard: `reads` on every check, workspace and setup step, never `"."`; setup steps declare `outputs`; every compile `--release --locked`; Cargo's default release profile; no build script that watches the commit; the pinned toolchain |
+| A2 | The standard check in `checks` (the floor entry) |
+| A3 | Public repositories: `"ci"` in `gate.json` and one dispatch-only workflow taking `expected_sha`, `expected_tree`, `request_id`; proven live before the push trigger is removed |
+| A4 | No step compiles twice: no `cargo check` beside clippy; no build in `b` and again in `build`; test steps `--lib --bins --tests`; with one pass on, no clippy step |
+| A5 | Every workflow that builds or publishes goes through the gate (dev, extension, web, audit-artifact, release-candidate); no sccache; no `if [[ "true" == "true" ]]`; tools provisioned once and cached |
+| A6 | Rust 1.100.1 in `rust-toolchain.toml` with `rustfmt` and `clippy`; `cargo update` in the same change; newer major versions each their own change after |
+| A7 | One pass on, after a lint planted in each kind of target fails the build |
+
+Per repository (findings from the audits; *verified* means GPT read the file
+on 11 December, *reported* means only the audit says so):
+
+| Repository | Known now | Status |
 |---|---|---|
-| A1 | A committed `gate.json` that meets the standard: `reads` on every check, workspace and setup step, never `"."`; setup steps declare `outputs`; every compile `--release --locked`; Cargo's default release profile; no build script that watches the commit; a pinned toolchain. | Owner's answers of 10 December; measured costs are in `STANDARD.md`. *(Gemini)* found `reads: ["."]` on nearly every check in legion and playright. |
-| A2 | The standard check in `checks` (as the floor entry once R5 is done). | Rev 5, F3 |
-| A3 | `"ci": {"workflow": ..., "ref": ...}` in `gate.json`, and a workflow with no push or pull-request trigger that takes the commit as input. Public repositories only. | The third command. The owner: "no push will create a CI, but that has to be implemented first": the dispatch path is proven on a repository before its push trigger is removed. |
-| A4 | No step compiles twice: no `cargo check` beside clippy; no `cargo build` inside `b` and again in `build`; test steps pass `--lib --bins --tests` so they compile nothing. Where the owner's one-pass switch is on, no clippy step at all. | Measured: clippy is 38% of a first build and shares nothing with the compile. *(Gemini)* names playright's duplicated build and rightpass's clippy after two builds. |
-| A6 | The pinned Rust release and the dependencies at their latest (Q4, Q5): `rust-toolchain.toml` names the one release every app uses, with `rustfmt` and `clippy`; `cargo update` as its own commit. | The owner, 11 December: "are we on the latest rust version and latest version of every dependency? If not, update." A unit built by another compiler is not reused between apps (`STANDARD.md` P2). |
-| A5 | **The patch does not exist any more: it was never committed and has to be written again.** What it was: HeardRight: a patch for A1 and A2 was written on 10 December and not pushed (its AGENTS.md needs the owner's approval for pushes). Brought up to the standard as it is on 11 December (the floor entry in place of a copy of the check; Cargo's default release profile; `reads` on every check and step; a setup step with `reads` and `outputs`) and held to `gate-standard`: "app standard: met". Not built through the gate: a HeardRight build also needs the owner's approval. | To be written again |
+| HeardRight | `gate.json` exists; setup steps lack `outputs`; non-default release profiles; a locally patched Tauri dependency that must keep working under the standard's source rules; reaches the gate through `rightkit-host-gate` (*verified*). The patch of 10 December was never committed: written again from `STANDARD.md`. Dictation performance measured before and after the default profile | P3, waits on D2 |
+| Legion | `reads: ["."]`; a 20-minute test suite inside Class A; `if [[ "true" == "true" ]]` in `ci.yml`; Class A tools installed again per system; sccache; no `cargo doc`; `linux-audit-artifact.yml` builds without Class A (*verified*). macOS published without installed qualification (*reported*). Keeps `rightkit-gate` (Gemini's advice to bypass it is against the ruling) | P5 |
+| SwiftRight | default branch `master`; no Class A before compiling in `ci.yml` and `release-candidate.yml`; push and pull-request triggers; sccache; workspace crates not cached (*verified*); what `scripts/gate.sh` checks not read | P5 |
+| RightPass | **has** `gate.json` on its default branch (*verified*; the audit's "none" is stale); `dev-build.yml` outside Class A; `scripts/dev-app.sh` builds twice then runs clippy; the hard-coded condition; sccache passed into the gate (*verified*); `push: [main]` on a `master` repository (*reported*) | P5 |
+| PlayRight | build and sidecar staging duplicated; scans missing from Class A; doctests compiling in the test lane; NSIS packaging with no Windows-only filter; dev workflow outside Class A; sccache collision (all *reported*, files not reachable to GPT) | P5 |
+| Zapfast, Photocraft, Gridcraft | push-triggered workflows; Zapfast compiles `cargo-audit` from source; Photocraft formats inside build and test; Gridcraft's checks behind a compiled `xtask` (*verified*) | D3 |
+| Ember, SellRight | Ember: missing Class A and sccache (*reported*); SellRight: Dependabot for Actions failing weekly since `ci.yml` was removed (*reported*) | D3 |
+| CodeRight, Pulse, ViewRight, MailRight, other private apps | no CI by rule; qualified on both machines locally; released only through E2 | D3 |
+| rustright | dispatch-only workflow since 11 Dec; the stale lab workflows lived on the deleted branches | done |
 
-Candidates measured or proposed, not adopted: a faster linker on Windows
-(`lld-link`; no difference on the small qualification app here, 20 to 40% on
-the Dell by Gemini's measurement), `cargo-machete` in Class A and
-`cargo-hakari` to align dependency features between apps *(Gemini)*.
+### The Dell and the Mac
 
-## 3. Other workflows the audits name
-
-| Repository | Change | Source |
+| # | Change | Depends on |
 |---|---|---|
-| rustright `main` | The workflow has no Class A step and builds on three systems on every push. Merging the consolidated gate replaces it with the dispatch-only workflow; the stale lab workflows on other branches go. | *(audit)*, *(Gemini)* |
-| legion | macOS is signed and published without installed qualification (Windows has it); `linux-audit-artifact.yml` builds without Class A; `ci.yml` compiles on documents-only changes; a 20-minute test suite sits inside Class A. | *(audit)* from workflow files only; *(Gemini)* |
-| swiftright | `ci.yml` and `release-candidate.yml` have no Class A job; macOS published without installed qualification. | *(audit)* from workflow files only; *(Gemini)* |
-| rightpass, playright | No `gate.json` on the default branch; workflows that run when Class A fails; a build duplicated between `b` and `build`. | *(Gemini)* |
+| H1 | Install the gate from `main` by the elevated install of `INSTALL.md` (B9); remove `GATE_OWNER_KEY`, `GATE_OWNER_ONLY`, the key folder and the owner lists from each launcher | P0 |
+| H2 | `gh` signed in for the account the gate runs as | H1 |
+| H3 | The floor pinned, once every app built on that machine names the standard check (a machine that pins it refuses every list that does not, this repository's included) | B7, R5, the apps on it fitted |
+| H4 | Candidates, each measured on the machine before it stays *(Gemini)*: `lld-link` on the Dell; the gate's home on a Dev Drive with Defender exclusions; `spctl developer-mode enable-terminal` on the Mac | H1 |
 
-Run history for the ten public repositories other than rightkit and rustright
-was not reachable from this session and is not verified here.
+## 10. The reviews and audits of 11 December
 
-## 4. The Dell and the Mac
+Folded into the tasks above; kept here so their source is known.
 
-| # | Change | Why |
-|---|---|---|
-| H1 | Install the merged gate; remove `GATE_OWNER_KEY`, `GATE_OWNER_ONLY`, the key folder and the owner lists from each launcher (`INSTALL.md`'s notice lists them). | Signing and owner lists are out of the gate. |
-| H2 | `gh` signed in for the account the gate runs as. | The third command, and the note of a rebuild nothing accounts for, both go through `gh`. |
-| H3 | `<GATE_HOME>/floor.json` once R5 names the check. | Rev 5, F3 |
-| H4 | Candidates *(Gemini)*: `lld-link` in the Dell's Cargo config; the gate's home on a Dev Drive with Defender exclusions; `spctl developer-mode enable-terminal` on the Mac. | Not measured on this branch |
+- **GPT's and Gemini's reviews of this plan**: the floor pinned too early
+  (now H3, last); the floor and results writable by the build account (E3,
+  D1); the local block bypassable (section 4); the CI check not bound to the
+  commit (B10); `gate-standard` weaker than the page (B7); memory admission
+  (B2); one pass and dependencies (section 4); the installed gate not
+  identifiable (B8); release-day recovery (B9); repositories missing (D3,
+  section 9); the old branches' fixes (section 8); Class A after building the
+  gate (the one exception, written in the workflow); a rebuild note naming a
+  private repository (ruled: fine).
+- **The audit against "maximum parallelisation within the managed
+  resources"**: over-budget paths (B6), memory and disk (B2, B3), CI time
+  (section 6), waits and serial work (section 7). Its report is not in the
+  repository; its findings are here.
+- **Gemini's audit of 10 December** (`BUILD-AND-CI-AUDIT.md`): carried into
+  R7 to R11, A1 to A5 and section 9. Not taken: thin LTO and dev profiles
+  (against P1), Legion bypassing RightKit's door (against the ruling), private
+  CI runners (private repositories build locally), its failure rates (the
+  denominators do not agree; recount before use), its `gate_run_id` (the
+  input is `request_id`).
 
-## 5. Orthic (the rulings register)
+## 11. Orthic (the rulings register)
 
-Rulings changed or narrowed on 10 December that the register should carry:
-D10 (receipts trusted) superseded; D41 (80% of the cores) applies to the Dell
-and the Mac only; G6 and the receipt parts of R1 superseded; G10 extended (no
-owner-held lists at all); D15's stop superseded (`DECISIONS.md`, 10
-December, 23:05 to 23:16): a rebuild nothing accounts for is logged and
-noted on `bogusyogi/rustright`, and the build goes on.
+The register should carry: D10 (receipts trusted) superseded; D41 (80% of
+the cores) for the Dell and the Mac only; G6 and the receipt parts of R1
+superseded; G10 extended (no owner-held lists at all); D15's stop superseded
+(`DECISIONS.md`, 10 December, 23:05 to 23:16): a rebuild nothing accounts for
+is logged and noted, and the build goes on; the rulings of section 4.
 
-## 6. How to check the gate
+## 12. How to check the gate
 
-All from `qualification-gate/src`:
+All from `qualification-gate/src`. CI runs all of it on every `gate ci . --to ci`.
 
 | What | Command | Expect |
 |---|---|---|
 | Class A | `go run -buildvcs=false ./selfcheck` | three lines, each "pass" |
-| Every test | `go test -count=1 -timeout 45m ./...` | about 4.5 minutes on two cores |
-| Every mutation | `go run ./selfcheck mutations` | about 50 minutes on two cores; "every fix and ruling is held by its test" |
+| Every test | `go test -count=1 -timeout 45m ./...` | about 6 minutes on two cores |
+| One part of the e2e tests | `go test -run "$(go run -buildvcs=false ./selfcheck e2e-part 2/3)" ./e2e` | the part's tests pass |
+| Every mutation | `go run ./selfcheck mutations` (or `--part k/n`) | "every fix and ruling is held by its test"; about 50 minutes on two cores alone |
 | The lab | `go run ./lab --gate <gate> --seeds 1-12 --events 10` | "findings 0" |
 | The race (ad hoc) | `go run ./bench --gate <gate> --sides ci,plain` | the gate faster on every request |
 
-Build the gate with `go build -buildvcs=false -o <gate> .`
+Build the gate with `go build -buildvcs=false -o <gate> .`. The e2e weights
+(`e2e/weights.json`) come from `go test -json ./e2e`: a test's seconds, halved
+for one that runs with the others; a new test without a weight gets the median.
 
-## 7. Rules for whoever works here
+## 13. Rules for whoever works here
 
 - `rustright` is public: no private plans, no machine names, no credentials
   in a commit.
-- Nothing changes in another repository before it is written in
-  `CROSS-REPO.md` and the owner has ruled.
+- Nothing changes in another repository before it is written here and the
+  phase it belongs to has started.
 - A fault is shown by a failing test or a lab finding before the gate is
   changed for it, and each fix gets a mutation in
   `src/selfcheck/mutations.json`.
@@ -234,17 +308,20 @@ Build the gate with `go build -buildvcs=false -o <gate> .`
   background, do not sleep in the foreground, and tell him plainly what is
   and is not done.
 - Tests and tools are Go. No Python.
+- Engineering choices are made and written here; only real owner decisions
+  go to section 3.
 
-## 8. Things that cost time, so they do not cost it again
+## 14. Things that cost time, so they do not cost it again
 
-- The cloud machine cannot reach `static.rust-lang.org` or Go's download
-  host. A newer Rust has to be given to it as a file; a newer Go could not
-  be installed at all, so Go 1.27.5 is proven only in CI (this machine has
-  1.24.7).
+- The cloud machine could not reach `static.rust-lang.org` until 11
+  December; Go's download host is still unreachable, so Go 1.27.5 is proven
+  only in CI (the cloud machine has 1.24.7).
 - `gh` there reaches only `bogusyogi/rustright`, and only through the REST
-  API: `gh api ...`, not `gh issue comment`.
+  API: `gh api ...`, not `gh issue comment`. Tag pushes are refused.
 - Go's build cache grew to 16 GB and filled the disk; `go clean -cache`.
 - A test that holds a lock file must open it close-on-exec, or another
   test's service inherits it (fixed in `proc_alive_unix_test.go`).
 - The machine signs every commit; a test's repository turns that off
   (`newBox` in `harness_test.go`).
+- Five Macs at once were once more than GitHub would place within fifteen
+  minutes; the workflow asks for four.

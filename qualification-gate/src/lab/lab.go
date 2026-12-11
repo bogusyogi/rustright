@@ -183,7 +183,8 @@ type lab struct {
 	noise                     map[string]string
 	swaps, tags, peak, budget int
 	gateS, refS               float64
-	stepS, jobS               float64 // of the gate's time: inside its jobs' steps, and inside its jobs
+	stepS, jobS, classS       float64 // of the gate's time: inside its jobs' steps, inside its jobs, in Class A
+	repeatS                   float64 // the same request asked again, to see that nothing runs: not part of gateS
 	atPeak, shas              []string
 	step                      int
 	procs                     []*exec.Cmd
@@ -679,6 +680,10 @@ func stepsOf(job map[string]any) (out []map[string]any) {
 func (l *lab) seen(d done, reply map[string]any, jobs []map[string]any, before map[string]map[string]stamp, since int64, started time.Time) answer {
 	seconds := time.Since(started).Seconds()
 	l.gateS += seconds
+	if classA, ok := reply["class_a"].(map[string]any); ok {
+		s, _ := classA["seconds"].(float64)
+		l.classS += s
+	}
 	for _, job := range jobs {
 		began, _ := job["started"].(float64)
 		ended, _ := job["ended"].(float64)
@@ -957,7 +962,12 @@ func (l *lab) programs(got answer) {
 
 // again is the same request again: nothing runs, nothing is written.
 func (l *lab) again(sha string) answer {
+	// Plain Cargo is not asked twice, so the repeat's seconds are kept apart from the gate's: the side by side
+	// compares one request with one build.
+	gateS, stepS, jobS, classS := l.gateS, l.stepS, l.jobS, l.classS
 	got := l.ask(sha)
+	l.repeatS += l.gateS - gateS
+	l.gateS, l.stepS, l.jobS, l.classS = gateS, stepS, jobS, classS
 	if !got.ok {
 		l.found("repeat-failed", "%s", why(got))
 	} else if len(got.jobs) > 0 || len(jobsIn(got.reply)) > 0 {
@@ -1090,7 +1100,8 @@ func main() {
 		}
 		findings = append(findings, l.findings...)
 		table = append(table, map[string]any{"seed": s, "findings": len(l.findings), "most_at_once": l.peak, "budget": l.budget,
-			"gate_seconds": l.gateS, "plain_seconds": l.refS, "step_seconds": l.stepS, "job_seconds": l.jobS})
+			"gate_seconds": l.gateS, "plain_seconds": l.refS, "step_seconds": l.stepS, "job_seconds": l.jobS,
+			"class_a_seconds": l.classS, "repeat_seconds": l.repeatS})
 		if !*keep && len(l.findings) == 0 {
 			_ = os.RemoveAll(l.dir)
 		}
@@ -1109,11 +1120,13 @@ func main() {
 		fmt.Printf("  %-24s %d\n", k, kinds[k])
 	}
 	for _, row := range table {
-		// Where the gate's time went: in its jobs' steps (the commands plain Cargo also runs), in its jobs around
-		// the steps (the copy of the commit, keys, records), and outside any job (Class A, the queue, the request).
-		// Jobs that run at once each count their own seconds, so the parts can add up to more than the whole.
-		fmt.Printf("  seed %-5d findings %-3d most compiles at once %d of %d   gate %.0f s   plain Cargo %.0f s   (gate: in steps %.0f s, in jobs %.0f s)\n",
-			row["seed"], row["findings"], row["most_at_once"], row["budget"], row["gate_seconds"], row["plain_seconds"], row["step_seconds"], row["job_seconds"])
+		// Where the gate's time went: Class A (plain Cargo runs none), in its jobs' steps (the commands plain Cargo
+		// also runs), in its jobs around the steps (the copy of the commit, keys, records); the rest is the request
+		// and the queue. Jobs that run at once each count their own seconds, so the parts can add to more than the
+		// whole. The repeat (the same request again, which must run nothing) is not in the gate's seconds.
+		fmt.Printf("  seed %-5d findings %-3d most compiles at once %d of %d   gate %.0f s   plain Cargo %.0f s   (gate: Class A %.0f s, in steps %.0f s, in jobs %.0f s; repeats %.0f s)\n",
+			row["seed"], row["findings"], row["most_at_once"], row["budget"], row["gate_seconds"], row["plain_seconds"],
+			row["class_a_seconds"], row["step_seconds"], row["job_seconds"], row["repeat_seconds"])
 	}
 	for _, f := range findings {
 		fmt.Printf("seed %d step %d [%s] %s: %s\n", f.Seed, f.Step, f.Event, f.Kind, f.Detail)

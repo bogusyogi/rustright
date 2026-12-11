@@ -52,8 +52,8 @@ this branch, and their fixes came from GPT.
 
 ## 2. What GPT's branch and `main` have that the merged gate does not
 
-Not ported. Each is a candidate for the consolidation, with the witness on its
-own branch. Read from commit subjects and the code they name; not run here.
+History. Each was checked against the source on 11 December and given a
+disposition in `CROSS-REPO.md`, section 8; that is the operative list.
 
 | From | What | Why it matters |
 |---|---|---|
