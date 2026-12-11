@@ -177,10 +177,7 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 					say("S1", "workspace %s: %s/Cargo.toml reads %s, outside the repository", ws.ID, crate, m[1])
 					continue
 				}
-				if !coveredBy(target, reads) {
-					say("S1", "workspace %s: %s/Cargo.toml reads %s, and the workspace's 'reads' do not name it", ws.ID, crate, target)
-				}
-				visit(target)
+				visit(target) // and the crate is then held to the reads as every crate is
 			}
 		}
 		if len(crates) > 0 {

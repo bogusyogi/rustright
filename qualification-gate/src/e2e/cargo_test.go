@@ -224,13 +224,14 @@ func TestFixtureAppA26ConfigValidityAndIsolation(t *testing.T) {
 		t.Fatalf("fixture-app Class A missing 180s budget: %v", ca)
 	}
 
-	// 2. Red Class A (removing mandatory deny.toml) blocks the compile. (The fixture names no CI workflow, so
-	// `--to ci` is refused before Class A since 11 December, G6; that is held by its own test.)
+	// 2. Red Class A (removing mandatory deny.toml) fails the request. (The fixture names no CI workflow, so
+	// `--to ci` is refused before Class A since 11 December, G6; and a runner without pnpm is refused a compile
+	// before Class A, G3. Each is held by its own test.)
 	_ = os.Remove(filepath.Join(b.repo, "deny.toml"))
 	b.commit("remove deny.toml")
-	code, reply = b.ciJSON("build")
+	code, reply = b.ciJSON("check")
 	if code == 0 || reply["status"] != "class-a-failed" {
-		t.Fatalf("missing deny.toml must fail Class A and block the compile: %d %v", code, reply)
+		t.Fatalf("missing deny.toml must fail Class A: %d %v", code, reply)
 	}
 	if _, err := os.Stat(ghLog); err == nil {
 		t.Fatal("red fixture-app Class A must not dispatch CI")

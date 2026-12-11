@@ -98,7 +98,8 @@ func TestScopeSize(t *testing.T) {
 	// folder, the programs a request needs looked up before anything runs (and `gate doctor <repo>`), a CI the
 	// gate cannot start refused before anything runs, an unnamed compiler call held to the rule, and a setup step
 	// with no outputs held to what it made. The 7,927 lines are all of it; the standard's own rules are not counted.
-	const limit = 7950
+	// 7,960: CI on that batch found a path not made yet under a linked folder taken for one outside (realPath).
+	const limit = 7960
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

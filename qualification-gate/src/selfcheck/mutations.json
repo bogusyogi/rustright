@@ -3045,22 +3045,8 @@
   "file": "standard/inputs.go",
   "changes": [
    {
-    "old": "\t\t\t\tvisit(target)",
+    "old": "\t\t\t\tvisit(target) // and the crate is then held to the reads as every crate is",
     "new": "\t\t\t\t_ = target"
-   }
-  ],
-  "where": "standard",
-  "tests": [
-   "TestWhatABuildReadsIsInItsReads"
-  ]
- },
- {
-  "name": "standard-path-dependencies-not-in-reads",
-  "file": "standard/inputs.go",
-  "changes": [
-   {
-    "old": "\t\t\t\t\tsay(\"S1\", \"workspace %s: %s/Cargo.toml reads %s, and the workspace's 'reads' do not name it\", ws.ID, crate, target)",
-    "new": "\t\t\t\t\t_ = target"
    }
   ],
   "where": "standard",
@@ -3276,6 +3262,20 @@
   "where": "standard",
   "tests": [
    "TestABuildScriptThatWatchesTheCommit"
+  ]
+ },
+ {
+  "name": "a-path-not-made-yet-is-not-resolved",
+  "file": "audit.go",
+  "changes": [
+   {
+    "old": "\t\treturn filepath.Join(realPath(parent), filepath.Base(abs))",
+    "new": "\t\treturn abs"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt"
   ]
  }
 ]

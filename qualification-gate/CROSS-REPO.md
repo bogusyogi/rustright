@@ -431,6 +431,13 @@ is complete and qualified together.
 | G9 | the third audit (desktop chat, 11 Dec) | A compiler call that names no program (rustdoc, a response file) was passed on once leased, without the release-only rule | gate | fixed (`TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile`, a mutation) |
 | G10 | the third audit | A setup step with no outputs was taken as done on its mark alone | gate | fixed: held to digests of what it made (`TestSetupAStepWithNoOutputsIsHeldToWhatItMade`, a mutation) |
 
+CI on the batch (`1dde047`, run 48778165816, 12 min 16 s): Windows and macOS labs and four of six mutation parts
+green; three faults, fixed in the next commit. A compile into a folder not made yet, under macOS's linked `/var`
+or a Windows short name, was taken for one outside the gate's target folder (`realPath` now resolves through the
+folders above; `TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt`). The A26 fixture's red Class A request
+asked for a compile, which G3 now refuses first on a runner without pnpm (it asks `--to check`). One standard
+finding duplicated another, so its mutation could not be caught (removed).
+
 Not the gate's, and left to their phases. **R12 (the Dell, Pulse's Windows package job, setup step 3):** every
 RightKit packaging command runs the app check, whose lint-waiver rule anchors on `merge-base <commit>
 origin/main` (`app-check.mjs`, `waiverAnchor`); the gate's copy has the commit, its history and tags, and no

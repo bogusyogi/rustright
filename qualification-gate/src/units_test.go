@@ -2106,3 +2106,16 @@ func TestTheProgramsAStepNames(t *testing.T) {
 		}
 	}
 }
+
+// CI, 11 December: a folder not made yet under a linked folder (macOS's /var) resolves through the link.
+func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symbolic links here: ", err)
+	}
+	want, _ := filepath.EvalSymlinks(real)
+	if got := realPath(filepath.Join(link, "debug", "deps")); got != filepath.Join(want, "debug", "deps") {
+		t.Fatalf("a folder not made yet under a link: %s", got)
+	}
+}

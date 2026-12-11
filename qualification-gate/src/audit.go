@@ -142,14 +142,21 @@ func wholeWorkspace(touched map[string]bool) bool {
 	return false
 }
 
+// A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's
+// /var, a link to /private/var, and a Windows short name, a compile into a folder not yet made was taken for one
+// outside the gate's target folder).
 func realPath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
 	}
-	if abs, err := filepath.Abs(path); err == nil {
-		return abs
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
 	}
-	return path
+	if parent := filepath.Dir(abs); parent != abs {
+		return filepath.Join(realPath(parent), filepath.Base(abs))
+	}
+	return abs
 }
 
 // unexpectedRebuilds is the compiled packages that nothing accounts for.
