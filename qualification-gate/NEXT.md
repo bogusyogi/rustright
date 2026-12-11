@@ -80,25 +80,13 @@ What was done on 11 December, in the order it matters:
 
 6. **The merge to `main`, then the cross-repository work.**
    `CROSS-REPO.md` opens with "Start here": the rulings the owner still has
-   to give (Q1 to Q7) and the order of work. `main` is contained in this
-   branch, so moving it is a fast-forward. The cloud session could push
-   only to `qualification/claude`: tags and `main` were refused. From a
-   machine that can push, once CI on the tip is green:
-
-   ```
-   git fetch origin
-   git tag archive/main-2026-12-11 origin/main
-   git tag archive/qualification-gemini origin/qualification/gemini
-   git tag archive/qualification-gpt origin/qualification/gpt
-   git push origin archive/main-2026-12-11 archive/qualification-gemini archive/qualification-gpt
-   git push origin origin/qualification/claude:main
-   ```
-
-   After the tags are pushed the two other branches can be deleted.
-   Gemini's audit (`BUILD-AND-CI-AUDIT.md`) is already in this folder,
-   unchanged; its other documents are older copies of the ones here. Three
-   documents exist only on the GPT branch: `GPT_TAKEOVER_HANDOFF.md`,
-   `ONE_DOOR_CONTINUATION.md` and `QUALIFICATION_REPORT.md`.
+   to give (Q1 to Q7) and the order of work. `main` was fast-forwarded
+   to this branch on 11 December (`269e4e6`). The two other branches can
+   be deleted: Gemini's audit (`BUILD-AND-CI-AUDIT.md`) is in this folder
+   unchanged and its other documents are older copies of the ones here;
+   the three documents that existed only on the GPT branch are in
+   `archive/gpt/`. The code on those two branches is not kept anywhere
+   else: tag their tips first if it should be.
 
 ## Waiting on the owner
 
