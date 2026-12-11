@@ -14,7 +14,7 @@
  "TestBlueprintReadsTheGatesCopyWhenTheFolderHasUnsavedEdits": 0.1,
  "TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt": 0.8,
  "TestCargoSampleAppFullQualification": 29.4,
- "TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass": 3.7,
+ "TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass": 3.7,
  "TestConsolidationGateCIRunsOneRequestToItsEndWithAGateOfItsOwn": 0.4,
  "TestConsolidationTheGatesCopyAnswersGitQuestionsAboutTheCommit": 0.2,
  "TestConsolidationTheThirdCommandSaysWhatItDidAboutCI": 0.4,
@@ -157,5 +157,13 @@
  "TestStepsAChangedProductRerunsOnlyTheStepThatMadeIt": 0.7,
  "TestStepsAFileOneStepDoesNotReadDoesNotRerunIt": 0.5,
  "TestStepsAPackageCommandChangedDoesNotRerunTheTests": 0.6,
- "TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing": 0.6
+ "TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing": 0.6,
+ "TestCoreTestsRunOnTheBudgetsThreadsNotEveryCore": 0.8,
+ "TestConsolidationACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns": 0.1,
+ "TestSetupAFrontendAboveTheWorkspaceFolderIsKeptBetweenCommits": 1.2,
+ "TestCoreAJobIsRefusedWhenTheGatesDiskIsUnderTheFloor": 0.4,
+ "TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile": 0.6,
+ "TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns": 0.7,
+ "TestSetupAStepWithNoOutputsIsHeldToWhatItMade": 1.2,
+ "TestScaleAWideCrateWithDoctestsBuildsThroughTheGate": 8.7
 }

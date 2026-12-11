@@ -30,11 +30,11 @@ func TestEveryMutationChangesTheSourceItNamesAndNamesItsTests(t *testing.T) {
 		if err != nil || changed == string(raw) {
 			t.Fatalf("%s does not change %s: %v", m.Name, m.File, err)
 		}
-		if seen[m.Name] || len(m.Tests) == 0 || (m.Where != "unit" && m.Where != "e2e") {
+		if seen[m.Name] || len(m.Tests) == 0 || (m.Where != "unit" && m.Where != "e2e" && m.Where != "standard") {
 			t.Fatalf("%s: named twice, or names no test, or does not say where its tests are", m.Name)
 		}
 		for _, test := range m.Tests { // found 11 December: a test was renamed and its mutation still named the old one
-			files, _ := filepath.Glob(filepath.Join("..", map[string]string{"unit": "", "e2e": "e2e"}[m.Where], "*_test.go"))
+			files, _ := filepath.Glob(filepath.Join("..", map[string]string{"unit": "", "e2e": "e2e", "standard": "standard"}[m.Where], "*_test.go"))
 			found := false
 			for _, file := range files {
 				text, _ := os.ReadFile(file)

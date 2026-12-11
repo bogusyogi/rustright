@@ -93,7 +93,12 @@ func TestScopeSize(t *testing.T) {
 	// admission on memory, a floor of disk, the open-file limit, recovery from an unreadable lane record, the
 	// gate's own commit, and every core only on a hosted runner. The owner, 10 December: "Don't worry about the
 	// cap. Just get the goal met".
-	const limit = 7650
+	// 7,950 since 11 December 2026: the batch before the gate is installed (CROSS-REPO.md, section 16): the
+	// toolchain installed once, the machine's Cargo configuration in the keys, setup outputs above a workspace's
+	// folder, the programs a request needs looked up before anything runs (and `gate doctor <repo>`), a CI the
+	// gate cannot start refused before anything runs, an unnamed compiler call held to the rule, and a setup step
+	// with no outputs held to what it made. The 7,927 lines are all of it; the standard's own rules are not counted.
+	const limit = 7950
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -1831,8 +1831,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\tif crate, compile := compileAsked(line); compile && !leased() {",
-    "new": "\t\tif crate, compile := compileAsked(line); compile && false {"
+    "old": "\t\tif !leased() {",
+    "new": "\t\tif !leased() && !unnamed {"
    }
   ],
   "where": "e2e",
@@ -1932,8 +1932,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tif !strings.HasPrefix(pair[1], \"0:\") {",
-    "new": "\t\tif false {"
+    "old": "\t\t\tif !strings.HasPrefix(pair[1], \"0:\") {",
+    "new": "\t\t\tif false {"
    }
   ],
   "where": "unit",
@@ -2337,8 +2337,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tctx.Repo, _ = repoKey(c.repo)",
-    "new": "\t\t_, _ = repoKey(c.repo)"
+    "old": "\t\tctx.Repo, keyErr = repoKey(c.repo)",
+    "new": "\t\t_, keyErr = repoKey(c.repo)"
    }
   ],
   "where": "e2e",
@@ -2353,7 +2353,7 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tctx.Toolchain = []string{pin, fingerprint(exec.Command(\"rustc\", \"-vV\"), where, append(env, \"RUSTUP_AUTO_INSTALL=0\"))}",
+    "old": "\t\tctx.Toolchain = []string{pin, c.fingerprint(exec.Command(\"rustc\", \"-vV\"), where, append(env, \"RUSTUP_AUTO_INSTALL=0\"))}",
     "new": "\t\tctx.Toolchain = []string{pin}"
    }
   ],
@@ -2369,8 +2369,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\t\t\treturn where, name + \"\\x00\" + text",
-    "new": "\t\t\t\treturn where, \"\""
+    "old": "\t\t\t\treturn where, name + \"\\x00\" + text, either(err == nil, nil, fmt.Errorf(\"the toolchain file %s could not be copied: %v\", path.Join(d, name), err))",
+    "new": "\t\t\t\treturn where, \"\", either(err == nil, nil, fmt.Errorf(\"the toolchain file %s could not be copied: %v\", path.Join(d, name), err))"
    }
   ],
   "where": "e2e",
@@ -2754,5 +2754,528 @@
    "TestAResponseFileIsReadBeforeTheToolIsChosen"
   ],
   "why": "A doctest's compile in a response file is rustc's: the file's contents decide."
+ },
+ {
+  "name": "fingerprints-checked-at-the-root-only",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tfor _, ws := range c.Workspaces {",
+    "new": "\tfor _, ws := range c.Workspaces[:0] {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAFingerprintThatFailsForOneWorkspaceStopsTheRequest"
+  ],
+  "why": "rustright#15, B11 review, finding 3: a fingerprint failing under a workspace's own toolchain went into its keys."
+ },
+ {
+  "name": "a-context-that-could-not-be-made-is-used",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\terr := c.ctxErr[dir]",
+    "new": "\t\terr := error(nil)"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAContextThatCannotBeMadeFailsTheRequest"
+  ],
+  "why": "B11 review, findings 4 and 5: a toolchain copy that failed, or a repository with no key, went into the keys."
+ },
+ {
+  "name": "steps-may-download-a-toolchain",
+  "file": "run.go",
+  "changes": [
+   {
+    "old": "\t\tenv[\"RUSTUP_AUTO_INSTALL\"] = \"0\"",
+    "new": "\t\tenv[\"RUSTUP_AUTO_INSTALL\"] = \"\""
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne"
+  ],
+  "why": "HeardRight, 11 December 2026: two Class A checks each had rustup download a pinned toolchain at once; one failed."
+ },
+ {
+  "name": "pinned-toolchain-installed-by-each-asker",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tfor !lock.acquire() {",
+    "new": "\tfor false && !lock.acquire() {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne"
+  ],
+  "why": "HeardRight, 11 December 2026: two Class A checks each had rustup download a pinned toolchain at once; one failed."
+ },
+ {
+  "name": "install-asked-with-installing-off",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif !strings.HasPrefix(strings.ToUpper(kv), \"RUSTUP_AUTO_INSTALL=\") {",
+    "new": "\t\tif true {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne"
+  ],
+  "why": "HeardRight, 11 December 2026: two Class A checks each had rustup download a pinned toolchain at once; one failed."
+ },
+ {
+  "name": "machine-cargo-not-in-the-keys",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tctx.Cargo = machineCargo()\n",
+    "new": "\tctx.Cargo = \"\"\n"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheMachinesCargoConfigurationIsInTheKey"
+  ]
+ },
+ {
+  "name": "gates-own-cargo-block-in-the-keys",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif text := strings.TrimSpace(blockRe.ReplaceAllString(readText(f), \"\")); text != \"\" && !seen[f] {",
+    "new": "\t\tif text := strings.TrimSpace(readText(f)); text != \"\" && !seen[f] {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheMachinesCargoConfigurationIsInTheKey"
+  ]
+ },
+ {
+  "name": "setup-outputs-may-not-climb",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tif badPath(o) && !(setup && relativePath(o)) {",
+    "new": "\t\t\t\tif badPath(o) && !(setup && relativePath(o) && false) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository"
+  ]
+ },
+ {
+  "name": "setup-outputs-may-leave-the-repository",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\t\tif full := path.Clean(path.Join(filepath.ToSlash(dir), filepath.ToSlash(out))); full == \"..\" || strings.HasPrefix(full, \"../\") {",
+    "new": "\t\t\tif full := path.Clean(path.Join(filepath.ToSlash(dir), filepath.ToSlash(out))); full == \"\" && full != \"\" {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository"
+  ]
+ },
+ {
+  "name": "ci-started-without-being-startable",
+  "file": "dispatch.go",
+  "changes": [
+   {
+    "old": "\tif why := ciStartable(repo, sha); why != \"\" {",
+    "new": "\tif why := ciStartable(repo, sha); false && why != \"\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestConsolidationACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns"
+  ]
+ },
+ {
+  "name": "missing-programs-found-when-their-turn-comes",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\tif missing := cfg.missingPrograms(to, only); len(missing) > 0 {",
+    "new": "\tif missing := cfg.missingPrograms(to, only); false && len(missing) > 0 {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns"
+  ]
+ },
+ {
+  "name": "cargo-plugins-not-looked-up",
+  "file": "preflight.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tif !cargoOwn[w] {",
+    "new": "\t\t\t\tif false && !cargoOwn[w] {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheProgramsAStepNames"
+  ]
+ },
+ {
+  "name": "package-programs-asked-of-every-request",
+  "file": "preflight.go",
+  "changes": [
+   {
+    "old": "\t\tif upTo >= stageIndex(\"package\") {",
+    "new": "\t\tif true {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns"
+  ]
+ },
+ {
+  "name": "standard-any-pinned-version",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\t\tif said != toolchain {",
+    "new": "\t\t\tif said == \"\" && said != toolchain {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestThePinIsTheOneToolchainWithItsComponents"
+  ]
+ },
+ {
+  "name": "standard-components-not-asked",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\t\tfor _, need := range []string{\"rustfmt\", \"clippy\"} {",
+    "new": "\t\t\tfor _, need := range []string{} {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestThePinIsTheOneToolchainWithItsComponents"
+  ]
+ },
+ {
+  "name": "standard-rust-rules-on-every-repository",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\tif rust && !pinned {",
+    "new": "\tif (rust || true) && !pinned {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestARepositoryWithNoRustIsNotHeldToCargosRules"
+  ]
+ },
+ {
+  "name": "standard-lock-asked-of-every-workspace",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\tif cargo && !locked { // a workspace of another language has no Cargo.lock (G4)",
+    "new": "\t\tif !locked { // a workspace of another language has no Cargo.lock (G4)"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestARepositoryWithNoRustIsNotHeldToCargosRules"
+  ]
+ },
+ {
+  "name": "standard-profiles-of-named-workspaces-only",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\tif path.Base(rel) == \"Cargo.toml\" {",
+    "new": "\t\tif path.Base(rel) == \"Cargo.toml\" && strings.Contains(read(rel), \"[workspace]\") {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestProfilesAnywhereFlagsInCargosConfigurationAndWorkflowsThatCompile"
+  ]
+ },
+ {
+  "name": "standard-cargo-config-flags-allowed",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\tif configFlags.MatchString(read(rel)) {",
+    "new": "\t\tif false && configFlags.MatchString(read(rel)) {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestProfilesAnywhereFlagsInCargosConfigurationAndWorkflowsThatCompile"
+  ]
+ },
+ {
+  "name": "standard-other-workflows-may-compile",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\tif len(on) > 0 {",
+    "new": "\t\tif len(on) > 99 {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestProfilesAnywhereFlagsInCargosConfigurationAndWorkflowsThatCompile"
+  ]
+ },
+ {
+  "name": "standard-path-dependencies-not-followed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tvisit(target)",
+    "new": "\t\t\t\t_ = target"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestWhatABuildReadsIsInItsReads"
+  ]
+ },
+ {
+  "name": "standard-path-dependencies-not-in-reads",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\tsay(\"S1\", \"workspace %s: %s/Cargo.toml reads %s, and the workspace's 'reads' do not name it\", ws.ID, crate, target)",
+    "new": "\t\t\t\t\t_ = target"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestWhatABuildReadsIsInItsReads"
+  ]
+ },
+ {
+  "name": "standard-included-files-not-in-reads",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\t\tif target := path.Join(path.Dir(f), m[1]); !coveredBy(target, reads) {",
+    "new": "\t\t\t\t\t\tif target := path.Join(path.Dir(f), m[1]); false && !coveredBy(target, reads) {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestWhatABuildReadsIsInItsReads"
+  ]
+ },
+ {
+  "name": "standard-missing-watched-path-allowed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\t\tcase !committed(target) && !coveredBy(target, made):",
+    "new": "\t\t\t\t\t\tcase false:"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestABuildScriptsSideEffectsAndTheVariablesABuildReads"
+  ]
+ },
+ {
+  "name": "standard-downloads-allowed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\tif fetches.MatchString(text) {",
+    "new": "\t\t\t\t\tif false && fetches.MatchString(text) {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestABuildScriptsSideEffectsAndTheVariablesABuildReads"
+  ]
+ },
+ {
+  "name": "standard-source-writes-allowed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\tif writesFiles.MatchString(text) && !strings.Contains(text, \"OUT_DIR\") {",
+    "new": "\t\t\t\t\tif writesFiles.MatchString(text) && strings.Contains(text, \"OUT_DIR\") {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestABuildScriptsSideEffectsAndTheVariablesABuildReads"
+  ]
+ },
+ {
+  "name": "standard-undeclared-variables-allowed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\t\tif !cargoSets.MatchString(name) && !declared[strings.ToUpper(name)] && !strings.Contains(inline, name+\"=\") {",
+    "new": "\t\t\t\t\t\tif !cargoSets.MatchString(name) && declared[strings.ToUpper(name)] && !strings.Contains(inline, name+\"=\") {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestABuildScriptsSideEffectsAndTheVariablesABuildReads"
+  ]
+ },
+ {
+  "name": "standard-frontend-nothing-makes-allowed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\tif !committed(target) && !coveredBy(target, made) {",
+    "new": "\t\tif false {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestATauriAppsInputsTheStepsAndCargosOwnFolder"
+  ]
+ },
+ {
+  "name": "standard-sidecars-may-be-missing",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t} else if !cleared(b) || !cleared(build) || !packaged {",
+    "new": "\t\t} else if false && (!cleared(b) || !cleared(build) || !packaged) {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestATauriAppsInputsTheStepsAndCargosOwnFolder"
+  ]
+ },
+ {
+  "name": "standard-tests-step-not-asked",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\tif !(ws.OnePass || cargoClippy.MatchString(strings.Join(b, \"\\n\"))) || !strings.Contains(strings.Join(b, \"\\n\"), \"--no-run\") || len(ws.Tests) == 0 {",
+    "new": "\t\t\tif !(ws.OnePass || cargoClippy.MatchString(strings.Join(b, \"\\n\"))) || !strings.Contains(strings.Join(b, \"\\n\"), \"--no-run\") || len(ws.Tests) < 0 {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestATauriAppsInputsTheStepsAndCargosOwnFolder"
+  ]
+ },
+ {
+  "name": "standard-target-release-allowed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\tif scripted[path.Ext(f)] && !data && targetFolder.MatchString(read(f)) {",
+    "new": "\t\tif false && !data && scripted[path.Ext(f)] && targetFolder.MatchString(read(f)) {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestATauriAppsInputsTheStepsAndCargosOwnFolder"
+  ]
+ },
+ {
+  "name": "unnamed-calls-not-held-to-the-profile",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" {",
+    "new": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" && !unnamed {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile"
+  ]
+ },
+ {
+  "name": "setup-without-outputs-taken-on-its-mark",
+  "file": "setup.go",
+  "changes": [
+   {
+    "old": "\t\treturn len(now) == len(made) && reflect.DeepEqual(map[string]any(now), mark[\"made\"])",
+    "new": "\t\treturn len(now) == len(made) || true"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestSetupAStepWithNoOutputsIsHeldToWhatItMade"
+  ]
+ },
+ {
+  "name": "standard-members-not-followed",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\t\tif ok, _ := path.Match(path.Join(crate, pattern[1], \"Cargo.toml\"), f); ok {",
+    "new": "\t\t\t\t\t\tif ok, _ := path.Match(path.Join(crate, pattern[1], \"Cargo.toml\"), f); ok && false {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestWhatABuildReadsIsInItsReads"
+  ]
+ },
+ {
+  "name": "standard-files-of-other-cargo-roots-taken",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tif owner(f, files) != crate {",
+    "new": "\t\t\t\tif !under(f, crate) {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestWhatABuildReadsIsInItsReads"
+  ]
+ },
+ {
+  "name": "standard-watched-constants-not-read",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\t\tconsts[c[1]] = c[2]",
+    "new": "\t\t\t\t\t\t_ = c"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestABuildScriptsSideEffectsAndTheVariablesABuildReads"
+  ]
+ },
+ {
+  "name": "standard-git-run-by-a-build-script-allowed",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\twatchesGit   = regexp.MustCompile(`rerun-if-changed=[^\"\\n]*\\.git\\b|\\bgit\\b[\"',\\s]+[\"']?(rev-parse|describe|log)|GATE_COMMIT|Command::new\\(\\s*\"git\"`)",
+    "new": "\twatchesGit   = regexp.MustCompile(`rerun-if-changed=[^\"\\n]*\\.git\\b|\\bgit\\b[\"',\\s]+[\"']?(rev-parse|describe|log)|GATE_COMMIT`)"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestABuildScriptThatWatchesTheCommit"
+  ]
  }
 ]

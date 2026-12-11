@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -42,7 +41,7 @@ func makeCargoWorkspace(b *envBox) {
 	b.commit("initial cargo workspace")
 }
 
-func TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass(t *testing.T) {
+func TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass(t *testing.T) {
 	requireCargo(t)
 	b := newBox(t)
 	makeCargoWorkspace(b)
@@ -76,35 +75,27 @@ func TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass(t *testing.T) 
 		t.Fatalf("leaf edit expected compiled=1 reused=1, got %v", bStepCache)
 	}
 
-	// 4. Machine rustflags drift in CARGO_HOME/config.toml MUST be observed and recorded
-	// in result.json + logs/cache-anomalies.jsonl WITHOUT failing a valid build!
-	// (Also verifies we do NOT clobber config.toml with CARGO_ENCODED_RUSTFLAGS.)
-	if err := os.WriteFile(filepath.Join(b.cargoHome, "config.toml"), []byte("[build]\nrustflags = [\"--cfg\", \"colder\"]\n"), 0o644); err != nil {
+	// 4. Machine rustflags in CARGO_HOME/config.toml are in every step's key (G5, 11 December: the Dell's new
+	// linker kept old results). A change there runs the step again, compiles both crates, and is no anomaly;
+	// the same configuration again queues nothing. The file is not rewritten by the gate.
+	flags := "[build]\nrustflags = [\"--cfg\", \"colder\"]\n"
+	if err := os.WriteFile(filepath.Join(b.cargoHome, "config.toml"), []byte(flags), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two() + 99);\n}\n")
-	driftSHA := b.commit("leaf edit after machine rustflags drift")
 	code, reply = b.ciJSON("build")
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("expected valid build to pass while logging cache anomaly, got code=%d reply=%v", code, reply)
+	if code != 0 || reply["final"] != "pass" || len(reply["jobs"].([]any)) == 0 {
+		t.Fatalf("after the machine's rustflags changed: code=%d reply=%v", code, reply)
 	}
 	step0 := reply["results"].([]any)[0].(map[string]any)["steps"].([]any)[0].(map[string]any)
 	cache0, _ := step0["cache"].(map[string]any)
-	unexpected, _ := cache0["unexpected"].([]any)
-	if len(unexpected) == 0 {
-		t.Fatalf("expected unexpected rebuild anomaly recorded in result.json, got %v", step0)
+	if unexpected, _ := cache0["unexpected"].([]any); cache0["compiled"] != 2.0 || len(unexpected) != 0 {
+		t.Fatalf("after the machine's rustflags changed, the step: %v", step0)
 	}
-	anomRaw, err := os.ReadFile(filepath.Join(b.home, "logs", "cache-anomalies.jsonl"))
-	if err != nil {
-		t.Fatalf("expected logs/cache-anomalies.jsonl to be written: %v", err)
+	if code, reply = b.ciJSON("build"); code != 0 || len(reply["jobs"].([]any)) != 0 {
+		t.Fatalf("the same machine configuration again queued work: %v", reply)
 	}
-	var anom map[string]any
-	firstLine := strings.Split(strings.TrimSpace(string(anomRaw)), "\n")[0]
-	if err := json.Unmarshal([]byte(firstLine), &anom); err != nil {
-		t.Fatalf("cache-anomalies.jsonl is not valid JSONL (%q): %v", string(anomRaw), err)
-	}
-	if anom["commit"] != driftSHA || anom["workspace"] != "main" || anom["issue_repo"] != "bogusyogi/rustright" || anom["anomaly_key"] == "" {
-		t.Fatalf("unexpected anomaly record: %v", anom)
+	if raw, _ := os.ReadFile(filepath.Join(b.cargoHome, "config.toml")); string(raw) != flags {
+		t.Fatalf("the gate rewrote the machine's Cargo configuration: %q", raw)
 	}
 	_ = os.Remove(filepath.Join(b.cargoHome, "config.toml"))
 
@@ -233,12 +224,13 @@ func TestFixtureAppA26ConfigValidityAndIsolation(t *testing.T) {
 		t.Fatalf("fixture-app Class A missing 180s budget: %v", ca)
 	}
 
-	// 2. Red Class A (removing mandatory deny.toml) blocks compile & --to ci dispatch.
+	// 2. Red Class A (removing mandatory deny.toml) blocks the compile. (The fixture names no CI workflow, so
+	// `--to ci` is refused before Class A since 11 December, G6; that is held by its own test.)
 	_ = os.Remove(filepath.Join(b.repo, "deny.toml"))
 	b.commit("remove deny.toml")
-	code, reply = b.ciJSON("ci")
+	code, reply = b.ciJSON("build")
 	if code == 0 || reply["status"] != "class-a-failed" {
-		t.Fatalf("missing deny.toml must fail Class A and block --to ci: %d %v", code, reply)
+		t.Fatalf("missing deny.toml must fail Class A and block the compile: %d %v", code, reply)
 	}
 	if _, err := os.Stat(ghLog); err == nil {
 		t.Fatal("red fixture-app Class A must not dispatch CI")

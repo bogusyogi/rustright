@@ -33,7 +33,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "mkdtemp:", err)
 		os.Exit(2)
 	}
-	defer os.RemoveAll(binDir)
 
 	srcDir, err := filepath.Abs("..")
 	if err != nil {
@@ -53,6 +52,7 @@ func TestMain(m *testing.M) {
 		c.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
 		if raw, err := c.CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "build %s failed: %v\n%s\n", out, err, raw)
+			_ = os.RemoveAll(binDir)
 			os.Exit(2)
 		}
 	}
@@ -64,7 +64,11 @@ func TestMain(m *testing.M) {
 	build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
 	build(testStepBin, wd)
 
-	os.Exit(m.Run())
+	// os.Exit skips deferred calls: the programs are removed here, or every run leaves 13 MB behind (775 runs
+	// had left about 10 GB on the cloud machine, 11 December 2026).
+	code := m.Run()
+	_ = os.RemoveAll(binDir)
+	os.Exit(code)
 }
 
 // envBox is a fully isolated test environment (isolated GATE_HOME, CARGO_HOME, repo, and services).
@@ -92,13 +96,13 @@ var alone = func() map[string]bool {
 	for _, name := range strings.Fields(`
 		TestStandInDirectCompilesAreRefusedAndQuestionsStillWork TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone
 		TestStandInAClassACheckThatCompilesIsRefused TestStandInACommentInADependencyRebuildsItsDependentsInAnIncrementalBuild
-		TestStandInAScriptCannotBuildAnotherProfile TestStandInATestStepThatCompilesRustIsRefused
+		TestStandInAScriptCannotBuildAnotherProfile TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile TestStandInATestStepThatCompilesRustIsRefused
 		TestStandInADoctestCompilesOnlyWhereCompilingIsAllowed TestStandInABuildForANamedTargetGoesThroughAndRebuildsOnlyWhatChanged
 		TestStandInAWarmRepeatCompilesNothingAfterCargoCopiesAnExampleAgain TestStandInATimingsReportWrittenByTheTestsDoesNotRerunTheBuild
 		TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild TestStandInDebugInfoSplitOutOfTheBinariesDoesNotRerunTheBuild
 		TestStandInAChangedFeatureListIsNotCalledUnexpected TestStandInWhatShouldRebuildDoesAndIsNeverRefused
 		TestStandIn100CratesTwoRootsChangedTwentyRebuild TestStandInOnePassLintsWhileItCompiles
-		TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass TestCargoSampleAppFullQualification
+		TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass TestCargoSampleAppFullQualification
 		TestFixtureAppA26ConfigValidityAndIsolation TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
 		TestSampleASecondCommitForABusyWorkspaceQueuesAndRunsAfter TestSampleCodeRightsStepListBefore928dc407HasItsTestsRefused
 		TestSampleQualifiesColdThenTheSameAgainThenSixEdits
@@ -115,7 +119,7 @@ var alone = func() map[string]bool {
 		TestRebuildsACrateReadingGateCommitRebuildsOnEachCommitAndIsLetThrough
 		TestRebuildsWithoutTheStandInTheAuditAfterTheStepLetsItThroughToo TestRecoveryCargoRebuildsOnlyTheCrateThatChanged
 		TestRegressionADeletedProgramIsBuiltAgain TestReuseAClassBRecordIsReplacedWhenAnotherCommitBuilds
-		TestReuseAPackageOfOneCommitHoldsThatCommitsBinary`) {
+		TestReuseAPackageOfOneCommitHoldsThatCommitsBinary TestScaleAWideCrateWithDoctestsBuildsThroughTheGate`) {
 		names[name] = true
 	}
 	return names
@@ -167,6 +171,9 @@ func newBox(t *testing.T) *envBox {
 	// The tests' workspaces are tiny, and only a unit test is about memory: a workspace never measured
 	// is taken to need 2% of the machine here, not a quarter, so a runner short of memory still runs two at once.
 	b.env["GATE_UNKNOWN_MEMORY_SHARE"] = "0.02"
+	// Nor about disk, except one: a test's gate refuses only below 256 MB free, not 5 GB (11 December: a full
+	// run on a machine with 5 GB free had three tests refused by the floor).
+	b.env["GATE_DISK_FLOOR_MB"] = "256"
 	// Isolate from any live host Gate / Cargo configuration on the machine.
 	for _, clear := range []string{
 		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
@@ -275,7 +282,18 @@ func (b *envBox) writeConfig(cfg any) {
 		b.t.Fatalf("%s writes a step list with a Cargo command and runs with the other tests: add its name to `alone` in harness_test.go", b.t.Name())
 	}
 	b.write("gate.json", string(raw))
+	// A list that names a CI workflow gets one the gate can start, unless the test wrote its own.
+	if m, ok := cfg.(map[string]any); ok {
+		if ci, ok := m["ci"].(map[string]any); ok {
+			if wf, _ := ci["workflow"].(string); wf != "" && !exists(filepath.Join(b.repo, ".github", "workflows", wf)) {
+				b.write(".github/workflows/"+wf, startableWorkflow)
+			}
+		}
+	}
 }
+
+// startableWorkflow is a workflow the gate's `--to ci` can start: on request, with its three inputs.
+const startableWorkflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs: {}\n"
 
 func (b *envBox) commit(msg string) string {
 	b.t.Helper()

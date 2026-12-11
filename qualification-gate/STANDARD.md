@@ -42,7 +42,12 @@ A step is reused only while nothing it reads changes. With `reads: ["."]` a
 commit that changes only documents ran every step of every workspace again:
 2.3 s against 0.06 s. Every other request took 1 to 1.7 s longer. A shared
 library folder another workspace uses by path is named in that workspace's
-`reads` too.
+`reads` too. `gate-standard` follows what a build reads (11 December, G1): the
+crates of the workspace's Cargo root and its members, every crate they reach
+by `path`, every file `include_str!`/`include_bytes!` names, every path a build
+script watches, and a Tauri app's frontend and bundled files. Each is in the
+workspace's `reads` (or made by its setup), or the step passes on stale
+inputs.
 
 **S2. A setup step declares `reads` and `outputs`.** A setup step with no
 `reads` is keyed on the whole repository (the gate fails closed), so it runs on
@@ -50,10 +55,14 @@ every commit, rewrites its output, and the crate that embeds that output
 recompiles. Its `outputs` (for example `dist`) are kept when the gate's copy
 moves to another commit.
 
-**S3. A Tauri app, or any app whose Rust crate sits below the folder its
-frontend is built in: the workspace's `dir` is the frontend's folder, and each
-Cargo command names `--manifest-path src-tauri/Cargo.toml`.** The setup
-step's outputs are then inside the workspace's folder, as the gate requires.
+**S3. A Tauri app's inputs are made by its steps.** The frontend
+(`frontendDist`) is a setup step's output, or committed. A sidecar
+(`externalBin`) or resource the commit does not have is left out of `b` and
+`build` (each command sets `TAURI_CONFIG` to clear it) and made by a `package`
+step. The workspace's `dir` may be the frontend's folder, each Cargo command
+naming `--manifest-path src-tauri/Cargo.toml`, or `src-tauri` itself: a setup
+step's outputs may be above the workspace's folder, inside the repository
+(G2, 11 December).
 On the qualification app (`desk/`): an edit to the frontend ran its setup
 step and rebuilt the crate in 2.2 s, against 2.8 s under plain Cargo; a commit
 that touches nothing it reads runs nothing.
@@ -72,12 +81,14 @@ refuses any other profile.
 
 The test step runs what `b` compiled and compiles nothing (D3, G11). Leave out
 `--lib` in a workspace with no library. Doctests compile, so `cargo test --doc`
-is a `b` step if the app has any.
+is a `b` step if the app has any. Every Rust workspace has a lint (or
+`one_pass`), a `cargo test --no-run` and a tests step.
 
 **S6. A variable a build reads is named in the step list's `env`.** A step is
 given the machine's own variables (paths, home, proxy, certificates) and the
 ones named there, and nothing else from the shell that asked. Two machines and
-a CI runner then build the same thing.
+a CI runner then build the same thing. `gate-standard` reads `env!`,
+`option_env!` and a build script's `env::var` for names Cargo does not set.
 
 **S7. Nothing is compiled twice.** No `cargo check` in a workspace that runs
 clippy or a build: clippy checks every crate, dependencies included, and
@@ -112,6 +123,9 @@ the local compile passed for it in the same gate run, and it runs the
 commit's own `gate.json`: the checks that ran locally are the checks that run
 in CI.
 
+**C2. No other workflow compiles on a trigger of its own** (push, pull
+request, schedule). Every compile goes through the gate.
+
 ## 2. Cargo settings
 
 **P1. Cargo's default release profile, in every workspace of every app: no
@@ -125,7 +139,9 @@ workspace with a release profile of its own (only `codegen-units` differed)
 made the first build take 109.1 s against 95.9 s.
 
 **P2. One toolchain for every app on a machine, pinned in
-`rust-toolchain.toml`.** Units built by another compiler are not used either.
+`rust-toolchain.toml` to the exact release, 1.100.1, with the components
+`rustfmt` and `clippy`; every such file in the repository says the same. A
+repository with no Rust pins none.** Units built by another compiler are not used either.
 The release is the latest, 1.100.1 on 11 December 2026. The gate reads the
 build layout Cargo 1.100 introduced and the one before it, so an app still
 on 1.99 builds too; a gate built before 11 December does not share
@@ -140,7 +156,13 @@ is compiled once for each workspace.
 **P4. Crates several workspaces use ask for the same features where they
 can.** A dependency built with other features is another unit.
 
-**P5. No `[profile.dev]`, `[profile.test]` or custom profiles** (D7).
+**P5. No `[profile.dev]`, `[profile.test]` or custom profiles** (D7). P1 and
+P5 hold in every manifest the commit has, not only the step list's.
+
+**P6. A committed Cargo configuration (`.cargo/config.toml`) sets no
+`rustflags`, `rustdocflags` or profile.** What is compiled is the release
+profile and nothing else; the machine's own configuration is in the gate's
+keys (G5).
 
 ## 3. Build scripts
 
@@ -153,7 +175,9 @@ by the gate's job result, which names the commit.
 
 **B2. A build script watches only files of its own package and writes only
 into `OUT_DIR`.** A file generated into the source changes the commit, and the
-step fails for editing it.
+step fails for editing it. It downloads nothing, and it watches no path the
+commit does not have: Cargo then runs it, and compiles the crate again, on
+every build.
 
 ## 4. Tests
 
@@ -164,6 +188,9 @@ folder, never elsewhere in the build folder or the repository.**
 
 **R1. `Cargo.lock` is committed for every workspace**, and the lock check
 (`cargo metadata --locked --offline --no-deps`) is a check in the step list.
+
+**R3. Nothing names `target/release`.** The gate builds in its own folder; a
+script finds what was built through `CARGO_TARGET_DIR` or the step's outputs.
 
 **R2. What a check can find is found by a check** (G13, D1): `cargo fmt
 --check` and the lint and audit rules the app needs run as checks, before any

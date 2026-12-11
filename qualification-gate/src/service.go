@@ -76,6 +76,9 @@ func dispatchRequest(req M) M {
 			return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 		}
 		workspaces := stringsOf(req["workspaces"])
+		if refused := ciRefused(path, str(req, "commit")); wantCI && refused != nil {
+			return refused
+		}
 		lock := lockFor(path)
 		lock.Lock()
 		reply := pipelineRun(path, execTo, workspaces, str(req, "commit"))

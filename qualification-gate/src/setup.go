@@ -98,8 +98,15 @@ func markValid(mark M, key, cwd string, outputs []string) bool {
 	if mark == nil || str(mark, "key") != key {
 		return false
 	}
+	if len(outputs) == 0 {
+		// A step that declares no outputs is held to what it made (G10, 11 December): with nothing declared, the
+		// mark alone was taken as proof, and a made file removed or changed since was not seen.
+		made, _ := stringList(mark["produced"])
+		now := setupOutputs(cwd, made)
+		return len(now) == len(made) && reflect.DeepEqual(map[string]any(now), mark["made"])
+	}
 	now := setupOutputs(cwd, outputs)
-	return len(now) == len(outputs) && (len(now) == 0 || reflect.DeepEqual(map[string]any(now), mark["outputs"]))
+	return len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark["outputs"])
 }
 
 // setupKeys is one key per setup step. They go into the keys of the steps
@@ -158,7 +165,8 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 						made = append(made, name)
 					}
 				}
-				if err := writeJSON(mark, M{"key": keys[n], "reads": reads[n], "commit": sha, "outputs": outputs, "produced": made}); err != nil {
+				if err := writeJSON(mark, M{"key": keys[n], "reads": reads[n], "commit": sha, "outputs": outputs, "produced": made,
+					"made": setupOutputs(cwd, made)}); err != nil {
 					problem = "could not persist setup evidence: " + err.Error()
 				} else {
 					// A rerun with no declared outputs cannot prove that downstream

@@ -35,7 +35,7 @@ type mutation struct {
 		Old string `json:"old"`
 		New string `json:"new"`
 	} `json:"changes"`
-	Where  string   `json:"where"`  // "unit": tests of src; "e2e": tests of src/e2e
+	Where  string   `json:"where"`  // "unit": tests of src; "e2e": tests of src/e2e; "standard": of src/standard
 	Tests  []string `json:"tests"`  // any of them failing catches the mutation
 	Expect string   `json:"expect"` // words the failing test must say, where any failure would not do
 	Why    string   `json:"why"`
@@ -168,7 +168,7 @@ func classA(src string) bool {
 	say("go vet", err == nil, out)
 	// the tests there are, by where they are: a mutation that names one that has gone would never be caught
 	tests := map[string]string{}
-	for where, pattern := range map[string]string{"unit": "*_test.go", "e2e": filepath.Join("e2e", "*_test.go")} {
+	for where, pattern := range map[string]string{"unit": "*_test.go", "e2e": filepath.Join("e2e", "*_test.go"), "standard": filepath.Join("standard", "*_test.go")} {
 		files, _ := filepath.Glob(filepath.Join(src, pattern))
 		for _, file := range files {
 			raw, _ := os.ReadFile(file)
@@ -247,7 +247,7 @@ func caught(src string, m mutation) (verdict string, ok bool, detail string) {
 	if out, err := run(copySrc, "go", "build", "-o", filepath.Join(work, exe), "."); err != nil {
 		return "NO BUILD", false, out
 	}
-	pkg := map[string]string{"unit": ".", "e2e": "./e2e"}[m.Where]
+	pkg := map[string]string{"unit": ".", "e2e": "./e2e", "standard": "./standard"}[m.Where]
 	if pkg == "" {
 		return "NOT CAUGHT", false, "it does not say where its tests are (unit or e2e)"
 	}

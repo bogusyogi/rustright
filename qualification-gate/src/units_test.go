@@ -2069,3 +2069,40 @@ func TestAResponseFileIsReadBeforeTheToolIsChosen(t *testing.T) {
 		}
 	}
 }
+
+// G2: a workspace's setup outputs may be above its folder, never outside the repository; no other step's may.
+func TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository(t *testing.T) {
+	list := func(out string) string {
+		return `{"checks":[{"id":"c","cmd":"true","reads":["app"]}],"workspaces":[{"id":"w","dir":"app/src-tauri","reads":["app"],` +
+			`"setup":[{"cmd":"true","reads":["app"],"outputs":["` + out + `"]}],"b":["true"]}]}`
+	}
+	if _, err := parseConfig(list("../dist"), "gate.json"); err != nil {
+		t.Fatalf("an output above the folder was refused: %v", err)
+	}
+	for _, out := range []string{"../../../dist", "/tmp/dist", "C:/dist"} {
+		if _, err := parseConfig(list(out), "gate.json"); err == nil {
+			t.Errorf("%s was taken as a setup output", out)
+		}
+	}
+	if _, err := parseConfig(`{"setup":[{"cmd":"true","reads":["x"],"outputs":["../x"]}],"checks":[{"id":"c","cmd":"true","reads":["x"]}],"workspaces":[{"id":"w","dir":".","reads":["x"],"b":["true"]}]}`, "gate.json"); err == nil {
+		t.Error("the repository's own setup took an output above its root")
+	}
+}
+
+// G3: the programs a step command starts by name.
+func TestTheProgramsAStepNames(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"cargo deny check": "cargo cargo-deny",
+		"cargo +1.100.1 clippy --workspace -- -D warnings":                 "cargo",
+		"cd frontend && npm ci && npm run build":                           "npm npm",
+		"RUSTFLAGS=-Dwarnings cargo nextest run | tee x":                   "cargo cargo-nextest tee",
+		"./scripts/check.sh && ruff check .":                               "ruff",
+		`"C:\tools\x.exe" --y; echo done`:                                  "",
+		"cargo.exe tauri build":                                            "cargo.exe cargo-tauri",
+		`node -e "const a=1; if(a||b) process.exit(1); x | y" && npm test`: "node npm",
+	} {
+		if got := strings.Join(programsOf(cmd), " "); got != want {
+			t.Errorf("%q names %q, not %q", cmd, got, want)
+		}
+	}
+}

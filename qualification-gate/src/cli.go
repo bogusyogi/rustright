@@ -57,7 +57,7 @@ compiles, one workspace at a time.
   gate broker             run the broker (always on)
   gate ci [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           run one request to its end in this process, with its own GATE_HOME
-  gate doctor             show the setup
+  gate doctor [repo]      show the setup; with a repository, whether its steps can run here
   gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
                           stored results, and workspaces not built in that time
   gate standin install|block|unblock|status
@@ -602,6 +602,15 @@ func cmdCI(args []string) int {
 	}
 	watchStopSignals() // before Class A: a check this process has running is ended with it
 	endOnStop = true
+	if refused := ciRefused(pathArg(a.pos), a.one("commit", "")); wantCI && refused != nil {
+		if a.flag["json"] {
+			refused["final"] = "refused"
+			printJSON(refused)
+		} else {
+			fmt.Printf("refused: %s\nNothing ran: CI could not be started for this commit.\n", str(refused, "error"))
+		}
+		return exitFailed
+	}
 	reply := pipelineRun(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""))
 	if wantCI {
 		reply["to"] = "ci"
@@ -700,8 +709,11 @@ func sayDispatch(quiet bool, status, workflow, reason string) {
 	}
 }
 
-func cmdDoctor() int {
+func cmdDoctor(args []string) int {
 	ensureHome()
+	if len(args) == 1 {
+		return doctorRepo(args[0])
+	}
 	budget := cargoBudget(false)
 	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   budget: %v, shared via one token pool\n",
 		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"])
@@ -737,6 +749,43 @@ func cmdDoctor() int {
 		fmt.Printf("this program: %s\n", self)
 	}
 	return exitOK
+}
+
+// doctorRepo is `gate doctor <repo>`: whether the step list at the repository's HEAD can run on this machine,
+// every stage: its context, and the programs its steps name.
+func doctorRepo(path string) int {
+	repo, err := toplevel(path)
+	if err != nil {
+		eprint("gate doctor: " + err.Error())
+		return exitUsage
+	}
+	sha, err := resolveRev(repo, "HEAD")
+	if err != nil {
+		eprint("gate doctor: " + err.Error())
+		return exitUsage
+	}
+	cfg, source, err := resolveConfig(repo, sha)
+	if err != nil {
+		fmt.Printf("%s at %s: the step list cannot be read: %v\n", repo, sha[:12], err)
+		return exitFailed
+	}
+	fmt.Printf("%s at %s, steps from %s\n", repo, sha[:12], source)
+	code := exitOK
+	if err := cfg.checkContext(); err != nil {
+		fmt.Printf("context: %v\n", err)
+		code = exitFailed
+	}
+	missing := cfg.missingPrograms("package", nil)
+	for _, m := range missing {
+		fmt.Println("missing: " + m)
+	}
+	if len(missing) > 0 {
+		code = exitFailed
+	}
+	if code == exitOK {
+		fmt.Println("every program the steps name is here, and the machine's context can be read")
+	}
+	return code
 }
 
 // cmdStandin installs the compiler stand-in, and switches the refusal of
@@ -855,7 +904,7 @@ func cliMain(args []string) int {
 	case "ci":
 		return cmdCI(rest)
 	case "doctor":
-		return cmdDoctor()
+		return cmdDoctor(rest)
 	case "trim":
 		return cmdTrim(rest)
 	case "standin":

@@ -97,6 +97,53 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 	return cfg.CI.Workflow, cfg.CI.Ref, nil
 }
 
+// ciStartable says why the commit's CI workflow cannot be started with the gate's three inputs, or "". It is
+// asked before Class A, so a `--to ci` that could never start CI stops at once and not after the whole local
+// build (the desktop's matrix, 11 December: RightKit's ci.yml takes no expected_tree; SwiftRight's cannot be
+// started on request at all).
+func ciStartable(repo, sha string) string {
+	wf, _, err := dispatchWorkflow(repo, sha)
+	if err != nil {
+		return err.Error()
+	}
+	text, ok := readCommitFile(repo, sha, ".github/workflows/"+wf)
+	if !ok {
+		return fmt.Sprintf("the CI workflow .github/workflows/%s is not in this commit", wf)
+	}
+	var missing []string
+	if !regexp.MustCompile(`(?m)^\s*workflow_dispatch\s*:`).MatchString(text) && !regexp.MustCompile(`(?m)^on:.*\bworkflow_dispatch\b`).MatchString(text) {
+		missing = append(missing, "a workflow_dispatch trigger")
+	}
+	for _, input := range []string{"expected_sha", "expected_tree", "request_id"} {
+		if !regexp.MustCompile(`(?m)^\s+` + input + `\s*:`).MatchString(text) {
+			missing = append(missing, "the input "+input)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it lacks %s", wf, strings.Join(missing, ", "))
+	}
+	return ""
+}
+
+// ciRefused is the reply for a `--to ci` request whose CI could not be started, or nil.
+func ciRefused(path, rev string) M {
+	repo, err := toplevel(path)
+	if err != nil {
+		return nil
+	}
+	sha, err := headOf(repo)
+	if rev != "" {
+		sha, err = resolveRev(repo, rev)
+	}
+	if err != nil {
+		return nil
+	}
+	if why := ciStartable(repo, sha); why != "" {
+		return M{"status": "refused", "to": "ci", "repo": repo, "commit": sha, "jobs": []M{}, "error": why}
+	}
+	return nil
+}
+
 func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	rkey, err := repoKey(repo)
 	if err != nil {

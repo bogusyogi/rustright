@@ -6,10 +6,11 @@ name: Consolidated Gate qualification
 #
 # The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
 # repositories, which is how it is known to build exactly what it should), and every mutation. Each is dealt over
-# several machines that run at once: seven Windows machines, four Macs and six Linux ones. Every test, seed and
+# several machines that run at once: seven Windows machines, three Macs and six Linux ones. Every test, seed and
 # mutation still runs once on each system it ran on before; what changed on 11 December 2026 is how many machines
 # share them. (One machine a system took 45 to 65 minutes; five and then six machines, 16 to 24. Five Macs at
-# once was once too many: GitHub cancelled the ones it could not place within fifteen minutes. Four are asked.)
+# once was once too many, and four on 11 December: GitHub cancelled the ones it could not place within fifteen
+# minutes. Three are asked.)
 #
 # The race with plain Cargo is not here. It established that the gate is faster (QUALIFICATION-CLAUDE.md: 142 of
 # 144 requests over four runs, about twice as fast over the series) and left this workflow on 11 December 2026,
@@ -53,9 +54,8 @@ jobs:
           - {os: windows-latest, part: lab, seeds: 7-9}
           - {os: windows-latest, part: lab, seeds: 10-12}
           - {os: macos-latest, part: tests, of: 1/1}
-          - {os: macos-latest, part: lab, seeds: 1-4}
-          - {os: macos-latest, part: lab, seeds: 5-8}
-          - {os: macos-latest, part: lab, seeds: 9-12}
+          - {os: macos-latest, part: lab, seeds: 1-6}
+          - {os: macos-latest, part: lab, seeds: 7-12}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     defaults:

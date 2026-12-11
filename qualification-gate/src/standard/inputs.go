@@ -1,0 +1,305 @@
+package main
+
+// What a workspace's build reads, against what its step list says it reads (G1 and G7, 11 December). Found in the
+// committed files, without compiling: the static sweep of the apps found eight that fail at or before their first
+// compile through the gate, and five that pass on stale inputs, for these reasons.
+
+import (
+	"encoding/json"
+	"path"
+	"regexp"
+	"strings"
+)
+
+var (
+	pathValue    = regexp.MustCompile(`\bpath\s*=\s*"([^"]+)"`)
+	included     = regexp.MustCompile(`\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"`)
+	rerunPath    = regexp.MustCompile(`cargo::?rerun-if-changed=([^"{}\s)]+|\{[A-Za-z_][A-Za-z0-9_]*\})`)
+	strConst     = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*"([^"]+)"`)
+	compileEnv   = regexp.MustCompile(`\b(?:option_)?env!\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"`)
+	scriptEnv    = regexp.MustCompile(`\benv::var(?:_os)?\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"|rerun-if-env-changed=([A-Za-z_][A-Za-z0-9_]*)`)
+	fetches      = regexp.MustCompile(`\b(?:reqwest|ureq|attohttpc|curl|hyper)::|Command::new\(\s*"(?:curl|wget)(?:\.exe)?"`)
+	writesFiles  = regexp.MustCompile(`\bfs::(?:write|copy|create_dir_all|rename)\b|\bFile::create\b|\bOpenOptions\b`)
+	targetFolder = regexp.MustCompile(`\btarget[/\\]+release\b`)
+	memberList   = regexp.MustCompile(`(?s)\bmembers\s*=\s*\[(.*?)\]`)
+	quoted       = regexp.MustCompile(`"([^"]+)"`)
+	// Set by Cargo for every compile and build script, or given to every step by the gate (run.go, machineEnv);
+	// GATE_COMMIT is B1's.
+	cargoSets    = regexp.MustCompile(`^(CARGO|CARGO_.*|OUT_DIR|TARGET|HOST|NUM_JOBS|OPT_LEVEL|DEBUG|PROFILE|RUSTC|RUSTC_.*|RUSTDOC|DEP_.*|DOCS_RS|GATE_COMMIT)$`)
+	machineGives = strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR TMP TEMP " +
+		"RUSTUP_HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_RUNTIME_DIR SYSTEMROOT SYSTEMDRIVE WINDIR " +
+		"USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA COMPUTERNAME OS NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE")
+	scripted = map[string]bool{".sh": true, ".bash": true, ".ps1": true, ".psm1": true, ".cmd": true, ".bat": true,
+		".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".py": true, ".rs": true, ".yml": true, ".yaml": true, ".json": true}
+)
+
+// under is whether p is the folder or file r, or inside it (paths from the repository's root).
+func under(p, r string) bool {
+	r = strings.Trim(path.Clean(r), "/")
+	return r == "." || r == "" || p == r || strings.HasPrefix(p, r+"/")
+}
+
+// owner is the crate a file is part of: the nearest folder above it with a manifest.
+func owner(f string, files map[string]bool) string {
+	for d := path.Dir(f); ; d = path.Dir(d) {
+		if files[path.Join(d, "Cargo.toml")] {
+			return strings.TrimPrefix(d, "./")
+		}
+		if d == "." || d == "/" {
+			return "-"
+		}
+	}
+}
+
+func coveredBy(p string, reads []string) bool {
+	for _, r := range reads {
+		if under(p, r) {
+			return true
+		}
+	}
+	return false
+}
+
+type tauriConf struct {
+	Build struct {
+		FrontendDist string `json:"frontendDist"`
+		DistDir      string `json:"distDir"`
+	} `json:"build"`
+	Bundle tauriBundle `json:"bundle"`
+	Tauri  struct {
+		Bundle tauriBundle `json:"bundle"`
+	} `json:"tauri"`
+}
+
+type tauriBundle struct {
+	ExternalBin []string        `json:"externalBin"`
+	Resources   json.RawMessage `json:"resources"`
+}
+
+// resources is a Tauri bundle's resources, as a list or as a map from source to destination.
+func (b tauriBundle) resources() []string {
+	var list []string
+	if json.Unmarshal(b.Resources, &list) == nil {
+		return list
+	}
+	var table map[string]string
+	_ = json.Unmarshal(b.Resources, &table)
+	for from := range table {
+		list = append(list, from)
+	}
+	return list
+}
+
+func inputs(steps stepList, files map[string]bool, read func(string) string, say func(rule, format string, args ...any)) {
+	committed := func(p string) bool {
+		for f := range files {
+			if under(f, p) {
+				return true
+			}
+		}
+		return false
+	}
+	declared := map[string]bool{}
+	for _, name := range append(steps.Env, machineGives...) {
+		declared[strings.ToUpper(name)] = true
+	}
+	for _, ws := range steps.Workspaces {
+		dir := strings.Trim(path.Clean("/"+ws.Dir), "/")
+		var made []string // what the workspace's setup steps make, from the repository's root
+		var commands []string
+		for _, raw := range ws.Setup {
+			for _, out := range stepOf(raw).Outputs {
+				made = append(made, strings.TrimPrefix(path.Join(dir, out), "/"))
+			}
+		}
+		compileSteps := func(list []json.RawMessage) (cmds []string) {
+			for _, raw := range list {
+				cmds = append(cmds, stepOf(raw).Cmd)
+			}
+			return cmds
+		}
+		b, build := compileSteps(ws.B), compileSteps(ws.Build)
+		commands = append(append(append(commands, b...), build...), compileSteps(ws.Tests)...)
+		inline := strings.Join(commands, "\n")
+		reads := append(append([]string{}, ws.Reads...), made...)
+
+		// The crates the workspace compiles: its Cargo root (in its folder or one below, as R1 looks), that root's
+		// members, and every crate those reach by path. Another Cargo root under the folder is not one of them.
+		var crates []string
+		seen := map[string]bool{}
+		visit := func(crate string) {
+			if crate = strings.TrimPrefix(path.Clean(crate), "./"); !seen[crate] && files[path.Join(crate, "Cargo.toml")] {
+				seen[crate] = true
+				crates = append(crates, crate)
+			}
+		}
+		if root := path.Join(dir, "Cargo.toml"); files[root] {
+			visit(path.Dir(root))
+		} else { // a Tauri app laid out as S3 says: the frontend's folder, the Cargo root in src-tauri below it
+			for f := range files {
+				if path.Base(f) == "Cargo.toml" && path.Dir(path.Dir(f)) == path.Clean(dir) && strings.Contains(read(f), "[workspace]") {
+					visit(path.Dir(f))
+				}
+			}
+		}
+		for i := 0; i < len(crates); i++ {
+			crate := crates[i]
+			text := read(path.Join(crate, "Cargo.toml"))
+			// A crate is read whole; a root with no package of its own (a virtual manifest), and a package at the
+			// repository's root, by their manifest and sources.
+			need := []string{crate}
+			if crate == "." || !strings.Contains(text, "[package]") {
+				need = []string{path.Join(crate, "Cargo.toml")}
+				if strings.Contains(text, "[package]") {
+					need = append(need, path.Join(crate, "src"))
+				}
+			}
+			for _, n := range need {
+				if !coveredBy(n, reads) {
+					say("S1", "workspace %s compiles %s, and its 'reads' do not name it", ws.ID, n)
+				}
+			}
+			if m := memberList.FindStringSubmatch(text); m != nil {
+				for _, pattern := range quoted.FindAllStringSubmatch(m[1], -1) {
+					for f := range files {
+						if ok, _ := path.Match(path.Join(crate, pattern[1], "Cargo.toml"), f); ok {
+							visit(path.Dir(f))
+						}
+					}
+				}
+			}
+			for _, m := range pathValue.FindAllStringSubmatch(text, -1) {
+				if strings.HasSuffix(m[1], ".rs") { // a target's source, inside the crate
+					continue
+				}
+				target := path.Join(crate, m[1])
+				if target == ".." || strings.HasPrefix(target, "../") {
+					say("S1", "workspace %s: %s/Cargo.toml reads %s, outside the repository", ws.ID, crate, m[1])
+					continue
+				}
+				if !coveredBy(target, reads) {
+					say("S1", "workspace %s: %s/Cargo.toml reads %s, and the workspace's 'reads' do not name it", ws.ID, crate, target)
+				}
+				visit(target)
+			}
+		}
+		if len(crates) > 0 {
+			if !(ws.OnePass || cargoClippy.MatchString(strings.Join(b, "\n"))) || !strings.Contains(strings.Join(b, "\n"), "--no-run") || len(ws.Tests) == 0 {
+				say("S5", "workspace %s: 'b' lints and compiles the tests, and 'tests' runs them (a lint, a `cargo test --no-run`, a tests step)", ws.ID)
+			}
+		}
+
+		for _, crate := range crates {
+			for _, f := range sorted(files) {
+				if owner(f, files) != crate {
+					continue
+				}
+				text := ""
+				if strings.HasSuffix(f, ".rs") || path.Base(f) == "tauri.conf.json" {
+					text = read(f)
+				}
+				if strings.HasSuffix(f, ".rs") {
+					for _, m := range included.FindAllStringSubmatch(text, -1) {
+						if target := path.Join(path.Dir(f), m[1]); !coveredBy(target, reads) {
+							say("S1", "workspace %s: %s includes %s, and the workspace's 'reads' do not name it", ws.ID, f, target)
+						}
+					}
+					names := compileEnv.FindAllStringSubmatch(text, -1)
+					if path.Base(f) == "build.rs" {
+						names = append(names, scriptEnv.FindAllStringSubmatch(text, -1)...)
+					}
+					for _, m := range names {
+						name := strings.Join(m[1:], "")
+						if !cargoSets.MatchString(name) && !declared[strings.ToUpper(name)] && !strings.Contains(inline, name+"=") {
+							say("S6", "workspace %s: %s reads the variable %s, which the step list's 'env' does not name", ws.ID, f, name)
+						}
+					}
+				}
+				if path.Base(f) == "build.rs" {
+					consts := map[string]string{}
+					for _, c := range strConst.FindAllStringSubmatch(text, -1) {
+						consts[c[1]] = c[2]
+					}
+					for _, m := range rerunPath.FindAllStringSubmatch(text, -1) {
+						watched := m[1]
+						if strings.HasPrefix(watched, "{") { // a constant of the script's: ViewRight's ACTIVE_DEV_CONFIG
+							if watched = consts[strings.Trim(watched, "{}")]; watched == "" {
+								continue
+							}
+						}
+						target := path.Join(path.Dir(f), watched)
+						switch {
+						case target == ".git" || strings.HasPrefix(target, ".git/"): // B1's
+						case !committed(target) && !coveredBy(target, made):
+							say("B2", "%s watches %s, which the commit does not have: the crate compiles again on every build", f, target)
+						case !coveredBy(target, reads):
+							say("S1", "workspace %s: %s watches %s, and the workspace's 'reads' do not name it", ws.ID, f, target)
+						}
+					}
+					if fetches.MatchString(text) {
+						say("B2", "%s downloads: a build reads only the commit and its locked dependencies", f)
+					}
+					if writesFiles.MatchString(text) && !strings.Contains(text, "OUT_DIR") {
+						say("B2", "%s writes files and never names OUT_DIR: it writes into the source", f)
+					}
+				}
+				if path.Base(f) == "tauri.conf.json" {
+					tauri(ws.ID, f, text, reads, made, b, build, len(ws.Package) > 0, committed, say)
+				}
+			}
+		}
+	}
+
+	// R3: nothing names Cargo's own build folder: the gate's is elsewhere, and a script that looks there finds
+	// nothing, or an old build.
+	for _, f := range sorted(files) {
+		data := path.Ext(f) == ".json" && path.Base(f) != "package.json" && !strings.HasPrefix(path.Base(f), "tauri")
+		if scripted[path.Ext(f)] && !data && targetFolder.MatchString(read(f)) {
+			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", f)
+		}
+	}
+}
+
+// tauri holds a Tauri app's configuration to what its steps make: the frontend a setup step makes (or the commit
+// has), and sidecars and resources the commit has or that b and build leave out (TAURI_CONFIG) for a package step.
+func tauri(ws, conf, text string, reads, made, b, build []string, packaged bool, committed func(string) bool,
+	say func(rule, format string, args ...any)) {
+	var c tauriConf
+	if json.Unmarshal([]byte(text), &c) != nil {
+		say("S3", "%s cannot be read", conf)
+		return
+	}
+	base := path.Dir(conf)
+	dist := c.Build.FrontendDist + c.Build.DistDir
+	if dist != "" && !strings.Contains(dist, "://") {
+		target := path.Join(base, dist)
+		if !committed(target) && !coveredBy(target, made) {
+			say("S3", "workspace %s: %s builds the frontend %s, which the commit does not have and no setup step makes", ws, conf, target)
+		} else if !coveredBy(target, reads) {
+			say("S1", "workspace %s: %s builds the frontend %s, and the workspace's 'reads' do not name it", ws, conf, target)
+		}
+	}
+	bundle := c.Bundle
+	if len(bundle.ExternalBin) == 0 && len(bundle.resources()) == 0 {
+		bundle = c.Tauri.Bundle
+	}
+	cleared := func(cmds []string) bool {
+		for _, cmd := range cmds {
+			if !strings.Contains(cmd, "TAURI_CONFIG") {
+				return false
+			}
+		}
+		return true
+	}
+	for _, entry := range append(append([]string{}, bundle.ExternalBin...), bundle.resources()...) {
+		target := path.Join(base, strings.SplitN(entry, "*", 2)[0])
+		if committed(target) || coveredBy(target, made) {
+			if !coveredBy(target, reads) {
+				say("S1", "workspace %s: %s bundles %s, and the workspace's 'reads' do not name it", ws, conf, target)
+			}
+		} else if !cleared(b) || !cleared(build) || !packaged {
+			say("S3", "workspace %s: %s bundles %s, which no step before packaging has: b and build leave it out "+
+				"(TAURI_CONFIG) and a package step makes it", ws, conf, target)
+		}
+	}
+}

@@ -390,6 +390,11 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	if err := cfg.checkContext(); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
+	if missing := cfg.missingPrograms(to, only); len(missing) > 0 {
+		out["status"] = "error"
+		out["error"] = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
+		return out
+	}
 	rkey, err := repoKey(repo)
 	if err != nil {
 		return stop("could not name the repository", err)

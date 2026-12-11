@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -97,6 +98,8 @@ type Config struct {
 	repo, sha    string      // where the list came from; unset for a list that was only parsed
 	ctxMu        sync.Mutex
 	ctxFor       map[string]Context
+	ctxErr       map[string]error  // a folder whose context could not be made: the request stops (checkContext)
+	said         map[string]string // what each tool answered in this request, by command, folder and environment
 }
 
 // CI is the repository's CI, which `--to ci` starts for a commit that has just passed Class A and its local
@@ -119,6 +122,25 @@ func (c *Config) workspace(id string) *Workspace {
 type ConfigError struct{ Problems []string }
 
 func (e *ConfigError) Error() string { return strings.Join(e.Problems, "; ") }
+
+// insideRepo refuses a setup output that, from the workspace's folder, leaves the repository.
+func insideRepo(steps []Step, dir, where string, problems *[]string) []Step {
+	for i, step := range steps {
+		for _, out := range step.Outputs {
+			if full := path.Clean(path.Join(filepath.ToSlash(dir), filepath.ToSlash(out))); full == ".." || strings.HasPrefix(full, "../") {
+				*problems = append(*problems, fmt.Sprintf("%s[%d]: output %q is outside the repository", where, i, out))
+			}
+		}
+	}
+	return steps
+}
+
+// relativePath is a path that names no root or drive; it may climb with "..".
+func relativePath(v any) bool {
+	path, ok := v.(string)
+	norm := strings.ReplaceAll(path, "\\", "/")
+	return ok && path != "" && !strings.HasPrefix(norm, "/") && !(len(norm) > 1 && norm[1] == ':')
+}
 
 func badPath(v any) bool {
 	path, ok := v.(string)
@@ -204,8 +226,11 @@ func parseSteps(raw any, where string, problems *[]string) []Step {
 		if rawOut := obj["outputs"]; truthy(rawOut) {
 			outList, ok := rawOut.([]any)
 			bad := !ok
+			// A workspace's setup outputs are from its folder, and may be above it: a Tauri app's frontend sits
+			// above src-tauri (G2, 11 December); the workspace's parse holds them inside the repository.
+			setup := strings.HasSuffix(where, ".setup")
 			for _, o := range outList {
-				if badPath(o) {
+				if badPath(o) && !(setup && relativePath(o)) {
 					bad = true
 				}
 			}
@@ -399,7 +424,7 @@ func parseConfig(text, name string) (*Config, error) {
 			ID: id, Dir: dir, OnePass: item["one_pass"] == true,
 			Reads:    parseReads(item["reads"], where, &problems),
 			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
-			Setup:    parseSteps(item["setup"], where+".setup", &problems),
+			Setup:    insideRepo(parseSteps(item["setup"], where+".setup", &problems), dir, where+".setup", &problems),
 			B:        b,
 			Build:    parseSteps(item["build"], where+".build", &problems),
 			Package:  parseSteps(item["package"], where+".package", &problems),
@@ -471,24 +496,29 @@ type Context struct {
 	Env          [][]any     `json:"env"`
 	Repo         string      `json:"repo,omitempty"`
 	Toolchain    []string    `json:"toolchain,omitempty"`
+	Cargo        string      `json:"cargo,omitempty"` // the machine's own Cargo configuration (machineCargo)
 }
 
-var said sync.Map // for this process: what each tool answered, by command, folder and environment
-
 // fingerprint is what a command such as `rustc --version` prints, run in
-// folder where with env, as a step there would run it. Asked once a process,
-// so a tool changed between two requests is seen by the second.
-func fingerprint(c *exec.Cmd, where string, env []string) string {
-	id := digestOf([]any{c.Args, where, env})
-	if known, ok := said.Load(id); ok {
-		return known.(string)
+// folder where with env, as a step there would run it. Asked once a request
+// (the caller holds ctxMu), so a tool changed between two requests is seen by
+// the second: the service lives for days (rustright#15, the B11 review).
+func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
+	sorted := slices.Clone(env)
+	slices.Sort(sorted)
+	id := digestOf([]any{cmd.Args, where, sorted})
+	if known, ok := c.said[id]; ok {
+		return known
 	}
 	value := "error:could not run"
-	c.Dir, c.Env = where, env
-	if code, out, ok := capture(c, 30*time.Second); ok {
+	cmd.Dir, cmd.Env = where, env
+	if code, out, ok := capture(cmd, 30*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
-	said.Store(id, value)
+	if c.said == nil {
+		c.said = map[string]string{}
+	}
+	c.said[id] = value
 	return value
 }
 
@@ -504,14 +534,25 @@ func (c *Config) context(dir string) Context {
 	where, env := "", stepEnv(c.Env).list()
 	if c.repo != "" {
 		pin := ""
-		where, pin = c.toolchainDir(dir)
-		ctx.Repo, _ = repoKey(c.repo)
+		var err, keyErr error
+		where, pin, err = c.toolchainDir(dir)
+		if err == nil && pin != "" {
+			err = installPinned(where, env)
+		}
+		ctx.Repo, keyErr = repoKey(c.repo)
+		if err = errors.Join(err, keyErr); err != nil { // keyed as no repository, or on the machine's default toolchain
+			if c.ctxErr == nil {
+				c.ctxErr = map[string]error{}
+			}
+			c.ctxErr[dir] = err
+		}
 		// rustup is not to fetch a toolchain for a question: one that is not there says so, at once.
-		ctx.Toolchain = []string{pin, fingerprint(exec.Command("rustc", "-vV"), where, append(env, "RUSTUP_AUTO_INSTALL=0"))}
+		ctx.Toolchain = []string{pin, c.fingerprint(exec.Command("rustc", "-vV"), where, append(env, "RUSTUP_AUTO_INSTALL=0"))}
 	}
 	for _, cmd := range c.Fingerprints {
-		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(shellCommand(cmd), where, env)})
+		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, c.fingerprint(shellCommand(cmd), where, env)})
 	}
+	ctx.Cargo = machineCargo()
 	for _, name := range c.Env {
 		if value, set := os.LookupEnv(name); set {
 			ctx.Env = append(ctx.Env, []any{name, value})
@@ -530,27 +571,107 @@ func (c *Config) context(dir string) Context {
 // toolchain file nearest to dir, looking from dir up to the root as rustup
 // does, and that file's text: a tool started there is the one a step in dir
 // is given. With no such file it is an empty folder and the machine's default.
-func (c *Config) toolchainDir(dir string) (where, pin string) {
+// The copy is written once (the folder is named by its content), and a copy that cannot be made is an error:
+// rustc asked elsewhere would answer for the machine's default toolchain under the commit's pin.
+func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 	for d := dir; ; d = path.Dir(d) {
 		for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
 			if text, ok := readCommitFile(c.repo, c.sha, path.Join(d, name)); ok {
 				where = p("state", "toolchains", digestOf([]string{name, text})[:16])
-				_ = writeBytes(filepath.Join(where, name), []byte(text))
-				return where, name + "\x00" + text
+				if readText(filepath.Join(where, name)) != text {
+					err = writeBytes(filepath.Join(where, name), []byte(text))
+				}
+				return where, name + "\x00" + text, either(err == nil, nil, fmt.Errorf("the toolchain file %s could not be copied: %v", path.Join(d, name), err))
 			}
 		}
 		if d == "." || d == "/" {
 			where = p("state", "toolchains", "none")
-			_ = os.MkdirAll(where, 0o755)
-			return where, ""
+			return where, "", os.MkdirAll(where, 0o755)
 		}
 	}
 }
 
+// machineCargo is what the machine's own Cargo configuration says, for every step's key: a linker or flags set
+// there change what is compiled (the Dell, 11 December: turning lld-link on kept old results; the tests then found
+// everything stale, tried to compile and were refused). Cargo reads the file in its home and one in every folder
+// above the one it runs in, here the gate's home and its parents. The gate's own block (`gate standin block`) is
+// left out: it changes nothing that is compiled.
+func machineCargo() string {
+	var files []string
+	cargoHome := filepath.Dir(cargoConfig())
+	files = append(files, filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config"))
+	for d := home(); ; d = filepath.Dir(d) {
+		files = append(files, filepath.Join(d, ".cargo", "config.toml"), filepath.Join(d, ".cargo", "config"))
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	var parts []string
+	seen := map[string]bool{}
+	for _, f := range files {
+		if text := strings.TrimSpace(blockRe.ReplaceAllString(readText(f), "")); text != "" && !seen[f] {
+			seen[f] = true
+			parts = append(parts, f, text)
+		}
+	}
+	return either(len(parts) == 0, "", digestOf(parts))
+}
+
+// installPinned makes sure the toolchain a commit pins, with the components and targets its file names, is on
+// the machine, once for each file and machine. Steps run with RUSTUP_AUTO_INSTALL=0 (stepEnv): two Class A checks
+// under a pin not yet installed each had rustup download it at once, and one failed ("could not rename
+// downloaded file": HeardRight, 11 December). Here rustup is asked once, under one lock for the machine, as a step
+// would ask it, and the answer is kept.
+func installPinned(where string, env []string) error {
+	done := filepath.Join(where, ".installed")
+	if isFile(done) {
+		return nil
+	}
+	lock := &OsLock{path: p("state", "rustup.lock")}
+	for !lock.acquire() {
+		time.Sleep(200 * time.Millisecond)
+	}
+	defer lock.release()
+	if isFile(done) {
+		return nil
+	}
+	var allowed []string
+	for _, kv := range env {
+		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") {
+			allowed = append(allowed, kv)
+		}
+	}
+	cmd := exec.Command("rustc", "-vV")
+	cmd.Dir, cmd.Env = where, allowed
+	if code, out, ok := capture(cmd, 30*time.Minute); !ok || code != 0 {
+		return fmt.Errorf("the toolchain the commit pins could not be installed: in %s, `rustc -vV` with rustup allowed to install said %q; run `rustup toolchain install` there", where, strings.TrimSpace(out))
+	}
+	return writeBytes(done, []byte(fmt.Sprint(now())))
+}
+
+// checkContext stops a request whose context could not be made, or whose declared fingerprints fail, for the
+// repository's root or for any folder a check or workspace runs in: each may pin its own toolchain (B11 review).
 func (c *Config) checkContext() error {
-	for _, pair := range c.context(".").Fingerprints {
-		if !strings.HasPrefix(pair[1], "0:") {
-			return fmt.Errorf("fingerprint %q failed", pair[0])
+	dirs := []string{"."}
+	for _, check := range c.Checks {
+		dirs = append(dirs, check.Dir)
+	}
+	for _, ws := range c.Workspaces {
+		dirs = append(dirs, ws.Dir)
+	}
+	for _, dir := range dirs {
+		dir = cleanOrDot(dir)
+		ctx := c.context(dir)
+		c.ctxMu.Lock()
+		err := c.ctxErr[dir]
+		c.ctxMu.Unlock()
+		if err != nil {
+			return fmt.Errorf("%s: %v", dir, err)
+		}
+		for _, pair := range ctx.Fingerprints {
+			if !strings.HasPrefix(pair[1], "0:") {
+				return fmt.Errorf("fingerprint %q failed in %s", pair[0], dir)
+			}
 		}
 	}
 	return nil

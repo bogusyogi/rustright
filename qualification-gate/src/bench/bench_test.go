@@ -45,7 +45,7 @@ func TestTheAppIsWrittenTheSameEachTimeAtItsWeight(t *testing.T) {
 	}
 	a, b := t.TempDir(), t.TempDir()
 	for _, root := range []string{a, b} {
-		if err := writeApp(root, 6, "1.90.0"); err != nil {
+		if err := writeApp(root, 6, "1.100.1"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -63,7 +63,7 @@ func TestTheAppIsWrittenTheSameEachTimeAtItsWeight(t *testing.T) {
 	if tool := read(a, "tools/tool/src/main.rs"); strings.Count(tool, "pub struct Tool") != 2 {
 		t.Fatalf("the tool at weight 6 has %d record types, not 2", strings.Count(tool, "pub struct Tool"))
 	}
-	if pin := read(a, "rust-toolchain.toml"); !strings.Contains(pin, `channel = "1.90.0"`) || !strings.Contains(pin, `"clippy"`) {
+	if pin := read(a, "rust-toolchain.toml"); !strings.Contains(pin, `channel = "1.100.1"`) || !strings.Contains(pin, `"clippy"`) {
 		t.Fatalf("the toolchain is pinned with its components: %s", pin)
 	}
 }
@@ -72,7 +72,7 @@ func TestTheAppIsWrittenTheSameEachTimeAtItsWeight(t *testing.T) {
 // the one before in exactly the files it names.
 func TestAnEditRaisesOnlyTheFilesOwnNumber(t *testing.T) {
 	b := &bench{repo: t.TempDir()}
-	if err := writeApp(b.repo, 2, "1.90.0"); err != nil {
+	if err := writeApp(b.repo, 2, "1.100.1"); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(b.repo, "app", "crates", "core", "src", "lib.rs")
@@ -98,7 +98,7 @@ func TestTheQualificationAppMeetsTheAppStandardAndEachBreachIsNamed(t *testing.T
 	for breach, rule := range map[string]string{"": "", "reads-all": "S1", "setup-unread": "S2", "own-profile": "P1"} {
 		for _, onePass := range []bool{false, true} {
 			b := &bench{repo: filepath.Join(t.TempDir(), "qual"), breach: breach, onePass: onePass, steps: appSteps(onePass), shas: map[string]string{}}
-			if err := writeApp(b.repo, 2, "1.90.0"); err != nil {
+			if err := writeApp(b.repo, 2, "1.100.1"); err != nil {
 				t.Fatal(err)
 			}
 			b.broken()

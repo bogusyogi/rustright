@@ -218,6 +218,23 @@ func TestStandInAScriptCannotBuildAnotherProfile(t *testing.T) {
 	}
 }
 
+// G9, 11 December: a call that names no compiler first (as rustdoc is started, and as a response file is handed
+// over) was passed on once leased, its profile and folder unread. It is held to the same rule as any other.
+func TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile(t *testing.T) {
+	s := newStandinBox(t)
+	call := `"$RUSTDOC" --crate-name core_lib --edition 2021 --crate-type lib core/src/lib.rs --out-dir "$CARGO_TARGET_DIR/debug/deps"`
+	if runtime.GOOS == "windows" {
+		call = `"%RUSTDOC%" --crate-name core_lib --edition 2021 --crate-type lib core/src/lib.rs --out-dir "%CARGO_TARGET_DIR%\debug\deps"`
+	}
+	s.ws()["b"] = []any{call}
+	s.recommit("a call that names no compiler, into the dev profile's folder")
+	s.startServices()
+	code, result := s.attempt(t, "b")
+	if code != 1 || result["status"] != "fail" || !strings.Contains(lastStep(result)["tail"].(string), "only the release profile is built") {
+		t.Fatalf("an unnamed call into the dev profile: %d %v", code, result)
+	}
+}
+
 func TestStandInATestStepThatCompilesRustIsRefused(t *testing.T) {
 	// Contract: test binaries are compiled under the allowance; the test lane runs without compile capacity.
 	// The b step only checks, so a test step's `cargo build` must compile, and is refused.

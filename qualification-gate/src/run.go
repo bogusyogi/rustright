@@ -44,6 +44,10 @@ func stepEnv(declared []string) Env {
 		}
 		env[name] = value
 	}
+	// No step downloads a toolchain: the gate installs what a commit pins, once, before any step (installPinned).
+	if !keep["RUSTUP_AUTO_INSTALL"] {
+		env["RUSTUP_AUTO_INSTALL"] = "0"
+	}
 	for name, value := range env {
 		if strings.EqualFold(name, "PATH") && isDir(nativeDir()) {
 			env[name] = nativeDir() + string(os.PathListSeparator) + value // the native stand-ins come first

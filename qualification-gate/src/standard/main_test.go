@@ -53,7 +53,7 @@ func stepsAsTheStandardSays() map[string]any {
 func newApp(t *testing.T) *app {
 	t.Helper()
 	a := &app{t: t, repo: t.TempDir()}
-	a.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.90.0\"\n")
+	a.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
 	a.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/core\"]\n")
 	a.write("app/crates/core/Cargo.toml", "[package]\nname = \"core_types\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	a.write("app/crates/core/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
@@ -249,6 +249,8 @@ func TestABuildScriptThatWatchesTheCommit(t *testing.T) {
 	a.expect("[B1]", "a build script that watches .git/HEAD")
 	a.write("app/crates/core/build.rs", "fn main() {\n    println!(\"cargo:rustc-env=BUILD={}\", env!(\"GATE_COMMIT\"));\n}\n")
 	a.expect("[B1]", "a build script that reads GATE_COMMIT")
+	a.write("app/crates/core/build.rs", "fn git(a: &[&str]) { let _ = std::process::Command::new(\"git\").args(a).output(); }\nfn main() { git(&[]); }\n")
+	a.expect("[B1]", "a build script that runs git with words it builds (MailRight)")
 	a.write("app/crates/core/build.rs", "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n")
 	a.expect("[]", "a build script that watches only itself")
 }
@@ -318,4 +320,142 @@ func TestThisRepositorysOwnWorkflowIsOneOnlyTheGateStarts(t *testing.T) {
 	if len(on) != 1 || !on["workflow_dispatch"] || !inputs["expected_sha"] || !inputs["expected_tree"] || !inputs["request_id"] {
 		t.Fatalf("the repository's workflow is started by %v and takes %v", on, inputs)
 	}
+}
+
+// G4, 11 December: the pin is the one toolchain every app uses, with the components its checks run.
+func TestThePinIsTheOneToolchainWithItsComponents(t *testing.T) {
+	a := newApp(t)
+	a.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+	a.expect("[P2]", "another toolchain")
+	a.write("rust-toolchain.toml", "[toolchain]\nchannel = \"stable\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+	a.expect("[P2]", "a channel, not a version")
+	a.write("rust-toolchain.toml", "[toolchain]\nchannel = \""+toolchain+"\"\ncomponents = [\"rustfmt\"]\n")
+	a.expect("[P2]", "no clippy")
+	a = newApp(t)
+	a.write("tools/rust-toolchain.toml", "[toolchain]\nchannel = \"1.98.0\"\n")
+	a.expect("[P2]", "a second pin in a workspace's folder")
+	a = newApp(t)
+	a.remove("rust-toolchain.toml")
+	a.write("rust-toolchain", toolchain+"\n")
+	a.expect("[P2]", "the old pin file, which names no components")
+}
+
+// G4: a repository, or a workspace, with no Rust in it is not held to Cargo's rules.
+func TestARepositoryWithNoRustIsNotHeldToCargosRules(t *testing.T) {
+	a := &app{t: t, repo: t.TempDir()}
+	a.write("web/package.json", "{}\n")
+	a.write("gate.json", `{"checks":[{"id":"standard","standard":true}],"workspaces":[{"id":"web","dir":"web","reads":["web"],"b":["npm run lint"]}]}`+"\n")
+	if out, err := exec.Command("git", "init", "-q", a.repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	a.expect("[]", "a repository with no Rust")
+	a.write("web/Cargo.toml", "[package]\nname = \"w\"\nversion = \"0.1.0\"\n")
+	a.expect("[P2 R1 S5]", "Rust added with no pin, no lock and no lint or tests")
+}
+
+// G4: profiles in every manifest, flags in Cargo's configuration, and other workflows that compile.
+func TestProfilesAnywhereFlagsInCargosConfigurationAndWorkflowsThatCompile(t *testing.T) {
+	a := newApp(t)
+	a.write("probe/Cargo.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n[profile.release]\nlto = true\n")
+	a.expect("[P1]", "a profile in a manifest the step list does not name")
+	a = newApp(t)
+	a.write(".cargo/config.toml", "[build]\nrustflags = [\"-C\", \"target-cpu=native\"]\n")
+	a.expect("[P6]", "flags in Cargo's configuration")
+	a.write(".cargo/config.toml", "[profile.release]\ndebug = 1\n")
+	a.expect("[P6]", "a profile in Cargo's configuration")
+	a.write(".cargo/config.toml", "[net]\ngit-fetch-with-cli = true\n")
+	a.expect("[]", "Cargo's configuration with nothing that changes what is compiled")
+	a.write(".github/workflows/lint.yml", "on:\n  push:\njobs:\n  a:\n    steps:\n      - run: cargo clippy --release\n")
+	a.expect("[C2]", "a workflow a push starts that compiles")
+	a.write(".github/workflows/lint.yml", "on:\n  workflow_dispatch:\njobs:\n  a:\n    steps:\n      - run: cargo clippy --release\n")
+	a.expect("[]", "a workflow only asked for")
+	a.write(".github/workflows/lint.yml", "on:\n  push:\njobs:\n  a:\n    steps:\n      - run: echo hello\n")
+	a.expect("[]", "a workflow a push starts that compiles nothing")
+}
+
+// G1, 11 December: what a build reads is named in its workspace's 'reads'. GenRight's reads left out src-tauri,
+// ViewRight's and MailRight's crates read ../legal and ../shared: each passed on stale inputs.
+func TestWhatABuildReadsIsInItsReads(t *testing.T) {
+	a := newApp(t)
+	a.write("shared/util/Cargo.toml", "[package]\nname = \"util\"\nversion = \"0.1.0\"\n")
+	a.add("app/crates/core/Cargo.toml", "\n[dependencies]\nutil = { path = \"../../../shared/util\" }\n")
+	a.expect("[S1]", "a path dependency outside the workspace's reads")
+	a.steps(func(cfg map[string]any) { workspace(cfg, 0)["reads"] = []string{"app", "shared"} })
+	a.expect("[]", "the path dependency named in reads")
+	a.write("shared/util/Cargo.toml", "[package]\nname = \"util\"\nversion = \"0.1.0\"\n\n[dependencies]\nmore = { path = \"../../legal\" }\n")
+	a.write("legal/Cargo.toml", "[package]\nname = \"more\"\nversion = \"0.1.0\"\n")
+	a.expect("[S1]", "a crate reached through another path dependency")
+
+	a = newApp(t)
+	a.write("app/crates/core/src/lib.rs", "pub const TERMS: &str = include_str!(\"../../../../legal/terms.txt\");\n")
+	a.write("legal/terms.txt", "terms\n")
+	a.expect("[S1]", "a file included from outside the reads")
+	a.write("app/crates/core/src/lib.rs", "pub const TERMS: &str = include_str!(\"../terms.txt\");\n")
+	a.expect("[]", "a file included from inside them")
+
+	// Another Cargo root under the workspace's folder (a probe with its own lock) is not compiled by it.
+	a.write("app/probe/Cargo.toml", "[workspace]\n\n[package]\nname = \"probe\"\nversion = \"0.1.0\"\n")
+	a.write("app/probe/src/main.rs", "const T: &str = include_str!(\"../../../legal/terms.txt\");\nfn main() {}\n")
+	a.expect("[]", "a Cargo root of its own inside the folder")
+	// A member the workspace's root names, outside its reads.
+	a.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/core\", \"../legal/*\"]\n")
+	a.write("legal/notice/Cargo.toml", "[package]\nname = \"notice\"\nversion = \"0.1.0\"\n")
+	a.expect("[S1]", "a member outside the reads")
+}
+
+// G7, 11 December: a build script's side effects, and the variables a build reads.
+func TestABuildScriptsSideEffectsAndTheVariablesABuildReads(t *testing.T) {
+	for _, c := range []struct{ script, want, when string }{
+		{"fn main() { println!(\"cargo:rerun-if-changed=../../.cache/tauri-dev/x\"); }\n", "[B2]", "a watched path the commit does not have (ViewRight)"},
+		{"fn main() { println!(\"cargo:rerun-if-changed=src/schema.sql\"); }\n", "[]", "a watched path the commit has"},
+		{"const DEV: &str = \"../../.cache/dev.json\";\nfn main() { println!(\"cargo:rerun-if-changed={DEV}\"); }\n", "[B2]", "a watched path named by a constant (ViewRight)"},
+		{"fn main() { let _ = ureq::get(\"https://x/model.onnx\"); }\n", "[B2]", "a download (MailRight)"},
+		{"fn main() { std::fs::write(\"src/gen.rs\", \"\").unwrap(); }\n", "[B2]", "a write into the source"},
+		{"fn main() { let o = std::env::var(\"OUT_DIR\").unwrap(); std::fs::write(o + \"/gen.rs\", \"\").unwrap(); }\n", "[]", "a write into OUT_DIR"},
+		{"fn main() { let _ = std::env::var(\"SENTRY_DSN\"); }\n", "[S6]", "a variable the step list does not name"},
+	} {
+		a := newApp(t)
+		a.write("app/crates/core/src/schema.sql", "\n")
+		a.write("app/crates/core/build.rs", c.script)
+		a.expect(c.want, c.when)
+	}
+	a := newApp(t)
+	a.write("app/crates/core/src/lib.rs", "pub const KEY: &str = env!(\"API_KEY\");\npub const V: &str = env!(\"CARGO_PKG_VERSION\");\n")
+	a.expect("[S6]", "a variable a compile reads")
+	a.steps(func(cfg map[string]any) { cfg["env"] = []string{"API_KEY"} })
+	a.expect("[]", "the variable named in 'env'")
+}
+
+// G7: a Tauri app's frontend, sidecars and resources are made by its steps; the lint, the test compile and the
+// tests are there; nothing names Cargo's own build folder.
+func TestATauriAppsInputsTheStepsAndCargosOwnFolder(t *testing.T) {
+	conf := func(dist string, bins string) string {
+		return `{"build":{"frontendDist":"` + dist + `"},"bundle":{"externalBin":[` + bins + `]}}`
+	}
+	a := newApp(t)
+	a.write("desk/src-tauri/tauri.conf.json", conf("../dist", ""))
+	a.expect("[]", "a frontend the setup step makes")
+	a.write("desk/src-tauri/tauri.conf.json", conf("../build", ""))
+	a.expect("[S3]", "a frontend nothing makes")
+	a.write("desk/src-tauri/tauri.conf.json", conf("../dist", `"binaries/engine"`))
+	a.expect("[S3]", "a sidecar no step before packaging has")
+	a.steps(func(cfg map[string]any) {
+		ws := workspace(cfg, 2)
+		for _, stage := range []string{"b", "build"} {
+			var cleared []any
+			for _, cmd := range ws[stage].([]any) {
+				cleared = append(cleared, `TAURI_CONFIG={"bundle":{"externalBin":[]}} `+cmd.(string))
+			}
+			ws[stage] = cleared
+		}
+		ws["package"] = []any{map[string]any{"cmd": "node stage-sidecars.js", "outputs": []string{"binaries"}}}
+	})
+	a.expect("[]", "b and build leave the sidecar out and a package step makes it")
+
+	a = newApp(t)
+	a.steps(func(cfg map[string]any) { workspace(cfg, 1)["tests"] = []any{} })
+	a.expect("[S5]", "a workspace with no tests step")
+	a = newApp(t)
+	a.write("scripts/release.sh", "cp target/release/app dist/\n")
+	a.expect("[R3]", "a script that looks in Cargo's own build folder")
 }

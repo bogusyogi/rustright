@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -30,12 +31,17 @@ var (
 	profileTable = regexp.MustCompile(`^\[profile\.([^\]]+)\]\s*$`)
 	wrapper      = regexp.MustCompile(`(?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER`)
 	vendoredDir  = regexp.MustCompile(`directory\s*=\s*"([^"]+)"`)
-	watchesGit   = regexp.MustCompile(`rerun-if-changed=[^"\n]*\.git\b|\bgit\b["',\s]+["']?(rev-parse|describe|log)|GATE_COMMIT`)
+	watchesGit   = regexp.MustCompile(`rerun-if-changed=[^"\n]*\.git\b|\bgit\b["',\s]+["']?(rev-parse|describe|log)|GATE_COMMIT|Command::new\(\s*"git"`)
 	triggerWords = regexp.MustCompile(`[a-z_]+`)
 	// Settings that only say what Cargo's release profile already is: they change nothing.
 	defaults = map[string]bool{`panic = "unwind"`: true, "opt-level = 3": true, "lto = false": true, "codegen-units = 16": true,
 		"debug = false": true, "debug = 0": true, "incremental = false": true, "overflow-checks = false": true, "debug-assertions = false": true}
 	ciInputs = []string{"expected_sha", "expected_tree", "request_id"}
+	// P2: the one toolchain every app pins, with the components its checks run.
+	toolchain   = "1.100.1"
+	channel     = regexp.MustCompile(`(?m)^\s*channel\s*=\s*"([^"]*)"`)
+	components  = regexp.MustCompile(`(?ms)^\s*components\s*=\s*\[([^\]]*)\]`)
+	configFlags = regexp.MustCompile(`(?m)^\s*(rustflags|rustdocflags)\s*=|^\s*\[profile[.\]]`)
 )
 
 // tracked is the files of the commit being checked, by their paths in the repository.
@@ -152,7 +158,8 @@ type stepList struct {
 		Package []json.RawMessage `json:"package"`
 		Tests   []json.RawMessage `json:"tests"`
 	} `json:"workspaces"`
-	CI json.RawMessage `json:"ci"`
+	CI  json.RawMessage `json:"ci"`
+	Env []string        `json:"env"`
 }
 
 // namesWhatItReads is false for no 'reads' at all and for one that is the whole repository.
@@ -191,7 +198,13 @@ func check(repo string) ([]string, error) {
 	}
 	_ = json.Unmarshal([]byte(read("gate.json")), &whole)
 	var broken []string
-	say := func(rule, format string, args ...any) { broken = append(broken, rule+" "+fmt.Sprintf(format, args...)) }
+	said := map[string]bool{}
+	say := func(rule, format string, args ...any) {
+		if line := rule + " " + fmt.Sprintf(format, args...); !said[line] {
+			said[line] = true
+			broken = append(broken, line)
+		}
+	}
 
 	// S1, S2: reads everywhere, never the whole repository; setup steps declare what they make.
 	for _, c := range steps.Checks {
@@ -235,7 +248,7 @@ func check(repo string) ([]string, error) {
 	// The workspaces' Cargo.toml and Cargo.lock: in the workspace's folder or one below (S3).
 	manifests := map[string]string{}
 	for _, ws := range steps.Workspaces {
-		base, locked := strings.Trim(ws.Dir, "/"), false
+		base, locked, cargo := strings.Trim(ws.Dir, "/"), false, false
 		atRoot := base == "" || base == "."
 		for _, rel := range sorted(files) {
 			inner := rel
@@ -251,17 +264,22 @@ func check(repo string) ([]string, error) {
 			if strings.HasSuffix(inner, "Cargo.toml") && strings.Contains(read(rel), "[workspace]") {
 				manifests[rel] = read(rel)
 			}
+			cargo = cargo || strings.HasSuffix(inner, "Cargo.toml")
 			locked = locked || strings.HasSuffix(inner, "Cargo.lock")
 		}
-		if !locked {
+		if cargo && !locked { // a workspace of another language has no Cargo.lock (G4)
 			say("R1", "workspace %s: no Cargo.lock committed in its folder", ws.ID)
 		}
 	}
 
-	// P1, P5: one release profile everywhere, and no other profile.
-	manifestNames := map[string]bool{}
-	for rel := range manifests {
-		manifestNames[rel] = true
+	// P1, P5: one release profile everywhere, and no other profile: in every manifest the commit has, not only
+	// the step list's workspaces' (G4: a probe or tool's own Cargo root compiled with its own profile).
+	manifestNames, rust := map[string]bool{}, false
+	for rel := range files {
+		if path.Base(rel) == "Cargo.toml" {
+			manifestNames[rel], rust = true, true
+			manifests[rel] = read(rel)
+		}
 	}
 	for _, rel := range sorted(manifestNames) {
 		tables := profiles(manifests[rel])
@@ -292,6 +310,9 @@ func check(repo string) ([]string, error) {
 		if !isCargoConfig(rel) {
 			continue
 		}
+		if configFlags.MatchString(read(rel)) {
+			say("P6", "%s sets compiler flags or a profile: what is compiled is the release profile and nothing else", rel)
+		}
 		for _, m := range vendoredDir.FindAllStringSubmatch(read(rel), -1) {
 			// a path in Cargo's config is taken from the folder that holds .cargo
 			where := filepath.Clean(filepath.FromSlash(m[1]))
@@ -304,12 +325,35 @@ func check(repo string) ([]string, error) {
 		}
 	}
 
-	// P2: the toolchain is pinned.
+	// P2: the toolchain is pinned, to the one every app uses, with rustfmt and clippy; a repository with no Rust
+	// in it pins none (G4).
 	pinned := false
-	for rel := range files {
-		pinned = pinned || strings.HasSuffix(rel, "rust-toolchain.toml") || strings.HasSuffix(rel, "rust-toolchain")
+	for _, rel := range sorted(files) {
+		switch path.Base(rel) {
+		case "rust-toolchain":
+			pinned = true
+			say("P2", "%s: the pin is rust-toolchain.toml, which names the components too", rel)
+		case "rust-toolchain.toml":
+			pinned = true
+			text, said := read(rel), ""
+			if m := channel.FindStringSubmatch(text); m != nil {
+				said = m[1]
+			}
+			if said != toolchain {
+				say("P2", "%s pins %q: every app pins %s", rel, said, toolchain)
+			}
+			listed := ""
+			if m := components.FindStringSubmatch(text); m != nil {
+				listed = m[1]
+			}
+			for _, need := range []string{"rustfmt", "clippy"} {
+				if !strings.Contains(listed, `"`+need+`"`) {
+					say("P2", "%s does not list the component %s", rel, need)
+				}
+			}
+		}
 	}
-	if !pinned {
+	if rust && !pinned {
 		say("P2", "no rust-toolchain.toml committed")
 	}
 
@@ -384,6 +428,22 @@ func check(repo string) ([]string, error) {
 			}
 		}
 	}
+
+	// C2: no other workflow compiles the app on a trigger of its own: every compile goes through the gate (G4).
+	for _, rel := range sorted(files) {
+		if !isWorkflow(rel) || rel == ".github/workflows/"+ci.Workflow || !compiles.MatchString(read(rel)) {
+			continue
+		}
+		on, _ := triggers(read(rel))
+		delete(on, "workflow_dispatch")
+		delete(on, "workflow_call")
+		if len(on) > 0 {
+			say("C2", "%s compiles and is started by %s: compiles go through the gate", rel, strings.Join(sorted(on), ", "))
+		}
+	}
+
+	// S1, S3, S5, S6, B2, R3: what each workspace's build reads, against what its steps say (inputs.go).
+	inputs(steps, files, read, say)
 
 	// B1: no build script watches the commit or reads it.
 	for _, rel := range sorted(files) {

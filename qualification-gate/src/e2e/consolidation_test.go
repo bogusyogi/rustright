@@ -378,3 +378,57 @@ func maxFloat(a, b float64) float64 {
 	}
 	return b
 }
+
+// The desktop's matrix, 11 December: RightKit's ci.yml takes no expected_tree and SwiftRight's cannot be started
+// on request; the gate found that out only after the whole local build. `--to ci` is refused before Class A now,
+// with what the workflow lacks, and nothing runs.
+func TestConsolidationACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns(t *testing.T) {
+	b := newBox(t)
+	b.installMockGH()
+	b.write("app/a.txt", "1\n")
+	b.write(".github/workflows/ci.yml", "on:\n  push:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      request_id:\n        required: true\njobs: {}\n")
+	b.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("step", b.ledger, "c1", "app/a.txt", "0"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("step", b.ledger, "main-b", "app/a.txt", "0")}}},
+	})
+	b.commit("a workflow without expected_tree")
+	code, out, errOut := b.gate("ci", b.repo, "--to", "ci")
+	if code == 0 || !strings.Contains(out, "lacks the input expected_tree") {
+		t.Fatalf("a workflow the gate cannot start: %d\n%s%s", code, out, errOut)
+	}
+	if ran := b.ledgerEvents(""); len(ran) != 0 {
+		t.Fatalf("steps ran for a --to ci that could not start CI: %v", ran)
+	}
+	b.startServices()
+	if code, reply := b.runJSON("ci"); code == 0 || reply["status"] != "refused" || len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("through the services: %d %v", code, reply)
+	}
+}
+
+// G3, 11 December: a step whose program the machine lacks (cargo-deny, ruff) failed when its turn came, after
+// Class A and the compiles before it. Now nothing runs, the reply names the program, and gate doctor lists it.
+func TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns(t *testing.T) {
+	b := newBox(t)
+	b.write("app/a.txt", "1\n")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("step", b.ledger, "c1", "app/a.txt", "0"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"},
+			"b":       []string{stepCmd("step", b.ledger, "main-b", "a.txt", "0")},
+			"package": []string{"gate-no-such-packager --release"}}},
+	})
+	b.commit("a package step whose program is not here")
+	b.startServices()
+	code, reply := b.runJSON("package")
+	if code == 0 || !strings.Contains(fmt.Sprint(reply["error"]), "gate-no-such-packager") || len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("a request that needs a missing program: %d %v; ran: %v", code, reply, b.ledgerEvents(""))
+	}
+	if _, reply := b.runJSON("b"); reply["status"] == "error" {
+		t.Fatalf("a request that does not reach the package step was refused: %v", reply)
+	} else if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" {
+		t.Fatalf("to b: %v", results)
+	}
+	if code, out, _ := b.gate("doctor", b.repo); code == 0 || !strings.Contains(out, "missing: gate-no-such-packager") {
+		t.Fatalf("gate doctor on the repository: %d\n%s", code, out)
+	}
+}

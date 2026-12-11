@@ -324,8 +324,8 @@ for one that runs with the others; a new test without a weight gets the median.
   test's service inherits it (fixed in `proc_alive_unix_test.go`).
 - The machine signs every commit; a test's repository turns that off
   (`newBox` in `harness_test.go`).
-- Five Macs at once were once more than GitHub would place within fifteen
-  minutes; the workflow asks for four.
+- Five Macs at once, and then four, were more than GitHub would place within
+  fifteen minutes (run 48758701392 lost two); the workflow asks for three.
 
 ## 15. What the record says, and what holds each row now
 
@@ -403,3 +403,46 @@ outputs may not leave the workspace) **and 11** (a step that writes a file
 and then compiles): both are in the real-app batch (rule 1). Its app rows
 (14 to 35) are each app's, re-read against the `gate.json` pushed to the
 apps on 11 December when each is fitted.
+
+## 16. The batch of 11 December (one list, one fix commit)
+
+Everything found from the real-app runs and the review of the record, before
+any fix is released. Fixed here means fixed in the working tree with a test
+that failed first and a mutation; nothing of it is on `main` until the list
+is complete and qualified together.
+
+| # | Found by | What | Kind | State |
+|---|---|---|---|---|
+| K1 | HeardRight's Class A here, first run | Two checks under a pin not fully installed each had rustup download it at once; one failed. Any app's first run after a Rust bump, on any machine | gate | fixed: steps run with `RUSTUP_AUTO_INSTALL=0`; the gate installs a pinned file once per machine under a lock (`TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne`, three mutations) |
+| K2 | this machine's disk | The e2e harness left its 13 MB programs folder behind on every run (`os.Exit` skips the deferred removal): 775 folders, about 10 GB | gate tests | fixed in `harness_test.go` |
+| K3 | B11 review (rustright#15) | Tool answers kept for the service's life; fingerprints checked at the root only; a toolchain copy or repository key that failed went silently into keys | gate | fixed (B11 tests and mutations). The three `TestFive` failures in one full run were the new disk floor refusing their jobs: this machine had 5 GB free. The floor was right; the tests' gates now refuse below 256 MB |
+| K4 | the record (section 15) | No test made a command line as long as a real app's | gate tests | `TestScaleAWideCrateWithDoctestsBuildsThroughTheGate`: 260 dependencies and a doctest; on Windows the line goes into a response file |
+| K5 | `gate-standard` on the step lists pushed on 11 Dec, no build | HeardRight 5 rules (setup outputs, release profile, `cargo check` beside a build), RightKit 19 (dev and test profiles, push-started CI), Orthic 1 (no toolchain pin) | apps | listed; each app's phase |
+| K6 | RightKit `--to b` here, cold, frozen gate `f7d2e1a` | 432 crates checked through the stand-in in 284 s with no refusal and no anomaly, on RightKit's pinned 1.99.1 (old build layout); then `gdk-sys` failed: this machine has no GTK libraries and cannot install them. The cloud machine cannot build Tauri or GTK apps; those are covered by the Dell, the Mac and CI | machine | recorded |
+| K8 | CI run 48758701392 | GitHub cancelled two of four Mac jobs it could not place | CI | fixed: three Macs |
+| K7 | Pulse on the Dell, Membrane on the Mac, frozen gate `f7d2e1a` | Pulse root passes every step at `2bc7958d` (the Dell's own report, not checked here); it passed only because its inputs changed: see G5 | apps | recorded; no more machine runs until the app sweep below is clean |
+| G1 | the app × gate matrix (cloud, desktop, GPT) | A build read what its `reads` did not name: path dependencies outside them, included files, watched files, a Tauri app's frontend and bundle (GenRight, CutRight, HeardRight qa-e2e, ViewRight, MailRight) | standard | `gate-standard` S1 follows the Cargo root, its members, path dependencies, `include_str!`/`include_bytes!`, watched paths and Tauri files (`TestWhatABuildReadsIsInItsReads`, mutations) |
+| G2 | the matrix | A setup step could not keep a frontend above the workspace's folder (`..`): setup and the Tauri crate ran again on every commit | gate | fixed: a workspace's setup outputs may climb, never out of the repository (`TestSetupAFrontendAboveTheWorkspaceFolderIsKeptBetweenCommits`, `TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository`, two mutations) |
+| G3 | the matrix; the Dell and the Mac lack cargo-deny and ruff | A step whose program is missing failed only when its turn came | gate | fixed: the programs a request's steps name are looked up first and nothing runs if one is missing; `gate doctor <repo>` lists them (`TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns`, `TestTheProgramsAStepNames`, three mutations) |
+| G4 | the matrix | `gate-standard` held a non-Rust repository to Cargo's rules, took any pin, read only the step list's manifests, and not Cargo's committed configuration or other workflows | standard | P2 exact 1.100.1 with rustfmt and clippy; R1/P2 only where there is Rust; P1/P5 in every manifest; new P6 (flags in `.cargo/config`) and C2 (other workflows that compile) (three tests, seven mutations) |
+| G5 | the Dell, Pulse after lld-link | The machine's own Cargo configuration was not in the keys: a new linker kept old results | gate | fixed: every step's context carries it; the gate's own block is left out (`TestTheMachinesCargoConfigurationIsInTheKey`, two mutations) |
+| G6 | the matrix; RightKit's and SwiftRight's workflows | `--to ci` ran Class A and every compile before finding the workflow could not be started | gate | fixed: refused before anything runs (`TestConsolidationACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns`, a mutation) |
+| G7 | the matrix | No rule for a Tauri app's sidecars and frontend, undeclared build variables, the lint/test-compile/tests shape, a build script's side effects, `target/release` in scripts | standard | S3, S5, S6, B2 and new R3 checked (`TestABuildScriptsSideEffectsAndTheVariablesABuildReads`, `TestATauriAppsInputsTheStepsAndCargosOwnFolder`, mutations) |
+| G9 | the third audit (desktop chat, 11 Dec) | A compiler call that names no program (rustdoc, a response file) was passed on once leased, without the release-only rule | gate | fixed (`TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile`, a mutation) |
+| G10 | the third audit | A setup step with no outputs was taken as done on its mark alone | gate | fixed: held to digests of what it made (`TestSetupAStepWithNoOutputsIsHeldToWhatItMade`, a mutation) |
+
+Not the gate's, and left to their phases. **R12 (the Dell, Pulse's Windows package job, setup step 3):** every
+RightKit packaging command runs the app check, whose lint-waiver rule anchors on `merge-base <commit>
+origin/main` (`app-check.mjs`, `waiverAnchor`); the gate's copy has the commit, its history and tags, and no
+`origin/main`, so no app can package. Ruling: the gate does not carry `origin/main` or pass a base commit:
+either makes a step's result depend on where `main` points, which is in neither the commit nor the key (the
+fault G5 just closed). RightKit anchors on the commit's first parent when there is no trunk ref, as it does
+already for a commit on `main`; whether a package command should repeat a Class A policy check at all is
+RightKit's to answer. RightKit's `go-door.mjs` switches only `check` and names
+workspaces that do not exist; `gate-release-admission.mjs` still expects the retired signed receipts; the
+five web repositories run only JSON checks. G8 (a `rustc -vV` window) was false and is dropped.
+
+The new `gate-standard` over the owned apps' clones here (no build): every app but Orthic breaks rules; the
+findings agree with the matrix (sidecars and frontends no step makes in eight apps, path dependencies outside
+`reads` in CutRight, HeardRight and GenRight, undeclared variables in Pulse, MailRight, CutRight and RightKit,
+ViewRight's watched path, MailRight's download). This is the list the app sweep works from.

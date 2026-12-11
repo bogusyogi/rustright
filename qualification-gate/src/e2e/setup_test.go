@@ -208,3 +208,67 @@ func TestSetupThatRunsAgainForAVariableRunsOverWhatItLeft(t *testing.T) {
 		t.Fatalf("after its input changed the step left %q", raw)
 	}
 }
+
+// G2, 11 December: a Tauri app's frontend sits above src-tauri, so its setup's outputs are above the workspace's
+// folder. The gate refused `..` there, and pulse's hub and coderight's desktop could keep nothing: setup and the
+// Tauri crate ran again on every commit. Outputs above the folder are kept now, inside the repository.
+func TestSetupAFrontendAboveTheWorkspaceFolderIsKeptBetweenCommits(t *testing.T) {
+	b := newBox(t)
+	b.write("app/frontend.txt", "ui v1\n")
+	b.write("app/src-tauri/main.txt", "one\n")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "ok", "reads": []string{"app"}, "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{
+			"id": "tauri", "dir": "app/src-tauri", "reads": []string{"app"},
+			"setup": []map[string]any{{"cmd": stepCmd("setup", b.ledger, "../front", "../frontend.txt"), "reads": []string{"app/frontend.txt"}, "outputs": []string{"../front-installed.txt"}}},
+			"b":     []string{stepCmd("needs", "../front-installed.txt"), stepCmd("step", b.ledger, "tauri-b", "main.txt")},
+		}},
+	})
+	b.commit("a frontend above src-tauri")
+	b.startServices()
+	_, reply := b.runJSON("b")
+	if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" {
+		t.Fatalf("the first build: %v %v", reply, results)
+	}
+	b.write("app/src-tauri/main.txt", "two\n")
+	b.commit("an edit to the Rust side only")
+	_, reply = b.runJSON("b")
+	if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" {
+		t.Fatalf("after an edit to the Rust side: %v %v", reply, results)
+	}
+	if got := setupsRun(b); got != "../front" {
+		t.Fatalf("the frontend's setup ran %q: it was not kept above the workspace folder", got)
+	}
+}
+
+// G10, 11 December: a setup step that declares no outputs was taken as done on its mark alone, and a file it
+// made, removed since, was not missed. It is held to what it made.
+func TestSetupAStepWithNoOutputsIsHeldToWhatItMade(t *testing.T) {
+	b := newBox(t)
+	b.write("lock.txt", "v1\n")
+	b.write("ws1/src.txt", "one\n")
+	cfg := setupConfig(b)
+	ws := cfg["workspaces"].([]map[string]any)[0]
+	ws["setup"] = []map[string]any{{"cmd": stepCmd("setup", b.ledger, "ws", "../lock.txt"), "reads": []string{"lock.txt"}}}
+	b.writeConfig(cfg)
+	b.commit("a setup step that declares no outputs")
+	b.startServices()
+	if code, results := b.waitJobs(second(b.runJSON("b"))); code != 0 || results[0]["status"] != "pass" {
+		t.Fatalf("the first build: %v", results)
+	}
+	builds, _ := filepath.Glob(filepath.Join(b.home, "builds", "*"))
+	if len(builds) != 1 {
+		t.Fatalf("the gate's copies: %v", builds)
+	}
+	if err := os.Remove(filepath.Join(builds[0], "ws", "ws1", "src", "ws1", "ws-installed.txt")); err != nil {
+		t.Fatal(err)
+	}
+	b.write("ws1/src.txt", "two\n")
+	b.commit("an edit the setup step does not read")
+	_, reply := b.runJSON("b")
+	if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" || setupsRun(b) != "deps ws deps ws" && setupsRun(b) != "deps ws ws" {
+		t.Fatalf("after what the setup step made was removed: %v; setup ran: %s", results, setupsRun(b))
+	}
+}
+
+func second(_ int, m map[string]any) map[string]any { return m }

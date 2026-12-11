@@ -158,13 +158,10 @@ func standinMain(args []string) int {
 	// (the Dell, 11 December, Rust 1.100.1: `gate-rustc --edition=2021 ... -`
 	// was handed to rustdoc and failed): that one is rustc's. What a response
 	// file holds is read for every question; the words as given are passed on.
+	// A call that names no program is held to the same rules as one that does (G9, 11 December: it was passed on
+	// once leased, its profile and folder unread).
 	line := expanded(args)
-	if tool, unnamed := unnamedCall(args); unnamed {
-		if crate, compile := compileAsked(line); compile && !leased() {
-			return refuseCompile(crate)
-		}
-		return passThrough("gate-rustc:", realTool(tool), args)
-	}
+	tool, unnamed := unnamedCall(args)
 	if crate, compile := compileAsked(line); compile {
 		if !leased() {
 			return refuseCompile(crate)
@@ -174,6 +171,9 @@ func standinMain(args []string) int {
 			fmt.Fprintf(os.Stderr, "gate: refused: %s. A script run by a step is held to the same rule as the step list.\n", why)
 			return 1
 		}
+	}
+	if unnamed {
+		return passThrough("gate-rustc:", realTool(tool), args)
 	}
 	return passThrough("gate-rustc:", args[0], args[1:])
 }
