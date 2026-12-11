@@ -5,10 +5,11 @@ name: Consolidated Gate qualification
 # again here, through the gate, before anything else of the commit is built.
 #
 # The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
-# repositories, which is how it is known to build exactly what it should). Each part has a machine of its own; on
-# Windows, where the lab is slowest, it is halved between two. A run asks for three Windows machines and two Macs.
-# (One machine a system took 45 to 65 minutes. Five Macs at once was too many: GitHub cancelled the ones it could
-# not place within fifteen minutes.)
+# repositories, which is how it is known to build exactly what it should), and every mutation. Each is dealt over
+# several machines that run at once: seven Windows machines, four Macs and six Linux ones. Every test, seed and
+# mutation still runs once on each system it ran on before; what changed on 11 December 2026 is how many machines
+# share them. (One machine a system took 45 to 65 minutes; five and then six machines, 16 to 24. Five Macs at
+# once was once too many: GitHub cancelled the ones it could not place within fifteen minutes. Four are asked.)
 #
 # The race with plain Cargo is not here. It established that the gate is faster (QUALIFICATION-CLAUDE.md: 142 of
 # 144 requests over four runs, about twice as fast over the series) and left this workflow on 11 December 2026,
@@ -36,17 +37,25 @@ permissions:
   contents: read
 jobs:
   qualify:
-    name: Qualify (${{ matrix.os }}, ${{ matrix.part }} ${{ matrix.seeds }})
+    name: Qualify (${{ matrix.os }}, ${{ matrix.part }} ${{ matrix.of }}${{ matrix.seeds }})
+    # Every end-to-end test and every lab seed runs once on each system, on several machines at once. The tests
+    # are dealt into parts by their measured weight (`go run ./selfcheck e2e-part k/n`; selfcheck's own tests
+    # hold that every test is in exactly one part). The first part of each system also runs the unit tests.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: windows-latest, part: tests}
-          - {os: windows-latest, part: lab, seeds: 1-6}
-          - {os: windows-latest, part: lab, seeds: 7-12}
-          - {os: macos-latest, part: tests}
-          - {os: macos-latest, part: lab, seeds: 1-6}
-          - {os: macos-latest, part: lab, seeds: 7-12}
+          - {os: windows-latest, part: tests, of: 1/3}
+          - {os: windows-latest, part: tests, of: 2/3}
+          - {os: windows-latest, part: tests, of: 3/3}
+          - {os: windows-latest, part: lab, seeds: 1-3}
+          - {os: windows-latest, part: lab, seeds: 4-6}
+          - {os: windows-latest, part: lab, seeds: 7-9}
+          - {os: windows-latest, part: lab, seeds: 10-12}
+          - {os: macos-latest, part: tests, of: 1/1}
+          - {os: macos-latest, part: lab, seeds: 1-4}
+          - {os: macos-latest, part: lab, seeds: 5-8}
+          - {os: macos-latest, part: lab, seeds: 9-12}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     defaults:
@@ -75,33 +84,38 @@ jobs:
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
           echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
           echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
-      # gate.json at the root: Class A, then the gate's own compile, then the unit tests. Nothing else of the
-      # commit is built before this has passed Class A.
+      # The one thing built before Class A: the gate itself, which runs Class A. From here on a step runs only
+      # if every step before it passed, so nothing is tested or built for a commit that failed Class A.
+      # gate.json at the root: Class A, then the gate's own compile, then the unit tests.
       - name: Class A, the gate's own compile and the unit tests, through the gate
-        if: ${{ contains(matrix.part, 'tests') }}
+        if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
         run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to package --commit "${{ inputs.expected_sha }}"
-      # The end-to-end tests run real Cargo, one at a time. They run here and not on the machine that asked
-      # (11 December 2026): there they held a developer's cores against the builds of other repositories.
-      - name: Every end-to-end test, with real Cargo
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'tests') }}
-        run: cd qualification-gate/src && go test -count=1 -timeout 45m ./e2e
-      # A machine that does not run the tests still runs Class A here, through the gate, before the lab or a race.
       - name: Class A, through the gate
-        if: ${{ !contains(matrix.part, 'tests') }}
+        if: ${{ !(matrix.part == 'tests' && startsWith(matrix.of, '1/')) }}
         run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to check --commit "${{ inputs.expected_sha }}"
-      # The parts below each run whether or not an earlier one failed, so one run reports them all. (The sample
-      # workspaces, cold, the same again and six edits, are one of the tests above.)
+      # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
+      # there they held a developer's cores against the builds of other repositories.
+      - name: This machine's part of the end-to-end tests, with real Cargo
+        if: ${{ matrix.part == 'tests' }}
+        run: |
+          set -euo pipefail
+          cd qualification-gate/src
+          go test -count=1 -timeout 45m -run "$(go run -buildvcs=false ./selfcheck e2e-part ${{ matrix.of }})" ./e2e
       # Random repositories and random events, each done by plain Cargo and by
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'lab') }}
+        if: ${{ matrix.part == 'lab' }}
         run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --seeds "${{ matrix.seeds }}" --events 10 --work "$RUNNER_TEMP/lab"
 
   mutation:
-    # The three mutations held by two jobs compiling at once, as a sample of the whole script; the machine that
-    # asks runs every one before it asks. (They ran on macOS while their tests needed three cores at 80%. A
-    # cloud machine may use every core, so two are enough.)
-    name: Every fix is held by its test
+    # Every mutation, on six machines at once: each breaks one fix in a copy of the source and expects the tests
+    # it names to fail. (Until 11 December 2026 three ran here and the rest only on the machine that asked,
+    # one after another, for about 50 minutes.) selfcheck's own tests hold that each is in exactly one part.
+    name: Every fix is held by its test (${{ matrix.of }})
+    strategy:
+      fail-fast: false
+      matrix:
+        of: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -130,6 +144,6 @@ jobs:
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
           GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to b --commit "${{ inputs.expected_sha }}"
-      - name: Break each fix that needs two jobs at once in a copy of the source and expect its test to fail
+      - name: Break each fix of this part in a copy of the source and expect its tests to fail
         working-directory: qualification-gate/src
-        run: go run ./selfcheck mutations no-shared-pool one-job-at-a-time same-workspace-overlaps
+        run: go run ./selfcheck mutations --part ${{ matrix.of }}

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -20,21 +21,36 @@ import (
 const exeSuffix = ".exe"
 
 // procOf is the process that started pid (or 0) and pid's program name, from
-// a snapshot of the system's processes.
+// one snapshot of the system's processes taken the first time it is asked, as
+// macOS reads ps once. The processes that ask (the stand-ins) live for one
+// compile; a snapshot of every process for each step up the tree cost more.
+// Whether the parent still runs, and is older, is asked live (olderParent).
 func procOf(pid int) (int, string) {
+	row, ok := processTable()[pid]
+	if !ok {
+		return 0, ""
+	}
+	return olderParent(row.parent, pid), row.name
+}
+
+type processRow struct {
+	parent int
+	name   string
+}
+
+var processTable = sync.OnceValue(func() map[int]processRow {
+	table := map[int]processRow{}
 	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return 0, ""
+		return table
 	}
 	defer syscall.CloseHandle(snap)
 	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
 	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
-		if int(entry.ProcessID) == pid {
-			return olderParent(int(entry.ParentProcessID), pid), syscall.UTF16ToString(entry.ExeFile[:])
-		}
+		table[int(entry.ProcessID)] = processRow{int(entry.ParentProcessID), syscall.UTF16ToString(entry.ExeFile[:])}
 	}
-	return 0, ""
-}
+	return table
+})
 
 // inSession: Windows has no sessions of this kind; the walk up the tree answers.
 func inSession(int) bool { return false }

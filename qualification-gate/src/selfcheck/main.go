@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -38,6 +39,74 @@ type mutation struct {
 	Tests  []string `json:"tests"`  // any of them failing catches the mutation
 	Expect string   `json:"expect"` // words the failing test must say, where any failure would not do
 	Why    string   `json:"why"`
+}
+
+// part says whether item i of n items falls in the part named "k/n": every item is in exactly one of the n parts.
+// "" is everything. The parts are for running one list on several machines at once.
+func part(spec string, i int) (bool, error) {
+	if spec == "" {
+		return true, nil
+	}
+	var k, n int
+	if c, err := fmt.Sscanf(spec, "%d/%d", &k, &n); c != 2 || err != nil || n < 1 || k < 1 || k > n || fmt.Sprintf("%d/%d", k, n) != spec {
+		return false, fmt.Errorf("a part is k/n with 1 <= k <= n, not %q", spec)
+	}
+	return i%n == k-1, nil
+}
+
+// e2ePart is the end-to-end tests of one part, as a pattern for go test -run. The tests are those the test files
+// declare; each has a weight in e2e/weights.json (the seconds it adds to a run, measured), the median where it
+// has none. The heaviest goes first to the lightest part, so the parts take about as long as each other, and
+// every test is in exactly one.
+func e2eParts(src string, n int) ([][]string, error) {
+	var names []string
+	files, _ := filepath.Glob(filepath.Join(src, "e2e", "*_test.go"))
+	for _, file := range files {
+		raw, _ := os.ReadFile(file)
+		for _, line := range strings.Split(string(raw), "\n") {
+			if rest, ok := strings.CutPrefix(line, "func Test"); ok && strings.Contains(rest, "(t *testing.T)") && !strings.HasPrefix(rest, "Main(") {
+				names = append(names, "Test"+rest[:strings.Index(rest, "(")])
+			}
+		}
+	}
+	weights := map[string]float64{}
+	raw, err := os.ReadFile(filepath.Join(src, "e2e", "weights.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &weights)
+	}
+	if err != nil || len(names) == 0 {
+		return nil, fmt.Errorf("e2e/weights.json or the tests could not be read: %v", err)
+	}
+	var known []float64
+	for _, w := range weights {
+		known = append(known, w)
+	}
+	sort.Float64s(known)
+	weight := func(name string) float64 {
+		if w, ok := weights[name]; ok {
+			return w
+		} else if len(known) == 0 {
+			return 1
+		}
+		return known[len(known)/2]
+	}
+	sort.SliceStable(names, func(a, b int) bool {
+		if weight(names[a]) != weight(names[b]) {
+			return weight(names[a]) > weight(names[b])
+		}
+		return names[a] < names[b]
+	})
+	parts, load := make([][]string, n), make([]float64, n)
+	for _, name := range names {
+		least := 0
+		for i := range load {
+			if load[i] < load[least] {
+				least = i
+			}
+		}
+		parts[least], load[least] = append(parts[least], name), load[least]+weight(name)
+	}
+	return parts, nil
 }
 
 func mutations() []mutation {
@@ -213,17 +282,35 @@ func main() {
 		}
 		return
 	}
+	if os.Args[1] == "e2e-part" && len(os.Args) == 3 { // go test -run "$(go run ./selfcheck e2e-part 2/3)" ./e2e
+		var k, n int
+		_, _ = fmt.Sscanf(os.Args[2], "%d/%d", &k, &n)
+		parts, err := e2eParts(src, max(n, 1))
+		if _, bad := part(os.Args[2], 0); bad != nil || err != nil {
+			fmt.Fprintln(os.Stderr, "selfcheck:", bad, err)
+			os.Exit(2)
+		}
+		fmt.Println("^(" + strings.Join(parts[k-1], "|") + ")$")
+		return
+	}
 	if os.Args[1] != "mutations" {
-		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [name...]]")
+		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [--part k/n] [name...] | e2e-part k/n]")
 		os.Exit(2)
 	}
-	only, known, bad := map[string]bool{}, map[string]bool{}, 0
-	for _, name := range os.Args[2:] {
+	only, known, bad, spec := map[string]bool{}, map[string]bool{}, 0, ""
+	names := os.Args[2:]
+	if len(names) >= 2 && names[0] == "--part" {
+		spec, names = names[1], names[2:]
+	}
+	for _, name := range names {
 		only[name] = true
 	}
-	for _, m := range mutations() {
+	for i, m := range mutations() {
 		known[m.Name] = true
-		if len(only) > 0 && !only[m.Name] {
+		if in, err := part(spec, i); err != nil {
+			fmt.Fprintln(os.Stderr, "selfcheck:", err)
+			os.Exit(2)
+		} else if !in || (len(only) > 0 && !only[m.Name]) {
 			continue
 		}
 		verdict, ok, detail := caught(src, m)

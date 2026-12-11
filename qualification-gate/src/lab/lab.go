@@ -183,6 +183,7 @@ type lab struct {
 	noise                     map[string]string
 	swaps, tags, peak, budget int
 	gateS, refS               float64
+	stepS, jobS               float64 // of the gate's time: inside its jobs' steps, and inside its jobs
 	atPeak, shas              []string
 	step                      int
 	procs                     []*exec.Cmd
@@ -679,6 +680,15 @@ func (l *lab) seen(d done, reply map[string]any, jobs []map[string]any, before m
 	seconds := time.Since(started).Seconds()
 	l.gateS += seconds
 	for _, job := range jobs {
+		began, _ := job["started"].(float64)
+		ended, _ := job["ended"].(float64)
+		if began > 0 && ended > began {
+			l.jobS += ended - began
+		}
+		for _, step := range stepsOf(job) {
+			s, _ := step["seconds"].(float64)
+			l.stepS += s
+		}
 		if target := str(job, "target"); target != "" {
 			l.targets[str(job, "workspace")] = target
 		}
@@ -1080,7 +1090,7 @@ func main() {
 		}
 		findings = append(findings, l.findings...)
 		table = append(table, map[string]any{"seed": s, "findings": len(l.findings), "most_at_once": l.peak, "budget": l.budget,
-			"gate_seconds": l.gateS, "plain_seconds": l.refS})
+			"gate_seconds": l.gateS, "plain_seconds": l.refS, "step_seconds": l.stepS, "job_seconds": l.jobS})
 		if !*keep && len(l.findings) == 0 {
 			_ = os.RemoveAll(l.dir)
 		}
@@ -1099,8 +1109,11 @@ func main() {
 		fmt.Printf("  %-24s %d\n", k, kinds[k])
 	}
 	for _, row := range table {
-		fmt.Printf("  seed %-5d findings %-3d most compiles at once %d of %d   gate %.0f s   plain Cargo %.0f s\n",
-			row["seed"], row["findings"], row["most_at_once"], row["budget"], row["gate_seconds"], row["plain_seconds"])
+		// Where the gate's time went: in its jobs' steps (the commands plain Cargo also runs), in its jobs around
+		// the steps (the copy of the commit, keys, records), and outside any job (Class A, the queue, the request).
+		// Jobs that run at once each count their own seconds, so the parts can add up to more than the whole.
+		fmt.Printf("  seed %-5d findings %-3d most compiles at once %d of %d   gate %.0f s   plain Cargo %.0f s   (gate: in steps %.0f s, in jobs %.0f s)\n",
+			row["seed"], row["findings"], row["most_at_once"], row["budget"], row["gate_seconds"], row["plain_seconds"], row["step_seconds"], row["job_seconds"])
 	}
 	for _, f := range findings {
 		fmt.Printf("seed %d step %d [%s] %s: %s\n", f.Seed, f.Step, f.Event, f.Kind, f.Detail)

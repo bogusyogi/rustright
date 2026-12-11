@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -68,5 +70,66 @@ func TestAChangeOfSeveralLinesMustFindThemOnce(t *testing.T) {
 	twice := "func f() {\n\tif x {\n\t\treturn\n\t}\n\tif x {\n\t\treturn\n\t}\n}\n"
 	if _, err := m.apply(twice); err == nil {
 		t.Fatal("lines that are there twice were changed")
+	}
+}
+
+// A list run in parts on several machines: every item is in exactly one part, whatever the number of parts.
+func TestEveryMutationIsInExactlyOnePart(t *testing.T) {
+	for n := 1; n <= 12; n++ {
+		for i := range mutations() {
+			in := 0
+			for k := 1; k <= n; k++ {
+				if yes, err := part(fmt.Sprintf("%d/%d", k, n), i); err != nil {
+					t.Fatal(err)
+				} else if yes {
+					in++
+				}
+			}
+			if in != 1 {
+				t.Fatalf("mutation %d is in %d of %d parts", i, in, n)
+			}
+		}
+	}
+	for _, bad := range []string{"0/3", "4/3", "1/0", "x", "1/3 ", "01/3"} {
+		if _, err := part(bad, 0); err == nil {
+			t.Errorf("%q was taken as a part", bad)
+		}
+	}
+}
+
+func TestEveryEndToEndTestIsInExactlyOnePart(t *testing.T) {
+	declared := map[string]bool{}
+	files, _ := filepath.Glob(filepath.Join("..", "e2e", "*_test.go"))
+	for _, file := range files {
+		raw, _ := os.ReadFile(file)
+		for _, m := range regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`).FindAllStringSubmatch(string(raw), -1) {
+			declared[m[1]] = true
+		}
+	}
+	if len(declared) < 100 {
+		t.Fatalf("only %d end-to-end tests were found", len(declared))
+	}
+	for n := 1; n <= 6; n++ {
+		parts, err := e2eParts("..", n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]int{}
+		for _, names := range parts {
+			if len(names) == 0 {
+				t.Fatalf("a part of %d is empty", n)
+			}
+			for _, name := range names {
+				seen[name]++
+			}
+		}
+		for name := range declared {
+			if seen[name] != 1 {
+				t.Fatalf("%s is in %d of %d parts", name, seen[name], n)
+			}
+		}
+		if len(seen) != len(declared) {
+			t.Fatalf("%d parts hold %d tests; %d are declared", n, len(seen), len(declared))
+		}
 	}
 }
