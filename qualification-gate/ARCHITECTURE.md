@@ -361,7 +361,8 @@ end on it until it has a result.
 - `src/e2e/`: tests that drive the built program with real Git and real
   Cargo, including a 100-crate workspace.
 - `src/bench/` (Go, `go run ./bench --gate <gate>`): the race with plain
-  Cargo on the qualification app, which `qualapp.go` writes.
+  Cargo on the qualification app, which `qualapp.go` writes. Run ad hoc; it
+  is not part of CI.
 - `sample-app/`: the sample, committed as it was written, with its crate
   graph in `graph.json`. It has two workspaces that share
   crates, as RightKit's do: `main`, with 27 crates, and `tools`, with 6, which

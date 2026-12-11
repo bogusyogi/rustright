@@ -4,10 +4,15 @@ name: Consolidated Gate qualification
 # on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. Each job runs Class A
 # again here, through the gate, before anything else of the commit is built.
 #
-# The work is in three parts: the gate's own tests, the lab, and the races. On Windows each part has a machine of
-# its own; on macOS the tests and the lab share one and the races have another, so a run asks for three Windows
-# machines and two Macs and ends in about half an hour. (One machine a system took 45 to 65 minutes. Five Macs at
-# once was too many: GitHub cancelled the ones it could not place within fifteen minutes.)
+# The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
+# repositories, which is how it is known to build exactly what it should). Each part has a machine of its own; on
+# Windows, where the lab is slowest, it is halved between two. A run asks for three Windows machines and two Macs.
+# (One machine a system took 45 to 65 minutes. Five Macs at once was too many: GitHub cancelled the ones it could
+# not place within fifteen minutes.)
+#
+# The race with plain Cargo is not here. It established that the gate is faster (QUALIFICATION-CLAUDE.md: 142 of
+# 144 requests over four runs, about twice as fast over the series) and left this workflow on 11 December 2026,
+# on the owner's word. It is kept for ad hoc runs: `go run ./bench --gate <gate>` in qualification-gate/src.
 #
 # Versions, as of 11 December 2026, each the latest released: Rust 1.100.1, Go 1.27.5, actions/checkout v7.0.1,
 # actions/setup-go v7.1.0. The gate has no dependencies of its own (Go's standard library only).
@@ -28,16 +33,16 @@ permissions:
   contents: read
 jobs:
   qualify:
-    name: Qualify (${{ matrix.os }}, ${{ matrix.part }})
+    name: Qualify (${{ matrix.os }}, ${{ matrix.part }} ${{ matrix.seeds }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - {os: windows-latest, part: tests}
-          - {os: windows-latest, part: lab}
-          - {os: windows-latest, part: races}
-          - {os: macos-latest, part: tests and lab}
-          - {os: macos-latest, part: races}
+          - {os: windows-latest, part: lab, seeds: 1-6}
+          - {os: windows-latest, part: lab, seeds: 7-12}
+          - {os: macos-latest, part: tests}
+          - {os: macos-latest, part: lab, seeds: 1-12}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     defaults:
@@ -81,18 +86,7 @@ jobs:
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
         if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'lab') }}
-        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --seeds "1-12" --events 10 --work "$RUNNER_TEMP/lab"
-      # The same commits and the same commands under plain Cargo and through
-      # the gate, on an app with real dependencies. It fails only if the gate
-      # does not pass a request plain Cargo passes; the times are printed. The app is held to the app standard by
-      # the standard's own check, pinned as this machine's floor.
-      - name: A fair race with plain Cargo on the qualification app
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'races') }}
-        run: cd qualification-gate/src && go run -buildvcs=false ./bench --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench" --sides ci,resident,plain,budget
-      # The same app with "one_pass" on each workspace and no clippy step: lint and compile in one go, on both sides.
-      - name: The same race in one pass (lint while compiling)
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' && contains(matrix.part, 'races') }}
-        run: cd qualification-gate/src && go run -buildvcs=false ./bench --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --work "$RUNNER_TEMP/bench-one-pass" --one-pass --sides ci,plain
+        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --seeds "${{ matrix.seeds }}" --events 10 --work "$RUNNER_TEMP/lab"
 
   mutation:
     # The three mutations held by two jobs compiling at once, as a sample of the whole script; the machine that

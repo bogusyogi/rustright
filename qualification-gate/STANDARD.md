@@ -173,7 +173,7 @@ four ways on every run.
 
 | Held by | Settings | Where |
 |---|---|---|
-| The standard's own check, pinned as the machine's floor, run by the gate in Class A before anything compiles | S1, S2, S4, S7, W1, C1, P1, P2, P3, P5, B1, R1, and that the check is named | Every race: Linux on the machine that asks, Windows and macOS in CI (runs 48662060973 and 48671764721, both green) |
+| The standard's own check, pinned as the machine's floor, run by the gate in Class A before anything compiles | S1, S2, S4, S7, W1, C1, P1, P2, P3, P5, B1, R1, and that the check is named | Every race while the race was in CI (to 11 December: Windows and macOS, six green runs, the last 48689948626) and every ad hoc race since; `src/e2e/floor_test.go` holds the floor itself on every run |
 | A Go test that writes the app, runs the check on it, and has the app break a rule | The app meets the standard, with a lint step and in one pass; `reads: ["."]` is refused as S1, a setup step with no `reads` as S2, a release profile of its own as P1 | `src/bench/bench_test.go`, in the gate's own build step on all three systems |
 | The gate itself, whatever the app says | S4 (another profile is refused), S6 (a step gets only the declared variables), S8 (the switch is in the keys), B2 (a step that edits a committed file fails) | `src/e2e`, each with a mutation: `TestStandInAScriptCannotBuildAnotherProfile`, `TestFixesStepsDoNotInheritCompilerSettingsUnlessDeclared`, `TestStandInOnePassLintsWhileItCompiles`, `TestIntegrityABuildStepThatChangesTheCommitsFilesFails` |
 | The race's times | S3 (the Tauri layout: `desk/`), S5 (the steps' order and shape), S8 (one pass), P1 and S1 (what breaking them costs) | `QUALIFICATION-CLAUDE.md` |

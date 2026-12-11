@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -78,8 +79,44 @@ type envBox struct {
 	procs     []*exec.Cmd
 }
 
+// The end-to-end tests run at once, as many as the machine has cores: each has a folder, a gate home and services
+// of its own, and shares nothing with another. A test runs alone when it measures the machine itself: how many
+// compiles run at once on a budget it sets from the number of cores, or real Cargo building a workspace with
+// every core. Another test's work would be inside that measurement. (Until 11 December 2026 every test ran alone,
+// for no better reason than that the Python suite they were ported from did. GATE_E2E_ALONE=1 runs them so
+// still.)
+var alone = func() map[string]bool {
+	names := map[string]bool{}
+	for _, name := range strings.Fields(`
+		TestStandInDirectCompilesAreRefusedAndQuestionsStillWork TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone
+		TestStandInAClassACheckThatCompilesIsRefused TestStandInACommentInADependencyRebuildsItsDependentsInAnIncrementalBuild
+		TestStandInAScriptCannotBuildAnotherProfile TestStandInATestStepThatCompilesRustIsRefused
+		TestStandInADoctestCompilesOnlyWhereCompilingIsAllowed TestStandInABuildForANamedTargetGoesThroughAndRebuildsOnlyWhatChanged
+		TestStandInAWarmRepeatCompilesNothingAfterCargoCopiesAnExampleAgain TestStandInATimingsReportWrittenByTheTestsDoesNotRerunTheBuild
+		TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild TestStandInDebugInfoSplitOutOfTheBinariesDoesNotRerunTheBuild
+		TestStandInAChangedFeatureListIsNotCalledUnexpected TestStandInWhatShouldRebuildDoesAndIsNeverRefused
+		TestStandIn100CratesTwoRootsChangedTwentyRebuild TestStandInOnePassLintsWhileItCompiles
+		TestCargoWarmReuseLeafEditUnexpectedRebuildAndNoRemoteBypass TestCargoSampleAppFullQualification
+		TestFixtureAppA26ConfigValidityAndIsolation TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
+		TestSampleASecondCommitForABusyWorkspaceQueuesAndRunsAfter TestSampleCodeRightsStepListBefore928dc407HasItsTestsRefused
+		TestSampleQualifiesColdThenTheSameAgainThenSixEdits
+		TestFive4cACommitThatTouchesNoDeclaredFileRerunsNothing TestFive4dChangingTheGateInvalidatesNothing
+		TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps TestNativeAToolRunsOnABudgetOfOne
+		TestNativeSwiftPMIsANativeBuildToolToo TestNativeToolsOfTwoJobsShareTheOneAllowance
+		TestOnceACrateAndItsDependencyComeFromTheSameFolder TestOnceAFirstBuildGoesFirstAndTheRestReuseIt
+		TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens`) {
+		names[name] = true
+	}
+	return names
+}()
+
+var atOnce sync.Map // the tests already told to run with the others
+
 func newBox(t *testing.T) *envBox {
 	t.Helper()
+	if _, told := atOnce.LoadOrStore(t.Name(), true); !told && !alone[strings.SplitN(t.Name(), "/", 2)[0]] && os.Getenv("GATE_E2E_ALONE") == "" {
+		t.Parallel()
+	}
 	tmp := t.TempDir()
 	b := &envBox{
 		t:         t,

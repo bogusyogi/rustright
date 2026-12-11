@@ -190,9 +190,14 @@ race, each on a runner that was slow for part of the job. The race runs
 one side's nine requests, then the next side's, so a slow stretch of a
 shared runner falls on one side. That is a weakness of the measurement and
 is said here as one: the two misses are not explained away by it. From
-`src/bench` after `9c854ca` the sides take each request in turn, which
-shows whether they were the runner's or the gate's; the runs from then on
-are recorded below.
+`src/bench` after `9c854ca` the sides take each request in turn. That
+order was run on the two-core Linux machine (one pass, weight 2: the gate
+53.56 s, plain Cargo 124.41 s, every request faster) and not on the hosted
+runners: on 11 December the owner took the race out of CI, as established,
+and kept it as a tool for ad hoc runs (`go run ./bench --gate <gate>`).
+Whether the two near-ties were the runner's or the gate's is therefore not
+settled by a run; the next ad hoc race, on the Dell at 80% of its cores,
+will show it.
 
 ## Faster than plain Cargo (10 December)
 

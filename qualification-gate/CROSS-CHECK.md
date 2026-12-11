@@ -247,20 +247,34 @@ own branch. Read from commit subjects and the code they name; not run here.
   step's inputs differ), with a test and two mutations. The world's
   frontend step is a script for each shell now, named by `systems`, in
   place of a Python script.
-- **CI in about half the time, and a fairer race** (11 December, after the
-  owner asked why a run takes an hour). A run is the proof of the gate, not
-  a build of an app: the gate's 151 end-to-end tests, the lab (12
-  repositories, each built by the gate and by plain Cargo) and two races
-  in which plain Cargo builds the app from cold several times. On one
-  machine a system that took 45 to 65 minutes. The same work is now on
-  three Windows machines (tests, lab, races) and two Macs (tests and lab,
-  races). A machine that does not run the tests runs Class A through the
-  gate before its part. The race's sides now take each request in turn,
-  and the side that goes first moves on by one each request: before, one
-  side did all nine requests and then the next, so a slow stretch of a
-  shared runner fell on one side (the two requests in 144 that were not
-  faster through the gate were each on such a runner). `--blocks` runs it
-  the old way.
+- **The inefficiencies the owner named on 11 December, and what was done.**
+  He asked why a CI run takes an hour, why the tests run one after another,
+  whether the comparison with plain Cargo is permanent, and whether
+  everything is on its latest version.
+  - *The tests ran one at a time for no good reason*: they were ported one
+    for one from a Python suite that did. Each already has a folder, a gate
+    home and services of its own. They now run at once, as many as the
+    machine has cores, except the 32 that measure the machine itself (real
+    Cargo with every core, or a count of compiles on a budget set from the
+    number of cores). `GATE_E2E_ALONE=1` runs them the old way.
+  - *The race is out of CI.* It established that the gate is faster and
+    is kept as a tool for ad hoc runs (`go run ./bench`), the Dell at 80%
+    among them. Its sides now take each request in turn (`--blocks` for
+    the old order); that order was run on Linux and not yet on the runners.
+  - *The lab stays*: plain Cargo there is the referee that says what should
+    have been compiled, and it runs only when the gate's own source
+    changes. On Windows it is halved between two machines.
+  - *CI is five machines at once* (Windows: tests, lab 1-6, lab 7-12;
+    macOS: tests, lab), where it was one machine a system doing everything
+    in turn for 45 to 65 minutes.
+  - *Versions*: the workflow pins the latest released Rust (1.100.1, was
+    1.98.0), Go (1.27.5, was 1.24.4), actions/checkout (v7.0.1) and
+    actions/setup-go (v7.1.0). The gate has no dependencies. The
+    qualification app's six crates are on their newest major versions and
+    resolve to the newest release on each run. The cloud machine that asks
+    builds with Rust 1.99.1 (uploaded by the owner; it cannot download
+    1.100.1) and Go 1.24.7 (it cannot download 1.27.5): CI is where the
+    newest of each is proven.
 - **All 162 mutations caught in one pass** (11 December, on the cloud
   machine, gate source as at `2a384c6`: after one pass and the setup fix).
   `go run ./selfcheck mutations`, exit 0, "every fix and ruling is held by
