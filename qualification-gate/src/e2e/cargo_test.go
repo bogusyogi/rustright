@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,81 +122,6 @@ func TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass(t *testing.T) {
 	}
 }
 
-func TestCargoSampleAppFullQualification(t *testing.T) {
-	requireCargo(t)
-	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stepsSrc := filepath.Join(repoRoot, "qualification-gate", "sample-app", "steps.json")
-	if _, err := os.Stat(stepsSrc); err != nil {
-		t.Skip("sample-app not found")
-	}
-
-	b := newBox(t)
-	// Copy sample-app into an isolated git repo so we can also prove 1-line leaf edit without touching the working repo!
-	sampleSrc := filepath.Join(repoRoot, "qualification-gate", "sample-app")
-	copyTree(t, sampleSrc, filepath.Join(b.repo, "qualification-gate", "sample-app"))
-	stepsRaw, err := os.ReadFile(stepsSrc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.write("gate.json", string(stepsRaw))
-	sha := b.commit("sample-app initial")
-	b.env["RUSTDOCFLAGS"] = "-D warnings"
-
-	// 1. Cold run: clippy, doc, test --no-run, release build, test execution (all 5 steps).
-	code, reply := b.ciJSON("build", "--commit", sha)
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("sample-app cold failed: code=%d reply=%v", code, reply)
-	}
-
-	// 2. Identical warm repeat: zero jobs queued, zero compiled.
-	code, reply = b.ciJSON("build", "--commit", sha)
-	if code != 0 || len(reply["jobs"].([]any)) != 0 {
-		t.Fatalf("sample-app warm repeat queued work: %v", reply)
-	}
-
-	// 3. Stray file in target: identical repeat STILL queues nothing.
-	res0 := findFirstResult(t, b.home)
-	target := res0["target"].(string)
-	_ = os.WriteFile(filepath.Join(target, "stray.tmp"), []byte("stray"), 0o644)
-	code, reply = b.ciJSON("build", "--commit", sha)
-	if code != 0 || len(reply["jobs"].([]any)) != 0 {
-		t.Fatalf("sample-app stray target file invalidated cache: %v", reply)
-	}
-
-	// 4. One-line leaf edit in app_cli/src/main.rs: rebuilds ONLY app_cli (1 compiled), leaving the other 32 crates & second workspace cached!
-	mainRs := filepath.Join(b.repo, "qualification-gate", "sample-app", "crates", "app_cli", "src", "main.rs")
-	rawMain, err := os.ReadFile(mainRs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(mainRs, append(rawMain, []byte("\n// leaf edit witness\n")...), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	leafSHA := b.commit("sample-app leaf edit")
-	code, reply = b.ciJSON("build", "--commit", leafSHA)
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("sample-app leaf edit failed: code=%d reply=%v", code, reply)
-	}
-	steps := reply["results"].([]any)[0].(map[string]any)["steps"].([]any)
-	var buildStep map[string]any
-	for _, s := range steps {
-		sm := s.(map[string]any)
-		if sm["name"] == "build:1" {
-			buildStep = sm
-		}
-	}
-	if buildStep == nil {
-		t.Fatalf("missing build:1 step in %v", steps)
-	}
-	cacheInfo := buildStep["cache"].(map[string]any)
-	if compiled, _ := cacheInfo["compiled"].(float64); compiled > 1 {
-		t.Fatalf("leaf edit rebuilt more than 1 crate: %v", cacheInfo)
-	}
-}
-
 func TestFixtureAppA26ConfigValidityAndIsolation(t *testing.T) {
 	// Proves fixture-app/gate.json is valid UNMODIFIED (no hiding bad-config behind stubs!)
 	// and enforces Class A -> frontend/rust per-step reads isolation -> --to ci dispatch.
@@ -261,21 +185,4 @@ func copyTree(t *testing.T, src, dst string) {
 	if err != nil {
 		t.Fatalf("copyTree %s -> %s: %v", src, dst, err)
 	}
-}
-
-func findFirstResult(t *testing.T, gateHome string) map[string]any {
-	t.Helper()
-	matches, _ := filepath.Glob(filepath.Join(gateHome, "jobs", "*", "result.json"))
-	if len(matches) == 0 {
-		t.Fatalf("no result.json found in %s", gateHome)
-	}
-	raw, err := os.ReadFile(matches[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatal(err)
-	}
-	return m
 }

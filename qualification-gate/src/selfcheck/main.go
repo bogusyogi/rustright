@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -259,10 +260,33 @@ func caught(src string, m mutation) (verdict string, ok bool, detail string) {
 		return "NOT CAUGHT", false, "its tests passed: " + strings.Join(m.Tests, ", ")
 	case strings.Contains(out, "[build failed]") || strings.Contains(out, "[setup failed]"):
 		return "NO BUILD", false, "the tests did not build\n" + out
-	case m.Expect != "" && !strings.Contains(out, m.Expect):
+	case !failedNamed(out, m.Tests):
+		return "NOT CAUGHT", false, "no test it names failed (a panic, or another test): " + strings.Join(m.Tests, ", ") + "\n" + out
+	case !strings.Contains(out, m.Expect):
 		return "NOT CAUGHT", false, "the test failed, but not with: " + m.Expect + "\n" + out
 	}
-	return "caught", true, ""
+	return "caught", true, firstSaid(out)
+}
+
+// failedNamed is whether one of the tests a mutation names failed (Q5, 11 December: a failure of anything else,
+// a panic or a timeout, is not its catch).
+func failedNamed(out string, tests []string) bool {
+	for _, test := range tests {
+		if strings.Contains(out, "--- FAIL: "+test+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// firstSaid is the first thing a failing test said: what a mutation's `expect` is taken from.
+func firstSaid(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "_test.go:") {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
 }
 
 func isFile(path string) bool {
@@ -305,19 +329,39 @@ func main() {
 	for _, name := range names {
 		only[name] = true
 	}
+	var chosen []mutation
 	for i, m := range mutations() {
 		known[m.Name] = true
 		if in, err := part(spec, i); err != nil {
 			fmt.Fprintln(os.Stderr, "selfcheck:", err)
 			os.Exit(2)
-		} else if !in || (len(only) > 0 && !only[m.Name]) {
-			continue
+		} else if in && (len(only) == 0 || only[m.Name]) {
+			chosen = append(chosen, m)
 		}
-		verdict, ok, detail := caught(src, m)
-		fmt.Printf("%-12s %s\n", verdict, m.Name)
-		if !ok {
+	}
+	// Several at once, each in its own copy (Q5): half the cores, as each builds the gate and runs its tests.
+	type outcome struct {
+		verdict, detail string
+		ok              bool
+		done            chan struct{}
+	}
+	outcomes, slots := make([]outcome, len(chosen)), make(chan struct{}, max(1, runtime.NumCPU()/2))
+	for i := range chosen {
+		outcomes[i].done = make(chan struct{})
+		go func(i int) {
+			slots <- struct{}{}
+			defer func() { <-slots; close(outcomes[i].done) }()
+			outcomes[i].verdict, outcomes[i].ok, outcomes[i].detail = caught(src, chosen[i])
+		}(i)
+	}
+	for i, m := range chosen {
+		<-outcomes[i].done
+		fmt.Printf("%-12s %s\n", outcomes[i].verdict, m.Name)
+		if !outcomes[i].ok {
 			bad++
-			fmt.Printf("  %s\n", strings.ReplaceAll(strings.TrimSpace(detail), "\n", "\n  "))
+			fmt.Printf("  %s\n", strings.ReplaceAll(strings.TrimSpace(outcomes[i].detail), "\n", "\n  "))
+		} else if m.Expect == "" {
+			fmt.Printf("  says: %s\n", outcomes[i].detail)
 		}
 	}
 	for name := range only {

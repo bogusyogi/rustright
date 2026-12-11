@@ -3277,5 +3277,33 @@
   "tests": [
    "TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt"
   ]
+ },
+ {
+  "name": "ci-workflow-any-name",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, \"..\") || len(ci) > 0 {",
+    "new": "\t\tif !ok || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, \"..\") || len(ci) > 0 {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheCIWorkflowIsNamedByTheCommitsStepList"
+  ]
+ },
+ {
+  "name": "any-profile-built",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tif !release {",
+    "new": "\tif false && !release {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestOnlyTheReleaseProfileIsBuilt"
+  ]
  }
 ]

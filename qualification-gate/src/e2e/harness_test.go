@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -84,50 +83,26 @@ type envBox struct {
 	procs     []*exec.Cmd
 }
 
-// The end-to-end tests run at once, as many as the machine has cores: each has a folder, a gate home and services
-// of its own, and shares nothing with another. A test runs alone when it measures the machine itself: how many
-// compiles run at once on a budget it sets from the number of cores, or real Cargo building a workspace with
-// every core. Another test's work would be inside that measurement. (Until 11 December 2026 every test ran alone,
-// for no better reason than that the Python suite they were ported from did. GATE_E2E_ALONE=1 runs them so
-// still.) The rule is held where a step list is written: a test that is not named here and writes a list with a
-// Cargo command in it fails, and says to add its name.
+// The end-to-end tests run at once, as many as the machine has cores: each has a folder, a gate home, a Cargo
+// home and services of its own, and shares nothing with another. A test runs alone only when it measures the
+// machine itself: how many compiles or native tools run at once from one pool, which job starts first, or whether
+// one job compiles while another is held. Another test's work would be inside that measurement. Real Cargo
+// building tiny crates measures nothing of the machine: it counts what was compiled, which is the same however
+// busy the machine is. (Until 11 December every test that wrote a Cargo command ran alone: 46 tests and three
+// minutes of the suite one after another. GATE_E2E_ALONE=1 runs every test alone still.)
 var alone = func() map[string]bool {
 	names := map[string]bool{}
 	for _, name := range strings.Fields(`
-		TestStandInDirectCompilesAreRefusedAndQuestionsStillWork TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone
-		TestStandInAClassACheckThatCompilesIsRefused TestStandInACommentInADependencyRebuildsItsDependentsInAnIncrementalBuild
-		TestStandInAScriptCannotBuildAnotherProfile TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile TestStandInATestStepThatCompilesRustIsRefused
-		TestStandInADoctestCompilesOnlyWhereCompilingIsAllowed TestStandInABuildForANamedTargetGoesThroughAndRebuildsOnlyWhatChanged
-		TestStandInAWarmRepeatCompilesNothingAfterCargoCopiesAnExampleAgain TestStandInATimingsReportWrittenByTheTestsDoesNotRerunTheBuild
-		TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild TestStandInDebugInfoSplitOutOfTheBinariesDoesNotRerunTheBuild
-		TestStandInAChangedFeatureListIsNotCalledUnexpected TestStandInWhatShouldRebuildDoesAndIsNeverRefused
-		TestStandIn100CratesTwoRootsChangedTwentyRebuild TestStandInOnePassLintsWhileItCompiles
-		TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass TestCargoSampleAppFullQualification
-		TestFixtureAppA26ConfigValidityAndIsolation TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
-		TestSampleASecondCommitForABusyWorkspaceQueuesAndRunsAfter TestSampleCodeRightsStepListBefore928dc407HasItsTestsRefused
-		TestSampleQualifiesColdThenTheSameAgainThenSixEdits
-		TestFive4cACommitThatTouchesNoDeclaredFileRerunsNothing TestFive4dChangingTheGateInvalidatesNothing
-		TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps TestNativeAToolRunsOnABudgetOfOne
-		TestNativeSwiftPMIsANativeBuildToolToo TestNativeToolsOfTwoJobsShareTheOneAllowance
-		TestOnceACrateAndItsDependencyComeFromTheSameFolder TestOnceAFirstBuildGoesFirstAndTheRestReuseIt
-		TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens
-		TestAnswerARefusedListSaysWhatIsWrong TestOnceAFolderThatHasCompiledIsCargosAndIsGivenNothing
-		TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother TestRebuildsABuildScriptAddedToADependencyIsLetThrough
-		TestRebuildsABuildScriptNamingDotGitHeadByPathRebuildsOnlyOnANewCommit
-		TestRebuildsABuildScriptWatchingAFolderOutsideItsPackageIsLetThrough
-		TestRebuildsABuildScriptWatchingHeadRebuildsOnEachCommitAndIsLetThrough
-		TestRebuildsACrateReadingGateCommitRebuildsOnEachCommitAndIsLetThrough
-		TestRebuildsWithoutTheStandInTheAuditAfterTheStepLetsItThroughToo TestRecoveryCargoRebuildsOnlyTheCrateThatChanged
-		TestRegressionADeletedProgramIsBuiltAgain TestReuseAClassBRecordIsReplacedWhenAnotherCommitBuilds
-		TestReuseAPackageOfOneCommitHoldsThatCommitsBinary TestScaleAWideCrateWithDoctestsBuildsThroughTheGate`) {
+		TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
+		TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps
+		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsShareTheOneAllowance
+		TestOnceAFirstBuildGoesFirstAndTheRestReuseIt TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens`) {
 		names[name] = true
 	}
 	return names
 }()
 
 var atOnce sync.Map // the tests already told to run with the others
-
-var realCargo = regexp.MustCompile(`cargo (build|test|clippy|check|doc|run|rustc|metadata|fmt)`)
 
 // runsAlone says whether a test is one of those that measure the machine.
 func runsAlone(t *testing.T) bool {
@@ -277,9 +252,6 @@ func (b *envBox) writeConfig(cfg any) {
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		b.t.Fatal(err)
-	}
-	if realCargo.Match(raw) && !runsAlone(b.t) {
-		b.t.Fatalf("%s writes a step list with a Cargo command and runs with the other tests: add its name to `alone` in harness_test.go", b.t.Name())
 	}
 	b.write("gate.json", string(raw))
 	// A list that names a CI workflow gets one the gate can start, unless the test wrote its own.

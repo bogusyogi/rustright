@@ -397,6 +397,14 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 	if again := q.newJobs(); code != 0 || reply["status"] != "pass" || len(reply["jobs"].([]any)) != 0 || len(again) != 0 {
 		q.fail("the identical second run did not answer pass with nothing to run: %d %v, %d new job(s)", code, reply["status"], len(again))
 	}
+	// A stray file in a build folder is not what the gate made, and leaves the request as it was (merged from
+	// TestCargoSampleAppFullQualification, 11 December).
+	for _, target := range targets {
+		_ = os.WriteFile(filepath.Join(target, "stray.tmp"), []byte("stray"), 0o644)
+	}
+	if code, reply = q.request(); code != 0 || reply["status"] != "pass" || len(reply["jobs"].([]any)) != 0 || len(q.newJobs()) != 0 {
+		q.fail("a stray file in a build folder made the same request run again: %d %v", code, reply["status"])
+	}
 	for ws, target := range targets {
 		disk[ws] = onDisk(target)
 	}

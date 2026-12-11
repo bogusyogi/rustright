@@ -134,6 +134,9 @@ func (s *sampleBox) edit(t *testing.T, rel, old, new string) {
 	s.write(rel, strings.Replace(string(raw), old, new, 1))
 }
 
+// One journey on the sample (three tests until 11 December, each building it from cold): main's tests hold up
+// no other compile (G11); a second commit for the busy workspace queues and runs after (G12); both workspaces
+// build at once and rebuild exactly what an edit reaches; and CodeRight's step list from before 928dc407.
 func TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce(t *testing.T) {
 	s := newSampleBox(t)
 	_ = os.WriteFile(s.hold, nil, 0o644)
@@ -149,11 +152,37 @@ func TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce(t *testin
 	if !s.inTests(main) || jobResult(s.envBox, main) != nil {
 		t.Fatal("main's tests ended before tools compiled")
 	}
-	_ = os.Remove(s.hold)
-	if res := s.result(t, main); res["status"] != "pass" {
-		t.Fatalf("main: %v", res)
+
+	// A second commit for main while its first job is in its tests: queued, not refused, and run after (G12).
+	s.edit(t, "crates/l2_c/src/lib.rs", "const OWN: u64 = 7;", "const OWN: u64 = 77;")
+	s.commit("a second commit")
+	_, reply := s.runJSON("build", "--workspace", "main")
+	if reply["status"] != "queued" || len(jobIDs(reply)) != 1 {
+		t.Fatalf("a second commit for a busy workspace: %v", reply)
 	}
-	// The identical request for both: nothing runs.
+	second := jobIDs(reply)[0]
+	if _, again := s.runJSON("build", "--workspace", "main"); again["status"] != "busy" { // the identical request
+		t.Fatalf("the identical request: %v", again)
+	}
+	time.Sleep(500 * time.Millisecond) // a second that did not wait would be compiling by now
+	if res := jobResult(s.envBox, second); res != nil || s.inTests(second) {
+		t.Fatalf("the second job ran while the first was in its tests: %v", res)
+	}
+	_ = os.Remove(s.hold)
+	one, two := s.result(t, main), s.result(t, second)
+	if one["status"] != "pass" || two["status"] != "pass" || two["started"].(float64) < one["ended"].(float64) {
+		t.Fatalf("the two jobs: %v (ended %v), %v (started %v)", one["status"], one["ended"], two["status"], two["started"])
+	}
+	if got := compiledCrates(t, two); got != "app_cli app_server l2_c l3_b l3_c l4_a l4_b l4_c" {
+		t.Fatalf("the second commit compiled: %s", got)
+	}
+
+	// Both workspaces at that commit, then the identical request: nothing runs.
+	for _, j := range s.ask(t)["jobs"].([]any) {
+		if res := s.result(t, j.(map[string]any)["job"].(string)); res["status"] != "pass" {
+			t.Fatalf("both workspaces at the second commit: %v", res)
+		}
+	}
 	code, reply := s.runJSON("build")
 	cached := fmt.Sprint(reply["cached"])
 	if code != 0 || reply["status"] != "pass" || len(reply["jobs"].([]any)) != 0 || (cached != "[main tools]" && cached != "[tools main]") {
@@ -184,48 +213,15 @@ func TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce(t *testin
 	if _, reply = s.runJSON("build"); reply["status"] != "pass" || len(reply["jobs"].([]any)) != 0 {
 		t.Fatalf("the identical request after the edit: %v", reply)
 	}
-}
 
-func TestSampleASecondCommitForABusyWorkspaceQueuesAndRunsAfter(t *testing.T) {
-	s := newSampleBox(t)
-	_ = os.WriteFile(s.hold, nil, 0o644)
-	s.startServices()
-	first := s.oneJob(t, "main")
-	s.reachesItsTests(t, first)
-	s.edit(t, "crates/l2_c/src/lib.rs", "const OWN: u64 = 7;", "const OWN: u64 = 77;")
-	s.commit("a second commit")
-	_, reply := s.runJSON("build", "--workspace", "main")
-	if reply["status"] != "queued" || len(jobIDs(reply)) != 1 { // G12: not refused
-		t.Fatalf("a second commit for a busy workspace: %v", reply)
-	}
-	second := jobIDs(reply)[0]
-	if _, again := s.runJSON("build", "--workspace", "main"); again["status"] != "busy" { // the identical request
-		t.Fatalf("the identical request: %v", again)
-	}
-	time.Sleep(2 * time.Second)
-	if res := jobResult(s.envBox, second); res != nil {
-		t.Fatalf("the second job ended while the first was in its tests: %v", res)
-	}
-	_ = os.Remove(s.hold)
-	one, two := s.result(t, first), s.result(t, second)
-	if one["status"] != "pass" || two["status"] != "pass" || two["started"].(float64) < one["ended"].(float64) {
-		t.Fatalf("the two jobs: %v (ended %v), %v (started %v)", one["status"], one["ended"], two["status"], two["started"])
-	}
-	if got := compiledCrates(t, two); got != "app_cli app_server l2_c l3_b l3_c l4_a l4_b l4_c" {
-		t.Fatalf("the second commit compiled: %s", got)
-	}
-}
-
-func TestSampleCodeRightsStepListBefore928dc407HasItsTestsRefused(t *testing.T) {
-	// A plain release build after `cargo test --no-run` rebuilds the cdylib without its dev-dependency's
-	// feature, so the tests would compile it again. That holds until Cargo 1.100, where both builds of the cdylib
-	// wrote one file in deps; since then each has a folder of its own, nothing is compiled again, and the list passes.
-	s := newSampleBox(t)
+	// CodeRight's step list before 928dc407: a plain release build after `cargo test --no-run` rebuilt the cdylib
+	// without its dev-dependency's feature, so the tests would compile it again. That holds until Cargo 1.100,
+	// where both builds of the cdylib wrote one file in deps; since then each has a folder of its own, nothing is
+	// compiled again, and the list passes.
 	s.cfg["workspaces"].([]any)[0].(map[string]any)["build"] = []any{"cargo build --workspace --locked --release"}
 	s.writeConfig(s.cfg)
 	s.commit("the step list before coderight 928dc407")
-	s.startServices()
-	done := s.result(t, s.oneJob(t, "main"))
+	done = s.result(t, s.oneJob(t, "main"))
 	test := stepNamed(done, "test:1")
 	tail, _ := test["tail"].(string)
 	if !exists(filepath.Join(done["target"].(string), "release", "deps")) {

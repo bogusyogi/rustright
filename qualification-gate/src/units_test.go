@@ -1750,29 +1750,20 @@ func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
 // broker reads the result only after it finds the run lock free, and the
 // runner writes it before letting the lock go.
 func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
-	// The runner's handover is two steps, its result renamed into place and
-	// its lock released; a settle that reads the result before the lock can
-	// fall between them. Several settlers race each round to make that likely,
-	// for twenty seconds rather than a count of rounds, so a slow machine tries as long.
+	// The runner's handover is two steps, its result renamed into place and its lock released; a settle can fall
+	// between them, or after both and before the runner's record is removed. Each moment is set up as it is and
+	// settled. (Until 11 December a 20-second loop of racing settlers hunted for these moments.)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	// The test lane's folder is reached through a chain of links, so asking
-	// whether a job is testing takes a while: a settle that asks between its
-	// two reads leaves a wide gap for the handover to fall into.
-	if runtime.GOOS != "windows" {
-		to := p("state", "testing")
-		for n := 0; n < 20; n++ {
-			link := p("state", fmt.Sprintf("testing-%02d", n))
-			_ = os.Symlink(to, link)
-			to = link
-		}
-		_ = os.Rename(p("state", "testing"), p("state", "testing-real"))
-		_ = os.Remove(p("state", "testing-00"))
-		_ = os.Symlink(p("state", "testing-real"), p("state", "testing-00"))
-		_ = os.Symlink(to, p("state", "testing"))
-	}
-	for i, end := 0, time.Now().Add(20*time.Second); time.Now().Before(end); i++ {
-		id := fmt.Sprintf("%05d-job", i)
+	for n, moment := range []struct {
+		what           string
+		held, resulted bool
+	}{
+		{"the result in place, the lock still held", true, true},
+		{"the result in place, the lock released, the record not yet removed", false, true},
+		{"neither yet, the lock held", true, false},
+	} {
+		id := fmt.Sprintf("%05d-job", n)
 		_ = os.MkdirAll(p("jobs", id), 0o755)
 		lock := &OsLock{path: runLock(id)}
 		if !lock.acquire() {
@@ -1780,26 +1771,21 @@ func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
 		}
 		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
 		result := p("jobs", id, "result.json")
-		_ = writeJSON(result+".ready", M{"status": "pass"})
-		start, done := make(chan struct{}), make(chan struct{}, 4)
-		for g := 0; g < 4; g++ {
-			go func() {
-				defer func() { done <- struct{}{} }()
-				<-start
-				for j := 0; j < 50 && exists(runningFile(id)); j++ {
-					settle()
-				}
-			}()
+		if moment.resulted {
+			_ = writeJSON(result, M{"status": "pass"})
 		}
-		close(start)
-		_ = os.Rename(result+".ready", result)
-		lock.release()
-		remove(runningFile(id))
-		for g := 0; g < 4; g++ {
-			<-done
+		if !moment.held {
+			lock.release()
 		}
-		if got := str(readJSON(result), "status"); got != "pass" {
-			t.Fatalf("round %d: a runner's own result was replaced with %q", i, got)
+		settle()
+		if got := str(readJSON(result), "status"); moment.resulted && got != "pass" || !moment.resulted && got != "" {
+			t.Fatalf("%s: the result is %q", moment.what, got)
+		}
+		if moment.held && !exists(runningFile(id)) {
+			t.Fatalf("%s: a runner holding its lock lost its record", moment.what)
+		}
+		if moment.held {
+			lock.release()
 		}
 	}
 }
