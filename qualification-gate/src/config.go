@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -92,8 +94,9 @@ type Config struct {
 	Setup        []Step      `json:"setup"`
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
-	contextOnce  sync.Once
-	requestCtx   Context
+	repo, sha    string      // where the list came from; unset for a list that was only parsed
+	ctxMu        sync.Mutex
+	ctxFor       map[string]Context
 }
 
 // CI is the repository's CI, which `--to ci` starts for a commit that has just passed Class A and its local
@@ -456,42 +459,96 @@ func digestOf(v any) string {
 // runner refuses the job if the list in force is no longer the same.
 func (c *Config) digest() string { return digestOf(c) }
 
-// Context is what the owner declared can change a result from outside the
-// repository: tool versions and named environment variables. It goes into
-// every key of that step list.
+// Context is what can change a result from outside the files a step reads.
+// It goes into every key of that step list. A result is one repository's
+// (D11: no two repositories share one, however alike their files) on one
+// toolchain: the commit's toolchain file nearest the step's folder, and what
+// the compiler a step there is given says of itself, whether or not a step
+// reads that file or the list names the compiler. Then what the list
+// declares: tool versions and named environment variables.
 type Context struct {
 	Fingerprints [][2]string `json:"fingerprints"`
 	Env          [][]any     `json:"env"`
+	Repo         string      `json:"repo,omitempty"`
+	Toolchain    []string    `json:"toolchain,omitempty"`
 }
 
-// Each newly resolved configuration probes once, not once per process or TTL.
-func fingerprint(cmd string) string {
-	if code, out, ok := capture(shellCommand(cmd), 30*time.Second); ok {
-		return fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+var said sync.Map // for this process: what each tool answered, by command, folder and environment
+
+// fingerprint is what a command such as `rustc --version` prints, run in
+// folder where with env, as a step there would run it. Asked once a process,
+// so a tool changed between two requests is seen by the second.
+func fingerprint(c *exec.Cmd, where string, env []string) string {
+	id := digestOf([]any{c.Args, where, env})
+	if known, ok := said.Load(id); ok {
+		return known.(string)
 	}
-	return "error:could not run"
+	value := "error:could not run"
+	c.Dir, c.Env = where, env
+	if code, out, ok := capture(c, 30*time.Second); ok {
+		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+	}
+	said.Store(id, value)
+	return value
 }
 
-func (c *Config) context() Context {
-	c.contextOnce.Do(func() {
-		ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
-		for _, cmd := range c.Fingerprints {
-			ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(cmd)})
+// context is what can change a result of a step that runs in dir.
+func (c *Config) context(dir string) Context {
+	c.ctxMu.Lock()
+	defer c.ctxMu.Unlock()
+	dir = cleanOrDot(dir)
+	if ctx, ok := c.ctxFor[dir]; ok {
+		return ctx
+	}
+	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+	where, env := "", stepEnv(c.Env).list()
+	if c.repo != "" {
+		pin := ""
+		where, pin = c.toolchainDir(dir)
+		ctx.Repo, _ = repoKey(c.repo)
+		// rustup is not to fetch a toolchain for a question: one that is not there says so, at once.
+		ctx.Toolchain = []string{pin, fingerprint(exec.Command("rustc", "-vV"), where, append(env, "RUSTUP_AUTO_INSTALL=0"))}
+	}
+	for _, cmd := range c.Fingerprints {
+		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, fingerprint(shellCommand(cmd), where, env)})
+	}
+	for _, name := range c.Env {
+		if value, set := os.LookupEnv(name); set {
+			ctx.Env = append(ctx.Env, []any{name, value})
+		} else {
+			ctx.Env = append(ctx.Env, []any{name, nil})
 		}
-		for _, name := range c.Env {
-			if value, set := os.LookupEnv(name); set {
-				ctx.Env = append(ctx.Env, []any{name, value})
-			} else {
-				ctx.Env = append(ctx.Env, []any{name, nil})
+	}
+	if c.ctxFor == nil {
+		c.ctxFor = map[string]Context{}
+	}
+	c.ctxFor[dir] = ctx
+	return ctx
+}
+
+// toolchainDir is a folder of the gate's own that holds the commit's rustup
+// toolchain file nearest to dir, looking from dir up to the root as rustup
+// does, and that file's text: a tool started there is the one a step in dir
+// is given. With no such file it is an empty folder and the machine's default.
+func (c *Config) toolchainDir(dir string) (where, pin string) {
+	for d := dir; ; d = path.Dir(d) {
+		for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
+			if text, ok := readCommitFile(c.repo, c.sha, path.Join(d, name)); ok {
+				where = p("state", "toolchains", digestOf([]string{name, text})[:16])
+				_ = writeBytes(filepath.Join(where, name), []byte(text))
+				return where, name + "\x00" + text
 			}
 		}
-		c.requestCtx = ctx
-	})
-	return c.requestCtx
+		if d == "." || d == "/" {
+			where = p("state", "toolchains", "none")
+			_ = os.MkdirAll(where, 0o755)
+			return where, ""
+		}
+	}
 }
 
 func (c *Config) checkContext() error {
-	for _, pair := range c.context().Fingerprints {
+	for _, pair := range c.context(".").Fingerprints {
 		if !strings.HasPrefix(pair[1], "0:") {
 			return fmt.Errorf("fingerprint %q failed", pair[0])
 		}
@@ -569,6 +626,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	cfg.repo, cfg.sha = repo, sha
 	return cfg, "commit: " + configFile, nil
 }
 

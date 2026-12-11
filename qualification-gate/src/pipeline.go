@@ -35,7 +35,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
-	ctx := cfg.context()
+	ctx := cfg.context(ws.Dir)
 	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, ctx)
 	if err != nil {
 		return nil, err

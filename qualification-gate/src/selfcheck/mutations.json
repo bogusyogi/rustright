@@ -963,8 +963,8 @@
   "file": "classa.go",
   "changes": [
    {
-    "old": "\tif rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", ctx) {",
-    "new": "\tif rkey, err := repoKey(repo); err != nil && !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", ctx) {"
+    "old": "\tif rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", cfg.context(\".\")) {",
+    "new": "\tif rkey, err := repoKey(repo); err != nil && !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", cfg.context(\".\")) {"
    }
   ],
   "where": "e2e",
@@ -2330,5 +2330,69 @@
    "TestSetupRerunsOnlyWhenWhatItReadsChanges"
   ],
   "why": "What a setup step left for other inputs is not the commit's: it goes when the copy moves."
+ },
+ {
+  "name": "keys-do-not-name-the-repository",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tctx.Repo, _ = repoKey(c.repo)",
+    "new": "\t\t_, _ = repoKey(c.repo)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIdentityASecondRepositoryWithTheSameFilesRunsItsOwnChecks"
+  ],
+  "expect": "given the first's pass",
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.1, and D11: a result is one repository's."
+ },
+ {
+  "name": "compiler-not-in-the-keys",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tctx.Toolchain = []string{pin, fingerprint(exec.Command(\"rustc\", \"-vV\"), where, append(env, \"RUSTUP_AUTO_INSTALL=0\"))}",
+    "new": "\t\tctx.Toolchain = []string{pin}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIdentityAnotherCompilerIsNotGivenWhatTheFirstBuilt"
+  ],
+  "expect": "another compiler was given what the first built",
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.2."
+ },
+ {
+  "name": "toolchain-file-not-in-the-keys",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\t\t\treturn where, name + \"\\x00\" + text",
+    "new": "\t\t\t\treturn where, \"\""
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIdentityAChangedToolchainFileRunsTheStepsBelowItAgain"
+  ],
+  "expect": "the toolchain file changed and nothing ran again",
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.2: a toolchain file no step reads."
+ },
+ {
+  "name": "per-file-record-read-is-not-use",
+  "file": "classa.go",
+  "changes": [
+   {
+    "old": "\tfound := readJSONInto(filesPath(slot), rec) && used(filesPath(slot)) // read is used: gate trim goes by the last use",
+    "new": "\tfound := readJSONInto(filesPath(slot), rec)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIdentityAPerFileRecordThatIsUsedIsNotTrimmed"
+  ],
+  "expect": "a record in use was trimmed",
+  "why": "The review of 9c854ca on the Dell, 11 December 2026: finding 1.5."
  }
 ]

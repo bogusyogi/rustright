@@ -144,7 +144,7 @@ func (r *fileRecord) add(path, blob string) {
 
 func readFileRecord(slot string) (*fileRecord, bool) {
 	rec := &fileRecord{}
-	found := readJSONInto(filesPath(slot), rec)
+	found := readJSONInto(filesPath(slot), rec) && used(filesPath(slot)) // read is used: gate trim goes by the last use
 	if rec.Passed == nil {
 		rec.Passed = map[string][]string{}
 	}
@@ -160,8 +160,7 @@ func compact(inputs [][2]string) [][2]string {
 }
 
 func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
-	ctx := cfg.context()
-	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", ctx)
+	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", cfg.context("."))
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +193,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	for i := range cfg.Checks {
 		check := &cfg.Checks[i]
 		item := &planItem{check: check,
-			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: ctx}}
+			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.context(check.Dir)}}
 		if len(check.Files) > 0 {
 			listKey := strings.Join(check.Reads, "\x00")
 			all, listed := listings[listKey]
@@ -233,7 +232,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
-	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", ctx) {
+	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.context(".")) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
 			item.hit, item.todo = false, nil
 			for _, pair := range item.listed {
@@ -283,7 +282,7 @@ func blueprintPlan(repo, sha string, cfg *Config) (*blueprintItem, error) {
 	if identity == "" {
 		return nil, fmt.Errorf("Blueprint tool identity unavailable")
 	}
-	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.context()}
+	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.context(".")}
 	item.key = cacheKey("blueprint", blueprintRow, strings.Join(cfg.Blueprint.Argv, " "), item.inputs, item.extra)
 	item.hit = cacheGet(item.key)
 	return item, nil
@@ -486,7 +485,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 		}
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		ctx := cfg.context()
+		ctx := cfg.context(".")
 		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks")); err != nil {
 			return nil, err
 		}

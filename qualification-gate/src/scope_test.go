@@ -86,7 +86,10 @@ func TestScopeSize(t *testing.T) {
 	// 7,250 since 11 December 2026: the fixes to Gemini's three blocking findings (rustright#15) and the two
 	// faults in the plain answer took the source from 7,167 to past 7,200. The owner told this branch the cap
 	// does not apply to it; Gemini holds G7's 7,100 for the merge to main (CROSS-CHECK.md, section 3).
-	const limit = 7250
+	// 7,450 since 11 December 2026: the review of 9c854ca on the Dell found that keys named neither the
+	// repository nor the toolchain, that a recorded process was ended without knowing it was still the gate's, and
+	// six smaller faults of ownership and recovery. Their fixes are code the gate did not have.
+	const limit = 7450
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

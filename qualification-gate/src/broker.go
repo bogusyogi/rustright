@@ -356,7 +356,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, "workspace:"+wsID, cfg.context(), notePid,
+			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
 		failed = !ok
 		if ok {
@@ -425,7 +425,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		failed = failed || entry["status"] == "fail"
 	}
 	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target, "snapshot": src,
-		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.context())}
+		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.context(ws.Dir))}
 }
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,

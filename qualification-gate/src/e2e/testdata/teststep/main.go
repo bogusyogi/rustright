@@ -198,6 +198,13 @@ func main() {
 		}
 		return
 	}
+	if exe == "rustc" {
+		// A compiler that says of itself what the file beside it says: a test changes the toolchain by changing
+		// the file.
+		said, _ := os.ReadFile(filepath.Join(selfDir, "rustc-says.txt"))
+		fmt.Print(string(said))
+		return
+	}
 	if exe == "gh" {
 		logFile := os.Getenv("MOCK_GH_LOG")
 		if logFile == "" {
