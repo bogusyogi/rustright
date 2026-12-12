@@ -50,3 +50,18 @@ func TestNeverTimedWorkRunsOnlyAloneInEitherOrder(t *testing.T) {
 		}
 	}
 }
+
+// Reviewer 7661585533: a repository with a Go workspace gets no Class A without Go's stand-in in place: refused
+// before any setup or check runs (the box's home has none installed).
+func TestAGoRepositorysClassARunsOnlyWithGosStandIn(t *testing.T) {
+	b := newBox(t)
+	b.write("app/go.mod", "module example.com/app\n\ngo 1.24\n")
+	b.write("app/main.go", "package main\n\nfunc main() {}\n")
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("check", b.ledger, "c1", "app/main.go"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "app", "dir": "app", "kind": "go", "toolchain": "go1.24.4", "reads": []string{"app"}, "b": []string{"go vet ./..."}}}})
+	b.commit("a Go workspace")
+	code, reply := b.ciJSON("check")
+	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "Go's stand-in is not installed") || len(b.ledgerEvents("check")) != 0 {
+		t.Fatalf("Class A of a Go repository with no stand-in: %d %v; checks ran %v", code, reply, b.ledgerEvents("check"))
+	}
+}
