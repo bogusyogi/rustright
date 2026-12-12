@@ -482,6 +482,17 @@ func (b *envBox) installMockGH() (binDir, logFile string) {
 	return binDir, logFile
 }
 
+// held is a file the test step `hold` waits on, made now and removed when the test ends however it ends; the test
+// removes it itself to let the step go.
+func (b *envBox) held(path string) string {
+	b.t.Helper()
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+	b.t.Cleanup(func() { _ = os.Remove(path) })
+	return path
+}
+
 // pinFloor pins the test step, run with args, as this machine's standard check (<GATE_HOME>/floor.json).
 func (b *envBox) pinFloor(args ...string) {
 	b.t.Helper()

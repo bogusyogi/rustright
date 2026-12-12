@@ -398,8 +398,7 @@ func TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns(t *testin
 func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) {
 	b := newBox(t)
 	b.installMockGH()
-	hold := filepath.Join(b.tmp, "hold")
-	_ = os.WriteFile(hold, nil, 0o644)
+	hold := b.held(filepath.Join(b.tmp, "hold"))
 	// Nine distinct requests (CI qualifies a whole commit, IF-1, so nine commits), each with one job that waits: more
 	// waiting requests than the service has places (eight).
 	b.write("w0/a.txt", "0\n")

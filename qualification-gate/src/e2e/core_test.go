@@ -289,8 +289,7 @@ func TestCoreClassAEditIsolationAndEnvScrubbing(t *testing.T) {
 
 func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 	b := newBox(t)
-	hold := filepath.Join(b.tmp, "ws1-tests-hold")
-	_ = os.WriteFile(hold, nil, 0o644)
+	hold := b.held(filepath.Join(b.tmp, "ws1-tests-hold"))
 	defer os.Remove(hold)
 	b.write("ws1/src.txt", "ok\n")
 	b.write("ws2/src.txt", "ok\n")

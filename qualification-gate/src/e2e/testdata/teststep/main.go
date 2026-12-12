@@ -255,15 +255,22 @@ func main() {
 	case "pass":
 		return
 	case "hold":
-		// hold <file>: waits while the file is there, and passes. Every test that holds removes the file, failing or
-		// not; the bound is only for a test killed outright. A minute was shorter than the nine-request test's own
-		// window under load (12 December: a hold ran out, its job passed and its request answered early).
-		for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-			if _, err := os.Stat(args[0]); err != nil {
-				break
+		// hold <file>: waits while the file is there and passes only when it is removed (the test's own release).
+		// Any other error reading it fails. A watchdog ends a step whose test was killed outright and never released
+		// it: that is a failure, said as one, never a pass (Gate boss, 12 December: a hold that passed by itself
+		// after a minute let a job pass and its request answer early).
+		for end := time.Now().Add(5 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+			_, err := os.Stat(args[0])
+			if os.IsNotExist(err) {
+				return
+			} else if err != nil {
+				fmt.Println("hold:", err)
+				os.Exit(1)
+			} else if time.Now().After(end) {
+				fmt.Println("hold: watchdog: " + args[0] + " was not released in five minutes; its test is gone or stuck")
+				os.Exit(1)
 			}
 		}
-		return
 	case "litter":
 		// litter: a step that leaves a product, a file in Cargo's deps folder, and a file in Cargo's scratch folder
 		target := os.Getenv("GATE_TARGET_DIR")

@@ -79,8 +79,7 @@ func TestOutsideAnotherRepositoryBuildsWhileTheTestsRun(t *testing.T) {
 	b := newBox(t)
 	other := filepath.Join(b.tmp, "repo2")
 	// The tests are held until the other work has finished: no window of seconds to race on a loaded machine.
-	hold := filepath.Join(b.tmp, "one-tests-hold")
-	_ = os.WriteFile(hold, nil, 0o644)
+	hold := b.held(filepath.Join(b.tmp, "one-tests-hold"))
 	defer os.Remove(hold)
 	repoWithTests(b, b.repo, "one", "hold:"+hold)
 	repoWithTests(b, other, "two", "0.1")
@@ -217,8 +216,7 @@ func TestOutsideAStepHasNoAuditMarkWhileItRuns(t *testing.T) {
 	}
 	b.write("src.txt", "two\n")
 	b.commit("another commit")
-	hold := b.ledger + ".hold"
-	_ = os.WriteFile(hold, nil, 0o644)
+	hold := b.held(b.ledger + ".hold")
 	_ = os.WriteFile(b.ledger, nil, 0o644)
 	_, reply = b.runJSON("b")
 	waitFor(t, "the step to start", func() bool { return len(b.ledgerEvents("step")) > 0 })
