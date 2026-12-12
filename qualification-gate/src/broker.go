@@ -111,10 +111,42 @@ func buildDir() string { return p("cargo-build") }
 // packages compiled and tests run at once; the toolchain installed, never one a go.mod asks Go to fetch.
 func goEnv(jobs string) []string {
 	flags := "-p=" + jobs + " -parallel=" + jobs
-	if tool := gotoolInstalled(); isFile(tool) && !strings.ContainsAny(tool, " \t") { // GOFLAGS splits on spaces
-		flags += " -toolexec=" + tool
+	if gotoolUsable() == "" {
+		flags += " -toolexec=" + gotoolInstalled()
 	}
 	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", flags, "GOTOOLCHAIN", "local"}
+}
+
+// gotoolUsable says why Go's stand-in cannot be Go's door here, or "": it must be installed, and its path must have
+// no space, since GOFLAGS splits on spaces.
+func gotoolUsable() string {
+	switch tool := gotoolInstalled(); {
+	case !isFile(tool):
+		return "Go's stand-in is not installed (" + tool + "; gate standin install)"
+	case strings.ContainsAny(tool, " \t"):
+		return "Go's stand-in's path has a space, which GOFLAGS cannot carry (" + tool + "): give the gate a home without one"
+	}
+	return ""
+}
+
+// goReady says why a Go workspace's job may not start, or "" (reviewer 7660580379): Go's door must be in place,
+// for without it nothing holds a go build to a lease; and the machine's go must be the pinned toolchain, asked
+// within the time the request has left, and never once it has none.
+func goReady(ws *Workspace, cwd string, env Env, left float64) string {
+	if why := gotoolUsable(); why != "" {
+		return "workspace " + ws.ID + ": " + why
+	} else if !strings.Contains(env["GOFLAGS"], "-toolexec="+gotoolInstalled()) {
+		return "workspace " + ws.ID + ": Go would run without its stand-in"
+	} else if left <= 0 {
+		return "workspace " + ws.ID + ": the request's deadline has passed"
+	}
+	c := exec.Command("go", "env", "GOVERSION")
+	c.Dir, c.Env = cwd, env.list()
+	quiet(c)
+	if code, out, _ := capture(c, time.Duration(min(left, 30)*float64(time.Second))); code != 0 || strings.TrimSpace(out) != ws.Toolchain {
+		return fmt.Sprintf("workspace %s pins Go %s; this machine's go is %q", ws.ID, ws.Toolchain, strings.TrimSpace(out))
+	}
+	return ""
 }
 
 // laneLock is the machine's one compile lane (RR-03): one for the user account whatever GATE_HOME a gate runs with,
@@ -472,11 +504,8 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	}
 	if ws.Kind == "go" { // read-only from go.sum, no network, no go.work; setup alone may fetch into the gate's cache
 		env = env.with("GOFLAGS", env["GOFLAGS"]+" -mod=readonly -trimpath", "GOWORK", "off", "GOPROXY", "off")
-		c := exec.Command("go", "env", "GOVERSION")
-		c.Dir, c.Env = cwd, env.list()
-		quiet(c)
-		if code, out, _ := capture(c, 30*time.Second); code != 0 || strings.TrimSpace(out) != ws.Toolchain {
-			return failNow(fmt.Sprintf("workspace %s pins Go %s; this machine's go is %q: nothing was built", wsID, ws.Toolchain, strings.TrimSpace(out)))
+		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
+			return failNow(why + ": nothing was built")
 		}
 	}
 	if ws.OnePass { // every step of the workspace, the tests too: Cargo must find in each what the others built

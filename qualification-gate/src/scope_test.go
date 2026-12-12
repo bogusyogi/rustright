@@ -132,7 +132,9 @@ func TestScopeSize(t *testing.T) {
 	// 8,800 since 13 December, the reviewer's 7659011894: nothing admitted behind never-timed work at any time, Go's
 	// -C option read before the subcommand, and Cargo's TOML read string-aware, a multi-line string refused
 	// (8,745 to 8,789).
-	const limit = 8800
+	// 8,830 since 13 December, the reviewer's 7660580379: a Go job starts only with Go's stand-in usable and named,
+	// and asks the toolchain within the request's time (8,789 to 8,818).
+	const limit = 8830
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

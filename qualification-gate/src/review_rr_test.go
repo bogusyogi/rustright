@@ -277,13 +277,11 @@ func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
 			t.Errorf("%q: refused %v (%q), want %v", cmd, why != "", why, refused)
 		}
 	}
-	env := map[string]string{}
-	pairs := goEnv("4")
-	for i := 0; i+1 < len(pairs); i += 2 {
-		env[pairs[i]] = pairs[i+1]
-	}
+	t.Setenv("GATE_HOME", t.TempDir()) // a home of the test's own: no stand-in installed in it
+	ensureHome()
+	env := Env{}.with(goEnv("4")...)
 	if env["GOFLAGS"] != "-p=4 -parallel=4" || env["GOTOOLCHAIN"] != "local" || env["GOCACHE"] != p("go-build") || env["GOMODCACHE"] != p("go-mod") {
-		t.Fatalf("the Go environment the gate gives: %v", env)
+		t.Fatalf("the Go environment the gate gives with no stand-in: %v", env)
 	}
 	for _, name := range []string{"GOCACHE", "GOMODCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOENV"} {
 		if !ownEnv[name] {
@@ -341,7 +339,35 @@ func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
 			t.Errorf("go %s %v in lane %s: refused %v, want %v", c.tool, c.args, c.lane, got, c.refused)
 		}
 	}
-	if !strings.Contains(strings.Join(goEnv("2"), " "), "-toolexec") == isFile(gotoolInstalled()) {
-		t.Error("GOFLAGS names the Go stand-in only when it is installed")
+}
+
+// Reviewer 7660580379: a Go workspace's job starts only with Go's door in place. Missing, or on a path GOFLAGS
+// cannot carry, the job is refused before anything runs; installed, GOFLAGS names it and the pinned toolchain is
+// asked, within the request's time and never after it.
+func TestAGoJobStartsOnlyWithGosStandInInPlace(t *testing.T) {
+	ws := &Workspace{ID: "w", Kind: "go", Toolchain: "go1.0.0"} // no machine has it: the question is reached, and fails
+	for _, c := range []struct {
+		home, want string
+		install    bool
+		left       float64
+	}{
+		{t.TempDir(), "not installed", false, 60},
+		{filepath.Join(t.TempDir(), "a home"), "has a space", true, 60},
+		{t.TempDir(), "this machine's go is", true, 60},
+		{t.TempDir(), "deadline has passed", true, 0},
+	} {
+		t.Setenv("GATE_HOME", c.home)
+		ensureHome()
+		if c.install {
+			_ = os.MkdirAll(filepath.Dir(gotoolInstalled()), 0o755)
+			_ = os.WriteFile(gotoolInstalled(), []byte("stand-in"), 0o755)
+		}
+		env := Env{"PATH": os.Getenv("PATH")}.with(goEnv("2")...)
+		if named := strings.Contains(env["GOFLAGS"], "-toolexec="); named != (gotoolUsable() == "") {
+			t.Errorf("%s: GOFLAGS names the stand-in %v, usable %q", c.home, named, gotoolUsable())
+		}
+		if why := goReady(ws, c.home, env, c.left); !strings.Contains(why, c.want) {
+			t.Errorf("%s (installed %v, %v s left): %q, want %q", c.home, c.install, c.left, why, c.want)
+		}
 	}
 }
