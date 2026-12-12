@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// G16, Gate boss's ruling of 12 December (reviewer O24): work never timed on this machine runs only alone, in
-// either order. Queued first, it counts at all its request's time, so a timed request after it is refused;
-// arriving second, behind timed work, it is refused. Nothing of a refused request is queued.
+// G16, Gate boss's ruling of 12 December (reviewer O24, 7659011894): work never timed on this machine runs only
+// alone, in either order. Queued or running first, nothing is admitted behind it however long it has been there
+// and however cheap the request (a time charge alone let a cheap one fit once time had passed); arriving second,
+// behind timed work, it is refused. Nothing of a refused request is queued.
 func TestNeverTimedWorkRunsOnlyAloneInEitherOrder(t *testing.T) {
 	for _, untimedFirst := range []bool{true, false} {
 		b := newBox(t)
@@ -41,7 +43,8 @@ func TestNeverTimedWorkRunsOnlyAloneInEitherOrder(t *testing.T) {
 			return len(q) + len(j)
 		}
 		code, reply := b.runJSON("b", "--workspace", second)
-		want := map[bool]string{true: "over-60m", false: "never-timed"}[untimedFirst]
+		time.Sleep(2 * time.Second) // a later arrival, the first job still queued or running (it holds)
+		want := map[bool]string{true: "never-timed: 1 job(s) of work never timed", false: "never-timed: w0 b:1 has never been timed"}[untimedFirst]
 		if code == 0 || reply["status"] != "refused" || !strings.HasPrefix(fmt.Sprint(reply["error"]), want) || jobs() != 1 {
 			t.Fatalf("untimed first %v: %s after %s: %d %v; jobs %d", untimedFirst, second, first, code, reply, jobs())
 		}

@@ -129,7 +129,10 @@ func TestScopeSize(t *testing.T) {
 	// exactly, built read-only from go.sum with no network, no go.work) (8,616 to 8,705).
 	// 8,760 since 13 December: Go's one door, gate-gotool run by Go before each tool (-toolexec): a link only under a
 	// lease, a compile also in Class A's check lane for go vet (8,705 to 8,745).
-	const limit = 8760
+	// 8,800 since 13 December, the reviewer's 7659011894: nothing admitted behind never-timed work at any time, Go's
+	// -C option read before the subcommand, and Cargo's TOML read string-aware, a multi-line string refused
+	// (8,745 to 8,789).
+	const limit = 8800
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -91,20 +91,20 @@ func TestAWorkspaceBelowItsCargoRootIsGuarded(t *testing.T) {
 func TestQueuedWorkCountsTowardANewRequestsEstimate(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	if total, jobs := queuedSeconds(); total != 0 || jobs != 0 {
+	if total, jobs, untimed := queuedSeconds(); total != 0 || jobs != 0 || untimed != 0 {
 		t.Fatal("an empty queue has work in it")
 	}
 	_ = writeJSON(p("queue", "a.json"), M{"id": "a", "estimate": 600})
 	_ = os.MkdirAll(p("state", "running"), 0o755)
 	_ = writeJSON(p("state", "running", "b.json"), M{})
 	_ = writeJSON(p("jobs", "b", "job.json"), M{"id": "b", "estimate": 300})
-	if got, jobs := queuedSeconds(); got != 900 || jobs != 2 {
+	if got, jobs, untimed := queuedSeconds(); got != 900 || jobs != 2 || untimed != 0 {
 		t.Fatalf("queued and running work: %v s in %d jobs, want 900 in 2", got, jobs)
 	}
 	// Never-timed work counts at all its request has left, queued or running (G16, Gate boss, 12 December).
 	_ = writeJSON(p("queue", "c.json"), M{"id": "c", "estimate": 0, "never_timed": true, "deadline": now() + 3000})
-	if got, jobs := queuedSeconds(); got < 3890 || got > 3900 || jobs != 3 {
-		t.Fatalf("with never-timed work queued: %v s in %d jobs, want about 3900 in 3", got, jobs)
+	if got, jobs, untimed := queuedSeconds(); got < 3890 || got > 3900 || jobs != 3 || untimed != 1 {
+		t.Fatalf("with never-timed work queued: %v s in %d jobs (%d untimed), want about 3900 in 3 (1)", got, jobs, untimed)
 	}
 }
 
@@ -240,6 +240,11 @@ func TestCargoConfigurationKeysAreReadInEveryTOMLForm(t *testing.T) {
 		"[env]\nCARGO_TARGET_DIR = { value = \"x\", relative = true }",
 		"env = { CARGO_HOME = \"h\" }",
 		"env.RUSTUP_TOOLCHAIN = \"nightly\"",
+		// reviewer 7659011894: a # or a bracket inside a quoted value is not a comment or nesting
+		"build = { rustflags = \"-C link-arg=#x\", target-dir = \"t\" }",
+		"build = { rustflags = [\"]\", \"{\"], jobs = 2 }",
+		"build = { linker = 'a}b', rustc-wrapper = \"w\" }",
+		"[build]\nrustflags = \"a#b\" \ntarget-dir = \"t\" # a comment",
 	} {
 		keys := strings.Join(cargoKeys(text), " ")
 		if !strings.Contains(" "+keys+" ", " build.target-dir ") && !strings.Contains(keys, "build.build-dir") && !strings.Contains(keys, "build.jobs") &&
@@ -250,6 +255,9 @@ func TestCargoConfigurationKeysAreReadInEveryTOMLForm(t *testing.T) {
 	}
 	if keys := cargoKeys("[build]\nrustflags = [\"-C\", \"target-dir\"]\n[target.x]\nlinker = \"l\""); strings.Contains(strings.Join(keys, " "), "target-dir") {
 		t.Errorf("a value was read as a key: %q", keys)
+	}
+	if keys := cargoKeys("[env]\nX = \"\"\"\nCARGO_HOME = \"h\"\n\"\"\""); fmt.Sprint(keys) != "[?]" {
+		t.Errorf("a multi-line string was read: %q", keys)
 	}
 }
 
@@ -262,6 +270,8 @@ func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
 		"go clean -cache": true, "go clean -modcache": true, "go clean -testcache": true, "go env -w GOFLAGS=-p=1": true,
 		"go test -p 64 ./...": true, "go test -parallel=32 ./...": true, "go build -toolexec=x ./...": true,
 		"sh -c \"go clean -cache\"": true, "go test ./... && go clean -cache": true, "go clean ./...": false,
+		"go -C sub clean -cache": true, "go -C=sub clean -modcache": true, "go -C sub env -w GOFLAGS=x": true, "go -C sub test -p 8 ./...": true,
+		"go -C sub test ./...": false, "go -C=sub vet ./...": false,
 	} {
 		if why := cargoPolicy(cmd); (why != "") != refused {
 			t.Errorf("%q: refused %v (%q), want %v", cmd, why != "", why, refused)

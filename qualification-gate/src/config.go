@@ -840,6 +840,8 @@ func cargoOverrides(repo, sha string) error {
 		for _, full := range cargoKeys(text) {
 			key := strings.TrimPrefix(full, "env.")
 			switch {
+			case full == "?":
+				found = append(found, name+": a multi-line string, which the gate does not read")
 			case full == "build.target-dir" || full == "build.build-dir" || full == "build.jobs" || full == "build.rustc-wrapper":
 				found = append(found, name+": "+full)
 			case key != full && (strings.HasPrefix(key, "CARGO_TARGET_DIR") || strings.HasPrefix(key, "CARGO_BUILD_") ||
@@ -885,9 +887,35 @@ func goModules(repo, sha string, cfg *Config) error {
 	return nil
 }
 
+// tomlCode says, for each byte of a TOML line, whether it is outside a string: a basic string with its escapes, or
+// a literal one. The quotes themselves are inside.
+func tomlCode(line string) []bool {
+	code, quote := make([]bool, len(line)), byte(0)
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case quote == 0 && (c == '"' || c == '\''):
+			quote = c
+		case quote == '"' && c == '\\':
+			i++
+		case quote != 0 && c == quote:
+			quote = 0
+		default:
+			code[i] = quote == 0
+		}
+	}
+	return code
+}
+
 // goCommand is the Go rule beside Cargo's: the caches are the machine's, so a step does not clean them; Go's
 // settings are the gate's, so a step does not write them (go env -w) or take its own share or tool wrapper.
 func goCommand(args []string) string {
+	// Go's one option before its subcommand, -C dir (or -C=dir), changes folder first (reviewer 7659011894).
+	for len(args) > 0 && (args[0] == "-C" || args[0] == "--C" || strings.HasPrefix(args[0], "-C=") || strings.HasPrefix(args[0], "--C=")) {
+		args = args[min(len(args), either(strings.Contains(args[0], "="), 1, 2)):]
+	}
+	if len(args) == 0 {
+		return ""
+	}
 	for _, w := range args[1:] {
 		flag, _, _ := strings.Cut(strings.TrimPrefix(w, "-"), "=")
 		switch {
@@ -925,24 +953,35 @@ func cargoKeys(text string) []string {
 		full := strings.TrimPrefix(prefix+"."+name(key), ".")
 		keys = append(keys, full)
 		if value = strings.TrimSpace(value); strings.HasPrefix(value, "{") {
-			depth, start, inner := 0, 0, strings.TrimSuffix(strings.TrimPrefix(value, "{"), "}")
-			for n, r := range inner + "," {
-				switch {
-				case r == '{' || r == '[':
+			depth, start, inner := 0, 0, strings.TrimSuffix(strings.TrimPrefix(value, "{"), "}")+","
+			code := tomlCode(inner) // what is inside a string is never punctuation (reviewer 7659011894)
+			for n := 0; n < len(inner); n++ {
+				switch c := inner[n]; {
+				case !code[n]:
+				case c == '{' || c == '[':
 					depth++
-				case r == '}' || r == ']':
+				case c == '}' || c == ']':
 					depth--
-				case r == ',' && depth == 0:
-					assign(full, inner[start:min(n, len(inner))])
+				case c == ',' && depth == 0:
+					assign(full, inner[start:n])
 					start = n + 1
 				}
 			}
 		}
 	}
+	if strings.Contains(text, `"""`) || strings.Contains(text, "'''") {
+		return []string{"?"} // a multi-line string: where its lines end is not read here, so the file is refused
+	}
 	section := ""
 	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
-		if strings.HasPrefix(line, "[") {
+		code := tomlCode(line)
+		for n := range line {
+			if code[n] && line[n] == '#' {
+				line = line[:n]
+				break
+			}
+		}
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
 			section = name(strings.Trim(line, "[] "))
 			continue
 		}

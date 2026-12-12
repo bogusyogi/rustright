@@ -362,11 +362,11 @@ func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, [
 //
 // A job of work never timed on this machine counts at all the time its request has left, not at an estimate it
 // has none of (G16, Gate boss, 12 December): what is behind it waits for its deadline. jobs is how many there are.
-func queuedSeconds() (total float64, jobs int) {
+func queuedSeconds() (total float64, jobs, untimed int) {
 	count := func(job M) {
 		s, _ := num(job, "estimate")
 		if d, ok := num(job, "deadline"); ok && truthy(job["never_timed"]) {
-			s = max(d-now(), 0)
+			s, untimed = max(d-now(), 0), untimed+1
 		}
 		total, jobs = total+s, jobs+1
 	}
@@ -376,7 +376,7 @@ func queuedSeconds() (total float64, jobs int) {
 	for _, id := range namesIn(p("state", "running"), ".json") {
 		count(readJSON(p("jobs", id, "job.json")))
 	}
-	return total, jobs
+	return total, jobs, untimed
 }
 
 // standardAdmission runs the standard check alone, as the floor pins it, on a copy of the exact commit with no
@@ -607,7 +607,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		}
 		defer admission.release()
 		seconds, unknown := estimate(rkey, cfg, plans)
-		waiting, ahead := queuedSeconds()
+		waiting, ahead, untimedAhead := queuedSeconds()
 		out["estimate"] = M{"seconds": round3(seconds), "queued_ahead": round3(waiting), "spent": round3(now() - started),
 			"never_timed": unknown, "deadline": deadline}
 		// Work never timed on this machine (an empty home's first build) has no estimate to be weighed by, so it is
@@ -617,6 +617,11 @@ func pipelineRun(path, to string, only []string, rev string) M {
 			out["status"] = "refused"
 			out["error"] = fmt.Sprintf("never-timed: %s %s never been timed on this machine, so it runs only alone, and %d job(s) are queued or running; nothing was queued",
 				strings.Join(unknown, ", "), either(len(unknown) == 1, "has", "have"), ahead)
+			return out
+		}
+		if untimedAhead > 0 { // however long it has been queued or running, and however cheap this request (reviewer 7659011894)
+			out["status"] = "refused"
+			out["error"] = fmt.Sprintf("never-timed: %d job(s) of work never timed on this machine are queued or running, and such work runs only alone; nothing was queued", untimedAhead)
 			return out
 		}
 		if now()-started+waiting+seconds > stepTimeoutS {
