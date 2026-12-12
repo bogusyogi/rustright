@@ -318,8 +318,11 @@ func main() {
 		fmt.Println("^(" + strings.Join(parts[k-1], "|") + ")$")
 		return
 	}
+	if os.Args[1] == "e2e-local" { // the e2e parts on this machine at once, timed against CI (local.go)
+		os.Exit(e2eLocal(src, os.Args[2:]))
+	}
 	if os.Args[1] != "mutations" {
-		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [--part k/n] [name...] | e2e-part k/n]")
+		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [--part k/n] [name...] | e2e-part k/n | e2e-local [--parts n] [--limit 20m] [--out dir]]")
 		os.Exit(2)
 	}
 	only, known, bad, spec := map[string]bool{}, map[string]bool{}, 0, ""

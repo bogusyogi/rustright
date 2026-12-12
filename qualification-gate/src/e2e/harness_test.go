@@ -58,15 +58,24 @@ func TestMain(m *testing.M) {
 	gateBin = filepath.Join(binDir, "gate"+exeExt)
 	gateAltBin = filepath.Join(binDir, "gate-alt"+exeExt)
 	testStepBin = filepath.Join(binDir, "teststep"+exeExt)
-	wd, _ := os.Getwd()
-	build(gateBin, srcDir)
-	build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
-	build(testStepBin, wd)
+	if shared := os.Getenv("GATE_E2E_BINS"); shared != "" { // built once by `selfcheck e2e-local` for its parts
+		_ = os.RemoveAll(binDir)
+		binDir = ""
+		gateBin, gateAltBin = filepath.Join(shared, "gate"+exeExt), filepath.Join(shared, "gate-alt"+exeExt)
+		testStepBin = filepath.Join(shared, "teststep"+exeExt)
+	} else {
+		wd, _ := os.Getwd()
+		build(gateBin, srcDir)
+		build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
+		build(testStepBin, wd)
+	}
 
 	// os.Exit skips deferred calls: the programs are removed here, or every run leaves 13 MB behind (775 runs
 	// had left about 10 GB on the cloud machine, 11 December 2026).
 	code := m.Run()
-	_ = os.RemoveAll(binDir)
+	if binDir != "" {
+		_ = os.RemoveAll(binDir)
+	}
 	os.Exit(code)
 }
 
