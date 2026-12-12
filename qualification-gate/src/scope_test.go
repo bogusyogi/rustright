@@ -117,7 +117,10 @@ func TestScopeSize(t *testing.T) {
 	// (8,235 to 8,366).
 	// 8,500 since 12 December: admission (mandate §6, Gate boss's decision): no floor admits nothing, and the
 	// pinned standard check runs alone on the exact commit before anything the app supplies (8,366 to 8,405).
-	const limit = 8500
+	// 8,550 since 13 December: B3 (orthic#36 7651955997): CI started through GitHub's REST dispatch, which names the
+	// run, and that run bound to its request by one create-only ref carrying RightKit's rightkit.gate-start/1 record;
+	// floor files and the broker's identity (8,405 to 8,526).
+	const limit = 8550
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -159,7 +162,7 @@ func TestScopeSettings(t *testing.T) {
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE",
+		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
 		"GATE_BUILD_DIR"}
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.

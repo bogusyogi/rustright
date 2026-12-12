@@ -221,7 +221,32 @@ func main() {
 			os.Exit(1)
 		}
 		if len(os.Args) >= 3 && os.Args[1] == "api" {
-			endpoint := os.Args[2]
+			endpoint := ""
+			for _, a := range os.Args[2:] {
+				if strings.HasPrefix(a, "repos/") {
+					endpoint = a
+					break
+				}
+			}
+			switch {
+			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-no-run-id")); err == nil {
+					fmt.Println("{}")
+				} else {
+					fmt.Println(`{"workflow_run_id": 27100000001, "run_url": "https://api.github.com/x", "html_url": "https://github.com/x"}`)
+				}
+				return
+			case strings.HasSuffix(endpoint, "/git/commits"): // the binding's record commit; --jq .sha
+				fmt.Println("c0ffee0000000000000000000000000000000001")
+				return
+			case strings.HasSuffix(endpoint, "/git/refs"): // create-only: GitHub refuses a ref that exists
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-ref-exists")); err == nil {
+					fmt.Fprintln(os.Stderr, "gh: Reference already exists (HTTP 422)")
+					os.Exit(1)
+				}
+				fmt.Println(`{"ref": "created"}`)
+				return
+			}
 			if strings.Contains(endpoint, "/commits/") {
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-unpushed")); err == nil {
 					fmt.Fprintln(os.Stderr, "404 Not Found")

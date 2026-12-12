@@ -146,7 +146,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	runs := func() (lines []string) { // the visibility checks before it are gh api calls, not starts
 		raw, _ := os.ReadFile(ghLog)
 		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			if strings.HasPrefix(line, "workflow run") {
+			if strings.Contains(line, "/dispatches") { // REST dispatch (B3), not `gh workflow run`
 				lines = append(lines, line)
 			}
 		}
@@ -154,8 +154,18 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	}
 	ghCalls, _ := os.ReadFile(ghLog)
 	lines := runs()
-	if len(lines) != 1 || !strings.Contains(lines[0], "expected_sha="+sha) || !strings.Contains(lines[0], "expected_tree="+tree) {
+	if len(lines) != 1 || !strings.Contains(lines[0], "inputs[expected_sha]="+sha) || !strings.Contains(lines[0], "inputs[expected_tree]="+tree) ||
+		!strings.Contains(lines[0], "X-GitHub-Api-Version: 2026-03-10") || !strings.Contains(lines[0], "inputs[request_id]="+fmt.Sprint(disp["run_id"])) {
 		t.Fatalf("unexpected gh calls: %q", string(ghCalls))
+	}
+	// B3: the run GitHub named is bound to this request by one create-only ref whose commit carries the record,
+	// field for field as RightKit reads it.
+	bound := "refs/rightkit-gate-starts/" + fmt.Sprint(disp["run_id"])
+	record := `{"schema":"rightkit.gate-start/1","repo":"example/app","workflow":".github/workflows/ci.yml","ref":"refs/heads/main","sha":"` + sha +
+		`","tree":"` + tree + `","request_id":"` + fmt.Sprint(disp["run_id"]) + `","run":{"id":27100000001,"attempt":1}}`
+	if disp["workflow_run_id"] != 27100000001.0 || disp["binding"] != bound || !strings.Contains(string(ghCalls), "git/commits -f message="+record+" -f tree="+tree) ||
+		!strings.Contains(string(ghCalls), "git/refs -f ref="+bound+" -f sha=c0ffee0000000000000000000000000000000001") {
+		t.Fatalf("the CI run is not bound to the request: %v\n%s", disp, ghCalls)
 	}
 
 	// 4. Duplicate --to ci on same commit/tree MUST NOT double-dispatch (reuses recorded dispatch).
@@ -228,7 +238,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	if code == 0 || privReply["status"] != "refused" {
 		t.Fatalf("private repo must be refused for --to ci, got code=%d reply=%v", code, privReply)
 	}
-	if raw, _ := os.ReadFile(privGHLog); strings.Contains(string(raw), "workflow run") {
+	if raw, _ := os.ReadFile(privGHLog); strings.Contains(string(raw), "/dispatches") {
 		t.Fatalf("private repo called gh workflow run: %q", string(raw))
 	}
 }
@@ -265,5 +275,41 @@ func TestRev5SixtyMinuteCapG16AndFailedFingerprintProbe(t *testing.T) {
 	code, reply = b2.ciJSON("build")
 	if code == 0 || reply["status"] != "error" || !strings.Contains(reply["error"].(string), "fingerprint") {
 		t.Fatalf("expected fail-closed fingerprint error, got %d %v", code, reply)
+	}
+}
+
+// B3 (orthic#36 7651955997): a CI run the gate cannot bind to its request is never answered as dispatched. A
+// binding that exists already is not moved; a dispatch answer that names no run is an unknown outcome and the
+// dispatch is not sent again.
+func TestRev5ACIRunThatCannotBeBoundIsNeverDispatched(t *testing.T) {
+	for _, tc := range []struct{ flag, status, says string }{
+		{"gh-ref-exists", "fail", "was not created"},
+		{"gh-no-run-id", "pending", "names no workflow run"},
+	} {
+		b := newBox(t)
+		mockDir, ghLog := b.installMockGH()
+		if err := os.WriteFile(filepath.Join(mockDir, tc.flag), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b.write("app/a.txt", tc.flag+"\n")
+		b.writeConfig(map[string]any{
+			"ci":         map[string]any{"workflow": "ci.yml"},
+			"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+			"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+		})
+		b.commit(tc.flag)
+		b.git("remote", "add", "origin", "https://github.com/example/app.git")
+		code, reply := b.ciJSON("ci")
+		disp, _ := reply["dispatch"].(map[string]any)
+		if code == 0 || reply["final"] == "dispatched" || disp["status"] != tc.status || !strings.Contains(fmt.Sprint(disp["reason"]), tc.says) || disp["binding"] != nil {
+			t.Fatalf("%s: %d %v", tc.flag, code, reply)
+		}
+		if tc.status == "pending" { // asked again: refused, and GitHub is not asked again
+			code, again := b.ciJSON("ci")
+			raw, _ := os.ReadFile(ghLog)
+			if code == 0 || again["status"] != "pending" || strings.Count(string(raw), "/dispatches") != 1 {
+				t.Fatalf("%s, asked again: %d %v\n%s", tc.flag, code, again, raw)
+			}
+		}
 	}
 }

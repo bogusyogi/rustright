@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,10 +25,7 @@ var (
 )
 
 func ghRun(args ...string) (string, error) {
-	c := exec.Command("gh", args...)
-	quiet(c)
-	code, out, ok := capture(c, 30*time.Second)
-	out = strings.TrimSpace(out)
+	out, code, ok := ghCall(30*time.Second, args...)
 	if !ok || code != 0 {
 		return out, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out)
 	}
@@ -83,7 +81,76 @@ type DispatchRecord struct {
 	Log        string   `json:"log,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
 	Tail       string   `json:"tail,omitempty"`
-	WrittenAt  float64  `json:"written_at"`
+	// WorkflowRunID is the run GitHub's dispatch answer named; Binding is the ref that binds it to RunID (B3).
+	WorkflowRunID int64   `json:"workflow_run_id,omitempty"`
+	Binding       string  `json:"binding,omitempty"`
+	WrittenAt     float64 `json:"written_at"`
+}
+
+// ghAPIVersion is the REST version whose dispatch answer names the run it started (workflow_run_id).
+const ghAPIVersion = "2026-03-10"
+
+// ghCall runs gh with these words, no shell between, for at most limit, and gives what it printed (both streams), its exit code, and
+// whether it answered at all within the limit.
+func ghCall(limit time.Duration, args ...string) (string, int, bool) {
+	c := exec.Command("gh", args...)
+	quiet(c)
+	var errOut strings.Builder
+	c.Stderr = &errOut
+	code, out, ok := capture(c, limit)
+	return strings.TrimSpace(out + errOut.String()), code, ok
+}
+
+// gateStartRef is the ref that records one request's CI start. A request id that cannot be a ref segment is
+// refused (RightKit's gateLegalRequestId).
+func gateStartRef(requestID string) (string, bool) {
+	legal := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`).MatchString(requestID) &&
+		!strings.Contains(requestID, "..") && !strings.HasSuffix(requestID, ".") && !strings.HasSuffix(requestID, ".lock")
+	return "refs/rightkit-gate-starts/" + requestID, legal
+}
+
+type gateStartRun struct {
+	ID      int64 `json:"id"`
+	Attempt int   `json:"attempt"`
+}
+type gateStart struct {
+	Schema    string       `json:"schema"`
+	Repo      string       `json:"repo"`
+	Workflow  string       `json:"workflow"`
+	Ref       string       `json:"ref"`
+	Sha       string       `json:"sha"`
+	Tree      string       `json:"tree"`
+	RequestID string       `json:"request_id"`
+	Run       gateStartRun `json:"run"`
+}
+
+// gateStartBinding is the rightkit.gate-start/1 record, field for field as RightKit's fixture
+// (scripts/ci/fixtures/gate-start-binding.json) and its predicate read it: no other field.
+func gateStartBinding(slug, wf, ref, sha, tree, requestID string, runID int64) string {
+	if !strings.HasPrefix(ref, "refs/") {
+		ref = "refs/heads/" + ref
+	}
+	raw, _ := json.Marshal(gateStart{"rightkit.gate-start/1", slug, ".github/workflows/" + wf, ref, sha, tree, requestID, gateStartRun{runID, 1}})
+	return string(raw)
+}
+
+// writeGateStart writes the binding: a commit whose message is the record (on the commit's own tree, with no
+// parent), and a ref created for it. GitHub refuses to create a ref that exists, so a binding is never moved.
+// Gives the ref, or why it was not written.
+func writeGateStart(slug, wf, ref, sha, tree, requestID string, runID int64) (string, string) {
+	name, legal := gateStartRef(requestID)
+	if !legal {
+		return "", "the request id " + requestID + " cannot name a ref"
+	}
+	out, code, ok := ghCall(time.Duration(ciDispatchTimeoutS)*time.Second, "api", "-X", "POST", "repos/"+slug+"/git/commits", "-f", "message="+gateStartBinding(slug, wf, ref, sha, tree, requestID, runID),
+		"-f", "tree="+tree, "--jq", ".sha")
+	if !ok || code != 0 || !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(out) {
+		return "", fmt.Sprintf("the record's commit was not made: %s", out)
+	}
+	if got, code, ok := ghCall(time.Duration(ciDispatchTimeoutS)*time.Second, "api", "-X", "POST", "repos/"+slug+"/git/refs", "-f", "ref="+name, "-f", "sha="+out); !ok || code != 0 {
+		return "", fmt.Sprintf("%s was not created: %s", name, got)
+	}
+	return name, ""
 }
 
 // dispatchWorkflow is the workflow the commit's own gate.json names under "ci", and the ref it is started on.
@@ -196,25 +263,46 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 		rec.Status, rec.Reason = "fail", "could not persist pending dispatch record: "+err.Error()
 		return rec
 	}
-	// Started on the ref the list names, and told what the gate passed. gh is given this process's environment.
-	cmd := fmt.Sprintf("gh workflow run %s%s --ref %s -f request_id=%s -f expected_sha=%s -f expected_tree=%s", wf,
-		either(slug != "", " --repo "+slug, ""), ref, runID, sha, tree)
-	env := Env{}
-	for _, kv := range os.Environ() {
-		name, value, _ := strings.Cut(kv, "=")
-		env[name] = value
+	// B3 (orthic#36 7651955997): started through GitHub's REST dispatch, whose answer names the run it started;
+	// then one create-only ref, refs/rightkit-gate-starts/<request id>, records that this run is this request's
+	// start (rightkit.gate-start/1, RightKit's docs/CI.md "Gate-start binding"). The run waits for the ref and
+	// refuses itself without it, so a hand-run dispatch never passes as the gate's. An outcome the gate cannot
+	// read is "pending": the dispatch is never sent again on it.
+	started := now()
+	say := func(format string, a ...any) {
+		_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+			fmt.Fprintf(f, format+"\n", a...)
+			_ = f.Close()
+		}
 	}
-	env = env.with("GATE_REPO", repo, "GATE_COMMIT", sha, "GATE_TREE", tree, "GATE_RUN_ID", runID, "GATE_WORKSPACE", strings.Join(workspaces, ","))
-	code, seconds, timedOut := runLogged(cmd, true, repo, env, logPath, ciDispatchTimeoutS, nil)
-	rec.Seconds, rec.WrittenAt = round3(seconds), now()
+	answer, code, answered := ghCall(time.Duration(ciDispatchTimeoutS)*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
+		"-f", "inputs[request_id]="+runID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
+	say("dispatch: exit %d, answered %v: %s", code, answered, answer)
+	var run struct {
+		ID int64 `json:"workflow_run_id"`
+	}
 	switch {
-	case timedOut:
+	case !answered:
 		rec.Status, rec.Reason = "pending", "CI dispatch timed out; outcome unknown, reconcile before retrying"
 	case code != 0:
-		rec.Status, rec.ExitCode, rec.Tail = "fail", code, logTail(logPath)
+		rec.Status, rec.ExitCode, rec.Tail = "fail", code, answer
+	case json.Unmarshal([]byte(answer), &run) != nil || run.ID <= 0:
+		// GitHub took the dispatch (200) but the gate cannot say which run it started: it cannot be bound, and it
+		// is not sent again.
+		rec.Status, rec.Reason = "pending", "GitHub's dispatch answer names no workflow run, so the run cannot be bound to this request; reconcile before retrying"
 	default:
-		rec.Status, rec.ExitCode = "dispatched", 0
+		rec.WorkflowRunID = run.ID
+		binding, why := writeGateStart(slug, wf, ref, sha, tree, runID, run.ID)
+		say("binding: %s %s", binding, why)
+		if why != "" {
+			rec.Status, rec.Reason = "fail", fmt.Sprintf("CI run %d was started but its gate-start binding was not written (%s): the run refuses itself, and is not this request's pass", run.ID, why)
+		} else {
+			rec.Status, rec.Binding = "dispatched", binding
+		}
 	}
+	rec.Seconds, rec.WrittenAt = round3(now()-started), now()
 	_ = writeJSON(recordPath, rec)
 	return rec
 }
