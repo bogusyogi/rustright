@@ -153,7 +153,7 @@ func TestFive2ClassAFirstAndEveryFailureReported(t *testing.T) {
 	for _, s := range verdict["scans"].([]any) {
 		scans[s.(map[string]any)["id"].(string)] = s.(map[string]any)["status"]
 	}
-	if verdict["status"] != "fail" || verdict["commit"] != sha || fmt.Sprint(scans) != "map[docs:fail ws1-clean:fail ws2-clean:pass]" {
+	if verdict["status"] != "fail" || verdict["commit"] != sha || fmt.Sprint(scans) != "map[docs:fail standard:pass ws1-clean:fail ws2-clean:pass]" {
 		t.Fatalf("the verdict: %v", verdict)
 	}
 }

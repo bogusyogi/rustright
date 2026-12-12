@@ -96,6 +96,7 @@ type Config struct {
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
 	repo, sha    string      // where the list came from; unset for a list that was only parsed
+	copyOf       string      // the folder prefix Class A checks out into: "check", or "standard" for admission's own copy
 	ctxMu        sync.Mutex
 	ctxFor       map[string]Context
 	ctxErr       map[string]error  // a folder whose context could not be made: the request stops (checkContext)

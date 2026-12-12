@@ -391,7 +391,7 @@ func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadl
 			return fmt.Sprintf("not-admitted: %s is not the program the floor pins (sha256 %s, %v)", std.Pins[i], got, err), nil, nil
 		}
 	}
-	only := &Config{Checks: []Check{*std}, repo: cfg.repo, sha: cfg.sha}
+	only := &Config{Checks: []Check{*std}, repo: cfg.repo, sha: cfg.sha, copyOf: "standard"}
 	adm, err := classARun(repo, sha, only, rkey, logDir, deadline)
 	if err != nil {
 		return "", nil, err

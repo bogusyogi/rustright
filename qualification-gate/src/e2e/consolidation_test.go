@@ -209,7 +209,7 @@ func TestConsolidationGateCIRunsOneRequestToItsEndWithAGateOfItsOwn(t *testing.T
 	if code != 0 || !strings.Contains(out, "pass") || stepLabels(b) != "[ws1-b ws1-build]" {
 		t.Fatalf("gate ci: %d %s%s; ran %s", code, out, errOut, stepLabels(b))
 	}
-	if !strings.Contains(out, "Class A: 3 checks, 0 cached, 3 ran, 0 failed") { // found 11 December: it counted none
+	if !strings.Contains(out, "Class A: 4 checks, 1 cached, 3 ran, 0 failed") { // found 11 December: it counted none; the standard check is answered from admission's run
 		t.Fatalf("the plain answer does not count the checks that ran:\n%s", out)
 	}
 	for _, lock := range []string{"gate.lock", "broker.lock"} { // both stopped again
@@ -425,7 +425,10 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 		started, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "job.json"))
 		return len(queued) + len(started)
 	}
-	for end := time.Now().Add(time.Minute); jobsNow() < 9; time.Sleep(100 * time.Millisecond) {
+	began := time.Now()
+	// Nine commits of one repository are checked one after another (its lock), each with its own admission: about
+	// 3.5 s each here alone, measured 12 December. The bound is on the service, not on how fast Class A is.
+	for end := time.Now().Add(3 * time.Minute); jobsNow() < 9; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(end) {
 			_, status, _ := b.gate("status")
 			var early []string
@@ -434,12 +437,13 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 			}
 			_ = os.Remove(hold)
 			log, _ := os.ReadFile(filepath.Join(b.home, "logs", "gate.log"))
-			t.Fatalf("%d of nine requests reached a job in a minute\nanswered early: %q\nstatus: %s\nservice log:\n%s", jobsNow(), early, status, log)
+			t.Fatalf("%d of nine requests reached a job in three minutes\nanswered early: %q\nstatus: %s\nservice log:\n%s", jobsNow(), early, status, log)
 		}
 	}
 	if len(done) != 0 {
 		t.Fatalf("a request answered before its job ran: %q", <-done)
 	}
+	t.Logf("nine requests reached a job in %s", time.Since(began).Round(time.Millisecond))
 	answered := make(chan int, 1)
 	go func() { code, _, _ := b.gate("run", "--to", "check", "--commit", shas[8]); answered <- code }()
 	select {

@@ -33,7 +33,9 @@ func laneState(t *testing.T, b *envBox, lane, job string) map[string]any {
 			}
 		}
 	}
-	t.Fatalf("no job with a running step appeared in the %s lane", lane)
+	_, status, _ := b.gate("status")
+	log, _ := os.ReadFile(filepath.Join(b.home, "logs", "gate.log"))
+	t.Fatalf("no job with a running step appeared in the %s lane in a minute\nstatus: %s\nservice log:\n%s", lane, status, log)
 	return nil
 }
 

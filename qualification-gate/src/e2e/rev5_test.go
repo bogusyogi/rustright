@@ -13,6 +13,7 @@ func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
 	b := newBox(t)
 	b.write("app/a.txt", "1\n")
 	b.writeConfig(map[string]any{
+		"_no_standard": true,
 		"checks": []map[string]any{
 			{"id": "custom-1", "cmd": stepCmd("pass"), "reads": []string{"app"}},
 			{"id": "custom-2", "cmd": stepCmd("pass"), "reads": []string{"app"}},

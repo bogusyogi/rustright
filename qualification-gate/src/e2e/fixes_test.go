@@ -26,12 +26,27 @@ func perFileRepo(b *envBox) {
 	b.commit("first")
 }
 
+// classA is the app's own checks and their counts. The machine's standard check (mandate §6) is in every reply,
+// run first by admission and answered from that run in Class A; a test of it reads the reply itself.
 func classA(reply map[string]any) (checks []map[string]any, counts map[string]any) {
 	ca, _ := reply["class_a"].(map[string]any)
+	counts = map[string]any{}
+	if all, ok := ca["counts"].(map[string]any); ok {
+		for k, v := range all {
+			counts[k] = v
+		}
+	}
 	for _, c := range ca["checks"].([]any) {
+		if c.(map[string]any)["id"] == "standard" {
+			for _, k := range []string{"total", c.(map[string]any)["status"].(string)} {
+				if n, ok := counts[k].(float64); ok {
+					counts[k] = n - 1
+				}
+			}
+			continue
+		}
 		checks = append(checks, c.(map[string]any))
 	}
-	counts, _ = ca["counts"].(map[string]any)
 	return checks, counts
 }
 

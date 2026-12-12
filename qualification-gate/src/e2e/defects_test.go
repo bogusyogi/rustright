@@ -97,7 +97,7 @@ func TestDefectChangingWhereACheckRunsRerunsIt(t *testing.T) {
 func TestDefectAStepListWithNoChecksIsRefused(t *testing.T) {
 	b := newBox(t)
 	b.write("ws/src.txt", "x\n")
-	b.writeConfig(map[string]any{"checks": []any{}, "workspaces": []map[string]any{{"id": "w", "dir": "ws", "build": []string{"echo build"}}}})
+	b.writeConfig(map[string]any{"_no_standard": true, "checks": []any{}, "workspaces": []map[string]any{{"id": "w", "dir": "ws", "build": []string{"echo build"}}}})
 	b.commit("no checks")
 	b.startServices()
 	code, reply := b.runJSON("build")

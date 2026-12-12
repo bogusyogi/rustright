@@ -238,6 +238,9 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	}
 	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.context(".")) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
+			if item.check.Standard { // which the standard check never stands on: it runs in a copy of its own
+				continue
+			}
 			item.hit, item.todo = false, nil
 			for _, pair := range item.listed {
 				item.todo = append(item.todo, pair[0])
@@ -503,8 +506,11 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 	}
 	setupReport, ran, setupOK := []M{}, 0, true
 	base := p("builds", rkey)
-	src := filepath.Join(base, "check-src")
-	index := filepath.Join(base, "check-index")
+	// Admission's standard check has a copy of its own: sharing the checks' copy, it ran on what the app's setup
+	// left there and, syncing a new commit, removed it.
+	copyOf := either(cfg.copyOf == "", "check", cfg.copyOf)
+	src := filepath.Join(base, copyOf+"-src")
+	index := filepath.Join(base, copyOf+"-index")
 	var env Env
 	var bp *blueprintItem
 	if cfg.Blueprint != nil {
@@ -514,7 +520,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
 		ctx := cfg.context(".")
-		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks")); err != nil {
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, copyOf+"-setup"), ".", "checks")); err != nil {
 			return nil, err
 		}
 		if moved := copyIdentity(sha, src); moved != "" {
@@ -526,7 +532,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		if wrapper := standinPath(); wrapper != "" {
 			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
-		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
+		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, copyOf+"-setup"),
 			env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", ctx, nil,
 			func() string { return setupCopyProblem(repo, sha, src, index) })
 	}

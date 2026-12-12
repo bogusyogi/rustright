@@ -117,8 +117,8 @@ func TestRegressionASwallowedCompilerRefusalFailsClassA(t *testing.T) {
 		if code != 1 || reply["status"] != "class-a-failed" || len(jobs) != 0 {
 			t.Fatalf("a check that swallowed a refused compile: %d %v", code, reply)
 		}
-		checks := reply["class_a"].(map[string]any)["checks"].([]any)
-		if tail, _ := checks[0].(map[string]any)["tail"].(string); !strings.Contains(tail, "compiler admission refused") {
+		checks, _ := classA(reply)
+		if tail, _ := checks[0]["tail"].(string); !strings.Contains(tail, "compiler admission refused") {
 			t.Fatalf("the check's failure does not say a compile was refused: %q", tail)
 		}
 	}

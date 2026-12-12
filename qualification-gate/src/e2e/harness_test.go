@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -264,9 +265,13 @@ func (b *envBox) write(rel, content string) {
 // withStandard is a step list as a migrated app's is: its checks name the machine's standard check first, unless
 // the test wrote its own marker or means a list without one (key "_no_standard").
 func withStandard(cfg any) any {
-	m, ok := cfg.(map[string]any)
+	in, ok := cfg.(map[string]any)
 	if !ok {
 		return cfg
+	}
+	m := map[string]any{} // the test's own map is left as it is: it may change a check in it and write it again
+	for k, v := range in {
+		m[k] = v
 	}
 	if _, without := m["_no_standard"]; without {
 		delete(m, "_no_standard")
@@ -276,9 +281,13 @@ func withStandard(cfg any) any {
 	if strings.Contains(string(raw), `"standard":true`) {
 		return m
 	}
-	var checks []any
-	_ = json.Unmarshal(raw, &checks)
-	m["checks"] = append([]any{map[string]any{"id": "standard", "standard": true}}, checks...)
+	checks := []any{map[string]any{"id": "standard", "standard": true}}
+	if list := reflect.ValueOf(m["checks"]); list.Kind() == reflect.Slice {
+		for i := 0; i < list.Len(); i++ {
+			checks = append(checks, list.Index(i).Interface())
+		}
+	}
+	m["checks"] = checks
 	return m
 }
 

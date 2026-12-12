@@ -103,9 +103,9 @@ func TestSetupARemovedOutputOfTheChecksSetupRunsTheChecksAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, reply := b.runJSON("check")
-	classA := reply["class_a"].(map[string]any)
-	if classA["status"] != "pass" || classA["counts"].(map[string]any)["cached"] != 0.0 || setupsRun(b) != "deps ws deps" {
-		t.Fatalf("after the checks' setup output was removed: %v; setup ran: %s", classA, setupsRun(b))
+	// The app's checks run again; the standard check, which never stands on the app's setup, is answered.
+	if _, counts := classA(reply); reply["class_a"].(map[string]any)["status"] != "pass" || counts["cached"] != 0.0 || setupsRun(b) != "deps ws deps" {
+		t.Fatalf("after the checks' setup output was removed: %v; setup ran: %s", reply["class_a"], setupsRun(b))
 	}
 }
 

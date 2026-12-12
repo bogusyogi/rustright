@@ -220,7 +220,7 @@ func TestMoreOnlyTheTimeCapStopsACheck(t *testing.T) {
 	started := time.Now()
 	_, reply := b.runJSON("check")
 	checks, _ := classA(reply)
-	if time.Since(started) > 15*time.Second || checks[0]["status"] != "fail" || checks[0]["timed_out"] != true {
+	if took, _ := checks[0]["seconds"].(float64); took > 15 || checks[0]["status"] != "fail" || checks[0]["timed_out"] != true {
 		t.Fatalf("a check past its cap, after %s: %v", time.Since(started), reply)
 	}
 }
