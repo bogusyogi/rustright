@@ -228,9 +228,23 @@ func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 // (-toolexec) as Cargo runs gate-rustc before rustc.
 func gotoolInstalled() string { return p("bin", "gate-gotool"+exeSuffix) }
 
+// linksATest says whether a Go link makes a test binary: go test links its package to <name>.test.
+func linksATest(args []string) bool {
+	for i, a := range args {
+		out, set := strings.CutPrefix(a, "-o=")
+		if a == "-o" && i+1 < len(args) {
+			out, set = args[i+1], true
+		}
+		if set {
+			return strings.HasSuffix(strings.TrimSuffix(strings.ToLower(out), ".exe"), ".test")
+		}
+	}
+	return false
+}
+
 // gotoolMain is Go's one door (agreed with RightKit, 13 December): Go runs it as `gate-gotool <tool> <args>`. A
-// link is let through only under a running step's lease; a compile also in Class A's check lane, where go vet
-// compiles what it reads but nothing is linked; a tool's version question always. Like gate-rustc, this finds
+// link is let through only under a running step's lease, or in Class A's check lane when it is no test binary; a
+// compile under a lease or in the check lane; a tool's version question always. Like gate-rustc, this finds
 // mistakes and skipped steps; it is not a wall.
 func gotoolMain(args []string) int {
 	if len(args) == 0 {
@@ -240,9 +254,13 @@ func gotoolMain(args []string) int {
 	tool := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
 	version := len(args) == 2 && strings.HasPrefix(args[1], "-V")
 	compiles := tool == "compile" || tool == "asm" || tool == "cgo"
-	if !version && (tool == "link" || compiles) && !leased() && !(compiles && os.Getenv("GATE_LANE") == "check") {
+	// Class A's checks are Go programs too (go run ./selfcheck, go vet): in the check lane Go compiles and links
+	// them, but never a test binary, which is built in 'b' under a lease (reviewer 7661585533).
+	inCheck := os.Getenv("GATE_LANE") == "check" && (compiles || tool == "link" && !linksATest(args[1:]))
+	if !version && (tool == "link" || compiles) && !leased() && !inCheck {
 		why := fmt.Sprintf("go %s without a lease (lane %q)", tool, os.Getenv("GATE_LANE"))
 		recordRefusal(why)
+		_ = os.MkdirAll(p("logs"), 0o755)
 		appendLine(p("logs", "refused.log"), time.Now().Format("2006-01-02 15:04:05")+"  "+why)
 		fmt.Fprintf(os.Stderr, "gate: refused: %s. Go builds and links only in a gate step: build test binaries in a 'b' step (go test -c), run them in 'tests'.\n", why)
 		return 1

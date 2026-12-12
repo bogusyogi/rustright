@@ -457,6 +457,11 @@ func parseConfig(text, name string) (*Config, error) {
 		problems = append(problems, "'env' must be a list of strings")
 	}
 	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
+	for _, check := range cfg.Checks { // a check runs Go programs; it builds and tests nothing of the product
+		if why := checkGoPolicy(check.Cmd); why != "" {
+			problems = append(problems, fmt.Sprintf("check %q: %s: %q", check.ID, why, check.Cmd))
+		}
+	}
 	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
@@ -904,6 +909,33 @@ func tomlCode(line string) []bool {
 		}
 	}
 	return code
+}
+
+// checkGoPolicy is the Go rule for a Class A check (reviewer 7661585533): Go's step rule, and no go build, go test or
+// go install, since what the product builds and tests is built in 'b' under a lease. go run and go vet stay.
+func checkGoPolicy(cmd string) string {
+	for _, sep := range []string{"&&", "||", ";", "|", "&", "\n"} {
+		cmd = strings.ReplaceAll(cmd, sep, "\x00")
+	}
+	for _, part := range strings.Split(cmd, "\x00") {
+		words := strings.Fields(strings.NewReplacer(`"`, " ", "'", " ").Replace(part))
+		for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
+			words = words[1:]
+		}
+		if len(words) < 2 || strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe") != "go" {
+			continue
+		}
+		args := words[1:]
+		for len(args) > 1 && (args[0] == "-C" || strings.HasPrefix(args[0], "-C=")) {
+			args = args[either(args[0] == "-C", 2, 1):]
+		}
+		if why := goCommand(words[1:]); why != "" {
+			return why
+		} else if len(args) > 0 && (args[0] == "build" || args[0] == "test" || args[0] == "install") {
+			return "a Class A check does not go " + args[0] + ": the product is built and tested in 'b' and 'tests'"
+		}
+	}
+	return ""
 }
 
 // goCommand is the Go rule beside Cargo's: the caches are the machine's, so a step does not clean them; Go's

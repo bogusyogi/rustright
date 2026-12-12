@@ -134,7 +134,10 @@ func TestScopeSize(t *testing.T) {
 	// (8,745 to 8,789).
 	// 8,830 since 13 December, the reviewer's 7660580379: a Go job starts only with Go's stand-in usable and named,
 	// and asks the toolchain within the request's time (8,789 to 8,818).
-	const limit = 8830
+	// 8,880 since 13 December, the reviewer's 7661585533: Class A's checks are Go programs that Go links in the
+	// check lane (never a test binary), a check does not go build/test/install, and a Go repository's Class A runs
+	// only with Go's stand-in usable (8,818 to 8,873).
+	const limit = 8880
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

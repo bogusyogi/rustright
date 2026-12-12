@@ -516,6 +516,12 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"], out["error"], out["admission"] = "refused", why, adm
 		return out
 	}
+	for _, ws := range cfg.Workspaces { // a Go repository's checks run Go: they run only with Go's door in place
+		if why := gotoolUsable(); ws.Kind == "go" && why != "" {
+			out["status"], out["error"] = "refused", "workspace "+ws.ID+" is Go and "+why+": no Class A ran"
+			return out
+		}
+	}
 	if err := cfg.checkContext(); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}

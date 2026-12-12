@@ -308,8 +308,8 @@ func TestAGoWorkspacePinsItsToolchainExactly(t *testing.T) {
 	}
 }
 
-// Go's one door (gate-gotool, -toolexec): with no lease a link is refused anywhere and a compile outside Class A's
-// check lane; a version question and a compile for go vet in the check lane are let through to the tool.
+// Go's one door (gate-gotool, -toolexec): with no lease a link is refused but for a check's own program in Class
+// A's check lane, and a compile outside that lane; a version question and a compile for go vet in the check lane are let through to the tool.
 func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	t.Setenv("GATE_LEASE", "")
@@ -325,7 +325,8 @@ func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
 		refused    bool
 	}{
 		{"build", "link", []string{"-o", "x"}, true},
-		{"check", "link", []string{"-o", "x"}, true},
+		{"check", "link", []string{"-o", "pkg.test.exe"}, true},   // a test binary: never in the check lane
+		{"check", "link", []string{"-o", "selfcheck.exe"}, false}, // a check's own program: go run
 		{"setup", "compile", []string{"-p", "main"}, true},
 		{"test", "compile", []string{"-p", "main"}, true},
 		{"check", "compile", []string{"-p", "main"}, false},
@@ -369,5 +370,41 @@ func TestAGoJobStartsOnlyWithGosStandInInPlace(t *testing.T) {
 		if why := goReady(ws, c.home, env, c.left); !strings.Contains(why, c.want) {
 			t.Errorf("%s (installed %v, %v s left): %q, want %q", c.home, c.install, c.left, why, c.want)
 		}
+	}
+}
+
+// Reviewer 7661585533: Class A's checks are Go programs (this repository's own is go run ./selfcheck). In the
+// check lane Go compiles and links them with no lease, but never a test binary; and a check does not go build,
+// go test or go install the product.
+func TestAClassACheckRunsGoProgramsButBuildsAndTestsNothing(t *testing.T) {
+	for args, test := range map[string]bool{"-o $WORK/b001/exe/selfcheck.exe a.o": false, "-o=$WORK/b001/pkg.test.exe a.o": true,
+		"-o $WORK/b001/pkg.test a.o": true, "-buildmode=exe -o x a.o": false} {
+		if linksATest(strings.Fields(args)) != test {
+			t.Errorf("link %s: a test binary %v", args, !test)
+		}
+	}
+	for cmd, refused := range map[string]bool{"go run -buildvcs=false ./selfcheck": false, "go vet ./...": false, "gofmt -l .": false,
+		"go test ./...": true, "go -C sub build ./cmd": true, "x=1 go install ./...": true, "go vet ./... && go test ./pkg": true,
+		"go clean -cache": true, "cargo clippy --all-targets": false} {
+		if why := checkGoPolicy(cmd); (why != "") != refused {
+			t.Errorf("check %q: refused %v (%q), want %v", cmd, why != "", why, refused)
+		}
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("GATE_LEASE", "")
+	t.Setenv("GATE_LANE", "check")
+	ensureHome()
+	missing := filepath.Join(t.TempDir(), "link")
+	refused := func() bool {
+		raw, _ := os.ReadFile(p("logs", "refused.log"))
+		return strings.Contains(string(raw), "without a lease")
+	}
+	gotoolMain([]string{missing, "-o", "$WORK/b001/exe/selfcheck.exe", "a.o"})
+	if refused() {
+		t.Fatal("the check lane's link of a Go program was refused")
+	}
+	gotoolMain([]string{missing, "-o", "$WORK/b001/pkg.test.exe", "a.o"})
+	if !refused() {
+		t.Fatal("the check lane linked a test binary")
 	}
 }

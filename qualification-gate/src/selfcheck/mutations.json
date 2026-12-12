@@ -3552,7 +3552,7 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\tif !version && (tool == \"link\" || compiles) && !leased() && !(compiles && os.Getenv(\"GATE_LANE\") == \"check\") {",
+    "old": "\tif !version && (tool == \"link\" || compiles) && !leased() && !inCheck {",
     "new": "\tif false {"
    }
   ],
