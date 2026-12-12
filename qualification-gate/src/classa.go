@@ -21,18 +21,20 @@ var (
 // many checks at once as the core budget. It is a count of its own, beside the
 // broker's count of compiles, so for the length of a Class A run checks and
 // compiles can together pass the budget. Checks are short and come before a
-// request's builds; the overlap is with other requests' builds.
-func takeSlot() {
-	for {
+// request's builds; the overlap is with other requests' builds. The wait ends at
+// the request's deadline (G16, reviewer O24): false, and no slot, if it came first.
+func takeSlot(deadline float64) bool {
+	for now() < deadline {
 		slotMu.Lock()
 		if slotActive < budgetNow() {
 			slotActive++
 			slotMu.Unlock()
-			return
+			return true
 		}
 		slotMu.Unlock()
 		time.Sleep(50 * time.Millisecond)
 	}
+	return false
 }
 
 func giveSlot() {
@@ -442,10 +444,17 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 		wg.Add(1)
 		go func(i int, cmd string) {
 			defer wg.Done()
-			takeSlot()
-			defer giveSlot()
 			log := either(len(cmds) == 1, logPath, fmt.Sprintf("%s.%d", logPath, i+1))
-			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, log, max(min(float64(check.TimeoutS), deadline-now()), 1), nil)
+			// Work whose request is out of time is not started after waiting for a slot, and is never given time past
+			// its deadline (G16, reviewer O24).
+			if !takeSlot(deadline) {
+				_ = os.WriteFile(log, []byte("not run: the request's deadline passed while it waited for a place\n"), 0o644)
+				got[i] = outcome{124, 0, true, log}
+				return
+			}
+			defer giveSlot()
+			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
+			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, log, min(limit, max(deadline-now(), 0.001)), nil)
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}

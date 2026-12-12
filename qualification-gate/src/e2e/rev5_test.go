@@ -278,18 +278,23 @@ func TestRev5SixtyMinuteCapG16AndFailedFingerprintProbe(t *testing.T) {
 	}
 }
 
-// B3 (orthic#36 7651955997): a CI run the gate cannot bind to its request is never answered as dispatched. A
-// binding that exists already is not moved; a dispatch answer that names no run is an unknown outcome and the
-// dispatch is not sent again.
-func TestRev5ACIRunThatCannotBeBoundIsNeverDispatched(t *testing.T) {
+// B3 (orthic#36 7651955997; reviewer O24 7658170753): a CI run the gate cannot bind to its request is never
+// answered as dispatched, and however often it is asked again, GitHub is asked to start a run once: an unknown
+// outcome waits to be reconciled, a known run that is unbound has only its binding written again, and a record
+// from before runs were bound is not taken as a pass.
+func TestRev5ACIRunThatCannotBeBoundIsNeverDispatchedTwice(t *testing.T) {
 	for _, tc := range []struct{ flag, status, says string }{
-		{"gh-ref-exists", "fail", "was not created"},
+		{"gh-ref-exists", "unbound", "was not created"},
 		{"gh-no-run-id", "pending", "names no workflow run"},
+		{"gh-dispatch-fails", "pending", "whether GitHub started a run is unknown"},
+		{"legacy", "pending", "never bound to its request"},
 	} {
 		b := newBox(t)
 		mockDir, ghLog := b.installMockGH()
-		if err := os.WriteFile(filepath.Join(mockDir, tc.flag), nil, 0o644); err != nil {
-			t.Fatal(err)
+		if tc.flag != "legacy" {
+			if err := os.WriteFile(filepath.Join(mockDir, tc.flag), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 		b.write("app/a.txt", tc.flag+"\n")
 		b.writeConfig(map[string]any{
@@ -297,18 +302,29 @@ func TestRev5ACIRunThatCannotBeBoundIsNeverDispatched(t *testing.T) {
 			"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
 			"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
 		})
-		b.commit(tc.flag)
+		sha := b.commit(tc.flag)
 		b.git("remote", "add", "origin", "https://github.com/example/app.git")
-		code, reply := b.ciJSON("ci")
-		disp, _ := reply["dispatch"].(map[string]any)
-		if code == 0 || reply["final"] == "dispatched" || disp["status"] != tc.status || !strings.Contains(fmt.Sprint(disp["reason"]), tc.says) || disp["binding"] != nil {
-			t.Fatalf("%s: %d %v", tc.flag, code, reply)
+		starts := 0
+		if tc.flag == "legacy" { // a dispatch recorded by a gate that did not bind runs
+			_, vout, _ := b.gate("verdict-path", b.repo)
+			rkey := filepath.Base(filepath.Dir(strings.TrimSpace(vout)))
+			tree := b.git("rev-parse", "HEAD^{tree}")
+			old := filepath.Join(b.home, "dispatches", rkey, sha, tree+"-ci.yml-0d6e4079.json")
+			_ = os.MkdirAll(filepath.Dir(old), 0o755)
+			_ = os.WriteFile(old, []byte(`{"status":"dispatched","run_id":"old","commit":"`+sha+`","tree":"`+tree+`","workflow":"ci.yml"}`), 0o644)
+		} else {
+			starts = 1
 		}
-		if tc.status == "pending" { // asked again: refused, and GitHub is not asked again
-			code, again := b.ciJSON("ci")
+		for round := 0; round < 3; round++ {
+			code, reply := b.ciJSON("ci")
+			disp, _ := reply["dispatch"].(map[string]any)
 			raw, _ := os.ReadFile(ghLog)
-			if code == 0 || again["status"] != "pending" || strings.Count(string(raw), "/dispatches") != 1 {
-				t.Fatalf("%s, asked again: %d %v\n%s", tc.flag, code, again, raw)
+			if code == 0 || reply["final"] == "dispatched" || disp["status"] != tc.status || !strings.Contains(fmt.Sprint(disp["reason"]), tc.says) && round == 0 ||
+				disp["binding"] != nil || strings.Count(string(raw), "/dispatches") != starts {
+				t.Fatalf("%s, round %d: %d %v\n%s", tc.flag, round, code, reply, raw)
+			}
+			if tc.flag == "gh-ref-exists" && strings.Count(string(raw), "/git/refs") != round+1 { // only its binding, again
+				t.Fatalf("%s, round %d: the binding was not written again: %s", tc.flag, round, raw)
 			}
 		}
 	}

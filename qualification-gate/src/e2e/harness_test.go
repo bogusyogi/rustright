@@ -181,6 +181,11 @@ func newBox(t *testing.T) *envBox {
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
 	b.pinFloor("pass") // every machine pins a floor (mandate §6); a test of the floor pins its own
+	// and has built before: each stage has a time on record, so no test's work is never-timed, which runs only
+	// alone (G16); a test of a machine with no record takes them away (b.timed).
+	for _, stage := range []string{"setup", "b", "build", "test", "package"} {
+		b.timed(stage, 1)
+	}
 
 	b.git("init", "-q")
 	b.git("config", "user.email", "e2e@orthic.local")
@@ -491,6 +496,23 @@ func (b *envBox) held(path string) string {
 	}
 	b.t.Cleanup(func() { _ = os.Remove(path) })
 	return path
+}
+
+// timed records seconds for a stage on this machine (ident ""), or for one step (ident: repo key/workspace/step),
+// as the gate keeps the longest time it has seen; seconds below zero takes the record away.
+func (b *envBox) timed(stage string, seconds float64, ident ...string) {
+	b.t.Helper()
+	key, _ := json.Marshal([]string{strings.TrimSuffix(stage+"/"+strings.Join(ident, ""), "/")})
+	sum := sha256.Sum256(key)
+	path := filepath.Join(b.home, "cache", "times", hex.EncodeToString(sum[:])+".json")
+	if seconds < 0 {
+		_ = os.Remove(path)
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"seconds": %g}`, seconds)), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
 }
 
 // pinFloor pins the test step, run with args, as this machine's standard check (<GATE_HOME>/floor.json).

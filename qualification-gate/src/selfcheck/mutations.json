@@ -360,8 +360,8 @@
   "file": "dispatch.go",
   "changes": [
    {
-    "old": "\tif readJSONInto(recordPath, &existing) && (existing.Status == \"dispatched\" || existing.Status == \"pending\") {",
-    "new": "\tif false && readJSONInto(recordPath, &existing) && (existing.Status == \"dispatched\" || existing.Status == \"pending\") {"
+    "old": "\tif readJSONInto(recordPath, &existing) {",
+    "new": "\tif false && readJSONInto(recordPath, &existing) {"
    }
   ],
   "where": "e2e",

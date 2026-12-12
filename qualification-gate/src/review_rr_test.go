@@ -91,15 +91,20 @@ func TestAWorkspaceBelowItsCargoRootIsGuarded(t *testing.T) {
 func TestQueuedWorkCountsTowardANewRequestsEstimate(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	if queuedSeconds() != 0 {
+	if total, jobs := queuedSeconds(); total != 0 || jobs != 0 {
 		t.Fatal("an empty queue has work in it")
 	}
 	_ = writeJSON(p("queue", "a.json"), M{"id": "a", "estimate": 600})
 	_ = os.MkdirAll(p("state", "running"), 0o755)
 	_ = writeJSON(p("state", "running", "b.json"), M{})
 	_ = writeJSON(p("jobs", "b", "job.json"), M{"id": "b", "estimate": 300})
-	if got := queuedSeconds(); got != 900 {
-		t.Fatalf("queued and running work: %v s, want 900", got)
+	if got, jobs := queuedSeconds(); got != 900 || jobs != 2 {
+		t.Fatalf("queued and running work: %v s in %d jobs, want 900 in 2", got, jobs)
+	}
+	// Never-timed work counts at all its request has left, queued or running (G16, Gate boss, 12 December).
+	_ = writeJSON(p("queue", "c.json"), M{"id": "c", "estimate": 0, "never_timed": true, "deadline": now() + 3000})
+	if got, jobs := queuedSeconds(); got < 3890 || got > 3900 || jobs != 3 {
+		t.Fatalf("with never-timed work queued: %v s in %d jobs, want about 3900 in 3", got, jobs)
 	}
 }
 
@@ -200,5 +205,50 @@ func TestTheFloorsFilesArePinnedAndAChangedOneIsNotAdmitted(t *testing.T) {
 	why, adm, err := standardAdmission(t.TempDir(), "0", cfg, "r", t.TempDir(), now()+60)
 	if err != nil || adm != nil || !strings.Contains(why, "not-admitted") || !strings.Contains(why, policy) {
 		t.Fatalf("a changed pinned file: %q %v %v", why, adm, err)
+	}
+}
+
+// G16 (reviewer O24): a check that waits for a place while every place is taken stops waiting at its request's
+// deadline, and is given no place and no time after it.
+func TestASlotWaitEndsAtTheDeadline(t *testing.T) {
+	slotMu.Lock()
+	held := slotActive
+	slotActive = budgetNow() // every place taken, past the deadline
+	slotMu.Unlock()
+	defer func() { slotMu.Lock(); slotActive = held; slotMu.Unlock() }()
+	began := now()
+	if takeSlot(began + 0.3) {
+		t.Fatal("a place was given while all were taken")
+	}
+	if waited := now() - began; waited < 0.3 || waited > 2 {
+		t.Fatalf("the wait ended after %.2f s, not at its deadline", waited)
+	}
+	if takeSlot(now() - 1) {
+		t.Fatal("a request past its deadline was given a place")
+	}
+}
+
+// Reviewer O24: a Cargo configuration's folder, job and compiler keys are found in every form TOML writes them.
+func TestCargoConfigurationKeysAreReadInEveryTOMLForm(t *testing.T) {
+	for _, text := range []string{
+		"[build]\ntarget-dir = \"x\"",
+		"[ build ]\n\"target-dir\" = 'x'",
+		"build.target-dir = \"x\"",
+		"build . \"build-dir\" = \"x\"",
+		"build = { jobs = 64 }",
+		"build = { rustflags = [\"a\", \"b\"], rustc-wrapper = \"w\" }",
+		"[env]\nCARGO_TARGET_DIR = { value = \"x\", relative = true }",
+		"env = { CARGO_HOME = \"h\" }",
+		"env.RUSTUP_TOOLCHAIN = \"nightly\"",
+	} {
+		keys := strings.Join(cargoKeys(text), " ")
+		if !strings.Contains(" "+keys+" ", " build.target-dir ") && !strings.Contains(keys, "build.build-dir") && !strings.Contains(keys, "build.jobs") &&
+			!strings.Contains(keys, "build.rustc-wrapper") && !strings.Contains(keys, "env.CARGO_TARGET_DIR") && !strings.Contains(keys, "env.CARGO_HOME") &&
+			!strings.Contains(keys, "env.RUSTUP_TOOLCHAIN") {
+			t.Errorf("%q: keys %q name no override", text, keys)
+		}
+	}
+	if keys := cargoKeys("[build]\nrustflags = [\"-C\", \"target-dir\"]\n[target.x]\nlinker = \"l\""); strings.Contains(strings.Join(keys, " "), "target-dir") {
+		t.Errorf("a value was read as a key: %q", keys)
 	}
 }

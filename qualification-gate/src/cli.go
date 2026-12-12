@@ -366,7 +366,7 @@ func cmdRun(args []string) int {
 	switch str(reply, "status") {
 	case "pass", "queued", "dispatched": // dispatched: CI started; its hosted conclusion is not a pass here
 		return exitOK
-	case "class-a-failed", "fail", "refused", "pending":
+	case "class-a-failed", "fail", "refused", "pending", "unbound":
 		return exitFailed
 	case "timeout", "running": // running: the wait ended, the jobs go on to their deadline
 		return exitTimeout

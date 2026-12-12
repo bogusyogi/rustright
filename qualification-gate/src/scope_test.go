@@ -120,7 +120,11 @@ func TestScopeSize(t *testing.T) {
 	// 8,550 since 13 December: B3 (orthic#36 7651955997): CI started through GitHub's REST dispatch, which names the
 	// run, and that run bound to its request by one create-only ref carrying RightKit's rightkit.gate-start/1 record;
 	// floor files and the broker's identity (8,405 to 8,526).
-	const limit = 8550
+	// 8,650 since 13 December, the reviewer's O24 (7657492422, 7658170753) and Gate boss's G16 ruling: a Class A wait
+	// for a place bounded by the deadline; never-timed work admitted only alone, in either order, under one
+	// admission lock; Cargo configuration read in every TOML form, an unreadable one refused; a CI dispatch on record
+	// never sent again, an unbound run only bound again (8,526 to 8,616).
+	const limit = 8650
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

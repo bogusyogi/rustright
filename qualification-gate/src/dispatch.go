@@ -249,10 +249,24 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	}
 	recordPath := p("dispatches", rkey, sha, tree+"-"+wf+"-"+sha256Hex([]byte(ref))[:8]+".json")
 	var existing DispatchRecord
-	if readJSONInto(recordPath, &existing) && (existing.Status == "dispatched" || existing.Status == "pending") {
-		existing.Reused = existing.Status == "dispatched"
-		if !existing.Reused {
-			existing.Reason = "previous CI dispatch outcome is unknown (pending); reconcile before retrying"
+	// A dispatch on record is never sent again (B3, reviewer O24 7658170753): bound, it is reused; started but
+	// unbound, only its binding is written again; anything else (an unknown outcome, a failure GitHub may still have
+	// acted on, a record from before runs were bound) waits for its owner to reconcile it.
+	if readJSONInto(recordPath, &existing) {
+		switch {
+		case existing.Status == "dispatched" && existing.Binding != "":
+			existing.Reused = true
+		case existing.Status == "unbound" && existing.WorkflowRunID > 0:
+			if binding, why := writeGateStart(slug, wf, ref, sha, tree, existing.RunID, existing.WorkflowRunID); why == "" {
+				existing.Status, existing.Binding, existing.Reason = "dispatched", binding, ""
+			} else {
+				existing.Reason = fmt.Sprintf("CI run %d is still not bound to request %s (%s); it is not started again", existing.WorkflowRunID, existing.RunID, why)
+			}
+			existing.WrittenAt = now()
+			_ = writeJSON(recordPath, existing)
+		default:
+			existing.Reason = fmt.Sprintf("a CI dispatch of this commit is on record (%s, never bound to its request): GitHub may have started a run, so none is started again; reconcile it and remove %s", existing.Status, recordPath)
+			existing.Status = "pending"
 		}
 		return existing
 	}
@@ -286,8 +300,8 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	switch {
 	case !answered:
 		rec.Status, rec.Reason = "pending", "CI dispatch timed out; outcome unknown, reconcile before retrying"
-	case code != 0:
-		rec.Status, rec.ExitCode, rec.Tail = "fail", code, answer
+	case code != 0: // gh failing says nothing sure about whether GitHub started a run
+		rec.Status, rec.ExitCode, rec.Tail, rec.Reason = "pending", code, answer, "gh ended with an error, so whether GitHub started a run is unknown: reconcile before retrying"
 	case json.Unmarshal([]byte(answer), &run) != nil || run.ID <= 0:
 		// GitHub took the dispatch (200) but the gate cannot say which run it started: it cannot be bound, and it
 		// is not sent again.
@@ -296,8 +310,8 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 		rec.WorkflowRunID = run.ID
 		binding, why := writeGateStart(slug, wf, ref, sha, tree, runID, run.ID)
 		say("binding: %s %s", binding, why)
-		if why != "" {
-			rec.Status, rec.Reason = "fail", fmt.Sprintf("CI run %d was started but its gate-start binding was not written (%s): the run refuses itself, and is not this request's pass", run.ID, why)
+		if why != "" { // the run is known: a later request writes only its binding, never a second dispatch
+			rec.Status, rec.Reason = "unbound", fmt.Sprintf("CI run %d was started but its gate-start binding was not written (%s): until it is, the run refuses itself and is not this request's pass", run.ID, why)
 		} else {
 			rec.Status, rec.Binding = "dispatched", binding
 		}

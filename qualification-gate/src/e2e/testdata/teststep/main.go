@@ -230,6 +230,10 @@ func main() {
 			}
 			switch {
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-fails")); err == nil {
+					fmt.Fprintln(os.Stderr, "gh: HTTP 502 (the run may or may not have started)")
+					os.Exit(1)
+				}
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-no-run-id")); err == nil {
 					fmt.Println("{}")
 				} else {

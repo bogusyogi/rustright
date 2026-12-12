@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"path/filepath"
 	"reflect"
@@ -304,11 +305,11 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, estimate float64) (string, error) {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, estimate float64, neverTimed bool) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
 		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "deadline": deadline,
-		"estimate": estimate})
+		"estimate": estimate, "never_timed": neverTimed})
 	return either(err == nil, id, ""), err
 }
 
@@ -358,17 +359,24 @@ func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, [
 
 // queuedSeconds is what the jobs already queued or running are estimated at: one compile runs at a time, so a new
 // request waits behind them (G16, RR-04).
-func queuedSeconds() float64 {
-	total := 0.0
+//
+// A job of work never timed on this machine counts at all the time its request has left, not at an estimate it
+// has none of (G16, Gate boss, 12 December): what is behind it waits for its deadline. jobs is how many there are.
+func queuedSeconds() (total float64, jobs int) {
+	count := func(job M) {
+		s, _ := num(job, "estimate")
+		if d, ok := num(job, "deadline"); ok && truthy(job["never_timed"]) {
+			s = max(d-now(), 0)
+		}
+		total, jobs = total+s, jobs+1
+	}
 	for _, id := range namesIn(p("queue"), ".json") {
-		s, _ := num(readJSON(p("queue", id+".json")), "estimate")
-		total += s
+		count(readJSON(p("queue", id+".json")))
 	}
 	for _, id := range namesIn(p("state", "running"), ".json") {
-		s, _ := num(readJSON(p("jobs", id, "job.json")), "estimate")
-		total += s
+		count(readJSON(p("jobs", id, "job.json")))
 	}
-	return total
+	return total, jobs
 }
 
 // standardAdmission runs the standard check alone, as the floor pins it, on a copy of the exact commit with no
@@ -588,12 +596,29 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	}
 	deadline := started + stepTimeoutS
 	if len(todo) > 0 {
+		// What is queued is read and this request queued under one lock of the machine's, so two requests cannot
+		// both be admitted on the same reading (G16: either arrival order).
+		admission := &OsLock{path: p("state", "admission.lock")}
+		for !admission.acquire() {
+			if now() >= deadline {
+				return stop("could not be admitted", fmt.Errorf("the request's deadline passed while another was being admitted"))
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		defer admission.release()
 		seconds, unknown := estimate(rkey, cfg, plans)
-		waiting := queuedSeconds()
+		waiting, ahead := queuedSeconds()
 		out["estimate"] = M{"seconds": round3(seconds), "queued_ahead": round3(waiting), "spent": round3(now() - started),
 			"never_timed": unknown, "deadline": deadline}
-		// Work never timed on this machine (an empty home's first build) is named in never_timed and admitted: the
-		// request's one deadline still bounds it, ending a queued job and a running step alike (G16).
+		// Work never timed on this machine (an empty home's first build) has no estimate to be weighed by, so it is
+		// admitted only alone, and once queued it counts at all its request's time (queuedSeconds): either order, it
+		// never runs beside other work. The request's one deadline still bounds it, queued or running (G16).
+		if len(unknown) > 0 && ahead > 0 {
+			out["status"] = "refused"
+			out["error"] = fmt.Sprintf("never-timed: %s %s never been timed on this machine, so it runs only alone, and %d job(s) are queued or running; nothing was queued",
+				strings.Join(unknown, ", "), either(len(unknown) == 1, "has", "have"), ahead)
+			return out
+		}
 		if now()-started+waiting+seconds > stepTimeoutS {
 			out["status"] = "refused"
 			out["error"] = fmt.Sprintf("over-60m: this request is estimated at %.0f s, behind %.0f s of queued work, after %.0f s already spent, over the %d s any request may take (G16); nothing was queued",
@@ -602,8 +627,8 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		}
 	}
 	for _, item := range todo {
-		part, _ := estimate(rkey, cfg, map[string][]planStep{item.ws: plans[item.ws]})
-		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, deadline, part)
+		part, unknown := estimate(rkey, cfg, map[string][]planStep{item.ws: plans[item.ws]})
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, deadline, part, len(unknown) > 0)
 		if err != nil {
 			return stop("could not queue the job", err)
 		}

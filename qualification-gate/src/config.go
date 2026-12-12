@@ -811,21 +811,16 @@ func cargoOverrides(repo, sha string) error {
 		if base := path.Base(name); path.Base(path.Dir(name)) != ".cargo" || (base != "config.toml" && base != "config") {
 			continue
 		}
-		text, _ := readCommitFile(repo, sha, name)
-		section := ""
-		for _, line := range strings.Split(text, "\n") {
-			line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
-			if strings.HasPrefix(line, "[") {
-				section = strings.Trim(line, "[] ")
-				continue
-			}
-			key := strings.Trim(strings.TrimSpace(strings.SplitN(line, "=", 2)[0]), `"'`)
-			full := strings.TrimPrefix(section+"."+key, ".")
+		text, ok := readCommitFile(repo, sha, name)
+		if !ok {
+			return fmt.Errorf("%s could not be read from the commit, so what it sets cannot be known: nothing was scheduled", name)
+		}
+		for _, full := range cargoKeys(text) {
+			key := strings.TrimPrefix(full, "env.")
 			switch {
-			case key == "":
 			case full == "build.target-dir" || full == "build.build-dir" || full == "build.jobs" || full == "build.rustc-wrapper":
 				found = append(found, name+": "+full)
-			case section == "env" && (strings.HasPrefix(key, "CARGO_TARGET_DIR") || strings.HasPrefix(key, "CARGO_BUILD_") ||
+			case key != full && (strings.HasPrefix(key, "CARGO_TARGET_DIR") || strings.HasPrefix(key, "CARGO_BUILD_") ||
 				key == "CARGO_HOME" || key == "RUSTUP_TOOLCHAIN" || key == "RUSTC_WRAPPER"):
 				found = append(found, name+": [env] "+key)
 			}
@@ -835,6 +830,53 @@ func cargoOverrides(repo, sha string) error {
 		return fmt.Errorf("an app must not choose Cargo's folders, jobs or compiler: the gate sets them (%s); nothing was scheduled", strings.Join(found, "; "))
 	}
 	return nil
+}
+
+// cargoKeys is every key a Cargo configuration sets, each as its whole dotted name, however TOML writes it: in
+// a [table], as a dotted key ("build.target-dir"), quoted, spaced around its dots, or inside an inline table
+// (build = { target-dir = "x" }, env = { CARGO_HOME = "x" }), to any depth (reviewer O24, 13 December).
+func cargoKeys(text string) []string {
+	name := func(raw string) string {
+		var parts []string
+		for _, part := range strings.Split(raw, ".") {
+			parts = append(parts, strings.Trim(strings.TrimSpace(part), `"'`))
+		}
+		return strings.Join(parts, ".")
+	}
+	var keys []string
+	var assign func(prefix, line string)
+	assign = func(prefix, line string) {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return
+		}
+		full := strings.TrimPrefix(prefix+"."+name(key), ".")
+		keys = append(keys, full)
+		if value = strings.TrimSpace(value); strings.HasPrefix(value, "{") {
+			depth, start, inner := 0, 0, strings.TrimSuffix(strings.TrimPrefix(value, "{"), "}")
+			for n, r := range inner + "," {
+				switch {
+				case r == '{' || r == '[':
+					depth++
+				case r == '}' || r == ']':
+					depth--
+				case r == ',' && depth == 0:
+					assign(full, inner[start:min(n, len(inner))])
+					start = n + 1
+				}
+			}
+		}
+	}
+	section := ""
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
+		if strings.HasPrefix(line, "[") {
+			section = name(strings.Trim(line, "[] "))
+			continue
+		}
+		assign(section, line)
+	}
+	return keys
 }
 
 // floorKey marks the standard check among the ids seen; no id has a NUL.
