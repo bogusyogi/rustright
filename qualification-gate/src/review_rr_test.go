@@ -252,3 +252,32 @@ func TestCargoConfigurationKeysAreReadInEveryTOMLForm(t *testing.T) {
 		t.Errorf("a value was read as a key: %q", keys)
 	}
 }
+
+// Go, as Cargo (Adrian, 12 December: tests and QA in Go): the caches and share are the gate's. A step that
+// chooses them, cleans them or writes Go's settings is refused; a plain go test or go vet is not.
+func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
+	for cmd, refused := range map[string]bool{
+		"go test ./...": false, "go vet ./...": false, "go build -o out/app ./cmd/app": false, "go test -run TestX -count=1 ./pkg": false,
+		"GOCACHE=/tmp/x go test ./...": true, "GOFLAGS=-p=64 go build ./...": true, "GOTOOLCHAIN=go1.99 go test ./...": true,
+		"go clean -cache": true, "go clean -modcache": true, "go clean -testcache": true, "go env -w GOFLAGS=-p=1": true,
+		"go test -p 64 ./...": true, "go test -parallel=32 ./...": true, "go build -toolexec=x ./...": true,
+		"sh -c \"go clean -cache\"": true, "go test ./... && go clean -cache": true, "go clean ./...": false,
+	} {
+		if why := cargoPolicy(cmd); (why != "") != refused {
+			t.Errorf("%q: refused %v (%q), want %v", cmd, why != "", why, refused)
+		}
+	}
+	env := map[string]string{}
+	pairs := goEnv("4")
+	for i := 0; i+1 < len(pairs); i += 2 {
+		env[pairs[i]] = pairs[i+1]
+	}
+	if env["GOFLAGS"] != "-p=4 -parallel=4" || env["GOTOOLCHAIN"] != "local" || env["GOCACHE"] != p("go-build") || env["GOMODCACHE"] != p("go-mod") {
+		t.Fatalf("the Go environment the gate gives: %v", env)
+	}
+	for _, name := range []string{"GOCACHE", "GOMODCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOENV"} {
+		if !ownEnv[name] {
+			t.Errorf("%s is taken from the caller", name)
+		}
+	}
+}

@@ -535,7 +535,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
-		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check")
+		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
 		// With the stand-in in place and no lease, a check that tries to
 		// compile Rust is refused: Class A must compile nothing.
 		if wrapper := standinPath(); wrapper != "" {

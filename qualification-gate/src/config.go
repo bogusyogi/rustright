@@ -724,12 +724,16 @@ func cargoCommand(cmd string) string {
 	}
 	for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
 		name := strings.ToUpper(words[0][:strings.Index(words[0], "=")]) // NAME=value before the command
-		for _, own := range []string{"CARGO_TARGET_DIR", "CARGO_BUILD_", "CARGO_PROFILE", "CARGO_HOME", "RUSTUP_TOOLCHAIN"} {
+		for _, own := range []string{"CARGO_TARGET_DIR", "CARGO_BUILD_", "CARGO_PROFILE", "CARGO_HOME", "RUSTUP_TOOLCHAIN",
+			"GOCACHE", "GOMODCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOENV"} {
 			if strings.HasPrefix(name, own) {
 				return "a step must not set its own target folder, profile or toolchain (" + name + ")"
 			}
 		}
 		words = words[1:]
+	}
+	if len(words) >= 2 && strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe") == "go" {
+		return goCommand(words[1:])
 	}
 	if len(words) < 2 || strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe") != "cargo" {
 		return ""
@@ -830,6 +834,25 @@ func cargoOverrides(repo, sha string) error {
 		return fmt.Errorf("an app must not choose Cargo's folders, jobs or compiler: the gate sets them (%s); nothing was scheduled", strings.Join(found, "; "))
 	}
 	return nil
+}
+
+// goCommand is the Go rule beside Cargo's: the caches are the machine's, so a step does not clean them; Go's
+// settings are the gate's, so a step does not write them (go env -w) or take its own share or tool wrapper.
+func goCommand(args []string) string {
+	for _, w := range args[1:] {
+		flag, _, _ := strings.Cut(strings.TrimPrefix(w, "-"), "=")
+		switch {
+		case w == "--":
+			return ""
+		case args[0] == "clean" && (flag == "cache" || flag == "modcache" || flag == "testcache" || flag == "fuzzcache"):
+			return "a step must not clean Go's caches: they are the machine's, shared by every repository (" + w + ")"
+		case args[0] == "env" && (flag == "w" || flag == "u"):
+			return "a step must not change Go's settings: the gate sets them (" + w + ")"
+		case strings.HasPrefix(w, "-") && (flag == "p" || flag == "parallel" || flag == "toolexec"):
+			return "a step must not take its own share of the machine or wrap Go's tools (" + w + "): the gate sets them"
+		}
+	}
+	return ""
 }
 
 // cargoKeys is every key a Cargo configuration sets, each as its whole dotted name, however TOML writes it: in

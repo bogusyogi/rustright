@@ -106,6 +106,13 @@ func copyTree(src, dest string) error {
 // fresh; each workspace keeps its own outputs in its own CARGO_TARGET_DIR.
 func buildDir() string { return p("cargo-build") }
 
+// goEnv is Go's counterpart of the folders and share the gate gives Cargo (Adrian, 12 December: tests and QA in
+// Go): one build cache and one module cache for the machine, generated, never chosen by the app; at most jobs
+// packages compiled and tests run at once; the toolchain installed, never one a go.mod asks Go to fetch.
+func goEnv(jobs string) []string {
+	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", "-p=" + jobs + " -parallel=" + jobs, "GOTOOLCHAIN", "local"}
+}
+
 // laneLock is the machine's one compile lane (RR-03): one for the user account whatever GATE_HOME a gate runs with,
 // so a second home cannot open a second lane beside the first. Same-account trust (E3, option B), not a wall.
 func laneLock() *OsLock {
@@ -454,7 +461,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	env := stepEnv(cfg.Env).with(
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
-		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never")
+		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
 	wrapper := standinPath()
 	if wrapper != "" {
 		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
