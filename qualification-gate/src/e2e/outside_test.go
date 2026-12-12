@@ -31,13 +31,13 @@ func repoWithTests(b *envBox, dir, name, seconds string) {
 	if hold, held := strings.CutPrefix(seconds, "hold:"); held { // the tests stay running until the file is removed
 		tests = append(step("test", "0.05"), stepCmd("hold", hold))
 	}
-	cfg, _ := json.Marshal(map[string]any{
+	cfg, _ := json.Marshal(withStandard(map[string]any{
 		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
 		"workspaces": []map[string]any{
 			{"id": "ws", "dir": "ws", "reads": []string{"ws"}, "b": step("b", "0.05"), "build": step("build", "0.05"), "tests": tests},
 			{"id": "other", "dir": "ws", "reads": []string{"ws"}, "b": step("other-b", "0.05")},
 		},
-	})
+	}))
 	_ = os.MkdirAll(filepath.Join(dir, "ws"), 0o755)
 	for rel, text := range map[string]string{"ws/src.txt": name + "\n", "gate.json": string(cfg)} {
 		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte(text), 0o644); err != nil {

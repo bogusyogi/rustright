@@ -852,11 +852,8 @@ func applyFloor(cfg *Config) error {
 		}
 	}
 	raw, err := os.ReadFile(p("floor.json"))
-	if os.IsNotExist(err) {
-		if std != nil {
-			return &ConfigError{[]string{"the step list names the standard check, and this machine pins none in " + p("floor.json")}}
-		}
-		return nil
+	if os.IsNotExist(err) { // fail closed (mandate §6): with no floor pinned, nothing is admitted, marker or not
+		return &ConfigError{[]string{"this machine pins no standard check in " + p("floor.json") + ": nothing is admitted until the gate is installed with its floor"}}
 	}
 	var pin struct {
 		Cmd    []string `json:"cmd"`

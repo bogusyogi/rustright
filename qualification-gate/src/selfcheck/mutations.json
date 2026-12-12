@@ -1439,15 +1439,15 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\tout := readCompileLine(args).outDir",
-    "new": "\tout, target := readCompileLine(args).outDir, os.Getenv(\"CARGO_TARGET_DIR\")"
+    "old": "\ttarget, build := str(lease, \"target\"), str(lease, \"build_dir\")",
+    "new": "\ttarget, build := os.Getenv(\"CARGO_TARGET_DIR\"), os.Getenv(\"CARGO_BUILD_BUILD_DIR\")"
    }
   ],
   "where": "unit",
   "tests": [
    "TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget"
   ],
-  "expect": "a compile into the step's own target folder was let through"
+  "expect": "a compile whose Cargo was given its own target folder was let through"
  },
  {
   "name": "sample-rebuilds-every-crate",

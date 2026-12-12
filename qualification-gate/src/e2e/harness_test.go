@@ -179,6 +179,7 @@ func newBox(t *testing.T) *envBox {
 	_ = os.MkdirAll(b.cargoHome, 0o755)
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
+	b.pinFloor("pass") // every machine pins a floor (mandate §6); a test of the floor pins its own
 
 	b.git("init", "-q")
 	b.git("config", "user.email", "e2e@orthic.local")
@@ -260,9 +261,30 @@ func (b *envBox) write(rel, content string) {
 	}
 }
 
+// withStandard is a step list as a migrated app's is: its checks name the machine's standard check first, unless
+// the test wrote its own marker or means a list without one (key "_no_standard").
+func withStandard(cfg any) any {
+	m, ok := cfg.(map[string]any)
+	if !ok {
+		return cfg
+	}
+	if _, without := m["_no_standard"]; without {
+		delete(m, "_no_standard")
+		return m
+	}
+	raw, _ := json.Marshal(m["checks"])
+	if strings.Contains(string(raw), `"standard":true`) {
+		return m
+	}
+	var checks []any
+	_ = json.Unmarshal(raw, &checks)
+	m["checks"] = append([]any{map[string]any{"id": "standard", "standard": true}}, checks...)
+	return m
+}
+
 func (b *envBox) writeConfig(cfg any) {
 	b.t.Helper()
-	raw, err := json.MarshalIndent(cfg, "", "  ")
+	raw, err := json.MarshalIndent(withStandard(cfg), "", "  ")
 	if err != nil {
 		b.t.Fatal(err)
 	}

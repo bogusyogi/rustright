@@ -1,6 +1,10 @@
 {
   "checks": [
     {
+      "id": "standard",
+      "standard": true
+    },
+    {
       "id": "mandatory-config-and-lockfiles",
       "reads": [
         "Cargo.toml",

@@ -334,9 +334,10 @@ func TestFive4eAClientAndAServiceOfDifferentGatesScheduleNothing(t *testing.T) {
 	b := toyPassed(t, "b")
 	b.write("ws1/src.txt", "changed\n")
 	b.commit("something to build")
+	before := len(b.ledgerEvents(""))
 	b.bin = gateAltBin // the client is another build; the running service is not
 	code, reply := b.runJSON("b")
-	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "gate-mismatch") || len(b.ledgerEvents("step")) > 0 {
+	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "gate-mismatch") || len(b.ledgerEvents("")) != before {
 		t.Fatalf("a client of another build against the running service: %d %v", code, reply)
 	}
 	_, out, _ := b.gate("status", "--json")

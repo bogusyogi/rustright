@@ -374,7 +374,7 @@ func expanded(args []string) (out []string) {
 	return out
 }
 
-func readCompileLine(args []string) compileLine {
+func readCompileLine(args []string, doc bool) compileLine {
 	var c compileLine
 	args = expanded(args)
 	for i, a := range args {
@@ -389,8 +389,8 @@ func readCompileLine(args []string) compileLine {
 			c.crate = args[i+1]
 		case "--out-dir":
 			c.outDir = args[i+1]
-		case "-o": // an explicit output file: its folder is where the compile writes
-			c.outDir = filepath.Dir(args[i+1])
+		case "-o": // rustc's is an output file, whose folder is where it writes; rustdoc's is the folder itself
+			c.outDir = either(doc, args[i+1], filepath.Dir(args[i+1]))
 		}
 	}
 	return c
@@ -414,7 +414,7 @@ func offPolicy(args []string, lease M, doc bool) string {
 	if !same(os.Getenv("CARGO_TARGET_DIR"), target) || !same(os.Getenv("CARGO_BUILD_BUILD_DIR"), build) {
 		return "this compile's Cargo was given other folders than the gate's (CARGO_TARGET_DIR or CARGO_BUILD_BUILD_DIR changed or unset by what the step ran)"
 	}
-	out := readCompileLine(args).outDir
+	out := readCompileLine(args, doc).outDir
 	if out == "" {
 		return ""
 	}

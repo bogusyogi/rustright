@@ -17,8 +17,9 @@ func TestTheCIRefIsABranchNameAndCIHasNoOtherKey(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
+	pinTestFloor(t)
 	named := func(ci string) (string, error) {
-		r.write(configFile, `{"checks": [{"id": "a", "cmd": "true"}], "ci": `+ci+`}`)
+		r.write(configFile, `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}], "ci": `+ci+`}`)
 		_, ref, err := dispatchWorkflow(r.dir, r.commit())
 		return ref, err
 	}

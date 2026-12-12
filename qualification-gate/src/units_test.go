@@ -732,12 +732,21 @@ func TestTheStandardCheckFloorAndTheCommitsOwnStepList(t *testing.T) {
 		r.write(configFile, body)
 		return resolveConfig(r.dir, r.commit())
 	}
-	if _, source, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`); err != nil || source != "commit: "+configFile {
-		t.Fatalf("with no floor pinned, the commit's list: %q, %v", source, err)
+	// Mandate §6, 12 December: with no floor pinned nothing is admitted, a list naming the standard check or not.
+	if _, _, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`); err == nil {
+		t.Fatal("a list was admitted on a machine that pins no floor")
 	}
 	if _, _, err := resolve(`{"checks": [{"id": "standard", "standard": true}]}`); err == nil {
 		t.Fatal("a list names the standard check on a machine that pins none")
 	}
+	pinTestFloor(t)
+	if _, _, err := resolve(`{"checks": [{"id": "unmigrated", "cmd": "check-custom"}]}`); err == nil {
+		t.Fatal("an unmigrated list, with no standard check, was admitted")
+	}
+	if _, source, err := resolve(`{"checks": [` + standardCheck + `, {"id": "migrated", "cmd": "check-custom"}]}`); err != nil || source != "commit: "+configFile {
+		t.Fatalf("a migrated list on a machine with its floor: %q, %v", source, err)
+	}
+	_ = os.Remove(p("floor.json"))
 	program, _ := os.Executable()
 	raw, _ := os.ReadFile(program)
 	_ = writeJSON(p("floor.json"), M{"cmd": []string{program, "--all"}, "sha256": []string{sha256Hex(raw)}})
@@ -769,8 +778,9 @@ func TestTheCIWorkflowIsNamedByTheCommitsStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
+	pinTestFloor(t)
 	named := func(ci string) (string, string, error) {
-		r.write(configFile, `{"checks": [{"id": "a", "cmd": "true"}]`+ci+`}`)
+		r.write(configFile, `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}]`+ci+`}`)
 		return dispatchWorkflow(r.dir, r.commit())
 	}
 	if _, _, err := named(""); err == nil || !strings.Contains(err.Error(), "names no CI workflow") {

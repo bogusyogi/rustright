@@ -364,7 +364,10 @@ func TestFixesTheStandInRefusesWhateverIsNotAQuestion(t *testing.T) {
 		t.Fatalf("a lease file written by hand was taken: %d %s", code, out)
 	}
 	// a lease bound to a step whose process tree the asker is in
-	bound, _ := json.Marshal(map[string]any{"job": "j", "stage": "build", "ops": []string{"compile"}, "root": os.Getpid()})
+	// with the two folders the gate gave the step, which the compile's Cargo still names
+	target, build := filepath.Join(b.tmp, "target"), filepath.Join(b.home, "cargo-build")
+	b.env["CARGO_TARGET_DIR"], b.env["CARGO_BUILD_BUILD_DIR"] = target, build
+	bound, _ := json.Marshal(map[string]any{"job": "j", "stage": "build", "ops": []string{"compile"}, "root": os.Getpid(), "target": target, "build_dir": build})
 	_ = os.WriteFile(leaseFile, bound, 0o644)
 	if code, out, errOut = run(lease, compile...); code != 0 || strings.TrimSpace(out) != "compiled" {
 		t.Fatalf("a compile inside a leased step: %d %s%s", code, out, errOut)

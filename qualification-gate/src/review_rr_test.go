@@ -48,7 +48,8 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 	ensureHome()
 	r := newRepo(t)
 	r.write(".github/workflows/ci.yml", "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n")
-	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
+	pinTestFloor(t)
+	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
 	sha := r.commit()
 	if got := ciRefused(r.dir, sha, []string{"main"}); got == nil || !strings.Contains(str(got, "error"), "whole repository") {
 		t.Fatalf("a request for one workspace was sent to CI: %v", got)
@@ -145,3 +146,16 @@ func TestAnAppThatChoosesCargosFoldersIsRefusedBeforeScheduling(t *testing.T) {
 		}
 	}
 }
+
+// pinTestFloor pins this test program as the machine's standard check, as an installed gate's floor.json would.
+func pinTestFloor(t *testing.T) {
+	t.Helper()
+	exe, _ := os.Executable()
+	raw, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = writeJSON(p("floor.json"), M{"cmd": []string{exe}, "sha256": []string{sha256Hex(raw)}})
+}
+
+const standardCheck = `{"id": "standard", "standard": true}`

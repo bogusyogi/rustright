@@ -62,10 +62,10 @@ func TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder(t *tes
 		b.gitIn(dir, "config", "core.autocrlf", "false")
 		b.gitIn(dir, "config", "commit.gpgsign", "false")
 		source(dir, []string{"one", "two"}[i])
-		cfg, _ := json.Marshal(map[string]any{
+		cfg, _ := json.Marshal(withStandard(map[string]any{
 			"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
 			"workspaces": []map[string]any{{"id": "app", "dir": ".", "reads": []string{"src", "Cargo.toml", "Cargo.lock"}, "b": []string{"cargo build --release --locked --offline"}}},
-		})
+		}))
 		_ = os.WriteFile(filepath.Join(dir, "gate.json"), cfg, 0o644)
 		_ = os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("target/\n"), 0o644)
 		b.gitIn(dir, "add", "-A")

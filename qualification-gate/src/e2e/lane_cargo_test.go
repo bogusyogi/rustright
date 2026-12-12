@@ -34,7 +34,7 @@ func TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns(t *testing.T) {
 		b.gitIn(dir, "config", "core.autocrlf", "false")
 		b.gitIn(dir, "config", "commit.gpgsign", "false")
 		ws["id"], ws["dir"], ws["reads"] = "app", ".", []string{"src", "Cargo.toml", "Cargo.lock"}
-		cfg, _ := json.Marshal(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": []map[string]any{ws}})
+		cfg, _ := json.Marshal(withStandard(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": []map[string]any{ws}}))
 		_ = os.WriteFile(filepath.Join(dir, "gate.json"), cfg, 0o644)
 		b.gitIn(dir, "add", "-A")
 		b.gitIn(dir, "commit", "-q", "-m", name)

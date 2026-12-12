@@ -371,6 +371,37 @@ func queuedSeconds() float64 {
 	return total
 }
 
+// standardAdmission runs the standard check alone, as the floor pins it, on a copy of the exact commit with no
+// setup, fingerprint or environment of the app's: the pinned programs' digests are read on every request, cached
+// or not, and a pass is reused only for the same tree and pins (planChecks keys it so), so the full Class A after
+// it finds it stored rather than running it twice. why is the refusal, empty when admitted.
+func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (string, M, error) {
+	var std *Check
+	for i := range cfg.Checks {
+		if cfg.Checks[i].Standard {
+			std = &cfg.Checks[i]
+		}
+	}
+	if std == nil || len(std.Pins) == 0 {
+		return "not-admitted: the step list carries no standard check pinned by this machine's floor", nil, nil
+	}
+	for i := 0; i+1 < len(std.Pins); i += 2 {
+		raw, err := os.ReadFile(std.Pins[i])
+		if got := sha256Hex(raw); err != nil || got != std.Pins[i+1] {
+			return fmt.Sprintf("not-admitted: %s is not the program the floor pins (sha256 %s, %v)", std.Pins[i], got, err), nil, nil
+		}
+	}
+	only := &Config{Checks: []Check{*std}, repo: cfg.repo, sha: cfg.sha}
+	adm, err := classARun(repo, sha, only, rkey, logDir, deadline)
+	if err != nil {
+		return "", nil, err
+	}
+	if adm["status"] != "pass" {
+		return "not-admitted: the standard check did not pass on this commit; nothing the app supplies was run", adm, nil
+	}
+	return "", adm, nil
+}
+
 // writeVerdict stores the Class A result for a commit, in the shape Legion
 // reads as R0, and a copy at a path keyed by its digest: written once, never
 // rewritten, and kept by gate trim while a receipt names it. Returns the
@@ -464,6 +495,19 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["error"] = fmt.Sprintf("%s: %v", what, err)
 		return out
 	}
+	rkey, err := repoKey(repo)
+	if err != nil {
+		return stop("could not name the repository", err)
+	}
+	logDir := p("logs", "checks", rkey, sha[:12])
+	// Admission (mandate §6, IF-1): the machine's pinned standard check, on the exact commit, before any command the
+	// app supplies (its fingerprints, setup, other checks or steps). A repository without it is refused.
+	if why, adm, err := standardAdmission(repo, sha, cfg, rkey, logDir, started+stepTimeoutS); err != nil {
+		return stop("could not run the standard check", err)
+	} else if why != "" {
+		out["status"], out["error"], out["admission"] = "refused", why, adm
+		return out
+	}
 	if err := cfg.checkContext(); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
@@ -472,11 +516,6 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["error"] = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
 		return out
 	}
-	rkey, err := repoKey(repo)
-	if err != nil {
-		return stop("could not name the repository", err)
-	}
-	logDir := p("logs", "checks", rkey, sha[:12])
 	classA, err := classARun(repo, sha, cfg, rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return stop("could not move the check copy to the commit", err)

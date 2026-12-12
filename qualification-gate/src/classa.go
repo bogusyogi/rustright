@@ -195,6 +195,9 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		check := &cfg.Checks[i]
 		item := &planItem{check: check,
 			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.context(check.Dir)}}
+		if check.Standard { // admission's key: the commit's inputs and the floor's pins, nothing the app runs or sets
+			item.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{"floor", digestOf(check.Pins)}}}}
+		}
 		if len(check.Files) > 0 {
 			listKey := strings.Join(check.Reads, "\x00")
 			all, listed := listings[listKey]

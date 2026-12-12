@@ -115,7 +115,9 @@ func TestScopeSize(t *testing.T) {
 	// client and service of different builds refused, the service's identity for RightKit's pin, every compile held
 	// to the two folders its lease names, identity probes under the deadline, and an unplaceable unit refused
 	// (8,235 to 8,366).
-	const limit = 8400
+	// 8,500 since 12 December: admission (mandate §6, Gate boss's decision): no floor admits nothing, and the
+	// pinned standard check runs alone on the exact commit before anything the app supplies (8,366 to 8,405).
+	const limit = 8500
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
