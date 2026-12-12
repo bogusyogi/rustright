@@ -93,21 +93,17 @@ func cmdTrim(args []string) int {
 	// building nor reusing that package in N days (state/unit-use.json, written from each step's Cargo log), and
 	// only with the compile lane held. A package with no record is kept: age alone takes nothing.
 	if lane := laneLock(); acquireSoon(lane) {
-		use := readJSON(unitUseFile())
 		names, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*"))
 		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*"))
 		gone := map[string]bool{}
 		for _, dir := range append(names, more...) {
-			if last, known := num(use, filepath.Base(dir)); known && last < float64(cutoff.Unix()) && erase(dir, os.RemoveAll) {
+			if last, known := num(readJSON(unitUseFile(filepath.Base(dir))), "at"); known && last < float64(cutoff.Unix()) && erase(dir, os.RemoveAll) {
 				gone[filepath.Base(dir)] = true
 				removed++
 			}
 		}
 		for name := range gone {
-			delete(use, name)
-		}
-		if len(gone) > 0 {
-			_ = writeJSON(unitUseFile(), use)
+			remove(unitUseFile(name))
 		}
 		lane.release()
 	}

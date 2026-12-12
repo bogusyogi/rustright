@@ -697,7 +697,30 @@ func cargoPolicy(cmd string) string {
 }
 
 func cargoCommand(cmd string) string {
-	words := strings.Fields(cmd)
+	words := strings.Fields(strings.NewReplacer(`"`, " ", "'", " ").Replace(cmd)) // quotes split a shell line too
+	// A command run through a wrapper is the command it runs (reviewer 7655098027): env and its options, cmd /c,
+	// and a shell or PowerShell given a command string, which is read again as a step's shell line.
+	for len(words) > 0 {
+		first := strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe")
+		switch {
+		case first == "env":
+			words = words[1:]
+			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+				if words[0] == "-u" && len(words) > 1 {
+					words = words[1:]
+				}
+				words = words[1:]
+			}
+			continue
+		case first == "cmd" && len(words) > 1 && strings.EqualFold(words[1], "/c"):
+			words = words[2:]
+			continue
+		case (first == "sh" || first == "bash" || first == "pwsh" || first == "powershell") && len(words) > 2 &&
+			(words[1] == "-c" || strings.EqualFold(words[1], "-command")):
+			return cargoPolicy(strings.Trim(strings.Join(words[2:], " "), `"'`))
+		}
+		break
+	}
 	for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
 		name := strings.ToUpper(words[0][:strings.Index(words[0], "=")]) // NAME=value before the command
 		for _, own := range []string{"CARGO_TARGET_DIR", "CARGO_BUILD_", "CARGO_PROFILE", "CARGO_HOME", "RUSTUP_TOOLCHAIN"} {
@@ -764,11 +787,53 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err == nil {
 		err = applyFloor(cfg)
 	}
+	if err == nil {
+		err = cargoOverrides(repo, sha)
+	}
 	if err != nil {
 		return nil, "", err
 	}
 	cfg.repo, cfg.sha = repo, sha
 	return cfg, "commit: " + configFile, nil
+}
+
+// cargoOverrides refuses a commit whose Cargo configuration chooses Cargo's folders, job count or toolchain: the
+// gate alone derives them (owner, 12 December: apps never declare or choose the build folder; Revision 3 §3). It
+// reads every committed .cargo/config(.toml), before anything is scheduled; Class A is not where this is caught.
+func cargoOverrides(repo, sha string) error {
+	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha)
+	if err != nil {
+		return fmt.Errorf("could not list the commit's files: %v", err)
+	}
+	var found []string
+	for _, name := range strings.Split(names, "\n") {
+		if base := path.Base(name); path.Base(path.Dir(name)) != ".cargo" || (base != "config.toml" && base != "config") {
+			continue
+		}
+		text, _ := readCommitFile(repo, sha, name)
+		section := ""
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
+			if strings.HasPrefix(line, "[") {
+				section = strings.Trim(line, "[] ")
+				continue
+			}
+			key := strings.Trim(strings.TrimSpace(strings.SplitN(line, "=", 2)[0]), `"'`)
+			full := strings.TrimPrefix(section+"."+key, ".")
+			switch {
+			case key == "":
+			case full == "build.target-dir" || full == "build.build-dir" || full == "build.jobs" || full == "build.rustc-wrapper":
+				found = append(found, name+": "+full)
+			case section == "env" && (strings.HasPrefix(key, "CARGO_TARGET_DIR") || strings.HasPrefix(key, "CARGO_BUILD_") ||
+				key == "CARGO_HOME" || key == "RUSTUP_TOOLCHAIN" || key == "RUSTC_WRAPPER"):
+				found = append(found, name+": [env] "+key)
+			}
+		}
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("an app must not choose Cargo's folders, jobs or compiler: the gate sets them (%s); nothing was scheduled", strings.Join(found, "; "))
+	}
+	return nil
 }
 
 // floorKey marks the standard check among the ids seen; no id has a NUL.

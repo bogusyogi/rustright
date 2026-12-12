@@ -814,31 +814,35 @@ func TestAStepListLeavesOutWhatIsForAnotherSystem(t *testing.T) {
 	}
 }
 
-// The release-only rule on the compiler call itself, so that a script
-// cannot get round the rule the step list is held to.
+// The release-only rule on the compiler call itself, so that a script cannot get round the rule the step list is
+// held to: every intermediate goes into the machine's build folder, in the release profile.
 func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *testing.T) {
-	target := realPath(t.TempDir())
+	target, build := realPath(t.TempDir()), realPath(t.TempDir())
 	t.Setenv("CARGO_TARGET_DIR", target)
+	t.Setenv("CARGO_BUILD_BUILD_DIR", build)
+	lease := M{"target": target, "build_dir": build}
 	line := func(out string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", out} }
 	for out, wanted := range map[string]bool{
-		filepath.Join(target, "release", "deps"):                           true,
-		filepath.Join(target, "release", "build", "x-1"):                   true,
-		filepath.Join(target, "x86_64-pc-windows-msvc", "release", "deps"): true,
-		filepath.Join(target, "debug", "deps"):                             false,
-		filepath.Join(target, "x86_64-pc-windows-msvc", "debug", "deps"):   false,
-		filepath.Join(realPath(t.TempDir()), "release", "deps"):            false,
+		filepath.Join(build, "release", "deps"):                           true,
+		filepath.Join(build, "release", "build", "x-1"):                   true,
+		filepath.Join(build, "x86_64-pc-windows-msvc", "release", "deps"): true,
+		filepath.Join(build, "debug", "deps"):                             false,
+		filepath.Join(target, "release", "deps"):                          false,
+		filepath.Join(target, "x86_64-pc-windows-msvc", "debug", "deps"):  false,
+		filepath.Join(realPath(t.TempDir()), "release", "deps"):           false,
 	} {
 		_ = os.MkdirAll(out, 0o755)
-		if got := offPolicy(line(out), target); (got == "") != wanted {
+		if got := offPolicy(line(out), lease, false); (got == "") != wanted {
 			t.Errorf("%s: %q", out, got)
 		}
 	}
 	t.Setenv("CARGO_TARGET_DIR", t.TempDir()) // the step's own: not the gate's target
-	if got := offPolicy(line(filepath.Join(os.Getenv("CARGO_TARGET_DIR"), "release", "deps")), target); got == "" {
-		t.Fatal("a compile into the step's own target folder was let through")
+	if got := offPolicy(line(filepath.Join(build, "release", "deps")), lease, false); got == "" {
+		t.Fatal("a compile whose Cargo was given its own target folder was let through")
 	}
-	if got := offPolicy([]string{"rustc", "-vV"}, target); got != "" {
-		t.Fatalf("a question to the compiler was refused: %q", got)
+	t.Setenv("CARGO_TARGET_DIR", target)
+	if got := offPolicy([]string{"rustc", "-"}, lease, false); got != "" { // a doctest: no output folder of its own
+		t.Fatalf("a compile with no output folder, in the gate's folders, was refused: %q", got)
 	}
 }
 
@@ -1275,15 +1279,16 @@ func TestNativeStandInsOfTwoHomesDoNotCallEachOther(t *testing.T) {
 // Cargo puts a long compiler line in a response file (@file, one argument a
 // line). What is in it is held to the same rules as what is not.
 func TestTheStandInReadsResponseFiles(t *testing.T) {
-	target := realPath(t.TempDir())
+	target, build := realPath(t.TempDir()), realPath(t.TempDir())
 	t.Setenv("CARGO_TARGET_DIR", target)
+	t.Setenv("CARGO_BUILD_BUILD_DIR", build)
 	rsp := func(lines ...string) string {
 		path := filepath.Join(t.TempDir(), "args")
 		_ = os.WriteFile(path, []byte(strings.Join(lines, "\r\n")+"\n"), 0o644)
 		return "@" + path
 	}
-	debug := filepath.Join(target, "debug", "deps")
-	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}, target); !strings.Contains(got, "'debug' profile") {
+	debug := filepath.Join(build, "debug", "deps")
+	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}, M{"target": target, "build_dir": build}, false); !strings.Contains(got, "'debug' profile") {
 		t.Fatalf("a debug compile in a response file was let through: %q", got)
 	}
 }

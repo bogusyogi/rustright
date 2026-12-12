@@ -163,6 +163,16 @@ func ask(req M, timeoutS int) (M, int) {
 	if !alive("gate") {
 		return nil, exitDown
 	}
+	if str(req, "op") == "run" { // the running service must be this same gate, or nothing is scheduled (owner, 12 Dec)
+		pong, code := ask(M{"op": "ping"}, 15)
+		if code != exitOK {
+			return pong, code
+		}
+		if str(pong, "gate_commit") != gateCommit() || str(pong, "version") != version {
+			return M{"status": "refused", "error": fmt.Sprintf("gate-mismatch: the running gate service is %s %s and this gate is %s %s; nothing was scheduled. Install one gate and restart its service",
+				str(pong, "version"), either(str(pong, "gate_commit") != "", str(pong, "gate_commit"), "(no commit)"), version, gateCommit())}, exitOK
+		}
+	}
 	rid := newID()
 	_ = writeJSON(p("requests", rid+".req.json"), req)
 	replyPath := p("requests", rid+".reply.json")
@@ -443,8 +453,15 @@ func cmdStatus(args []string) int {
 	for _, id := range lastN(namesIn(p("jobs"), ""), 5) {
 		recent = append(recent, jobState(id))
 	}
-	if a.flag["json"] {
-		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running, "queued": queued, "recent": recent})
+	if a.flag["json"] { // service: the running service's own identity, for RightKit's door to compare with its pin
+		service := M{}
+		if alive("gate") {
+			if pong, code := ask(M{"op": "ping"}, 10); code == exitOK {
+				service = pong
+			}
+		}
+		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running, "queued": queued, "recent": recent,
+			"service": service, "client": M{"version": version, "gate_commit": gateCommit(), "protocol": gateProtocol}})
 		return exitOK
 	}
 	fmt.Printf("gate service: %s   broker: %s\n", up("gate"), up("broker"))

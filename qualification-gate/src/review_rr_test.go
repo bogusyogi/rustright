@@ -74,7 +74,12 @@ func TestAWorkspaceBelowItsCargoRootIsGuarded(t *testing.T) {
 	if roots := cargoRoots(r.dir, sha, src, "crates/app"); len(roots) != 1 || roots[0] != src {
 		t.Fatalf("roots of a nested workspace: %v", roots)
 	}
-	if roots := cargoRoots(r.dir, sha, src, "."); len(roots) != 1 {
+	r.write("crates/app/Cargo.lock", "# the app's own\n") // reviewer 7655098027: its own lock does not hide the root
+	sha = r.commit()
+	if roots := cargoRoots(r.dir, sha, src, "crates/app"); len(roots) != 2 {
+		t.Fatalf("a nested workspace with its own lock: %v", roots)
+	}
+	if roots := cargoRoots(r.dir, sha, src, "."); len(roots) != 2 {
 		t.Fatalf("roots at the top: %v", roots)
 	}
 }
@@ -108,16 +113,35 @@ func TestTrimTakesOnlyUnitsOnRecordAsUnused(t *testing.T) {
 	}
 	stale, used, unknown := unit("stale"), unit("used"), unit("unknown")
 	noteUse(cargoSeen{fresh: map[string]bool{"used v1.0.0": true}, compiled: []string{"stale v0.1.0"}})
-	use := readJSON(unitUseFile())
-	use["stale"] = now() - 30*86400
-	_ = writeJSON(unitUseFile(), use)
+	_ = writeJSON(unitUseFile("stale"), M{"name": "stale", "at": now() - 30*86400})
 	if code := cmdTrim([]string{"--days", "14"}); code != 0 {
 		t.Fatalf("trim: %d", code)
 	}
 	if exists(stale) || !exists(used) || !exists(unknown) {
 		t.Fatalf("trim took the wrong units: stale %v, used %v, unknown %v", exists(stale), exists(used), exists(unknown))
 	}
-	if _, kept := readJSON(unitUseFile())["stale"]; kept {
+	if exists(unitUseFile("stale")) {
 		t.Fatal("the record of a trimmed package stayed")
+	}
+}
+
+// The owner, 12 December: an app never chooses Cargo's folders. A committed .cargo/config(.toml) that sets them,
+// the job count or the compiler wrapper, directly or through [env], is refused before anything is scheduled.
+func TestAnAppThatChoosesCargosFoldersIsRefusedBeforeScheduling(t *testing.T) {
+	for config, refused := range map[string]bool{
+		"[build]\ntarget-dir = \"out\"\n":                 true,
+		"[build]\nbuild-dir = \"{cargo-cache-home}/b\"\n": true,
+		"[build]\njobs = 4\n":                             true,
+		"[env]\nCARGO_TARGET_DIR = \"x\"\n":               true,
+		"[env]\nCARGO_BUILD_BUILD_DIR = \"x\"\n":          true,
+		"[build]\nrustflags = [\"-Dwarnings\"]\n":         false,
+		"# build-dir = \"x\"\n[net]\noffline = true\n":    false,
+	} {
+		r := newRepo(t)
+		r.write("app/.cargo/config.toml", config)
+		sha := r.commit()
+		if err := cargoOverrides(r.dir, sha); (err != nil) != refused {
+			t.Errorf("%q: %v", config, err)
+		}
 	}
 }

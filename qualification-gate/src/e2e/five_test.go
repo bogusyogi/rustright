@@ -327,3 +327,25 @@ func TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder(t *testing.T) {
 		t.Fatalf("two workspaces share an outputs folder: %v", a["target"])
 	}
 }
+
+// Gate boss, 12 December: a client and a running service that are not the same gate schedule nothing, in either
+// direction, so a new client never feeds an old broker its layout. gate status --json names the service's identity.
+func TestFive4eAClientAndAServiceOfDifferentGatesScheduleNothing(t *testing.T) {
+	b := toyPassed(t, "b")
+	b.write("ws1/src.txt", "changed\n")
+	b.commit("something to build")
+	b.bin = gateAltBin // the client is another build; the running service is not
+	code, reply := b.runJSON("b")
+	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "gate-mismatch") || len(b.ledgerEvents("step")) > 0 {
+		t.Fatalf("a client of another build against the running service: %d %v", code, reply)
+	}
+	_, out, _ := b.gate("status", "--json")
+	var status map[string]any
+	if json.Unmarshal([]byte(out), &status) != nil {
+		t.Fatalf("gate status --json: %s", out)
+	}
+	service, _ := status["service"].(map[string]any)
+	if service["gate_commit"] == nil || service["program_sha256"] == "" || service["protocol"] == nil {
+		t.Fatalf("gate status --json names no service identity: %v", status)
+	}
+}

@@ -91,11 +91,23 @@ func e2eLocal(src string, args []string) int {
 			seen[name] = k + 1
 		}
 	}
-	all := strings.Fields(string(raw))
+	all, listed := strings.Fields(string(raw)), map[string]bool{}
 	for _, name := range all {
+		listed[name] = true
 		if strings.HasPrefix(name, "Test") && seen[name] == 0 {
 			say("FAIL: %s is in no part", name)
 			return 1
+		}
+	}
+	// What this system's binary holds: a test built only elsewhere (a Unix-only file) is in a part's pattern but
+	// is not expected to answer here (Gate boss, 12 December).
+	expect := make([]map[string]bool, n)
+	for k, part := range parts {
+		expect[k] = map[string]bool{}
+		for _, name := range part {
+			if listed[name] {
+				expect[k][name] = true
+			}
 		}
 	}
 	say("%d tests in %d parts, each in exactly one", len(all), n)
@@ -239,11 +251,16 @@ watch:
 	all2 := map[string]float64{}
 	for k, r := range results {
 		say("part %d/%d: %d passed, %d failed, %d skipped, ended at %s, exit %v", k+1, n, r.pass, r.fail, r.skip, r.wall.Round(time.Second), r.exit)
-		if r.fail > 0 || r.exit != nil || r.pass+r.fail+r.skip != len(parts[k]) {
-			failed = true
-			if r.pass+r.fail+r.skip != len(parts[k]) {
-				say("  part %d answered for %d of its %d tests", k+1, r.pass+r.fail+r.skip, len(parts[k]))
+		var missing []string
+		for name := range expect[k] {
+			if _, answered := r.durations[name]; !answered {
+				missing = append(missing, name)
 			}
+		}
+		if r.fail > 0 || r.exit != nil || len(missing) > 0 || len(r.durations) != len(expect[k]) {
+			failed = true
+			sort.Strings(missing)
+			say("  part %d answered for %d of its %d tests here; unanswered: %s", k+1, len(r.durations), len(expect[k]), strings.Join(missing, ", "))
 		}
 		for _, name := range r.failed {
 			say("  FAIL %s", name)

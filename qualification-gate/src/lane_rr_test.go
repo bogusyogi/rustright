@@ -105,6 +105,13 @@ func TestALocalPackageIdentityHasOneSource(t *testing.T) {
 	if exists(units) || !exists(other) || !exists(registry) {
 		t.Fatal("the moved package's units were not removed, or another source's were (reviewer 7650614004 (2))")
 	}
+	// A unit whose dep-info names no source cannot be placed: the package is not reassigned (reviewer 7655098027).
+	three := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(buildDir(), "release", "build", "app", "cafe0000"), 0o755)
+	_ = os.RemoveAll(two)
+	if moved, why := ownIdentity(known, "app", id, three); moved || !strings.Contains(why, "cannot be told apart") || str(known, id) != two {
+		t.Fatalf("a unit with no dep-info let the package move: %v %q", moved, why)
+	}
 	for v, want := range map[string]bool{"cargo 1.100.1 (3acc79c0c 2026-11-05)": true, "cargo 1.97.0 (x)": false, "cargo 2.0.0": true, "": false} {
 		if cargoAtLeast(v, 100) != want {
 			t.Errorf("cargoAtLeast(%q)", v)
@@ -184,34 +191,77 @@ func TestAMissIsExplainedFromTheSameStepOnly(t *testing.T) {
 func TestTheSharedBuildFolderIsTheGates(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	for cmd, refused := range map[string]bool{
-		"cargo clean":                           true,
-		"cargo clean -p app":                    true,
-		"cargo build --release -Zbuild-std":     true,
-		"cargo test --release -- -Zunstable":    false, // after "--", the test's own words
-		"cargo build --release --locked":        false,
-		"CARGO_BUILD_BUILD_DIR=/x cargo build":  true,
-		"cargo build --release --config x=1":    true,
-		"cargo build --release --target-dir /x": true,
-		"cargo build --release && cargo clean":  true, // reviewer 7650614004 (3)
-		"cargo build --release; cargo clean":    true,
-		"cargo build --release\ncargo clean":    true,
-		"cargo build --release || cargo build":  true, // the second has no --release
-		"cargo build --release && echo ok":      false,
+		"cargo clean":                                true,
+		"cargo clean -p app":                         true,
+		"cargo build --release -Zbuild-std":          true,
+		"cargo test --release -- -Zunstable":         false, // after "--", the test's own words
+		"cargo build --release --locked":             false,
+		"CARGO_BUILD_BUILD_DIR=/x cargo build":       true,
+		"cargo build --release --config x=1":         true,
+		"cargo build --release --target-dir /x":      true,
+		"cargo build --release && cargo clean":       true, // reviewer 7650614004 (3)
+		"cargo build --release; cargo clean":         true,
+		"cargo build --release\ncargo clean":         true,
+		"cargo build --release || cargo build":       true, // the second has no --release
+		"cargo build --release && echo ok":           false,
+		"env cargo clean":                            true, // reviewer 7655098027: a wrapper is the command it runs
+		"env -i CARGO_X=1 cargo clean":               true,
+		"cmd /c cargo clean":                         true,
+		`sh -c "cargo build --release; cargo clean"`: true,
+		"pwsh -Command cargo clean":                  true,
+		"env cargo build --release":                  false,
 	} {
 		if got := cargoPolicy(cmd); (got != "") != refused {
 			t.Errorf("%s: %q", cmd, got)
 		}
 	}
 	target := t.TempDir()
+	lease := M{"target": target, "build_dir": buildDir()}
+	t.Setenv("CARGO_TARGET_DIR", target)
+	t.Setenv("CARGO_BUILD_BUILD_DIR", buildDir())
 	line := func(dir string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", dir} }
-	if why := offPolicy(line(filepath.Join(buildDir(), "release", "build", "x", "0123")), target); why != "" {
+	if why := offPolicy(line(filepath.Join(buildDir(), "release", "build", "x", "0123")), lease, false); why != "" {
 		t.Fatalf("a compile into the build folder was refused: %s", why)
 	}
-	if why := offPolicy(line(filepath.Join(buildDir(), "debug", "build", "x", "0123")), target); why == "" {
+	if why := offPolicy(line(filepath.Join(buildDir(), "debug", "build", "x", "0123")), lease, false); why == "" {
 		t.Fatal("a debug compile into the build folder was let through")
 	}
-	if why := offPolicy(line(t.TempDir()), target); why == "" {
+	if why := offPolicy(line(t.TempDir()), lease, false); why == "" {
 		t.Fatal("a compile outside both folders was let through")
+	}
+	// Gate boss, 12 December: intermediates under the target folder, a nested change or unset of either folder,
+	// and a lease with no folders on record are all refused; documentation into target/doc and a question are not.
+	if why := offPolicy(line(filepath.Join(target, "release", "build", "x-1")), lease, false); why == "" {
+		t.Fatal("an intermediate written under the target folder was let through")
+	}
+	if why := offPolicy([]string{"--out-dir", filepath.Join(target, "doc")}, lease, true); why != "" {
+		t.Fatalf("rustdoc writing the documentation was refused: %s", why)
+	}
+	if why := offPolicy([]string{"rustc", "-", "--crate-name", "doctest"}, M{}, false); why == "" {
+		t.Fatal("a compile with no output folder and no lease folders was let through")
+	}
+	if why := offPolicy([]string{"rustc", "-", "--crate-name", "doctest"}, lease, false); why != "" {
+		t.Fatalf("a doctest's compile, which names no output folder, was refused: %s", why)
+	}
+	if why := offPolicy([]string{"rustc", "--crate-name", "x", "--out-dir=" + filepath.Join(target, "release", "deps")}, lease, false); why == "" {
+		t.Fatal("--out-dir= into the target folder was let through")
+	}
+	if why := offPolicy([]string{"rustc", "--crate-name", "x", "-o", filepath.Join(target, "release", "x.exe")}, lease, false); why == "" {
+		t.Fatal("-o into the target folder was let through")
+	}
+	if why := offPolicy([]string{"rustc", "--crate-name", "x", "-o", filepath.Join(buildDir(), "release", "deps", "x.exe")}, lease, false); why != "" {
+		t.Fatalf("-o into the build folder was refused: %s", why)
+	}
+	if why := offPolicy(line(filepath.Join(buildDir(), "release", "deps")), M{"target": target}, false); why == "" {
+		t.Fatal("a lease with no build folder on record let a compile through")
+	}
+	t.Setenv("CARGO_BUILD_BUILD_DIR", filepath.Join(target, "mine"))
+	if why := offPolicy(line(filepath.Join(buildDir(), "release", "deps")), lease, false); why == "" {
+		t.Fatal("a nested script's own build folder was let through")
+	}
+	t.Setenv("CARGO_BUILD_BUILD_DIR", "")
+	if why := offPolicy(line(filepath.Join(buildDir(), "release", "deps")), lease, false); why == "" {
+		t.Fatal("a nested script that unset the build folder was let through")
 	}
 }
 

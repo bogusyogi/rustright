@@ -166,7 +166,7 @@ func standinMain(args []string) int {
 		if !leased() {
 			return refuseCompile(crate)
 		}
-		if why := offPolicy(args, str(readJSON(p("leases", os.Getenv("GATE_LEASE"))), "target")); why != "" {
+		if why := offPolicy(args, readJSON(p("leases", os.Getenv("GATE_LEASE"))), unnamed && tool == "rustdoc"); why != "" {
 			recordRefusal(why)
 			fmt.Fprintf(os.Stderr, "gate: refused: %s. A script run by a step is held to the same rule as the step list.\n", why)
 			return 1
@@ -378,6 +378,9 @@ func readCompileLine(args []string) compileLine {
 	var c compileLine
 	args = expanded(args)
 	for i, a := range args {
+		if v, ok := strings.CutPrefix(a, "--out-dir="); ok {
+			c.outDir = v
+		}
 		if i+1 >= len(args) {
 			break
 		}
@@ -386,26 +389,49 @@ func readCompileLine(args []string) compileLine {
 			c.crate = args[i+1]
 		case "--out-dir":
 			c.outDir = args[i+1]
+		case "-o": // an explicit output file: its folder is where the compile writes
+			c.outDir = filepath.Dir(args[i+1])
 		}
 	}
 	return c
 }
 
-// offPolicy is the release-only rule on the compiler call itself. A compile must write into the gate's target
-// folder (as the lease says) or the machine's build folder (RR-02), in the release profile.
-func offPolicy(args []string, target string) string {
+// offPolicy is the rule on the compiler call itself, so that a script a step runs is held to what the step list
+// is (reviewer and Gate boss, 12 December). The step's lease names the two folders the gate gave it: a compile's
+// Cargo must still name them (a nested script that changes or unsets either is refused), rustc writes only into the
+// machine's build folder (Cargo puts every intermediate there and links the finished products into the target
+// folder), rustdoc's documentation may go into the target folder, and only the release profile is built. A lease
+// without its folders is refused: nothing is let through on a missing identity. A question to the compiler, with
+// no output folder, is answered.
+func offPolicy(args []string, lease M, doc bool) string {
+	// Every real compile is held to the lease's folders first, with or without an output folder of its own (a
+	// doctest's compile names none); only then where it writes. Questions to the compiler never come here.
+	target, build := str(lease, "target"), str(lease, "build_dir")
+	if target == "" || build == "" {
+		return "this compile's step has no target and build folder on record, so where it may write cannot be told"
+	}
+	same := func(a, b string) bool { return a != "" && strings.EqualFold(realPath(a), realPath(b)) }
+	if !same(os.Getenv("CARGO_TARGET_DIR"), target) || !same(os.Getenv("CARGO_BUILD_BUILD_DIR"), build) {
+		return "this compile's Cargo was given other folders than the gate's (CARGO_TARGET_DIR or CARGO_BUILD_BUILD_DIR changed or unset by what the step ran)"
+	}
 	out := readCompileLine(args).outDir
-	if target == "" || out == "" {
+	if out == "" {
 		return ""
 	}
-	rel, err := filepath.Rel(realPath(target), realPath(out))
-	if err != nil || strings.HasPrefix(rel, "..") {
-		rel, err = filepath.Rel(realPath(buildDir()), realPath(out))
+	root := build
+	rel, err := filepath.Rel(realPath(build), realPath(out))
+	if (err != nil || strings.HasPrefix(rel, "..")) && doc {
+		root = target
+		rel, err = filepath.Rel(realPath(target), realPath(out))
 	}
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return "this compile writes outside the gate's target folder and build folder"
+		return either(doc, "this documentation is written outside the gate's target and build folders",
+			"this compile writes outside the machine's build folder, where every intermediate belongs")
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if root == target && parts[0] == "doc" {
+		return ""
+	}
 	if parts[0] == "release" || (len(parts) > 1 && parts[1] == "release") {
 		return ""
 	}

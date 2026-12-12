@@ -110,7 +110,12 @@ func TestScopeSize(t *testing.T) {
 	// estimates from the longest run with setup and queue counted, the identity guard held to Cargo 1.100 and to the
 	// old source's own units, every chained command held to the Cargo rule, setup and Class A under the request's one
 	// deadline, scoped or unverifiable CI refused, and a wait that ends leaving no job unbounded (7,983 to 8,235).
-	const limit = 8300
+	// 8,400 since 12 December, the reviewer's rejection of a963bd3d (7655098027) and the owner's "apps never choose
+	// the build folder": a committed Cargo configuration that chooses Cargo's folders refused before scheduling, a
+	// client and service of different builds refused, the service's identity for RightKit's pin, every compile held
+	// to the two folders its lease names, identity probes under the deadline, and an unplaceable unit refused
+	// (8,235 to 8,366).
+	const limit = 8400
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -152,7 +157,9 @@ func TestScopeSettings(t *testing.T) {
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE"}
+		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE",
+		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
+		"GATE_BUILD_DIR"}
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

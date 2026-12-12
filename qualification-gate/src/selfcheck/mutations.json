@@ -528,8 +528,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" {",
-    "new": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); false && why != \"\" {"
+    "old": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); why != \"\" {",
+    "new": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); false && why != \"\" {"
    }
   ],
   "where": "e2e",
@@ -3068,8 +3068,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" {",
-    "new": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" && !unnamed {"
+    "old": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); why != \"\" {",
+    "new": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); why != \"\" && !unnamed {"
    }
   ],
   "where": "e2e",
@@ -3445,8 +3445,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\tif why := localIdentities(env.with(\"GATE_LANE\", \"setup\"), cargoRoots(repo, sha, src, ws.Dir)); why != \"\" {",
-    "new": "\t\tif why := \"\"; why != \"\" && localIdentities(nil, nil) != \"\" {"
+    "old": "\t\tif why := localIdentities(env.with(\"GATE_LANE\", \"setup\"), cargoRoots(repo, sha, src, ws.Dir), func() float64 { return capFor(job, ws) }); why != \"\" {",
+    "new": "\t\tif why := \"\"; why != \"\" && localIdentities(nil, nil, nil) != \"\" {"
    }
   ],
   "where": "e2e",
@@ -3522,8 +3522,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\trel, err = filepath.Rel(realPath(buildDir()), realPath(out))",
-    "new": "\t\trel, err = \"..\", nil"
+    "old": "\trel, err := filepath.Rel(realPath(build), realPath(out))",
+    "new": "\trel, err := \"..\", error(nil)"
    }
   ],
   "where": "unit",

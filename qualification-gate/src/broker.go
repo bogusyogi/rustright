@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -137,7 +138,8 @@ func identitiesFile() string { return p("state", "local-identities.json") }
 // sources with all three alike would take each other's units. Each identity is recorded with the folder it is built
 // from; a second folder is refused while the first is still there. When the first is gone (renamed, retired), that
 // package's units are removed from the build folder before the new one is recorded. Run inside the compile lane.
-func localIdentities(env Env, roots []string) string {
+// left is what remains of the request's time (G16): no probe is given more (reviewer 7655098027).
+func localIdentities(env Env, roots []string, left func() float64) string {
 	known := readJSON(identitiesFile())
 	if known == nil {
 		known = M{}
@@ -148,12 +150,15 @@ func localIdentities(env Env, roots []string) string {
 		// path unit checked by mtime could be taken from the other source: the shared folder is refused there.
 		v := exec.Command("cargo", "--version")
 		v.Dir, v.Env = root, env.list()
-		if code, out, ok := capture(v, time.Minute); !ok || code != 0 || !cargoAtLeast(out, 100) {
+		if left() < 1 {
+			return "over-deadline: the request's time (G16) ran out while the local packages were being read"
+		}
+		if code, out, ok := capture(v, time.Duration(min(60, left())*float64(time.Second))); !ok || code != 0 || !cargoAtLeast(out, 100) {
 			return "local-identity: the shared build folder needs Cargo 1.100 or later; " + root + " has " + either(strings.TrimSpace(out) != "", strings.TrimSpace(out), "no answer from cargo --version")
 		}
 		c := exec.Command("cargo", "metadata", "--format-version", "1", "--locked")
 		c.Dir, c.Env = root, env.list()
-		code, out, ok := capture(c, 2*time.Minute)
+		code, out, ok := capture(c, time.Duration(min(120, left())*float64(time.Second)))
 		if !ok || code != 0 {
 			return "could not read the packages of " + root + " (cargo metadata --locked)"
 		}
@@ -206,7 +211,10 @@ func ownIdentity(known M, name, id, dir string) (bool, string) {
 		units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", name, "*"))
 		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", name, "*"))
 		for _, u := range append(units, more...) {
-			if !unitReads(u, was) {
+			reads, known := unitReads(u, was)
+			if !known { // fail closed (reviewer 7655098027): a unit that cannot be placed may be the old source's
+				return false, fmt.Sprintf("local-identity: %s moved from %s to %s, and unit %s names no source it read, so it cannot be told apart from the old one's; nothing was reassigned", id, was, dir, u)
+			} else if !reads {
 				continue
 			}
 			if err := os.RemoveAll(u); err != nil {
@@ -225,19 +233,26 @@ func cargoAtLeast(version string, minor int) bool {
 	return err == nil && (major > 1 || major == 1 && got >= minor)
 }
 
-// unitReads: does a unit's dep-info (*.d) name a file under dir?
-func unitReads(unit, dir string) bool {
-	found := false
+// unitReads: does a unit's dep-info (*.d) name a file under dir? known is false when no dep-info of the unit could
+// be read with an absolute source path in it: then whose unit it is cannot be told.
+func unitReads(unit, dir string) (reads, known bool) {
 	_ = filepath.WalkDir(unit, func(path string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".d") {
-			if raw, err := os.ReadFile(path); err == nil && strings.Contains(filepath.ToSlash(string(raw)), filepath.ToSlash(dir)+"/") {
-				found = true
-				return filepath.SkipAll
-			}
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".d") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		text := filepath.ToSlash(string(raw))
+		known = known || strings.Contains(text, ": /") || regexp.MustCompile(`(?m)(^|\s)[A-Za-z]:/`).MatchString(text)
+		if strings.Contains(text, filepath.ToSlash(dir)+"/") {
+			reads, known = true, true
+			return filepath.SkipAll
 		}
 		return nil
 	})
-	return found
+	return reads, known
 }
 
 // cargoRoots are the folders of the workspace holding a Cargo.lock in the commit: each is a Cargo workspace's root.
@@ -250,10 +265,13 @@ func cargoRoots(repo, sha, src, dir string) []string {
 			roots = append(roots, filepath.Join(src, filepath.FromSlash(path.Dir(name))))
 		}
 	}
-	for d := base; len(roots) == 0 && d != "" && d != "."; { // a workspace below its Cargo workspace's root
+	// The Cargo workspace a workspace sits below is guarded too, even when the folder has a lock of its own (an app
+	// with its own fixture lock under a root, reviewer 7655098027): the nearest ancestor lock is always a root.
+	for d := base; d != "" && d != "."; {
 		d = path.Dir(d)
 		if _, ok := readCommitFile(repo, sha, path.Join(d, "Cargo.lock")); ok {
 			roots = append(roots, filepath.Join(src, filepath.FromSlash(d)))
+			break
 		}
 		if d == "." || d == "/" {
 			break
@@ -435,7 +453,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	jobs := strconv.Itoa(budget["jobs"].(int))
 	env := stepEnv(cfg.Env).with(
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
-		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target,
+		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never")
 	wrapper := standinPath()
 	if wrapper != "" {
@@ -507,7 +525,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			return
 		}
 		defer lane.release()
-		if why := localIdentities(env.with("GATE_LANE", "setup"), cargoRoots(repo, sha, src, ws.Dir)); why != "" {
+		if why := localIdentities(env.with("GATE_LANE", "setup"), cargoRoots(repo, sha, src, ws.Dir), func() float64 { return capFor(job, ws) }); why != "" {
 			report = append(report, M{"name": "identity", "status": "fail", "reason": "local-identity", "tail": why})
 			failed = true
 		}
@@ -639,7 +657,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			bound := setLease(lease, job, step)
 			if bound != nil { // written with the step's root, before anything it starts may compile
-				bound["target"] = target
+				bound["target"], bound["build_dir"] = target, buildDir()
 			}
 			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), func(pid int) {
 				if bound != nil {

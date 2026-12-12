@@ -67,7 +67,7 @@ func stringsOf(v any) []string {
 func dispatchRequest(req M) M {
 	switch str(req, "op") {
 	case "ping":
-		return M{"status": "ok", "version": version, "gate_commit": gateCommit(), "pid": os.Getpid()}
+		return serviceIdentity()
 	case "run":
 		path := either(str(req, "path") != "", str(req, "path"), ".")
 		to := either(str(req, "to") != "", str(req, "to"), "check")
@@ -187,6 +187,19 @@ func stillRunning(reply M, bounded []M, cancelled []string) M {
 		reply["reason"] = str(reply, "reason") + "; jobs with no deadline were cancelled (cancelled_jobs)"
 	}
 	return reply
+}
+
+// gateProtocol is the request/reply contract's version: RightKit's door pins it with the gate's commit and digests.
+const gateProtocol = 1
+
+// serviceIdentity is what the running service is, for a client or RightKit's door to compare with what it pins
+// (IF-1): its commit and version, the SHA-256 of its own program, the protocol, and the SHA-256 of the floor.
+func serviceIdentity() M {
+	exe, _ := os.Executable()
+	raw, _ := os.ReadFile(exe)
+	floor, _ := os.ReadFile(p("floor.json"))
+	return M{"status": "ok", "version": version, "gate_commit": gateCommit(), "pid": os.Getpid(), "protocol": gateProtocol,
+		"program_sha256": either(len(raw) > 0, sha256Hex(raw), ""), "floor_sha256": either(len(floor) > 0, sha256Hex(floor), "")}
 }
 
 func handleRequest(name string, place func() func()) {
