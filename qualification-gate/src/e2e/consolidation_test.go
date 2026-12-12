@@ -400,31 +400,48 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 	b.installMockGH()
 	hold := filepath.Join(b.tmp, "hold")
 	_ = os.WriteFile(hold, nil, 0o644)
-	var spaces []map[string]any
-	for n := 0; n < 9; n++ {
-		id := fmt.Sprintf("w%d", n)
-		b.write(id+"/a.txt", "1\n")
-		spaces = append(spaces, map[string]any{"id": id, "dir": id, "reads": []string{id}, "b": []string{stepCmd("hold", hold)}})
-	}
+	// Nine distinct requests (CI qualifies a whole commit, IF-1, so nine commits), each with one job that waits: more
+	// waiting requests than the service has places (eight).
+	b.write("w0/a.txt", "0\n")
 	b.writeConfig(map[string]any{"ci": map[string]any{"workflow": "ci.yml"},
-		"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"w0"}}}, "workspaces": spaces})
-	b.commit("nine workspaces whose builds wait")
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"w0"}}},
+		"workspaces": []map[string]any{{"id": "w0", "dir": "w0", "reads": []string{"w0"}, "b": []string{stepCmd("hold", hold)}}}})
+	var shas []string
+	for n := 0; n < 9; n++ {
+		b.write("w0/a.txt", fmt.Sprintf("%d\n", n+1))
+		shas = append(shas, b.commit(fmt.Sprintf("commit %d, whose build waits", n+1)))
+	}
 	b.git("remote", "add", "origin", "https://github.com/example/app.git")
 	b.startServices()
 	done := make(chan string, 9)
-	for n := 0; n < 9; n++ { // CI qualifies the whole repository (IF-1): nine callers ask for the same request
-		go func() {
-			_, out, _ := b.gate("run", "--to", "ci", "--timeout", "120")
+	for _, sha := range shas {
+		go func(sha string) {
+			_, out, _ := b.gate("run", "--to", "ci", "--commit", sha, "--timeout", "120")
 			done <- out
-		}()
+		}(sha)
 	}
-	waitFor(t, "eight jobs queued or running", func() bool { // as many as the service has places
+	jobsNow := func() int { // a job per request, queued or running
 		queued, _ := filepath.Glob(filepath.Join(b.home, "queue", "*.json"))
 		started, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "job.json"))
-		return len(queued)+len(started) >= 8
-	})
+		return len(queued) + len(started)
+	}
+	for end := time.Now().Add(time.Minute); jobsNow() < 9; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			_, status, _ := b.gate("status")
+			var early []string
+			for len(done) > 0 {
+				early = append(early, <-done)
+			}
+			_ = os.Remove(hold)
+			log, _ := os.ReadFile(filepath.Join(b.home, "logs", "gate.log"))
+			t.Fatalf("%d of nine requests reached a job in a minute\nanswered early: %q\nstatus: %s\nservice log:\n%s", jobsNow(), early, status, log)
+		}
+	}
+	if len(done) != 0 {
+		t.Fatalf("a request answered before its job ran: %q", <-done)
+	}
 	answered := make(chan int, 1)
-	go func() { code, _, _ := b.gate("run", "--to", "check"); answered <- code }()
+	go func() { code, _, _ := b.gate("run", "--to", "check", "--commit", shas[8]); answered <- code }()
 	select {
 	case code := <-answered:
 		if code != 0 {
@@ -432,30 +449,17 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 		}
 	case <-time.After(30 * time.Second):
 		_, status, _ := b.gate("status")
-		var got []string
-		for len(done) > 0 {
-			got = append(got, <-done)
-		}
 		_ = os.Remove(hold)
 		log, _ := os.ReadFile(filepath.Join(b.home, "logs", "gate.log"))
-		reqs, _ := filepath.Glob(filepath.Join(b.home, "requests", "*"))
-		t.Fatalf("nine requests waiting on CI left the service answering nothing else\nstatus: %s\nanswered: %q\nservice log:\n%s\nrequest files: %v", status, got, log, reqs)
+		t.Fatalf("nine requests waiting on CI left the service answering nothing else\nstatus: %s\nservice log:\n%s", status, log)
+	}
+	if len(done) != 0 {
+		t.Fatal("a waiting request answered before its job was released, so the check was not beside nine waiting")
 	}
 	_ = os.Remove(hold)
-	var outs []string
-	for n := 0; n < 9; n++ { // every one answered: one CI start for the commit, the others told it is under way
-		outs = append(outs, <-done)
-	}
-	started := 0
-	for _, out := range outs { // one starts CI for the commit; the same request again is refused as busy (Revision 3 §3)
-		switch {
-		case strings.Contains(out, "CI: dispatched") || strings.Contains(out, "CI: pending"):
-			started++
-		case !strings.Contains(out, "already has job"):
+	for n := 0; n < 9; n++ { // every one answered with its own CI start
+		if out := <-done; !strings.Contains(out, "CI: dispatched") && !strings.Contains(out, "CI: pending") {
 			t.Fatalf("a request waiting on CI was not answered: %s", out)
 		}
-	}
-	if started != 1 {
-		t.Fatalf("%d of nine identical requests started CI, want 1:\n%s", started, strings.Join(outs, "\n---\n"))
 	}
 }

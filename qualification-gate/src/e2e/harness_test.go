@@ -388,12 +388,17 @@ func (b *envBox) waitJobs(reply map[string]any) (int, []map[string]any) {
 	}
 	args := append([]string{"wait"}, ids...)
 	args = append(args, "--timeout", "120")
-	code, _, _ := b.gate(args...)
+	begun := time.Now()
+	code, out, errOut := b.gate(args...)
 	var results []map[string]any
 	for _, id := range ids {
 		raw, err := os.ReadFile(filepath.Join(b.home, "jobs", id, "result.json"))
-		if err != nil {
-			b.t.Fatalf("missing result.json for %s: %v", id, err)
+		if err != nil { // say where the job was when the wait gave up: queued, running which step, or gone
+			_, status, statusErr := b.gate("status", id)
+			_, qerr := os.Stat(filepath.Join(b.home, "queue", id+".json"))
+			queued := qerr == nil
+			b.t.Fatalf("no result for %s after %s: the wait exited %d (%s%s); queued=%v; gate status: %s%s",
+				id, time.Since(begun).Round(time.Second), code, strings.TrimSpace(out), strings.TrimSpace(errOut), queued, status, statusErr)
 		}
 		var res map[string]any
 		if err := json.Unmarshal(raw, &res); err != nil {

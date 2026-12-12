@@ -27,10 +27,14 @@ func repoWithTests(b *envBox, dir, name, seconds string) {
 	step := func(label, s string) []string {
 		return []string{stepCmd("step", b.ledger, name+"-"+label, "src.txt", s)}
 	}
+	tests := step("test", seconds)
+	if hold, held := strings.CutPrefix(seconds, "hold:"); held { // the tests stay running until the file is removed
+		tests = append(step("test", "0.05"), stepCmd("hold", hold))
+	}
 	cfg, _ := json.Marshal(map[string]any{
 		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
 		"workspaces": []map[string]any{
-			{"id": "ws", "dir": "ws", "reads": []string{"ws"}, "b": step("b", "0.05"), "build": step("build", "0.05"), "tests": step("test", seconds)},
+			{"id": "ws", "dir": "ws", "reads": []string{"ws"}, "b": step("b", "0.05"), "build": step("build", "0.05"), "tests": tests},
 			{"id": "other", "dir": "ws", "reads": []string{"ws"}, "b": step("other-b", "0.05")},
 		},
 	})
@@ -74,9 +78,11 @@ func labelled(events []map[string]any, label string) map[string]any {
 func TestOutsideAnotherRepositoryBuildsWhileTheTestsRun(t *testing.T) {
 	b := newBox(t)
 	other := filepath.Join(b.tmp, "repo2")
-	// The tests run for eight seconds: long enough for three requests and two jobs on a slow Windows runner,
-	// where three seconds was once not.
-	repoWithTests(b, b.repo, "one", "8")
+	// The tests are held until the other work has finished: no window of seconds to race on a loaded machine.
+	hold := filepath.Join(b.tmp, "one-tests-hold")
+	_ = os.WriteFile(hold, nil, 0o644)
+	defer os.Remove(hold)
+	repoWithTests(b, b.repo, "one", "hold:"+hold)
 	repoWithTests(b, other, "two", "0.1")
 	b.startServices()
 	first := askIn(t, b, b.repo, "b", "--workspace", "ws")
@@ -98,22 +104,26 @@ func TestOutsideAnotherRepositoryBuildsWhileTheTestsRun(t *testing.T) {
 	}
 	// the first has not answered yet: asking for the same thing is refused
 	busyWith(t, askIn(t, b, b.repo, "b", "--workspace", "ws"), jobs[0], "testing")
-	if code, out, errOut := b.gate(append([]string{"wait", "--timeout", "60"}, jobs...)...); code != 0 {
+	// other work finishes while these tests are still running: the tests hold up neither another repository nor
+	// another workspace
+	if code, out, errOut := b.gate("wait", "--timeout", "120", jobs[1], jobs[2]); code != 0 {
+		t.Fatalf("another repository's and another workspace's jobs beside the tests: %d %s%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(b.home, "state", "testing", jobs[0]+".json")); err != nil {
+		t.Fatal("the tests had ended before the other work finished, so nothing was shown")
+	}
+	released := float64(time.Now().UnixNano()) / 1e9
+	_ = os.Remove(hold)
+	if code, out, errOut := b.gate(append([]string{"wait", "--timeout", "120"}, jobs...)...); code != 0 {
 		t.Fatalf("the four jobs: %d %s%s", code, out, errOut)
 	}
 	steps, test := b.ledgerEvents("step"), labelled(b.ledgerEvents("test"), "one-test")
 	if test == nil {
 		t.Fatalf("the tests never ran: %v", b.ledgerEvents(""))
 	}
-	end := func(label string) float64 { return labelled(steps, label)["end"].(float64) }
-	// other work finished while these tests were still running: the tests held up neither another repository
-	// nor another workspace
-	if end("two-b") >= test["end"].(float64) || end("one-other-b") >= test["end"].(float64) {
-		t.Fatalf("the tests held the broker: two-b ended %v, one-other-b ended %v, the tests ended %v", end("two-b"), end("one-other-b"), test["end"])
-	}
 	// the same workspace's next job waited: its copy and target were in use
-	if start := labelled(steps, "one-build")["start"].(float64); start < test["end"].(float64) {
-		t.Fatalf("the same workspace's next job started at %v, before its tests ended at %v", start, test["end"])
+	if start := labelled(steps, "one-build")["start"].(float64); start < released {
+		t.Fatalf("the same workspace's next job started at %v, before its tests were released at %v", start, released)
 	}
 	// tests run with no lease, so they cannot compile
 	if test["lease"] != "" || test["lane"] != "test" {
@@ -123,7 +133,7 @@ func TestOutsideAnotherRepositoryBuildsWhileTheTestsRun(t *testing.T) {
 	for _, s := range jobResult(b, jobs[0])["steps"].([]any) {
 		ran = append(ran, fmt.Sprint(s.(map[string]any)["name"], " ", s.(map[string]any)["status"]))
 	}
-	if fmt.Sprint(ran) != "[b:1 pass test:1 pass]" {
+	if fmt.Sprint(ran) != "[b:1 pass test:1 pass test:2 pass]" {
 		t.Fatalf("the first job's steps: %v", ran)
 	}
 	// a test pass is stored: the same commit again has nothing to run

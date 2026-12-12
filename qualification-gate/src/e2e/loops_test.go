@@ -55,18 +55,24 @@ func TestLoopAnInterruptedJobIsSimplyRunAgain(t *testing.T) {
 	b.startServices()
 	_, reply := b.runJSON("b", "--workspace", "ws1")
 	job := jobIDs(reply)[0]
+	// Interrupted only once both a live step and its runner are on record: never a pid of 0. The wait is for the job
+	// to reach its step on a loaded machine, as laneState waits; the step itself is unchanged.
 	runnerPID := 0
-	for deadline := time.Now().Add(10 * time.Second); runnerPID == 0 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(60 * time.Second); runnerPID == 0 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		var st map[string]any
 		if raw, err := os.ReadFile(filepath.Join(b.home, "state", "running", job+".json")); err == nil && json.Unmarshal(raw, &st) == nil {
-			if step, _ := st["step_pid"].(float64); step > 0 {
-				pid, _ := st["runner_pid"].(float64)
-				runnerPID = int(pid)
+			step, _ := st["step_pid"].(float64)
+			runner, _ := st["runner_pid"].(float64)
+			if step > 0 && runner > 0 {
+				runnerPID = int(runner)
 			}
 		}
 	}
+	if runnerPID == 0 {
+		t.Fatal("the job never had both a running step and a runner on record, so there was nothing to interrupt")
+	}
 	proc, err := os.FindProcess(runnerPID)
-	if runnerPID == 0 || err != nil || proc.Kill() != nil {
+	if err != nil || proc.Kill() != nil {
 		t.Fatalf("the runner (pid %d) could not be found and killed: %v", runnerPID, err)
 	}
 	if wcode, results := b.waitJobs(reply); wcode == 0 || results[0]["status"] != "interrupted" || results[0]["outcome"] != "infrastructure" {
