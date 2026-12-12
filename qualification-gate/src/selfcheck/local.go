@@ -15,8 +15,10 @@ import (
 	"time"
 )
 
-// e2eLocal runs the end-to-end tests on this machine in the parts CI deals them into, all at once, as three hosted
-// runners would (the owner, 12 December 2026: "if github did 3 machines, we should be running 3 in parallel").
+// e2eLocal runs the end-to-end tests on this machine in three groups at once (the owner, 12 December 2026: "if
+// github did 3 machines, we should be running 3 in parallel"), in shape (a') (Gate boss, 12 December): the heavy
+// lane (e2eHeavy, whole-machine compiles) one test at a time, and every other test dealt by weight into two groups
+// of at most two tests at a time each. Each group's fixtures are in a folder of its own.
 // The test programs are built once and shared; the parts are checked to hold every test exactly once; each part's
 // tests are logged as JSON; the run is timed against CI's measured times, sampled for CPU, memory and disk every
 // five seconds, and stopped, process trees and all, at its limit.
@@ -28,8 +30,6 @@ func e2eLocal(src string, args []string) int {
 	}{{251 * time.Second, "CI's slowest Windows e2e step"}, {328 * time.Second, "CI's slowest tests job"}, {654 * time.Second, "CI's whole run"}}
 	for i := 0; i+1 < len(args); i += 2 {
 		switch args[i] {
-		case "--parts":
-			_, _ = fmt.Sscanf(args[i+1], "%d", &n)
 		case "--limit":
 			if d, err := time.ParseDuration(args[i+1]); err == nil {
 				limit = d
@@ -68,12 +68,18 @@ func e2eLocal(src string, args []string) int {
 	}
 	say("built the test programs once in %s", time.Since(begun).Round(time.Second))
 
-	// 2. The parts CI uses, and every test in exactly one.
-	parts, err := e2eParts(src, n)
+	// 2. The heavy lane and two groups, and every test in exactly one.
+	heavy := map[string]bool{}
+	for _, name := range e2eHeavy {
+		heavy[name] = true
+	}
+	rest, err := e2eDeal(src, n-1, heavy)
 	if err != nil {
 		say("FAIL: %v", err)
 		return 1
 	}
+	parts := append([][]string{e2eHeavy}, rest...)
+	parallel := []int{1, 2, 2} // tests at a time: the heavy lane alone, the groups two each
 	list := exec.Command(filepath.Join(bins, "e2e.test"+ext), "-test.list", ".")
 	list.Dir, list.Env = filepath.Join(src, "e2e"), append(os.Environ(), "GATE_E2E_BINS="+bins)
 	raw, err := list.Output()
@@ -110,7 +116,8 @@ func e2eLocal(src string, args []string) int {
 			}
 		}
 	}
-	say("%d tests in %d parts, each in exactly one", len(all), n)
+	say("%d tests: %d in the heavy lane (one at a time), %d and %d in two groups (two at a time); each in exactly one",
+		len(all), len(parts[0]), len(parts[1]), len(parts[2]))
 
 	// The parts' temporary folders (each test's fixture lives there) are this run's own, removed exactly when it
 	// ends, however it ends; earlier runs' folders are not touched.
@@ -122,13 +129,10 @@ func e2eLocal(src string, args []string) int {
 			say("note: this run's temporary folder %s could not be removed: %v", scratch, err)
 		}
 	}()
-	runEnv := append(os.Environ(), "GATE_E2E_BINS="+bins, "TEMP="+scratch, "TMP="+scratch, "TMPDIR="+scratch, "GOTMPDIR="+scratch)
-
-	// 3. The parts at once, within one budget: each fixture asks for about four cores (GATE_CORE_SHARE, e2e
-	// harness), so each part runs N/(parts*4) tests at a time.
-	parallel := max(1, runtime.NumCPU()/(n*4))
+	// 3. The groups at once. Each has a temporary folder of its own, so no two groups' fixtures share a path.
 	var mu sync.Mutex
-	running := map[string]time.Time{} // test -> when it started
+	running := map[string]time.Time{} // test -> when it last started or went on (not while paused for a place)
+	most := 0                         // the most tests running at once, all groups together, as measured
 	type result struct {
 		pass, fail, skip int
 		failed           []string
@@ -143,13 +147,16 @@ func e2eLocal(src string, args []string) int {
 		k := k
 		c := exec.Command("go", "tool", "test2json", "-t", "-p", "e2e", filepath.Join(bins, "e2e.test"+ext),
 			"-test.v=test2json", "-test.count=1", "-test.timeout", (limit - time.Minute).String(),
-			"-test.parallel", fmt.Sprint(parallel), "-test.run", "^("+strings.Join(parts[k], "|")+")$")
-		c.Dir, c.Env = filepath.Join(src, "e2e"), runEnv
+			"-test.parallel", fmt.Sprint(parallel[k]), "-test.run", "^("+strings.Join(parts[k], "|")+")$")
+		own := filepath.Join(scratch, fmt.Sprintf("group-%d", k+1))
+		_ = os.MkdirAll(own, 0o755)
+		c.Dir = filepath.Join(src, "e2e")
+		c.Env = append(os.Environ(), "GATE_E2E_BINS="+bins, "TEMP="+own, "TMP="+own, "TMPDIR="+own, "GOTMPDIR="+own)
 		pipe, _ := c.StdoutPipe()
 		c.Stderr = c.Stdout
 		log, _ := os.Create(filepath.Join(out, fmt.Sprintf("part-%d.jsonl", k+1)))
 		if err := c.Start(); err != nil {
-			say("FAIL: part %d did not start: %v", k+1, err)
+			say("FAIL: group %d did not start: %v", k+1, err)
 			return 1
 		}
 		cmds = append(cmds, c)
@@ -163,18 +170,23 @@ func e2eLocal(src string, args []string) int {
 			for scan.Scan() {
 				var ev struct {
 					Action, Test string
-					Elapsed      float64
 				}
 				if json.Unmarshal(scan.Bytes(), &ev) != nil || ev.Test == "" || strings.Contains(ev.Test, "/") {
 					continue
 				}
 				mu.Lock()
 				switch ev.Action {
-				case "run":
+				case "run", "cont":
 					running[ev.Test] = time.Now()
-				case "pass", "fail", "skip":
+					most = max(most, len(running))
+				case "pause": // waiting for a place: its time from here is not its own
+					results[k].durations[ev.Test] += time.Since(running[ev.Test]).Seconds()
 					delete(running, ev.Test)
-					results[k].durations[ev.Test] = ev.Elapsed
+				case "pass", "fail", "skip":
+					if at, ok := running[ev.Test]; ok {
+						results[k].durations[ev.Test] += time.Since(at).Seconds()
+					}
+					delete(running, ev.Test)
 					switch ev.Action {
 					case "pass":
 						results[k].pass++
@@ -250,7 +262,12 @@ watch:
 	var slowest []string
 	all2 := map[string]float64{}
 	for k, r := range results {
-		say("part %d/%d: %d passed, %d failed, %d skipped, ended at %s, exit %v", k+1, n, r.pass, r.fail, r.skip, r.wall.Round(time.Second), r.exit)
+		busy := 0.0
+		for _, d := range r.durations {
+			busy += d
+		}
+		say("group %d/%d (%d at a time): %d passed, %d failed, %d skipped, wall %s, its tests' own time %.0fs, exit %v",
+			k+1, n, parallel[k], r.pass, r.fail, r.skip, r.wall.Round(time.Second), busy, r.exit)
 		var missing []string
 		for name := range expect[k] {
 			if _, answered := r.durations[name]; !answered {
@@ -260,7 +277,7 @@ watch:
 		if r.fail > 0 || r.exit != nil || len(missing) > 0 || len(r.durations) != len(expect[k]) {
 			failed = true
 			sort.Strings(missing)
-			say("  part %d answered for %d of its %d tests here; unanswered: %s", k+1, len(r.durations), len(expect[k]), strings.Join(missing, ", "))
+			say("  group %d answered for %d of its %d tests here; unanswered: %s", k+1, len(r.durations), len(expect[k]), strings.Join(missing, ", "))
 		}
 		for _, name := range r.failed {
 			say("  FAIL %s", name)
@@ -276,8 +293,9 @@ watch:
 	for i := 0; i < min(15, len(slowest)); i++ {
 		say("  slow %6.1fs %s", all2[slowest[i]], slowest[i])
 	}
-	say("wall %s (CI whole run 654s, slowest tests job 328s); peak CPU %.0f%%, least free memory %.0f MB; samples in %s",
-		time.Since(begun).Round(time.Second), peakCPU, leastFree, filepath.Join(out, "samples.txt"))
+	wall := time.Since(begun)
+	say("wall %s: %+.0fs against CI's slowest Windows e2e step (251s), %+.0fs against its whole run (654s); at most %d tests ran at once; peak CPU %.0f%%, least free memory %.0f MB; samples in %s",
+		wall.Round(time.Second), wall.Seconds()-251, wall.Seconds()-654, most, peakCPU, leastFree, filepath.Join(out, "samples.txt"))
 	if failed {
 		say("FAIL")
 		return 1

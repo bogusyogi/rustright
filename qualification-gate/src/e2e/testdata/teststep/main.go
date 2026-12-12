@@ -255,8 +255,10 @@ func main() {
 	case "pass":
 		return
 	case "hold":
-		// hold <file>: waits while the file is there (a minute at most), and passes
-		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		// hold <file>: waits while the file is there, and passes. Every test that holds removes the file, failing or
+		// not; the bound is only for a test killed outright. A minute was shorter than the nine-request test's own
+		// window under load (12 December: a hold ran out, its job passed and its request answered early).
+		for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 			if _, err := os.Stat(args[0]); err != nil {
 				break
 			}

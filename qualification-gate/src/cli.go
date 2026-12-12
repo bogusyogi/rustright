@@ -460,8 +460,15 @@ func cmdStatus(args []string) int {
 				service = pong
 			}
 		}
+		brokerIdentity := M{} // as it started; "broker" stays the yes/no it has always been
+		if alive("broker") {
+			if got := readJSON(p("state", "broker.alive")); got != nil {
+				delete(got, "at")
+				brokerIdentity = got
+			}
+		}
 		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running, "queued": queued, "recent": recent,
-			"service": service, "client": M{"version": version, "gate_commit": gateCommit(), "protocol": gateProtocol}})
+			"service": service, "broker_identity": brokerIdentity, "client": M{"version": version, "gate_commit": gateCommit(), "protocol": gateProtocol}})
 		return exitOK
 	}
 	fmt.Printf("gate service: %s   broker: %s\n", up("gate"), up("broker"))

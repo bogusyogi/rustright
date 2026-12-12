@@ -220,8 +220,15 @@ func TestMoreOnlyTheTimeCapStopsACheck(t *testing.T) {
 	started := time.Now()
 	_, reply := b.runJSON("check")
 	checks, _ := classA(reply)
-	if took, _ := checks[0]["seconds"].(float64); took > 15 || checks[0]["status"] != "fail" || checks[0]["timed_out"] != true {
-		t.Fatalf("a check past its cap, after %s: %v", time.Since(started), reply)
+	// The cap is on the check: its own seconds are present and under the 30 s it would sleep. The whole request
+	// (admission, Class A) has its own bound, and its wall clock is logged apart.
+	whole := time.Since(started)
+	t.Logf("the whole request took %s", whole.Round(time.Millisecond))
+	if took, ok := checks[0]["seconds"].(float64); !ok || took <= 0 || took >= 15 || checks[0]["status"] != "fail" || checks[0]["timed_out"] != true {
+		t.Fatalf("a check past its cap: %v", reply)
+	}
+	if whole > time.Minute {
+		t.Fatalf("a request whose only check is capped at 1 s took %s", whole)
 	}
 }
 

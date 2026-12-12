@@ -859,6 +859,9 @@ func applyFloor(cfg *Config) error {
 	var pin struct {
 		Cmd    []string `json:"cmd"`
 		Sha256 []string `json:"sha256"`
+		// Files are what the program reads beyond the words it is run by (a generator's import closure, its
+		// policy): each is held to its digest on every request, as the pinned words are.
+		Files map[string]string `json:"files"`
 	}
 	var quoted []string
 	if err == nil && json.Unmarshal(raw, &pin) == nil {
@@ -875,6 +878,11 @@ func applyFloor(cfg *Config) error {
 			return fmt.Errorf("%s: each pinned program is an absolute path with its SHA-256", p("floor.json"))
 		}
 	}
+	for path, sum := range pin.Files {
+		if !filepath.IsAbs(path) || len(sum) != 64 || !isLeaseName(sum[:32]) || !isLeaseName(sum[32:]) {
+			return fmt.Errorf("%s: each pinned file is an absolute path with its SHA-256", p("floor.json"))
+		}
+	}
 	if std == nil {
 		return &ConfigError{[]string{`the step list has no standard check: add {"id": "standard", "standard": true} to 'checks'. ` +
 			"This machine holds every list to the shared Class A check in " + p("floor.json")}}
@@ -882,6 +890,14 @@ func applyFloor(cfg *Config) error {
 	std.Cmd = cmd
 	for i, sum := range pin.Sha256 {
 		std.Pins = append(std.Pins, pin.Cmd[i], sum)
+	}
+	var files []string // one order, so the cache key is the same for the same floor
+	for path := range pin.Files {
+		files = append(files, path)
+	}
+	sort.Strings(files)
+	for _, path := range files {
+		std.Pins = append(std.Pins, path, pin.Files[path])
 	}
 	return nil
 }

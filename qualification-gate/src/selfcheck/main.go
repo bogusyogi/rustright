@@ -61,12 +61,22 @@ func part(spec string, i int) (bool, error) {
 // has none. The heaviest goes first to the lightest part, so the parts take about as long as each other, and
 // every test is in exactly one.
 func e2eParts(src string, n int) ([][]string, error) {
+	return e2eDeal(src, n, nil)
+}
+
+// e2eHeavy is the end-to-end tests that compile a real workspace with every core of the machine, so that on one
+// machine they run one at a time, in a lane of their own, with nothing else in it (Gate boss, 12 December: shape
+// (a'), from the measured run of 3db7eb3a: 326 s and 160 s, under contention, of 2382 s in all).
+var e2eHeavy = []string{"TestSampleQualifiesColdThenTheSameAgainThenSixEdits", "TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce"}
+
+// e2eDeal deals the tests, but those left out, into n parts by weight.
+func e2eDeal(src string, n int, leave map[string]bool) ([][]string, error) {
 	var names []string
 	files, _ := filepath.Glob(filepath.Join(src, "e2e", "*_test.go"))
 	for _, file := range files {
 		raw, _ := os.ReadFile(file)
 		for _, line := range strings.Split(string(raw), "\n") {
-			if rest, ok := strings.CutPrefix(line, "func Test"); ok && strings.Contains(rest, "(t *testing.T)") && !strings.HasPrefix(rest, "Main(") {
+			if rest, ok := strings.CutPrefix(line, "func Test"); ok && strings.Contains(rest, "(t *testing.T)") && !strings.HasPrefix(rest, "Main(") && !leave["Test"+rest[:strings.Index(rest, "(")]] {
 				names = append(names, "Test"+rest[:strings.Index(rest, "(")])
 			}
 		}

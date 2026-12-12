@@ -1209,7 +1209,10 @@ func brokerServe() int {
 	}
 	defer lock.release()
 	watchStopSignals()
-	_ = writeJSON(p("state", "broker.alive"), M{"pid": os.Getpid(), "at": now()})
+	// Its identity as it started (IF-1), in the shape the service answers a ping with, for RightKit's door.
+	alive := serviceIdentity()
+	alive["at"] = now()
+	_ = writeJSON(p("state", "broker.alive"), alive)
 	logLine("broker", fmt.Sprintf("up pid=%d jobs=%d", os.Getpid(), budgetNow()))
 	for !stopping.Load() {
 		if !dispatch(settle()) {

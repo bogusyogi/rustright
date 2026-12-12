@@ -349,4 +349,9 @@ func TestFive4eAClientAndAServiceOfDifferentGatesScheduleNothing(t *testing.T) {
 	if service["gate_commit"] == nil || service["program_sha256"] == "" || service["protocol"] == nil {
 		t.Fatalf("gate status --json names no service identity: %v", status)
 	}
+	// The broker's own, as it started (IF-1, RightKit's door): the same program as the service here.
+	broker, _ := status["broker_identity"].(map[string]any)
+	if broker["program_sha256"] != service["program_sha256"] || broker["gate_commit"] != service["gate_commit"] || broker["pid"] == service["pid"] {
+		t.Fatalf("gate status --json names no broker identity of its own: %v", status)
+	}
 }

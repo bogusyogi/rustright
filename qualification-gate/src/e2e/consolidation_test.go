@@ -443,7 +443,11 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 	if len(done) != 0 {
 		t.Fatalf("a request answered before its job ran: %q", <-done)
 	}
-	t.Logf("nine requests reached a job in %s", time.Since(began).Round(time.Millisecond))
+	if took := time.Since(began); took > time.Minute {
+		fmt.Fprintf(os.Stderr, "SLOW: %s: nine requests reached a job in %s, over a minute: to be investigated\n", t.Name(), took.Round(time.Millisecond)) // seen without -v
+	} else {
+		t.Logf("nine requests reached a job in %s", took.Round(time.Millisecond))
+	}
 	answered := make(chan int, 1)
 	go func() { code, _, _ := b.gate("run", "--to", "check", "--commit", shas[8]); answered <- code }()
 	select {

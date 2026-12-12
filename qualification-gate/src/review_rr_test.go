@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -159,3 +160,45 @@ func pinTestFloor(t *testing.T) {
 }
 
 const standardCheck = `{"id": "standard", "standard": true}`
+
+// The floor's files (a generator's import closure and its policy, agreed with RightKit 12 December) are pinned as
+// its words are: each re-hashed on every request, a changed one refused before anything runs, in the cache key.
+func TestTheFloorsFilesArePinnedAndAChangedOneIsNotAdmitted(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	exe, _ := os.Executable()
+	raw, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"rule": 1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	floor := func(files M) {
+		_ = writeJSON(p("floor.json"), M{"cmd": []string{exe}, "sha256": []string{sha256Hex(raw)}, "files": files})
+	}
+	cfgWith := func() (*Config, error) {
+		cfg := &Config{Checks: []Check{{ID: "standard", Standard: true}}}
+		return cfg, applyFloor(cfg)
+	}
+	floor(M{"policy.json": sha256Hex([]byte(`{"rule": 1}`))})
+	if _, err := cfgWith(); err == nil || !strings.Contains(err.Error(), "absolute path") {
+		t.Fatalf("a relative pinned file: %v", err)
+	}
+	floor(M{policy: "abc"})
+	if _, err := cfgWith(); err == nil {
+		t.Fatal("a pinned file without a SHA-256 was taken")
+	}
+	floor(M{policy: sha256Hex([]byte(`{"rule": 1}`))})
+	cfg, err := cfgWith()
+	if err != nil || fmt.Sprint(cfg.Checks[0].Pins) != fmt.Sprint([]string{exe, sha256Hex(raw), policy, sha256Hex([]byte(`{"rule": 1}`))}) {
+		t.Fatalf("the floor's pins: %v %v", cfg.Checks[0].Pins, err)
+	}
+	if err := os.WriteFile(policy, []byte(`{"rule": 2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	why, adm, err := standardAdmission(t.TempDir(), "0", cfg, "r", t.TempDir(), now()+60)
+	if err != nil || adm != nil || !strings.Contains(why, "not-admitted") || !strings.Contains(why, policy) {
+		t.Fatalf("a changed pinned file: %q %v %v", why, adm, err)
+	}
+}
