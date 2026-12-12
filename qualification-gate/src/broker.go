@@ -466,6 +466,15 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if wrapper != "" {
 		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 	}
+	if ws.Kind == "go" { // read-only from go.sum, no network, no go.work; setup alone may fetch into the gate's cache
+		env = env.with("GOFLAGS", env["GOFLAGS"]+" -mod=readonly -trimpath", "GOWORK", "off", "GOPROXY", "off")
+		c := exec.Command("go", "env", "GOVERSION")
+		c.Dir, c.Env = cwd, env.list()
+		quiet(c)
+		if code, out, _ := capture(c, 30*time.Second); code != 0 || strings.TrimSpace(out) != ws.Toolchain {
+			return failNow(fmt.Sprintf("workspace %s pins Go %s; this machine's go is %q: nothing was built", wsID, ws.Toolchain, strings.TrimSpace(out)))
+		}
+	}
 	if ws.OnePass { // every step of the workspace, the tests too: Cargo must find in each what the others built
 		env["RUSTC_WORKSPACE_WRAPPER"], env["CLIPPY_ARGS"] = "clippy-driver", "-Dwarnings__CLIPPY_HACKERY__"
 	}
@@ -477,7 +486,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
+			env.with("GATE_LANE", "setup", "GOPROXY", either(ws.Kind == "go", "", env["GOPROXY"])), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
 		for _, entry := range report {
 			if s, timed := num(entry, "seconds"); timed {

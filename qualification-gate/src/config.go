@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -64,11 +65,15 @@ type Workspace struct {
 	Reads    []string `json:"reads"`
 	TimeoutS int      `json:"timeout_s"`
 	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
-	Setup    []Step   `json:"setup"`
-	B        []Step   `json:"b"`
-	Build    []Step   `json:"build"`
-	Package  []Step   `json:"package"`
-	Tests    []Step   `json:"tests"`
+	// Kind "go" is a Go module (agreed with RightKit, 13 December): its toolchain is pinned here, exactly, as
+	// rust-toolchain.toml pins Rust's; its steps are built read-only from go.sum, with no network and no go.work.
+	Kind      string `json:"kind,omitempty"`
+	Toolchain string `json:"toolchain,omitempty"`
+	Setup     []Step `json:"setup"`
+	B         []Step `json:"b"`
+	Build     []Step `json:"build"`
+	Package   []Step `json:"package"`
+	Tests     []Step `json:"tests"`
 }
 
 func (w *Workspace) steps(class string) []Step {
@@ -421,8 +426,18 @@ func parseConfig(text, name string) (*Config, error) {
 		if _, isBool := item["one_pass"].(bool); item["one_pass"] != nil && !isBool {
 			problems = append(problems, where+": 'one_pass' must be true or false")
 		}
+		kind, _ := item["kind"].(string)
+		toolchain, _ := item["toolchain"].(string)
+		switch {
+		case item["kind"] != nil && kind != "cargo" && kind != "go":
+			problems = append(problems, where+": 'kind' is \"cargo\" or \"go\"")
+		case kind == "go" && !regexp.MustCompile(`^go1\.\d+\.\d+$`).MatchString(toolchain):
+			problems = append(problems, where+": a Go workspace pins its toolchain exactly, as 'toolchain': \"go1.X.Y\"")
+		case kind != "go" && item["toolchain"] != nil:
+			problems = append(problems, where+": 'toolchain' is for a Go workspace; Rust's is pinned by rust-toolchain.toml")
+		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
-			ID: id, Dir: dir, OnePass: item["one_pass"] == true,
+			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain,
 			Reads:    parseReads(item["reads"], where, &problems),
 			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
 			Setup:    insideRepo(parseSteps(item["setup"], where+".setup", &problems), dir, where+".setup", &problems),
@@ -795,6 +810,9 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err == nil {
 		err = cargoOverrides(repo, sha)
 	}
+	if err == nil {
+		err = goModules(repo, sha, cfg)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -832,6 +850,37 @@ func cargoOverrides(repo, sha string) error {
 	}
 	if len(found) > 0 {
 		return fmt.Errorf("an app must not choose Cargo's folders, jobs or compiler: the gate sets them (%s); nothing was scheduled", strings.Join(found, "; "))
+	}
+	return nil
+}
+
+// goModules holds a commit's Go workspaces to what the gate builds them from: each has its go.mod and, when it
+// requires any module, its go.sum (dependencies are read, never resolved); no go.work anywhere, which would let
+// the commit choose the modules a build sees (RightKit, 13 December: apps never choose it).
+func goModules(repo, sha string, cfg *Config) error {
+	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha)
+	if err != nil {
+		return fmt.Errorf("could not list the commit's files: %v", err)
+	}
+	var problems []string
+	for _, name := range strings.Split(names, "\n") {
+		if path.Base(name) == "go.work" || path.Base(name) == "go.work.sum" {
+			problems = append(problems, name+": a commit does not choose the modules a Go build sees")
+		}
+	}
+	for _, ws := range cfg.Workspaces {
+		if ws.Kind != "go" {
+			continue
+		}
+		mod, ok := readCommitFile(repo, sha, path.Join(ws.Dir, "go.mod"))
+		if !ok {
+			problems = append(problems, "workspace "+ws.ID+": no go.mod in "+ws.Dir)
+		} else if _, sum := readCommitFile(repo, sha, path.Join(ws.Dir, "go.sum")); !sum && regexp.MustCompile(`(?m)^\s*require\b`).MatchString(mod) {
+			problems = append(problems, "workspace "+ws.ID+": go.mod requires modules and there is no go.sum: dependencies are verified, never resolved")
+		}
+	}
+	if len(problems) > 0 {
+		return &ConfigError{problems}
 	}
 	return nil
 }

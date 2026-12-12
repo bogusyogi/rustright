@@ -281,3 +281,21 @@ func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
 		}
 	}
 }
+
+// A Go workspace (agreed with RightKit, 13 December) pins its toolchain exactly; a kind that is neither cargo nor
+// go, or a toolchain on a workspace that is not Go, is refused.
+func TestAGoWorkspacePinsItsToolchainExactly(t *testing.T) {
+	for ws, ok := range map[string]bool{
+		`{"id": "w", "dir": "qa/go", "kind": "go", "toolchain": "go1.24.4", "b": ["go vet ./gateoutput"]}`: true,
+		`{"id": "w", "dir": "qa/go", "kind": "go", "toolchain": "go1.24", "b": ["go vet ./..."]}`:           false,
+		`{"id": "w", "dir": "qa/go", "kind": "go", "b": ["go vet ./..."]}`:                                  false,
+		`{"id": "w", "dir": "qa/go", "kind": "python", "b": ["x"]}`:                                         false,
+		`{"id": "w", "dir": "app", "toolchain": "go1.24.4", "b": ["cargo check --release"]}`:                false,
+		`{"id": "w", "dir": "app", "kind": "cargo", "b": ["cargo check --release"]}`:                        true,
+	} {
+		_, err := parseConfig(`{"checks": [`+standardCheck+`], "workspaces": [`+ws+`]}`, "gate.json")
+		if (err == nil) != ok {
+			t.Errorf("%s: %v, want accepted %v", ws, err, ok)
+		}
+	}
+}
