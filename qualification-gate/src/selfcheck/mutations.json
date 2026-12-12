@@ -3546,5 +3546,20 @@
    "TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches"
   ],
   "expect": "\"go clean -cache\": refused false"
+ },
+ {
+  "name": "go-links-without-a-lease",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tif !version && (tool == \"link\" || compiles) && !leased() && !(compiles && os.Getenv(\"GATE_LANE\") == \"check\") {",
+    "new": "\tif false {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestGoToolsCompileAndLinkOnlyUnderALease"
+  ],
+  "expect": "refused false, want true"
  }
 ]

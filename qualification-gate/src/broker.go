@@ -110,7 +110,11 @@ func buildDir() string { return p("cargo-build") }
 // Go): one build cache and one module cache for the machine, generated, never chosen by the app; at most jobs
 // packages compiled and tests run at once; the toolchain installed, never one a go.mod asks Go to fetch.
 func goEnv(jobs string) []string {
-	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", "-p=" + jobs + " -parallel=" + jobs, "GOTOOLCHAIN", "local"}
+	flags := "-p=" + jobs + " -parallel=" + jobs
+	if tool := gotoolInstalled(); isFile(tool) && !strings.ContainsAny(tool, " \t") { // GOFLAGS splits on spaces
+		flags += " -toolexec=" + tool
+	}
+	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", flags, "GOTOOLCHAIN", "local"}
 }
 
 // laneLock is the machine's one compile lane (RR-03): one for the user account whatever GATE_HOME a gate runs with,

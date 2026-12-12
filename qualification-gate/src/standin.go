@@ -224,6 +224,32 @@ const (
 
 func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 
+// gotoolInstalled is Go's stand-in, the same program under another name, which Go runs before each of its tools
+// (-toolexec) as Cargo runs gate-rustc before rustc.
+func gotoolInstalled() string { return p("bin", "gate-gotool"+exeSuffix) }
+
+// gotoolMain is Go's one door (agreed with RightKit, 13 December): Go runs it as `gate-gotool <tool> <args>`. A
+// link is let through only under a running step's lease; a compile also in Class A's check lane, where go vet
+// compiles what it reads but nothing is linked; a tool's version question always. Like gate-rustc, this finds
+// mistakes and skipped steps; it is not a wall.
+func gotoolMain(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "gate-gotool: this program is run by Go (-toolexec), not by hand")
+		return 2
+	}
+	tool := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
+	version := len(args) == 2 && strings.HasPrefix(args[1], "-V")
+	compiles := tool == "compile" || tool == "asm" || tool == "cgo"
+	if !version && (tool == "link" || compiles) && !leased() && !(compiles && os.Getenv("GATE_LANE") == "check") {
+		why := fmt.Sprintf("go %s without a lease (lane %q)", tool, os.Getenv("GATE_LANE"))
+		recordRefusal(why)
+		appendLine(p("logs", "refused.log"), time.Now().Format("2006-01-02 15:04:05")+"  "+why)
+		fmt.Fprintf(os.Stderr, "gate: refused: %s. Go builds and links only in a gate step: build test binaries in a 'b' step (go test -c), run them in 'tests'.\n", why)
+		return 1
+	}
+	return passThrough("gate-gotool:", args[0], args[1:])
+}
+
 // standinPath is the stand-in in the gate's home, or "" if it is not
 // installed.
 func standinPath() string { return either(isFile(standinInstalled()), standinInstalled(), "") }
@@ -250,6 +276,13 @@ func standinInstall(source string) (string, error) {
 		return "", err
 	}
 	if err := os.Rename(tmp, dest); err != nil {
+		return "", err
+	}
+	if err := copyFile(source, gotoolInstalled()+".new"); err != nil {
+		return "", err
+	} else if err := os.Chmod(gotoolInstalled()+".new", 0o755); err != nil {
+		return "", err
+	} else if err := os.Rename(gotoolInstalled()+".new", gotoolInstalled()); err != nil {
 		return "", err
 	}
 	return dest, installNative()

@@ -299,3 +299,39 @@ func TestAGoWorkspacePinsItsToolchainExactly(t *testing.T) {
 		}
 	}
 }
+
+// Go's one door (gate-gotool, -toolexec): with no lease a link is refused anywhere and a compile outside Class A's
+// check lane; a version question and a compile for go vet in the check lane are let through to the tool.
+func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("GATE_LEASE", "")
+	ensureHome()
+	tool := func(name string) string { return filepath.Join(t.TempDir(), name) } // never there: let through fails at exec
+	refusals := func() int {
+		raw, _ := os.ReadFile(p("logs", "refused.log"))
+		return strings.Count(string(raw), "without a lease")
+	}
+	for _, c := range []struct {
+		lane, tool string
+		args       []string
+		refused    bool
+	}{
+		{"build", "link", []string{"-o", "x"}, true},
+		{"check", "link", []string{"-o", "x"}, true},
+		{"setup", "compile", []string{"-p", "main"}, true},
+		{"test", "compile", []string{"-p", "main"}, true},
+		{"check", "compile", []string{"-p", "main"}, false},
+		{"build", "compile", []string{"-V=full"}, false},
+		{"build", "vet", []string{"cfg.json"}, false},
+	} {
+		t.Setenv("GATE_LANE", c.lane)
+		before := refusals()
+		gotoolMain(append([]string{tool(c.tool)}, c.args...))
+		if got := refusals() > before; got != c.refused {
+			t.Errorf("go %s %v in lane %s: refused %v, want %v", c.tool, c.args, c.lane, got, c.refused)
+		}
+	}
+	if !strings.Contains(strings.Join(goEnv("2"), " "), "-toolexec") == isFile(gotoolInstalled()) {
+		t.Error("GOFLAGS names the Go stand-in only when it is installed")
+	}
+}
