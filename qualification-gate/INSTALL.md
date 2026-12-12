@@ -53,6 +53,26 @@ grant (rustright#2) and the return install.
 > with the qualified commit (`CROSS-REPO.md`). Accepted limit: a program of the
 > build account can replace the gate and what records it.
 >
+> **12 December 2026: every installed program is signed (the owner's hard rule).**
+> Nothing installed on the owner's machines may be unsigned or change its
+> identity with each install. An unsigned program (the Go linker signs it ad
+> hoc) is a new program to the operating system on every build, so every grant
+> tied to it, such as the Mac's Full Disk Access, silently stops applying. An
+> install is not done until:
+>
+> 1. `gate` and `gate-standard` are signed before they are put in place. Mac:
+>    `codesign -f -s "Developer ID Application: Adrian D'souza (6KLGD3LLKF)" --identifier dev.rustright.gate <folder>/gate`
+>    and `--identifier dev.rustright.gate-standard` for `gate-standard`; the
+>    identifier and team stay the same across builds, so a grant made once
+>    holds. Dell: the provisioned RightKit Windows signer
+>    (`right-release sign-windows`, `docs/rules/release-signing.md`).
+>    Sign a copy, then stop the services, swap and start them.
+> 2. `gate standin install` runs after signing, so every stand-in
+>    (`gate-rustc`, `bin/native/*`) is a copy of the signed program.
+> 3. Each of them verifies: `codesign -v` and `codesign -dv` showing
+>    `TeamIdentifier=6KLGD3LLKF` on the Mac, `Get-AuthenticodeSignature`
+>    Status `Valid` on the Dell. One ad hoc or unsigned file fails the install.
+>
 > **11 December 2026: the standard check, and no Python.** The app standard's
 > check (`STANDARD.md`) is a Go program in this repository. To make it this
 > machine's floor, so that every step list that names
