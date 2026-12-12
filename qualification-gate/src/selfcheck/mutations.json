@@ -1424,8 +1424,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tfor _, own := range []string{\"CARGO_TARGET_DIR\", \"CARGO_BUILD_\", \"CARGO_PROFILE\", \"CARGO_HOME\", \"RUSTUP_TOOLCHAIN\"} {",
-    "new": "\t\tfor _, own := range []string{\"NONE\"} {"
+    "old": "\t\tfor _, own := range []string{\"CARGO_TARGET_DIR\", \"CARGO_BUILD_\", \"CARGO_PROFILE\", \"CARGO_HOME\", \"RUSTUP_TOOLCHAIN\",",
+    "new": "\t\tfor _, own := range []string{\"NONE\","
    }
   ],
   "where": "unit",
@@ -3531,5 +3531,20 @@
    "TestTheSharedBuildFolderIsTheGates"
   ],
   "expect": "a compile into the build folder was refused"
+ },
+ {
+  "name": "go-step-cleans-the-machines-cache",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tcase args[0] == \"clean\" && (flag == \"cache\" || flag == \"modcache\" || flag == \"testcache\" || flag == \"fuzzcache\"):",
+    "new": "\t\tcase false:"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches"
+  ],
+  "expect": "\"go clean -cache\": refused false"
  }
 ]
