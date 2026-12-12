@@ -192,7 +192,7 @@ func TestOutsideAStepHasNoAuditMarkWhileItRuns(t *testing.T) {
 	if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" {
 		t.Fatalf("the first build: %d %v", code, results)
 	}
-	found, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "ws", "ws", "audit", "ws.json"))
+	found, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "audit", "ws.json"))
 	if len(found) != 1 {
 		t.Fatalf("the audit's marks for the workspace: %v", found)
 	}

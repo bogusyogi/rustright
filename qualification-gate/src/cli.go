@@ -652,7 +652,6 @@ func cmdCI(args []string) int {
 	for _, j := range objs(reply["jobs"]) {
 		pending[str(j, "job")] = true
 	}
-	scheduler := newScheduler()
 	worst := exitOK
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	cancelled := false
@@ -683,12 +682,11 @@ func cmdCI(args []string) int {
 				}
 			}
 		}
-		if !cancelled && scheduler.dispatch(running) {
+		if !cancelled && dispatch(running) {
 			continue
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	scheduler.share(nil) // closes the pools of the jobs that have ended
 	if cancelled {
 		return final(exitTimeout, "timeout")
 	}
@@ -716,9 +714,10 @@ func cmdDoctor(args []string) int {
 	if len(args) == 1 {
 		return doctorRepo(args[0])
 	}
-	budget := cargoBudget(false)
-	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   budget: %v, shared via one token pool\n",
-		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"])
+	budget := cargoBudget()
+	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   Cargo jobs: %v, one compile at a time on this machine (lane %s, %s)\nbuild folder: %s\n",
+		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"], laneLock().path,
+		either(lockHeld(laneLock().path), "compiling now", "free"), buildDir())
 	// The installed program and its digest, to compare with the qualified commit: the install is the build
 	// account's own (DECISIONS.md, 12 December), so this is how a swapped gate is seen.
 	if self, err := os.Executable(); err == nil {
@@ -726,7 +725,7 @@ func cmdDoctor(args []string) int {
 		fmt.Printf("gate program: %s sha256 %s\n", self, sha256Hex(raw))
 	}
 	if total, free, ok := memoryMB(); ok {
-		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts above %d%% free\n", free, total, int(memoryFloor*100))
+		fmt.Printf("memory: %.0f MB of %.0f MB free; a job starts beside running tests above %d%% free\n", free, total, int(memoryFloor*100))
 	}
 	standin := standinPath()
 	fmt.Printf("step lists: %s in each commit\nstandard check: %s\nprocess ownership: %s\ncompiler stand-in: %s\ndirect compiles outside gate: %s\n",

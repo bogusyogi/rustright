@@ -281,7 +281,7 @@ func jobsFor(share float64, cores int) int {
 func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 
 // memoryFloor is the share of the machine's memory that must be free before
-// another job is started beside the ones running.
+// a job is started beside tests that are running.
 const memoryFloor = 0.20
 
 // memoryNow is (total, free) memory in MB, as the broker reads it; a test sets it.
@@ -329,11 +329,10 @@ func used(paths ...string) bool {
 	return true
 }
 
-// cargoBudget is the jobs number for one build: the whole budget. The broker
-// divides it between the jobs running. No reading lowers, delays or fails a build.
-func cargoBudget(pooled bool) M {
-	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow(),
-		"shared_pool": pooled}
+// cargoBudget is the jobs number for the one build that runs at a time (RR-03): the machine's share of the cores.
+// Cargo shares it among its own compiles. No reading lowers, delays or fails a build.
+func cargoBudget() M {
+	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow()}
 }
 
 // alive: is that service running? It holds its OS lock for as long as it lives, however

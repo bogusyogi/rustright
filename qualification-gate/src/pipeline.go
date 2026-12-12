@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
+
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -44,8 +44,9 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
-	if rkey, err := repoKey(repo); err == nil {
-		base := p("builds", rkey, "ws", ws.ID)
+	rkey, keyErr := repoKey(repo)
+	if keyErr == nil {
+		base := p("builds", rkey)
 		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID, ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
@@ -69,7 +70,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	var builds, built []string
 	for _, class := range classes[:2] {
 		for _, step := range ws.steps(class) {
-			builds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00")+either(ws.OnePass, "\x00one-pass", ""))
+			builds = append(builds, keyedCmd(step.Cmd, step.Signs, ws.OnePass))
 			built = append(built, readsOf(step)...)
 		}
 	}
@@ -94,7 +95,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				}
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
-			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00")+either(ws.OnePass, "\x00one-pass", ""), inputs, extra)
+			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, step.Signs, ws.OnePass), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build
 			// for this key (whichever commit was built there since), and its
@@ -110,7 +111,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			case passed:
 				entry.Why = either(setupOK, "its stored output is missing or no longer what was stored", "what a setup step left is missing or changed")
 			default:
-				entry.Why = whyMissed(class, ws.ID, step.Cmd, inputs, extra)
+				entry.Why = whyMissed(class, stepIdent(rkey, ws.ID, entry.Name), keyedCmd(step.Cmd, step.Signs, ws.OnePass), inputs, extra)
 			}
 			steps = append(steps, entry)
 		}
@@ -118,9 +119,19 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	return steps, nil
 }
 
+// keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass
+// (clippy as the compiler) when the workspace asks for it.
+func keyedCmd(cmd string, signs []string, onePass bool) string {
+	return strings.Join(append([]string{cmd}, signs...), "\x00") + either(onePass, "\x00one-pass", "")
+}
+
+// outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's. (The gate before RR-02
+// kept a workspace's intermediate files there too, in builds/<repo>/target/<workspace>; that folder is left alone.)
+func outputsDir(rkey, wsID string) string { return p("builds", rkey, "out", wsID) }
+
 // Target-local markers disappear when a target is removed.
 func lastBuiltFile(rkey, wsID string) string {
-	return p("builds", rkey, "target", wsID, ".gate-last-built.json")
+	return filepath.Join(outputsDir(rkey, wsID), ".gate-last-built.json")
 }
 
 // fileEvidence shares one fail-closed walk for target metadata and sealed outputs.
@@ -293,25 +304,43 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, shares bool) (string, error) {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline float64) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
-		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "shares_crates": shares})
+		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "deadline": deadline})
 	return either(err == nil, id, ""), err
 }
 
-// sharesCrates: does a Cargo.lock in the workspace's folder, or one folder below it, take a crate from a registry?
-func sharesCrates(repo, sha, dir string) bool {
-	base := strings.TrimPrefix(path.Clean("/"+dir), "/") // "" for the repository's own folder
-	names, _ := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha, "--", either(base == "", ".", base))
-	for _, name := range strings.Split(names, "\n") {
-		if rel := strings.TrimPrefix(strings.TrimPrefix(name, base), "/"); path.Base(rel) == "Cargo.lock" && strings.Count(rel, "/") <= 1 {
-			if lock, _ := gitRun(repo, nil, "", "show", sha+":"+name); lockName.MatchString(lock) {
-				return true
+// estimate is what a request's steps still to run are expected to take (G16, RR-04): each step's last passing
+// time, or, for a step never timed, the longest time on record of a step of its stage in the repository's other
+// workspaces. Steps with neither are named; the request's deadline is then what bounds them.
+func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, []string) {
+	total, unknown := 0.0, []string{}
+	for wsID, steps := range plans {
+		for _, step := range steps {
+			if !step.Run {
+				continue
+			}
+			if s, ok := lastSeconds(step.Class, stepIdent(rkey, wsID, step.Name)); ok {
+				total += s
+				continue
+			}
+			like, found := 0.0, false
+			for _, w := range cfg.Workspaces {
+				for n := range w.steps(step.Class) {
+					if s, ok := lastSeconds(step.Class, stepIdent(rkey, w.ID, stepName(step.Class, n))); ok {
+						like, found = max(like, s), true
+					}
+				}
+			}
+			total += like
+			if !found {
+				unknown = append(unknown, wsID+" "+step.Name)
 			}
 		}
 	}
-	return false
+	sort.Strings(unknown)
+	return total, unknown
 }
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
@@ -350,6 +379,7 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 // working tree is never read, so uncommitted changes are simply not part
 // of it.
 func pipelineRun(path, to string, only []string, rev string) M {
+	started := now() // the request's 60 minutes (G16) run from here, Class A included
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 	}
@@ -442,6 +472,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		toRun []string
 	}
 	var todo []planned
+	plans := map[string][]planStep{}
 	if to != "check" {
 		for i := range cfg.Workspaces {
 			ws := &cfg.Workspaces[i]
@@ -476,6 +507,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 				continue
 			}
 			todo = append(todo, planned{ws.ID, toRun})
+			plans[ws.ID] = steps
 		}
 	}
 	out["cached"] = cached
@@ -487,8 +519,19 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"], out["busy"] = "busy", busy
 		return out
 	}
+	deadline := started + stepTimeoutS
+	if len(todo) > 0 {
+		seconds, unknown := estimate(rkey, cfg, plans)
+		out["estimate"] = M{"seconds": round3(seconds), "spent": round3(now() - started), "never_timed": unknown, "deadline": deadline}
+		if now()-started+seconds > stepTimeoutS {
+			out["status"] = "refused"
+			out["error"] = fmt.Sprintf("over-60m: this request is estimated at %.0f s after %.0f s already spent, over the %d s any request may take (G16); nothing was queued",
+				seconds, now()-started, stepTimeoutS)
+			return out
+		}
+	}
 	for _, item := range todo {
-		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, sharesCrates(repo, sha, cfg.workspace(item.ws).Dir))
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, deadline)
 		if err != nil {
 			return stop("could not queue the job", err)
 		}

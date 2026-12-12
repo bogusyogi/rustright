@@ -120,220 +120,9 @@ func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
 		}
 	}
 	t.Setenv("GATE_CORE_SHARE", "")
-	budget := cargoBudget(true)
-	if budget["jobs"] != budget["budget"] || budget["shared_pool"] != true {
-		t.Fatalf("a job is offered the whole budget from the pool: %v", budget)
-	}
-}
-
-// The allowance is a sum the broker keeps (D41): one compiler for each
-// running job and the tokens in its pool, never more than the budget
-// together. A job that ends holding tokens takes none of them with it.
-func TestTheAllowanceIsASumTheBrokerKeeps(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the pools are read here as files; the acceptance tests cover Windows")
-	}
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	s := newScheduler()
-	s.budget = 6
-	total := func() (sum int) {
-		for id := range s.held {
-			n, _ := num(s.held, id)
-			sum += 1 + int(n)
-		}
-		return sum
-	}
-	one, two := M{"id": "job-1"}, M{"id": "job-2"}
-	for _, id := range []string{"job-1", "job-2"} {
-		s.pools[id], _ = openPool(id, true)
-		s.held[id] = 0.0
-	}
-	s.dispatch([]M{one, two})
-	if total() != 6 {
-		t.Fatalf("two jobs on a budget of six hold %d places: %v", total(), s.held)
-	}
-	// job-1's compilers take every token it has; job-2 uses none of its own.
-	n, _ := num(s.held, "job-1")
-	if got := s.pools["job-1"].idle(int(n)); got != int(n) {
-		t.Fatalf("job-1 could take %d of its %d tokens", got, int(n))
-	}
-	s.held["job-1"] = n // the broker took none back: they are in use
-	for i := 0; i < 4; i++ {
-		s.dispatch([]M{one, two})
-		if total() > 6 {
-			t.Fatalf("the allowance was passed: %d places for a budget of six: %v", total(), s.held)
-		}
-		s.pools["job-1"].idle(6) // job-1's compilers take what it is given
-	}
-	// What job-2 left unused went to job-1, which uses it.
-	if n1, _ := num(s.held, "job-1"); int(n1) != 4 || total() != 6 {
-		t.Fatalf("the tokens job-2 left unused did not go to job-1: %v", s.held)
-	}
-	// job-1 is killed with its tokens in use. Nothing comes back by itself,
-	// and job-2 still gets the whole budget.
-	s.dispatch([]M{two})
-	if n, _ := num(s.held, "job-2"); int(n) != 5 || total() != 6 {
-		t.Fatalf("after job-1 ended, job-2 holds %v of the 5 tokens there are: %v", n, s.held)
-	}
-	// With job-2's compilers using all of it, there is no place for another job.
-	n, _ = num(s.held, "job-2")
-	s.pools["job-2"].idle(int(n))
-	s.held["job-2"] = n
-	if free := s.share([]M{two}); free != 0 {
-		t.Fatalf("%d places were counted free with the whole budget in use", free)
-	}
-	// Another workspace's job waits while job-2 uses everything. The next token
-	// to come back to job-2 is kept, so the two build side by side.
-	_ = writeJSON(p("queue", "job-3.json"), M{"repo_key": "rk", "workspace": "other"})
-	s.dispatch([]M{two})
-	if s.asked != "job-2" {
-		t.Fatalf("no token was claimed for the job that waits: %q", s.asked)
-	}
-	s.pools["job-2"].give(1) // one of job-2's compilers ends and hands its token back
-	select {
-	case id := <-s.back:
-		s.back <- id
-	case <-time.After(5 * time.Second):
-		t.Fatal("the token that came back was not kept for the job that waits")
-	}
-	remove(p("queue", "job-3.json")) // the job is withdrawn; the place goes back to job-2
-	s.dispatch([]M{two})
-	if n, _ := num(s.held, "job-2"); int(n) != 5 || s.asked != "" || total() != 6 {
-		t.Fatalf("after the claim: job-2 holds %v, claiming from %q: %v", n, s.asked, s.held)
-	}
-}
-
-// What another build folder compiled is given to one that has compiled
-// nothing: the crates the lock file takes from a registry, with their times,
-// and not from a folder Cargo is writing to.
-func TestAColdBuildFolderIsGivenWhatOthersCompiled(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
-	put := func(parts ...string) string {
-		path := p(parts...)
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		_ = os.Chtimes(path, old, old)
-		return path
-	}
-	for _, from := range []string{"app", "busy"} {
-		put("builds", "one", "target", from, "release", ".fingerprint", "serde-0a1b", "lib-serde")
-		put("builds", "one", "target", from, "release", ".fingerprint", "own_crate-9f9f", "lib-own_crate")
-		put("builds", "one", "target", from, "release", "build", "serde-77aa", "out", "made.rs")
-		put("builds", "one", "target", from, "release", "deps", "libserde-0a1b.rlib")
-		put("builds", "one", "target", from, "release", "deps", "liblibc-4c4c.rlib")
-		put("builds", "one", "target", from, "release", "deps", "libown_crate-9f9f.rlib")
-		put("builds", "one", "target", from, "release", "deps", "libnot_asked-1234.rlib")
-	}
-	put("builds", "one", "target", "busy", "release", "deps", "libonly_busy-5555.rlib")
-	put("builds", "one", "target", "app", "release", ".cargo-lock")
-	// A folder a running job of the gate builds in, which holds the most, with no lock of Cargo's in it
-	// (Cargo may not have started, or names its locks otherwise): nothing is taken from it. A running job's
-	// folder whose Cargo lock can be taken (between two of its steps) could be; the acceptance tests hold that.
-	_ = writeJSON(runningFile("job-9"), M{"id": "job-9", "repo_key": "one", "workspace": "running"})
-	for _, name := range []string{"libserde-0a1b.rlib", "liblibc-4c4c.rlib", "libserde_core-7777.rlib", "libonly_running-8888.rlib"} {
-		_ = os.WriteFile(put("builds", "one", "target", "running", "release", "deps", name), []byte("running"), 0o644)
-	}
-	put("builds", "one", "target", "running", "release", ".fingerprint", "only_running-8888", "lib-only_running")
-	// Another free folder holds fewer of the crates, one of them under the same name as app's but compiled
-	// there, so not the same file. Nothing of it is taken: a crate fits only the build it was compiled with.
-	put("builds", "one", "target", "tools", "release", ".cargo-lock")
-	put("builds", "one", "target", "tools", "release", ".fingerprint", "only_tools-6666", "lib-only_tools")
-	for _, from := range []string{"app", "tools", "busy"} { // busy holds the most, and Cargo is writing there
-		_ = os.WriteFile(put("builds", "one", "target", from, "release", "deps", "libserde_core-7777.rlib"), []byte(from), 0o644)
-	}
-	lock := put("lock", "src-tauri", "Cargo.lock") // one folder below the workspace's, as in a Tauri app
-	registry := "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
-	_ = os.WriteFile(lock, []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"+registry+
-		"\n[[package]]\nname = \"libc\"\nversion = \"0.2.0\"\n"+registry+"\n[[package]]\nname = \"serde_core\"\nversion = \"1.0.0\"\n"+registry+
-		"\n[[package]]\nname = \"only-tools\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"only-running\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"only-busy\"\nversion = \"1.0.0\"\n"+registry+
-		"\n[[package]]\nname = \"own_crate\"\nversion = \"0.1.0\"\ndependencies = [\n \"serde\",\n]\n"), 0o644)
-	writing := &OsLock{path: p("builds", "one", "target", "busy", "release", ".cargo-lock")}
-	if !writing.acquire() {
-		t.Fatal("could not hold the busy folder's lock")
-	}
-	defer writing.release()
-	release := p("builds", "two", "target", "tools", "release")
-	seed(release, p("lock"))
-	for rel, want := range map[string]bool{
-		".fingerprint/serde-0a1b/lib-serde": true, "build/serde-77aa/out/made.rs": true, "deps/libserde-0a1b.rlib": true,
-		"deps/liblibc-4c4c.rlib":                    true,                                        // the crate is libc, the file liblibc
-		".fingerprint/own_crate-9f9f/lib-own_crate": false, "deps/libown_crate-9f9f.rlib": false, // the workspace's own: no source in the lock
-		"deps/libnot_asked-1234.rlib":                 false, // not in the lock at all
-		"deps/libonly_busy-5555.rlib":                 false, // only in the folder Cargo is writing to
-		".fingerprint/only_tools-6666/lib-only_tools": false, // only in a folder that holds less
-		"deps/libonly_running-8888.rlib":              false, // only in the folder of a running job
-	} {
-		info, err := os.Stat(filepath.Join(release, filepath.FromSlash(rel)))
-		if (err == nil) != want {
-			t.Errorf("%s: given %v, want %v", rel, err == nil, want)
-		} else if want && !info.ModTime().Equal(old) {
-			t.Errorf("%s: its time was not kept: %v", rel, info.ModTime())
-		}
-	}
-	// Two build folders that have compiled nothing may copy from one folder at the same time.
-	held, free, _ := cargoLocked(p("builds", "one", "target", "app", "release"))
-	again, both, _ := cargoLocked(p("builds", "one", "target", "app", "release"))
-	if !free || !both {
-		t.Error("two copies could not read one folder at the same time")
-	}
-	if again != nil {
-		again()
-	}
-	if held != nil {
-		held()
-	}
-	if got := readText(filepath.Join(release, "deps", "libserde_core-7777.rlib")); got != "app" {
-		t.Errorf("a crate was taken from another folder than the rest: %q", got)
-	}
-	// A folder that has compiled something is Cargo's: nothing more is put there.
-	put("builds", "one", "target", "app", "release", "deps", "libserde-later.rlib")
-	seed(release, p("lock"))
-	if exists(filepath.Join(release, "deps", "libserde-later.rlib")) {
-		t.Error("a build folder that had compiled something was given more")
-	}
-}
-
-// A workspace's first build waits while a job of its repository builds and no
-// build folder on the machine is free to copy from, when it takes crates from a
-// registry; once it has built, or with a folder to copy from, it does not wait.
-func TestAWorkspacesFirstBuildWaitsForItsRepositorysJob(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	running := []M{{"id": "job-1", "repo_key": "one", "workspace": "app"}}
-	queue := func(id, rkey, ws string, shares bool) {
-		_ = writeJSON(p("queue", id+".json"), M{"repo_key": rkey, "workspace": ws, "shares_crates": shares})
-	}
-	queue("job-2", "one", "tools", true)
-	_ = os.MkdirAll(p("builds", "one", "target", "app", "release", ".fingerprint"), 0o755) // job-1's, in use
-	if got := nextJob(running); got != "" {
-		t.Fatalf("a first build was started beside its repository's running job, with nothing to copy from: %s", got)
-	}
-	if got := nextJob(nil); filepath.Base(got) != "job-2.json" {
-		t.Fatalf("with nothing running the first build must start: %q", got)
-	}
-	queue("job-3", "two", "tools", true)
-	if got := nextJob(running); filepath.Base(got) != "job-3.json" {
-		t.Fatalf("another repository's first build must not wait: %q", got)
-	}
-	remove(p("queue", "job-3.json"))
-	queue("job-0", "one", "docs", false) // takes nothing from a registry: nothing to share, so it does not wait
-	if got := nextJob(running); filepath.Base(got) != "job-0.json" {
-		t.Fatalf("a workspace that shares no crates must not wait: %q", got)
-	}
-	remove(p("queue", "job-0.json"))
-	_ = os.MkdirAll(p("builds", "two", "target", "lib", "release", ".fingerprint"), 0o755) // another app's, idle
-	if got := nextJob(running); filepath.Base(got) != "job-2.json" {
-		t.Fatalf("with a build folder free to copy from, the first build must not wait: %q", got)
-	}
-	_ = os.RemoveAll(p("builds", "two"))
-	_ = writeJSON(lastBuiltFile("one", "tools"), M{})
-	if got := nextJob(running); filepath.Base(got) != "job-2.json" {
-		t.Fatalf("a workspace that has built before must not wait: %q", got)
+	budget := cargoBudget()
+	if budget["jobs"] != budget["budget"] {
+		t.Fatalf("the one build that runs is offered the whole budget: %v", budget)
 	}
 }
 
@@ -1347,7 +1136,7 @@ func TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs(t *testing.T) {
 	if err := os.WriteFile(p("state", "running"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dispatchJob(queued, "")
+	dispatchJob(queued)
 	if !exists(queued) {
 		t.Fatal("the job left the queue though its running file could not be written")
 	}
@@ -1706,18 +1495,18 @@ func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
 	ensureHome()
 	_ = os.RemoveAll(p("queue"))
 	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
-	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "v", false); err == nil || id != "" {
+	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "v", 0); err == nil || id != "" {
 		t.Fatalf("got %q, %v", id, err)
 	}
 }
 
-// A test runner that died is settled at the next tick, also while every
-// core in the budget has a job: its workspace is not held for ever.
+// A test runner that died is settled at the next tick, also while the
+// compile lane has a job: its workspace is not held for ever.
 func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	_ = writeJSON(testingPath("job-7"), M{"id": "job-7", "repo_key": "rk", "workspace": "ws"})
-	newScheduler().dispatch([]M{{"id": "job-8"}})
+	dispatch([]M{{"id": "job-8"}})
 	if !isFile(p("jobs", "job-7", "result.json")) || exists(testingPath("job-7")) {
 		t.Fatal("the dead test runner was left holding its workspace")
 	}
@@ -1791,65 +1580,6 @@ func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
 	}
 }
 
-// Since Cargo 1.100 a build folder has no deps and no .fingerprint: each package has a folder, build/<package>,
-// holding everything compiled of it. A folder that has compiled nothing is given the lock file's registry
-// packages whole, with their times, and a folder that has compiled is given nothing.
-func TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
-	put := func(parts ...string) string {
-		path := p(parts...)
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		_ = os.Chtimes(path, old, old)
-		return path
-	}
-	from := []string{"builds", "one", "target", "app", "release"}
-	in := func(parts ...string) []string { return append(append([]string{}, from...), parts...) }
-	put(in(".cargo-lock")...)
-	put(in("build", "serde", "0a1b0a1b0a1b0a1b", "fingerprint", "lib-serde")...)
-	put(in("build", "serde", "0a1b0a1b0a1b0a1b", "out", "libserde-0a1b0a1b0a1b0a1b.rlib")...)
-	put(in("build", "serde", "77aa77aa77aa77aa", "run", "out", "made.rs")...)
-	put(in("build", "only-dash", "1212121212121212", "out", "libonly_dash-1212121212121212.rlib")...)
-	put(in("build", "own_crate", "9f9f9f9f9f9f9f9f", "fingerprint", "lib-own_crate")...)
-	put(in("build", "not_asked", "1234123412341234", "out", "libnot_asked-1234123412341234.rlib")...)
-	put(in("build", "plain")...) // a file of a package's name is not a package's folder
-	lock := put("lock", "Cargo.lock")
-	registry := "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
-	_ = os.WriteFile(lock, []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"+registry+
-		"\n[[package]]\nname = \"only-dash\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"plain\"\nversion = \"1.0.0\"\n"+registry+"\n[[package]]\nname = \"own_crate\"\nversion = \"0.1.0\"\n"), 0o644)
-	if !hasCompiled(p(from...)) || hasCompiled(p("builds", "two", "target", "app", "release")) {
-		t.Fatal("which folder has compiled was read wrongly")
-	}
-	release := p("builds", "two", "target", "app", "release")
-	seed(release, p("lock"))
-	for rel, want := range map[string]bool{
-		"build/serde/0a1b0a1b0a1b0a1b/fingerprint/lib-serde":                      true,
-		"build/serde/0a1b0a1b0a1b0a1b/out/libserde-0a1b0a1b0a1b0a1b.rlib":         true,
-		"build/serde/77aa77aa77aa77aa/run/out/made.rs":                            true,
-		"build/only-dash/1212121212121212/out/libonly_dash-1212121212121212.rlib": true,  // the lock names only-dash
-		"build/own_crate/9f9f9f9f9f9f9f9f/fingerprint/lib-own_crate":              false, // the workspace's own: no source in the lock
-		"build/not_asked/1234123412341234/out/libnot_asked-1234123412341234.rlib": false, // not in the lock at all
-		"build/plain": false, // a file, not a package's folder
-	} {
-		info, err := os.Stat(filepath.Join(release, filepath.FromSlash(rel)))
-		if (err == nil) != want {
-			t.Errorf("%s: given %v, want %v", rel, err == nil, want)
-		} else if want && !info.ModTime().Equal(old) {
-			t.Errorf("%s: its time was not kept: %v", rel, info.ModTime())
-		}
-	}
-	// The folder has compiled now (its fingerprints are there): it is Cargo's, and nothing more is put there.
-	put(in("build", "serde", "eeeeeeeeeeeeeeee", "out", "libserde-eeeeeeeeeeeeeeee.rlib")...)
-	seed(release, p("lock"))
-	if exists(filepath.Join(release, "build", "serde", "eeeeeeeeeeeeeeee")) {
-		t.Error("a build folder that had compiled something was given more")
-	}
-}
-
 // Cargo 1.100's profile folder has no deps; its lock file marks it. Its working folder, build, is still not a
 // product, and the files beside it are still the copies Cargo makes.
 func TestAProfileFolderWithoutDepsIsStillCargos(t *testing.T) {
@@ -1914,7 +1644,7 @@ func TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt(t *testing.T) {
 		_ = os.Chtimes(path, old, old)
 	}
 	plant(testingPath("t-old"), "t-old")
-	if busy := testsRunning(); busy[""] {
+	if busy := testsRunning(); busy[""] != "" {
 		t.Fatalf("an old unreadable test record no runner holds still keeps every workspace waiting: %v", busy)
 	}
 	if exists(testingPath("t-old")) || !isFile(p("state", "damaged", "tests-t-old.json")) {
@@ -1933,7 +1663,7 @@ func TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt(t *testing.T) {
 	// A fresh one is not set aside: it may be one being replaced this instant.
 	plant(testingPath("t-new"), "t-new")
 	_ = os.Chtimes(testingPath("t-new"), time.Now(), time.Now())
-	if busy := testsRunning(); !busy[""] || !exists(testingPath("t-new")) {
+	if busy := testsRunning(); busy[""] == "" || !exists(testingPath("t-new")) {
 		t.Fatal("a fresh unreadable test record was set aside")
 	}
 	// One whose runner holds the job's lock is not set aside, however old.
@@ -1943,53 +1673,8 @@ func TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt(t *testing.T) {
 		t.Fatal("could not hold the tests lock")
 	}
 	defer held.release()
-	if busy := testsRunning(); !busy[""] || !exists(testingPath("t-new")) {
+	if busy := testsRunning(); busy[""] == "" || !exists(testingPath("t-new")) {
 		t.Fatal("an unreadable test record whose runner holds its lock was set aside")
-	}
-}
-
-// The Dell review, 1.6, and the Mac on 11 October: two large first builds started a moment apart both saw the
-// memory free, since neither had used any yet, and both were started. A job beside others is admitted only if
-// its need (the most its workspace's jobs have added, or a quarter of the machine if never measured) fits in what
-// is free less what the running jobs may still take, with a fifth of the memory left over.
-func TestTwoFirstBuildsAreNotBothAdmittedOnMemoryNeitherHasUsedYet(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	saved := memoryNow
-	defer func() { memoryNow = saved }()
-	total, free := 16000.0, 12000.0
-	memoryNow = func() (float64, float64, bool) { return total, free, true }
-	queued := p("queue", "b.json")
-	_ = writeJSON(queued, M{"id": "b", "repo_key": "k", "workspace": "second"})
-	s := newScheduler()
-	running := []M{{"id": "a", "repo_key": "k", "workspace": "first"}}
-	s.began["a"] = total - free // started a moment ago at 4,000 MB in use
-	// Neither measured: a quarter each. 12,000 free - 4,000 (a may still take) - 4,000 (b) = 4,000 >= 3,200: room.
-	if !s.roomFor(queued, running) {
-		t.Fatal("two workspaces that each fit were not both admitted")
-	}
-	// Each measured at 5,000: 12,000 - 5,000 - 5,000 = 2,000 < 3,200. The second waits.
-	for _, ws := range []string{"first", "second"} {
-		_ = writeJSON(memoryFile("k", ws), M{"grew_mb": 5000.0})
-	}
-	if s.roomFor(queued, running) {
-		t.Fatal("a second large first build was admitted on memory the first had not used yet")
-	}
-	// The first has now taken its 5,000: what it may still take is nothing, and 7,000 free less 5,000 is not enough.
-	free = 7000
-	if s.roomFor(queued, running) {
-		t.Fatal("admitted with too little left")
-	}
-	// Measured small, the second fits beside it.
-	_ = writeJSON(memoryFile("k", "second"), M{"grew_mb": 1000.0})
-	if !s.roomFor(queued, running) {
-		t.Fatal("a small job was kept waiting beside a large one that had taken what it needs")
-	}
-	// A running job the broker did not start (before a restart) is counted at its whole need.
-	delete(s.began, "a")
-	free = 9000
-	if s.roomFor(queued, running) {
-		t.Fatal("a job whose start the broker does not know was counted as having taken its memory")
 	}
 }
 

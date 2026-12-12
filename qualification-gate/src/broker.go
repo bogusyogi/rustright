@@ -2,17 +2,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -101,123 +100,123 @@ func copyTree(src, dest string) error {
 	})
 }
 
-// A package Cargo.lock gives a source is not the workspace's own: a registry's or a git repository's, the same wherever it is built.
-var lockName = regexp.MustCompile(`(?m)^name = "([^"]+)"\r?\nversion = "[^"]+"\r?\nsource = `)
+// buildDir is the machine's one CARGO_BUILD_BUILD_DIR: Cargo's intermediate files for every repository and
+// workspace, so a unit compiled once is not compiled again for the next (Revision 3, RR-02). Cargo decides what is
+// fresh; each workspace keeps its own outputs in its own CARGO_TARGET_DIR.
+func buildDir() string { return p("cargo-build") }
 
-// seed gives a build folder that has compiled nothing yet the compiled crates another build folder holds, where the
-// workspace's Cargo.lock names them: copies, with their times. Cargo's own fingerprints then decide which of them
-// it uses, so a crate compiled for one workspace or app is not compiled again for the next (D4, D32). The lock file
-// is the workspace folder's, or one folder below it (a Tauri app: the frontend's folder, with src-tauri in it).
-// Everything comes from one folder: the same crate compiled in two folders is not the same file (the compiler
-// writes the folder into it), and a crate fits only the build of its dependencies it was compiled against.
-func seed(release, cwd string) {
-	names := map[string]bool{}
-	below, _ := filepath.Glob(filepath.Join(cwd, "*", "Cargo.lock"))
-	for _, lock := range append(below, filepath.Join(cwd, "Cargo.lock")) {
-		for _, m := range lockName.FindAllStringSubmatch(readText(lock), -1) {
-			names[strings.ReplaceAll(m[1], "-", "_")] = true
-		}
+// laneLock is the machine's one compile lane (RR-03): one for the user account whatever GATE_HOME a gate runs with,
+// so a second home cannot open a second lane beside the first. Same-account trust (E3, option B), not a wall.
+func laneLock() *OsLock {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		dir = os.TempDir()
 	}
-	// What of another folder the workspace's lock file names, as (area, name). Until Cargo 1.100 a folder held
-	// every crate's files side by side, named crate-hash, in deps, build and .fingerprint. Since 1.100 each
-	// package has a folder of its own, build/<package>, with everything of it inside.
-	wanted := func(other string) (out [][2]string) {
-		for _, area := range either(isDir(filepath.Join(other, ".fingerprint")), []string{".fingerprint", "build", "deps"}, []string{"build"}) {
-			entries, _ := os.ReadDir(filepath.Join(other, area))
-			for _, e := range entries {
-				name := strings.ReplaceAll(e.Name(), "-", "_")
-				i := strings.LastIndex(name, "_")
-				if (e.IsDir() && names[name]) || (i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], "lib")])) {
-					out = append(out, [2]string{area, e.Name()})
-				}
-			}
-		}
-		return out
-	}
-	// The folders of the gate's jobs that are running now. One is copied from only while Cargo's lock there can be
-	// taken: between two of its steps. A job's tests compile nothing (G11), so its folder is not counted then.
-	inUse := map[string]bool{}
-	for _, job := range runningJobs() {
-		if truthy(job["_unreadable"]) {
-			return
-		}
-		inUse[held(job)] = true
-	}
-	others, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
-	// The folder that holds the most of the crates: counted where the compiled crates are, one entry each.
-	most := func(other string) (n int) {
-		for _, it := range wanted(other) {
-			if it[0] == either(isDir(filepath.Join(other, ".fingerprint")), "deps", "build") {
-				n++
-			}
-		}
-		return n
-	}
-	sort.SliceStable(others, func(a, b int) bool { return most(others[a]) > most(others[b]) })
-	for _, other := range either(hasCompiled(release), nil, others) {
-		ws := filepath.Dir(other)
-		if other == release || !hasCompiled(other) {
-			continue
-		}
-		// Cargo writing there now for a job of the gate's (a step of the job it is copied from) is waited for, two
-		// minutes at most, rather than the folder passed over for a cold build (O1). A Cargo of no job's is not.
-		done, free, locks := cargoLocked(other)
-		ofAJob := inUse[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]
-		for wait := time.Now().Add(2 * time.Minute); !free && ofAJob && time.Now().Before(wait); done, free, locks = cargoLocked(other) {
-			time.Sleep(200 * time.Millisecond)
-		}
-		if !free || (!locks && ofAJob) {
-			continue // not from a folder Cargo is writing to now, nor from a running job's whose Cargo could not be held off
-		}
-		// A few at once (O6, 11 December): one after another, a large app's registry crates took most of a minute.
-		items, work, wg := wanted(other), make(chan [2]string), sync.WaitGroup{}
-		for n := 0; n < min(4, max(1, len(items))); n++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for it := range work {
-					_ = copyTree(filepath.Join(other, it[0], it[1]), filepath.Join(release, it[0], it[1]))
-				}
-			}()
-		}
-		for _, it := range items {
-			work <- it
-		}
-		close(work)
-		wg.Wait()
-		done()
-		return // the one that holds the most of what the workspace needs, and only that one
-	}
+	return &OsLock{path: filepath.Join(dir, "RustRight", "compile-lane.lock")}
 }
 
-// hasCompiled says whether Cargo has compiled anything in a build folder's profile folder: its fingerprints are
-// there, in .fingerprint until Cargo 1.100 and in build/<package>/<hash>/fingerprint since.
-func hasCompiled(release string) bool {
-	found, _ := filepath.Glob(filepath.Join(release, "build", "*", "*", "fingerprint"))
-	return isDir(filepath.Join(release, ".fingerprint")) || len(found) > 0
+// takeLane waits for the compile lane. A job cancelled by name, or one whose request has used its time (G16),
+// stops waiting.
+func takeLane(lane *OsLock, job M) string {
+	for !lane.acquire() {
+		if cancelAsked() {
+			return "cancelled by name while it waited for the machine's compile lane"
+		}
+		if d, ok := num(job, "deadline"); ok && now() >= d {
+			return "over-deadline: the request's time (G16) ran out while it waited for the machine's compile lane"
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return ""
 }
 
-// cargoLocked takes, as Cargo takes them, the locks Cargo keeps in a build folder (their names have changed between
-// Cargo's versions: those there are taken), so a Cargo that starts there meanwhile waits. false: Cargo holds one now.
-// The last answer says whether there was any lock to take.
-func cargoLocked(release string) (func(), bool, bool) {
-	var held []func()
-	done := func() {
-		for _, f := range held {
-			f()
-		}
+func identitiesFile() string { return p("state", "local-identities.json") }
+
+// localIdentities holds the shared build folder to cargo#12516 and #17312: Cargo names the units of a package that
+// is not from a registry or git by its name, its version and its path from the workspace's root, so two different
+// sources with all three alike would take each other's units. Each identity is recorded with the folder it is built
+// from; a second folder is refused while the first is still there. When the first is gone (renamed, retired), that
+// package's units are removed from the build folder before the new one is recorded. Run inside the compile lane.
+func localIdentities(env Env, roots []string) string {
+	known := readJSON(identitiesFile())
+	if known == nil {
+		known = M{}
 	}
-	for _, name := range []string{".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"} {
-		if path := filepath.Join(release, name); isFile(path) {
-			f, ok := lockAsCargo(path)
-			if !ok {
-				done()
-				return nil, false, true
+	changed := false
+	for _, root := range roots {
+		c := exec.Command("cargo", "metadata", "--format-version", "1", "--locked")
+		c.Dir, c.Env = root, env.list()
+		code, out, ok := capture(c, 2*time.Minute)
+		if !ok || code != 0 {
+			return "could not read the packages of " + root + " (cargo metadata --locked)"
+		}
+		var meta struct {
+			Root     string `json:"workspace_root"`
+			Packages []struct {
+				Name     string  `json:"name"`
+				Version  string  `json:"version"`
+				Manifest string  `json:"manifest_path"`
+				Source   *string `json:"source"`
+			} `json:"packages"`
+		}
+		if json.Unmarshal([]byte(out), &meta) != nil {
+			return "cargo metadata gave no package list for " + root
+		}
+		for _, pkg := range meta.Packages {
+			if pkg.Source != nil {
+				continue
 			}
-			held = append(held, f)
+			dir := realPath(filepath.Dir(pkg.Manifest))
+			rel, _ := filepath.Rel(realPath(meta.Root), dir)
+			moved, why := ownIdentity(known, pkg.Name, pkg.Name+"@"+pkg.Version+" at "+filepath.ToSlash(rel), dir)
+			if why != "" {
+				return why
+			}
+			changed = changed || moved
 		}
 	}
-	return done, true, len(held) > 0
+	if changed {
+		if err := writeJSON(identitiesFile(), known); err != nil {
+			return "could not record the local packages: " + err.Error()
+		}
+	}
+	return ""
+}
+
+// ownIdentity records that a local package identity is built from dir. Another folder that still exists is refused;
+// one that is gone has that package's units taken out of the build folder first. True when the record changed.
+func ownIdentity(known M, name, id, dir string) (bool, string) {
+	was := str(known, id)
+	if was == dir {
+		return false, ""
+	}
+	if was != "" {
+		if exists(was) {
+			return false, fmt.Sprintf("local-identity: %s is built from %s and from %s; Cargo would give both the same units in the shared build folder. Rename or version one of them", id, was, dir)
+		}
+		units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", name))
+		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", name))
+		for _, u := range append(units, more...) {
+			if err := os.RemoveAll(u); err != nil {
+				return false, fmt.Sprintf("local-identity: %s moved from %s to %s, and its old units could not be removed: %v", id, was, dir, err)
+			}
+		}
+	}
+	known[id] = dir
+	return true, ""
+}
+
+// cargoRoots are the folders of the workspace holding a Cargo.lock in the commit: each is a Cargo workspace's root.
+func cargoRoots(repo, sha, src, dir string) []string {
+	base := strings.TrimPrefix(path.Clean("/"+dir), "/")
+	names, _ := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha, "--", either(base == "", ".", base))
+	var roots []string
+	for _, name := range strings.Split(names, "\n") {
+		if path.Base(name) == "Cargo.lock" {
+			roots = append(roots, filepath.Join(src, filepath.FromSlash(path.Dir(name))))
+		}
+	}
+	return roots
 }
 
 // copyOutputs stages declared outputs and atomically swaps them into place.
@@ -333,6 +332,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if ws.TimeoutS > stepTimeoutS { // G16; a list that asks for more is refused when it is read, and here again
 		return refuse(fmt.Sprintf("over-60m: workspace %q asks for %d seconds, and no step may run longer than %d", wsID, ws.TimeoutS, stepTimeoutS))
 	}
+	if d, ok := num(job, "deadline"); ok && now() >= d {
+		return refuse("over-deadline: the request's time (G16) ran out before this workspace started")
+	}
 	if str(job, "steps_digest") != cfg.digest() {
 		return refuse("step-list-changed: the step list in force is not the " +
 			"one this job was checked under; run the gate again")
@@ -346,11 +348,11 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if err != nil {
 		return failNow("could not name the repository: " + err.Error())
 	}
-	// Each workspace has its own copy of the commit and its own fixed
-	// target folder, so two workspaces of one repository build side by side.
-	base := p("builds", rkey, "ws", wsID)
+	// One copy of the commit for the repository, kept in place so unchanged files keep their times; each workspace
+	// has its own outputs folder, and Cargo's intermediate files are the machine's one build folder (RR-02).
+	base := p("builds", rkey)
 	src := filepath.Join(base, "src")
-	target := p("builds", rkey, "target", wsID)
+	target := outputsDir(rkey, wsID)
 	// gate trim removes build folders nobody has used for weeks, under its lock, after seeing no job. A job
 	// that was started just after it looked waits here until it is done, and marks its own folder as used:
 	// trim does not take a folder away under a build (the review of 9c854ca, 1.4).
@@ -365,7 +367,12 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.
 	moved := strings.TrimSpace(readText(filepath.Join(src, ".git", "HEAD"))) != sha
-	rewritten, known, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), setupKeep(repo, sha, ws.Setup, filepath.Join(base, "setup", wsID), ws.Dir, "workspace:"+wsID))
+	var keep []string // what every workspace's setup left in the one copy stays there
+	for i := range cfg.Workspaces {
+		w := &cfg.Workspaces[i]
+		keep = append(keep, setupKeep(repo, sha, w.Setup, filepath.Join(base, "setup", w.ID), w.Dir, "workspace:"+w.ID)...)
+	}
+	rewritten, known, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), keep)
 	if err != nil {
 		return failNow("could not move the build copy to the commit: " + err.Error())
 	}
@@ -381,19 +388,12 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}
-	seed(filepath.Join(target, "release"), cwd)
-
-	tokens := os.Getenv("GATE_TOKENS")
-	budget := cargoBudget(tokens != "")
+	budget := cargoBudget()
 	jobs := strconv.Itoa(budget["jobs"].(int))
 	env := stepEnv(cfg.Env).with(
-		"CARGO_TARGET_DIR", target, "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
+		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target,
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never")
-	if tokens != "" {
-		// Cargo runs one compiler of its own and one more for each token in this job's pool.
-		env["CARGO_MAKEFLAGS"] = "--jobserver-auth=" + tokens
-	}
 	wrapper := standinPath()
 	if wrapper != "" {
 		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
@@ -409,7 +409,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, ws.TimeoutS, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
+			env.with("GATE_LANE", "setup"), jobDir, int(capFor(job, ws)), "workspace:"+wsID, cfg.context(ws.Dir), notePid,
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
 		failed = !ok
 		if ok {
@@ -441,6 +441,28 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	go sampleHostMetrics(filepath.Join(jobDir, "metrics.jsonl"), stopSample, sampleStats)
 	func() {
 		defer endLease(lease)
+		compiles := false
+		for _, step := range built {
+			compiles = compiles || step.Run
+		}
+		if !compiles || failed {
+			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
+			return
+		}
+		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
+		// before the tests, which compile nothing.
+		lane := laneLock()
+		if why := takeLane(lane, job); why != "" {
+			report = append(report, M{"name": "lane", "status": "fail", "reason": why})
+			failed = true
+			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
+			return
+		}
+		defer lane.release()
+		if why := localIdentities(env.with("GATE_LANE", "setup"), cargoRoots(repo, sha, src, ws.Dir)); why != "" {
+			report = append(report, M{"name": "identity", "status": "fail", "reason": "local-identity", "tail": why})
+			failed = true
+		}
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
 	}()
 	close(stopSample)
@@ -476,7 +498,6 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		// Tests run beside other jobs' compiles and hold no place (G11). Their threads are held to the budget, not
 		// every core, so the machine's share is not exceeded by one test run (D41; the audit of 11 December, R1).
 		testEnv := env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
-		delete(testEnv, "CARGO_MAKEFLAGS")
 		delete(testEnv, "GATE_LEASE")
 		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, func(pid int) {
 			marker["step_pid"], marker["boot"], marker["leader_start"] = pid, bootID(), leaderStart(pid)
@@ -490,6 +511,16 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	}
 	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target, "snapshot": src,
 		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.context(ws.Dir))}
+}
+
+// capFor is how long a step may still run: its workspace's cap, and never past its request's deadline (G16, RR-04).
+// Hitting it ends the step and what it started, as the cap always has.
+func capFor(job M, ws *Workspace) float64 {
+	limit := float64(ws.TimeoutS)
+	if d, ok := num(job, "deadline"); ok {
+		limit = min(limit, d-now())
+	}
+	return max(limit, 0)
 }
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
@@ -511,9 +542,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["status"] = "not-run"
 		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
-			if step.Class == "b" || step.Class == "build" { // its folder holds what that step compiled (O1)
-				markCompiled(str(job, "id"))
-			}
 		default:
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
 			if moved := copyIdentity(sha, src); moved != "" {
@@ -548,6 +576,13 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				delete(marks, stepIdentity(ws.ID, step))
 				_ = writeJSON(marksFile(base, ws.ID), marks)
 			}
+			if capFor(job, ws) < 1 {
+				entry["status"], entry["reason"] = "fail", "over-deadline"
+				entry["tail"] = "the request's time (G16) ran out before this step started"
+				report = append(report, entry)
+				failed = true
+				continue
+			}
 			if why := sealedSigner(step); why != "" {
 				entry["status"], entry["reason"], entry["tail"] = "fail", "not-the-sealed-signer", why
 				report = append(report, entry)
@@ -558,7 +593,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"] = target
 			}
-			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, float64(ws.TimeoutS), func(pid int) {
+			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), func(pid int) {
 				if bound != nil {
 					bound["root"] = pid
 					_ = writeJSON(p("leases", lease), bound)
@@ -641,11 +676,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			if ok {
-				cachePut(step.Key, step.Class, ws.ID, sha, str(job, "id"), seconds, step.Cmd, step.Inputs, step.Extra)
+				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
+					keyedCmd(step.Cmd, step.Signs, ws.OnePass), step.Inputs, step.Extra)
 				entry["status"] = "pass"
-				if step.Class == "b" || step.Class == "build" { // what its repository's other first builds wait for (O1)
-					markCompiled(str(job, "id"))
-				}
 			} else {
 				failed = true
 				entry["status"] = "fail"
@@ -747,13 +780,6 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 	}
 }
 
-// markCompiled says, once, when a job's first compile step passed (O1).
-func markCompiled(id string) {
-	if f, err := os.OpenFile(p("jobs", id, "compiled"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
-		_ = f.Close()
-	}
-}
-
 func over(id string) bool {
 	return isFile(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
 }
@@ -846,14 +872,14 @@ func stepGroup(state M) int {
 	return either(pid > 0 && str(state, "boot") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)
 }
 
-// testsRunning settles test runs whose runner died, and returns the
-// workspaces whose tests are still running.
-func testsRunning() map[string]bool {
+// testsRunning settles test runs whose runner died, and returns what the tests still running hold: their
+// workspace, and their repository's one copy at their commit ("" when a record cannot be read).
+func testsRunning() map[string]string {
 	ids, err := scanLane("testing")
 	if err != nil {
-		return map[string]bool{"": true}
+		return map[string]string{"": "?"}
 	}
-	busy := map[string]bool{}
+	busy := map[string]string{}
 	for _, id := range ids {
 		func(id string) {
 			lock := &OsLock{path: testsLock(id)}
@@ -865,12 +891,12 @@ func testsRunning() map[string]bool {
 			marker := readJSON(path)
 			if str(marker, "id") != id || str(marker, "repo_key") == "" || str(marker, "workspace") == "" {
 				if _, err := os.Lstat(path); !os.IsNotExist(err) && !(acquired && setAside(path, id, "tests")) {
-					busy[""] = true
+					busy[""] = "?"
 				}
 				return
 			}
 			if !acquired {
-				busy[held(marker)] = true
+				busy[held(marker)], busy[str(marker, "repo_key")] = "yes", str(marker, "commit")
 				return
 			}
 			if !isFile(p("jobs", id, "result.json")) {
@@ -878,7 +904,7 @@ func testsRunning() map[string]bool {
 					endGroup(pid)
 				}
 				if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
-					busy[held(marker)] = true
+					busy[held(marker)], busy[str(marker, "repo_key")] = "yes", str(marker, "commit")
 					return
 				}
 			}
@@ -888,39 +914,19 @@ func testsRunning() map[string]bool {
 	return busy
 }
 
-// nextJob is the oldest queued job whose workspace is free. A job whose
-// workspace is busy does not hold up the jobs behind it.
+// nextJob is the oldest queued job the machine's one compile lane can take (RR-03): none while a job of this gate
+// is running, and none whose workspace's tests are running or whose repository's copy is held at another commit by
+// tests. A job held that way does not hold up the jobs behind it.
 func nextJob(running []M) string {
-	busy, building := testsRunning(), map[string]bool{}
-	for _, job := range running {
-		// A job building its repository's crates for the first time holds up the repository's other first builds
-		// only until its first compile step has passed: from then they take what it compiled (O1, 11 December: they
-		// waited for its whole job, its tests included, with most cores idle).
-		busy[held(job)] = true
-		building[str(job, "repo_key")] = building[str(job, "repo_key")] || !isFile(p("jobs", str(job, "id"), "compiled"))
-		busy[""] = busy[""] || truthy(job["_unreadable"])
-	}
-	if busy[""] {
+	busy := testsRunning()
+	if len(running) > 0 || busy[""] != "" {
 		return ""
 	}
-	// A build folder that has compiled, and no job uses now. Looked for only when a first build asks (O3, 11
-	// December: every pass globbed every build folder, 7% of a core with nothing queued).
-	idle := sync.OnceValue(func() bool {
-		warm, _ := filepath.Glob(p("builds", "*", "target", "*", "release"))
-		return slices.ContainsFunc(warm, func(dir string) bool {
-			ws := filepath.Dir(dir)
-			return hasCompiled(dir) && !busy[filepath.Base(filepath.Dir(filepath.Dir(ws)))+"\x00"+filepath.Base(ws)]
-		})
-	})
 	for _, id := range namesIn(p("queue"), ".json") {
 		path := p("queue", id+".json")
 		job := readJSON(path)
 		rkey := str(job, "repo_key")
-		// A workspace's first build, when it takes crates from a registry, waits while a job of its repository
-		// builds and no build folder on the machine is free to copy from. It then starts with what that job
-		// compiled (seed): the crates they share are compiled once. From its second build on it runs beside the others.
-		first := building[rkey] && truthy(job["shares_crates"]) && !isFile(lastBuiltFile(rkey, str(job, "workspace"))) && !idle()
-		if job != nil && rkey != "" && (busy[held(job)] || first) {
+		if commit, inUse := busy[rkey]; job != nil && rkey != "" && (busy[held(job)] != "" || (inUse && commit != str(job, "commit"))) {
 			continue
 		}
 		return path
@@ -946,7 +952,7 @@ func claim(path, jobID string, state M) bool {
 	return true
 }
 
-func dispatchJob(path, tokens string) {
+func dispatchJob(path string) {
 	jobID := strings.TrimSuffix(filepath.Base(path), ".json")
 	job := jobFile(path, jobID)
 	jobDir := p("jobs", jobID)
@@ -965,7 +971,7 @@ func dispatchJob(path, tokens string) {
 	self, err := os.Executable()
 	var gone <-chan struct{}
 	if err == nil {
-		gone, err = spawnDetached([]string{self, "_runner", jobID}, append(os.Environ(), "GATE_TOKENS="+tokens))
+		gone, err = spawnDetached([]string{self, "_runner", jobID}, os.Environ())
 	}
 	if err != nil {
 		if finishJob(job, M{"status": "fail", "steps": []M{},
@@ -1088,128 +1094,37 @@ func settle() []M {
 	return alive
 }
 
-// One dispatcher for resident and one-shot operation. No CI-only scheduling rules.
-// The allowance is a sum the broker keeps: a running job has one compiler of its
-// own and the tokens the broker put in its pool, never more than the budget
-// together (D41). A job that ends, however it ends, is no longer counted.
-type scheduler struct {
-	budget int
-	pools  map[string]*jobPool
-	held   M // job: the tokens the broker gave it and has not taken back
-	turn   int
-	back   chan string        // a token claimed from this job has come back
-	asked  string             // the job a token is being claimed from
-	began  map[string]float64 // job: memory in use when it was started, MB
-}
-
-func newScheduler() *scheduler {
-	held := readJSON(p("state", "grants.json"))
-	return &scheduler{budget: budgetNow(), pools: map[string]*jobPool{}, held: either(held == nil, M{}, held), back: make(chan string, 64),
-		began: map[string]float64{}}
-}
-
-// share counts what the running jobs hold, after taking back every token
-// that lies unused, and answers what is free.
-func (s *scheduler) share(running []M) int {
-	live := map[string]bool{}
-	for _, job := range running {
-		id := str(job, "id")
-		live[id] = true
-		if _, known := s.pools[id]; !known { // running since before this broker started
-			s.pools[id], _ = openPool(id, false)
-			if _, counted := s.held[id]; s.pools[id] == nil || !counted {
-				s.held[id] = either(s.pools[id] == nil, float64(s.budget-1), 0) // no pool: its cargo counts for itself, to the whole budget
-			}
+// expireQueued ends the queued jobs whose request has used its time (G16): they never start.
+func expireQueued() {
+	for _, id := range namesIn(p("queue"), ".json") {
+		if d, ok := num(readJSON(p("queue", id+".json")), "deadline"); ok && now() >= d {
+			cancelQueued(id, "over-deadline: the request's time (G16) ran out while this job was queued; nothing ran")
 		}
 	}
-	free := s.budget
-	for id := range s.held {
-		if !live[id] {
-			if s.pools[id] != nil {
-				s.pools[id].close()
-			}
-			delete(s.pools, id)
-			delete(s.held, id)
-			delete(s.began, id)
-			s.asked = either(s.asked == id, "", s.asked)
-			continue
-		}
-		n, _ := num(s.held, id)
-		if s.pools[id] != nil {
-			n -= float64(s.pools[id].idle(int(n)))
-		}
-		s.held[id] = n
-		free -= 1 + int(n)
-	}
-	return free
 }
 
-// roomFor: may the queued job start beside those running? What it needs (memoryNeed) must fit in the memory free
-// less what each running job may still take: its need, less what memory in use has grown since it started (all of
-// its need when that is not known). A fifth of the memory stays free above that. Two first builds started a moment
-// apart are not both admitted on memory neither has used yet. It only ever delays a start: a job alone runs.
-func (s *scheduler) roomFor(q string, running []M) bool {
+// roomFor: may the queued job start? It compiles alone (RR-03), but tests may run beside it: what it was seen to
+// need (memoryNeed) must then fit in the memory free, with a fifth of the memory left above that (B2). A job with
+// nothing beside it runs.
+func roomFor(q string) bool {
 	total, free, ok := memoryNow()
-	if !ok {
+	testing, _ := scanLane("testing")
+	if !ok || len(testing) == 0 {
 		return true
 	}
 	job := readJSON(q)
-	left := free - memoryNeed(str(job, "repo_key"), str(job, "workspace"), total)
-	for _, r := range running {
-		start, known := s.began[str(r, "id")]
-		left -= max(0, memoryNeed(str(r, "repo_key"), str(r, "workspace"), total)-either(known, max(0, total-free-start), 0))
-	}
-	return left >= memoryFloor*total
+	return free-memoryNeed(str(job, "repo_key"), str(job, "workspace"), total) >= memoryFloor*total
 }
 
-func (s *scheduler) dispatch(running []M) bool {
-	was := digestOf(s.held)
-	for ; len(s.back) > 0; s.asked = "" { // a token claimed from a job is the broker's again
-		id := <-s.back
-		n, _ := num(s.held, id)
-		s.held[id] = max(n-1, 0)
+// dispatch starts the next job when the lane is free. One dispatcher for resident and one-shot operation.
+func dispatch(running []M) bool {
+	expireQueued()
+	q := nextJob(running) // asked at every pass: it also settles a test runner that died
+	if q == "" || !roomFor(q) {
+		return false
 	}
-	free, started := s.share(running), false
-	q := nextJob(running) // asked at every pass: it also settles a test runner that died, when there is no room too
-	if q != "" && free > 0 && (len(running) == 0 || s.roomFor(q, running)) {
-		id := strings.TrimSuffix(filepath.Base(q), ".json")
-		if total, free, ok := memoryNow(); ok {
-			s.began[id] = total - free
-		}
-		pool, auth := openPool(id, true)
-		if pool != nil || len(running) == 0 {
-			s.pools[id], s.held[id] = pool, either(pool == nil, float64(s.budget-1), 0)
-			free -= 1 + int(s.held[id].(float64))
-			dispatchJob(q, auth)
-			started, q = true, ""
-		}
-	}
-	// A job waits and every place is in use: the next token to come back to a job that holds some is kept for it.
-	for id, pool := range s.pools {
-		if n, _ := num(s.held, id); q != "" && free <= 0 && s.asked == "" && pool != nil && n > 0 {
-			s.asked = id
-			pool.claim(id, s.back)
-		}
-	}
-	// What is free goes to the running jobs in turn, less a place for a job that waits; unused, it is taken back at the next pass.
-	ids := []string{}
-	for id, pool := range s.pools {
-		if pool != nil {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	for keep := either(q != "", 1, 0); free > keep && len(ids) > 0; free-- {
-		id := ids[s.turn%len(ids)]
-		s.turn++
-		n, _ := num(s.held, id)
-		s.pools[id].give(1)
-		s.held[id] = n + 1
-	}
-	if digestOf(s.held) != was {
-		_ = writeJSON(p("state", "grants.json"), s.held)
-	}
-	return started
+	dispatchJob(q)
+	return true
 }
 
 func brokerServe() int {
@@ -1222,15 +1137,10 @@ func brokerServe() int {
 	defer lock.release()
 	watchStopSignals()
 	_ = writeJSON(p("state", "broker.alive"), M{"pid": os.Getpid(), "at": now()})
-	logLine("broker", fmt.Sprintf("up pid=%d budget=%d", os.Getpid(), budgetNow()))
-	scheduler := newScheduler()
+	logLine("broker", fmt.Sprintf("up pid=%d jobs=%d", os.Getpid(), budgetNow()))
 	for !stopping.Load() {
-		if !scheduler.dispatch(settle()) {
-			select { // a token given back wakes the broker at once (O2)
-			case id := <-scheduler.back:
-				scheduler.back <- id
-			case <-time.After(100 * time.Millisecond):
-			}
+		if !dispatch(settle()) {
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	// Jobs in hand keep running in their runners and write their own results.

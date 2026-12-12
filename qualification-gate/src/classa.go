@@ -576,20 +576,20 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 				entry["files"] = fmt.Sprintf("%d of %d", len(item.todo), len(item.listed))
 				done, known := readFileRecord(item.slot)
 				if !known {
-					entry["why"] = whyMissed("files", check.ID, check.Cmd, compact(item.others), item.extra)
+					entry["why"] = whyMissed("files", rkey+"/"+check.ID, check.Cmd, compact(item.others), item.extra)
 				}
 				if passed {
 					for _, pair := range item.listed {
 						done.add(pair[0], pair[1])
 					}
 					_ = writeJSON(filesPath(item.slot), done)
-					cacheNote("files", check.ID, check.Cmd, compact(item.others), item.extra)
+					cacheNote("files", rkey+"/"+check.ID, check.Cmd, compact(item.others), item.extra, got.seconds)
 				}
 			} else {
 				pinned := strings.Join(append([]string{check.Cmd}, check.Pins...), "\x00") // a changed pin is a changed command
-				entry["why"] = whyMissed("check", check.ID, pinned, item.inputs, item.extra)
+				entry["why"] = whyMissed("check", rkey+"/"+check.ID, pinned, item.inputs, item.extra)
 				if passed {
-					cachePut(item.key, "check", check.ID, sha, "", got.seconds, pinned, item.inputs, item.extra)
+					cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, pinned, item.inputs, item.extra)
 				}
 			}
 			if files := edited[check.ID]; files != nil {

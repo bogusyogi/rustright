@@ -351,7 +351,8 @@ func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 		t.Fatalf("tests must run without compile lease in test lane: %v", ws1Test)
 	}
 	if ws2B["end"].(float64) >= ws1Test["end"].(float64) {
-		t.Fatalf("ws2 build did not finish while ws1 tests were running: ws2.end=%v ws1Test.end=%v", ws2B["end"], ws1Test["end"])
+		logText, _ := os.ReadFile(filepath.Join(b.home, "logs", "broker.log"))
+		t.Fatalf("ws2 build did not finish while ws1 tests were running: ws2.end=%v ws1Test.end=%v\nbroker: %s\nr2: %v", ws2B["end"], ws1Test["end"], logText, r2)
 	}
 
 	// Cancel a running job by name, then verify gate trim works when idle.
@@ -507,7 +508,7 @@ func TestCoreAJobIsRefusedWhenTheGatesDiskIsUnderTheFloor(t *testing.T) {
 	if len(results) == 0 || len(b.ledgerEvents("step")) != 0 {
 		t.Fatalf("steps ran with the disk under the floor: %d results, %d steps", len(results), len(b.ledgerEvents("step")))
 	}
-	if built, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "target", "*", "release")); len(built) != 0 {
+	if built, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", "*", "release")); len(built) != 0 {
 		t.Fatalf("a build folder was made: %v", built)
 	}
 }

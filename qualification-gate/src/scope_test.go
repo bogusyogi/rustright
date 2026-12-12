@@ -104,7 +104,9 @@ func TestScopeSize(t *testing.T) {
 	// place back), and a cargo on the PATH that is not Cargo's own named before a request runs (rustright#1).
 	// 8,200 since 12 December: the release path (E2): each passing step with outputs names their SHA-256, a
 	// workspace answered from the store names its kept package, and `gate stored` reads them by commit.
-	const limit = 8200
+	// 8,000 since 12 December (Revision 3, RR-02 to RR-05): one build folder for the machine and one compile at a
+	// time took out the seeding of cold folders, the token pools and the first-build waits (8,188 to 7,983 lines).
+	const limit = 8000
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -146,9 +148,8 @@ func TestScopeSettings(t *testing.T) {
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE",
-		// from the broker to a job's runner: the shared token pool (5 December 2026)
-		"GATE_TOKENS"}
+		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_REPO", "GATE_RUN_ID", "GATE_TARGET_DIR", "GATE_TREE", "GATE_WORKSPACE"}
+	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the settings changed.\n got  %v\n want %v", got, want)
@@ -190,8 +191,9 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 		// capture uses tree.endAll instead of raw Process.Kill so grandchildren die too
 		"run.go kills a process": {count("run.go", "Process.Kill()"), 0},
 		// the cancel file is looked for in one place, and honoured in one
-		"run.go asks whether the job was cancelled":    {count("run.go", "if cancelAsked()"), 1},
-		"broker.go asks whether the job was cancelled": {count("broker.go", "cancelAsked()"), 1},
+		"run.go asks whether the job was cancelled": {count("run.go", "if cancelAsked()"), 1},
+		// and once more by a job waiting for the compile lane (Revision 3), before any step of it has started
+		"broker.go asks whether the job was cancelled": {count("broker.go", "cancelAsked()"), 2},
 		"the cancel file is named in one place":        {count("broker.go", "cancelFile = ") + count("classa.go", "cancelFile") + count("service.go", "cancelFile") + count("setup.go", "cancelFile"), 1},
 	} {
 		if pair[0] != pair[1] {

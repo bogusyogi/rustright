@@ -158,6 +158,10 @@ func newBox(t *testing.T) *envBox {
 		delete(b.env, clear)
 	}
 	b.env["GATE_HOME"] = b.home
+	// The compile lane is the user account's (Revision 3, RR-03), found in its cache folder: a test's gate gets a
+	// cache folder of its own, so the tests neither wait for nor hold up the gate installed on the machine. (macOS
+	// finds that folder under HOME, which the tests keep: there they take turns with it.)
+	b.env["LOCALAPPDATA"], b.env["XDG_CACHE_HOME"] = filepath.Join(tmp, "cache"), filepath.Join(tmp, "cache")
 	b.env["CARGO_HOME"] = b.cargoHome
 	b.env["CARGO_NET_OFFLINE"] = "true"
 	b.env["GATE_TEST_LEDGER"] = b.ledger

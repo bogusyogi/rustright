@@ -45,9 +45,14 @@ func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 
 func cachePath(k string) string { return p("cache", k[:2], k+".json") }
 
+// cacheSlot is where a step's last pass is described, for whyMissed and for estimates (G16). ident is canonical:
+// repository/workspace/stage:n for a workspace's step, repository/check for a check, so that two repositories' or
+// two steps' records never share a slot (RR-05).
 func cacheSlot(kind, ident string) string {
 	return p("cache", "slots", digestOf([]string{kind, ident})+".json")
 }
+
+func stepIdent(rkey, wsID, step string) string { return rkey + "/" + wsID + "/" + step }
 
 func cacheGet(k string) bool {
 	record := readJSON(cachePath(k))
@@ -57,7 +62,12 @@ func cacheGet(k string) bool {
 func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
 	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident, "job": job,
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
-	cacheNote(kind, ident, cmd, inputs, extra)
+	cacheNote(kind, ident, cmd, inputs, extra, seconds)
+}
+
+// lastSeconds is how long the step took the last time it passed, whatever its inputs were then (G16 estimates).
+func lastSeconds(kind, ident string) (float64, bool) {
+	return num(readJSON(cacheSlot(kind, ident)), "seconds")
 }
 
 // whyMissed says why a step has no stored pass, by comparing it with the
@@ -96,7 +106,7 @@ func whyMissed(kind, ident, cmd string, inputs [][2]string, extra any) string {
 
 // cacheNote records what a step last passed with, for whyMissed, without
 // storing a pass.
-func cacheNote(kind, ident, cmd string, inputs [][2]string, extra any) {
+func cacheNote(kind, ident, cmd string, inputs [][2]string, extra any, seconds float64) {
 	_ = writeJSON(cacheSlot(kind, ident), M{"cmd": cmd, "extra": digestOf(extra),
-		"inputs": sortedPairs(inputs)})
+		"inputs": sortedPairs(inputs), "seconds": round3(seconds)})
 }

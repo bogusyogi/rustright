@@ -142,20 +142,6 @@ func (l *OsLock) release() {
 	}
 }
 
-// lockAsCargo takes one of Cargo's locks as Cargo takes it (flock), so a Cargo that starts meanwhile
-// waits for it. false: Cargo holds it now, or the folder has none.
-func lockAsCargo(path string) (func(), bool) {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return nil, false
-	}
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil { // shared: two copies may read at once; Cargo, which writes, waits
-		f.Close()
-		return nil, false
-	}
-	return func() { f.Close() }, true
-}
-
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
 
 // raiseFileLimit lifts the limit on open files to what the machine allows (at most 65,536) for the gate and

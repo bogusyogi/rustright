@@ -1,0 +1,218 @@
+package main
+
+// Revision 3 (12 December 2026): one machine-wide Cargo build folder, one outputs folder per workspace, one copy of
+// the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// RR-03: one compile at a time. Nothing starts while a job of the gate runs; the oldest queued job starts otherwise.
+func TestOneCompileAtATime(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	_ = writeJSON(p("queue", "01-a.json"), M{"id": "01-a", "repo_key": "k", "workspace": "w", "commit": "c"})
+	_ = writeJSON(p("queue", "02-b.json"), M{"id": "02-b", "repo_key": "j", "workspace": "w", "commit": "c"})
+	if got := nextJob([]M{{"id": "x", "repo_key": "other", "workspace": "v"}}); got != "" {
+		t.Fatalf("a second job was started beside a running one: %s", got)
+	}
+	if got := nextJob(nil); filepath.Base(got) != "01-a.json" {
+		t.Fatalf("the lane took %q, not the oldest queued job", got)
+	}
+}
+
+// RR-02: tests read the repository's one copy and their workspace's outputs. While they run, a job of the same
+// workspace, or one that would move the copy to another commit, waits; a job of another workspace at the same
+// commit, or of another repository, does not.
+func TestTestsHoldTheirWorkspaceAndTheirRepositorysCopy(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	_ = writeJSON(testingPath("t1"), M{"id": "t1", "repo_key": "k", "workspace": "w1", "commit": "c1"})
+	_ = os.MkdirAll(p("jobs", "t1"), 0o755)
+	live := &OsLock{path: testsLock("t1")}
+	if !live.acquire() {
+		t.Fatal("could not hold the test lock")
+	}
+	defer live.release()
+	queue := func(id, ws, commit string) {
+		_ = writeJSON(p("queue", id+".json"), M{"id": id, "repo_key": "k", "workspace": ws, "commit": commit})
+	}
+	queue("01-same-ws", "w1", "c1")
+	queue("02-other-commit", "w2", "c2")
+	if got := nextJob(nil); got != "" {
+		t.Fatalf("%s started while tests held what it would change", got)
+	}
+	queue("03-same-commit", "w2", "c1")
+	if got := nextJob(nil); filepath.Base(got) != "03-same-commit.json" {
+		t.Fatalf("got %q: a workspace at the tests' own commit was held back", got)
+	}
+}
+
+// RR-03: the lane is the machine's, not the gate home's: a gate with another GATE_HOME finds it taken.
+func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	first := laneLock()
+	if !first.acquire() {
+		t.Skip("the machine's compile lane is in use now")
+	}
+	defer first.release()
+	t.Setenv("GATE_HOME", t.TempDir())
+	second := laneLock()
+	if second.path != first.path {
+		t.Fatalf("another home has another lane: %s and %s", first.path, second.path)
+	}
+	if second.acquire() {
+		second.release()
+		t.Fatal("a second gate home opened a second compile lane")
+	}
+	// A job waiting for the lane stops when its request's time is used up (G16) or it is cancelled.
+	if why := takeLane(second, M{"deadline": now() - 1}); !strings.HasPrefix(why, "over-deadline") {
+		t.Fatalf("a job waited past its deadline: %q", why)
+	}
+}
+
+// RR-02, cargo#12516: one local package identity, one source. The same folder is fine; another folder that still
+// exists is refused; when the first is gone, the package's units leave the build folder before the new one is kept.
+func TestALocalPackageIdentityHasOneSource(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	one, two := t.TempDir(), t.TempDir()
+	known := M{}
+	const id = "app@0.1.0 at ."
+	if moved, why := ownIdentity(known, "app", id, one); !moved || why != "" {
+		t.Fatalf("the first source was not recorded: %v %q", moved, why)
+	}
+	if moved, why := ownIdentity(known, "app", id, one); moved || why != "" {
+		t.Fatalf("the same source again: %v %q", moved, why)
+	}
+	if _, why := ownIdentity(known, "app", id, two); !strings.HasPrefix(why, "local-identity") || str(known, id) != one {
+		t.Fatalf("a second source of the same identity was not refused: %q", why)
+	}
+	units := filepath.Join(buildDir(), "release", "build", "app", "0123abcd")
+	other := filepath.Join(buildDir(), "release", "build", "serde", "4567ef01")
+	for _, dir := range []string{units, other} {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	_ = os.RemoveAll(one) // the first is retired
+	if moved, why := ownIdentity(known, "app", id, two); !moved || why != "" || str(known, id) != two {
+		t.Fatalf("a moved package was not taken over: %v %q", moved, why)
+	}
+	if exists(units) || !exists(other) {
+		t.Fatal("the moved package's units were not removed, or another package's were")
+	}
+}
+
+// RR-04 (G16): a request is estimated from each step's last passing time, or the longest of its stage elsewhere in
+// the repository; a step with neither is named. Every step is held to the request's deadline.
+func TestARequestIsEstimatedAndHeldToItsDeadline(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	cfg := &Config{Workspaces: []Workspace{
+		{ID: "root", TimeoutS: 3600, B: []Step{{Cmd: "cargo clippy --release"}}, Build: []Step{{Cmd: "cargo build --release"}}},
+		{ID: "engine", TimeoutS: 3600, B: []Step{{Cmd: "cargo clippy --release"}}, Build: []Step{{Cmd: "cargo build --release"}}},
+	}}
+	cacheNote("b", stepIdent("k", "root", "b:1"), "x", nil, nil, 300)
+	cacheNote("build", stepIdent("k", "root", "build:1"), "x", nil, nil, 1300)
+	cacheNote("build", stepIdent("other-repo", "engine", "build:1"), "x", nil, nil, 9999) // another repository's: not counted
+	plans := map[string][]planStep{
+		"root":   {{Name: "b:1", Class: "b", Run: true}, {Name: "build:1", Class: "build", Run: false}},
+		"engine": {{Name: "b:1", Class: "b", Run: true}, {Name: "build:1", Class: "build", Run: true}},
+	}
+	seconds, unknown := estimate("k", cfg, plans)
+	if seconds != 300+300+1300 || len(unknown) != 0 {
+		t.Fatalf("estimate %v s, never timed %v; want 1900 s, none", seconds, unknown)
+	}
+	seconds, unknown = estimate("k", cfg, map[string][]planStep{"engine": {{Name: "package:1", Class: "package", Run: true}}})
+	if seconds != 0 || len(unknown) != 1 {
+		t.Fatalf("a step never timed: %v s, %v", seconds, unknown)
+	}
+	ws := &cfg.Workspaces[0]
+	if left := capFor(M{"deadline": now() + 10}, ws); left > 10 || left < 9 {
+		t.Fatalf("a step may run %v s with 10 s of its request left", left)
+	}
+	if capFor(M{"deadline": now() - 5}, ws) != 0 || capFor(M{}, ws) != 3600 {
+		t.Fatal("the deadline was not applied")
+	}
+	// A queued job whose request's time is used up never starts.
+	_ = writeJSON(p("queue", "late.json"), M{"id": "late", "deadline": now() - 1})
+	expireQueued()
+	if exists(p("queue", "late.json")) || !strings.HasPrefix(str(readJSON(p("jobs", "late", "result.json")), "reason"), "over-deadline") {
+		t.Fatal("a queued job past its deadline stayed queued")
+	}
+}
+
+// RR-05: a step's last pass is recorded under its repository, workspace and step, so two repositories' or two
+// steps' records never answer for each other.
+func TestAMissIsExplainedFromTheSameStepOnly(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	inputs := [][2]string{{"src/lib.rs", "aaa"}}
+	cacheNote("build", stepIdent("one", "app", "build:1"), "cargo build --release", inputs, Extra{}, 12)
+	if why := whyMissed("build", stepIdent("two", "app", "build:1"), "cargo build --release", inputs, Extra{}); why != "first run of this step" {
+		t.Fatalf("another repository's record answered: %q", why)
+	}
+	if why := whyMissed("build", stepIdent("one", "app", "build:1"), keyedCmd("cargo build --release", nil, true), inputs, Extra{}); why != "its command changed" {
+		t.Fatalf("one pass turned on was not named: %q", why)
+	}
+	if s, ok := lastSeconds("build", stepIdent("one", "app", "build:1")); !ok || s != 12 {
+		t.Fatalf("the step's time was not kept: %v %v", s, ok)
+	}
+}
+
+// RR-03: a step may not clean the machine's build folder or use Cargo's unstable options; a compile may write into
+// the build folder, in the release profile only.
+func TestTheSharedBuildFolderIsTheGates(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	for cmd, refused := range map[string]bool{
+		"cargo clean":                           true,
+		"cargo clean -p app":                    true,
+		"cargo build --release -Zbuild-std":     true,
+		"cargo test --release -- -Zunstable":    false, // after "--", the test's own words
+		"cargo build --release --locked":        false,
+		"CARGO_BUILD_BUILD_DIR=/x cargo build":  true,
+		"cargo build --release --config x=1":    true,
+		"cargo build --release --target-dir /x": true,
+	} {
+		if got := cargoPolicy(cmd); (got != "") != refused {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	target := t.TempDir()
+	line := func(dir string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", dir} }
+	if why := offPolicy(line(filepath.Join(buildDir(), "release", "build", "x", "0123")), target); why != "" {
+		t.Fatalf("a compile into the build folder was refused: %s", why)
+	}
+	if why := offPolicy(line(filepath.Join(buildDir(), "debug", "build", "x", "0123")), target); why == "" {
+		t.Fatal("a debug compile into the build folder was let through")
+	}
+	if why := offPolicy(line(t.TempDir()), target); why == "" {
+		t.Fatal("a compile outside both folders was let through")
+	}
+}
+
+// B2 under one lane: a job compiles alone, but tests may run beside it; it then starts only if what its workspace was
+// seen to need fits, with a fifth of the memory left free.
+func TestAJobBesideRunningTestsIsAdmittedOnMemory(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	saved := memoryNow
+	defer func() { memoryNow = saved }()
+	memoryNow = func() (float64, float64, bool) { return 16000, 6000, true }
+	q := p("queue", "b.json")
+	_ = writeJSON(q, M{"id": "b", "repo_key": "k", "workspace": "big"})
+	_ = writeJSON(memoryFile("k", "big"), M{"grew_mb": 4000.0})
+	if !roomFor(q) {
+		t.Fatal("a job with nothing beside it was held back")
+	}
+	_ = writeJSON(testingPath("t"), M{"id": "t", "repo_key": "j", "workspace": "w"})
+	if roomFor(q) { // 6,000 - 4,000 = 2,000 < 3,200
+		t.Fatal("a large job was started beside tests on memory that is not there")
+	}
+	_ = writeJSON(memoryFile("k", "big"), M{"grew_mb": 1000.0})
+	if !roomFor(q) {
+		t.Fatal("a small job was held back beside tests")
+	}
+}

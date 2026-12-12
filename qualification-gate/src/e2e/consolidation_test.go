@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,9 +264,10 @@ func TestConsolidationTheThirdCommandSaysWhatItDidAboutCI(t *testing.T) {
 	}
 }
 
-func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
-	// Adrian, 5 December: jobs of different workspaces run together, "token based". Real cargo, two
-	// workspaces, one pool.
+// Revision 3, 12 December 2026 (RR-02, RR-03), replacing Adrian's "token based" ruling of 5 December: real Cargo, two
+// workspaces, one compile at a time on the machine with the whole budget, and one build folder for both: Cargo's
+// intermediate files are in it, and each workspace's own folder has none of them.
+func TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder(t *testing.T) {
 	requireCargo(t)
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
 	if everyCore() {
@@ -281,34 +280,19 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 	var workspaces []map[string]any
 	for _, ws := range []string{"wa", "wb"} {
 		var names, quoted []string
-		for n := 0; n < 10; n++ { // a wide phase long enough that the two jobs' wide phases meet, on any machine
+		for n := 0; n < 4; n++ {
 			names = append(names, fmt.Sprintf("k%s%d", ws, n))
 			quoted = append(quoted, fmt.Sprintf("%q", names[n]))
 		}
 		b.write(ws+"/Cargo.toml", "[workspace]\nmembers = ["+strings.Join(quoted, ", ")+"]\nresolver = \"2\"\n")
-		// One crate first and the other five on it. While a build has one crate ready it uses its own place
-		// only, so the second job has a place whenever it arrives in that second. (Cargo keeps a token for as
-		// long as it has a crate ready for it: a job that arrives while a wide build holds every place starts
-		// when it narrows.)
 		for _, name := range names {
-			needs := ""
-			if name != names[0] {
-				needs = "\n[dependencies]\n" + names[0] + " = { path = \"../" + names[0] + "\" }\n"
-			}
-			b.write(ws+"/"+name+"/Cargo.toml", "[package]\nname = \""+name+"\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"+needs)
+			b.write(ws+"/"+name+"/Cargo.toml", "[package]\nname = \""+name+"\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 			b.write(ws+"/"+name+"/src/lib.rs", "pub fn f() -> u32 {\n    1\n}\n")
 		}
 		workspaces = append(workspaces, map[string]any{"id": ws, "dir": ws, "reads": []string{ws}, "b": []string{"cargo check --workspace --offline --release"}})
 	}
-	wrapper, log := filepath.Join(b.tmp, "wrap"+exeExt), filepath.Join(b.tmp, "wrap.log")
-	raw, err := os.ReadFile(testStepBin)
-	if err != nil || os.WriteFile(wrapper, raw, 0o755) != nil {
-		t.Fatalf("the wrapper: %v", err)
-	}
-	b.writeConfig(map[string]any{"env": []string{"RUSTC_WRAPPER", "WRAPLOG"}, "checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": workspaces})
-	b.commit("two workspaces of ten crates each")
-	// a budget of two and two jobs: one compiler of its own for each, and no token to spare
-	b.env["RUSTC_WRAPPER"], b.env["WRAPLOG"] = wrapper, log
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": workspaces})
+	b.commit("two workspaces of four crates each")
 	b.env["GATE_CORE_SHARE"] = fmt.Sprint(2.01 / float64(runtime.NumCPU()))
 	b.startServices()
 	_, reply := b.runJSON("b")
@@ -324,45 +308,20 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 			t.Fatalf("a job's budget: %v", r["budget"])
 		}
 	}
-	type event struct {
-		at     float64
-		change int
-	}
-	var events []event
-	said, _ := os.ReadFile(log)
-	for _, line := range strings.Split(strings.TrimSpace(string(said)), "\n") {
-		kind, at, _ := strings.Cut(line, " ")
-		when, err := strconv.ParseFloat(at, 64)
-		if err != nil {
-			t.Fatalf("the wrapper's log: %q", line)
-		}
-		change := -1
-		if kind == "start" {
-			change = 1
-		}
-		events = append(events, event{when, change})
-	}
-	sort.Slice(events, func(i, j int) bool {
-		return events[i].at < events[j].at || (events[i].at == events[j].at && events[i].change < events[j].change)
-	})
-	now, peak := 0, 0
-	for _, e := range events {
-		if now += e.change; now > peak {
-			peak = now
-		}
-	}
-	// Twenty crates, each compiled once. Without the pools each job would run two compilers: four at once.
-	// With them: one each while both jobs run, two for the one that is left when the other has ended. Never
-	// more than the budget (D41).
-	if len(events) != 40 || peak != 2 {
-		t.Fatalf("%d starts and ends, and at most %d compilers at once; wanted 40 and 2", len(events), peak)
-	}
-	// They build side by side for most of the time either of them takes.
 	s0, e0 := results[0]["started"].(float64), results[0]["ended"].(float64)
 	s1, e1 := results[1]["started"].(float64), results[1]["ended"].(float64)
-	both, shorter := minFloat(e0, e1)-maxFloat(s0, s1), minFloat(e0-s0, e1-s1)
-	if both <= 0.5*shorter {
-		t.Fatalf("the two jobs did not build side by side: %v-%v and %v-%v", s0, e0, s1, e1)
+	if minFloat(e0, e1) > maxFloat(s0, s1) {
+		t.Fatalf("the two jobs compiled at the same time: %v-%v and %v-%v", s0, e0, s1, e1)
+	}
+	if units, _ := filepath.Glob(filepath.Join(b.home, "cargo-build", "*", "*")); len(units) == 0 {
+		t.Fatal("nothing of Cargo's is in the machine's build folder")
+	}
+	for _, ws := range []string{"wa", "wb"} {
+		for _, own := range []string{".fingerprint", "build", "deps"} {
+			if found, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", ws, "release", own)); len(found) != 0 {
+				t.Fatalf("Cargo's intermediate files are in %s's own folder: %v", ws, found)
+			}
+		}
 	}
 }
 

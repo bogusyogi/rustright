@@ -57,7 +57,8 @@ jobs:
           - {os: macos-latest, part: lab, seeds: 1-6}
           - {os: macos-latest, part: lab, seeds: 7-12}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    # G16 (Revision 3, RR-04): at most 60 minutes. The longest job of run 48868601207 took 10.8 minutes.
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -117,7 +118,7 @@ jobs:
       matrix:
         of: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash

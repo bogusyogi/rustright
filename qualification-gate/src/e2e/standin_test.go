@@ -369,7 +369,8 @@ func TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild(t *testing.T) {
 	s.ws()["tests"] = []any{"cargo test --workspace --locked --release --lib --bins --tests"}
 	s.recommit("clippy last")
 	s.startServices()
-	if first := s.build(t); first["status"] != "pass" || !exists(filepath.Join(first["target"].(string), ".rustc_info.json")) {
+	// Since Revision 3 Cargo keeps that note in the machine's build folder, not in the workspace's outputs.
+	if first := s.build(t); first["status"] != "pass" || !exists(filepath.Join(s.home, "cargo-build", ".rustc_info.json")) {
 		t.Fatalf("the first build: %v", first)
 	}
 	s.answeredFromStore(t)

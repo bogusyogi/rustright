@@ -252,10 +252,10 @@ func TestFive4dChangingTheGateInvalidatesNothing(t *testing.T) {
 	}
 }
 
-func TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps(t *testing.T) {
-	// CHANGED, by Adrian's ruling of 5 December: "why would we run them one after the other? ... It should be
-	// token based". 0.4.0 ran one workspace at a time. Now different workspaces build side by side, every
-	// compiler drawing from one shared pool of tokens, and one workspace still never has two jobs at once.
+func TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder(t *testing.T) {
+	// CHANGED again by Revision 3 (12 December 2026, RR-02/RR-03), which replaces the "token based" ruling of
+	// 5 December: one compile at a time on the machine, with the whole budget, in one shared build folder; each
+	// workspace keeps its own outputs folder; a job asked last does not wait behind another workspace's job.
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
 	if everyCore() {
 		most = 1.0
@@ -302,8 +302,8 @@ func TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps(t *te
 	}
 	aStart, aEnd, aN, a := span(func(l string) bool { return l == "ws1-b" || l == "ws1-build" }, 2)
 	bStart, bEnd, bN, bb := span(func(l string) bool { return strings.HasPrefix(l, "ws2") }, 99)
-	if aN != 2 || bN != 2 || !(aStart < bEnd && bStart < aEnd) {
-		t.Fatalf("the two workspaces did not build at the same time: ws1 %v-%v (%d steps), ws2 %v-%v (%d steps)", aStart, aEnd, aN, bStart, bEnd, bN)
+	if aN != 2 || bN != 2 || (aStart < bEnd && bStart < aEnd) {
+		t.Fatalf("the two workspaces compiled at the same time: ws1 %v-%v (%d steps), ws2 %v-%v (%d steps)", aStart, aEnd, aN, bStart, bEnd, bN)
 	}
 	// the same workspace's second job waited for its first, and reused what the first had passed
 	count := func(label string) (n int) {
@@ -317,20 +317,13 @@ func TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps(t *te
 	if after[0]["started"].(float64) < first[0]["ended"].(float64) || count("ws1-b") != 1 || count("ws1-pack") != 1 {
 		t.Fatalf("the same workspace's second job: started %v, the first ended %v; ws1-b ran %d times, ws1-pack %d", after[0]["started"], first[0]["ended"], count("ws1-b"), count("ws1-pack"))
 	}
-	// each job has a pool of its own, which the broker fills from the one budget, and a job alone may be
-	// given all of it
-	if shared, _ := first[0]["budget"].(map[string]any)["shared_pool"].(bool); !shared {
-		t.Fatalf("the job's budget: %v", first[0]["budget"])
-	}
-	pools := map[string]bool{}
+	// every step has the whole budget, no token pool, the machine's one build folder, and its workspace's own outputs
 	for _, s := range steps {
-		pool, _ := s["tokens"].(string)
-		if !strings.HasPrefix(pool, "--jobserver-auth=") || s["jobs"] != "2" {
-			t.Fatalf("a step's token pool and jobs: %v", s)
+		if s["tokens"] != "" || s["jobs"] != "2" || s["build_dir"] != filepath.Join(b.home, "cargo-build") {
+			t.Fatalf("a step's jobs, pool and build folder: %v", s)
 		}
-		pools[pool] = true
 	}
-	if len(pools) < 2 || a["target"] == bb["target"] {
-		t.Fatalf("the pools: %v; the build folders: %v and %v", pools, a["target"], bb["target"])
+	if a["target"] == bb["target"] {
+		t.Fatalf("two workspaces share an outputs folder: %v", a["target"])
 	}
 }

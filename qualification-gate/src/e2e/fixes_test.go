@@ -173,6 +173,10 @@ func TestFixesTrimRemovesOnlyWhatIsOldAndNeverWhileAJobWaits(t *testing.T) {
 			return nil
 		})
 	}
+	shared := filepath.Join(b.home, "cargo-build", "release", "build", "kept", "0123", "unit")
+	_ = os.MkdirAll(filepath.Dir(shared), 0o755)
+	_ = os.WriteFile(shared, []byte("x"), 0o644)
+	agedAMonth(t, shared)
 	b.stopServices() // so no broker takes the job that waits below
 	waiting := filepath.Join(b.home, "queue", "someone.json")
 	_ = os.WriteFile(waiting, []byte("{}"), 0o644)
@@ -183,9 +187,12 @@ func TestFixesTrimRemovesOnlyWhatIsOldAndNeverWhileAJobWaits(t *testing.T) {
 	if code, out, errOut := b.gate("trim", "--days", "14"); code != 0 {
 		t.Fatalf("gate trim of an idle home: %d %s%s", code, out, errOut)
 	}
-	copies, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "ws", "ws1"))
+	copies, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "src"))
 	if exists(job) || exists(target) || len(copies) != 0 {
 		t.Fatalf("gate trim left what was a month old: job %v, target %v, copies %v", exists(job), exists(target), copies)
+	}
+	if !exists(shared) {
+		t.Fatal("gate trim took a unit of the machine's build folder by its age (RR-02)")
 	}
 	_ = filepath.Walk(filepath.Join(b.home, "verdicts"), func(path string, info os.FileInfo, err error) error {
 		if err == nil && !info.IsDir() {
@@ -234,7 +241,7 @@ func TestFixesTrimKeepsWhatIsAnsweredFromToday(t *testing.T) {
 	if ran := b.ledgerEvents(""); len(ran) != 0 { // no check and no step ran again
 		t.Fatalf("after the trim something ran again: %v", ran)
 	}
-	packs, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "target", "ws1", "ws1-pack.out"))
+	packs, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", "ws1", "ws1-pack.out"))
 	if len(packs) != 1 {
 		t.Fatalf("the package's product after the trim: %v", packs)
 	}

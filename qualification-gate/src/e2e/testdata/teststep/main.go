@@ -515,7 +515,7 @@ func main() {
 		}
 		appendEvent(ledger, map[string]any{
 			"kind": kind, "label": label, "start": start, "end": nowSec(),
-			"jobs": os.Getenv("CARGO_BUILD_JOBS"), "tokens": os.Getenv("CARGO_MAKEFLAGS"),
+			"jobs": os.Getenv("CARGO_BUILD_JOBS"), "tokens": os.Getenv("CARGO_MAKEFLAGS"), "build_dir": os.Getenv("CARGO_BUILD_BUILD_DIR"),
 			"lease": os.Getenv("GATE_LEASE"), "lane": os.Getenv("GATE_LANE"), "target": target,
 		})
 		if strings.HasSuffix(label, "-b") && strings.Contains(string(text), "FAILB") {

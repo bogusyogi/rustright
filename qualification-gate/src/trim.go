@@ -89,13 +89,22 @@ func cmdTrim(args []string) int {
 		}
 		return nil
 	})
+	// A workspace's outputs folder nobody has built in for N days, and the repository's copy of its commit once no
+	// workspace's outputs are left. The machine's build folder is Cargo's and every workspace's: no file of it is
+	// taken by its age (RR-02). The folders of the gate before RR-02 (builds/<repo>/ws and builds/<repo>/target)
+	// are its rollback and are left alone.
 	for _, repo := range in(p("builds")) {
-		for _, ws := range in(filepath.Join(repo, "ws")) {
-			target := filepath.Join(repo, "target", filepath.Base(ws))
-			marker := filepath.Join(target, ".gate-last-built.json")
-			if (older(marker) || (!exists(marker) && older(ws))) && erase(target, os.RemoveAll) && erase(ws, os.RemoveAll) {
+		for _, out := range in(filepath.Join(repo, "out")) {
+			marker := filepath.Join(out, ".gate-last-built.json")
+			if (older(marker) || (!exists(marker) && older(out))) && erase(out, os.RemoveAll) {
 				removed++
 			}
+		}
+		if src := filepath.Join(repo, "src"); len(in(filepath.Join(repo, "out"))) == 0 && exists(src) && older(src) {
+			for _, part := range []string{"src", "index", "setup", "audit", "sync.json"} {
+				erase(filepath.Join(repo, part), os.RemoveAll)
+			}
+			removed++
 		}
 	}
 	fmt.Printf("gate: removed %d entries older than %d days\n", removed, days)

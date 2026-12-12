@@ -391,8 +391,8 @@ func readCompileLine(args []string) compileLine {
 	return c
 }
 
-// offPolicy is the release-only rule on the compiler call itself. A compile must
-// write into the gate's target folder (as the lease says), in the release profile.
+// offPolicy is the release-only rule on the compiler call itself. A compile must write into the gate's target
+// folder (as the lease says) or the machine's build folder (RR-02), in the release profile.
 func offPolicy(args []string, target string) string {
 	out := readCompileLine(args).outDir
 	if target == "" || out == "" {
@@ -400,7 +400,10 @@ func offPolicy(args []string, target string) string {
 	}
 	rel, err := filepath.Rel(realPath(target), realPath(out))
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return "this compile writes outside the gate's target folder"
+		rel, err = filepath.Rel(realPath(buildDir()), realPath(out))
+	}
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "this compile writes outside the gate's target folder and build folder"
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	if parts[0] == "release" || (len(parts) > 1 && parts[1] == "release") {

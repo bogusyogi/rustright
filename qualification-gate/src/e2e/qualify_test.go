@@ -195,8 +195,9 @@ type fileSeen struct {
 }
 
 // onDisk is every file in a target's release folder, its deps and its examples: size, time and SHA-256, read from
-// the disk, not from anything Cargo or the gate reports.
-func onDisk(target string) map[string]fileSeen {
+// the disk, not from anything Cargo or the gate reports. Since Revision 3 what the compiler writes is in the
+// machine's build folder (build), read as the target's own was.
+func onDisk(target, build string) map[string]fileSeen {
 	seen, release := map[string]fileSeen{}, filepath.Join(target, "release")
 	for _, folder := range []string{"", "deps", "examples"} {
 		entries, _ := os.ReadDir(filepath.Join(release, folder))
@@ -212,6 +213,8 @@ func onDisk(target string) map[string]fileSeen {
 	}
 	// Cargo 1.100 and later keep what the compiler writes under build/<package>/<hash>/out: read as deps was.
 	since, _ := filepath.Glob(filepath.Join(release, "build", "*", "*", "out", "*"))
+	shared, _ := filepath.Glob(filepath.Join(build, "release", "build", "*", "*", "out", "*"))
+	since = append(since, shared...)
 	for _, path := range since {
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 			raw, _ := os.ReadFile(path)
@@ -406,7 +409,7 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 		q.fail("a stray file in a build folder made the same request run again: %d %v", code, reply["status"])
 	}
 	for ws, target := range targets {
-		disk[ws] = onDisk(target)
+		disk[ws] = onDisk(target, filepath.Join(q.b.home, "cargo-build"))
 	}
 
 	own := func(value int) string { return fmt.Sprintf("const OWN: u64 = %d;\n", value) }
@@ -449,7 +452,7 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 		}
 		for ws, target := range targets {
 			before := disk[ws]
-			disk[ws] = onDisk(target)
+			disk[ws] = onDisk(target, filepath.Join(q.b.home, "cargo-build"))
 			q.checkDisk(edit.what, ws, expected[ws], before, disk[ws])
 		}
 		// The package is made again for each commit, from that commit's build: what it prints changes exactly
@@ -464,7 +467,7 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 			q.fail("%s: the same request again did not answer pass with nothing to run: %d %v", edit.what, code, reply["status"])
 		}
 		for ws, target := range targets {
-			now := onDisk(target)
+			now := onDisk(target, filepath.Join(q.b.home, "cargo-build"))
 			for rel, seen := range now {
 				if disk[ws][rel] != seen {
 					q.fail("%s: the same request again wrote %s in the %s target", edit.what, rel, ws)

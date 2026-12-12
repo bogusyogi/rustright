@@ -60,7 +60,7 @@ func setupPassedOnce(t *testing.T) (*envBox, string) {
 
 func TestSetupARemovedOutputStopsTheWholeRequestBeingReused(t *testing.T) {
 	b, builds := setupPassedOnce(t)
-	if err := os.Remove(filepath.Join(builds, "ws", "ws1", "src", "ws1", "ws-installed.txt")); err != nil {
+	if err := os.Remove(filepath.Join(builds, "src", "ws1", "ws-installed.txt")); err != nil {
 		t.Fatal(err)
 	}
 	_, reply := b.runJSON("b")
@@ -81,7 +81,7 @@ func TestSetupARemovedOutputStopsTheWholeRequestBeingReused(t *testing.T) {
 
 func TestSetupAnOutputWithOtherContentIsNotWhatWasLeft(t *testing.T) {
 	b, builds := setupPassedOnce(t)
-	path := filepath.Join(builds, "ws", "ws1", "src", "ws1", "ws-installed.txt")
+	path := filepath.Join(builds, "src", "ws1", "ws-installed.txt")
 	stamp, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestSetupThatRunsAgainForAVariableRunsOverWhatItLeft(t *testing.T) {
 	if code, reply := b.ciJSON("b"); code != 0 || reply["final"] != "pass" {
 		t.Fatalf("the first build: %v", reply)
 	}
-	found, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "ws", "ws1", "src", "ws1", "dist.txt"))
+	found, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "src", "ws1", "dist.txt"))
 	if len(found) != 1 {
 		t.Fatalf("what the setup step left: %v", found)
 	}
@@ -260,7 +260,7 @@ func TestSetupAStepWithNoOutputsIsHeldToWhatItMade(t *testing.T) {
 	if len(builds) != 1 {
 		t.Fatalf("the gate's copies: %v", builds)
 	}
-	if err := os.Remove(filepath.Join(builds[0], "ws", "ws1", "src", "ws1", "ws-installed.txt")); err != nil {
+	if err := os.Remove(filepath.Join(builds[0], "src", "ws1", "ws-installed.txt")); err != nil {
 		t.Fatal(err)
 	}
 	b.write("ws1/src.txt", "two\n")

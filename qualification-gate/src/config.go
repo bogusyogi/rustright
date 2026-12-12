@@ -703,6 +703,15 @@ func cargoPolicy(cmd string) string {
 		return "a step must not pick its own toolchain"
 	} else if strings.HasPrefix(words[1], "-") {
 		return "Cargo's options go after its subcommand, where the gate reads them (" + words[1] + ")"
+	} else if words[1] == "clean" {
+		return "a step must not clean: Cargo's build folder is the machine's, shared by every workspace (RR-02)"
+	}
+	for _, w := range words[2:] {
+		if w == "--" {
+			break
+		} else if strings.HasPrefix(w, "-Z") {
+			return "a step must not use Cargo's unstable options (" + w + ")"
+		}
 	}
 	compiles := map[string]bool{"build": true, "check": true, "clippy": true, "test": true, "bench": true,
 		"doc": true, "rustc": true, "run": true, "install": true}

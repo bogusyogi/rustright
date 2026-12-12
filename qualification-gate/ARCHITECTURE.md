@@ -221,30 +221,39 @@ A step that runs because what it reads changed is not noted.
   queued, running or testing queues behind it (`DECISIONS.md` G12). The same
   request again, same commit and stage, is answered `busy` with the job that
   holds it: the caller waits for that job, or cancels it by name.
-- **Different workspaces run side by side.** The broker starts another job
-  while there are cores in the budget and at least 20% of memory is free.
-- **The allowance is a sum the broker keeps.** The budget is 80% of the cores,
-  rounded down (D41), on the Dell and the Mac; in the cloud (a GitHub Actions
-  runner, or Linux) it is every core (the owner, 10 December 2026). Every running job has one compiler of its own, the one
-  Cargo runs without asking, and a pool of tokens (a jobserver) that only the
-  broker fills. A job's own compiler and its tokens, added up over the jobs
-  running, are never more than the budget. A job alone is given all of it.
-  - **Nothing has to be handed back.** The broker counts what it gave each job.
-    When a job ends, however it ends (finished, cancelled, its runner killed),
-    it is no longer counted, and all it held goes to the others at once.
-  - **Unused tokens move on.** At every pass the broker takes back the tokens a
-    job has lying unused and deals them out again in turn, so a job with
-    nothing to compile does not keep capacity from one that has.
-  - **Another job starts** only when a place in the budget is free, and at least
-    20% of memory is. When a job waits and the jobs running use every place,
-    the broker keeps the next token that comes back to one of them, and the
-    waiting job starts on the place that frees. So jobs of different
-    workspaces build side by side. Cargo keeps a token for as long as it has
-    a crate ready for it, so a job that arrives while a wide build holds
-    every place starts when that build narrows, not before; the machine is
-    fully used in the meantime.
-  - **Native build tools** run on their job's own place, or on the place Cargo
-    gave the build script that started them. They take no token of their own.
+- **One compile at a time on the machine** (Revision 3, 12 December 2026,
+  RR-03). The broker starts a job only when none of its own is running, and a
+  job's compile steps hold the machine's compile lane, a lock in the user
+  account's cache folder (`RustRight/compile-lane.lock`), whatever `GATE_HOME`
+  the gate runs with. Cargo runs that one build on the whole budget, 80% of
+  the cores rounded down (D41) on the Dell and the Mac, every core on a hosted
+  runner. Native build tools run inside their job's turn.
+- **One build folder for the machine, one outputs folder per workspace, one
+  copy per repository** (RR-02). `CARGO_BUILD_BUILD_DIR` is
+  `<GATE_HOME>/cargo-build` for every step, so a unit Cargo compiled for one
+  workspace or repository is fresh for the next; each workspace's
+  `CARGO_TARGET_DIR` is `<GATE_HOME>/builds/<repo>/out/<workspace>`; the
+  commit is checked out once, in `<GATE_HOME>/builds/<repo>/src`, and moved in
+  place so unchanged files keep their times. A step may not clean, set its own
+  folders or use Cargo's unstable options.
+- **One source for each local package identity** (cargo#12516). Cargo names a
+  path package's units by its name, version and path from its workspace's root.
+  Before a job compiles, inside the lane, the gate reads `cargo metadata` of
+  each Cargo workspace of the workspace and records which folder each such
+  identity is built from (`<GATE_HOME>/state/local-identities.json`). A second
+  folder is refused while the first exists; when the first is gone, that
+  package's units leave the build folder first.
+- **Tests hold what they read.** A job's tests run after its compile steps,
+  outside the lane and without a lease. While they run, the same workspace
+  takes no other job, and no job may move the repository's copy to another
+  commit. A job that would start beside running tests starts only if what its
+  workspace was seen to need fits in the free memory with 20% left (B2).
+- **A request has 60 minutes** (G16, RR-04). They run from the request's
+  start, Class A included. A request is estimated before anything is queued
+  from each step's last passing time (or the longest of its stage elsewhere in
+  the repository) and refused over 60 minutes. Every step's cap is cut to what
+  is left, a queued job past the deadline never starts, and one waiting for the
+  lane stops waiting.
 - **Checks and test runs hold no compile capacity.**
 - **Nothing is cancelled automatically.** Only `gate cancel <job>` stops a job.
 
