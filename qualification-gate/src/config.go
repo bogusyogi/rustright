@@ -677,15 +677,26 @@ func (c *Config) checkContext() error {
 	return nil
 }
 
-// resolveConfig is the step list in force for that repository and commit,
-// and where it came from. The owner's file wins over the commit's gate.json.
 // cargoPolicy is the owner's rule that only the release profile is ever
 // built, in the gate's own target folder, with the gate's share of the
 // cores. It reads a step that calls cargo directly; a step that calls
 // cargo through a script is the owner's to keep to the rule. (From GPT's
 // RustRight 0.8.0, which rewrites the command; this refuses it instead,
-// so the step list says what runs.)
+// so the step list says what runs.) Every command a step's shell line
+// chains (&&, ||, ;, |, &, a new line) is held to the rule, not only the first.
 func cargoPolicy(cmd string) string {
+	for _, sep := range []string{"&&", "||", ";", "|", "&", "\n"} {
+		cmd = strings.ReplaceAll(cmd, sep, "\x00")
+	}
+	for _, part := range strings.Split(cmd, "\x00") {
+		if why := cargoCommand(part); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+func cargoCommand(cmd string) string {
 	words := strings.Fields(cmd)
 	for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
 		name := strings.ToUpper(words[0][:strings.Index(words[0], "=")]) // NAME=value before the command

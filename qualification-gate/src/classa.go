@@ -395,7 +395,8 @@ type outcome struct {
 	logPath  string
 }
 
-func runCheck(src string, item *planItem, logDir string, env Env) outcome {
+// deadline is the request's (G16): a check is never given more time than is left of it.
+func runCheck(src string, item *planItem, logDir string, env Env, deadline float64) outcome {
 	check := item.check
 	logPath := filepath.Join(logDir, check.ID+".log")
 	remove(logPath)
@@ -438,7 +439,7 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 			takeSlot()
 			defer giveSlot()
 			log := either(len(cmds) == 1, logPath, fmt.Sprintf("%s.%d", logPath, i+1))
-			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, log, float64(check.TimeoutS), nil)
+			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, log, max(min(float64(check.TimeoutS), deadline-now()), 1), nil)
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}
@@ -482,7 +483,7 @@ func setOf(names []string) map[string]bool {
 
 // classARun runs every check that is not already satisfied, against the
 // committed files.
-func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
+func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (M, error) {
 	started := time.Now()
 	planned, err := planChecks(repo, sha, cfg)
 	if err != nil {
@@ -523,7 +524,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
-			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", ctx, nil,
+			env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", ctx, nil,
 			func() string { return setupCopyProblem(repo, sha, src, index) })
 	}
 	differs := func() []string {
@@ -546,7 +547,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			wg.Add(1)
 			go func(i int, item *planItem) {
 				defer wg.Done()
-				outcomes[i] = runCheck(src, item, logDir, env)
+				outcomes[i] = runCheck(src, item, logDir, env, deadline)
 			}(i, item)
 		}
 		wg.Wait()

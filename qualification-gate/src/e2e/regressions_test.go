@@ -213,3 +213,34 @@ func TestRegressionADeletedProgramIsBuiltAgain(t *testing.T) {
 		t.Fatalf("the program built again says %q", says())
 	}
 }
+
+// Gate boss's Savant finding, 12 December (broker.go): a later step that removes or rewrites a file an earlier step
+// with no declared outputs made took that step's evidence away but left it marked as built, so the next request
+// reused it with its product gone. The earlier step must run again.
+func TestRegressionAProductALaterStepRemovesOrRewritesIsBuiltAgain(t *testing.T) {
+	for _, later := range [][]string{{"unmade", "x.out"}, {"made", "x.out", "two"}} {
+		b := newBox(t)
+		b.write("app/a.txt", "1\n")
+		b.writeConfig(map[string]any{
+			"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+			"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")},
+				"build": []string{stepCmd("made", "x.out", "one"), stepCmd(later...)}}},
+		})
+		b.commit("two steps, one file")
+		b.startServices()
+		code, reply := b.runJSON("build")
+		if code != 0 || reply["status"] != "queued" {
+			t.Fatalf("%s: first build: %d %v", later[0], code, reply)
+		}
+		if wcode, results := b.waitJobs(reply); wcode != 0 {
+			t.Fatalf("%s: first build did not pass: %v", later[0], results)
+		}
+		code, reply = b.runJSON("build")
+		jobs, _ := reply["jobs"].([]any)
+		steps, _ := json.Marshal(jobs)
+		if code != 0 || len(jobs) != 1 || !strings.Contains(string(steps), `"build:1"`) {
+			t.Fatalf("%s: build:1's product is gone, yet it was reused: %d %v", later[0], code, reply)
+		}
+		_, _ = b.waitJobs(reply)
+	}
+}

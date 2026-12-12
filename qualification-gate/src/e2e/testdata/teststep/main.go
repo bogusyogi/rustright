@@ -335,6 +335,12 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "unmade":
+		// unmade <name>: removes a file from the step's build folder
+		if err := os.Remove(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0])); err != nil {
+			os.Exit(1)
+		}
+		return
 	case "wants":
 		// wants <name> <text>: a test that passes only if that file of the build folder says that
 		if got, _ := os.ReadFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0])); string(got) != args[1] {

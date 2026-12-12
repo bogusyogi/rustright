@@ -106,7 +106,11 @@ func TestScopeSize(t *testing.T) {
 	// workspace answered from the store names its kept package, and `gate stored` reads them by commit.
 	// 8,000 since 12 December (Revision 3, RR-02 to RR-05): one build folder for the machine and one compile at a
 	// time took out the seeding of cold folders, the token pools and the first-build waits (8,188 to 7,983 lines).
-	const limit = 8000
+	// 8,300 since 12 December: the reviewer's five reasons on 4e9939fc (7650614004) and the owner's review of that day:
+	// estimates from the longest run with setup and queue counted, the identity guard held to Cargo 1.100 and to the
+	// old source's own units, every chained command held to the Cargo rule, setup and Class A under the request's one
+	// deadline, scoped or unverifiable CI refused, and a wait that ends leaving no job unbounded (7,983 to 8,235).
+	const limit = 8300
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

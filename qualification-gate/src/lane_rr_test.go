@@ -92,21 +92,28 @@ func TestALocalPackageIdentityHasOneSource(t *testing.T) {
 		t.Fatalf("a second source of the same identity was not refused: %q", why)
 	}
 	units := filepath.Join(buildDir(), "release", "build", "app", "0123abcd")
+	registry := filepath.Join(buildDir(), "release", "build", "app", "89abcdef") // a registry crate of the same name
 	other := filepath.Join(buildDir(), "release", "build", "serde", "4567ef01")
-	for _, dir := range []string{units, other} {
-		_ = os.MkdirAll(dir, 0o755)
+	for dir, read := range map[string]string{units: filepath.Join(one, "src", "lib.rs"), registry: "/registry/app-1.0.0/src/lib.rs", other: "/registry/serde/src/lib.rs"} {
+		_ = os.MkdirAll(filepath.Join(dir, "deps"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "deps", "x.d"), []byte("x.rlib: "+read+"\n"), 0o644)
 	}
 	_ = os.RemoveAll(one) // the first is retired
 	if moved, why := ownIdentity(known, "app", id, two); !moved || why != "" || str(known, id) != two {
 		t.Fatalf("a moved package was not taken over: %v %q", moved, why)
 	}
-	if exists(units) || !exists(other) {
-		t.Fatal("the moved package's units were not removed, or another package's were")
+	if exists(units) || !exists(other) || !exists(registry) {
+		t.Fatal("the moved package's units were not removed, or another source's were (reviewer 7650614004 (2))")
+	}
+	for v, want := range map[string]bool{"cargo 1.100.1 (3acc79c0c 2026-11-05)": true, "cargo 1.97.0 (x)": false, "cargo 2.0.0": true, "": false} {
+		if cargoAtLeast(v, 100) != want {
+			t.Errorf("cargoAtLeast(%q)", v)
+		}
 	}
 }
 
-// RR-04 (G16): a request is estimated from each step's last passing time, or the longest of its stage elsewhere in
-// the repository; a step with neither is named. Every step is held to the request's deadline.
+// RR-04 (G16): a request is estimated from each step's longest time, or the longest of its stage elsewhere in the
+// repository, then on the machine; a step with none is named. Every step is held to the request's deadline.
 func TestARequestIsEstimatedAndHeldToItsDeadline(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
@@ -128,6 +135,16 @@ func TestARequestIsEstimatedAndHeldToItsDeadline(t *testing.T) {
 	seconds, unknown = estimate("k", cfg, map[string][]planStep{"engine": {{Name: "package:1", Class: "package", Run: true}}})
 	if seconds != 0 || len(unknown) != 1 {
 		t.Fatalf("a step never timed: %v s, %v", seconds, unknown)
+	}
+	// Reviewer 7650614004 (1): a run that failed or was ended at its cap counts, so a cold or killed run is not
+	// estimated at an old warm pass; a stage never timed in the repository takes the machine's longest.
+	noteSeconds("b", stepIdent("k", "root", "b:1"), 2000)
+	if seconds, _ = estimate("k", cfg, map[string][]planStep{"root": {{Name: "b:1", Class: "b", Run: true}}}); seconds != 2000 {
+		t.Fatalf("a longer failed run was not counted: %v s", seconds)
+	}
+	noteSeconds("package", stepIdent("other-repo", "app", "package:1"), 700)
+	if seconds, unknown = estimate("k", cfg, map[string][]planStep{"engine": {{Name: "package:1", Class: "package", Run: true}}}); seconds != 700 || len(unknown) != 0 {
+		t.Fatalf("the machine's longest of the stage was not used: %v s, %v", seconds, unknown)
 	}
 	ws := &cfg.Workspaces[0]
 	if left := capFor(M{"deadline": now() + 10}, ws); left > 10 || left < 9 {
@@ -175,6 +192,11 @@ func TestTheSharedBuildFolderIsTheGates(t *testing.T) {
 		"CARGO_BUILD_BUILD_DIR=/x cargo build":  true,
 		"cargo build --release --config x=1":    true,
 		"cargo build --release --target-dir /x": true,
+		"cargo build --release && cargo clean":  true, // reviewer 7650614004 (3)
+		"cargo build --release; cargo clean":    true,
+		"cargo build --release\ncargo clean":    true,
+		"cargo build --release || cargo build":  true, // the second has no --release
+		"cargo build --release && echo ok":      false,
 	} {
 		if got := cargoPolicy(cmd); (got != "") != refused {
 			t.Errorf("%s: %q", cmd, got)

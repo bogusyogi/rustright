@@ -66,7 +66,7 @@ func cmdTrim(args []string) int {
 	}
 	for _, dir := range []string{p("jobs"), p("logs"), p("artifacts"), p("cache")} {
 		for _, path := range in(dir) {
-			if dir == p("cache") {
+			if dir == p("cache") && path != p("cache", "times") { // step times bound every estimate (G16): never aged out
 				for _, file := range in(path) {
 					if older(file) && erase(file, os.Remove) {
 						removed++
@@ -89,9 +89,30 @@ func cmdTrim(args []string) int {
 		}
 		return nil
 	})
+	// The machine's build folder (Revision 3 §3): a package's units go only when Cargo is on record as neither
+	// building nor reusing that package in N days (state/unit-use.json, written from each step's Cargo log), and
+	// only with the compile lane held. A package with no record is kept: age alone takes nothing.
+	if lane := laneLock(); acquireSoon(lane) {
+		use := readJSON(unitUseFile())
+		names, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*"))
+		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*"))
+		gone := map[string]bool{}
+		for _, dir := range append(names, more...) {
+			if last, known := num(use, filepath.Base(dir)); known && last < float64(cutoff.Unix()) && erase(dir, os.RemoveAll) {
+				gone[filepath.Base(dir)] = true
+				removed++
+			}
+		}
+		for name := range gone {
+			delete(use, name)
+		}
+		if len(gone) > 0 {
+			_ = writeJSON(unitUseFile(), use)
+		}
+		lane.release()
+	}
 	// A workspace's outputs folder nobody has built in for N days, and the repository's copy of its commit once no
-	// workspace's outputs are left. The machine's build folder is Cargo's and every workspace's: no file of it is
-	// taken by its age (RR-02). The folders of the gate before RR-02 (builds/<repo>/ws and builds/<repo>/target)
+	// workspace's outputs are left. The folders of the gate before RR-02 (builds/<repo>/ws and builds/<repo>/target)
 	// are its rollback and are left alone.
 	for _, repo := range in(p("builds")) {
 		for _, out := range in(filepath.Join(repo, "out")) {

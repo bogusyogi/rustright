@@ -1,0 +1,123 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// Reviewer 7650614004 (5) and the owner's review of 12 December: setup and Class A run under the request's one
+// deadline. A setup step that would start after it is not started; a check is given only what is left.
+func TestSetupAndClassAAreHeldToTheRequestsDeadline(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "hi\n")
+	sha := r.commit()
+	ran := filepath.Join(t.TempDir(), "ran")
+	steps := []Step{{Cmd: "echo one > " + filepath.ToSlash(ran)}, {Cmd: "echo two > " + filepath.ToSlash(ran)}}
+	left := []float64{30, 0} // the second step finds the deadline passed
+	calls := 0
+	report, ok := setupRun(r.dir, sha, steps, r.dir, t.TempDir(), stepEnv(nil), t.TempDir(), func() float64 {
+		calls++
+		return left[min(calls-1, 1)]
+	}, "checks", Context{}, nil, nil)
+	if ok || len(report) != 2 || report[1]["reason"] != "over-deadline" {
+		t.Fatalf("setup past its deadline: ok=%v %v", ok, report)
+	}
+	if !strings.Contains(readText(ran), "one") {
+		t.Fatal("the first setup step did not run")
+	}
+	// A check with an hour of its own and one second of the request left is ended at that second.
+	sleep := "sleep 5"
+	if runtime.GOOS == "windows" {
+		sleep = "ping -n 6 127.0.0.1 > NUL"
+	}
+	item := &planItem{check: &Check{ID: "slow", Cmd: sleep, TimeoutS: 3600}, mode: "whole"}
+	if got := runCheck(t.TempDir(), item, t.TempDir(), stepEnv(nil), now()+1); !got.timedOut {
+		t.Fatalf("a check outlived its request's deadline: %+v", got)
+	}
+}
+
+// The owner's review of 12 December (4) and IF-1: CI qualifies the whole repository, and is started only where the
+// gate can verify that the repository is public.
+func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write(".github/workflows/ci.yml", "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n")
+	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
+	sha := r.commit()
+	if got := ciRefused(r.dir, sha, []string{"main"}); got == nil || !strings.Contains(str(got, "error"), "whole repository") {
+		t.Fatalf("a request for one workspace was sent to CI: %v", got)
+	}
+	if why := ciStartable(r.dir, sha); !strings.Contains(why, "GitHub repository") {
+		t.Fatalf("CI with no GitHub origin: %q", why)
+	}
+	if rec := ciDispatch(r.dir, sha, "", []string{"main"}); rec.Status != "refused" {
+		t.Fatalf("a dispatch for one workspace: %+v", rec)
+	}
+	if rec := ciDispatch(r.dir, sha, "", nil); rec.Status != "refused" || !strings.Contains(rec.Reason, "public") {
+		t.Fatalf("a dispatch with no GitHub origin: %+v", rec)
+	}
+}
+
+// Reviewer 7650614004 (2): a workspace below its Cargo workspace's root is guarded by that root, not skipped.
+func TestAWorkspaceBelowItsCargoRootIsGuarded(t *testing.T) {
+	r := newRepo(t)
+	r.write("Cargo.lock", "# root\n")
+	r.write("crates/app/src.txt", "x\n")
+	sha := r.commit()
+	src := t.TempDir()
+	if roots := cargoRoots(r.dir, sha, src, "crates/app"); len(roots) != 1 || roots[0] != src {
+		t.Fatalf("roots of a nested workspace: %v", roots)
+	}
+	if roots := cargoRoots(r.dir, sha, src, "."); len(roots) != 1 {
+		t.Fatalf("roots at the top: %v", roots)
+	}
+}
+
+// Reviewer 7650614004 (1): the work already queued or running counts toward a new request's estimate, since one
+// compile runs at a time.
+func TestQueuedWorkCountsTowardANewRequestsEstimate(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	if queuedSeconds() != 0 {
+		t.Fatal("an empty queue has work in it")
+	}
+	_ = writeJSON(p("queue", "a.json"), M{"id": "a", "estimate": 600})
+	_ = os.MkdirAll(p("state", "running"), 0o755)
+	_ = writeJSON(p("state", "running", "b.json"), M{})
+	_ = writeJSON(p("jobs", "b", "job.json"), M{"id": "b", "estimate": 300})
+	if got := queuedSeconds(); got != 900 {
+		t.Fatalf("queued and running work: %v s, want 900", got)
+	}
+}
+
+// Reviewer 7650614004 (5) and Revision 3 §3: the build folder is trimmed, but only of packages Cargo is on record as
+// not building or reusing in N days; a package with no record, however old its files, is kept.
+func TestTrimTakesOnlyUnitsOnRecordAsUnused(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	unit := func(name string) string {
+		dir := filepath.Join(buildDir(), "release", "build", name, "0123")
+		_ = os.MkdirAll(dir, 0o755)
+		return dir
+	}
+	stale, used, unknown := unit("stale"), unit("used"), unit("unknown")
+	noteUse(cargoSeen{fresh: map[string]bool{"used v1.0.0": true}, compiled: []string{"stale v0.1.0"}})
+	use := readJSON(unitUseFile())
+	use["stale"] = now() - 30*86400
+	_ = writeJSON(unitUseFile(), use)
+	if code := cmdTrim([]string{"--days", "14"}); code != 0 {
+		t.Fatalf("trim: %d", code)
+	}
+	if exists(stale) || !exists(used) || !exists(unknown) {
+		t.Fatalf("trim took the wrong units: stale %v, used %v, unknown %v", exists(stale), exists(used), exists(unknown))
+	}
+	if _, kept := readJSON(unitUseFile())["stale"]; kept {
+		t.Fatal("the record of a trimmed package stayed")
+	}
+}

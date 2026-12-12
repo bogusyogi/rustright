@@ -94,6 +94,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
 	})
 	b.commit("red class a")
+	b.git("remote", "add", "origin", "https://github.com/example/app.git") // CI starts only where public is verifiable
 
 	// Standalone `dispatch` subcommand MUST NOT exist.
 	dcode, _, _ := b.gate("dispatch")
@@ -134,15 +135,24 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	sha := b.commit("green ci")
 	tree := b.git("rev-parse", "HEAD^{tree}")
 	code, reply = b.ciJSON("ci")
-	if code != 0 || reply["final"] != "pass" || reply["to"] != "ci" {
+	if code != 0 || reply["final"] != "dispatched" || reply["to"] != "ci" {
 		t.Fatalf("expected green --to ci dispatch, got %d %v", code, reply)
 	}
 	disp, _ := reply["dispatch"].(map[string]any)
 	if disp["status"] != "dispatched" || disp["commit"] != sha || disp["tree"] != tree {
 		t.Fatalf("unexpected dispatch record: %v", disp)
 	}
+	runs := func() (lines []string) { // the visibility checks before it are gh api calls, not starts
+		raw, _ := os.ReadFile(ghLog)
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if strings.HasPrefix(line, "workflow run") {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
 	ghCalls, _ := os.ReadFile(ghLog)
-	lines := strings.Split(strings.TrimSpace(string(ghCalls)), "\n")
+	lines := runs()
 	if len(lines) != 1 || !strings.Contains(lines[0], "expected_sha="+sha) || !strings.Contains(lines[0], "expected_tree="+tree) {
 		t.Fatalf("unexpected gh calls: %q", string(ghCalls))
 	}
@@ -157,7 +167,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 		t.Fatalf("expected reused dispatch on duplicate --to ci, got %v", disp2)
 	}
 	ghCalls2, _ := os.ReadFile(ghLog)
-	if len(strings.Split(strings.TrimSpace(string(ghCalls2)), "\n")) != 1 {
+	if len(runs()) != 1 {
 		t.Fatalf("duplicate --to ci double-dispatched gh: %q", string(ghCalls2))
 	}
 
@@ -187,9 +197,10 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
 	})
 	svcSHA := bSvc.commit("resident ci dispatch")
+	bSvc.git("remote", "add", "origin", "https://github.com/example/app.git")
 	bSvc.startServices()
 	code, svcReply := bSvc.runJSON("ci")
-	if code != 0 || svcReply["status"] != "pass" || svcReply["to"] != "ci" {
+	if code != 0 || svcReply["status"] != "dispatched" || svcReply["to"] != "ci" {
 		t.Fatalf("resident gate run --to ci failed: code=%d reply=%v", code, svcReply)
 	}
 	svcDisp, _ := svcReply["dispatch"].(map[string]any)

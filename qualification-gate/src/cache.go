@@ -63,6 +63,28 @@ func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, i
 	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident, "job": job,
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
 	cacheNote(kind, ident, cmd, inputs, extra, seconds)
+	noteSeconds(kind, ident, seconds)
+}
+
+// noteSeconds keeps the longest a step has run, whether it passed, failed or was ended at its cap, and the longest
+// of its stage on the machine (G16, RR-04): an estimate made from them is never a warm pass's time alone.
+func noteSeconds(kind, ident string, seconds float64) {
+	for _, key := range []string{kind + "/" + ident, kind} {
+		path := p("cache", "times", digestOf([]string{key})+".json")
+		if worst, _ := num(readJSON(path), "seconds"); seconds > worst {
+			_ = writeJSON(path, M{"seconds": round3(seconds)})
+		}
+	}
+}
+
+// stepSeconds is what a step is estimated at: the longest it has run, or its last pass if that is longer. With
+// ident empty, the longest any step of that stage has run on the machine.
+func stepSeconds(kind, ident string) (float64, bool) {
+	worst, ok := num(readJSON(p("cache", "times", digestOf([]string{strings.TrimSuffix(kind+"/"+ident, "/")})+".json")), "seconds")
+	if last, known := lastSeconds(kind, ident); known && ident != "" {
+		return max(worst, last), true
+	}
+	return worst, ok
 }
 
 // lastSeconds is how long the step took the last time it passed, whatever its inputs were then (G16 estimates).

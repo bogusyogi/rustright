@@ -1349,8 +1349,8 @@
   "file": "service.go",
   "changes": [
    {
-    "old": "\t\tlock.Lock()",
-    "new": "\t\tif !lock.TryLock() { return M{\"status\": \"busy\"} }"
+    "old": "\t\t\tlock.Lock()",
+    "new": "\t\t\tif !lock.TryLock() { return M{\"status\": \"busy\"} }"
    }
   ],
   "where": "e2e",

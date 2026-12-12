@@ -304,43 +304,71 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline float64) (string, error) {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, estimate float64) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
-		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "deadline": deadline})
+		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "deadline": deadline,
+		"estimate": estimate})
 	return either(err == nil, id, ""), err
 }
 
-// estimate is what a request's steps still to run are expected to take (G16, RR-04): each step's last passing
-// time, or, for a step never timed, the longest time on record of a step of its stage in the repository's other
-// workspaces. Steps with neither are named; the request's deadline is then what bounds them.
+// estimate is what a request's steps still to run are expected to take (G16, RR-04), setup included: each step's
+// longest time on record, failed and ended runs counted; for a step never timed, the longest of its stage in the
+// repository's other workspaces, then on the machine. Steps with none of these are named, and bounded by the
+// request's deadline alone (an empty home must be able to make its first record).
 func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, []string) {
 	total, unknown := 0.0, []string{}
-	for wsID, steps := range plans {
-		for _, step := range steps {
-			if !step.Run {
-				continue
-			}
-			if s, ok := lastSeconds(step.Class, stepIdent(rkey, wsID, step.Name)); ok {
-				total += s
-				continue
-			}
-			like, found := 0.0, false
-			for _, w := range cfg.Workspaces {
-				for n := range w.steps(step.Class) {
-					if s, ok := lastSeconds(step.Class, stepIdent(rkey, w.ID, stepName(step.Class, n))); ok {
-						like, found = max(like, s), true
-					}
+	guess := func(class, wsID, name string) {
+		if s, ok := stepSeconds(class, stepIdent(rkey, wsID, name)); ok {
+			total += s
+			return
+		}
+		like, found := 0.0, false
+		for i := range cfg.Workspaces {
+			for n := range cfg.Workspaces[i].steps(class) {
+				if s, ok := stepSeconds(class, stepIdent(rkey, cfg.Workspaces[i].ID, stepName(class, n))); ok {
+					like, found = max(like, s), true
 				}
 			}
-			total += like
-			if !found {
-				unknown = append(unknown, wsID+" "+step.Name)
+		}
+		if !found {
+			like, found = stepSeconds(class, "")
+		}
+		if total += like; !found {
+			unknown = append(unknown, wsID+" "+name)
+		}
+	}
+	for wsID, steps := range plans {
+		for i := range cfg.Workspaces {
+			if cfg.Workspaces[i].ID == wsID {
+				for n := range cfg.Workspaces[i].Setup {
+					guess("setup", wsID, stepName("setup", n))
+				}
+			}
+		}
+		for _, step := range steps {
+			if step.Run {
+				guess(step.Class, wsID, step.Name)
 			}
 		}
 	}
 	sort.Strings(unknown)
 	return total, unknown
+}
+
+// queuedSeconds is what the jobs already queued or running are estimated at: one compile runs at a time, so a new
+// request waits behind them (G16, RR-04).
+func queuedSeconds() float64 {
+	total := 0.0
+	for _, id := range namesIn(p("queue"), ".json") {
+		s, _ := num(readJSON(p("queue", id+".json")), "estimate")
+		total += s
+	}
+	for _, id := range namesIn(p("state", "running"), ".json") {
+		s, _ := num(readJSON(p("jobs", id, "job.json")), "estimate")
+		total += s
+	}
+	return total
 }
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
@@ -449,7 +477,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		return stop("could not name the repository", err)
 	}
 	logDir := p("logs", "checks", rkey, sha[:12])
-	classA, err := classARun(repo, sha, cfg, rkey, logDir)
+	classA, err := classARun(repo, sha, cfg, rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return stop("could not move the check copy to the commit", err)
 	}
@@ -522,16 +550,21 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	deadline := started + stepTimeoutS
 	if len(todo) > 0 {
 		seconds, unknown := estimate(rkey, cfg, plans)
-		out["estimate"] = M{"seconds": round3(seconds), "spent": round3(now() - started), "never_timed": unknown, "deadline": deadline}
-		if now()-started+seconds > stepTimeoutS {
+		waiting := queuedSeconds()
+		out["estimate"] = M{"seconds": round3(seconds), "queued_ahead": round3(waiting), "spent": round3(now() - started),
+			"never_timed": unknown, "deadline": deadline}
+		// Work never timed on this machine (an empty home's first build) is named in never_timed and admitted: the
+		// request's one deadline still bounds it, ending a queued job and a running step alike (G16).
+		if now()-started+waiting+seconds > stepTimeoutS {
 			out["status"] = "refused"
-			out["error"] = fmt.Sprintf("over-60m: this request is estimated at %.0f s after %.0f s already spent, over the %d s any request may take (G16); nothing was queued",
-				seconds, now()-started, stepTimeoutS)
+			out["error"] = fmt.Sprintf("over-60m: this request is estimated at %.0f s, behind %.0f s of queued work, after %.0f s already spent, over the %d s any request may take (G16); nothing was queued",
+				seconds, waiting, now()-started, stepTimeoutS)
 			return out
 		}
 	}
 	for _, item := range todo {
-		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, deadline)
+		part, _ := estimate(rkey, cfg, map[string][]planStep{item.ws: plans[item.ws]})
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, deadline, part)
 		if err != nil {
 			return stop("could not queue the job", err)
 		}

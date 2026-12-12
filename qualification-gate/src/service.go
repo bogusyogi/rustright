@@ -76,13 +76,15 @@ func dispatchRequest(req M) M {
 			return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 		}
 		workspaces := stringsOf(req["workspaces"])
-		if refused := ciRefused(path, str(req, "commit")); wantCI && refused != nil {
+		if refused := ciRefused(path, str(req, "commit"), workspaces); wantCI && refused != nil {
 			return refused
 		}
-		lock := lockFor(path)
-		lock.Lock()
-		reply := pipelineRun(path, execTo, workspaces, str(req, "commit"))
-		lock.Unlock()
+		reply := func() M { // released even if the run panics: a lock left held would stop every later request here
+			lock := lockFor(path)
+			lock.Lock()
+			defer lock.Unlock()
+			return pipelineRun(path, execTo, workspaces, str(req, "commit"))
+		}()
 		if !wantCI {
 			return reply
 		}
@@ -102,15 +104,30 @@ func finishServiceCI(reply M, workspaces []string, req M) M {
 		}
 		waitS, ok := num(req, "timeout")
 		deadline, allPassed, results := time.Now().Add(time.Duration(either(ok && waitS > 0, int(waitS), 600))*time.Second), true, []M{}
-		for _, j := range objs(reply["jobs"]) {
+		jobs := objs(reply["jobs"])
+		for i, j := range jobs {
 			for jid := str(j, "job"); ; time.Sleep(150 * time.Millisecond) {
 				if res := readJSON(p("jobs", jid, "result.json")); res != nil && over(jid) {
 					results, allPassed = append(results, res), allPassed && str(res, "status") == "pass"
 					break
 				}
 				if stopping.Load() || time.Now().After(deadline) {
-					reply["status"] = "timeout"
-					return reply
+					// Only the asker's wait ended. The jobs go on, each bounded by its own request deadline (G16), and
+					// the answer says so: it is not a failure, not an end and never a pass.
+					var ids []string
+					for _, rest := range jobs[i:] {
+						if res := readJSON(p("jobs", str(rest, "job"), "result.json")); res != nil && over(str(rest, "job")) {
+							results = append(results, res) // finished meanwhile: its result is given, not "running"
+						} else {
+							ids = append(ids, str(rest, "job"))
+						}
+					}
+					bounded, unbounded := splitByDeadline(ids, jobDeadline)
+					for _, id := range unbounded {
+						stopUnbounded(id)
+					}
+					reply["job_results"] = results
+					return stillRunning(reply, bounded, unbounded)
 				}
 			}
 		}
@@ -123,7 +140,51 @@ func finishServiceCI(reply M, workspaces []string, req M) M {
 	}
 	if status == "pass" {
 		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", workspaces)
-		reply["dispatch"], reply["status"] = disp, either(disp.Status == "dispatched", "pass", disp.Status)
+		reply["dispatch"], reply["status"] = disp, disp.Status
+		if disp.Status == "dispatched" {
+			reply["reason"] = "CI was started and its conclusion has not been observed: this is not a pass (run id " + disp.RunID + ")"
+		}
+	}
+	return reply
+}
+
+// jobDeadline is the request deadline a job carries (G16): in the queue while it waits, in its job record once started.
+func jobDeadline(id string) (float64, bool) {
+	if d, ok := num(readJSON(p("queue", id+".json")), "deadline"); ok {
+		return d, true
+	}
+	return num(readJSON(p("jobs", id, "job.json")), "deadline")
+}
+
+// splitByDeadline sorts jobs into those that carry a deadline (id and deadline) and those that carry none.
+func splitByDeadline(ids []string, deadlineOf func(string) (float64, bool)) ([]M, []string) {
+	bounded, unbounded := []M{}, []string{}
+	for _, id := range ids {
+		if d, ok := deadlineOf(id); ok {
+			bounded = append(bounded, M{"job": id, "deadline": d})
+		} else {
+			unbounded = append(unbounded, id)
+		}
+	}
+	return bounded, unbounded
+}
+
+// stopUnbounded ends a job that has no deadline, by the existing cancellation: out of the queue if it waits, a
+// cancel file if it runs. With no deadline nothing else would end it, so it is not left running.
+func stopUnbounded(id string) {
+	if !cancelQueued(id, "cancelled: it carried no deadline and its asker stopped waiting") && isDir(p("jobs", id)) {
+		_ = os.WriteFile(p("jobs", id, "cancel"), nil, 0o644)
+	}
+}
+
+// stillRunning is the answer when the wait ended before the jobs did. "running" is not a failure and not a pass;
+// ask again with `gate status` or the job ids, never submit again.
+func stillRunning(reply M, bounded []M, cancelled []string) M {
+	reply["status"], reply["running_jobs"], reply["cancelled_jobs"] = "running", bounded, cancelled
+	reply["reason"] = "the wait ended while jobs were still running; each ends by its own deadline (deadline is in running_jobs); " +
+		"ask for their ids, do not submit again"
+	if len(cancelled) > 0 {
+		reply["reason"] = str(reply, "reason") + "; jobs with no deadline were cancelled (cancelled_jobs)"
 	}
 	return reply
 }

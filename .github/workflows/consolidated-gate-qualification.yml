@@ -1,8 +1,8 @@
 name: Consolidated Gate qualification
 # Started only by the gate's third command, `gate ci . --to ci`, after Class A and the local build passed for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
-# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. Each job runs Class A
-# again here, through the gate, before anything else of the commit is built.
+# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. No hosted job runs
+# Class A: hygiene is done before dispatch. Each job checks the commit and tree it was given, then tests and qualifies.
 #
 # The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
 # repositories, which is how it is known to build exactly what it should), and every mutation. Each is dealt over
@@ -85,15 +85,11 @@ jobs:
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
           echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
           echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
-      # The one thing built before Class A: the gate itself, which runs Class A. From here on a step runs only
-      # if every step before it passed, so nothing is tested or built for a commit that failed Class A.
-      # gate.json at the root: Class A, then the gate's own compile, then the unit tests.
-      - name: Class A, the gate's own compile and the unit tests, through the gate
+      # No hygiene here: Class A passed on the machine that asked, before this run was dispatched, and the step
+      # above holds this job to that exact tree. Hosted jobs keep source identity, native tests and qualification.
+      - name: The gate's unit tests (native, the same packages gate.json's build step tests)
         if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to package --commit "${{ inputs.expected_sha }}"
-      - name: Class A, through the gate
-        if: ${{ !(matrix.part == 'tests' && startsWith(matrix.of, '1/')) }}
-        run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to check --commit "${{ inputs.expected_sha }}"
+        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       - name: This machine's part of the end-to-end tests, with real Cargo
@@ -136,15 +132,13 @@ jobs:
         with:
           toolchain: '1.100.1'
           components: clippy, rustfmt
-      - name: Class A and the gate's own compile, through the gate, before anything else (its tests run in the Qualify jobs)
+      - name: The commit the gate passed, and no other
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ inputs.expected_sha }}"
           test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
-          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
-          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to b --commit "${{ inputs.expected_sha }}"
       - name: Break each fix of this part in a copy of the source and expect its tests to fail
         working-directory: qualification-gate/src
         run: go run ./selfcheck mutations --part ${{ matrix.of }}

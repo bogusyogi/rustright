@@ -1495,7 +1495,7 @@ func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
 	ensureHome()
 	_ = os.RemoveAll(p("queue"))
 	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
-	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "v", 0); err == nil || id != "" {
+	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "v", 0, 0); err == nil || id != "" {
 		t.Fatalf("got %q, %v", id, err)
 	}
 }
@@ -1849,7 +1849,7 @@ func TestAPerFileChecksBatchesRunAtOnce(t *testing.T) {
 	}
 	cmd := `touch r.$$; sleep 0.5; ls r.* | wc -l > c.$$; rm r.$$; true`
 	item := &planItem{check: &Check{ID: "per-file", Cmd: cmd, TimeoutS: 60}, mode: "files", todo: todo}
-	if got := runCheck(src, item, t.TempDir(), stepEnv(nil)); got.code != 0 {
+	if got := runCheck(src, item, t.TempDir(), stepEnv(nil), now()+stepTimeoutS); got.code != 0 {
 		t.Fatalf("the check: %+v", got)
 	}
 	counts, _ := filepath.Glob(filepath.Join(src, "c.*"))

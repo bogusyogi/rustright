@@ -412,11 +412,11 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 	b.git("remote", "add", "origin", "https://github.com/example/app.git")
 	b.startServices()
 	done := make(chan string, 9)
-	for n := 0; n < 9; n++ {
-		go func(id string) {
-			_, out, _ := b.gate("run", "--to", "ci", "--workspace", id, "--timeout", "120")
+	for n := 0; n < 9; n++ { // CI qualifies the whole repository (IF-1): nine callers ask for the same request
+		go func() {
+			_, out, _ := b.gate("run", "--to", "ci", "--timeout", "120")
 			done <- out
-		}(fmt.Sprintf("w%d", n))
+		}()
 	}
 	waitFor(t, "eight jobs queued or running", func() bool { // as many as the service has places
 		queued, _ := filepath.Glob(filepath.Join(b.home, "queue", "*.json"))
@@ -431,16 +431,31 @@ func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) 
 			t.Fatalf("the check request beside nine waiting on CI: %d", code)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("nine requests waiting on CI left the service answering nothing else")
+		_, status, _ := b.gate("status")
+		var got []string
+		for len(done) > 0 {
+			got = append(got, <-done)
+		}
+		_ = os.Remove(hold)
+		log, _ := os.ReadFile(filepath.Join(b.home, "logs", "gate.log"))
+		reqs, _ := filepath.Glob(filepath.Join(b.home, "requests", "*"))
+		t.Fatalf("nine requests waiting on CI left the service answering nothing else\nstatus: %s\nanswered: %q\nservice log:\n%s\nrequest files: %v", status, got, log, reqs)
 	}
 	_ = os.Remove(hold)
 	var outs []string
 	for n := 0; n < 9; n++ { // every one answered: one CI start for the commit, the others told it is under way
 		outs = append(outs, <-done)
 	}
-	for _, out := range outs {
-		if !strings.Contains(out, "CI: dispatched") && !strings.Contains(out, "CI: pending") {
+	started := 0
+	for _, out := range outs { // one starts CI for the commit; the same request again is refused as busy (Revision 3 §3)
+		switch {
+		case strings.Contains(out, "CI: dispatched") || strings.Contains(out, "CI: pending"):
+			started++
+		case !strings.Contains(out, "already has job"):
 			t.Fatalf("a request waiting on CI was not answered: %s", out)
 		}
+	}
+	if started != 1 {
+		t.Fatalf("%d of nine identical requests started CI, want 1:\n%s", started, strings.Join(outs, "\n---\n"))
 	}
 }

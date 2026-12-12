@@ -122,11 +122,19 @@ func ciStartable(repo, sha string) string {
 	if len(missing) > 0 {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it lacks %s", wf, strings.Join(missing, ", "))
 	}
+	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
+		return "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one"
+	}
 	return ""
 }
 
-// ciRefused is the reply for a `--to ci` request whose CI could not be started, or nil.
-func ciRefused(path, rev string) M {
+// ciRefused is the reply for a `--to ci` request whose CI could not be started, or nil. CI qualifies the whole
+// repository: a request for some of its workspaces is refused before anything runs (IF-1: scope is never widened,
+// and a part is never sent as the whole).
+func ciRefused(path, rev string, workspaces []string) M {
+	if len(workspaces) > 0 {
+		return M{"status": "refused", "to": "ci", "jobs": []M{}, "error": "CI qualifies the whole repository: drop --workspace, or ask for --to build"}
+	}
 	repo, err := toplevel(path)
 	if err != nil {
 		return nil
@@ -156,8 +164,13 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	if err != nil {
 		return DispatchRecord{Status: "fail", Commit: sha, Tree: tree, Reason: err.Error(), WrittenAt: now()}
 	}
+	if len(workspaces) > 0 { // the whole repository or nothing (IF-1)
+		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "CI qualifies the whole repository, not some of its workspaces"}
+	}
 	slug := ""
-	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); githubSlug.MatchString(origin) {
+	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
+		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"}
+	} else {
 		slug = githubSlug.FindStringSubmatch(origin)[1]
 		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
 			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(),

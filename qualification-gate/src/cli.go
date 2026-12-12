@@ -354,11 +354,11 @@ func cmdRun(args []string) int {
 	}
 	a.show(reply, printRun)
 	switch str(reply, "status") {
-	case "pass", "queued":
+	case "pass", "queued", "dispatched": // dispatched: CI started; its hosted conclusion is not a pass here
 		return exitOK
 	case "class-a-failed", "fail", "refused", "pending":
 		return exitFailed
-	case "timeout":
+	case "timeout", "running": // running: the wait ended, the jobs go on to their deadline
 		return exitTimeout
 	}
 	return exitUsage
@@ -604,7 +604,7 @@ func cmdCI(args []string) int {
 	}
 	watchStopSignals() // before Class A: a check this process has running is ended with it
 	endOnStop = true
-	if refused := ciRefused(pathArg(a.pos), a.one("commit", "")); wantCI && refused != nil {
+	if refused := ciRefused(pathArg(a.pos), a.one("commit", ""), a.val["workspace"]); wantCI && refused != nil {
 		if a.flag["json"] {
 			refused["final"] = "refused"
 			printJSON(refused)
@@ -640,6 +640,7 @@ func cmdCI(args []string) int {
 				reply["status"] = disp.Status
 				return final(exitFailed, disp.Status)
 			}
+			return final(exitOK, "dispatched") // CI started: its hosted conclusion is not a pass here
 		}
 		return final(exitOK, "pass")
 	case "class-a-failed":
@@ -698,6 +699,7 @@ func cmdCI(args []string) int {
 			reply["status"] = disp.Status
 			return final(exitFailed, disp.Status)
 		}
+		return final(exitOK, "dispatched")
 	}
 	return final(worst, either(worst == exitOK, "pass", "fail"))
 }

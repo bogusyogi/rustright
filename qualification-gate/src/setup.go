@@ -126,7 +126,7 @@ func setupKeys(repo, sha string, steps []Step, ownerID string, ctx Context) ([]s
 
 // setupRun returns (report, ok). It stops at the first failing step.
 func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, logDir string,
-	timeoutS int, ownerID string, ctx Context, onStart func(int), verifyCopy func() string) ([]M, bool) {
+	capS func() float64, ownerID string, ctx Context, onStart func(int), verifyCopy func() string) ([]M, bool) {
 	report := []M{}
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	reads, _ := setupKeys(repo, sha, steps, ownerID, Context{})
@@ -144,10 +144,15 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			continue
 		}
 		remove(mark)
+		limit := capS()
+		if limit < 1 { // the cap is read before each step, so setup ends at the request's deadline (G16, RR-04)
+			return append(report, M{"name": name, "cmd": step.Cmd, "status": "fail", "reason": "over-deadline",
+				"tail": "the request's time (G16) ran out before this setup step started"}), false
+		}
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
 		before := untracked(cwd)
-		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, float64(timeoutS), onStart)
+		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit, onStart)
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		problem := ""
 		if code == 0 {

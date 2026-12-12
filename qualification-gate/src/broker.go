@@ -144,6 +144,13 @@ func localIdentities(env Env, roots []string) string {
 	}
 	changed := false
 	for _, root := range roots {
+		// Below Cargo 1.100 a unit is not one folder, so a moved package's units cannot be taken out alone, and a
+		// path unit checked by mtime could be taken from the other source: the shared folder is refused there.
+		v := exec.Command("cargo", "--version")
+		v.Dir, v.Env = root, env.list()
+		if code, out, ok := capture(v, time.Minute); !ok || code != 0 || !cargoAtLeast(out, 100) {
+			return "local-identity: the shared build folder needs Cargo 1.100 or later; " + root + " has " + either(strings.TrimSpace(out) != "", strings.TrimSpace(out), "no answer from cargo --version")
+		}
 		c := exec.Command("cargo", "metadata", "--format-version", "1", "--locked")
 		c.Dir, c.Env = root, env.list()
 		code, out, ok := capture(c, 2*time.Minute)
@@ -194,9 +201,14 @@ func ownIdentity(known M, name, id, dir string) (bool, string) {
 		if exists(was) {
 			return false, fmt.Sprintf("local-identity: %s is built from %s and from %s; Cargo would give both the same units in the shared build folder. Rename or version one of them", id, was, dir)
 		}
-		units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", name))
-		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", name))
+		// Only the units built from the old folder: Cargo 1.100 keeps each in build/<name>/<hash>, and its dep-info
+		// names the source files it read. A registry crate or another version of that name is left alone.
+		units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", name, "*"))
+		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", name, "*"))
 		for _, u := range append(units, more...) {
+			if !unitReads(u, was) {
+				continue
+			}
 			if err := os.RemoveAll(u); err != nil {
 				return false, fmt.Sprintf("local-identity: %s moved from %s to %s, and its old units could not be removed: %v", id, was, dir, err)
 			}
@@ -204,6 +216,28 @@ func ownIdentity(known M, name, id, dir string) (bool, string) {
 	}
 	known[id] = dir
 	return true, ""
+}
+
+// cargoAtLeast: does `cargo --version` say at least 1.minor?
+func cargoAtLeast(version string, minor int) bool {
+	var major, got int
+	_, err := fmt.Sscanf(strings.TrimPrefix(strings.TrimSpace(version), "cargo "), "%d.%d", &major, &got)
+	return err == nil && (major > 1 || major == 1 && got >= minor)
+}
+
+// unitReads: does a unit's dep-info (*.d) name a file under dir?
+func unitReads(unit, dir string) bool {
+	found := false
+	_ = filepath.WalkDir(unit, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".d") {
+			if raw, err := os.ReadFile(path); err == nil && strings.Contains(filepath.ToSlash(string(raw)), filepath.ToSlash(dir)+"/") {
+				found = true
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
 }
 
 // cargoRoots are the folders of the workspace holding a Cargo.lock in the commit: each is a Cargo workspace's root.
@@ -214,6 +248,15 @@ func cargoRoots(repo, sha, src, dir string) []string {
 	for _, name := range strings.Split(names, "\n") {
 		if path.Base(name) == "Cargo.lock" {
 			roots = append(roots, filepath.Join(src, filepath.FromSlash(path.Dir(name))))
+		}
+	}
+	for d := base; len(roots) == 0 && d != "" && d != "."; { // a workspace below its Cargo workspace's root
+		d = path.Dir(d)
+		if _, ok := readCommitFile(repo, sha, path.Join(d, "Cargo.lock")); ok {
+			roots = append(roots, filepath.Join(src, filepath.FromSlash(d)))
+		}
+		if d == "." || d == "/" {
+			break
 		}
 	}
 	return roots
@@ -409,8 +452,13 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, int(capFor(job, ws)), "workspace:"+wsID, cfg.context(ws.Dir), notePid,
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
+		for _, entry := range report {
+			if s, timed := num(entry, "seconds"); timed {
+				noteSeconds("setup", stepIdent(str(job, "repo_key"), wsID, str(entry, "name")), s)
+			}
+		}
 		failed = !ok
 		if ok {
 			if problem := setupCopyProblem(repo, sha, src, filepath.Join(base, "index")); problem != "" {
@@ -650,6 +698,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				files, owners = either(files == nil, M{}, files), either(owners == nil, M{}, owners)
 				for rel := range files { // a record of Cargo's working files, from an older gate, goes; so does what is gone
 					if _, there := after[rel]; !there {
+						if was := str(owners, rel); was != "" && was != step.Name {
+							delete(last, was) // the step that made it is no longer built here: its file is gone
+						}
 						delete(files, rel)
 						delete(owners, rel)
 					}
@@ -664,6 +715,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 								delete(last, other.Name)
 							}
 						}
+					}
+					if was := str(owners, rel); was != "" && was != step.Name {
+						delete(last, was) // a file another step made, rewritten here: that step's build is gone
 					}
 					files[rel], owners[rel] = v, step.Name
 				}
@@ -681,6 +735,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "pass"
 			} else {
 				failed = true
+				noteSeconds(step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), seconds) // G16: a failed or ended run counts
 				entry["status"] = "fail"
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
