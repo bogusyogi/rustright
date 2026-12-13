@@ -165,3 +165,14 @@ starts after that). Each of the five is held by its own test in `src/e2e`.
   `lab` runs it on all three.
 - It does not test hostile code. A step that sets out to deceive the gate is
   outside the three purposes.
+
+## Finding the time in a run
+
+CI retains one `lab-<OS>-<seeds>` artifact per lab job. Use `--report <path>` to get the same JSON locally. Read `windows` in order. Group by Seed and Event, including event 0 for the first build. One event may have several comparisons, an interrupted request and its retry. Side distinguishes cargo, gate and repeat. A repeat is timed separately from the gate total. All window durations are milliseconds.
+
+* Millis includes lab bookkeeping and any intentional HarnessWaitMillis after a cancellation. A resident submission ends when the gate replies. A one-shot submission waits for completion. Requests preserves each reply, including the Class A measurement when present.
+* Jobs show queue time from creation to dispatch, start and end relative to the window and commands by name and status. Missing queue or Class A data is null. BusyMillis counts overlapping job intervals once. A queued job can wait while another runs. Command durations, Git time and Class A can overlap. Never add these to BusyMillis.
+* Git maps top-level Git command names to starts, exits and cumulative milliseconds inside Git, from Git Trace2. This excludes launch overhead and nested children as separate counts. ReferenceGitWallMillis includes the reference checkout's Git launches. ReferenceCommandMillis covers its actual build and test commands. A killed Git process may have no exit. Raw traces stay in the synthetic lab and are removed after parsing. CI uploads only the report.
+* Compare ordinary edits first on the same seed on both hosts. Inspect cancellation, kill and failed admission separately because the gate deliberately does extra work. The lab checks correctness under faults. Its elapsed totals cannot predict a product build.
+
+The goal is less than five minutes of active test time while preserving the full qualification suite. Report runner wait separately. A timeout is a safety limit and conveys no performance result.

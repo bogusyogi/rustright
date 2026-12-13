@@ -534,12 +534,17 @@ func (l *lab) stopped(how string) {
 	var statuses []string
 	for _, job := range ids {
 		res := l.result(job, 120)
+		if l.timing {
+			l.interrupted = append(l.interrupted, res)
+		}
 		statuses = append(statuses, str(res, "status"))
 		if res["steps"] != nil { // a job that ended before the stop reached it has passed: what it handed on counts
 			ended = append(ended, res)
 		}
 	}
+	waitStart := time.Now()
 	time.Sleep(1500 * time.Millisecond)
+	l.wait = time.Since(waitStart)
 	if left := l.alive(since); len(left) > 0 {
 		l.found("process-left", "after the job was %s these compiles were still running: %v", how, left)
 	}

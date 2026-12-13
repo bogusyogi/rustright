@@ -118,7 +118,14 @@ jobs:
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
         if: ${{ matrix.part == 'lab' }}
-        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --seeds "${{ matrix.seeds }}" --events 10 --work "$RUNNER_TEMP/lab"
+        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --seeds "${{ matrix.seeds }}" --events 10 --work "$RUNNER_TEMP/lab" --report "$RUNNER_TEMP/lab-timings.json"
+      - name: Keep the sanitized request timings for each lab shard
+        if: ${{ always() && matrix.part == 'lab' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lab-${{ runner.os }}-${{ matrix.seeds }}
+          path: ${{ runner.temp }}/lab-timings.json
+          if-no-files-found: error
 
   mutation:
     # Every mutation, on six machines at once: each breaks one fix in a copy of the source and expects the tests

@@ -190,6 +190,11 @@ type lab struct {
 	step                      int
 	procs                     []*exec.Cmd
 	bad                       map[string]bool
+	timing, repeating         bool
+	pending                   []submission
+	timings                   []*window
+	interrupted               []map[string]any
+	wait                      time.Duration
 	resident                  bool
 }
 
@@ -212,7 +217,7 @@ func (l *lab) env(more ...string) []string {
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(name)
-		if name == "" || clean[upper] || strings.HasPrefix(upper, "CARGO_PROFILE_") {
+		if name == "" || l.timing && upper == "GIT_TRACE2_PARENT_SID" || clean[upper] || strings.HasPrefix(upper, "CARGO_PROFILE_") {
 			continue
 		}
 		if runtime.GOOS == "windows" {
@@ -252,7 +257,7 @@ func (l *lab) genv(more ...string) []string {
 	for k, v := range l.noise {
 		more = append(more, k, v)
 	}
-	return l.env(more...)
+	return l.env(append(more, l.traceEnv("gate")...)...)
 }
 
 // Each seed owns a fresh home. Pin the same real checker the workflow built
@@ -525,20 +530,26 @@ func printed(program string) string {
 func (l *lab) referee(sha string) map[string]units {
 	started, out := time.Now(), map[string]units{}
 	ref := l.ref
+	trace := l.traceEnv("cargo")
+	var commandSeconds float64
 	if _, err := os.Stat(ref); err != nil {
-		must(l.env(), "", "git", "clone", "-q", l.repo, ref)
+		must(l.env(trace...), "", "git", "clone", "-q", l.repo, ref)
 	}
-	must(l.env(), ref, "git", "fetch", "-q", "--tags", "origin")
-	must(l.env(), ref, "git", "checkout", "-q", "--detach", sha)
+	must(l.env(trace...), ref, "git", "fetch", "-q", "--tags", "origin")
+	must(l.env(trace...), ref, "git", "checkout", "-q", "--detach", sha)
+	gitSeconds := time.Since(started).Seconds()
 	shared := l.refBuild()
 	prior := snap(shared)
 	for _, space := range l.spaces {
 		target := filepath.Join(l.refTarget, space.ID)
 		before := snap(target)
-		env := l.env("CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", shared)
+		env := l.env(append(trace, "CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", shared)...)
 		for _, stage := range space.all {
 			for _, cmd := range stage {
-				if d := shell(env, filepath.Join(ref, space.Dir), cmd); d.code != 0 {
+				begin := time.Now()
+				d := shell(env, filepath.Join(ref, space.Dir), cmd)
+				commandSeconds += time.Since(begin).Seconds()
+				if d.code != 0 {
 					panic(labBroke{fmt.Sprintf("the referee's own step failed: %s\n%s%s", cmd, tail(d.out, 3000), tail(d.err, 3000))})
 				}
 			}
@@ -546,7 +557,13 @@ func (l *lab) referee(sha string) map[string]units {
 		out[space.ID] = wrote(before, snap(target))
 	}
 	out[sharedUnits] = wrote(prior, snap(shared))
-	l.refS += time.Since(started).Seconds()
+	elapsed := time.Since(started).Seconds()
+	l.refS += elapsed
+	if l.timing {
+		w := l.record("cargo", started, elapsed)
+		w.ReferenceGitWallMillis = milliseconds(gitSeconds)
+		w.ReferenceCommandMillis = milliseconds(commandSeconds)
+	}
 	return out
 }
 
@@ -635,8 +652,11 @@ func (l *lab) submit(sha, to, workspace string) (done, map[string]any) {
 	if workspace != "" {
 		args = append(args, "--workspace", workspace)
 	}
+	start := time.Now()
 	d := run(l.genv(), "", args...)
-	return d, replyOf(d)
+	reply := replyOf(d)
+	l.submitted(start, reply)
+	return d, reply
 }
 
 func (l *lab) result(job string, seconds int) map[string]any {
@@ -681,8 +701,10 @@ func (l *lab) ask(sha string) answer {
 		}
 	} else {
 		known := l.jobNames()
+		start := time.Now()
 		d = run(l.genv(), "", l.gate, "ci", l.repo, "--to", "package", "--commit", sha, "--json")
 		reply = replyOf(d)
+		l.submitted(start, reply)
 		var fresh []string
 		for name := range l.jobNames() {
 			if !known[name] {
@@ -716,6 +738,22 @@ func stepsOf(job map[string]any) (out []map[string]any) {
 func (l *lab) seen(d done, reply map[string]any, jobs []map[string]any, before map[string]map[string]stamp, since int64, started time.Time) answer {
 	seconds := time.Since(started).Seconds()
 	l.gateS += seconds
+	if l.timing {
+		side := "gate"
+		if l.repeating {
+			side = "repeat"
+		}
+		w := l.record(side, started, seconds)
+		w.Requests, l.pending = l.pending, nil
+		w.HarnessWaitMillis, l.wait = milliseconds(l.wait.Seconds()), 0
+		if l.interrupted != nil {
+			jobsForTiming := l.interrupted
+			l.interrupted = nil
+			w.jobs(l.home, jobsForTiming)
+		} else {
+			w.jobs(l.home, jobs)
+		}
+	}
 	if classA, ok := reply["class_a"].(map[string]any); ok {
 		s, _ := classA["seconds"].(float64)
 		l.classS += s
@@ -972,7 +1010,9 @@ func (l *lab) again(sha string) answer {
 	// Plain Cargo is not asked twice, so the repeat's seconds are kept apart from the gate's: the side by side
 	// compares one request with one build.
 	gateS, stepS, jobS, classS := l.gateS, l.stepS, l.jobS, l.classS
+	l.repeating = true
 	got := l.ask(sha)
+	l.repeating = false
 	l.repeatS += l.gateS - gateS
 	l.gateS, l.stepS, l.jobS, l.classS = gateS, stepS, jobS, classS
 	if !got.ok {
@@ -1103,12 +1143,21 @@ func main() {
 	var findings []finding
 	var broke []string
 	var table []map[string]any
+	var timings []*window
 	for s := from; s <= to; s++ {
 		l := newLab(s, *gate, *work, src, *count, *only)
 		l.standard = *standard
+		l.timing = *report != ""
 		if b := l.run(); b != "" {
 			broke = append(broke, b)
 			fmt.Println("  THE LAB BROKE: " + b)
+		}
+		if l.timing {
+			if err := l.finishTiming(); err != nil {
+				fmt.Println("timing:", err)
+				broke = append(broke, err.Error())
+			}
+			timings = append(timings, l.timings...)
 		}
 		findings = append(findings, l.findings...)
 		table = append(table, map[string]any{"seed": s, "findings": len(l.findings), "most_at_once": l.peak, "budget": l.budget,
@@ -1144,8 +1193,14 @@ func main() {
 		fmt.Printf("seed %d step %d [%s] %s: %s\n", f.Seed, f.Step, f.Event, f.Kind, f.Detail)
 	}
 	if *report != "" {
-		raw, _ := json.MarshalIndent(map[string]any{"seeds": table, "findings": findings, "broke": broke}, "", " ")
-		_ = os.WriteFile(*report, raw, 0o644)
+		raw, err := json.MarshalIndent(map[string]any{"seeds": table, "findings": findings, "broke": broke, "windows": timings, "os": runtime.GOOS, "commit": os.Getenv("GITHUB_SHA")}, "", " ")
+		if err == nil {
+			err = os.WriteFile(*report, raw, 0o644)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lab report:", err)
+			os.Exit(2)
+		}
 	}
 	if len(broke) > 0 {
 		os.Exit(2)
