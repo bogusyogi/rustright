@@ -145,7 +145,10 @@ func TestScopeSize(t *testing.T) {
 	// 9,170 since 13 December, Gate boss: Class A's check lane a lease bound to the check (never the lane variable),
 	// and workspace inputs: another workspace's stored outputs declared, ordered after their producer, copied in
 	// verified with a rightkit.gate-inputs/1 manifest, and keying the tests that use them (8,960 to 9,166).
-	const limit = 9170
+	// 9,230 since 13 December, G16 (Gate boss): a CI run lives no longer than the request that started it; its
+	// record carries that request's original deadline and the service cancels the run, verified as its own, that is
+	// still going then (9,166 to 9,219).
+	const limit = 9230
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

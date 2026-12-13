@@ -82,9 +82,50 @@ type DispatchRecord struct {
 	Reason     string   `json:"reason,omitempty"`
 	Tail       string   `json:"tail,omitempty"`
 	// WorkflowRunID is the run GitHub's dispatch answer named; Binding is the ref that binds it to RunID (B3).
-	WorkflowRunID int64   `json:"workflow_run_id,omitempty"`
-	Binding       string  `json:"binding,omitempty"`
-	WrittenAt     float64 `json:"written_at"`
+	WorkflowRunID int64  `json:"workflow_run_id,omitempty"`
+	Binding       string `json:"binding,omitempty"`
+	// G16 (Gate boss, 13 December): the run lives no longer than the request that started it. Deadline is that
+	// request's original deadline, never moved by a later ask; Ended says how the run ended, as the service saw it.
+	Slug      string  `json:"repo_slug,omitempty"`
+	Deadline  float64 `json:"deadline,omitempty"`
+	Ended     string  `json:"ended,omitempty"`
+	WrittenAt float64 `json:"written_at"`
+}
+
+// replyDeadline is the request's one deadline, as its reply carries it (0: none).
+func replyDeadline(reply M) float64 { d, _ := num(reply, "deadline"); return d }
+
+// watchDispatches holds each CI run the gate started to the deadline of the request that started it (G16, Gate
+// boss 13 December): the resident service reads every run it bound and has not seen end, and cancels the one run,
+// verified as the record's own (its id and commit), that is still going at that deadline. A run it cannot read,
+// or one that is not the record's, is left alone: nothing is cancelled on a guess.
+func watchDispatches() {
+	records, _ := filepath.Glob(p("dispatches", "*", "*", "*.json"))
+	for _, path := range records {
+		var rec DispatchRecord
+		if !readJSONInto(path, &rec) || rec.Status != "dispatched" || rec.WorkflowRunID <= 0 || rec.Binding == "" || rec.Ended != "" || rec.Deadline <= 0 || rec.Slug == "" {
+			continue
+		}
+		run := fmt.Sprintf("repos/%s/actions/runs/%d", rec.Slug, rec.WorkflowRunID)
+		out, code, ok := ghCall(30*time.Second, "api", run, "--jq", `[.status, .head_sha, .conclusion // ""] | join(" ")`)
+		fields := strings.Fields(out)
+		if !ok || code != 0 || len(fields) < 2 || fields[1] != rec.Commit {
+			continue
+		}
+		switch {
+		case fields[0] == "completed":
+			rec.Ended = strings.TrimSpace("completed " + strings.Join(fields[2:], " "))
+		case now() >= rec.Deadline:
+			if _, code, ok := ghCall(30*time.Second, "api", "-X", "POST", run+"/cancel"); !ok || code != 0 {
+				continue // asked again at the next round
+			}
+			rec.Ended = "cancelled: still running at its request's deadline (G16)"
+		default:
+			continue
+		}
+		rec.WrittenAt = now()
+		_ = writeJSON(path, rec)
+	}
 }
 
 // ghAPIVersion is the REST version whose dispatch answer names the run it started (workflow_run_id).
@@ -225,7 +266,7 @@ func ciRefused(path, rev string, workspaces []string) M {
 	return nil
 }
 
-func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
+func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) DispatchRecord {
 	rkey, err := repoKey(repo)
 	if err != nil {
 		return DispatchRecord{Status: "fail", Commit: sha, Reason: fmt.Sprintf("could not name repository: %v", err), WrittenAt: now()}
@@ -278,7 +319,11 @@ func ciDispatch(repo, sha, tree string, workspaces []string) DispatchRecord {
 	}
 	runID := newID()
 	logPath := p("logs", "dispatch", rkey, sha[:min(len(sha), 12)], runID+".log")
-	rec := DispatchRecord{Status: "pending", RunID: runID, Commit: sha, Tree: tree, Workflow: wf, Ref: ref, Workspaces: workspaces, Log: logPath, WrittenAt: now()}
+	if deadline <= now() { // nothing is started for a request that has no time left (G16)
+		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "the request's deadline has passed: CI is not started"}
+	}
+	rec := DispatchRecord{Status: "pending", RunID: runID, Commit: sha, Tree: tree, Workflow: wf, Ref: ref, Workspaces: workspaces, Log: logPath, WrittenAt: now(),
+		Slug: slug, Deadline: deadline}
 	if err := writeJSON(recordPath, rec); err != nil {
 		rec.Status, rec.Reason = "fail", "could not persist pending dispatch record: "+err.Error()
 		return rec

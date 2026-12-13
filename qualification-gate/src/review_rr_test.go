@@ -79,10 +79,10 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 	if got := ciRefused(r.dir, sha, []string{"main"}); got == nil || !strings.Contains(str(got, "error"), "whole repository") {
 		t.Fatalf("a request for one workspace was sent to CI: %v", got)
 	}
-	if rec := ciDispatch(r.dir, sha, "", []string{"main"}); rec.Status != "refused" {
+	if rec := ciDispatch(r.dir, sha, "", []string{"main"}, now()+600); rec.Status != "refused" {
 		t.Fatalf("a dispatch for one workspace: %+v", rec)
 	}
-	if rec := ciDispatch(r.dir, sha, "", nil); rec.Status != "refused" || !strings.Contains(rec.Reason, "public") {
+	if rec := ciDispatch(r.dir, sha, "", nil, now()+600); rec.Status != "refused" || !strings.Contains(rec.Reason, "public") {
 		t.Fatalf("a dispatch with no GitHub origin: %+v", rec)
 	}
 }

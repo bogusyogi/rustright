@@ -657,7 +657,7 @@ func cmdCI(args []string) int {
 	switch str(reply, "status") {
 	case "pass":
 		if wantCI {
-			disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
+			disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
 			reply["dispatch"] = disp
 			sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
 			if disp.Status != "dispatched" {
@@ -716,7 +716,7 @@ func cmdCI(args []string) int {
 		return final(exitTimeout, "timeout")
 	}
 	if worst == exitOK && wantCI {
-		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
+		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
 		reply["dispatch"] = disp
 		sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
 		if disp.Status != "dispatched" {

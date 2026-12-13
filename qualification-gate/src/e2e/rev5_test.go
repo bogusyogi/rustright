@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
@@ -326,6 +327,56 @@ func TestRev5ACIRunThatCannotBeBoundIsNeverDispatchedTwice(t *testing.T) {
 			if tc.flag == "gh-ref-exists" && strings.Count(string(raw), "/git/refs") != round+1 { // only its binding, again
 				t.Fatalf("%s, round %d: the binding was not written again: %s", tc.flag, round, raw)
 			}
+		}
+	}
+}
+
+// G16 (Gate boss, 13 December): a CI run lives no longer than the request that started it. The resident service
+// reads the run it bound; still going at the request's original deadline, that run, its own, is cancelled; one
+// that is not the record's (another commit) is left alone; a run that ended is recorded as ended.
+func TestRev5ACIRunStillGoingAtItsRequestsDeadlineIsCancelled(t *testing.T) {
+	b := newBox(t)
+	mockDir, ghLog := b.installMockGH()
+	b.write("app/a.txt", "1\n")
+	b.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+	})
+	sha := b.commit("a run that outlives its request")
+	b.git("remote", "add", "origin", "https://github.com/example/app.git")
+	code, reply := b.ciJSON("ci")
+	disp, _ := reply["dispatch"].(map[string]any)
+	if code != 0 || disp["status"] != "dispatched" || disp["deadline"] == nil {
+		t.Fatalf("the dispatch: %d %v", code, reply)
+	}
+	records, _ := filepath.Glob(filepath.Join(b.home, "dispatches", "*", sha, "*.json"))
+	if len(records) != 1 {
+		t.Fatalf("the dispatch record: %v", records)
+	}
+	rec := readJSONFile(t, records[0])
+	rec["deadline"] = 1.0 // the request's time is over
+	raw, _ := json.Marshal(rec)
+	_ = os.WriteFile(records[0], raw, 0o644)
+	for _, c := range []struct{ run, ended string }{
+		{"in_progress " + strings.Repeat("0", 40), ""}, // not this record's run: left alone
+		{"in_progress " + sha, "cancelled"},            // its own, still going: cancelled
+	} {
+		_ = os.WriteFile(filepath.Join(mockDir, "gh-run"), []byte(c.run), 0o644)
+		read := func() int { calls, _ := os.ReadFile(ghLog); return strings.Count(string(calls), "/actions/runs/") }
+		before := read()
+		b.startService("serve")
+		var ended string
+		for end := time.Now().Add(75 * time.Second); time.Now().Before(end); time.Sleep(time.Second) { // a round is 30 s
+			if ended = fmt.Sprint(readJSONFile(t, records[0])["ended"]); ended != "<nil>" || read() > before+1 {
+				break
+			}
+		}
+		b.stopServices()
+		calls, _ := os.ReadFile(ghLog)
+		cancels := strings.Count(string(calls), "/cancel")
+		if c.ended == "" && (ended != "<nil>" || cancels != 0) || c.ended != "" && (!strings.HasPrefix(ended, c.ended) || cancels != 1) {
+			t.Fatalf("run %q: ended %q, %d cancels\n%s", c.run, ended, cancels, calls)
 		}
 	}
 }

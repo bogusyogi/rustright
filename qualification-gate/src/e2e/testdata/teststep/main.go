@@ -240,6 +240,17 @@ func main() {
 					fmt.Println(`{"workflow_run_id": 27100000001, "run_url": "https://api.github.com/x", "html_url": "https://github.com/x"}`)
 				}
 				return
+			case strings.Contains(endpoint, "/actions/runs/") && strings.HasSuffix(endpoint, "/cancel"): // G16: the log records it
+				fmt.Println("{}")
+				return
+			case strings.Contains(endpoint, "/actions/runs/"): // a run as the test sets it: "<status> <head_sha> [conclusion]"
+				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run"))
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "gh: HTTP 404")
+					os.Exit(1)
+				}
+				fmt.Print(string(said))
+				return
 			case strings.HasSuffix(endpoint, "/git/commits"): // the binding's record commit; --jq .sha
 				fmt.Println("c0ffee0000000000000000000000000000000001")
 				return

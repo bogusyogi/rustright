@@ -685,6 +685,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		}
 	}
 	deadline := started + stepTimeoutS
+	out["deadline"] = deadline // the one deadline, carried to CI's run (G16)
 	if len(todo) > 0 {
 		// What is queued is read and this request queued under one lock of the machine's, so two requests cannot
 		// both be admitted on the same reading (G16: either arrival order).
