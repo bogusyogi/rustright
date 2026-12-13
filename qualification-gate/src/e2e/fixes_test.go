@@ -237,8 +237,11 @@ func TestFixesTrimKeepsWhatIsAnsweredFromToday(t *testing.T) {
 		t.Fatalf("the first package: %v %v", reply, results)
 	}
 	// everything trim goes by is a month old; the products themselves are as they were left
-	for _, pattern := range []string{"jobs/*", "cache/*/*", "artifacts/*", "builds/*/ws/*", "builds/*/target/*/.gate-last-built.json"} {
+	for _, pattern := range []string{"jobs/*", "cache/*/*", "artifacts/*", "builds/*/src", "builds/*/out/*/.gate-last-built.json"} {
 		paths, _ := filepath.Glob(filepath.Join(b.home, filepath.FromSlash(pattern)))
+		if strings.HasPrefix(pattern, "builds/") && len(paths) == 0 {
+			t.Fatalf("no current workspace paths matched %s", pattern)
+		}
 		agedAMonth(t, paths...)
 	}
 	stored := func(why string) {

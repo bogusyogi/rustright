@@ -60,7 +60,8 @@ func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
 	if ca["budget_s"] != 180.0 || ca["within_budget"] != true {
 		t.Fatalf("missing 180s Class A budget telemetry: %v", ca)
 	}
-	if ca["step_list_sha256"] == "" {
+	hash, _ := ca["step_list_sha256"].(string)
+	if len(hash) != 64 {
 		t.Fatalf("missing step_list_sha256 in Class A result: %v", ca)
 	}
 	if slow, _ := ca["slowest"].([]any); len(slow) == 0 || len(slow) > 3 {
@@ -80,7 +81,7 @@ func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
 	if err := json.Unmarshal(raw, &verdict); err != nil {
 		t.Fatalf("invalid verdict json: %v", err)
 	}
-	if verdict["step_list_sha256"] == "" || verdict["budget_s"] != 180.0 {
+	if verdict["step_list_sha256"] != hash || verdict["budget_s"] != 180.0 {
 		t.Fatalf("verdict missing Rev 5 fields: %v", verdict)
 	}
 }

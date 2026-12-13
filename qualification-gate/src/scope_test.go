@@ -171,7 +171,9 @@ func TestScopeSize(t *testing.T) {
 	// 9,420 since 13 December, G20 (Adrian: Go QA runs outside the gate's limits): a Go workspace is plain go test
 	// run directly after Class A; the .gate-go routing, the inputs' test keys and job ordering, and the CI watcher
 	// are gone (9,522 to 9,414).
-	const limit = 9420
+	// 9,559 since 13 December, G20 completion (9,414 to 9,559). Wait for verified host
+	// outputs, enforce Go version before vet, retain job results & honor the CLI timeout.
+	const limit = 9559
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

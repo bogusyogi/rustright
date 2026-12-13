@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -79,6 +81,50 @@ func TestGoFailureReporting(t *testing.T) {
 				if code != 1 || !strings.Contains(out+stderr, "go test -count=1 .") || !strings.Contains(out+stderr, ".log") {
 					t.Fatalf("missing Go command or log: %d %s %s", code, out, stderr)
 				}
+			}
+		})
+	}
+}
+
+func TestGoVetThenDirectQAAndDispatch(t *testing.T) {
+	for _, mode := range []string{"one-shot", "resident"} {
+		mode := mode
+		t.Run(mode, func(t *testing.T) {
+			b, gh := failingGoBox(t, false, false)
+			run := b.ciJSON
+			if mode == "resident" {
+				if code, _, err := b.gate("standin", "install"); code != 0 {
+					t.Fatal(err)
+				}
+				b.startServices()
+				run = b.runJSON
+			}
+			// Hold only this box's isolated lane. macOS uses the real user's HOME.
+			if runtime.GOOS != "darwin" {
+				dir := filepath.Join(b.tmp, "cache", "RustRight")
+				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				defer hold(t, filepath.Join(dir, "compile-lane.lock"))()
+			}
+			const prelude = "package qa\nimport \"testing\"\nfunc TestQA(t *testing.T)"
+			b.write("qa/qa_test.go", prelude+"{undefinedCall()}\n")
+			b.commit("vet must reject undefinedCall")
+			code, reply := run("ci", "--timeout", "120")
+			if code != 1 || reply["status"] != "class-a-failed" || !strings.Contains(fmt.Sprint(reply), "undefinedCall") ||
+				reply["go_qa"] != nil || reply["dispatch"] != nil || exists(gh) {
+				t.Fatalf("failed vet must prevent QA and dispatch: %d %v", code, reply)
+			}
+			b.write("qa/qa_test.go", prelude+"{}\n")
+			sha := b.commit("vet and test pass")
+			code, reply = run("ci", "--timeout", "120")
+			disp, _ := reply["dispatch"].(map[string]any)
+			rows, _ := reply["go_qa"].([]any)
+			log, err := os.ReadFile(gh)
+			if code != 0 || len(jobIDs(reply)) != 0 || len(rows) != 1 || rows[0].(map[string]any)["status"] != "pass" ||
+				disp["status"] != "dispatched" || disp["commit"] != sha || err != nil || strings.Count(string(log), "/dispatches") != 1 ||
+				mode == "one-shot" && reply["final"] != "dispatched" {
+				t.Fatalf("expected direct QA and one fixture dispatch: %d %v %s %v", code, reply, log, err)
 			}
 		})
 	}

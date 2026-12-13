@@ -103,6 +103,7 @@ type envBox struct {
 var alone = func() map[string]bool {
 	names := map[string]bool{}
 	for _, name := range strings.Fields(`
+		TestGoTimeoutAfterHost
 		TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
 		TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder
 		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsTakeTurnsInTheOneLane

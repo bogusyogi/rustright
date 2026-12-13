@@ -1,9 +1,11 @@
 package e2e_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -103,8 +105,8 @@ func TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass(t *testing.T) {
 	c := exec.Command(standin, "rustc", "--crate-name", "foo", "core/src/lib.rs")
 	c.Dir = b.repo
 	c.Env = append(b.envList(), "CLAUDE_CODE_REMOTE=true")
-	if out, err := c.CombinedOutput(); err == nil {
-		t.Fatalf("CLAUDE_CODE_REMOTE=true bypassed gate-rustc standin!\n%s", out)
+	if out, err := c.CombinedOutput(); err == nil || !strings.Contains(string(out), "compiling Rust is only allowed inside the gate") {
+		t.Fatalf("expected compiler admission refusal under CLAUDE_CODE_REMOTE=true, got %v\n%s", err, out)
 	}
 
 	// 6. Off-profile command (missing --release) MUST be rejected as bad-config.
@@ -112,12 +114,13 @@ func TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass(t *testing.T) {
 		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass"), "reads": []string{"core"}}},
 		"workspaces": []map[string]any{{
 			"id": "main", "dir": ".", "reads": []string{"core", "app", "Cargo.toml", "Cargo.lock"},
+			"b":     []string{"cargo check --workspace --locked --release"},
 			"build": []string{"cargo build --workspace --locked"},
 		}},
 	})
 	b.commit("missing --release")
 	code, reply = b.ciJSON("build")
-	if code == 0 || reply["status"] != "bad-config" {
+	if code == 0 || reply["status"] != "bad-config" || !strings.Contains(fmt.Sprint(reply["problems"]), "only the release profile is built: add --release") {
 		t.Fatalf("off-profile cargo command must fail bad-config, got %d %v", code, reply)
 	}
 }
