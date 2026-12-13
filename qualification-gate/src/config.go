@@ -639,8 +639,7 @@ func (c *Config) context(dir string) Context {
 	ctx.Cargo = machineCargo()
 	for i := range c.Workspaces { // a Go workspace's pass holds for the go and the stand-in it ran with, never another
 		if ws := &c.Workspaces[i]; ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
-			ctx.Go = []string{ws.Toolchain, c.fingerprint(exec.Command("go", "env", "GOVERSION", "GOROOT"), where,
-				append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")), fileDigest(gotoolInstalled())}
+			ctx.Go = c.goIdentity(ws.Toolchain, where, env)
 		}
 	}
 	for _, name := range c.Env {
@@ -654,6 +653,25 @@ func (c *Config) context(dir string) Context {
 		c.ctxFor = map[string]Context{}
 	}
 	c.ctxFor[dir] = ctx
+	return ctx
+}
+
+// goIdentity is the go a step runs (its pin, what it says it is and where it lives) and Go's door, gate-gotool,
+// by content: what a pass that ran Go holds for. The caller holds ctxMu.
+func (c *Config) goIdentity(pin, where string, env []string) []string {
+	return []string{pin, c.fingerprint(exec.Command("go", "env", "GOVERSION", "GOROOT"), where,
+		append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")), fileDigest(gotoolInstalled())}
+}
+
+// contextOfCheck is a check's context: a check that runs go or gofmt holds for that go and Go's door too, as a Go
+// workspace does, whatever folder it runs in (the Oracle on c3f1a492). The standard check is keyed on its pins alone.
+func (c *Config) contextOfCheck(check *Check) Context {
+	ctx := c.context(check.Dir)
+	if _, runsGo := checkGoPolicy(check.Cmd); runsGo && ctx.Go == nil {
+		c.ctxMu.Lock()
+		ctx.Go = c.goIdentity("", home(), stepEnv(c.Env).list())
+		c.ctxMu.Unlock()
+	}
 	return ctx
 }
 
@@ -967,7 +985,7 @@ func goDirectives(mod, verb string) [][]string {
 	block := false
 	for _, line := range strings.Split(mod, "\n") {
 		line, _, _ = strings.Cut(line, "//")
-		f := strings.Fields(line)
+		f := strings.Fields(strings.NewReplacer("(", " ( ", ")", " ) ").Replace(line)) // Go reads require( as require (
 		switch {
 		case block && len(f) == 1 && f[0] == ")":
 			block = false
@@ -988,18 +1006,30 @@ func goDirectives(mod, verb string) [][]string {
 // folder of the commit (Gate boss, 13 December: RightKit's journeys-go needs only qa/go, which needs nothing), for
 // Go has nothing to check anything else by. Nothing is resolved.
 func goLocalOnly(repo, sha, dir, mod string) string {
-	local := map[string]string{} // module to the commit's folder that replaces it
+	for _, line := range strings.Split(mod, "\n") { // a quoted, spaced or backslashed path: never read one way only
+		code, _, _ := strings.Cut(line, "//")
+		if strings.ContainsAny(code, "\"`\\") {
+			return "go.mod has a quote or a backslash: a module path or replacement is plain words with forward slashes"
+		}
+		f := strings.Fields(strings.NewReplacer("(", " ( ", ")", " ) ").Replace(code))
+		if slices.Contains(f, "(") && (len(f) != 2 || f[1] != "(") || slices.Contains(f, ")") && len(f) != 1 {
+			return "go.mod opens or closes a block with more on its line: " + strings.TrimSpace(code)
+		}
+	}
+	local, replaced := map[string]string{}, map[string]bool{} // module to the commit's folder that replaces it
 	for _, r := range goDirectives(mod, "replace") {
 		at := slices.Index(r, "=>")
-		if at < 1 || at+1 >= len(r) {
-			return "go.mod has a replace it does not read as one: " + strings.Join(r, " ")
+		if at < 1 || at > 2 || len(r) < at+2 || len(r) > at+3 || replaced[r[0]] {
+			return "go.mod has a replace not read one way only (one per module): " + strings.Join(r, " ")
 		}
-		to := r[at+1]
-		if !strings.HasPrefix(to, "./") && !strings.HasPrefix(to, "../") && !filepath.IsAbs(to) && !strings.HasPrefix(to, "/") {
+		replaced[r[0]], to := true, r[at+1]
+		if !strings.HasPrefix(to, "./") && !strings.HasPrefix(to, "../") && !filepath.IsAbs(to) && !strings.HasPrefix(to, "/") && !strings.Contains(to, ":") {
 			continue // by another module's version: verified by go.sum like any other
+		} else if at == 2 || len(r) == at+3 {
+			return "go.mod replaces one version of " + r[0] + " by a folder: only the module as a whole, by one folder"
 		}
-		folder := path.Clean(path.Join(dir, filepath.ToSlash(to)))
-		if filepath.IsAbs(to) || strings.HasPrefix(to, "/") || folder == ".." || strings.HasPrefix(folder, "../") {
+		folder := path.Clean(path.Join(dir, to))
+		if filepath.IsAbs(to) || strings.HasPrefix(to, "/") || strings.Contains(to, ":") || folder == ".." || strings.HasPrefix(folder, "../") {
 			return "go.mod replaces " + r[0] + " with " + to + ", outside the commit: a build sees only the commit"
 		} else if _, ok := readCommitFile(repo, sha, path.Join(folder, "go.mod")); !ok {
 			return "go.mod replaces " + r[0] + " with " + to + ", and the commit has no go.mod there"

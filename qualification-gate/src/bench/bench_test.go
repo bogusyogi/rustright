@@ -90,10 +90,14 @@ func TestAnEditRaisesOnlyTheFilesOwnNumber(t *testing.T) {
 // the network in the race; here a placeholder stands for it, which is all rule R1 looks for.)
 func TestTheQualificationAppMeetsTheAppStandardAndEachBreachIsNamed(t *testing.T) {
 	check := filepath.Join(t.TempDir(), "gate-standard"+exe)
-	build := exec.Command("go", "build", "-o", check, "../standard")
-	build.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
-	if raw, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building the standard's check: %v\n%s", err, raw)
+	if target := os.Getenv("GATE_TARGET_DIR"); target != "" { // run by the gate: its b built it, and a test never compiles
+		check = filepath.Join(target, ".gate-go", "gate-standard"+exe)
+	} else {
+		build := exec.Command("go", "build", "-o", check, "../standard")
+		build.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+		if raw, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building the standard's check: %v\n%s", err, raw)
+		}
 	}
 	for breach, rule := range map[string]string{"": "", "reads-all": "S1", "setup-unread": "S2", "own-profile": "P1"} {
 		for _, onePass := range []bool{false, true} {

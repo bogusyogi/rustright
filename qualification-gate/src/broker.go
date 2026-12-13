@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -738,16 +739,51 @@ func jobPending(rkey, wsID, sha string) bool {
 // without changing cwd (module resolution) or passing the physical path through a shell.
 var goTestFile = regexp.MustCompile(`^\.gate-go/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.test(\.exe)?$`)
 
+// goProgramFile is a program a Go workspace's b builds for its tests to run (RightKit's CLI, the gate itself), never
+// compiled by a test: `go build [flags] -o .gate-go/<name>{exe} ./<package>`, kept in the gate's target.
+var goProgramFile = regexp.MustCompile(`^\.gate-go/[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
+
+// goPackage is a Go command's one package: "." or a plain ./path inside the module, no pattern, file or redirect.
+func goPackage(p string) bool {
+	return p == "." || strings.HasPrefix(p, "./") && !badPath(p) && path.Clean(p) == strings.TrimSuffix(p, "/") &&
+		!strings.ContainsAny(p, "*?[\\") && !strings.Contains(p, "...") && !strings.HasSuffix(p, ".go")
+}
+
+// goTestDir is the package folder, from the workspace's, that a Go test binary runs in, as go test runs it: its
+// one producer's package (RightKit, 13 December: a test reads its testdata from there). "" for any other step.
+func (ws *Workspace) goTestDir(class, cmd string) string {
+	if w := words(cmd); ws.Kind == "go" && class == "test" && len(w) > 0 {
+		for _, b := range ws.B {
+			if bw := words(b.Cmd); len(bw) == 6 && strings.Join(bw[:4], " ") == "go test -c -o" && len(b.Outputs) == 1 &&
+				b.Outputs[0] == executableOutput(w[0]) {
+				return path.Clean(bw[5])
+			}
+		}
+	}
+	return ""
+}
+
 func (ws *Workspace) goTestArgs(class, cmd string, outputs []string, target string) ([]string, error) {
 	if ws.Kind != "go" || !(strings.HasPrefix(strings.Join(strings.Fields(cmd), " "), "go test") || strings.Contains(cmd, ".gate-go")) {
 		return nil, nil
 	}
 	w := words(cmd)
-	i := 0
+	for n := range w { // an output named with {exe} is named so in the command too
+		w[n] = executableOutput(w[n])
+	}
+	i, o := 0, slices.Index(w, "-o")
 	switch {
 	case class == "b" && len(w) == 6 && strings.Join(w[:4], " ") == "go test -c -o" &&
-		len(outputs) == 1 && outputs[0] == w[4] && (w[5] == "." || strings.HasPrefix(w[5], "./") && !badPath(w[5])):
+		len(outputs) == 1 && outputs[0] == w[4] && goPackage(w[5]):
 		i = 4
+	case class == "b" && len(w) >= 5 && w[0] == "go" && w[1] == "build" && o == len(w)-3 && len(outputs) == 1 &&
+		outputs[0] == w[o+1] && goProgramFile.MatchString(w[o+1]) && !strings.HasSuffix(w[o+1], ".test") && goPackage(w[len(w)-1]):
+		for _, flag := range w[2:o] {
+			if !strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "-o=") || strings.HasPrefix(flag, "--o") {
+				return nil, fmt.Errorf("%s: go build takes options, one -o <declared output> and one package: %s", ws.ID, cmd)
+			}
+		}
+		i = o + 1
 	case class == "test" && len(w) > 0 && len(outputs) == 0:
 		found := 0
 		for _, b := range ws.B {
@@ -761,7 +797,7 @@ func (ws *Workspace) goTestArgs(class, cmd string, outputs []string, target stri
 	default:
 		return nil, fmt.Errorf("%s: expected go test -c -o <declared output> ./package in b or its binary in tests: %s", ws.ID, cmd)
 	}
-	if !goTestFile.MatchString(w[i]) {
+	if !goTestFile.MatchString(w[i]) && !(i > 4 && goProgramFile.MatchString(w[i])) {
 		return nil, fmt.Errorf("%s: invalid Go test output %q", ws.ID, w[i])
 	}
 	if target == "" { // plan only
@@ -775,7 +811,7 @@ func (ws *Workspace) goTestArgs(class, cmd string, outputs []string, target stri
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("invalid Go output directory %s", dir)
 	}
-	if info, err := os.Lstat(w[i]); !(i == 4 && os.IsNotExist(err)) && (err != nil || !info.Mode().IsRegular()) {
+	if info, err := os.Lstat(w[i]); !(class == "b" && os.IsNotExist(err)) && (err != nil || !info.Mode().IsRegular()) {
 		return nil, fmt.Errorf("missing or invalid Go test binary %s", w[i])
 	}
 	return w, nil
@@ -853,11 +889,20 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				report = append(report, entry)
 				continue
 			}
+			stepDir := cwd // a Go test binary runs in its package's folder, as go test runs it
+			if dir := ws.goTestDir(step.Class, step.Cmd); dir != "" {
+				stepDir = filepath.Join(cwd, filepath.FromSlash(dir))
+				if info, err := os.Lstat(stepDir); err != nil || !info.IsDir() {
+					entry["status"], entry["tail"], failed = "fail", "the Go test's package folder "+dir+" is not a folder of the commit", true
+					report = append(report, entry)
+					continue
+				}
+			}
 			bound := setLease(lease, job, step)
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"], bound["build_dir"] = target, buildDir()
 			}
-			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), func(pid int) {
+			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, stepDir, env, logPath, capFor(job, ws), func(pid int) {
 				if bound != nil {
 					bound["root"], bound["root_started"] = pid, strconv.FormatInt(started(pid), 10)
 					_ = writeJSON(p("leases", lease), bound)

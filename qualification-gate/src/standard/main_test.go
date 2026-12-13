@@ -160,7 +160,9 @@ func TestTheProgramSaysMetAndEndsWithNothingWhenRunInTheApp(t *testing.T) {
 	if os.PathSeparator == '\\' {
 		bin += ".exe"
 	}
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if target := os.Getenv("GATE_TARGET_DIR"); target != "" { // run by the gate: its b built it, and a test never compiles
+		bin = filepath.Join(target, ".gate-go", filepath.Base(bin))
+	} else if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	run := func() (int, string) {

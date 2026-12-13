@@ -3612,13 +3612,43 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tif filepath.IsAbs(to) || strings.HasPrefix(to, \"/\") || folder == \"..\" || strings.HasPrefix(folder, \"../\") {",
+    "old": "\t\tif filepath.IsAbs(to) || strings.HasPrefix(to, \"/\") || strings.Contains(to, \":\") || folder == \"..\" || strings.HasPrefix(folder, \"../\") {",
     "new": "\t\tif false {"
    }
   ],
   "where": "unit",
   "tests": [
    "TestAGoWorkspaceNeedingOnlyItsOwnCommitNeedsNoSum"
+  ],
+  "expect": "want accepted false"
+ },
+ {
+  "name": "a-go-test-runs-in-the-workspace-folder",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\tif dir := ws.goTestDir(step.Class, step.Cmd); dir != \"\" {",
+    "new": "\t\t\tif dir := ws.goTestDir(step.Class, step.Cmd); false && dir != \"\" {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAGoProgramIsBuiltInBAndATestRunsInItsPackage"
+  ],
+  "expect": "runs a Go test outside its package"
+ },
+ {
+  "name": "a-go-package-pattern-taken-as-one",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t!strings.ContainsAny(p, \"*?[\\\\\") && !strings.Contains(p, \"...\") && !strings.HasSuffix(p, \".go\")",
+    "new": "\t\ttrue"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAGoProgramIsBuiltInBAndATestRunsInItsPackage"
   ],
   "expect": "want accepted false"
  }

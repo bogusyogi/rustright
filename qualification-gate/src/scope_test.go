@@ -153,7 +153,11 @@ func TestScopeSize(t *testing.T) {
 	// polled; the staging folder never the commit's, a link or a junction; a lease's process named by its start;
 	// a Go workspace keyed on its go and its stand-in; a folder input refused; a Go workspace that needs only
 	// folders of its own commit built without a go.sum, a replacement outside the commit refused (9,219 to 9,357).
-	const limit = 9370
+	// 9,450 since 13 December, the Gate boss and RightKit: a Go workspace's b builds the programs its tests run into
+	// the gate's target and each test binary runs in its package's folder; go.mod read as Go reads it, a quoted,
+	// backslashed, versioned or repeated replacement or a one-line block refused; a check that runs Go keyed on Go's
+	// identity (9,357 to 9,432).
+	const limit = 9450
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

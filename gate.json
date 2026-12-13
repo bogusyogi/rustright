@@ -13,15 +13,82 @@
   {
    "id": "gate",
    "dir": "qualification-gate/src",
+   "kind": "go",
+   "toolchain": "go1.27.5",
+   "timeout_s": 3300,
    "reads": [
     "qualification-gate/src",
     "qualification-gate/sample-app"
    ],
    "b": [
-    "go build -buildvcs=false -o gate-built ."
+    {
+     "cmd": "go build -trimpath -o .gate-go/gate{exe} .",
+     "outputs": [
+      ".gate-go/gate{exe}"
+     ]
+    },
+    {
+     "cmd": "go build -trimpath -ldflags=-X=main.version=9.9.9 -o .gate-go/gate-alt{exe} .",
+     "outputs": [
+      ".gate-go/gate-alt{exe}"
+     ]
+    },
+    {
+     "cmd": "go build -trimpath -o .gate-go/teststep{exe} ./e2e/testdata/teststep",
+     "outputs": [
+      ".gate-go/teststep{exe}"
+     ]
+    },
+    {
+     "cmd": "go build -trimpath -o .gate-go/gate-standard{exe} ./standard",
+     "outputs": [
+      ".gate-go/gate-standard{exe}"
+     ]
+    },
+    {
+     "cmd": "go test -c -o .gate-go/gate.test{exe} .",
+     "outputs": [
+      ".gate-go/gate.test{exe}"
+     ]
+    },
+    {
+     "cmd": "go test -c -o .gate-go/bench.test{exe} ./bench",
+     "outputs": [
+      ".gate-go/bench.test{exe}"
+     ]
+    },
+    {
+     "cmd": "go test -c -o .gate-go/lab.test{exe} ./lab",
+     "outputs": [
+      ".gate-go/lab.test{exe}"
+     ]
+    },
+    {
+     "cmd": "go test -c -o .gate-go/selfcheck.test{exe} ./selfcheck",
+     "outputs": [
+      ".gate-go/selfcheck.test{exe}"
+     ]
+    },
+    {
+     "cmd": "go test -c -o .gate-go/standard.test{exe} ./standard",
+     "outputs": [
+      ".gate-go/standard.test{exe}"
+     ]
+    },
+    {
+     "cmd": "go test -c -o .gate-go/e2e.test{exe} ./e2e",
+     "outputs": [
+      ".gate-go/e2e.test{exe}"
+     ]
+    }
    ],
-   "build": [
-    "go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard"
+   "tests": [
+    ".gate-go/gate.test{exe} -test.count=1 -test.timeout=20m",
+    ".gate-go/bench.test{exe} -test.count=1 -test.timeout=20m",
+    ".gate-go/lab.test{exe} -test.count=1 -test.timeout=20m",
+    ".gate-go/selfcheck.test{exe} -test.count=1 -test.timeout=20m",
+    ".gate-go/standard.test{exe} -test.count=1 -test.timeout=20m",
+    ".gate-go/e2e.test{exe} -test.count=1 -test.timeout=45m"
    ]
   }
  ],

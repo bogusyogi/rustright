@@ -563,9 +563,77 @@ func TestAGoWorkspaceNeedingOnlyItsOwnCommitNeedsNoSum(t *testing.T) {
 		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => /abs/qa/go\n":                           false,
 		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ../../qa/none\n":                        false,
 		"module j\n\nrequire github.com/x/far v0.0.0\n\nreplace github.com/x/far => ../../qa/far\n":                             false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => \"../../qa/go\"\n":                      false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ..\\..\\qa\\go\n":                       false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go v0.0.0 => ../../qa/go\n":                   false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => C:/qa/go\n":                             false,
+		"module j\n\nrequire x v0.0.0\n\nreplace (\n\tx => ../../qa/go\n\tx v1.0.0 => y v1.0.0\n)\n":                            false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0 // \"a comment\"\n\nreplace github.com/x/qa/go => ../../qa/go\n":         true,
 	} {
 		if why := goLocalOnly(r.dir, sha, "app/j", mod); (why == "") != ok {
 			t.Errorf("%q: %q, want accepted %v", mod, why, ok)
 		}
+	}
+}
+
+// RightKit and the Gate boss, 13 December: a Go workspace's b builds the programs its tests run, `go build -o
+// .gate-go/<name>{exe} ./<package>`, into the gate's target (a test never compiles), and each test binary runs in its
+// producer's package folder, as go test runs it. One plain local package, one declared output, nothing else.
+func TestAGoProgramIsBuiltInBAndATestRunsInItsPackage(t *testing.T) {
+	ws := Workspace{ID: "qa-go", Kind: "go", B: []Step{
+		{Cmd: "go test -c -o .gate-go/cli.test{exe} ./cmd/cli", Outputs: []string{executableOutput(".gate-go/cli.test{exe}")}},
+		{Cmd: "go test -c -o .gate-go/root.test .", Outputs: []string{".gate-go/root.test"}}}}
+	for cmd, ok := range map[string]bool{
+		"go build -o .gate-go/rightkit{exe} ./cmd/rightkit":                                      true,
+		"go build -trimpath -ldflags=-X=main.version=9 -o .gate-go/rightkit{exe} ./cmd/rightkit": true,
+		"go build -o .gate-go/rightkit{exe} ./cmd/...":                                           false,
+		"go build -o .gate-go/rightkit{exe} ../outside":                                          false,
+		"go build -o .gate-go/rightkit{exe} ./cmd/rightkit ./other":                              false,
+		"go build -o .gate-go/rightkit{exe} main.go":                                             false,
+		"go build -o .gate-go/x.test ./cmd/rightkit":                                             false,
+		"go build -o=.gate-go/rightkit{exe} -o .gate-go/rightkit{exe} ./cmd/rightkit":            false,
+		"go build -o .gate-go/sub/rightkit{exe} ./cmd/rightkit":                                  false,
+	} {
+		out := []string{executableOutput(".gate-go/rightkit{exe}")}
+		if strings.Contains(cmd, "x.test") {
+			out = []string{".gate-go/x.test"}
+		} else if strings.Contains(cmd, "sub/") {
+			out = []string{executableOutput(".gate-go/sub/rightkit{exe}")}
+		}
+		if _, err := ws.goTestArgs("b", cmd, out, ""); (err == nil) != ok {
+			t.Errorf("%s: %v, want accepted %v", cmd, err, ok)
+		}
+	}
+	if dir := ws.goTestDir("test", ".gate-go/cli.test{exe} -test.v"); dir != "cmd/cli" {
+		t.Errorf("a test of ./cmd/cli runs in %q", dir)
+	}
+	if dir := ws.goTestDir("test", ".gate-go/root.test"); dir != "." {
+		t.Errorf("a test of the module's root runs in %q", dir)
+	}
+	if !strings.Contains(readText("broker.go"), `if dir := ws.goTestDir(step.Class, step.Cmd); dir != "" {`) {
+		t.Error("runs a Go test outside its package")
+	}
+	if dir := ws.goTestDir("b", "go test -c -o .gate-go/root.test ."); dir != "" {
+		t.Errorf("a b step was given a test's folder %q", dir)
+	}
+}
+
+// The Oracle on c3f1a492: Go reads require( and replace( as a block; a replacement outside the commit is refused
+// in that form too, go.sum or not.
+func TestACompactGoBlockIsReadAsGoReadsIt(t *testing.T) {
+	r := newRepo(t)
+	r.write("qa/go/go.mod", "module github.com/x/qa/go\n")
+	r.write("app/s/go.sum", "")
+	sha := r.commit()
+	for _, dir := range []string{"app/j", "app/s"} {
+		if why := goLocalOnly(r.dir, sha, dir, "module j\n\nrequire(\n\tgithub.com/x/qa/go v0.0.0\n)\n\nreplace(\n\tgithub.com/x/qa/go => ../../../outside\n)\n"); !strings.Contains(why, "outside the commit") {
+			t.Errorf("%s: a compact block's outside replacement: %q", dir, why)
+		}
+	}
+	if why := goLocalOnly(r.dir, sha, "app/j", "module j\nrequire(\n\tgithub.com/x/qa/go v0.0.0\n)\nreplace(\n\tgithub.com/x/qa/go => ../../qa/go\n)\n"); why != "" {
+		t.Errorf("a compact block of the commit's own folder: %q", why)
+	}
+	if why := goLocalOnly(r.dir, sha, "app/j", "module j\nrequire(github.com/x/qa/go v0.0.0)\n"); !strings.Contains(why, "more on its line") {
+		t.Errorf("a block on one line was read one way: %q", why)
 	}
 }

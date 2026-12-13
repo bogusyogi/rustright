@@ -59,7 +59,11 @@ func TestMain(m *testing.M) {
 	gateBin = filepath.Join(binDir, "gate"+exeExt)
 	gateAltBin = filepath.Join(binDir, "gate-alt"+exeExt)
 	testStepBin = filepath.Join(binDir, "teststep"+exeExt)
-	if shared := os.Getenv("GATE_E2E_BINS"); shared != "" { // built once by `selfcheck e2e-local` for its parts
+	shared := os.Getenv("GATE_E2E_BINS") // built once by `selfcheck e2e-local` for its parts
+	if target := os.Getenv("GATE_TARGET_DIR"); shared == "" && target != "" {
+		shared = filepath.Join(target, ".gate-go") // run by the gate: its b built them, and a test never compiles
+	}
+	if shared != "" {
 		_ = os.RemoveAll(binDir)
 		binDir = ""
 		gateBin, gateAltBin = filepath.Join(shared, "gate"+exeExt), filepath.Join(shared, "gate-alt"+exeExt)
