@@ -1008,6 +1008,16 @@ func humanSummary(s *summary) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "RustRight testkit: %s\nScope: %s; full qualification: %t\nCandidate: %s (dirty: %t)\n", s.Status, s.Scope, s.Full, s.CandidateSHA, s.Dirty)
 	fmt.Fprintf(&b, "Host: %s/%s; Go: %s; journey parallelism: %d\nJourneys: %d passed, %d failed, %d skipped, %d excluded\nSubcases: %d passed, %d failed, %d skipped, %d excluded\nWall: %.3f s\n", s.OS, s.Architecture, s.GoVersion, s.Parallel, s.Journeys.Passed, s.Journeys.Failed, s.Journeys.Skipped, s.Journeys.Excluded, s.Subcases.Passed, s.Subcases.Failed, s.Subcases.Skipped, s.Subcases.Excluded, s.WallSeconds)
+	// Show setup, execution and individual case costs even on a failed run.
+	// Phase durations can overlap and must not be added to obtain wall time.
+	for _, cmd := range s.Commands {
+		fmt.Fprintf(&b, "Command %s  %.3f s  exit %d\n", cmd.Name, cmd.WallSecond, cmd.ExitCode)
+	}
+	for _, item := range s.Cases {
+		if !item.Excluded {
+			fmt.Fprintf(&b, "Case %s  %s  %.3f s  %s\n", item.Lane, item.Name, item.Seconds, item.Outcome)
+		}
+	}
 	for _, p := range s.Problems {
 		fmt.Fprintf(&b, "Problem: %s\n", p)
 	}

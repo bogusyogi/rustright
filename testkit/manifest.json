@@ -100,7 +100,7 @@
     {
       "name": "TestMixedStepSelectionAndArtifactReuse",
       "lane": "process",
-      "contract": "Frontend, Rust-declared and packaging step selection with independently observed outputs.",
+      "contract": "Frontend and Rust-declared step selection, composed package bytes and stored digests.",
       "phases": []
     },
     {
@@ -110,16 +110,13 @@
       "phases": []
     },
     {
-      "name": "TestNativeFrontendRustInvalidation",
+      "name": "TestNativeCargo",
       "lane": "native",
-      "contract": "Actual Cargo proves frontend-only versus Rust-input invalidation.",
-      "phases": []
-    },
-    {
-      "name": "TestNativeCrossWorkspaceReuse",
-      "lane": "native",
-      "contract": "Actual Cargo proves shared dependencies are reused across workspaces.",
-      "phases": []
+      "contract": "Independent Cargo clients verify frontend invalidation, exact compilation counts and shared dependency reuse.",
+      "phases": [
+        "frontend",
+        "reuse"
+      ]
     }
   ]
 }

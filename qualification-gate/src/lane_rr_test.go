@@ -96,7 +96,7 @@ func TestALocalPackageIdentityHasOneSource(t *testing.T) {
 	other := filepath.Join(buildDir(), "release", "build", "serde", "4567ef01")
 	for dir, read := range map[string]string{units: filepath.Join(one, "src", "lib.rs"), registry: "/registry/app-1.0.0/src/lib.rs", other: "/registry/serde/src/lib.rs"} {
 		_ = os.MkdirAll(filepath.Join(dir, "deps"), 0o755)
-		_ = os.WriteFile(filepath.Join(dir, "deps", "x.d"), []byte("x.rlib: "+read+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "deps", "x.d"), []byte("x.rlib: "+strings.ReplaceAll(read, " ", `\ `)+"\n"), 0o644)
 	}
 	_ = os.RemoveAll(one) // the first is retired
 	if moved, why := ownIdentity(known, "app", id, two); !moved || why != "" || str(known, id) != two {

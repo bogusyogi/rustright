@@ -94,12 +94,10 @@ func main() {
 			os.Exit(1)
 		}
 		event(args[1], "end", args[2], nil)
-	case "step":
+	case "step", "bundle":
 		need(args, 5)
 		raw, err := os.ReadFile(args[3])
 		fatal(err)
-		sum := sha256.Sum256(raw)
-		event(args[1], "start", args[2], map[string]any{"input_sha256": hex.EncodeToString(sum[:])})
 		target := os.Getenv("GATE_TARGET_DIR")
 		if target == "" {
 			target = os.Getenv("CARGO_TARGET_DIR")
@@ -107,6 +105,17 @@ func main() {
 		if target == "" {
 			fatal(fmt.Errorf("step missing gate output directory"))
 		}
+		if args[0] == "bundle" {
+			// Package the actual build products, not a second copy of their sources.
+			need(args, 7)
+			for _, product := range args[5:] {
+				data, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(product)))
+				fatal(err)
+				raw = append(raw, data...)
+			}
+		}
+		sum := sha256.Sum256(raw)
+		event(args[1], "start", args[2], map[string]any{"input_sha256": hex.EncodeToString(sum[:])})
 		out := args[4]
 		if !filepath.IsAbs(out) {
 			out = filepath.Join(target, filepath.FromSlash(out))

@@ -66,7 +66,10 @@ func cmdTrim(args []string) int {
 	}
 	for _, dir := range []string{p("jobs"), p("logs"), p("artifacts"), p("cache")} {
 		for _, path := range in(dir) {
-			if dir == p("cache") && path != p("cache", "times") { // step times bound every estimate (G16): never aged out
+			if path == p("cache", "times") {
+				continue // G16: keep the step and stage maxima even when the directory itself is old.
+			}
+			if dir == p("cache") {
 				for _, file := range in(path) {
 					if older(file) && erase(file, os.Remove) {
 						removed++
