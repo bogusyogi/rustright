@@ -164,10 +164,8 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 	return cfg.CI.Workflow, cfg.CI.Ref, nil
 }
 
-// ciStartable says why the commit's CI workflow cannot be started with the gate's three inputs, or "". It is
-// asked before Class A, so a `--to ci` that could never start CI stops at once and not after the whole local
-// build (the desktop's matrix, 11 December: RightKit's ci.yml takes no expected_tree; SwiftRight's cannot be
-// started on request at all).
+// ciStartable checks the commit's workflow before Class A so an invalid dispatch cannot waste a build.
+// The dispatch response supplies workflow_run_id. A display title is never proof of a run's identity.
 func ciStartable(repo, sha string) string {
 	wf, _, err := dispatchWorkflow(repo, sha)
 	if err != nil {
@@ -177,19 +175,22 @@ func ciStartable(repo, sha string) string {
 	if !ok {
 		return fmt.Sprintf("the CI workflow .github/workflows/%s is not in this commit", wf)
 	}
-	var missing []string
-	if !regexp.MustCompile(`(?m)^\s*workflow_dispatch\s*:`).MatchString(text) && !regexp.MustCompile(`(?m)^on:.*\bworkflow_dispatch\b`).MatchString(text) {
-		missing = append(missing, "a workflow_dispatch trigger")
+	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
+	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
+		indent := strings.Repeat("  ", level)
+		header := fmt.Sprintf(`(?m)^%s(?:%s|"%s"|'%s'):[ \t]*(?:#[^\n]*)?\r?\n`, indent, key, key, key)
+		children := `((?:(?:` + indent + `  [^\n]*|[ \t]*(?:#[^\n]*)?\r?)(?:\n|$))*)`
+		block := regexp.MustCompile(header+children).FindAllStringSubmatch(text, 2)
+		if len(block) != 1 {
+			return fmt.Sprintf("the CI workflow %s needs one workflow_dispatch trigger with an inputs mapping (check %s)", wf, key)
+		}
+		text = block[0][1]
 	}
+	var missing []string
 	for _, input := range []string{"expected_sha", "expected_tree", "request_id"} {
-		if !regexp.MustCompile(`(?m)^\s+` + input + `\s*:`).MatchString(text) {
+		if !regexp.MustCompile(`(?m)^      ` + input + `:[ \t]*(?:#.*)?\r?$`).MatchString(text) {
 			missing = append(missing, "the input "+input)
 		}
-	}
-	// The run must carry the request in its name, where RightKit's door finds it beside the run id the dispatch
-	// answer gives (Savant B2, 13 December: a run named otherwise was started and could never be found).
-	if !regexp.MustCompile(`(?m)^run-name\s*:.*\$\{\{\s*inputs\.request_id\s*\}\}`).MatchString(text) {
-		missing = append(missing, "a run-name that carries ${{ inputs.request_id }}")
 	}
 	if len(missing) > 0 {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it lacks %s", wf, strings.Join(missing, ", "))

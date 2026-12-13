@@ -48,22 +48,36 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
-	r.write(".github/workflows/ci.yml", "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n")
 	pinTestFloor(t)
 	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
-	unnamed := r.commit()
-	if why := ciStartable(r.dir, unnamed); !strings.Contains(why, "run-name that carries") { // Savant B2
-		t.Fatalf("a workflow whose runs do not carry the request id: %q", why)
+	const workflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n"
+	const direct = "run-name: ci ${{ inputs.request_id }}\n"
+	r.write(".github/workflows/ci.yml", direct+strings.Replace(workflow, "      request_id:\n", "", 1))
+	if why := ciStartable(r.dir, r.commit()); !strings.Contains(why, "the input request_id") {
+		t.Fatalf("a display name cannot supply a missing dispatch input: %q", why)
 	}
-	r.write(".github/workflows/ci.yml", "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n")
-	pinTestFloor(t)
-	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
-	sha := r.commit()
+	for _, misplaced := range []string{
+		"    metadata:\n      request_id:",
+		"  workflow_call:\n    inputs:\n      request_id:",
+		"env:\n  build:\n    vars:\n      request_id:",
+		"        request_id:",
+		"      # request_id:",
+	} {
+		r.write(".github/workflows/ci.yml", direct+strings.Replace(workflow, "      request_id:", misplaced, 1))
+		if why := ciStartable(r.dir, r.commit()); !strings.Contains(why, "the input request_id") {
+			t.Fatalf("misplaced input %q: %q", misplaced, why)
+		}
+	}
+	var sha string
+	for _, title := range []string{"", "run-name: ci # ${{ inputs.request_id }}\n", "run-name: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}\n", direct} {
+		r.write(".github/workflows/ci.yml", title+workflow)
+		sha = r.commit()
+		if why := ciStartable(r.dir, sha); !strings.Contains(why, "GitHub repository") {
+			t.Fatalf("workflow with title %q should reach origin check: %q", title, why)
+		}
+	}
 	if got := ciRefused(r.dir, sha, []string{"main"}); got == nil || !strings.Contains(str(got, "error"), "whole repository") {
 		t.Fatalf("a request for one workspace was sent to CI: %v", got)
-	}
-	if why := ciStartable(r.dir, sha); !strings.Contains(why, "GitHub repository") {
-		t.Fatalf("CI with no GitHub origin: %q", why)
 	}
 	if rec := ciDispatch(r.dir, sha, "", []string{"main"}); rec.Status != "refused" {
 		t.Fatalf("a dispatch for one workspace: %+v", rec)
