@@ -3651,5 +3651,50 @@
    "TestAWorkflowIsStartedOnlyWithNativeLimitsAndItsBoundIsKnown"
   ],
   "expect": "startable without native limits"
+ },
+ {
+  "name": "standard-unreviewed-workflow",
+  "file": "standard/rightkit.go",
+  "changes": [
+   {
+    "old": "\tif rel != rkWorkflow || ref != \"main\" || digest != rkWorkflowSHA {",
+    "new": "\tif rel != rkWorkflow || ref != \"main\" {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestInterimMainPush"
+  ],
+  "expect": "unreviewed workflow allowed"
+ },
+ {
+  "name": "standard-unreviewed-identity",
+  "file": "standard/rightkit.go",
+  "changes": [
+   {
+    "old": "\tif rel != rkBuild || digest != rkBuildSHA {",
+    "new": "\tif rel != rkBuild {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestG35HostIdentity"
+  ],
+  "expect": "self-approved hash allowed"
+ },
+ {
+  "name": "standard-target-variable-hides-lookup",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\tif targetFolder.MatchString(code) {",
+    "new": "\t\tif targetFolder.MatchString(code) && !strings.Contains(code, \"CARGO_TARGET_DIR\") {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestR3TargetVariablesCannotHideLookups"
+  ],
+  "expect": "target variable fallback"
  }
 ]

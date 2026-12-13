@@ -1,8 +1,8 @@
 name: Consolidated Gate qualification
 # Started only by the gate's third command, `gate ci . --to ci`, after Class A and the local build passed for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
-# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. No hosted job runs
-# Class A: hygiene is done before dispatch. Each job checks the commit and tree it was given, then tests and qualifies.
+# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. One Linux job checks
+# source hygiene and validates the step lists. Each job checks the commit and tree it was given, then tests and qualifies.
 #
 # The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
 # repositories, which is how it is known to build exactly what it should), and every mutation. Each is dealt over
@@ -36,6 +36,9 @@ on:
 run-name: Gate qualification of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})
 permissions:
   contents: read
+env:
+  EXPECTED_SHA: ${{ inputs.expected_sha }}
+  EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
   qualify:
     name: Qualify (${{ matrix.os }}, ${{ matrix.part }} ${{ matrix.of }}${{ matrix.seeds }})
@@ -79,14 +82,27 @@ jobs:
         id: gate
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; cargo -V
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
           echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
           echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
-      # No hygiene here: Class A passed on the machine that asked, before this run was dispatched, and the step
-      # above holds this job to that exact tree. Hosted jobs keep source identity, native tests and qualification.
+      - name: All process and native journeys on the checked-out commit
+        if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
+        working-directory: testkit
+        run: |
+          set -euo pipefail
+          go run ./cmd/qualify -repo .. -lanes all -out "$RUNNER_TEMP/journeys"
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (result.status !== "passed" || result.full_qualification !== true ||
+                result.candidate_sha !== process.env.EXPECTED_SHA || result.candidate_dirty !== false)
+              throw new Error("missing clean full testkit qualification for this commit");
+          ' "$RUNNER_TEMP"/journeys/run-*/summary.json
       - name: The gate's unit tests (native, the same packages gate.json's build step tests)
         if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
         run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard
@@ -137,8 +153,16 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ inputs.expected_sha }}"
-          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+      - name: Check source formatting, vet both modules and verify the mutation catalogue
+        if: ${{ matrix.of == '1/6' }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          (cd qualification-gate/src && go run -buildvcs=false ./selfcheck && go run ./standard ../..)
+          (cd testkit && go vet ./...)
       - name: Break each fix of this part in a copy of the source and expect its tests to fail
         working-directory: qualification-gate/src
         run: go run ./selfcheck mutations --part ${{ matrix.of }}

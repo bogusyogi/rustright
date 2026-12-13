@@ -116,8 +116,10 @@ func triggers(text string) (on, inputs map[string]bool) {
 					on[word] = true
 				}
 			}
-		case inside && isKey && depth == 2:
-			on[key] = true
+		case inside && depth == 2:
+			if trigger, _, ok := strings.Cut(line, ":"); ok {
+				on[strings.Trim(trigger, `'" `)] = true
+			}
 		case inside && isKey && depth == 6:
 			inputs[key] = true
 		}
@@ -430,13 +432,18 @@ func check(repo string) ([]string, error) {
 	// C1: the workflow the third command starts is started by nothing else, and takes what the gate sends.
 	var ci struct {
 		Workflow string `json:"workflow"`
+		Ref      string `json:"ref"`
 	}
 	if len(steps.CI) > 0 && steps.CI[0] == '{' && json.Unmarshal(steps.CI, &ci) == nil {
 		rel := ".github/workflows/" + ci.Workflow
 		if !files[rel] {
 			say("C1", "gate.json names the workflow %s, and %s is not committed", ci.Workflow, rel)
 		} else {
-			on, inputs := triggers(read(rel))
+			workflow := read(rel)
+			on, inputs := triggers(workflow)
+			if on["push"] && interimMainPush(rel, ci.Ref, reviewedHash(workflow), files, read) {
+				delete(on, "push")
+			}
 			if len(on) != 1 || !on["workflow_dispatch"] {
 				delete(on, "workflow_dispatch")
 				others := strings.Join(sorted(on), ", ")
@@ -476,7 +483,9 @@ func check(repo string) ([]string, error) {
 	// B1: no build script watches the commit or reads it.
 	for _, rel := range sorted(files) {
 		if path.Base(rel) == "build.rs" && watchesGit.MatchString(read(rel)) { // not refresh_matches_build.rs (C3)
-			say("B1", "%s watches or reads the commit", rel)
+			if !reviewedHostIdentity(rel, reviewedHash(read(rel)), files, read) {
+				say("B1", "%s watches or reads the commit", rel)
+			}
 		}
 	}
 	return broken, nil

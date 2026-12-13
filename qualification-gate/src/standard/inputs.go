@@ -310,16 +310,24 @@ func tauri(ws, conf, text string, reads, made, b, build []string, packaged bool,
 	}
 }
 
-// looksInTarget says whether a line of code names Cargo's own build folder. A comment, or a line that also names
-// the folder the gate gives (a detector of this same rule and its message, or a fallback to it), is no lookup there.
+// A mention of the gate's directory is not proof that a lookup uses it.
+// Remove only the G7 diagnostic text, never the rest of its line.
 func looksInTarget(text string) bool {
+	const diagnostic = "hardcodes target/release instead of reading CARGO_TARGET_DIR"
 	for _, line := range strings.Split(text, "\n") {
 		code := strings.TrimSpace(line)
-		lower := strings.ToLower(code)
-		if strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") || strings.HasPrefix(code, "*") || strings.HasPrefix(code, "/*") ||
-			strings.HasPrefix(code, "::") || strings.HasPrefix(lower, "rem ") || strings.Contains(code, "CARGO_TARGET_DIR") || strings.Contains(code, "GATE_TARGET_DIR") {
+		if strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") || strings.HasPrefix(code, "::") || strings.HasPrefix(strings.ToLower(code), "rem ") {
 			continue
 		}
+		for strings.HasPrefix(code, "/*") {
+			_, rest, closed := strings.Cut(code, "*/")
+			if !closed {
+				code = ""
+				break
+			}
+			code = strings.TrimSpace(rest)
+		}
+		code = strings.ReplaceAll(code, diagnostic, "")
 		if targetFolder.MatchString(code) {
 			return true
 		}
