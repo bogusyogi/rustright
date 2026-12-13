@@ -339,7 +339,7 @@ func (w *world) steps() (map[string]any, []labSpace) {
 		}
 		checks = append(checks,
 			map[string]any{"id": ws + "-format", "cmd": "cargo fmt --all -- --check", "dir": ws, "reads": reads},
-			map[string]any{"id": ws + "-lock", "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps", "dir": ws, "reads": reads})
+			map[string]any{"id": ws + "-lock", "cmd": "cargo metadata --locked --offline --format-version 1", "dir": ws, "reads": reads})
 		space := labSpace{ID: ws, Dir: ws, Reads: reads,
 			B:     []string{"cargo clippy " + flags + " --all-targets -- -D warnings", "cargo test " + flags + " --no-run", "cargo test " + flags + " --doc"},
 			Build: []string{"cargo build " + flags, "cargo build " + flags + " --examples"},

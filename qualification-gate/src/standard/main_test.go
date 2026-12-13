@@ -36,7 +36,7 @@ func stepsAsTheStandardSays() map[string]any {
 	}{{"app", "", []string{"app"}}, {"tools", "", append([]string{"tools"}, shared...)}, {"desk", " --manifest-path src-tauri/Cargo.toml", append([]string{"desk"}, shared...)}} {
 		checks = append(checks,
 			map[string]any{"id": w.id + "-format", "cmd": "cargo fmt --all" + w.at + " -- --check", "dir": w.id, "reads": w.reads},
-			map[string]any{"id": w.id + "-lock", "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps" + w.at, "dir": w.id, "reads": w.reads})
+			map[string]any{"id": w.id + "-lock", "cmd": "cargo metadata --locked --offline --format-version 1" + w.at, "dir": w.id, "reads": w.reads})
 		f := flags + w.at
 		space := map[string]any{"id": w.id, "dir": w.id, "reads": w.reads,
 			"b":     []any{"cargo clippy " + f + " --all-targets -- -D warnings", "cargo test " + f + " --no-run"},
@@ -304,6 +304,27 @@ func TestTheCIWorkflowIsStartedOnlyByTheGate(t *testing.T) {
 	a.expect("[C1]", "a workflow that does not take what the gate sends")
 	a.write(".github/workflows/ci.yml", strings.Replace(good, "on:\n  workflow_dispatch:", "on: [push, workflow_dispatch]\nx:\n  y:", 1))
 	a.expect("[C1]", "a workflow whose triggers are written on one line")
+}
+
+func TestLockChecksRequireResolution(t *testing.T) {
+	for _, row := range []struct{ id, cmd, want string }{
+		{"lock-app", "cargo metadata --locked --offline --no-deps", "[R1]"},
+		{"app-lock", "cargo metadata --no-deps --format-version 1 --locked", "[R1]"},
+		{"app-lock", "cargo metadata --offline --format-version 1", "[R1]"},
+		{"lock-app", "cargo.exe metadata --locked --offline --no-deps", "[R1]"},
+		{"lock-app", `cargo metadata --locked --offline "--no-deps"`, "[R1]"},
+		{"lock-app", "cargo metadata --locked --format-version 1", "[R1]"},
+		{"lock-app", "cargo metadata --offline && cargo tree --locked", "[R1]"},
+		{"app-lock", "cargo metadata --frozen --format-version 1", "[]"},
+		{"discovery", "cargo metadata --no-deps --locked", "[]"},
+	} {
+		a := newApp(t)
+		a.steps(func(cfg map[string]any) {
+			c := cfg["checks"].([]any)[2].(map[string]any)
+			c["id"], c["cmd"] = row.id, row.cmd
+		})
+		a.expect(row.want, row.id+" "+row.cmd)
+	}
 }
 
 func TestNoLockFileAndNoToolchainFile(t *testing.T) {

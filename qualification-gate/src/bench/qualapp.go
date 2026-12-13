@@ -190,7 +190,7 @@ func appSteps(onePass bool) stepList {
 	}{{"app", []string{"app"}, ""}, {"tools", append([]string{"tools"}, shared...), ""}, {"desk", append([]string{"desk"}, shared...), " --manifest-path src-tauri/Cargo.toml"}} {
 		list.Checks = append(list.Checks,
 			check{ID: ws.id + "-format", Cmd: "cargo fmt --all" + ws.at + " -- --check", Dir: ws.id, Reads: ws.reads},
-			check{ID: ws.id + "-lock", Cmd: "cargo metadata --locked --offline --format-version 1 --no-deps" + ws.at, Dir: ws.id, Reads: ws.reads})
+			check{ID: ws.id + "-lock", Cmd: "cargo metadata --locked --offline --format-version 1" + ws.at, Dir: ws.id, Reads: ws.reads})
 		f, lib := flags+ws.at, ""
 		if ws.id == "app" {
 			lib = "--lib "

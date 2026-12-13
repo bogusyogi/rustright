@@ -235,20 +235,20 @@ func printRun(reply M) {
 		fmt.Printf("steps from %s\n", s)
 	}
 	switch status {
-	case "error", "no-config":
+	case "error", "no-config", "refused":
 		fmt.Printf("refused: %s\n", str(reply, "error"))
 	case "bad-config":
 		fmt.Println("refused: the step list has problems:")
 		printLines(stringsOf(reply["problems"]))
 	}
-	if classA, ok := reply["class_a"].(map[string]any); ok {
+	if classA, ok := either(reply["class_a"] != nil, reply["class_a"], reply["admission"]).(M); ok && classA != nil {
 		c, _ := classA["counts"].(map[string]any)
 		if typed, ok := classA["counts"].(ClassACounts); ok { // inside `gate ci` the counts have not been through JSON
 			c = map[string]any{"total": typed.Total, "cached": typed.Cached, "ran": typed.Ran, "failed": typed.Failed}
 		}
 		n := func(key string) int { v, _ := num(c, key); return int(v) }
 		seconds, _ := num(classA, "seconds")
-		fmt.Printf("Class A: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n",
+		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", either(reply["class_a"] != nil, "Class A", "Admission"),
 			n("total"), n("cached"), n("ran"), n("failed"), seconds)
 		var setup []M
 		for _, s := range objs(classA["setup"]) {

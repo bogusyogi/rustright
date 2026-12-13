@@ -5,7 +5,7 @@
      "reads": ["qualification-gate/sample-app/Cargo.toml", "qualification-gate/sample-app/crates"]},
     {"id": "tools-format", "cmd": "cargo fmt --all -- --check", "dir": "qualification-gate/sample-app/tools",
      "reads": ["qualification-gate/sample-app/tools"]},
-    {"id": "main-lock", "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps", "dir": "qualification-gate/sample-app",
+    {"id": "main-lock", "cmd": "cargo metadata --locked --offline --format-version 1", "dir": "qualification-gate/sample-app",
      "reads": ["qualification-gate/sample-app/Cargo.toml", "qualification-gate/sample-app/Cargo.lock", "qualification-gate/sample-app/crates"]}
   ],
   "workspaces": [
