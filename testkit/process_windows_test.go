@@ -7,6 +7,9 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
+	"testing"
+	"time"
 )
 
 func ProcessAlive(pid int) bool {
@@ -27,4 +30,18 @@ func ProcessAlive(pid int) bool {
 		}
 	}
 	return false
+}
+
+// HoldLock opens path with no sharing, as gate trim holds it, and returns how to let it go.
+func HoldLock(t *testing.T, path string) func() {
+	t.Helper()
+	name, err := syscall.UTF16PtrFromString(path)
+	Assert(t, err == nil, "lock path %s: %v", path, err)
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0); err == nil {
+			return func() { _ = syscall.CloseHandle(h) }
+		}
+	}
+	t.Fatalf("could not take %s", path)
+	return nil
 }

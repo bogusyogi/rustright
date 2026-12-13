@@ -1,12 +1,15 @@
 package testkit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These journeys exercise the real gate, its durable records and owned helper
@@ -265,6 +268,74 @@ func TestRecoveryCancellationQueueProgressAndRestart(t *testing.T) {
 		Assert(t, Text(recoveryStatus(t, r, firstJob), "status") == "cancelled" && Text(recoveryStatus(t, r, secondJob), "status") == "pass",
 			"restart rewrote earlier terminal results")
 	})
+	waitsAndNeverTimed(t, r)
+}
+
+// waitsAndNeverTimed continues the recovery rig with the request deadline and
+// timing contract (legacy identity_test.go, never_timed_test.go): a job waits,
+// without running, while gate trim holds the build folders; work never timed
+// runs only alone, whichever request arrives first. Held probes replace sleeps.
+func waitsAndNeverTimed(t *testing.T, r *Rig) {
+	// legacy TestIdentityAJobWaitsWhileGateTrimHoldsTheBuildFolders
+	lifecyclePhase(t, r, "job_waits_while_trim_holds_the_build_folders_then_runs_once", func(t *testing.T) {
+		r.Write("next/input.txt", "next workspace while trim holds the folders\n")
+		r.Commit("work queued while trim holds the folders")
+		before := r.Count("next-step")
+		release := HoldLock(t, filepath.Join(r.Home, "state", "workspace-retention.lock"))
+		code, reply := r.Run("b", "--workspace", "next")
+		Assert(t, code == 0 && Text(reply, "status") == "queued", "request while trim holds: %d %v", code, reply)
+		id := recoveryJob(t, reply)
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if r.Count("next-step") != before || Text(recoveryStatus(t, r, id), "status") == "pass" {
+				release()
+				t.Fatalf("the job ran while gate trim held the build folders: %v", r.Events("next-step"))
+			}
+		}
+		release()
+		results := r.Wait(reply)
+		Assert(t, len(results) == 1 && Text(results[0], "status") == "pass" && r.Count("next-step") == before+1,
+			"once trim let go the job must run once and pass: %v events=%v", results, r.Events("next-step"))
+	})
+	// legacy TestNeverTimedWorkRunsOnlyAloneInEitherOrder, both arrival orders
+	for _, order := range []struct {
+		name, first, second, want string
+	}{
+		{"never_timed_first_refuses_a_later_arrival", "w0", "w1", "never-timed: 1 job(s) of work never timed"},
+		{"timed_first_refuses_never_timed_later_arrival", "w1", "w0", "never-timed: w0 setup:1 has never been timed"},
+	} {
+		order := order
+		lifecyclePhase(t, r, order.name, func(t *testing.T) {
+			ready, release := filepath.Join(r.Root, order.name+".ready"), filepath.Join(r.Root, order.name+".release")
+			ws := func(id string) M {
+				return M{"id": id, "dir": id, "reads": []string{id}, "b": []string{r.Probe("hold", r.Ledger, order.name+"-"+id, ready, release)}}
+			}
+			w0 := ws("w0")
+			w0["setup"] = []string{r.Probe("pass")}
+			r.Write("w0/a.txt", order.name+" 0\n")
+			r.Write("w1/a.txt", order.name+" 1\n")
+			r.Config(M{"checks": r.FloorChecks(), "workspaces": []any{w0, ws("w1")}})
+			r.Commit("two workspaces, one never timed: " + order.name)
+			// No stage has a time on record; w1's step alone has one, so w0 borrows w1's b time and only w0's
+			// setup has never been timed.
+			times := filepath.Join(r.Home, "cache", "times")
+			Assert(t, os.RemoveAll(times) == nil && os.MkdirAll(times, 0o755) == nil, "clear timing records")
+			code, out, _ := r.Exec("verdict-path", r.Repo)
+			Assert(t, code == 0, "verdict-path: %d", code)
+			key, _ := json.Marshal([]string{"b/" + filepath.Base(filepath.Dir(strings.TrimSpace(out))) + "/w1/b:1"})
+			sum := sha256.Sum256(key)
+			Assert(t, os.WriteFile(filepath.Join(times, hex.EncodeToString(sum[:])+".json"), []byte("{\"seconds\":60}\n"), 0o644) == nil, "seed w1's time")
+			code, first := r.Run("b", "--workspace", order.first)
+			Assert(t, code == 0 && Text(first, "status") == "queued", "%s alone: %d %v", order.first, code, first)
+			r.Await(ready, recoveryJob(t, first)) // the first job is running and holds
+			code, second := r.Run("b", "--workspace", order.second)
+			Assert(t, code != 0 && Text(second, "status") == "refused" && strings.HasPrefix(Text(second, "error"), order.want) && len(Rows(second["jobs"])) == 0,
+				"%s after %s: %d %v", order.second, order.first, code, second)
+			Assert(t, r.Count(order.name+"-"+order.second) == 0, "the later arrival ran beside never-timed work")
+			Assert(t, os.WriteFile(release, []byte("released\n"), 0o644) == nil, "release the held job")
+			results := r.Wait(first)
+			Assert(t, len(results) == 1 && Text(results[0], "status") == "pass", "the job that ran alone: %v", results)
+		})
+	}
 }
 
 // This is an independent witness of the budget and directories delivered to a

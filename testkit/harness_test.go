@@ -530,7 +530,11 @@ func (r *Rig) FloorChecks() []any { return []any{M{"id": "standard", "standard":
 func (r *Rig) Await(path, job string) {
 	r.T.Helper()
 	dir := filepath.Join(r.Home, "jobs", job)
+	// A queued job has no record under jobs/ until the broker claims it; wait for that, bounded like the hold.
 	raw, err := os.ReadFile(filepath.Join(dir, "job.json"))
+	for claim := time.Now().Add(2 * time.Minute); os.IsNotExist(err) && time.Now().Before(claim); raw, err = os.ReadFile(filepath.Join(dir, "job.json")) {
+		time.Sleep(25 * time.Millisecond)
+	}
 	var spec struct {
 		ID       string
 		Deadline float64

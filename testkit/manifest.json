@@ -59,9 +59,12 @@
         "cancel_ends_descendants_and_the_next_request_progresses",
         "cancelled_work_is_not_a_cached_pass",
         "held_step_owns_lane_and_wait_timeout_does_not_cancel",
+        "job_waits_while_trim_holds_the_build_folders_then_runs_once",
         "killed_runner_is_interrupted_its_child_ends_and_queue_moves",
+        "never_timed_first_refuses_a_later_arrival",
         "service_restart_keeps_successful_results_without_reexecution",
-        "tests_release_compile_lane_and_receive_budgeted_threads"
+        "tests_release_compile_lane_and_receive_budgeted_threads",
+        "timed_first_refuses_never_timed_later_arrival"
       ]
     },
     {
