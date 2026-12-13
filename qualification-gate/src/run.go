@@ -126,7 +126,7 @@ func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
 
 // direct runs cmd's words without a shell, so that the process started is
 // the program named (a step that signs; see words).
-func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int)) (int, float64, bool) {
+func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int), args ...string) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
@@ -143,7 +143,10 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	defer remove(witness)
 	c := shellCommand(cmd)
-	if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one
+	if len(args) > 0 {
+		c = exec.Command(args[0], args[1:]...)
+		quiet(c)
+	} else if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one
 		fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")
 		return 127, since(), false
 	} else if direct {

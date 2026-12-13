@@ -163,6 +163,14 @@ func show(v any) string {
 	return string(b)
 }
 
+// Only explicit executable outputs get a platform suffix. Data files keep their names.
+func executableOutput(rel string) string {
+	if stem, ok := strings.CutSuffix(rel, "{exe}"); ok {
+		return stem + exeSuffix
+	}
+	return rel
+}
+
 func parseReads(raw any, where string, problems *[]string) []string {
 	if raw == nil {
 		return []string{"."}
@@ -217,10 +225,7 @@ func parseSteps(raw any, where string, problems *[]string) []Step {
 			item = map[string]any{"cmd": s}
 		}
 		obj, ok := item.(map[string]any)
-		cmd, isStr := "", false
-		if ok {
-			cmd, isStr = obj["cmd"].(string)
-		}
+		cmd, isStr := obj["cmd"].(string)
 		if !ok || !isStr || strings.TrimSpace(cmd) == "" {
 			*problems = append(*problems, fmt.Sprintf("%s[%d] needs a 'cmd'", where, i))
 			continue
@@ -230,22 +235,23 @@ func parseSteps(raw any, where string, problems *[]string) []Step {
 		}
 		outputs := []string{}
 		if rawOut := obj["outputs"]; truthy(rawOut) {
-			outList, ok := rawOut.([]any)
-			bad := !ok
+			outList, valid := stringList(rawOut)
 			// A workspace's setup outputs are from its folder, and may be above it: a Tauri app's frontend sits
 			// above src-tauri (G2, 11 December); the workspace's parse holds them inside the repository.
 			setup := strings.HasSuffix(where, ".setup")
-			for _, o := range outList {
+			for i, o := range outList {
+				if !setup {
+					o = executableOutput(o)
+					outList[i] = o
+				}
 				if badPath(o) && !(setup && relativePath(o)) {
-					bad = true
+					valid = false
 				}
 			}
-			if bad {
+			if !valid {
 				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'outputs' must be paths inside the target folder", where, i))
 			} else {
-				for _, o := range outList {
-					outputs = append(outputs, o.(string))
-				}
+				outputs = outList
 			}
 		}
 		step := Step{Cmd: strings.TrimSpace(cmd), Outputs: outputs}
@@ -355,12 +361,8 @@ func parseConfig(text, name string) (*Config, error) {
 	for i, v := range listOf(raw["checks"]) {
 		where := fmt.Sprintf("checks[%d]", i)
 		item, ok := v.(map[string]any)
-		id, hasID := "", false
-		cmd, hasCmd := "", false
-		if ok {
-			id, hasID = item["id"].(string)
-			cmd, hasCmd = item["cmd"].(string)
-		}
+		id, hasID := item["id"].(string)
+		cmd, hasCmd := item["cmd"].(string)
 		if ok && item["standard"] != nil {
 			_, files := item["files"]
 			_, reads := item["reads"]
@@ -407,10 +409,7 @@ func parseConfig(text, name string) (*Config, error) {
 	for i, v := range listOf(raw["workspaces"]) {
 		where := fmt.Sprintf("workspaces[%d]", i)
 		item, ok := v.(map[string]any)
-		id, hasID := "", false
-		if ok {
-			id, hasID = item["id"].(string)
-		}
+		id, hasID := item["id"].(string)
 		if !ok || !hasID {
 			problems = append(problems, where+" needs an 'id'")
 			continue
@@ -465,6 +464,11 @@ func parseConfig(text, name string) (*Config, error) {
 	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
+				if ws.Kind == "go" && class != "setup" {
+					if _, err := ws.goTestArgs(class, step.Cmd, step.Outputs, ""); err != nil {
+						problems = append(problems, err.Error())
+					}
+				}
 				if why := cargoPolicy(step.Cmd); why != "" {
 					problems = append(problems, fmt.Sprintf("workspace %q: %s: %q", ws.ID, why, step.Cmd))
 				}

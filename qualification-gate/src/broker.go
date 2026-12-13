@@ -638,6 +638,53 @@ func capFor(job M, ws *Workspace) float64 {
 	return max(limit, 0)
 }
 
+// The Go tool treats -o as cwd-relative. Bind both ends to the same gate-owned target
+// without changing cwd (module resolution) or passing the physical path through a shell.
+var goTestFile = regexp.MustCompile(`^\.gate-go/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.test(\.exe)?$`)
+
+func (ws *Workspace) goTestArgs(class, cmd string, outputs []string, target string) ([]string, error) {
+	if ws.Kind != "go" || !(strings.HasPrefix(strings.Join(strings.Fields(cmd), " "), "go test") || strings.Contains(cmd, ".gate-go")) {
+		return nil, nil
+	}
+	w := words(cmd)
+	i := 0
+	switch {
+	case class == "b" && len(w) == 6 && strings.Join(w[:4], " ") == "go test -c -o" &&
+		len(outputs) == 1 && outputs[0] == w[4] && (w[5] == "." || strings.HasPrefix(w[5], "./") && !badPath(w[5])):
+		i = 4
+	case class == "test" && len(w) > 0 && len(outputs) == 0:
+		found := 0
+		for _, b := range ws.B {
+			if len(b.Outputs) == 1 && b.Outputs[0] == w[0] && strings.HasPrefix(strings.Join(strings.Fields(b.Cmd), " "), "go test -c -o ") {
+				found++
+			}
+		}
+		if found != 1 {
+			return nil, fmt.Errorf("%s: Go test needs one declared producer: %s", ws.ID, cmd)
+		}
+	default:
+		return nil, fmt.Errorf("%s: expected go test -c -o <declared output> ./package in b or its binary in tests: %s", ws.ID, cmd)
+	}
+	if !goTestFile.MatchString(w[i]) {
+		return nil, fmt.Errorf("%s: invalid Go test output %q", ws.ID, w[i])
+	}
+	if target == "" { // plan only
+		return w, nil
+	}
+	w[i] = filepath.Join(target, filepath.FromSlash(w[i]))
+	dir := filepath.Dir(w[i])
+	if err := os.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
+		return nil, err
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("invalid Go output directory %s", dir)
+	}
+	if info, err := os.Lstat(w[i]); !(i == 4 && os.IsNotExist(err)) && (err != nil || !info.Mode().IsRegular()) {
+		return nil, fmt.Errorf("missing or invalid Go test binary %s", w[i])
+	}
+	return w, nil
+}
+
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
 	ws *Workspace, sha, target, base, src string, notePid func(int)) []M {
 	report := []M{}
@@ -704,6 +751,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				continue
 			}
+			args, err := ws.goTestArgs(step.Class, step.Cmd, step.Outputs, target)
+			if err != nil {
+				entry["status"], entry["tail"], failed = "fail", err.Error(), true
+				report = append(report, entry)
+				continue
+			}
 			bound := setLease(lease, job, step)
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"], bound["build_dir"] = target, buildDir()
@@ -716,7 +769,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				if notePid != nil {
 					notePid(pid)
 				}
-			})
+			}, args...)
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
 			problem := ""

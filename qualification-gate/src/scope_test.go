@@ -140,7 +140,9 @@ func TestScopeSize(t *testing.T) {
 	// 8,900 since 13 December, Savant B1/B2 and the reviewer's 7662564854: every step's stored outputs checked as
 	// they are kept, a test step's too; a CI run named with its request; a check that runs go itself guarded like
 	// a Go workspace (8,873 to 8,899).
-	const limit = 8900
+	// G7, 13 December: gate-owned Go test output and execution paths, producer matching, direct argv
+	// and explicit per-platform executable outputs. Removed duplicate parsing (8,900 to 8,960).
+	const limit = 8960
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
