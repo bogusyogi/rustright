@@ -288,6 +288,7 @@ func printRun(reply M) {
 			}
 		}
 	}
+	printGoFailures(reply)
 	if status == "busy" {
 		if e := str(reply, "error"); e != "" {
 			fmt.Printf("refused: %s\n", e)
@@ -316,6 +317,15 @@ func printRun(reply M) {
 	}
 	if status == "pass" {
 		fmt.Printf("pass: nothing left to run for --to %s\n", str(reply, "to"))
+	}
+}
+
+func printGoFailures(reply M) {
+	for _, row := range objs(reply["go_qa"]) {
+		if row["status"] != "pass" {
+			fmt.Printf("Go QA %s  %s %s  %s  %s  %s\n", str(row, "status"), str(row, "workspace"),
+				str(row, "name"), str(row, "cmd"), str(row, "reason"), str(row, "log"))
+		}
 	}
 }
 
@@ -639,8 +649,12 @@ func cmdCI(args []string) int {
 	}
 	var qa pendingQA
 	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), &qa)
-	if str(reply, "status") != "queued" {
-		qa.finish(reply)
+	// The one-shot command drives both the broker and Go. Neither gets a
+	// fresh timeout when the other finishes.
+	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
+	until := float64(deadline.UnixNano()) / 1e9
+	if str(reply, "status") != "queued" && qa != nil {
+		recordGoQA(reply, qa(until))
 	}
 	if wantCI {
 		reply["to"] = "ci"
@@ -671,8 +685,10 @@ func cmdCI(args []string) int {
 			return final(exitOK, "dispatched") // CI started: its hosted conclusion is not a pass here
 		}
 		return final(exitOK, "pass")
-	case "class-a-failed":
+	case "class-a-failed", "fail":
 		return final(exitFailed, "fail")
+	case "timeout":
+		return final(exitTimeout, "timeout")
 	case "queued":
 	default:
 		return final(exitUsage, "refused")
@@ -686,9 +702,8 @@ func cmdCI(args []string) int {
 	var qaDone chan []M
 	if qa != nil {
 		qaDone = make(chan []M, 1)
-		go func() { qaDone <- qa() }()
+		go func() { qaDone <- qa(until) }()
 	}
-	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	cancelled := false
 	for len(pending) > 0 {
 		running := settle()
@@ -724,8 +739,12 @@ func cmdCI(args []string) int {
 	}
 	if qaDone != nil && !recordGoQA(reply, <-qaDone) {
 		worst = exitFailed
+		if !a.flag["json"] {
+			printGoFailures(reply)
+		}
 	}
-	if cancelled {
+	if cancelled || reply["status"] == "timeout" || qaDone != nil && time.Now().After(deadline) {
+		reply["status"] = "timeout"
 		return final(exitTimeout, "timeout")
 	}
 	if worst == exitOK && wantCI {

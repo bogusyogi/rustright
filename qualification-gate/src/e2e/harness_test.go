@@ -104,9 +104,9 @@ var alone = func() map[string]bool {
 	names := map[string]bool{}
 	for _, name := range strings.Fields(`
 		TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
-		TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps
-		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsShareTheOneAllowance
-		TestOnceAFirstBuildGoesFirstAndTheRestReuseIt TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens`) {
+		TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder
+		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsTakeTurnsInTheOneLane
+		TestOnceTwoFirstBuildsTakeTurnsAndTheSecondReusesTheFirst TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder`) {
 		names[name] = true
 	}
 	return names

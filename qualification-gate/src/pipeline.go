@@ -724,8 +724,8 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		for _, job := range jobs {
 			producers[str(job, "workspace")] = str(job, "job")
 		}
-		*qa = func() []M {
-			return goQA(repo, sha, cfg, rkey, goWanted, deadline, producers)
+		*qa = func(until float64) []M {
+			return goQA(repo, sha, cfg, rkey, goWanted, min(deadline, until), producers)
 		}
 	}
 	return out

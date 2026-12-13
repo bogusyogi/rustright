@@ -8,23 +8,28 @@ import (
 )
 
 // pendingQA belongs to the request, never to the broker queue.
-type pendingQA func() []M
+type pendingQA func(until float64) []M
 
 func (qa pendingQA) finish(reply M) {
 	if qa != nil {
-		recordGoQA(reply, qa())
+		recordGoQA(reply, qa(replyDeadline(reply)))
 	}
 }
 
 func recordGoQA(reply M, results []M) bool {
 	reply["go_qa"] = results
+	passed := true
 	for _, r := range results {
-		if r["status"] != "pass" {
-			reply["status"] = "fail"
+		if r["status"] == "timeout" {
+			reply["status"] = "timeout"
 			return false
 		}
+		if r["status"] != "pass" {
+			reply["status"] = "fail"
+			passed = false
+		}
 	}
-	return true
+	return passed
 }
 
 // Only wait for producers actually queued by this request. Cached inputs and
@@ -85,19 +90,22 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 			_, why = stageInputs(repo, sha, cfg, ws, cwd, rkey, left)
 		}
 		if why != "" {
-			out = append(out, M{"workspace": ws.ID, "status": "fail", "reason": why})
+			out = append(out, M{"workspace": ws.ID, "status": either(left() <= 0, "timeout", "fail"), "reason": why})
 			continue
 		}
 		for n, step := range ws.Tests {
 			if left() <= 0 {
-				out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "status": "fail", "reason": "over-deadline: the request's time (G16) ran out"})
+				out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "cmd": step.Cmd, "status": "timeout", "reason": "Go QA deadline reached before starting the test"})
 				break
 			}
 			log := p("logs", "goqa", rkey, run, fmt.Sprintf("%s-test-%d.log", ws.ID, n+1))
 			_ = os.MkdirAll(filepath.Dir(log), 0o755)
 			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env, log, left(), nil)
 			out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "cmd": step.Cmd, "seconds": round3(seconds), "log": log,
-				"status": either(code == 0 && !timedOut, "pass", "fail")})
+				"status": either(timedOut, "timeout", either(code == 0, "pass", "fail"))})
+			if timedOut {
+				return out
+			}
 		}
 	}
 	return out

@@ -14,6 +14,164 @@ import (
 // 5 December from GPT's RustRight 0.8.0 and Gemini's gate: a git folder for the copies, `gate ci`, and the
 // Blueprint row with its refusals (GPT's nine bad answers, as recorded there). And two real builds on one pool.
 
+type blueprintBox struct {
+	*envBox
+	dir      string // where the provider and the files that steer it are
+	compiled string // a file the one build step would leave
+}
+
+// newBlueprintBox makes a repository whose step list names a Blueprint provider that looks at the folder it is
+// pointed at. The provider's version file is one of its tool files: a changed tool is a changed answer.
+func newBlueprintBox(t *testing.T) *blueprintBox {
+	t.Helper()
+	b := newBox(t)
+	bp := &blueprintBox{envBox: b, dir: filepath.Join(b.tmp, "bp-bin"), compiled: filepath.Join(b.tmp, "compiled")}
+	_ = os.MkdirAll(bp.dir, 0o755)
+	provider := filepath.Join(bp.dir, "membrane"+exeExt)
+	raw, err := os.ReadFile(testStepBin)
+	if err != nil || os.WriteFile(provider, raw, 0o755) != nil {
+		t.Fatalf("the provider: %v", err)
+	}
+	_ = os.WriteFile(bp.version(), []byte("1\n"), 0o644)
+	bp.setMode("ok")
+	b.write("app/a.ts", "export const a = 1;\n")
+	b.write("README.md", "hello\n")
+	b.writeConfig(map[string]any{
+		"blueprint":  map[string]any{"argv": []string{provider, "blueprint"}, "tool_files": []string{provider, bp.version()}, "extensions": []string{".ts"}, "timeout_s": 20},
+		"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "ws", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("append", bp.compiled, "x")}}},
+	})
+	b.commit("blueprint fixture")
+	return bp
+}
+
+func (bp *blueprintBox) version() string { return filepath.Join(bp.dir, "membrane.version") }
+
+func (bp *blueprintBox) setMode(mode string) {
+	_ = os.WriteFile(filepath.Join(bp.dir, "membrane.mode"), []byte(mode), 0o644)
+}
+
+// calls is what the provider was asked, and about which folder.
+func (bp *blueprintBox) calls() (asked string, roots map[string]bool) {
+	raw, _ := os.ReadFile(filepath.Join(bp.dir, "membrane.calls"))
+	var words []string
+	roots = map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if what, root, ok := strings.Cut(line, " "); ok {
+			words = append(words, what)
+			roots[root] = true
+		}
+	}
+	return strings.Join(words, " "), roots
+}
+
+func blueprintRow(t *testing.T, reply map[string]any) map[string]any {
+	t.Helper()
+	checks, _ := classA(reply)
+	for _, c := range checks {
+		if c["id"] == "blueprint:structural" {
+			return c
+		}
+	}
+	t.Fatalf("no Blueprint row: %v", reply)
+	return nil
+}
+
+func TestBlueprintPassesIsReusedAndIsAskedAgainWhenAFileChanges(t *testing.T) {
+	bp := newBlueprintBox(t)
+	sha := bp.git("rev-parse", "HEAD")
+	bp.startService("serve")
+	asked := func(times int, when string) {
+		t.Helper()
+		want := strings.TrimSpace(strings.Repeat("status findings ", times))
+		if got, _ := bp.calls(); got != want {
+			t.Fatalf("%s the provider had been asked: %q, wanted %q", when, got, want)
+		}
+	}
+	code, reply := bp.runJSON("check")
+	if code != 0 || blueprintRow(t, reply)["status"] != "pass" {
+		t.Fatalf("the first check: %d %v", code, reply)
+	}
+	asked(1, "after the first check")
+	if _, reply = bp.runJSON("check"); blueprintRow(t, reply)["status"] != "cached" {
+		t.Fatalf("the same commit again: %v", reply)
+	}
+	asked(1, "after the same commit again") // not asked again
+	_, out, _ := bp.gate("verdict-path", bp.repo)
+	found := false
+	for _, scan := range readJSONFile(t, strings.ReplaceAll(strings.TrimSpace(out), "{commit}", sha))["scans"].([]any) {
+		found = found || (scan.(map[string]any)["id"] == "blueprint:structural" && scan.(map[string]any)["status"] == "pass")
+	}
+	if !found {
+		t.Fatal("the verdict has no passing Blueprint scan")
+	}
+	// The review's finding: a changed tsconfig.json changes Blueprint's answer, so a stored pass must not
+	// outlive it. Any change to the commit asks again, covered file or not.
+	bp.write("tsconfig.json", "{\"compilerOptions\": {\"strict\": true}}\n")
+	bp.commit("configuration")
+	if _, reply = bp.runJSON("check"); blueprintRow(t, reply)["status"] != "pass" {
+		t.Fatalf("after a configuration file changed: %v", reply)
+	}
+	asked(2, "after a configuration file changed")
+	bp.write("app/a.ts", "export const a = 2;\n")
+	bp.commit("a covered file")
+	if _, reply = bp.runJSON("check"); blueprintRow(t, reply)["status"] != "pass" {
+		t.Fatalf("after a covered file changed: %v", reply)
+	}
+	asked(3, "after a covered file changed")
+}
+
+func TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt(t *testing.T) {
+	bp := newBlueprintBox(t)
+	bp.startServices()
+	for _, mode := range []string{"wrong", "stale", "unobserved", "different", "omission", "missing", "partial", "garbage", "finding"} {
+		bp.setMode(mode)
+		bp.write("app/a.ts", "export const a = '"+mode+"';\n")
+		bp.commit(mode)
+		code, reply := bp.runJSON("b")
+		row := blueprintRow(t, reply)
+		if code != 1 || reply["status"] != "class-a-failed" || len(reply["jobs"].([]any)) != 0 || row["status"] != "fail" || !strings.Contains(row["tail"].(string), "Blueprint:") {
+			t.Fatalf("an answer that is %s: %d %v", mode, code, reply)
+		}
+	}
+	if exists(bp.compiled) || len(queued(t, bp.envBox)) != 0 {
+		t.Fatalf("something was built or queued: %v %v", exists(bp.compiled), queued(t, bp.envBox))
+	}
+	// a changed tool is a changed answer: the stored pass is not reused
+	bp.setMode("ok")
+	if _, reply := bp.runJSON("check"); blueprintRow(t, reply)["status"] != "pass" {
+		t.Fatalf("a good answer: %v", reply)
+	}
+	_ = os.WriteFile(bp.version(), []byte("2: a new version of the tool\n"), 0o644)
+	if _, reply := bp.runJSON("check"); blueprintRow(t, reply)["status"] != "pass" { // asked again, not "cached"
+		t.Fatalf("after the tool changed: %v", reply)
+	}
+}
+
+func TestBlueprintReadsTheGatesCopyWhenTheFolderHasUnsavedEdits(t *testing.T) {
+	bp := newBlueprintBox(t)
+	bp.startService("serve")
+	bp.write("app/a.ts", "an unsaved edit\n")
+	code, reply := bp.runJSON("check")
+	if code != 0 || blueprintRow(t, reply)["status"] != "pass" {
+		t.Fatalf("the check: %d %v", code, reply)
+	}
+	_, roots := bp.calls()
+	if len(roots) != 1 {
+		t.Fatalf("the folders the provider was pointed at: %v", roots)
+	}
+	for root := range roots {
+		asked, _ := filepath.EvalSymlinks(root)
+		mine, _ := filepath.EvalSymlinks(bp.repo)
+		if strings.EqualFold(asked, mine) {
+			t.Fatalf("the provider was pointed at the developer's folder: %s", root)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(bp.repo, "app", "a.ts")); string(got) != "an unsaved edit\n" {
+		t.Fatalf("the unsaved edit: %q", got)
+	}
+}
+
 func TestConsolidationTheGatesCopyAnswersGitQuestionsAboutTheCommit(t *testing.T) {
 	// Gemini's point: a build script that stamps a version asks git.
 	b := newBox(t)
@@ -179,6 +337,60 @@ func maxFloat(a, b float64) float64 {
 		return a
 	}
 	return b
+}
+
+// The desktop's matrix, 11 December: RightKit's ci.yml takes no expected_tree and SwiftRight's cannot be started
+// on request; the gate found that out only after the whole local build. `--to ci` is refused before Class A now,
+// with what the workflow lacks, and nothing runs.
+func TestConsolidationACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns(t *testing.T) {
+	b := newBox(t)
+	b.installMockGH()
+	b.write("app/a.txt", "1\n")
+	b.write(".github/workflows/ci.yml", "run-name: ci ${{ inputs.request_id }}\non:\n  push:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      request_id:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n")
+	b.writeConfig(map[string]any{
+		"ci":         map[string]any{"workflow": "ci.yml"},
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("step", b.ledger, "c1", "app/a.txt", "0"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("step", b.ledger, "main-b", "app/a.txt", "0")}}},
+	})
+	b.commit("a workflow without expected_tree")
+	code, out, errOut := b.gate("ci", b.repo, "--to", "ci")
+	if code == 0 || !strings.Contains(out, "lacks the input expected_tree") {
+		t.Fatalf("a workflow the gate cannot start: %d\n%s%s", code, out, errOut)
+	}
+	if ran := b.ledgerEvents(""); len(ran) != 0 {
+		t.Fatalf("steps ran for a --to ci that could not start CI: %v", ran)
+	}
+	b.startServices()
+	if code, reply := b.runJSON("ci"); code == 0 || reply["status"] != "refused" || len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("through the services: %d %v", code, reply)
+	}
+}
+
+// G3, 11 December: a step whose program the machine lacks (cargo-deny, ruff) failed when its turn came, after
+// Class A and the compiles before it. Now nothing runs, the reply names the program, and gate doctor lists it.
+func TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns(t *testing.T) {
+	b := newBox(t)
+	b.write("app/a.txt", "1\n")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("step", b.ledger, "c1", "app/a.txt", "0"), "reads": []string{"app"}}},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"},
+			"b":       []string{stepCmd("step", b.ledger, "main-b", "a.txt", "0")},
+			"package": []string{"gate-no-such-packager --release"}}},
+	})
+	b.commit("a package step whose program is not here")
+	b.startServices()
+	code, reply := b.runJSON("package")
+	if code == 0 || !strings.Contains(fmt.Sprint(reply["error"]), "gate-no-such-packager") || len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("a request that needs a missing program: %d %v; ran: %v", code, reply, b.ledgerEvents(""))
+	}
+	if _, reply := b.runJSON("b"); reply["status"] == "error" {
+		t.Fatalf("a request that does not reach the package step was refused: %v", reply)
+	} else if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" {
+		t.Fatalf("to b: %v", results)
+	}
+	if code, out, _ := b.gate("doctor", b.repo); code == 0 || !strings.Contains(out, "missing: gate-no-such-packager") {
+		t.Fatalf("gate doctor on the repository: %d\n%s", code, out)
+	}
 }
 
 // O7, 11 December: a `--to ci` request held its place in the service for as long as its jobs ran, and eight of

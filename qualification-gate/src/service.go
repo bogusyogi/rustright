@@ -106,7 +106,10 @@ func dispatchRequest(req M) M {
 func finishServiceCI(reply M, workspaces []string, req M) M {
 	reply["to"] = "ci"
 	status := str(reply, "status")
-	if status == "queued" {
+	// A Go failure must veto dispatch without hiding the jobs already
+	// admitted. Collect their results even when QA finished first.
+	qaFailed := status == "fail" || status == "timeout"
+	if status == "queued" || qaFailed && len(objs(reply["jobs"])) != 0 {
 		// Its place is given back while it only waits for its jobs (O7, 11 December: eight requests waiting on CI
 		// held every place, and the service answered nothing else).
 		if giveBack, ok := req["_place"].(func() func()); ok {
@@ -142,6 +145,9 @@ func finishServiceCI(reply M, workspaces []string, req M) M {
 			}
 		}
 		reply["job_results"] = results
+		if qaFailed {
+			return reply
+		}
 		if !allPassed {
 			reply["status"] = "fail"
 			return reply

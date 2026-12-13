@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -101,13 +100,12 @@ func TestEveryMutationIsInExactlyOnePart(t *testing.T) {
 }
 
 func TestEveryEndToEndTestIsInExactlyOnePart(t *testing.T) {
-	declared := map[string]bool{}
-	files, _ := filepath.Glob(filepath.Join("..", "e2e", "*_test.go"))
-	for _, file := range files {
-		raw, _ := os.ReadFile(file)
-		for _, m := range regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`).FindAllStringSubmatch(string(raw), -1) {
-			declared[m[1]] = true
-		}
+	declared, err := declaredTests(filepath.Join("..", "e2e", "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declared["TestInput"] || !declared["TestGoQAColdHost"] {
+		t.Fatal("the host fixture must not be counted as a second gate test")
 	}
 	if len(declared) < 100 {
 		t.Fatalf("only %d end-to-end tests were found", len(declared))

@@ -23,6 +23,15 @@ func readJSONFile(t *testing.T, path string) map[string]any {
 	return m
 }
 
+// stepsDigest is the step list's id, as a real request carries it to the broker: taken from the job a passing
+// request queued, not from the gate's reporting (D20).
+func stepsDigest(t *testing.T, b *envBox, ws string) string {
+	t.Helper()
+	_, reply := b.runJSON("b", "--workspace", ws)
+	b.waitJobs(reply)
+	return readJSONFile(t, filepath.Join(b.home, "jobs", jobIDs(reply)[0], "job.json"))["steps_digest"].(string)
+}
+
 // forged puts a job straight into the broker's queue, as nothing but the gate should, and returns its result.
 func forged(t *testing.T, b *envBox, job map[string]any) map[string]any {
 	t.Helper()
@@ -64,6 +73,184 @@ func toyPassed(t *testing.T, to string) *envBox {
 }
 
 func emptied(b *envBox) { _ = os.WriteFile(b.ledger, nil, 0o644) }
+
+func TestFive1TheBrokerRefusesAJobWhoseClassAHasNotPassed(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	b.startServices()
+	digest := stepsDigest(t, b, "ws1") // the same step list, at a commit that passed
+	b.write("ws1/src.txt", "BAD\n")
+	sha := b.commit("bad")
+	result := forged(t, b, map[string]any{"repo": b.repo, "commit": sha, "workspace": "ws1", "to": "build", "repo_key": "x",
+		"steps_digest": digest, "cmd": "echo this field is ignored"})
+	if reason, _ := result["reason"].(string); result["status"] != "refused" || !strings.Contains(reason, "class-a-not-passed") {
+		t.Fatalf("a job whose Class A has not passed: %v", result)
+	}
+	if got := stepLabels(b); got != "[ws1-b]" { // only the real request's step ran
+		t.Fatalf("the steps that ran: %s", got)
+	}
+}
+
+func TestFive1bAForgedJobRunsOnlyWhatTheCommitDeclares(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	sha := b.git("rev-parse", "HEAD")
+	b.startServices()
+	if _, reply := b.runJSON("check"); reply["status"] != "pass" {
+		t.Fatalf("the check: %v", reply)
+	}
+	result := forged(t, b, map[string]any{"repo": b.repo, "commit": sha, "workspace": "ws1", "to": "b", "cmd": "echo injected",
+		"steps": []string{"echo injected"}, "steps_digest": stepsDigest(t, b, "ws2")})
+	steps, _ := result["steps"].([]any)
+	if result["status"] != "pass" || len(steps) != 1 || steps[0].(map[string]any)["name"] != "b:1" {
+		t.Fatalf("the forged job: %v", result)
+	}
+	if got := stepLabels(b); got != "[ws2-b ws1-b]" { // the real request, then the forged job
+		t.Fatalf("the steps that ran: %s", got)
+	}
+}
+
+func TestFive1cNothingRunsWhenTheGateServiceIsDown(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	code, out, errOut := b.gate("run", "--to", "build")
+	if code != 3 || !strings.Contains(out+errOut, "not running") || len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("gate run with no service: %d %s%s; ran: %v", code, out, errOut, b.ledgerEvents(""))
+	}
+}
+
+func TestFive2ClassAFirstAndEveryFailureReported(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	b.write("ws1/src.txt", "BAD\n")
+	b.write("docs/readme.txt", "BAD\n")
+	sha := b.commit("two bad files")
+	b.startServices()
+	code, reply := b.runJSON("build")
+	checks, _ := classA(reply)
+	var failed []string
+	for _, c := range checks {
+		if c["status"] == "fail" {
+			failed = append(failed, c["id"].(string))
+		}
+	}
+	sort.Strings(failed)
+	if code != 1 || reply["status"] != "class-a-failed" || fmt.Sprint(failed) != "[docs ws1-clean]" || len(reply["jobs"].([]any)) != 0 {
+		t.Fatalf("two failing checks: %d %v", code, reply)
+	}
+	if queued, _ := os.ReadDir(filepath.Join(b.home, "queue")); len(queued) != 0 || stepLabels(b) != "[]" {
+		t.Fatalf("a job was queued or a step ran: %v %s", queued, stepLabels(b))
+	}
+	if _, timed := reply["class_a"].(map[string]any)["seconds"]; !timed {
+		t.Fatalf("the answer does not say how long Class A took: %v", reply["class_a"])
+	}
+	found, _ := filepath.Glob(filepath.Join(b.home, "verdicts", "*", sha+".json"))
+	if len(found) != 1 {
+		t.Fatalf("the verdict for the commit: %v", found)
+	}
+	verdict := readJSONFile(t, found[0])
+	scans := map[string]any{}
+	for _, s := range verdict["scans"].([]any) {
+		scans[s.(map[string]any)["id"].(string)] = s.(map[string]any)["status"]
+	}
+	if verdict["status"] != "fail" || verdict["commit"] != sha || fmt.Sprint(scans) != "map[docs:fail standard:pass ws1-clean:fail ws2-clean:pass]" {
+		t.Fatalf("the verdict: %v", verdict)
+	}
+}
+
+func TestFive2bAPassingCheckIsNotRerunAfterAnotherIsFixed(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	b.write("ws1/src.txt", "BAD\n")
+	b.commit("bad")
+	b.startServices()
+	b.runJSON("check")
+	if got := checksRun(b); got != "[docs ws1-clean ws2-clean]" {
+		t.Fatalf("the checks that ran: %s", got)
+	}
+	b.write("ws1/src.txt", "fixed\n")
+	b.commit("fixed")
+	if _, reply := b.runJSON("check"); reply["status"] != "pass" || checksRun(b) != "[docs ws1-clean ws1-clean ws2-clean]" {
+		t.Fatalf("after the fix: %v; the checks that ran: %s", reply, checksRun(b))
+	}
+}
+
+func TestFive3ClassBBeforeTheHeavyCompile(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	b.write("ws1/src.txt", "FAILB\n")
+	b.commit("fails Class B")
+	b.startServices()
+	_, reply := b.runJSON("build", "--workspace", "ws1")
+	code, results := b.waitJobs(reply)
+	if reply["status"] != "queued" || code != 1 || stepNamed(results[0], "b:1")["status"] != "fail" || stepNamed(results[0], "build:1")["status"] != "not-run" ||
+		len(results[0]["steps"].([]any)) != 2 || stepLabels(b) != "[ws1-b]" {
+		t.Fatalf("a failing Class B step: %v %d %v; ran %s", reply, code, results, stepLabels(b))
+	}
+}
+
+func TestFive4TheSameCommitTwiceRerunsNoCheck(t *testing.T) {
+	b := toyPassed(t, "b")
+	before := len(b.ledgerEvents(""))
+	code, reply := b.runJSON("b")
+	_, counts := classA(reply)
+	cached := fmt.Sprint(reply["cached"])
+	if code != 0 || reply["status"] != "pass" || len(reply["jobs"].([]any)) != 0 || (cached != "[ws1 ws2]" && cached != "[ws2 ws1]") ||
+		counts["ran"].(float64) != 0 || len(b.ledgerEvents("")) != before {
+		t.Fatalf("the same commit again: %d %v; %d ran before, %d now", code, reply, before, len(b.ledgerEvents("")))
+	}
+}
+
+func TestFive4bEditingOneWorkspaceRerunsOnlyItsChecks(t *testing.T) {
+	b := toyPassed(t, "b")
+	emptied(b)
+	b.write("ws1/src.txt", "one, edited\n")
+	b.commit("an edit to ws1")
+	_, reply := b.runJSON("b")
+	jobs, _ := reply["jobs"].([]any)
+	if len(jobs) != 1 || jobs[0].(map[string]any)["workspace"] != "ws1" || fmt.Sprint(reply["cached"]) != "[ws2]" {
+		t.Fatalf("an edit to one workspace: %v", reply)
+	}
+	_, results := b.waitJobs(reply)
+	if checksRun(b) != "[ws1-clean]" || stepLabels(b) != "[ws1-b]" || results[0]["steps"].([]any)[0].(map[string]any)["why"] != "changed: ws1" {
+		t.Fatalf("what ran: checks %s, steps %s, %v", checksRun(b), stepLabels(b), results[0]["steps"])
+	}
+	checks, _ := classA(reply)
+	var why []string
+	for _, c := range checks {
+		if c["status"] == "pass" {
+			why = append(why, fmt.Sprint(c["why"]))
+		}
+	}
+	if fmt.Sprint(why) != "[changed: ws1]" {
+		t.Fatalf("why each check ran: %v", checks)
+	}
+}
+
+func TestFive4cACommitThatTouchesNoDeclaredFileRerunsNothing(t *testing.T) {
+	b := toyPassed(t, "b")
+	emptied(b)
+	b.write("NOTES.md", "not read by any step\n")
+	b.commit("notes")
+	if _, reply := b.runJSON("b"); reply["status"] != "pass" || len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("a commit no step reads: %v; ran %v", reply, b.ledgerEvents(""))
+	}
+}
+
+func TestFive4dChangingTheGateInvalidatesNothing(t *testing.T) {
+	b := toyPassed(t, "b")
+	b.stopServices()
+	emptied(b)
+	b.bin = gateAltBin // another build of the gate: a different program file and version
+	b.startServices()
+	if _, out, errOut := b.gate("doctor"); !strings.Contains(out+errOut, "9.9.9") {
+		t.Fatalf("gate doctor of the other build: %s%s", out, errOut)
+	}
+	_, reply := b.runJSON("b")
+	if _, counts := classA(reply); reply["status"] != "pass" || counts["ran"].(float64) != 0 || len(b.ledgerEvents("")) != 0 {
+		t.Fatalf("another build of the gate ran something again: %v; %v", reply, b.ledgerEvents(""))
+	}
+}
 
 func TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder(t *testing.T) {
 	// CHANGED again by Revision 3 (12 December 2026, RR-02/RR-03), which replaces the "token based" ruling of

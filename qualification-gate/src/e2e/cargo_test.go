@@ -130,7 +130,7 @@ func TestFixtureAppA26ConfigValidityAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(fixtureDir, "gate.json")); err != nil {
-		t.Skip("fixture-app not found")
+		t.Fatalf("required fixture-app is unavailable: %v", err)
 	}
 
 	b := newBox(t)

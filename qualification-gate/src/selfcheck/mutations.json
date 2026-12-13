@@ -8,9 +8,9 @@
     "new": "\t\t\titem.slot = cacheKey(\"files\", check.ID, check.Cmd, nil, item.extra)"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG5AChangedPolicyFileIsNotAnsweredWithAStalePass"
+   "TestFixesAChangedPolicyFileIsNotAnsweredWithAStalePass"
   ],
   "expect": "a changed policy file was answered from the old pass"
  },
@@ -23,9 +23,9 @@
     "new": "\t\t\t\tdone, known := readFileRecord(item.slot); done.Passed = map[string][]string{}"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG5AQueuedJobIsNotRefusedBecauseAnotherCommitWasChecked"
+   "TestFixesAQueuedJobIsNotRefusedBecauseAnotherCommitWasChecked"
   ],
   "expect": "the job queued for the first commit"
  },
@@ -53,10 +53,10 @@
     "new": "\t\tif changed := differs(); false && len(changed) > 0 {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG5ACheckThatEditsATrackedFileFailsAndNoCheckIsRunTwice",
-   "TestG5ASingleCheckThatEditsATrackedFileFails"
+   "TestFixesACheckThatEditsATrackedFileFailsAndNoCheckIsRunTwice",
+   "TestFixesASingleCheckThatEditsATrackedFileFails"
   ],
   "expect": "a single check edited a tracked file"
  },
@@ -69,9 +69,9 @@
     "new": "\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG5ACheckThatEditsATrackedFileFailsAndNoCheckIsRunTwice"
+   "TestFixesACheckThatEditsATrackedFileFailsAndNoCheckIsRunTwice"
   ],
   "expect": "the counted check ran"
  },
@@ -164,9 +164,9 @@
     "new": "\treturn stamp"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4RegressionAProductReplacedAtTheSameSizeIsNotReused"
+   "TestRegressionAProductReplacedAtTheSameSizeIsNotReused"
   ],
   "expect": "a product was replaced with its size, time and mode kept: answered from what was stored instead of building ws",
   "why": "The owner's decisions G3 to G6 in DECISIONS.md."
@@ -210,9 +210,9 @@
     "new": "\t\treturn false && job != nil && str(job, \"repo_key\") == rkey && str(job, \"workspace\") == wsID && str(job, \"to\") == to && str(job, \"commit\") == sha"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG2ASecondOverlappingRunIsRefusedAndNamesTheFirst"
+   "TestMoreASecondOverlappingRunIsRefusedAndNamesTheFirst"
   ],
   "expect": "the same request again"
  },
@@ -410,9 +410,9 @@
     "new": "\t_ = want; _ = reflect.DeepEqual; return true && used(p(\"artifacts\", k), sumsFile(k))"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4IntegrityAStoredOutputThatWasChangedIsRebuiltNotServed"
+   "TestIntegrityAStoredOutputThatWasChangedIsRebuiltNotServed"
   ],
   "expect": "a changed stored output was served"
  },
@@ -425,9 +425,9 @@
     "new": "\t\t\tcase false && len(edited) > 0:"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4IntegrityABuildStepThatChangesTheCommitsFilesFails"
+   "TestIntegrityABuildStepThatChangesTheCommitsFilesFails"
   ],
   "expect": "a step that changed the commit"
  },
@@ -440,9 +440,9 @@
     "new": "\tcase false && f.Freshness != \"fresh\" || f.Schema != \"BlueprintFreshnessReceiptV1\":"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3BlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt"
+   "TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt"
   ],
   "expect": "an answer that is",
   "why": "The consolidation of 5 December 2026: guarantees ported from GPT's and Gemini's gates."
@@ -456,9 +456,9 @@
     "new": "\tcase false && s.SourceObservation.Head != commit || f.Current.Revision != commit || f.Generation.Revision != commit:"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3BlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt"
+   "TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt"
   ],
   "expect": "an answer that is"
  },
@@ -471,9 +471,9 @@
     "new": "\tif n := len(*found.Findings); false && n > 0 {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3BlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt"
+   "TestBlueprintRefusesEveryAnswerItCannotTrustAndNothingIsBuilt"
   ],
   "expect": "an answer that is"
  },
@@ -501,9 +501,9 @@
     "new": "\t_ = tree"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3BlueprintPassesIsReusedAndIsAskedAgainWhenAFileChanges"
+   "TestBlueprintPassesIsReusedAndIsAskedAgainWhenAFileChanges"
   ],
   "expect": "after a configuration file changed",
   "why": "The review of the consolidated candidate."
@@ -517,9 +517,9 @@
     "new": "\t\t\tcase false && moved != \"\":"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4IntegrityAStepThatMovesHeadToAnotherCommitWithTheSameFilesFails"
+   "TestIntegrityAStepThatMovesHeadToAnotherCommitWithTheSameFilesFails"
   ],
   "expect": "a step that changed the commit"
  },
@@ -794,9 +794,9 @@
     "new": "\tvar out []string"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3ARefusedListSaysWhatIsWrong"
+   "TestAnswerARefusedListSaysWhatIsWrong"
   ],
   "expect": "plain gate ci on a refused list"
  },
@@ -824,9 +824,9 @@
     "new": "\t\t\thit := passed // before any reuse is decided: what setup left must still be there"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4SetupARemovedOutputStopsTheWholeRequestBeingReused"
+   "TestSetupARemovedOutputStopsTheWholeRequestBeingReused"
   ],
   "expect": "a setup output was removed"
  },
@@ -839,9 +839,9 @@
     "new": "\t\t\tfound[rel] = len(files)"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4SetupAnOutputWithOtherContentIsNotWhatWasLeft"
+   "TestSetupAnOutputWithOtherContentIsNotWhatWasLeft"
   ],
   "expect": "the first build"
  },
@@ -854,9 +854,9 @@
     "new": "\tif rkey, err := repoKey(repo); err != nil && !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", cfg.context(\".\")) {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4SetupARemovedOutputOfTheChecksSetupRunsTheChecksAgain"
+   "TestSetupARemovedOutputOfTheChecksSetupRunsTheChecksAgain"
   ],
   "expect": "after the checks' setup output was removed"
  },
@@ -960,9 +960,9 @@
     "new": "\t\t\t\t} else if false && w == nil {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3AuthorityASigningStepIsPlainWordsNamingTheSealedProgram"
+   "TestAuthorityASigningStepIsPlainWordsNamingTheSealedProgram"
   ],
   "expect": "was taken as a signing step"
  },
@@ -975,9 +975,9 @@
     "new": "\t\t\t\t} else if w == nil || !strings.Contains(step.Cmd, program) {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3AuthorityAnInterpreterThatIsNotPinnedIsRefused"
+   "TestAuthorityAnInterpreterThatIsNotPinnedIsRefused"
   ],
   "expect": "an interpreter that is not pinned"
  },
@@ -1202,9 +1202,9 @@
     "new": "\t\tif name := info.Name(); !content && info.IsDir() && (rel == \"none\" || rel == \"cargo-timings\" || name == \"deps\" ||"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4StepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing"
+   "TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing"
   ],
   "expect": "what no step wrote, or Cargo's own, voided a step"
  },
@@ -1217,9 +1217,9 @@
     "new": "\tif false && (!known || len(edited) != 0 || moved != \"\") {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4SetupAStepThatChangesACommittedFileFailsClassA"
+   "TestSetupAStepThatChangesACommittedFileFailsClassA"
   ],
   "expect": "a setup step rewrote a committed file so that the check would pass"
  },
@@ -1323,9 +1323,9 @@
     "new": "\t\t\t\t_ = pair"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4SetupAPerFileCheckRunsOnEveryFileAgainWhenItsSetupRunsAgain"
+   "TestSetupAPerFileCheckRunsOnEveryFileAgainWhenItsSetupRunsAgain"
   ],
   "expect": "after the setup ran again"
  },
@@ -1504,9 +1504,9 @@
     "new": "\t\treturn job != nil && str(job, \"repo_key\") == rkey && str(job, \"workspace\") == wsID && str(job, \"to\") == to"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG2ASecondJobForABusyWorkspaceQueuesAndRunsAfterTheFirst"
+   "TestMoreASecondJobForABusyWorkspaceQueuesAndRunsAfterTheFirst"
   ],
   "expect": "a second commit of a busy workspace",
   "why": "G12: a second job for a busy workspace queues."
@@ -1597,9 +1597,9 @@
     "new": "\t\tif true {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4StepsAChangedProductRerunsOnlyTheStepThatMadeIt"
+   "TestStepsAChangedProductRerunsOnlyTheStepThatMadeIt"
   ],
   "expect": "one step's product changed: the job's steps are"
  },
@@ -1612,9 +1612,9 @@
     "new": "\t\t\tbefore := M{}\n\t\t\t_ = previous"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4StepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing"
+   "TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing"
   ],
   "expect": "what no step wrote, or Cargo's own, voided a step",
   "why": "Only what a step itself wrote is its product; Cargo's working folders are Cargo's."
@@ -1628,9 +1628,9 @@
     "new": "\t\tif name := info.Name(); !content && info.IsDir() && (rel == \"tmp\" || rel == \"cargo-timings\" ||"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4StepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing"
+   "TestStepsWhatNoStepWroteAndWhatIsCargosOwnVoidsNothing"
   ],
   "expect": "what no step wrote, or Cargo's own, voided a step"
  },
@@ -1643,9 +1643,9 @@
     "new": "\tfor _, class := range classes[:3] {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4StepsAPackageCommandChangedDoesNotRerunTheTests"
+   "TestStepsAPackageCommandChangedDoesNotRerunTheTests"
   ],
   "expect": "a package command changed, asked to build"
  },
@@ -1658,9 +1658,9 @@
     "new": "\treadsOf := func(s Step) []string { return either(false, s.Reads, ws.Reads) }"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4StepsAFileOneStepDoesNotReadDoesNotRerunIt"
+   "TestStepsAFileOneStepDoesNotReadDoesNotRerunIt"
   ],
   "expect": "a file b does not read changed"
  },
@@ -1673,9 +1673,9 @@
     "new": "\t\t\t\tif false && !slices.Contains(reads, path) {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4StepsAFileOneStepDoesNotReadDoesNotRerunIt"
+   "TestStepsAFileOneStepDoesNotReadDoesNotRerunIt"
   ],
   "expect": "a file b does not read changed"
  },
@@ -2218,9 +2218,9 @@
     "new": "\treads, _ := setupKeys(repo, sha, steps, ownerID, ctx)"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4SetupThatRunsAgainForAVariableRunsOverWhatItLeft"
+   "TestSetupThatRunsAgainForAVariableRunsOverWhatItLeft"
   ],
   "expect": "the step ran over nothing",
   "why": "Found by the lab, 11 December (seed 5 of the Go lab): a declared variable changed on a commit the copy moved to, what a setup step left was removed before it ran again, and Cargo compiled what plain Cargo did not."
@@ -2772,9 +2772,9 @@
     "new": "\tif why := ciStartable(repo, sha); false && why != \"\" {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3ACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns"
+   "TestConsolidationACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns"
   ],
   "expect": "a workflow the gate cannot start"
  },
@@ -2787,9 +2787,9 @@
     "new": "\tif missing := cfg.missingPrograms(to, only); false && len(missing) > 0 {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3AProgramTheMachineLacksIsNamedBeforeAnythingRuns"
+   "TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns"
   ],
   "expect": "a request that needs a missing program"
  },
@@ -2817,9 +2817,9 @@
     "new": "\t\tif true {"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG3AProgramTheMachineLacksIsNamedBeforeAnythingRuns"
+   "TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns"
   ],
   "expect": "a request that does not reach the package step was refused"
  },
@@ -3087,9 +3087,9 @@
     "new": "\t\treturn len(now) == len(made) || true"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4SetupAStepWithNoOutputsIsHeldToWhatItMade"
+   "TestSetupAStepWithNoOutputsIsHeldToWhatItMade"
   ],
   "expect": "after what the setup step made was removed"
  },
@@ -3372,9 +3372,9 @@
     "new": "\t\t_ = kept"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4IntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
+   "TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
   ],
   "expect": "panic: | the cached workspace's reply"
  },
@@ -3387,9 +3387,9 @@
     "new": "\t\t\t_ = s // what is kept in its artifacts folder, as recorded (E2)"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4IntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
+   "TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
   ],
   "expect": "the built step's recorded digest | panic:"
  },
@@ -3402,9 +3402,9 @@
     "new": "\t\t\t\tmissing = append(missing, step.Name)"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4IntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
+   "TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
   ],
   "expect": "gate stored for a commit never packaged"
  },
@@ -3571,9 +3571,9 @@
     "new": "\t\t\thit = hit && (len(step.Outputs) == 0 || class == \"test\" || outputsStored(k, step.Outputs))"
    }
   ],
-  "where": "unit",
+  "where": "e2e",
   "tests": [
-   "TestG4IntegrityATestStepsStoredOutputDeletedOrChangedIsNotStored"
+   "TestIntegrityATestStepsStoredOutputDeletedOrChangedIsNotStored"
   ],
   "expect": "the test step did not run again"
  },

@@ -15,6 +15,7 @@ func TestGoQAColdHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"resident", "one-shot"} {
+		mode := mode // newBox calls t.Parallel, and this module uses Go 1.21 loop semantics.
 		t.Run(mode, func(t *testing.T) {
 			b := newBox(t)
 			b.write("host/src.txt", "ok\n")
@@ -41,7 +42,8 @@ func TestInput(t *testing.T) {
 			}
 			code, reply := run("b", "--timeout", "100")
 			tests, _ := reply["go_qa"].([]any)
-			if code != 0 || len(tests) != 1 || fmt.Sprint(tests[0].(map[string]any)["status"]) != "pass" {
+			_, oneShot := reply["final"]
+			if oneShot != (mode == "one-shot") || code != 0 || len(tests) != 1 || fmt.Sprint(tests[0].(map[string]any)["status"]) != "pass" {
 				t.Fatalf("code %d, reply %v", code, reply)
 			}
 		})
