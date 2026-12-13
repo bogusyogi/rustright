@@ -292,6 +292,11 @@ func execute(args []string) (exit int) {
 		s.Problems = append(s.Problems, "candidate HEAD changed during qualification or could not be rechecked")
 		return 1
 	}
+	status, diff, err := r.snapshot("-final")
+	if err != nil || status != s.DirtyStatus || digest(diff) != s.DiffSHA256 {
+		s.Problems = append(s.Problems, fmt.Sprintf("candidate configuration or working tree changed during qualification or could not be rechecked: %v", err))
+		return 1
+	}
 	s.Full = len(s.ExcludedLanes) == 0 && !gate.Prebuilt && !s.Dirty
 	if s.Dirty {
 		s.Notes = append(s.Notes, "Partial qualification: candidate source is dirty; source correspondence is not a full qualification.")
@@ -389,15 +394,11 @@ func (r *runner) prepare(selected map[string]bool) error {
 		return err
 	}
 	r.s.CandidateSHA = strings.TrimSpace(string(sha))
-	status, err := r.command("candidate-status", r.o.repo, "git", "status", "--porcelain=v1", "--untracked-files=normal", "--", "qualification-gate/src", "qualification-gate/fixture-app/gate.json", "testkit", "gate.json", ".github/workflows")
+	status, diff, err := r.snapshot("")
 	if err != nil {
 		return err
 	}
-	r.s.DirtyStatus, r.s.Dirty = string(status), len(status) > 0
-	diff, err := r.command("candidate-diff", r.o.repo, "git", "diff", "--binary", "HEAD", "--", "qualification-gate/src", "qualification-gate/fixture-app/gate.json", "testkit", "gate.json", ".github/workflows")
-	if err != nil {
-		return err
-	}
+	r.s.DirtyStatus, r.s.Dirty = status, len(status) > 0
 	r.s.DiffPath = filepath.Join(r.s.RunDirectory, "candidate.patch")
 	r.s.DiffSHA256 = digest(diff)
 	if err = os.WriteFile(r.s.DiffPath, diff, 0o644); err != nil {
@@ -1015,4 +1016,16 @@ func humanSummary(s *summary) string {
 	}
 	fmt.Fprintf(&b, "Results: %s\n", s.RunDirectory)
 	return b.String()
+}
+
+func (r *runner) snapshot(suffix string) (string, []byte, error) {
+	status, err := r.command("candidate-status"+suffix, r.o.repo, "git", "status", "--porcelain=v1", "--untracked-files=normal", "--", "qualification-gate/src", "qualification-gate/fixture-app/gate.json", "testkit", "gate.json", ".github/workflows")
+	if err != nil {
+		return "", nil, err
+	}
+	diff, err := r.command("candidate-diff"+suffix, r.o.repo, "git", "diff", "--binary", "HEAD", "--", "qualification-gate/src", "qualification-gate/fixture-app/gate.json", "testkit", "gate.json", ".github/workflows")
+	if err != nil {
+		return "", nil, err
+	}
+	return string(status), diff, nil
 }

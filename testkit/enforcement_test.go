@@ -105,6 +105,105 @@ func TestEnforcementFloorAdmissionAndTamper(t *testing.T) {
 			noAdditionalWork(t)
 		})
 	}
+	tamperDurableRecords(t, r, floorFile, pinBytes)
+}
+
+// tamperDurableRecords proves the broker trusts no durable record it did not
+// write or that changed after admission (legacy five_test.go, defects_test.go,
+// regressions_test.go). Each phase changes one owned record and shows that no
+// controlled step starts; the warm floor admitted above is reused throughout.
+func tamperDurableRecords(t *testing.T, r *Rig, floorFile string, pinBytes []byte) {
+	steps := func() int { return r.Count("admitted-step") }
+	newCommit := func(t *testing.T, why string) string {
+		t.Helper()
+		r.Write("app/input.txt", why+"\n")
+		return r.Commit(why)
+	}
+	forge := func(t *testing.T, id string, job M) M {
+		t.Helper()
+		raw, _ := json.Marshal(job)
+		Assert(t, os.WriteFile(filepath.Join(r.Home, "queue", id+".json"), raw, 0o644) == nil, "cannot write the forged queue record")
+		r.Exec("wait", id, "--timeout", "30")
+		var result M
+		raw, err := os.ReadFile(filepath.Join(r.Home, "jobs", id, "result.json"))
+		Assert(t, err == nil && json.Unmarshal(raw, &result) == nil, "forged job %s has no terminal result: %v", id, err)
+		return result
+	}
+	queuedPaused := func(t *testing.T) M { // serve takes and queues the request; nothing dispatches it yet
+		t.Helper()
+		r.StopServices()
+		r.StartOnly("serve")
+		code, reply := r.Run("b")
+		Assert(t, code == 0 && Text(reply, "status") == "queued" && len(Rows(reply["jobs"])) == 1, "request was not queued: %d %v", code, reply)
+		return reply
+	}
+	var digest string
+	// legacy TestDefectAJobFileTheGateDidNotWriteIsRefused
+	lifecyclePhase(t, r, "foreign_queue_record_is_refused_and_runs_nothing", func(t *testing.T) {
+		sha := newCommit(t, "input for forged queue records")
+		r.StartServices()
+		code, reply := r.Run("check")
+		AssertPass(t, code, reply)
+		before := steps()
+		result := forge(t, "0000-foreign", M{"repo": r.Repo, "commit": sha, "workspace": "app", "to": "b"})
+		Assert(t, Text(result, "status") == "refused" && steps() == before, "a queue record the gate did not write: %v events=%v", result, r.Events("admitted-step"))
+	})
+	// legacy TestFive1bAForgedJobRunsOnlyWhatTheCommitDeclares
+	lifecyclePhase(t, r, "forged_command_runs_only_the_committed_steps", func(t *testing.T) {
+		matches, _ := filepath.Glob(filepath.Join(r.Home, "jobs", "*", "job.json"))
+		for _, path := range matches { // a digest the gate wrote for this workspace's unchanged declaration
+			var job M
+			if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &job) == nil && Text(job, "workspace") == "app" && Text(job, "steps_digest") != "" {
+				digest = Text(job, "steps_digest")
+			}
+		}
+		Assert(t, digest != "", "no gate-written job record carries a steps digest: %v", matches)
+		before := steps()
+		injected := r.Step("injected", "input.txt", "injected.out")
+		result := forge(t, "0000-forged", M{"repo": r.Repo, "commit": r.Git("rev-parse", "HEAD"), "workspace": "app", "to": "b",
+			"cmd": injected, "steps": []string{injected}, "steps_digest": digest})
+		ran := Rows(result["steps"])
+		Assert(t, Text(result, "status") == "pass" && len(ran) == 1 && Text(ran[0], "name") == "b:1", "the forged job: %v", result)
+		Assert(t, r.Count("injected") == 0 && steps() == before+1, "forged command ran or the committed step did not run once: %v", r.Events(""))
+	})
+	// legacy TestRegressionATamperedVerdictRefusesTheJob
+	lifecyclePhase(t, r, "classa_verdict_edited_after_queue_refuses_the_job", func(t *testing.T) {
+		sha := newCommit(t, "input queued before its verdict is edited")
+		reply := queuedPaused(t)
+		code, out, _ := r.Exec("verdict-path", r.Repo)
+		Assert(t, code == 0, "verdict-path: %d", code)
+		path := strings.ReplaceAll(strings.TrimSpace(out), "{commit}", sha)
+		var verdict M
+		raw, err := os.ReadFile(path)
+		Assert(t, err == nil && json.Unmarshal(raw, &verdict) == nil && Text(verdict, "schema") == "rightkit.class-a-verdict/1", "the verdict at %s: %v", path, err)
+		scans, _ := verdict["scans"].([]any)
+		Assert(t, len(scans) > 0, "the verdict lists no scans: %v", verdict)
+		verdict["scans"] = scans[:len(scans)-1]
+		edited, _ := json.Marshal(verdict)
+		Assert(t, os.WriteFile(path, edited, 0o644) == nil, "cannot edit the verdict")
+		before := steps()
+		r.StartOnly("broker")
+		results := r.Wait(reply)
+		Assert(t, len(results) == 1 && Text(results[0], "status") == "refused" && steps() == before, "a job whose verdict was edited after it was queued: %v", results)
+	})
+	// legacy TestDefectAJobIsRefusedIfTheStepListChangedAfterItWasQueued
+	lifecyclePhase(t, r, "floor_changed_after_queue_refuses_with_step_list_changed", func(t *testing.T) {
+		newCommit(t, "input queued before the floor is repinned")
+		reply := queuedPaused(t)
+		var pin M
+		Assert(t, json.Unmarshal(pinBytes, &pin) == nil, "decode floor pin")
+		cmd, _ := pin["cmd"].([]any)
+		pin["cmd"] = append(cmd, "repinned-while-queued") // the probe's check ignores the extra argument; the step list differs
+		changed, _ := json.Marshal(pin)
+		Assert(t, os.WriteFile(floorFile, changed, 0o644) == nil, "cannot repin the floor")
+		defer func() { _ = os.WriteFile(floorFile, pinBytes, 0o644) }()
+		before := steps()
+		r.StartOnly("broker")
+		results := r.Wait(reply)
+		Assert(t, len(results) == 1 && Text(results[0], "status") == "refused" && strings.Contains(Text(results[0], "reason"), "step-list-changed") && steps() == before,
+			"a job whose step list changed while it waited: %v", results)
+		r.StopServices()
+	})
 }
 
 func TestEnforcementLeaseAuthority(t *testing.T) {
@@ -160,7 +259,7 @@ func TestEnforcementLeaseAuthority(t *testing.T) {
 		code, got := r.Run("build")
 		Assert(t, code == 0 && Text(got, "status") == "queued", "authority request: %d %v", code, got)
 		reply, job = got, recoveryJob(t, got)
-		r.Await(ready)
+		r.Await(ready, job)
 		allowed := enforcementAuthorization(t, r, "allowed-compile")
 		answer, _ := allowed["answer"].(map[string]any)
 		Assert(t, allowed["code"] == float64(0) && answer["allowed"] == true && Text(answer, "operation") == "compile" &&

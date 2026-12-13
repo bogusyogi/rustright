@@ -82,7 +82,7 @@ func TestGoQAIndependentAfterClassA(t *testing.T) {
 		code, reply := r.Run("b", "--workspace", "busy")
 		Assert(t, code == 0 && len(Rows(reply["jobs"])) == 1, "held job was not admitted: %d %v", code, reply)
 		held = reply
-		r.Await(ready)
+		r.Await(ready, recoveryJob(t, held))
 		code, reply = r.Run("b", "--workspace", "qa", "--timeout", "90")
 		AssertPass(t, code, reply)
 		Assert(t, len(Rows(reply["jobs"])) == 0, "Go QA entered the compile queue: %v", reply)

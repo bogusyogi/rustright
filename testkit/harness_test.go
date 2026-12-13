@@ -423,10 +423,16 @@ func (r *Rig) Wait(reply M) []M {
 	}
 	return results
 }
-func (r *Rig) StartServices() {
+func (r *Rig) StartServices() { r.T.Helper(); r.StartOnly("serve", "broker") }
+
+// StartOnly starts the named services: "serve" alone takes and queues requests
+// with dispatch paused, so a test can change an owned record before "broker" runs it.
+func (r *Rig) StartOnly(names ...string) {
 	r.T.Helper()
 	start := time.Now()
-	for _, name := range []string{"serve", "broker"} {
+	broker := false
+	for _, name := range names {
+		broker = broker || name == "broker"
 		c := exec.Command(r.Bin, name)
 		c.Dir = r.Repo
 		c.Env = r.envList()
@@ -450,7 +456,7 @@ func (r *Rig) StartServices() {
 	for time.Now().Before(deadline) {
 		code, out, _ := r.Exec("status", "--json")
 		var status M
-		if code == 0 && json.Unmarshal([]byte(out), &status) == nil && status["gate"] == true && status["broker"] == true {
+		if code == 0 && json.Unmarshal([]byte(out), &status) == nil && status["gate"] == true && (!broker || status["broker"] == true) {
 			r.phase("readiness", start)
 			return
 		}
@@ -518,14 +524,41 @@ func (r *Rig) Check(label, input string) M {
 	return M{"id": label, "cmd": r.Probe("check", r.Ledger, label, input), "reads": []string{input}}
 }
 func (r *Rig) FloorChecks() []any { return []any{M{"id": "standard", "standard": true}} }
-func (r *Rig) Await(path string) {
+
+// Await binds a readiness marker to its admitted job. Dispatch may be slow
+// under load. A terminal result always wins over a stale marker.
+func (r *Rig) Await(path, job string) {
 	r.T.Helper()
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
+	dir := filepath.Join(r.Home, "jobs", job)
+	raw, err := os.ReadFile(filepath.Join(dir, "job.json"))
+	var spec struct {
+		ID       string
+		Deadline float64
 	}
-	r.T.Fatalf("expected readiness marker not produced: %s", path)
+	if err != nil || json.Unmarshal(raw, &spec) != nil || spec.ID != job || spec.Deadline <= 0 {
+		r.T.Fatalf("invalid admission record for %s: %v %s", job, err, raw)
+	}
+	// Bound setup by the same two minutes as the probe's own hold.
+	end := time.Now().Add(2 * time.Minute)
+	if limit := time.Unix(0, int64(spec.Deadline*1e9)); limit.Before(end) {
+		end = limit
+	}
+	for time.Now().Before(end) {
+		if result, err := os.ReadFile(filepath.Join(dir, "result.json")); err == nil {
+			r.T.Fatalf("job %s ended before readiness %s: %s", job, path, result)
+		} else if !os.IsNotExist(err) {
+			r.T.Fatal(err)
+		}
+		if info, err := os.Stat(path); err == nil {
+			if info.Size() > 0 {
+				return
+			}
+		} else if !os.IsNotExist(err) {
+			r.T.Fatal(err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	r.T.Fatalf("job %s did not produce %s before %s", job, path, end)
 }
 func Rows(v any) []M {
 	if direct, ok := v.([]M); ok {

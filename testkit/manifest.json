@@ -8,9 +8,11 @@
       "phases": [
         "dirty-working-copy-is-not-input",
         "execute-and-verify-artifacts",
+        "failing-fingerprint-probe-fails-closed",
         "partial-correction",
         "reject-before-work",
         "restart-with-new-gate-version",
+        "step-list-over-sixty-minutes-refused-before-work",
         "warm-and-unrelated-commit"
       ]
     },
@@ -71,7 +73,11 @@
         "changed_pinned_policy_restored_without_rebuilding",
         "changed_pinned_program_refuses_even_with_warm_results",
         "changed_pinned_program_restored_without_rebuilding",
+        "classa_verdict_edited_after_queue_refuses_the_job",
         "empty_machine_refuses_before_checks_or_steps",
+        "floor_changed_after_queue_refuses_with_step_list_changed",
+        "foreign_queue_record_is_refused_and_runs_nothing",
+        "forged_command_runs_only_the_committed_steps",
         "pinned_program_and_policy_admit_once_then_reuse",
         "removed_floor_refuses_even_with_warm_results",
         "removed_floor_restored_without_rebuilding"
