@@ -28,6 +28,8 @@ func TestStandardPassIsBoundToTheAdmittedRepository(t *testing.T) {
 	run("config", "remote.origin.url", "https://github.com/example/managed.git")
 	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	got := key()
+	// The CLI sees Git's physical top level. A queued job may name
+	// that same checkout via /var on macOS or an 8.3 path on Windows.
 	root := repo
 	repo += "/."
 	if key() != got {
