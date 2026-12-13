@@ -1465,7 +1465,7 @@
   "changes": [
    {
     "old": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)",
-    "new": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false"
+    "new": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)\n\tif known && filepath.Base(indexFile) == \"index\" && strings.TrimSpace(readText(filepath.Join(dest, \".git\", \"HEAD\"))) != sha {\n\t\tif err := os.Remove(indexFile); err != nil {\n\t\t\treturn nil, false, err\n\t\t}\n\t\tknown = false\n\t}"
    }
   ],
   "where": "e2e",
@@ -1473,7 +1473,7 @@
    "TestSampleQualifiesColdThenTheSameAgainThenSixEdits"
   ],
   "expect": "rebuilt more than the edit affects",
-  "why": "The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate."
+  "why": "Rewrite every tracked file when moving the shared build copy to a new commit. Never destroy that index again for a second workspace on the same commit while the first may still be testing."
  },
  {
   "name": "recovery-discards-state",

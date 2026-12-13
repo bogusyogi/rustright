@@ -430,6 +430,17 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 		code, reply = q.request()
 		jobs = q.newJobs()
 		if code != 0 || len(jobs) == 0 {
+			for _, job := range jobs {
+				if job["status"] != "pass" {
+					t.Logf("%s: %v failed: %v", edit.what, job["workspace"], job["reason"])
+					steps, _ := job["steps"].([]any)
+					for _, raw := range steps {
+						if step, _ := raw.(map[string]any); step["status"] == "fail" {
+							t.Logf("%v: %v: %v", step["name"], step["reason"], step["tail"])
+						}
+					}
+				}
+			}
 			q.fail("%s: the run did not pass: %d %v", edit.what, code, reply["status"])
 		}
 		expected := q.g.affected(edit.crate)

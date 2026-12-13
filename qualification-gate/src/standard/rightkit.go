@@ -12,7 +12,7 @@ import (
 // RightKit .gitattributes keeps these LF on both hosts.
 const (
 	rkWorkflow    = ".github/workflows/ci.yml"
-	rkWorkflowSHA = "92bfd2ac07319ff75c5c215f2828945e4e4c92521e56e4404a0be08bbfa3fb04"
+	rkWorkflowSHA = "c87db4bfe7ecc2d78ab375b433cc3ffdf69325b8eb0127066a2d3a5d6f6d7dd6"
 	rkBuild       = "crates/rightkit-context-runtime/build.rs"
 	rkBuildSHA    = "b6818d60ab51c8fa3b96bd7edaaa0a3b0c4a59a04062cdb61a959f6de3494d71"
 	rkReviews     = "ci/build-script-scope.json"
