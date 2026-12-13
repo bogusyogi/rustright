@@ -3053,8 +3053,8 @@
   "file": "standard/inputs.go",
   "changes": [
    {
-    "old": "\t\tif scripted[path.Ext(f)] && !data && targetFolder.MatchString(read(f)) {",
-    "new": "\t\tif false && !data && scripted[path.Ext(f)] && targetFolder.MatchString(read(f)) {"
+    "old": "\t\tif scripted[path.Ext(f)] && !data && looksInTarget(read(f)) {",
+    "new": "\t\tif false && !data && scripted[path.Ext(f)] && looksInTarget(read(f)) {"
    }
   ],
   "where": "standard",

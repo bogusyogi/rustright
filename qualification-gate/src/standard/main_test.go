@@ -465,6 +465,12 @@ func TestATauriAppsInputsTheStepsAndCargosOwnFolder(t *testing.T) {
 	a = newApp(t)
 	a.write("scripts/release.sh", "cp target/release/app dist/\n")
 	a.expect("[R3]", "a script that looks in Cargo's own build folder")
+	a = newApp(t)
+	a.write("scripts/sync.mjs", "// Staging scripts hardcoding target/release\n"+
+		"if (/target[\\\\/]release/.test(raw) && !/CARGO_TARGET_DIR/.test(raw)) findings.push(\"hardcodes target/release instead of reading CARGO_TARGET_DIR\");\n")
+	a.expect("[]", "a detector of this rule: its comment and its message name target/release, and look nowhere (RightKit app-sync.mjs, 13 December)")
+	a.write("scripts/sync.mjs", "// reads the build\nconst app = path.join(root, \"target/release/app\");\n")
+	a.expect("[R3]", "a comment above it does not hide a lookup on the next line")
 }
 
 // 11 December (Savant, Gemini): four rules said too much or too little.

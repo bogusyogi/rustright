@@ -260,7 +260,7 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 	for _, f := range sorted(files) {
 		data := path.Ext(f) == ".json" && path.Base(f) != "package.json" && !strings.HasPrefix(path.Base(f), "tauri")
 		data = data || notScripts.MatchString(f) // documents and tests, where the words are a record or an assertion (C5)
-		if scripted[path.Ext(f)] && !data && targetFolder.MatchString(read(f)) {
+		if scripted[path.Ext(f)] && !data && looksInTarget(read(f)) {
 			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", f)
 		}
 	}
@@ -308,4 +308,21 @@ func tauri(ws, conf, text string, reads, made, b, build []string, packaged bool,
 				"(TAURI_CONFIG) and a package step makes it", ws, conf, target)
 		}
 	}
+}
+
+// looksInTarget says whether a line of code names Cargo's own build folder. A comment, or a line that also names
+// the folder the gate gives (a detector of this same rule and its message, or a fallback to it), is no lookup there.
+func looksInTarget(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		code := strings.TrimSpace(line)
+		lower := strings.ToLower(code)
+		if strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") || strings.HasPrefix(code, "*") || strings.HasPrefix(code, "/*") ||
+			strings.HasPrefix(code, "::") || strings.HasPrefix(lower, "rem ") || strings.Contains(code, "CARGO_TARGET_DIR") || strings.Contains(code, "GATE_TARGET_DIR") {
+			continue
+		}
+		if targetFolder.MatchString(code) {
+			return true
+		}
+	}
+	return false
 }
