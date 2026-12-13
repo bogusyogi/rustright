@@ -66,7 +66,7 @@
   "changes": [
    {
     "old": "\t\t\t\tedited[item.check.ID] = changed",
-    "new": "\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)"
+    "new": "\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env, deadline)"
    }
   ],
   "where": "e2e",
@@ -283,7 +283,15 @@
   "changes": [
    {
     "old": "\t\t\"CARGO_TARGET_DIR\", target, \"CARGO_BUILD_BUILD_DIR\", buildDir(), \"CARGO_BUILD_JOBS\", jobs, \"GATE_JOBS\", jobs,",
-    "new": "\t\t\"CARGO_TARGET_DIR\", target, \"CARGO_BUILD_JOBS\", jobs, \"GATE_JOBS\", jobs,"
+    "new": "\t\t\"CARGO_TARGET_DIR\", target, \"CARGO_BUILD_BUILD_DIR\", target + \"-intermediates\", \"CARGO_BUILD_JOBS\", jobs, \"GATE_JOBS\", jobs,"
+   },
+   {
+    "old": "\t\t\"GATE_COMMIT\", sha, \"GATE_WORKSPACE\", wsID, \"GATE_TARGET_DIR\", target, \"GATE_BUILD_DIR\", buildDir(),",
+    "new": "\t\t\"GATE_COMMIT\", sha, \"GATE_WORKSPACE\", wsID, \"GATE_TARGET_DIR\", target, \"GATE_BUILD_DIR\", target + \"-intermediates\","
+   },
+   {
+    "old": "\t\t\t\tbound[\"target\"], bound[\"build_dir\"] = target, buildDir()",
+    "new": "\t\t\t\tbound[\"target\"], bound[\"build_dir\"] = target, target + \"-intermediates\""
    }
   ],
   "where": "e2e",
@@ -291,7 +299,7 @@
    "TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother"
   ],
   "expect": "the registry crate was compiled again for the second workspace",
-  "why": "Revision 3 (12 December 2026, RR-02 to RR-05). One build folder for the machine."
+  "why": "RR-02. Give each workspace its own intermediate folder in both the environment and the lease so the registry crate must compile twice."
  },
  {
   "name": "a-touched-file-taken-as-edited",
@@ -1280,9 +1288,11 @@
   ],
   "where": "e2e",
   "tests": [
-   "TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord"
+   "TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord",
+   "TestReuseANewFileInAnotherStepsOutputVoidsItsRecord"
   ],
-  "expect": "the same request again"
+  "expect": "a new file in a declared output kept its old record",
+  "why": "A new file inside a declared directory has no previous file owner. Only the directory declaration can invalidate the earlier step."
  },
  {
   "name": "stored-output-mode-ignored",
@@ -1751,11 +1761,12 @@
     "new": "\t\tif info.IsDir() || (!content && (rel == \".gate-last-built.json\")) {"
    }
   ],
-  "where": "e2e",
+  "where": "unit",
   "tests": [
-   "TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild"
+   "TestCompilerNoteIsNotATargetProduct"
   ],
-  "expect": "the same request again ran something"
+  "expect": "the compiler note was recorded as a target product",
+  "why": "RR-02 moves Cargo's live note out of the target. Check the target walk directly for targets left by earlier Cargo versions."
  },
  {
   "name": "windows-reasons-unread",
@@ -1996,11 +2007,11 @@
     "new": "\t\tif got := sha256Hex(raw); false && (err != nil || got != check.Pins[i+1]) {"
    }
   ],
-  "where": "e2e",
+  "where": "unit",
   "tests": [
-   "TestFloorRunsAsPinnedAndAChangedProgramFailsClassA"
+   "TestFloorIsRecheckedAtExecution"
   ],
-  "expect": "a floor program that is not the one pinned"
+  "expect": "the check did not reject a changed floor before execution"
  },
  {
   "name": "floor-pass-kept-across-pins",
@@ -2009,13 +2020,18 @@
    {
     "old": "\t\t\titem.key = cacheKey(\"check\", check.ID, strings.Join(append([]string{check.Cmd}, check.Pins...), \"\\x00\"), inputs, item.extra)",
     "new": "\t\t\titem.key = cacheKey(\"check\", check.ID, check.Cmd, inputs, item.extra)"
+   },
+   {
+    "old": "\t\t\titem.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{\"floor\", digestOf(check.Pins)}, {\"source\", identity}}}}",
+    "new": "\t\t\titem.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{\"source\", identity}}}}"
    }
   ],
   "where": "e2e",
   "tests": [
    "TestFloorRunsAsPinnedAndAChangedProgramFailsClassA"
   ],
-  "expect": "after the floor was pinned anew"
+  "expect": "after the floor was pinned anew",
+  "why": "The floor pin participates in the command and in the check context. Lose it from both while preserving the source identity."
  },
  {
   "name": "ci-plain-answer-counts-no-checks",
@@ -2502,7 +2518,7 @@
   "changes": [
    {
     "old": "\treturn free-memoryNeed(str(job, \"repo_key\"), str(job, \"workspace\"), total) >= memoryFloor*total",
-    "new": "\treturn true || free > total"
+    "new": "\treturn free-0*memoryNeed(str(job, \"repo_key\"), str(job, \"workspace\"), total) >= memoryFloor*total"
    }
   ],
   "where": "unit",
@@ -3211,7 +3227,7 @@
   "tests": [
    "TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering"
   ],
-  "expect": "left the service answering nothing else"
+  "expect": "8 of nine requests reached a job in three minutes | left the service answering nothing else"
  },
  {
   "name": "standard-b1-any-file-ending-build-rs",
@@ -3553,7 +3569,7 @@
   "changes": [
    {
     "old": "\tif !version && (tool == \"link\" || compiles) && !leased() && !inCheck {",
-    "new": "\tif false {"
+    "new": "\tif !version && compiles && !leased() && !inCheck {"
    }
   ],
   "where": "unit",
@@ -3598,7 +3614,7 @@
   "changes": [
    {
     "old": "\tcase !inSession(int(root)) && (started(int(root)) == 0 || str(lease, \"root_started\") != strconv.FormatInt(started(int(root)), 10)):",
-    "new": "\tcase false:"
+    "new": "\tcase !inSession(int(root)) && (started(int(root)) == 0 || str(lease, \"root_started\") == strconv.FormatInt(started(int(root)), 10)):"
    }
   ],
   "where": "unit",
@@ -3618,9 +3634,9 @@
   ],
   "where": "unit",
   "tests": [
-   "TestAGoWorkspaceNeedingOnlyItsOwnCommitNeedsNoSum"
+   "TestACompactGoBlockIsReadAsGoReadsIt"
   ],
-  "expect": "want accepted false"
+  "expect": "a compact block's outside replacement"
  },
  {
   "name": "a-run-name-without-the-request-id",
@@ -3696,5 +3712,20 @@
    "TestR3TargetVariablesCannotHideLookups"
   ],
   "expect": "a fallback to a local output is still a lookup"
+ },
+ {
+  "name": "standard-physical-checkout-alias",
+  "file": "classa.go",
+  "changes": [
+   {
+    "old": "\t\t\tidentity := digestOf([]string{realPath(repo), sha, origin, branch})",
+    "new": "\t\t\tidentity := digestOf([]string{repo, sha, origin, branch})"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestStandardPassIsBoundToTheAdmittedRepository"
+  ],
+  "expect": "another spelling of the same checkout lost its standard pass"
  }
 ]

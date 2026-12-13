@@ -28,6 +28,12 @@ func TestStandardPassIsBoundToTheAdmittedRepository(t *testing.T) {
 	run("config", "remote.origin.url", "https://github.com/example/managed.git")
 	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	got := key()
+	root := repo
+	repo += "/."
+	if key() != got {
+		t.Fatal("another spelling of the same checkout lost its standard pass")
+	}
+	repo = root
 	if got != key() {
 		t.Fatal("unchanged repository lost its standard pass")
 	}

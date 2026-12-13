@@ -29,6 +29,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"flag"
@@ -58,7 +59,7 @@ var (
 		".pdb": true, ".lib": true, ".a": true, ".dll.lib": true, ".dll.exp": true}
 	// What a caller's shell may hold that must not change a build (the referee never has them).
 	clean = map[string]bool{"RUSTFLAGS": true, "RUSTDOCFLAGS": true, "RUSTC": true, "RUSTC_WRAPPER": true, "RUSTC_WORKSPACE_WRAPPER": true,
-		"CARGO_TARGET_DIR": true, "CARGO_BUILD_JOBS": true, "CARGO_ENCODED_RUSTFLAGS": true, "MAKEFLAGS": true, "CARGO_MAKEFLAGS": true,
+		"CARGO_BUILD_BUILD_DIR": true, "CARGO_TARGET_DIR": true, "CARGO_BUILD_JOBS": true, "CARGO_ENCODED_RUSTFLAGS": true, "MAKEFLAGS": true, "CARGO_MAKEFLAGS": true,
 		"GATE_HOME": true, "GATE_CORE_SHARE": true, "CLIPPY_ARGS": true}
 )
 
@@ -156,21 +157,21 @@ type compile struct{ crate, kind, lane, unit string }
 
 // answer is one request of the gate, and what was seen of it.
 type answer struct {
-	ok           bool
-	code         int
-	reply        map[string]any
-	jobs         []map[string]any
-	wrote, given map[string]units
-	starts       []compile
-	most         int
-	peak         []string
-	seconds      float64
-	out          string
+	ok      bool
+	code    int
+	reply   map[string]any
+	jobs    []map[string]any
+	wrote   map[string]units
+	starts  []compile
+	most    int
+	peak    []string
+	seconds float64
+	out     string
 }
 
 type lab struct {
 	seed                      int64
-	gate, only                string
+	gate, only, standard      string
 	count                     int
 	rng                       *rand.Rand
 	dir, repo, ref, home      string
@@ -254,7 +255,32 @@ func (l *lab) genv(more ...string) []string {
 	return l.env(more...)
 }
 
+// Each seed owns a fresh home. Pin the same real checker the workflow built
+// from the candidate commit, before starting either resident service.
+func pinStandard(home, standard string) error {
+	path, err := filepath.Abs(standard)
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	pin, err := json.Marshal(map[string][]string{"cmd": {path}, "sha256": {fmt.Sprintf("%x", sha256.Sum256(raw))}})
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(home, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(home, "floor.json"), pin, 0o644)
+}
+
 func (l *lab) setup() {
+	if err := pinStandard(l.home, l.standard); err != nil {
+		panic(labBroke{"pin standard: " + err.Error()})
+	}
+
 	if err := os.MkdirAll(filepath.Join(l.dir, "shim"), 0o755); err != nil {
 		panic(labBroke{err.Error()})
 	}
@@ -277,7 +303,6 @@ func (l *lab) setup() {
 	must(nil, "", "git", "init", "-q", "-b", "main", l.repo)
 	must(nil, l.repo, "git", "config", "core.autocrlf", "false")
 	l.commit("the world", false)
-	_ = os.MkdirAll(l.home, 0o755)
 	must(l.env("GATE_HOME", l.home), "", l.gate, "standin", "install")
 	if l.resident {
 		l.services(true)
@@ -495,25 +520,22 @@ func printed(program string) string {
 
 // referee is plain Cargo on the commit. It returns what was written, by workspace.
 //
-// Each workspace has an ordinary checkout of its own, with its own build folder. A checkout is moved only when
-// the commit differs in something the workspace reads: a workspace is not asked to build for a change elsewhere.
-// Moving rewrites only the files that differ, as git does.
+// Match RR-02 on the reference side: one checkout and one intermediate
+// directory for the repository. Only final outputs are per workspace.
 func (l *lab) referee(sha string) map[string]units {
 	started, out := time.Now(), map[string]units{}
+	ref := l.ref
+	if _, err := os.Stat(ref); err != nil {
+		must(l.env(), "", "git", "clone", "-q", l.repo, ref)
+	}
+	must(l.env(), ref, "git", "fetch", "-q", "--tags", "origin")
+	must(l.env(), ref, "git", "checkout", "-q", "--detach", sha)
+	shared := l.refBuild()
+	prior := snap(shared)
 	for _, space := range l.spaces {
-		ref := filepath.Join(l.ref, space.ID)
-		if _, err := os.Stat(ref); err != nil {
-			must(l.env(), "", "git", "clone", "-q", l.repo, ref)
-			must(l.env(), ref, "git", "checkout", "-q", "--detach", l.shas[0])
-		}
-		must(l.env(), ref, "git", "fetch", "-q", "--tags", "origin")
-		at := strings.TrimSpace(must(nil, ref, "git", "rev-parse", "HEAD"))
-		if at != sha && run(nil, ref, append([]string{"git", "diff", "--quiet", at, sha, "--"}, space.Reads...)...).code != 0 {
-			must(l.env(), ref, "git", "checkout", "-q", "--detach", sha)
-		}
 		target := filepath.Join(l.refTarget, space.ID)
 		before := snap(target)
-		env := l.env("CARGO_TARGET_DIR", target)
+		env := l.env("CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", shared)
 		for _, stage := range space.all {
 			for _, cmd := range stage {
 				if d := shell(env, filepath.Join(ref, space.Dir), cmd); d.code != 0 {
@@ -523,6 +545,7 @@ func (l *lab) referee(sha string) map[string]units {
 		}
 		out[space.ID] = wrote(before, snap(target))
 	}
+	out[sharedUnits] = wrote(prior, snap(shared))
 	l.refS += time.Since(started).Seconds()
 	return out
 }
@@ -629,8 +652,12 @@ func (l *lab) result(job string, seconds int) map[string]any {
 	return map[string]any{"status": fmt.Sprintf("no result after %d s", seconds), "workspace": "?", "job": job}
 }
 
+const sharedUnits = "cargo-build"
+
+func (l *lab) refBuild() string  { return filepath.Join(l.dir, "ref-build") }
+func (l *lab) gateBuild() string { return filepath.Join(l.home, sharedUnits) }
 func (l *lab) snapTargets() map[string]map[string]stamp {
-	out := map[string]map[string]stamp{}
+	out := map[string]map[string]stamp{sharedUnits: snap(l.gateBuild())}
 	for ws, target := range l.targets {
 		out[ws] = snap(target)
 	}
@@ -713,33 +740,10 @@ func (l *lab) seen(d done, reply map[string]any, jobs []map[string]any, before m
 		}
 	}
 	after := l.snapTargets()
-	got := answer{code: d.code, reply: reply, jobs: jobs, wrote: map[string]units{}, given: map[string]units{}, seconds: seconds,
+	got := answer{code: d.code, reply: reply, jobs: jobs, wrote: map[string]units{}, seconds: seconds,
 		out: tail(d.out, 3000) + tail(d.err, 3000)}
-	held, cold := map[string]bool{}, []string{}
-	for _, files := range before {
-		for rel := range files {
-			held[rel] = true
-		}
-	}
 	for ws, files := range after {
 		got.wrote[ws] = wrote(before[ws], files)
-		// What the gate gave a build folder that had compiled nothing: a file another build folder held before
-		// the request, there now with the same size and time. A copy, not a compile.
-		copied := map[string]stamp{}
-		for rel, s := range files {
-			if _, had := before[ws][rel]; had {
-				continue
-			}
-			for other, theirs := range before {
-				if old, has := theirs[rel]; other != ws && has && old == s {
-					copied[rel] = s
-				}
-			}
-		}
-		got.given[ws] = wrote(nil, copied)
-		if len(before[ws]) == 0 {
-			cold = append(cold, ws)
-		}
 	}
 	got.starts, got.most = l.compiles(since)
 	twice := map[compile]bool{}
@@ -750,10 +754,12 @@ func (l *lab) seen(d done, reply map[string]any, jobs []map[string]any, before m
 		key := compile{start.crate, start.kind, "", start.unit}
 		if twice[key] {
 			l.found("compiled-twice", "a registry crate was compiled twice in one request: %v", key)
-		} else if len(cold) > 0 && len(before) > 0 {
-			for rel := range held {
-				if strings.HasPrefix(rel[strings.LastIndex(rel, "/")+1:], "lib"+start.crate+start.unit+".") {
-					l.found("compiled-what-was-there", "%v was compiled for a build folder that had compiled nothing (%v), while another held it", key, cold)
+		} else if start.unit != "-" {
+			// A registry unit still in Cargo's shared directory should be
+			// reused even when trim removed an entire workspace's outputs.
+			for rel := range before[sharedUnits] {
+				if strings.HasPrefix(filepath.Base(rel), "lib"+start.crate+start.unit+".") {
+					l.found("compiled-what-was-there", "%v was compiled despite being in the shared build directory", key)
 					break
 				}
 			}
@@ -873,11 +879,11 @@ func (l *lab) judge(sha string, want map[string]units, got answer, programs, qui
 			l.found("gate-failed-twice", "%s", why(again))
 			return false
 		}
-		again.wrote, again.given = merge(got.wrote, again.wrote, again.wrote), merge(got.given, again.given, again.given)
+		again.wrote = merge(got.wrote, again.wrote, again.wrote)
 		again.starts = append(append([]compile{}, got.starts...), again.starts...)
 		got = again
 	}
-	l.compare(want, got.wrote, got.given)
+	l.compare(want, got.wrote)
 	l.common(got)
 	if programs {
 		l.programs(got)
@@ -885,16 +891,8 @@ func (l *lab) judge(sha string, want map[string]units, got answer, programs, qui
 	return true
 }
 
-// compare holds what the gate had written against what plain Cargo wrote, workspace by workspace.
-func (l *lab) compare(want, ours, given map[string]units) {
-	theirs := map[string]bool{}
-	if l.world.watchesCommit {
-		// A crate whose build script watches the commit, and what is built from it, rebuilds whenever the gate's
-		// copy moves to another commit. That is the app's doing (G14): a commit no step reads still moves what
-		// such a script watches. Not counted as the gate's.
-		theirs = l.world.users("stamp")
-		theirs["it"], theirs["show"], theirs["build_script_build"] = true, true, true
-	}
+// Compare shared intermediates once and each workspace's private outputs separately.
+func (l *lab) compare(want, ours map[string]units) {
 	var spaces []string
 	for ws := range want {
 		spaces = append(spaces, ws)
@@ -903,7 +901,7 @@ func (l *lab) compare(want, ours, given map[string]units) {
 	for _, ws := range spaces {
 		extra, missing := units{}, units{}
 		for u := range ours[ws] {
-			if !want[ws][u] && !given[ws][u] && !theirs[u.crate] {
+			if !want[ws][u] {
 				extra[u] = true
 			}
 		}
@@ -1032,7 +1030,7 @@ func (l *lab) run() (broke string) {
 	}()
 	l.setup()
 	shape := map[bool]string{true: "two workspaces", false: "one workspace"}[l.world.two]
-	watches := map[bool]string{true: "a build script watches the commit", false: "no crate watches the commit"}[l.world.watchesCommit]
+	watches := map[bool]string{true: "a build script watches a local stamp", false: "no stamp crate"}[l.world.watchesStamp]
 	fmt.Printf("seed %d: %d crates, %s, %s, %s\n", l.seed, len(l.world.crates), shape, watches,
 		map[bool]string{true: "resident services", false: "one process per request"}[l.resident])
 	l.step, l.what = 0, "the first build"
@@ -1072,6 +1070,7 @@ func (l *lab) run() (broke string) {
 
 func main() {
 	gate := flag.String("gate", "", "the gate binary (required)")
+	standard := flag.String("standard", "", "path to gate-standard (default: beside the gate)")
 	seed := flag.Int64("seed", -1, "one seed")
 	seeds := flag.String("seeds", "1-3", "a range of seeds, A-B")
 	count := flag.Int("events", 10, "events for each seed")
@@ -1084,6 +1083,9 @@ func main() {
 	if *gate == "" {
 		fmt.Fprintln(os.Stderr, "usage: go run ./lab --gate <gate binary> [--seed N | --seeds A-B] [--events K] [--event NAME] [--work DIR] [--keep] [--report FILE]")
 		os.Exit(2)
+	}
+	if *standard == "" {
+		*standard = filepath.Join(filepath.Dir(*gate), "gate-standard"+exe)
 	}
 	first, last, _ := strings.Cut(*seeds, "-")
 	from, _ := strconv.ParseInt(first, 10, 64)
@@ -1103,6 +1105,7 @@ func main() {
 	var table []map[string]any
 	for s := from; s <= to; s++ {
 		l := newLab(s, *gate, *work, src, *count, *only)
+		l.standard = *standard
 		if b := l.run(); b != "" {
 			broke = append(broke, b)
 			fmt.Println("  THE LAB BROKE: " + b)

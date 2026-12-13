@@ -121,11 +121,11 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	})
 	b.commit("red compile")
 	code, reply = b.ciJSON("ci")
-	if code == 0 {
-		t.Fatalf("expected failure on red compile, got %v", reply)
-	}
 	if _, err := os.Stat(ghLog); err == nil {
 		t.Fatal("red compile must never call gh workflow run")
+	}
+	if code == 0 {
+		t.Fatalf("expected failure on red compile, got %v", reply)
 	}
 
 	// 3. Green Class A + green compile dispatches gh workflow run ONCE with exact SHA & tree.

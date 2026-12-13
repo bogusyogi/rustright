@@ -183,9 +183,7 @@ func (l *lab) aged(patterns ...string) {
 	}
 }
 
-// evCold: one workspace was not asked for in three weeks and gate trim removed it; the other was. Its next build
-// starts with nothing compiled: the gate gives it what the other build folder holds, where plain Cargo compiles
-// all of it.
+// Trim one workspace's outputs. Both sides retain their shared intermediates.
 func (l *lab) evCold() {
 	var spaces []string
 	for ws := range l.targets {
@@ -198,7 +196,7 @@ func (l *lab) evCold() {
 	}
 	ws, name := pick(l.rng, spaces), pick(l.rng, l.world.names())
 	l.what = fmt.Sprintf("gate trim removes %s after three weeks unused, then edit %s", ws, name)
-	l.aged("builds/*/ws/"+ws, "builds/*/target/"+ws+"/.gate-last-built.json")
+	l.aged("builds/*/out/" + ws + "/.gate-last-built.json")
 	d := l.trimmed()
 	if _, err := os.Stat(l.targets[ws]); d.code != 0 || err == nil {
 		l.found("gate-failed", "gate trim left %s: %s", ws, tail(d.both(), 300))
@@ -233,13 +231,13 @@ func (l *lab) evDamaged() {
 func (l *lab) evCargoDamage() {
 	l.what = "files go missing from Cargo's working folder, then an edit"
 	name := pick(l.rng, append(append([]string{}, l.world.layers[0]...), l.world.layers[1]...))
-	for _, b := range l.bases() {
-		for _, base := range b[1:] {
-			for _, pattern := range []string{"lib" + name + "-*", name + "-*"} {
-				gone, _ := filepath.Glob(filepath.Join(base, "release", "deps", pattern))
-				since, _ := filepath.Glob(filepath.Join(base, "release", "build", "*", "*", "out", pattern)) // Cargo 1.100 and later
-				for _, path := range append(gone, since...) {
-					_ = os.Remove(path)
+	for _, base := range []string{l.gateBuild(), l.refBuild()} {
+		for _, pattern := range []string{"lib" + name + "-*", name + "-*"} {
+			gone, _ := filepath.Glob(filepath.Join(base, "release", "deps", pattern))
+			since, _ := filepath.Glob(filepath.Join(base, "release", "build", "*", "*", "out", pattern))
+			for _, path := range append(gone, since...) {
+				if err := os.Remove(path); err != nil {
+					panic(labBroke{err.Error()})
 				}
 			}
 		}
@@ -270,7 +268,7 @@ func (l *lab) evCargoDamage() {
 // removes what is old: not what is in use.
 func (l *lab) evTrim() {
 	l.what = "three weeks pass with the same commit asked for, then gate trim"
-	l.aged("cache/*/*", "artifacts/*", "jobs/*", "logs/*", "builds/*/ws/*", "builds/*/target/*/.gate-last-built.json")
+	l.aged("cache/*/*", "artifacts/*", "jobs/*", "logs/*", "builds/*/src", "builds/*/out/*/.gate-last-built.json")
 	sha := l.last()
 	want := l.referee(sha)
 	l.judge(sha, want, l.ask(sha), true, true)
@@ -413,9 +411,35 @@ func (l *lab) evQueue() {
 	}
 }
 
-// evLate: a wide build of one workspace is under way and holds every compile place when a job of the other
-// workspace arrives. The late job must start before the wide one ends: the broker keeps for it the next place
-// that comes back.
+// RR-03: a second request must be admitted while the wide job runs,
+// then use the same compile lane. Test phases may overlap.
+func lateLaneProblem(lines []string) string {
+	active := map[string]string{}
+	seen := map[string]bool{}
+	for _, line := range lines {
+		parts := strings.Fields(line)
+		if len(parts) >= 2 && parts[0] == "E" {
+			delete(active, parts[1])
+			continue
+		}
+		if len(parts) < 8 || parts[0] != "S" || parts[5] != "build" {
+			continue
+		}
+		ws := parts[7]
+		for _, other := range active {
+			if ws != other {
+				return "compilers from " + ws + " and " + other + " overlapped"
+			}
+		}
+		active[parts[1]] = ws
+		seen[ws] = true
+	}
+	if !seen["tools"] || !seen["app"] {
+		return "the witness did not see both workspaces compile"
+	}
+	return ""
+}
+
 func (l *lab) evLate() {
 	var bottom []string
 	for _, c := range append([]string{"mac", "codegen"}, l.world.layers[0]...) {
@@ -449,24 +473,12 @@ func (l *lab) evLate() {
 			break
 		}
 	}
-	asked := float64(time.Now().UnixNano()) / 1e9
 	_, reply2 := l.submit(second, "package", "tools")
 	jobs := l.results(reply1, reply2)
-	var wideJob, lateJob map[string]any
-	for _, j := range jobs {
-		switch str(j, "workspace") {
-		case "app":
-			wideJob = j
-		case "tools":
-			lateJob = j
-		}
-	}
-	if wideJob != nil && lateJob != nil {
-		lateStart, _ := lateJob["started"].(float64)
-		wideEnd, _ := wideJob["ended"].(float64)
-		if lateStart >= wideEnd && wideEnd-asked > 1 {
-			l.found("late-waited", "tools was asked %.1f s before app's wide build ended, and started only after it", wideEnd-asked)
-		}
+	if len(jobsIn(reply1)) == 0 || len(jobsIn(reply2)) == 0 {
+		l.found("refused-not-queued", "missing wide or late job: %v / %v", reply1, reply2)
+	} else if why := lateLaneProblem(l.logLines(since)); why != "" {
+		l.found("late-lane", "%s", why)
 	}
 	got := l.seen(done1, map[string]any{"status": reply1["status"], "cached": []any{}}, jobs, before, since, started)
 	if l.judge(second, want, got, false, false) {
@@ -551,7 +563,7 @@ func (l *lab) stopped(how string) {
 		merged = again2
 		merged.wrote, merged.starts = wrote, starts
 	}
-	l.compare(want, merged.wrote, nil)
+	l.compare(want, merged.wrote)
 	l.common(merged)
 	l.programs(merged)
 	l.again(sha)

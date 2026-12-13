@@ -15,8 +15,8 @@ For one seed, `lab.go` makes a random Rust repository (`world.go`) and a random
 list of events (`events.go`). Each event is done twice:
 
 - **the referee**: plain Cargo, in an ordinary checkout that is moved from
-  commit to commit and keeps its build folder. Each workspace has a checkout of
-  its own, moved only when the commit differs in something that workspace reads;
+  commit to commit and keeps its build folder. The workspaces share a checkout and
+  intermediate directory, with separate final output directories.
 - **the gate**: the same commit asked of the gate.
 
 After each event the gate must have:
@@ -47,11 +47,8 @@ Every world has, in small, the shapes the gate has met in real work:
 - two workspaces that share a crate by path (most seeds);
 - a procedural macro;
 - a build script that reads a folder and a declared variable;
-- a build script that watches the commit (some seeds). Such a crate, and what
-  is built from it, rebuilds whenever the gate's copy moves to another commit,
-  also for a commit no step reads. That is the app's doing (`DECISIONS.md`,
-  G14), and the lab does not count those rebuilds against the gate; it still
-  holds that nothing stale is kept and that the gate does not refuse them;
+- a build script that reads a local stamp and embeds its length (some seeds).
+  The standard rejects scripts that watch Git, including inside the lab.
 - a setup step that generates a file a crate embeds, as a frontend build does;
 - a doctest, a crate used only by another crate's tests, a feature, an example,
   an integration test;
@@ -62,10 +59,9 @@ Every world has, in small, the shapes the gate has met in real work:
   some seeds asked for with another feature by the second workspace.
 
 Holding 9 is checked by unit: the shim notes the file-name hash Cargo gives
-each compile (`-C extra-filename`), which is the unit's identity. A file that
-a build folder holds after a request and that another build folder held,
-with the same size and time, before it, was copied by the gate and not
-compiled; holding 1 does not count it as written.
+each compile (`-C extra-filename`), which is the unit's identity. The lab compares
+writes to the shared `cargo-build` directory once and each workspace's
+private outputs separately.
 
 ## The events
 
@@ -88,7 +84,7 @@ compiled; holding 1 does not count it as written.
 | feature | a default feature is switched |
 | queue | a second commit while the first is building, and a check of a third (resident seeds) |
 | cancel, kill | a job is cancelled, or its runner killed, in the middle of its compiles, then asked again (resident seeds) |
-| late | a wide build of one workspace holds every compile place when a job of the other arrives; the late job must start before the wide one ends (resident seeds, a budget of two or more) |
+| late | the other workspace arrives during a wide build. Both must compile without sharing the lane simultaneously |
 | cold | one workspace is not asked for in three weeks and `gate trim` removes it; then an edit. Its build folder starts with nothing compiled |
 
 About four seeds in ten run the resident services (`gate serve`, `gate
@@ -97,8 +93,8 @@ broker`); the rest use one process per request (`gate ci`).
 ## Running it
 
 ```
-cd qualification-gate/src && go build -o gate .
-go run ./lab --gate ./gate --seeds 1-20 --events 10
+cd qualification-gate/src && go build -o gate . && go build -o gate-standard ./standard
+go run ./lab --gate ./gate --standard ./gate-standard --seeds 1-20 --events 10
 ```
 
 It needs Go, Git, CMake and a Rust toolchain with clippy and rustfmt. (The
@@ -112,7 +108,7 @@ broke, which is a fault in the lab and not a finding about the gate.
 A finding replays with its seed:
 
 ```
-go run ./lab --gate ./gate --seed 18 --events 10 --keep
+go run ./lab --gate ./gate --standard ./gate-standard --seed 18 --events 10 --keep
 ```
 
 `--keep` leaves the seed's folder (the repository, both sides' build folders,

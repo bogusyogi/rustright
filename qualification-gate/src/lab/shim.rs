@@ -53,7 +53,8 @@ fn main() {
     let lane = env::var("GATE_LANE").unwrap_or_default();
     if compile {
         let kind = if test { "test".to_string() } else if kind.is_empty() { "bin".to_string() } else { kind };
-        note(&log, format!("S {} {:.6} {} {} {} {}\n", pid, now(), name, kind, if lane.is_empty() { "-" } else { &lane }, unit));
+        let workspace = env::var("GATE_WORKSPACE").unwrap_or_default();
+        note(&log, format!("S {} {:.6} {} {} {} {} {}\n", pid, now(), name, kind, if lane.is_empty() { "-" } else { &lane }, unit, workspace));
     }
     let code = match Command::new(&real).args(&args).status() {
         Ok(status) => status.code().unwrap_or(1),

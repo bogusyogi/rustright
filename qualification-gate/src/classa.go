@@ -205,7 +205,9 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 			// RightKit also checks the source repository's identity. Never share admission by tree alone.
 			origin, _ := gitLine(repo, "config", "--get", "remote.origin.url")
 			branch, _ := gitLine(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-			identity := digestOf([]string{repo, sha, origin, branch})
+			// The CLI sees Git's physical top level. A queued job may name
+			// that same checkout via /var on macOS or an 8.3 path on Windows.
+			identity := digestOf([]string{realPath(repo), sha, origin, branch})
 			item.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{"floor", digestOf(check.Pins)}, {"source", identity}}}}
 		}
 		if len(check.Files) > 0 {

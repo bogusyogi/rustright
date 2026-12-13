@@ -16,8 +16,8 @@ import (
 // A random Rust repository for the lab, made from one seed.
 //
 // Every world has the shapes the gate has met in real work, in small: two workspaces that share a crate, a
-// procedural macro, a build script that reads a folder and a variable, sometimes a build script that watches the
-// commit, a doctest, a crate used only by another's tests, a feature, an example, an integration test, a package
+// procedural macro, a build script that reads a folder and a variable, sometimes a build script that watches a
+// local stamp, a doctest, a crate used only by another's tests, a feature, an example, an integration test, a package
 // made by a native tool, and a folder of documents no step reads.
 //
 // Each crate has a number. A program prints the sum of the numbers of everything it is built from, so what a
@@ -31,15 +31,15 @@ type crate struct {
 }
 
 type world struct {
-	rng           *rand.Rand
-	root          string
-	crates        map[string]*crate
-	order         []string // the crates in the order they were made: the order they are written in
-	watchesCommit bool
-	two           bool
-	layers        [][]string
-	shared        string
-	vendored      map[string][]string
+	rng          *rand.Rand
+	root         string
+	crates       map[string]*crate
+	order        []string // the crates in the order they were made: the order they are written in
+	watchesStamp bool
+	two          bool
+	layers       [][]string
+	shared       string
+	vendored     map[string][]string
 }
 
 var ownNumber = regexp.MustCompile(`(const OWN: u64 = )(\d+);`)
@@ -67,12 +67,12 @@ func uniqueSorted(names []string) []string {
 
 func newWorld(rng *rand.Rand, root string) *world {
 	w := &world{rng: rng, root: root, crates: map[string]*crate{}, vendored: map[string][]string{}}
-	w.watchesCommit = rng.Float64() < 0.4
+	w.watchesStamp = rng.Float64() < 0.4
 	w.two = rng.Float64() < 0.7
 	w.add("mac", "app", "macro", nil, nil)
 	w.add("codegen", "app", "gen", nil, nil)
 	special := []string{"mac", "codegen"}
-	if w.watchesCommit {
+	if w.watchesStamp {
 		w.add("stamp", "app", "stamp", nil, nil)
 		special = append(special, "stamp")
 	}
@@ -187,6 +187,7 @@ func (w *world) term(dep string) string {
 
 func (w *world) write() {
 	rng := w.rng
+	w.put("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\n")
 	w.put("docs/notes.md", "# Notes\n\nNo step reads this folder.\n")
 	w.put(".gitignore", "target/\ndist/\n")
 	w.put("app/web/src/one.txt", fmt.Sprintf("screen %d\n", rng.Intn(1000)))
@@ -206,7 +207,7 @@ func (w *world) write() {
 	w.put("../registry/vend_b-1.0.0/src/lib.rs", "include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n\npub fn weight() -> u64 {\n"+
 		"    if cfg!(feature = \"more\") {\n        MADE + 100\n    } else {\n        MADE\n    }\n}\n")
 	for _, ws := range w.workspaces() {
-		w.put(ws+"/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n\n[profile.release]\ndebug = false\n")
+		w.put(ws+"/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n\n[profile.release]\nstrip = \"symbols\"\n")
 	}
 	for _, name := range w.order {
 		c, base := w.crates[name], w.folder(name)
@@ -253,8 +254,14 @@ func (w *world) write() {
 			w.put(base+"/build.rs", genBuild)
 			w.put(base+"/src/lib.rs", "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n\npub fn weight() -> u64 {\n    GEN\n}\n")
 		case "stamp":
-			w.put(base+"/build.rs", "fn main() {\n    println!(\"cargo:rerun-if-changed=../../../.git/HEAD\");\n}\n")
-			w.put(base+"/src/lib.rs", fmt.Sprintf("pub const OWN: u64 = %d;\n\npub fn weight() -> u64 {\n    OWN\n}\n", own))
+			w.put(base+"/stamp.txt", "1\n")
+			w.put(base+"/build.rs", `fn main() {
+    println!("cargo:rerun-if-changed=stamp.txt");
+    let stamp = std::fs::read_to_string("stamp.txt").unwrap();
+    println!("cargo:rustc-env=LAB_STAMP={}",stamp.len());
+}
+`)
+			w.put(base+"/src/lib.rs", fmt.Sprintf("pub const OWN: u64 = %d;\n\npub fn weight() -> u64 {\n    OWN + env!(\"LAB_STAMP\").parse::<u64>().unwrap()\n}\n", own))
 		case "ui":
 			w.put(base+"/src/lib.rs", fmt.Sprintf("pub const OWN: u64 = %d;\n\npub fn weight() -> u64 {\n"+
 				"    OWN + include_str!(\"../../../web/dist/bundle.txt\").len() as u64\n}\n", own))
@@ -323,7 +330,7 @@ type labSpace struct {
 // steps is the step list, as the app standard says an app writes it.
 func (w *world) steps() (map[string]any, []labSpace) {
 	const flags = "--workspace --locked --offline --release"
-	var checks []map[string]any
+	checks := []map[string]any{{"id": "standard", "standard": true}}
 	var spaces []labSpace
 	for _, ws := range w.workspaces() {
 		reads := []string{"app", ".cargo"}
@@ -360,7 +367,7 @@ func (w *world) steps() (map[string]any, []labSpace) {
 }
 
 func (w *world) dump() string {
-	raw, _ := json.MarshalIndent(map[string]any{"crates": w.crates, "shared": w.shared, "watches_commit": w.watchesCommit}, "", " ")
+	raw, _ := json.MarshalIndent(map[string]any{"crates": w.crates, "shared": w.shared, "watches_stamp": w.watchesStamp}, "", " ")
 	return string(raw)
 }
 
@@ -371,6 +378,15 @@ func (w *world) bump(name string) {
 		path := filepath.Join(w.root, "app", "web", "src", "one.txt")
 		old, _ := os.ReadFile(path)
 		w.put("app/web/src/one.txt", string(old)+"more\n")
+		return
+	}
+	if kind == "stamp" {
+		rel := w.folder(name) + "/stamp.txt"
+		old, err := os.ReadFile(filepath.Join(w.root, filepath.FromSlash(rel)))
+		if err != nil {
+			panic(labBroke{err.Error()})
+		}
+		w.put(rel, string(old)+"1\n")
 		return
 	}
 	if kind == "gen" {

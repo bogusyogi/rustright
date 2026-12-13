@@ -1877,3 +1877,49 @@ func TestAPerFileChecksBatchesRunAtOnce(t *testing.T) {
 		t.Fatalf("%d batches, at most %d at once", len(counts), most)
 	}
 }
+
+// Cargo 1.100 puts the compiler note in the shared build folder. Older
+// targets can still contain it. Ignore precisely the root note when taking
+// a target stamp, without dropping nested products or any sealed output.
+func TestCompilerNoteIsNotATargetProduct(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{".rustc_info.json", "bundle/.rustc_info.json"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(rel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := fileEvidence(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files[".rustc_info.json"]; ok {
+		t.Fatal("the compiler note was recorded as a target product")
+	}
+	if len(files) != 1 || files["bundle/.rustc_info.json"] == nil {
+		t.Fatalf("lost a nested output: %v", files)
+	}
+	sealed := outputSums(root)
+	if len(sealed) != 2 || sealed[".rustc_info.json"] == nil || sealed["bundle/.rustc_info.json"] == nil {
+		t.Fatalf("sealed evidence dropped a file: %v", sealed)
+	}
+}
+
+// Admission checks the pin first. Independently hold the second check at
+// execution time, when a program could have changed after admission.
+func TestFloorIsRecheckedAtExecution(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GATE_HOME", root)
+	path := filepath.Join(root, "checker")
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Check{ID: "standard", Standard: true, Cmd: "go version", Pins: []string{path, sha256Hex([]byte("before"))}}
+	o := runCheck(root, &planItem{check: c}, root, Env{}, 0)
+	if o.code != 126 || !strings.Contains(readText(o.logPath), "is not the standard check floor.json pins") {
+		t.Fatalf("the check did not reject a changed floor before execution: %v", o)
+	}
+}
