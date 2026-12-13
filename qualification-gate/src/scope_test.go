@@ -142,7 +142,10 @@ func TestScopeSize(t *testing.T) {
 	// a Go workspace (8,873 to 8,899).
 	// G7, 13 December: gate-owned Go test output and execution paths, producer matching, direct argv
 	// and explicit per-platform executable outputs. Removed duplicate parsing (8,900 to 8,960).
-	const limit = 8960
+	// 9,170 since 13 December, Gate boss: Class A's check lane a lease bound to the check (never the lane variable),
+	// and workspace inputs: another workspace's stored outputs declared, ordered after their producer, copied in
+	// verified with a rightkit.gate-inputs/1 manifest, and keying the tests that use them (8,960 to 9,166).
+	const limit = 9170
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

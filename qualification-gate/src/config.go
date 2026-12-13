@@ -46,6 +46,12 @@ type Step struct {
 	Signs []string `json:"signs,omitempty"`
 }
 
+// WorkspaceInput is one stored output of another workspace: its id, and the output as that workspace declares it.
+type WorkspaceInput struct {
+	Workspace string `json:"workspace"`
+	Output    string `json:"output"`
+}
+
 type Check struct {
 	ID       string   `json:"id"`
 	Cmd      string   `json:"cmd"`
@@ -69,11 +75,14 @@ type Workspace struct {
 	// rust-toolchain.toml pins Rust's; its steps are built read-only from go.sum, with no network and no go.work.
 	Kind      string `json:"kind,omitempty"`
 	Toolchain string `json:"toolchain,omitempty"`
-	Setup     []Step `json:"setup"`
-	B         []Step `json:"b"`
-	Build     []Step `json:"build"`
-	Package   []Step `json:"package"`
-	Tests     []Step `json:"tests"`
+	// Inputs are other workspaces' stored outputs a Go workspace's steps use (test hosts, agreed with RightKit, 13
+	// December): copied in verified before its steps, never named by a path the caller gives.
+	Inputs  []WorkspaceInput `json:"inputs,omitempty"`
+	Setup   []Step           `json:"setup"`
+	B       []Step           `json:"b"`
+	Build   []Step           `json:"build"`
+	Package []Step           `json:"package"`
+	Tests   []Step           `json:"tests"`
 }
 
 func (w *Workspace) steps(class string) []Step {
@@ -164,6 +173,54 @@ func show(v any) string {
 }
 
 // Only explicit executable outputs get a platform suffix. Data files keep their names.
+// parseInputs reads a workspace's inputs: [{"workspace": id, "output": rel}], for a Go workspace only.
+func parseInputs(raw any, kind, where string, problems *[]string) (out []WorkspaceInput) {
+	if raw == nil {
+		return nil
+	}
+	list, ok := raw.([]any)
+	if !ok || kind != "go" {
+		*problems = append(*problems, where+": 'inputs' is a list of {workspace, output}, for a Go workspace")
+		return nil
+	}
+	for _, item := range list {
+		obj, _ := item.(map[string]any)
+		ws, _ := obj["workspace"].(string)
+		rel, _ := obj["output"].(string)
+		if ws == "" || rel == "" || len(obj) != 2 || badPath(executableOutput(rel)) {
+			*problems = append(*problems, fmt.Sprintf("%s: an input is {\"workspace\": id, \"output\": the output as that workspace declares it}: %v", where, item))
+			continue
+		}
+		out = append(out, WorkspaceInput{ws, executableOutput(rel)})
+	}
+	return out
+}
+
+// inputProblems holds each input to one output another workspace declares, of a step that stores outputs (b, build
+// or package), where that workspace takes no inputs itself: no cycle, no chain.
+func inputProblems(all []Workspace) (problems []string) {
+	byID := map[string]*Workspace{}
+	for i := range all {
+		byID[all[i].ID] = &all[i]
+	}
+	for _, ws := range all {
+		for _, in := range ws.Inputs {
+			from, declared := byID[in.Workspace], false
+			if from != nil && from.ID != ws.ID && len(from.Inputs) == 0 {
+				for _, class := range []string{"b", "build", "package"} {
+					for _, step := range from.steps(class) {
+						declared = declared || slices.Contains(step.Outputs, in.Output)
+					}
+				}
+			}
+			if !declared {
+				problems = append(problems, fmt.Sprintf("workspace %s: input %s of %s is not an output that workspace declares (a workspace with inputs of its own, or itself, is none)", ws.ID, in.Output, in.Workspace))
+			}
+		}
+	}
+	return problems
+}
+
 func executableOutput(rel string) string {
 	if stem, ok := strings.CutSuffix(rel, "{exe}"); ok {
 		return stem + exeSuffix
@@ -436,7 +493,7 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+": 'toolchain' is for a Go workspace; Rust's is pinned by rust-toolchain.toml")
 		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
-			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain,
+			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain, Inputs: parseInputs(item["inputs"], kind, where, &problems),
 			Reads:    parseReads(item["reads"], where, &problems),
 			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
 			Setup:    insideRepo(parseSteps(item["setup"], where+".setup", &problems), dir, where+".setup", &problems),
@@ -445,6 +502,7 @@ func parseConfig(text, name string) (*Config, error) {
 			Package:  parseSteps(item["package"], where+".package", &problems),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
 	}
+	problems = append(problems, inputProblems(cfg.Workspaces)...)
 	cfg.Setup = parseSteps(raw["setup"], "setup", &problems)
 	if len(cfg.Checks) == 0 {
 		problems = append(problems, "the step list needs at least one Class A check; Class A is not optional")

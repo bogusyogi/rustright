@@ -458,3 +458,29 @@ func TestAClassACheckRunsGoProgramsButBuildsAndTestsNothing(t *testing.T) {
 		t.Fatal("the check lane linked a test binary")
 	}
 }
+
+// Inputs (agreed with RightKit, 13 December): a Go workspace names another workspace's declared output, its {exe}
+// suffix expanded as the producer's is; anything else (no such output, a producer with inputs of its own, itself,
+// a workspace that is not Go, a malformed entry) is refused before anything runs.
+func TestAWorkspacesInputsAreOutputsAnotherDeclares(t *testing.T) {
+	hosts := `{"id": "qa-hosts", "dir": "qa/hosts", "b": ["cargo build --release"], "package": [{"cmd": "x", "outputs": ["release/host{exe}"]}]}`
+	goWS := func(inputs string) string {
+		return `{"id": "qa-go", "dir": "qa/go", "kind": "go", "toolchain": "go1.27.5", "inputs": ` + inputs +
+			`, "b": [{"cmd": "go test -c -o .gate-go/a.test ./a", "outputs": [".gate-go/a.test"]}], "tests": [".gate-go/a.test -test.v=test2json"]}`
+	}
+	for ws, ok := range map[string]bool{
+		goWS(`[{"workspace": "qa-hosts", "output": "release/host{exe}"}]`):                                          true,
+		goWS(`[{"workspace": "qa-hosts", "output": "release/host` + exeSuffix + `"}]`):                              true,
+		goWS(`[{"workspace": "qa-hosts", "output": "release/other"}]`):                                              false,
+		goWS(`[{"workspace": "qa-go", "output": ".gate-go/a.test"}]`):                                               false,
+		goWS(`[{"workspace": "nobody", "output": "x"}]`):                                                            false,
+		goWS(`[{"workspace": "qa-hosts", "output": "../escape"}]`):                                                  false,
+		goWS(`[{"workspace": "qa-hosts", "output": "release/host{exe}", "path": "/x"}]`):                            false,
+		`{"id": "w", "dir": "w", "b": ["x"], "inputs": [{"workspace": "qa-hosts", "output": "release/host{exe}"}]}`: false,
+	} {
+		_, err := parseConfig(`{"checks": [`+standardCheck+`], "workspaces": [`+hosts+`, `+ws+`]}`, "gate.json")
+		if (err == nil) != ok {
+			t.Errorf("%s: %v, want accepted %v", ws, err, ok)
+		}
+	}
+}

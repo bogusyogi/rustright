@@ -42,6 +42,14 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		return nil, err
 	}
 	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx}
+	inputs := ""
+	if len(ws.Inputs) > 0 { // a changed or rebuilt input runs the tests that use it again; an intact one keeps their pass
+		refs, err := inputRefs(repo, sha, cfg, ws)
+		if err != nil {
+			return nil, err
+		}
+		inputs = digestOf(refs)
+	}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
@@ -78,7 +86,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	ids := map[string][][2]string{} // asked of git once for each set of reads
 	for _, class := range classes {
 		if class == "test" {
-			extra.Builds = digestOf(builds)
+			extra.Builds, extra.Inputs = digestOf(builds), inputs
 		}
 		if class != "test" && stageIndex(class) > last {
 			continue
@@ -248,6 +256,47 @@ func outputSums(root string) M {
 }
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
+
+// inputRef is one input of a workspace for a commit: the producer's step key and, once that step's outputs are
+// stored intact, the input's SHA-256 as stored ("" before).
+type inputRef struct {
+	Workspace string `json:"workspace"`
+	Rel       string `json:"rel"`
+	Key       string `json:"key"`
+	Sha256    string `json:"sha256"`
+}
+
+// inputRefs resolves a workspace's inputs for a commit through each producer's own plan (Gate boss, 13 December:
+// bound to the producer's key and its verified raw SHA-256).
+func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error) {
+	var refs []inputRef
+	for _, in := range ws.Inputs {
+		var from *Workspace
+		for i := range cfg.Workspaces {
+			if cfg.Workspaces[i].ID == in.Workspace {
+				from = &cfg.Workspaces[i]
+			}
+		}
+		if from == nil {
+			return nil, fmt.Errorf("input %s: there is no workspace %s", in.Output, in.Workspace)
+		}
+		steps, err := workspacePlan(repo, sha, cfg, from, "package", false)
+		if err != nil {
+			return nil, err
+		}
+		ref := inputRef{Workspace: in.Workspace, Rel: in.Output}
+		for _, step := range steps {
+			if slices.Contains(step.Outputs, in.Output) {
+				ref.Key = step.Key
+				if outputsStored(step.Key, step.Outputs) {
+					ref.Sha256, _, _ = strings.Cut(str(readJSON(sumsFile(step.Key)), in.Output), ":")
+				}
+			}
+		}
+		refs = append(refs, ref)
+	}
+	return refs, nil
+}
 
 // stored is what the gate keeps of a step's declared outputs: the folder, and each file's SHA-256 as recorded when
 // the step passed (E2, 11 December: right-release publishes only these bytes, and a workspace answered from the
@@ -613,6 +662,27 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		// Nothing of this request is queued.
 		out["status"], out["busy"] = "busy", busy
 		return out
+	}
+	// A workspace's inputs are other workspaces' stored outputs: its job queues after theirs, and a request that
+	// leaves out a producer whose output is not stored for this commit is refused (Gate boss, 13 December).
+	asked := map[string]bool{}
+	for _, item := range todo {
+		asked[item.ws] = true
+	}
+	sort.SliceStable(todo, func(a, b int) bool {
+		return len(cfg.workspace(todo[a].ws).Inputs) == 0 && len(cfg.workspace(todo[b].ws).Inputs) > 0
+	})
+	for _, item := range todo {
+		refs, err := inputRefs(repo, sha, cfg, cfg.workspace(item.ws))
+		if err != nil {
+			return stop("could not resolve the workspace's inputs", err)
+		}
+		for _, r := range refs {
+			if r.Sha256 == "" && !asked[r.Workspace] {
+				out["status"], out["error"] = "refused", fmt.Sprintf("workspace %s needs %s of %s, which is not stored for this commit: ask for %s too; nothing was queued", item.ws, r.Rel, r.Workspace, r.Workspace)
+				return out
+			}
+		}
 	}
 	deadline := started + stepTimeoutS
 	if len(todo) > 0 {

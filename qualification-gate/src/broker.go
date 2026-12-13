@@ -539,6 +539,11 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			}
 		}
 	}
+	if len(ws.Inputs) > 0 && !failed { // another workspace's stored outputs, verified, before any step of this one
+		if why := stageInputs(repo, sha, cfg, ws, cwd, str(job, "repo_key"), func() float64 { return capFor(job, ws) }); why != "" {
+			report, failed = append(report, M{"name": "inputs", "status": "fail", "reason": "input", "tail": why}), true
+		}
+	}
 	// The lease is what lets the compiler stand-in compile. It exists only
 	// while this job's steps run.
 	lease := newLease(str(job, "id"))
@@ -636,6 +641,69 @@ func capFor(job M, ws *Workspace) float64 {
 		limit = min(limit, d-now())
 	}
 	return max(limit, 0)
+}
+
+// stageInputs copies a workspace's inputs into <cwd>/.gate-inputs/<workspace>/<rel>, read-only, each checked against
+// the SHA-256 stored when its producer passed, with .gate-inputs/manifest.json (rightkit.gate-inputs/1, agreed
+// with RightKit 13 December); no path reaches the steps any other way. While a job of the producer for this commit
+// is queued or running it waits, within the request's time; an input still not stored, or not what was stored,
+// fails the job before any step. Says why, or "".
+func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) string {
+	refs, err := inputRefs(repo, sha, cfg, ws)
+	for err == nil && left() > 0 {
+		missing := ""
+		for _, r := range refs {
+			if r.Sha256 == "" {
+				missing = r.Workspace
+			}
+		}
+		if missing == "" || !jobPending(rkey, missing, sha) {
+			break
+		}
+		time.Sleep(time.Second)
+		refs, err = inputRefs(repo, sha, cfg, ws)
+	}
+	if err != nil {
+		return "inputs: " + err.Error()
+	}
+	root := filepath.Join(cwd, ".gate-inputs")
+	_ = filepath.Walk(root, func(path string, _ os.FileInfo, _ error) error { _ = os.Chmod(path, 0o755); return nil })
+	if err := os.RemoveAll(root); err != nil {
+		return "inputs: the last job's copies could not be removed: " + err.Error()
+	}
+	entries := []M{}
+	for _, r := range refs {
+		dst := filepath.Join(root, r.Workspace, filepath.FromSlash(r.Rel))
+		if r.Sha256 == "" {
+			return fmt.Sprintf("input %s of %s is not stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
+		} else if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "inputs: " + err.Error()
+		} else if err := copyFile(p("artifacts", r.Key, filepath.FromSlash(r.Rel)), dst); err != nil {
+			return "inputs: " + err.Error()
+		} else if fileDigest(dst) != r.Sha256 {
+			return fmt.Sprintf("input %s of %s is not what was stored (sha256 %s)", r.Rel, r.Workspace, r.Sha256)
+		}
+		_ = os.Chmod(dst, 0o555)
+		entries = append(entries, M{"workspace": r.Workspace, "rel": r.Rel, "sha256": r.Sha256})
+	}
+	if err := writeJSON(filepath.Join(root, "manifest.json"), M{"schema": "rightkit.gate-inputs/1", "commit": sha, "entries": entries}); err != nil {
+		return "inputs: " + err.Error()
+	}
+	return ""
+}
+
+// jobPending says whether a job of that workspace, for that commit, is queued or running.
+func jobPending(rkey, wsID, sha string) bool {
+	queued, _ := filepath.Glob(p("queue", "*.json"))
+	started, _ := filepath.Glob(p("jobs", "*", "job.json"))
+	for _, path := range append(queued, started...) {
+		job := readJSON(path)
+		if str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "commit") == sha &&
+			(strings.HasPrefix(path, p("queue")) || !isFile(filepath.Join(filepath.Dir(path), "result.json"))) {
+			return true
+		}
+	}
+	return false
 }
 
 // The Go tool treats -o as cwd-relative. Bind both ends to the same gate-owned target
