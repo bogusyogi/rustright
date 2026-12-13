@@ -1058,6 +1058,35 @@ func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {
 	}
 }
 
+// Keep the old handle live so the writer must have delete sharing on Windows.
+func TestStateReaderAllowsRenameAndReopensTheNewFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := writeJSON(path, M{"id": "old"}); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := openStateFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatalf("a state reader blocked rename: %v", err)
+	}
+	if err := writeJSON(path, M{"id": "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSON(path); str(got, "id") != "new" {
+		t.Fatalf("read stale state after rename: %v", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if got := readJSON(path); got != nil || time.Since(started) > 200*time.Millisecond {
+		t.Fatalf("deleted state returned %v after %v", got, time.Since(started))
+	}
+}
+
 // Found on Windows runners: for an instant while a file is replaced, Windows
 // refuses to open it. A job whose runner was rewriting its state file was
 // read as a job that does not exist, and gate wait gave up on it.

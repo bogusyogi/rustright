@@ -158,13 +158,18 @@ func short(v any) string {
 func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
 // ask drops a request for the gate service and waits for its reply.
-func ask(req M, timeoutS int) (M, int) {
+func ask(req M, timeoutS int) (M, int) { return askWithProgress(req, timeoutS, "") }
+
+func askWithProgress(req M, timeoutS int, stage string) (M, int) {
 	ensureHome()
 	if !alive("gate") {
 		return nil, exitDown
 	}
 	if str(req, "op") == "run" { // the running service must be this same gate, or nothing is scheduled (owner, 12 Dec)
 		pong, code := ask(M{"op": "ping"}, 15)
+		if code == exitTimeout {
+			return M{"error": "The gate service did not answer its identity check in 15 s. No run was submitted."}, code
+		}
 		if code != exitOK {
 			return pong, code
 		}
@@ -174,13 +179,24 @@ func ask(req M, timeoutS int) (M, int) {
 		}
 	}
 	rid := newID()
-	_ = writeJSON(p("requests", rid+".req.json"), req)
+	if err := writeJSON(p("requests", rid+".req.json"), req); err != nil {
+		return M{"error": fmt.Sprintf("Cannot write gate %s request: %v. Nothing was submitted.", str(req, "op"), err)}, exitDown
+	}
 	replyPath := p("requests", rid+".reply.json")
-	deadline := time.Now().Add(time.Duration(timeoutS) * time.Second)
-	for time.Now().Before(deadline) {
+	started := time.Now()
+	deadline := started.Add(time.Duration(timeoutS) * time.Second)
+	next := started.Add(time.Second)
+	if stage != "" {
+		fmt.Fprintf(os.Stderr, "Submitted request %s. Waiting for the gate service.\n", rid)
+	}
+	for at := started; at.Before(deadline); at = time.Now() {
 		if reply := readJSON(replyPath); reply != nil {
 			remove(replyPath)
 			return reply, exitOK
+		}
+		if stage != "" && !at.Before(next) {
+			fmt.Fprintf(os.Stderr, "Request %s: waiting for --to %s (%s elapsed).\n", rid, stage, at.Sub(started).Round(time.Second))
+			next = at.Add(10 * time.Second)
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
@@ -235,20 +251,24 @@ func printRun(reply M) {
 		fmt.Printf("steps from %s\n", s)
 	}
 	switch status {
-	case "error", "no-config":
+	case "error", "no-config", "refused":
 		fmt.Printf("refused: %s\n", str(reply, "error"))
+	case "running", "timeout", "fail":
+		if why := either(str(reply, "reason") != "", str(reply, "reason"), str(reply, "error")); why != "" {
+			fmt.Printf("%s: %s\n", status, why)
+		}
 	case "bad-config":
 		fmt.Println("refused: the step list has problems:")
 		printLines(stringsOf(reply["problems"]))
 	}
-	if classA, ok := reply["class_a"].(map[string]any); ok {
+	if classA, ok := either(reply["class_a"] != nil, reply["class_a"], reply["admission"]).(M); ok && classA != nil {
 		c, _ := classA["counts"].(map[string]any)
 		if typed, ok := classA["counts"].(ClassACounts); ok { // inside `gate ci` the counts have not been through JSON
 			c = map[string]any{"total": typed.Total, "cached": typed.Cached, "ran": typed.Ran, "failed": typed.Failed}
 		}
 		n := func(key string) int { v, _ := num(c, key); return int(v) }
 		seconds, _ := num(classA, "seconds")
-		fmt.Printf("Class A: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n",
+		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", either(reply["class_a"] != nil, "Class A", "Admission"),
 			n("total"), n("cached"), n("ran"), n("failed"), seconds)
 		var setup []M
 		for _, s := range objs(classA["setup"]) {
@@ -362,13 +382,22 @@ func cmdRun(args []string) int {
 	if c := a.one("commit", ""); c != "" {
 		req["commit"] = c
 	}
-	reply, code := ask(req, timeout)
+	stage := ""
+	if !a.flag["json"] {
+		stage = a.one("to", "check")
+		fmt.Fprintf(os.Stderr, "gate run --to %s: contacting the gate service for %s at %s.\n", stage, abs, a.one("commit", "HEAD"))
+	}
+	reply, code := askWithProgress(req, timeout, stage)
+	if code != exitOK && str(reply, "error") != "" {
+		eprint(str(reply, "error"))
+		return code
+	}
 	switch code {
 	case exitDown:
 		eprint("The gate service is not running, and nothing runs without it. Start it with: gate serve")
 		return exitDown
 	case exitTimeout:
-		eprint(fmt.Sprintf("No answer in %d s. Class A is still running in the gate service. Do not ask again: "+
+		eprint(fmt.Sprintf("No answer in %d s. Do not ask again: "+
 			"this request is %s, and `gate status %s` gives its answer.", timeout, str(reply, "request"), str(reply, "request")))
 		return exitTimeout
 	}

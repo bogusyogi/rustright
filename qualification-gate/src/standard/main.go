@@ -26,6 +26,7 @@ import (
 
 var (
 	compiles     = regexp.MustCompile(`\bcargo\s+(build|test|clippy|check|doc|rustc)\b`)
+	cargoMeta    = regexp.MustCompile(`(?i)\bcargo(\.exe)?\s+(\+\S+\s+)?metadata\b`)
 	cargoCheck   = regexp.MustCompile(`\bcargo\s+check\b`)
 	clippyOrMake = regexp.MustCompile(`\bcargo\s+(clippy|build)\b`)
 	cargoClippy  = regexp.MustCompile(`\bcargo\s+clippy\b`)
@@ -151,6 +152,7 @@ func stepOf(raw json.RawMessage) step {
 type stepList struct {
 	Checks []struct {
 		ID       string          `json:"id"`
+		Cmd      string          `json:"cmd"`
 		Standard json.RawMessage `json:"standard"`
 		Reads    []string        `json:"reads"`
 	} `json:"checks"`
@@ -226,6 +228,17 @@ func check(repo string) ([]string, error) {
 	for _, c := range steps.Checks {
 		if string(c.Standard) == "true" { // the machine's floor: the gate gives it the whole commit
 			continue
+		}
+		// R1: both the app generator and qualification examples name lock checks.
+		// Unrelated metadata discovery and clippy --no-deps remain valid.
+		if strings.HasPrefix(c.ID, "lock-") || strings.HasSuffix(c.ID, "-lock") || c.ID == "lock" {
+			cmd := strings.NewReplacer("\"", "", "'", "").Replace(c.Cmd)
+			words := strings.Fields(cmd)
+			frozen := slices.Contains(words, "--frozen") || slices.Contains(words, "--locked") && slices.Contains(words, "--offline")
+			// A named lock check must stand alone. Flags on a second command cannot validate the first.
+			if cargoMeta.MatchString(cmd) && (strings.ContainsAny(cmd, "&|;\r\n") || strings.Contains(cmd, "--no-deps") || !frozen) {
+				say("R1", "check %s: resolve dependencies with cargo metadata --locked --offline --format-version 1", c.ID)
+			}
 		}
 		if !namesWhatItReads(c.Reads) {
 			say("S1", "check %s: 'reads' must name what it reads, and not the whole repository", c.ID)

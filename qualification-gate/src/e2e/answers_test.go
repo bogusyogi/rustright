@@ -3,7 +3,9 @@ package e2e_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -62,12 +64,17 @@ func TestAnswerARequestThatOutlastsItsAskerIsObservedNotAskedAgain(t *testing.T)
 	b.writeConfig(cfg)
 	b.commit("a slow check")
 	b.startServices()
-	code, out, errOut := b.gate("run", b.repo, "--to", "check", "--timeout", "1")
+	code, out, errOut := b.gate("run", b.repo, "--to", "check", "--timeout", "2")
 	said := out + errOut
 	if code != 4 || strings.Contains(said, "again for the result") || !strings.Contains(said, "this request is ") {
 		t.Fatalf("a request that outlasts its asker: %d\n%s", code, said)
 	}
 	request := strings.TrimSpace(strings.SplitN(strings.SplitN(said, "this request is ", 2)[1], ",", 2)[0])
+	if out != "" || !strings.HasPrefix(errOut, "gate run --to check: contacting") ||
+		!strings.Contains(errOut, "Submitted request "+request+".") ||
+		!strings.Contains(errOut, "Request "+request+": waiting for --to check") || !strings.Contains(errOut, " elapsed)") {
+		t.Fatalf("missing live progress on stderr for %s: stdout=%q stderr=%q", request, out, errOut)
+	}
 	status := func() map[string]any {
 		var st map[string]any
 		_, out, _ := b.gate("status", request, "--json")
@@ -78,7 +85,11 @@ func TestAnswerARequestThatOutlastsItsAskerIsObservedNotAskedAgain(t *testing.T)
 		t.Fatalf("the request, asked about while its checks run: %v", st)
 	}
 	// asking again meanwhile waits for the first answer and starts nothing a second time
-	_, again := b.runJSON("check")
+	code, out, errOut = b.gate("run", b.repo, "--to", "check", "--json")
+	var again map[string]any
+	if err := json.Unmarshal([]byte(out), &again); err != nil || errOut != "" || code != 0 {
+		t.Fatalf("JSON run needs a single reply and no progress: exit %d stdout=%q stderr=%q", code, out, errOut)
+	}
 	if ran := again["class_a"].(map[string]any)["counts"].(map[string]any)["ran"]; again["status"] != "pass" || ran != 0.0 {
 		t.Fatalf("asked again meanwhile: %v (ran %v)", again["status"], ran)
 	}
@@ -92,6 +103,20 @@ func TestAnswerARequestThatOutlastsItsAskerIsObservedNotAskedAgain(t *testing.T)
 		if time.Now().After(deadline) {
 			t.Fatalf("the first request never answered: %v", status())
 		}
+	}
+}
+
+func TestAnswerARequestWriteFailureNeverReportsSubmission(t *testing.T) {
+	b := newBox(t)
+	// A file in place of the requests directory prevents writing even as root.
+	if err := os.WriteFile(filepath.Join(b.home, "requests"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.startService("serve")
+	code, out, errOut := b.gate("run", b.repo, "--to", "check")
+	if code != 3 || out != "" || !strings.Contains(errOut, "Cannot write gate ping request") ||
+		!strings.Contains(errOut, "requests") || strings.Contains(errOut, "Submitted request") {
+		t.Fatalf("write failure: exit %d stdout=%q stderr=%q", code, out, errOut)
 	}
 }
 
