@@ -3695,6 +3695,6 @@
   "tests": [
    "TestR3TargetVariablesCannotHideLookups"
   ],
-  "expect": "target variable fallback"
+  "expect": "a fallback to a local output is still a lookup"
  }
 ]

@@ -2,7 +2,7 @@ name: Consolidated Gate qualification
 # Started only by the gate's third command, `gate ci . --to ci`, after Class A and the local build passed for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
 # on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. One Linux job checks
-# source hygiene and validates the step lists. Each job checks the commit and tree it was given, then tests and qualifies.
+# the step list against the standard. The testkit runs source hygiene on each native host. Each job checks the commit and tree it was given, then tests and qualifies.
 #
 # The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
 # repositories, which is how it is known to build exactly what it should), and every mutation. Each is dealt over
@@ -156,13 +156,10 @@ jobs:
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
-      - name: Check source formatting, vet both modules and verify the mutation catalogue
+      - name: Check the repository against the standard
         if: ${{ matrix.of == '1/6' }}
-        working-directory: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          (cd qualification-gate/src && go run -buildvcs=false ./selfcheck && go run ./standard ../..)
-          (cd testkit && go vet ./...)
+        working-directory: qualification-gate/src
+        run: go run -buildvcs=false ./standard ../..
       - name: Break each fix of this part in a copy of the source and expect its tests to fail
         working-directory: qualification-gate/src
         run: go run ./selfcheck mutations --part ${{ matrix.of }}
