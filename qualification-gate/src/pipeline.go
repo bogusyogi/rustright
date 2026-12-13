@@ -52,7 +52,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID, ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
-		used(marker)
+		used(marker, base)
 		// G3: a product changed or gone voids the step that made it, or the
 		// whole record when nothing says which step that was.
 		if void, all := targetVoids(filepath.Dir(marker), lastBuilt); lastBuilt != nil && (all || len(void) > 0) {

@@ -237,7 +237,7 @@ func TestFixesTrimKeepsWhatIsAnsweredFromToday(t *testing.T) {
 		t.Fatalf("the first package: %v %v", reply, results)
 	}
 	// everything trim goes by is a month old; the products themselves are as they were left
-	for _, pattern := range []string{"jobs/*", "cache/*/*", "artifacts/*", "builds/*/src", "builds/*/out/*/.gate-last-built.json"} {
+	for _, pattern := range []string{"jobs/*", "cache/*/*", "artifacts/*", "builds/*", "builds/*/src", "builds/*/out/*/.gate-last-built.json"} {
 		paths, _ := filepath.Glob(filepath.Join(b.home, filepath.FromSlash(pattern)))
 		if strings.HasPrefix(pattern, "builds/") && len(paths) == 0 {
 			t.Fatalf("no current workspace paths matched %s", pattern)
@@ -265,6 +265,28 @@ func TestFixesTrimKeepsWhatIsAnsweredFromToday(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(packs[0]); string(got) != "ws1 ok\n" {
 		t.Fatalf("the package's product after the trim: %q", got)
+	}
+	// Seed 11: only the private outputs go cold next. Losing the checkout here
+	// would give unchanged sources new timestamps and force a full rebuild.
+	markers, err := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", "*", ".gate-last-built.json"))
+	if err != nil || len(markers) == 0 {
+		t.Fatalf("missing workspace markers: %v %v", markers, err)
+	}
+	agedAMonth(t, markers...)
+	if code, out, errOut := b.gate("trim"); code != 0 {
+		t.Fatalf("trim of idle outputs: %d %s%s", code, out, errOut)
+	}
+	for _, marker := range markers {
+		target := filepath.Dir(marker)
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("trim left idle outputs at %s: %v", target, err)
+		}
+		repo := filepath.Dir(filepath.Dir(target))
+		for _, part := range []string{"src", "index"} {
+			if !exists(filepath.Join(repo, part)) {
+				t.Fatalf("trim discarded a recently used checkout: %s", part)
+			}
+		}
 	}
 }
 

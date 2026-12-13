@@ -3727,5 +3727,20 @@
    "TestStandardPassIsBoundToTheAdmittedRepository"
   ],
   "expect": "another spelling of the same checkout lost its standard pass"
+ },
+ {
+  "name": "trim-active-checkout",
+  "file": "trim.go",
+  "changes": [
+   {
+    "old": "\t\tif src := filepath.Join(repo, \"src\"); len(in(filepath.Join(repo, \"out\"))) == 0 && exists(src) && older(repo) && older(src) {",
+    "new": "\t\tif src := filepath.Join(repo, \"src\"); len(in(filepath.Join(repo, \"out\"))) == 0 && exists(src) && older(src) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestFixesTrimKeepsWhatIsAnsweredFromToday"
+  ],
+  "expect": "trim discarded a recently used checkout"
  }
 ]

@@ -107,9 +107,9 @@ func cmdTrim(args []string) int {
 		}
 		lane.release()
 	}
-	// A workspace's outputs folder nobody has built in for N days, and the repository's copy of its commit once no
-	// workspace's outputs are left. The folders of the gate before RR-02 (builds/<repo>/ws and builds/<repo>/target)
-	// are its rollback and are left alone.
+	// Trim idle outputs independently. The broker and cache hits touch repo for the shared checkout:
+	// nested edits leave src's directory time stale, and touching src could invalidate Cargo inputs.
+	// Keep the pre-RR-02 ws and target folders for rollback.
 	for _, repo := range in(p("builds")) {
 		for _, out := range in(filepath.Join(repo, "out")) {
 			marker := filepath.Join(out, ".gate-last-built.json")
@@ -117,7 +117,7 @@ func cmdTrim(args []string) int {
 				removed++
 			}
 		}
-		if src := filepath.Join(repo, "src"); len(in(filepath.Join(repo, "out"))) == 0 && exists(src) && older(src) {
+		if src := filepath.Join(repo, "src"); len(in(filepath.Join(repo, "out"))) == 0 && exists(src) && older(repo) && older(src) {
 			for _, part := range []string{"src", "index", "setup", "audit", "sync.json"} {
 				erase(filepath.Join(repo, part), os.RemoveAll)
 			}

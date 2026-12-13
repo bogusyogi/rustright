@@ -201,6 +201,10 @@ func (l *lab) evCold() {
 	if _, err := os.Stat(l.targets[ws]); d.code != 0 || err == nil {
 		l.found("gate-failed", "gate trim left %s: %s", ws, tail(d.both(), 300))
 	}
+	src := filepath.Join(filepath.Dir(filepath.Dir(l.targets[ws])), "src")
+	if info, err := os.Stat(src); err != nil || !info.IsDir() {
+		l.found("gate-failed", "gate trim discarded the active checkout %s: %v", src, err)
+	}
 	_ = os.RemoveAll(filepath.Join(l.refTarget, ws))
 	l.world.bump(name)
 	l.both(l.commit("edit "+name, false), false)
@@ -268,7 +272,7 @@ func (l *lab) evCargoDamage() {
 // removes what is old: not what is in use.
 func (l *lab) evTrim() {
 	l.what = "three weeks pass with the same commit asked for, then gate trim"
-	l.aged("cache/*/*", "artifacts/*", "jobs/*", "logs/*", "builds/*/src", "builds/*/out/*/.gate-last-built.json")
+	l.aged("cache/*/*", "artifacts/*", "jobs/*", "logs/*", "builds/*", "builds/*/src", "builds/*/out/*/.gate-last-built.json")
 	sha := l.last()
 	want := l.referee(sha)
 	l.judge(sha, want, l.ask(sha), true, true)
