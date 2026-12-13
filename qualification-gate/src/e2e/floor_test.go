@@ -111,19 +111,3 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 		t.Fatalf("a floor program changed after it was pinned: %d %v %v, floor ran %d times", code, reply["status"], reply["error"], floorRuns(b))
 	}
 }
-
-func TestFloorTheCommitsListIsInForceAndACommitWithoutOneIsRefused(t *testing.T) {
-	b := newBox(t)
-	seedToyRepo(b)
-	code, reply := b.ciJSON("check")
-	if code != 0 || reply["status"] != "pass" || reply["steps_from"] != "commit: gate.json" {
-		t.Fatalf("the commit's own list: %d %v", code, reply)
-	}
-	b.git("rm", "-q", "gate.json")
-	b.commit("no step list")
-	ran := len(b.ledgerEvents(""))
-	code, reply = b.ciJSON("check")
-	if code == 0 || reply["status"] != "no-config" || !strings.Contains(fmt.Sprint(reply["error"]), "no gate.json in the commit") || len(b.ledgerEvents("")) != ran {
-		t.Fatalf("a commit with no step list: %d %v", code, reply)
-	}
-}

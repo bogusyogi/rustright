@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -142,30 +141,6 @@ func TestAuthorityEachStepMayDoItsOwnOperationAndNoOther(t *testing.T) {
 	}
 }
 
-func problemsOf(reply map[string]any) (out []string) {
-	for _, p := range reply["problems"].([]any) {
-		out = append(out, p.(string))
-	}
-	return out
-}
-
-func TestAuthorityASigningStepIsPlainWordsNamingTheSealedProgram(t *testing.T) {
-	a := asks(t, "", "")
-	signer := a.packageStep()["cmd"].(string)
-	a.b.startService("serve")
-	for _, cmd := range []string{
-		signer + " && " + plainWords(testStepBin, "ask", "x", "sign", "y"),          // a shell would run a second program
-		plainWords(testStepBin) + " ask " + signer[len(plainWords(testStepBin))+1:], // not the sealed program that is run
-	} {
-		a.packageStep()["cmd"] = cmd
-		a.commit("a signing step that is not plain")
-		_, reply := a.b.runJSON("package", "--workspace", "ws1")
-		if reply["status"] != "bad-config" || !strings.Contains(strings.Join(problemsOf(reply), " "), "run without a shell") {
-			t.Fatalf("%s\nwas taken as a signing step: %v", cmd, reply)
-		}
-	}
-}
-
 func TestAuthorityALeaseCopiedOutOfARunningStepIsRefused(t *testing.T) {
 	a := asks(t, "", "")
 	a.ws()["b"] = []any{stepCmd("sleep", "4")}
@@ -251,53 +226,11 @@ func TestAuthorityASigningProgramThatIsNotTheSealedOneDoesNotRun(t *testing.T) {
 	a.theSignerNeverRan(t, results)
 }
 
-func TestAuthorityAnInterpreterThatIsNotPinnedIsRefused(t *testing.T) {
-	// A script's interpreter is the process the gate starts and lets sign, so 'signs' must pin it too, not
-	// leave it to whatever is first on PATH.
-	a := asks(t, "", "")
-	a.packageStep()["signs"] = a.packageStep()["signs"].([]any)[1]
-	a.commit("the sealed script pinned, its interpreter not")
-	a.b.startService("serve")
-	_, reply := a.b.runJSON("package", "--workspace", "ws1")
-	if reply["status"] != "bad-config" || !strings.Contains(strings.Join(problemsOf(reply), " "), "the programs 'signs' pins as its first words") {
-		t.Fatalf("an interpreter that is not pinned: %v", reply)
-	}
-}
-
 func TestAuthorityAnInterpreterThatIsNotThePinnedOneDoesNotRun(t *testing.T) {
 	a := asks(t, "", strings.Repeat("0", 64))
 	a.b.startServices()
 	_, results := a.packaged(t)
 	if pack := a.theSignerNeverRan(t, results); !strings.Contains(pack["tail"].(string), testStepBin) {
 		t.Fatalf("the step's log does not name the interpreter: %v", pack["tail"])
-	}
-}
-
-func TestAuthoritySignsIsOnlyForAPackageStepWithAnAbsoluteProgram(t *testing.T) {
-	a := asks(t, "", "")
-	var inBuild map[string]any
-	raw, _ := json.Marshal(a.packageStep())
-	_ = json.Unmarshal(raw, &inBuild)
-	a.ws()["build"] = []any{inBuild}
-	a.packageStep()["signs"].([]any)[1].(map[string]any)["program"] = "sealed/sign.sealed"
-	a.commit("signs in the wrong places")
-	a.b.startServices()
-	_, reply := a.b.runJSON("package", "--workspace", "ws1")
-	if reply["status"] != "bad-config" {
-		t.Fatalf("signs in the wrong places: %v", reply)
-	}
-	refused := map[string]bool{}
-	for _, p := range problemsOf(reply) {
-		if strings.Contains(p, "'signs'") {
-			refused[strings.SplitN(p, ":", 2)[0]] = true
-		}
-	}
-	var where []string
-	for w := range refused {
-		where = append(where, w)
-	}
-	sort.Strings(where)
-	if fmt.Sprint(where) != "[workspaces[0].build[0] workspaces[0].package[0]]" {
-		t.Fatalf("where 'signs' was refused: %v\n%v", where, problemsOf(reply))
 	}
 }

@@ -20,9 +20,6 @@ import (
 
 var stopping atomic.Bool
 
-// watching: one round of watchDispatches at a time.
-var watching atomic.Bool
-
 func watchStopSignals() {
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, stopSignals()...)
@@ -253,7 +250,7 @@ func serve() int {
 	logLine("gate", fmt.Sprintf("up pid=%d version=%s", os.Getpid(), version))
 	const poll = 50 * time.Millisecond
 	seen := map[string]bool{}
-	lastPrune, quietSince, lastWatch := time.Now(), time.Now(), time.Time{}
+	lastPrune, quietSince := time.Now(), time.Now()
 	workers := make(chan struct{}, 8)
 	for !stopping.Load() {
 		entries, _ := os.ReadDir(p("requests"))
@@ -295,10 +292,6 @@ func serve() int {
 		if time.Since(lastPrune) > 10*time.Minute {
 			pruneRequests(time.Hour)
 			lastPrune = time.Now()
-		}
-		if time.Since(lastWatch) > 30*time.Second && watching.CompareAndSwap(false, true) { // CI runs to their deadlines (G16)
-			lastWatch = time.Now()
-			go func() { defer watching.Store(false); watchDispatches() }()
 		}
 		// Answer quickly while busy; sleep longer when nothing is asked.
 		time.Sleep(either(time.Since(quietSince) < 30*time.Second, poll, poll*4))

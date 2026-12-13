@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -51,7 +52,7 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 	r := newRepo(t)
 	pinTestFloor(t)
 	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
-	const workflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n"
+	const workflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n"
 	const direct = "run-name: ci ${{ inputs.request_id }}\n"
 	r.write(".github/workflows/ci.yml", direct+strings.Replace(workflow, "      request_id:\n", "", 1))
 	if why := ciStartable(r.dir, r.commit()); !strings.Contains(why, "the input request_id") {
@@ -69,8 +70,15 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 			t.Fatalf("misplaced input %q: %q", misplaced, why)
 		}
 	}
+	for _, title := range []string{"", "run-name: ci # ${{ inputs.request_id }}\n", "run-name: ci ${{ inputs.request_idx }}\n", "# run-name: ci ${{ inputs.request_id }}\n"} {
+		r.write(".github/workflows/ci.yml", title+workflow)
+		if why := ciStartable(r.dir, r.commit()); !strings.Contains(why, "run-name") {
+			t.Fatalf("a run RightKit could never find by its name was startable (title %q): %q", title, why)
+		}
+	}
 	var sha string
-	for _, title := range []string{"", "run-name: ci # ${{ inputs.request_id }}\n", "run-name: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}\n", direct} {
+	for _, title := range []string{"run-name: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}\n", direct,
+		"run-name: Gate qualification of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})\n"} {
 		r.write(".github/workflows/ci.yml", title+workflow)
 		sha = r.commit()
 		if why := ciStartable(r.dir, sha); !strings.Contains(why, "GitHub repository") {
@@ -316,12 +324,12 @@ func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
 // go, or a toolchain on a workspace that is not Go, is refused.
 func TestAGoWorkspacePinsItsToolchainExactly(t *testing.T) {
 	for ws, ok := range map[string]bool{
-		`{"id": "w", "dir": "qa/go", "kind": "go", "toolchain": "go1.24.4", "b": ["go vet ./gateoutput"]}`: true,
-		`{"id": "w", "dir": "qa/go", "kind": "go", "toolchain": "go1.24", "b": ["go vet ./..."]}`:          false,
-		`{"id": "w", "dir": "qa/go", "kind": "go", "b": ["go vet ./..."]}`:                                 false,
-		`{"id": "w", "dir": "qa/go", "kind": "python", "b": ["x"]}`:                                        false,
-		`{"id": "w", "dir": "app", "toolchain": "go1.24.4", "b": ["cargo check --release"]}`:               false,
-		`{"id": "w", "dir": "app", "kind": "cargo", "b": ["cargo check --release"]}`:                       true,
+		`{"id": "w", "dir": "qa/go", "kind": "go", "toolchain": "go1.24.4", "tests": ["go test ./gateoutput"]}`: true,
+		`{"id": "w", "dir": "qa/go", "kind": "go", "toolchain": "go1.24", "tests": ["go test ./..."]}`:          false,
+		`{"id": "w", "dir": "qa/go", "kind": "go", "tests": ["go test ./..."]}`:                                 false,
+		`{"id": "w", "dir": "qa/go", "kind": "python", "b": ["x"]}`:                                             false,
+		`{"id": "w", "dir": "app", "toolchain": "go1.24.4", "b": ["cargo check --release"]}`:                    false,
+		`{"id": "w", "dir": "app", "kind": "cargo", "b": ["cargo check --release"]}`:                            true,
 	} {
 		_, err := parseConfig(`{"checks": [`+standardCheck+`], "workspaces": [`+ws+`]}`, "gate.json")
 		if (err == nil) != ok {
@@ -398,8 +406,7 @@ func TestAGoJobStartsOnlyWithGosStandInInPlace(t *testing.T) {
 		install    bool
 		left       float64
 	}{
-		{t.TempDir(), "not installed", false, 60},
-		{filepath.Join(t.TempDir(), "a home"), "has a space", true, 60},
+		{t.TempDir(), "this machine's go is", false, 60}, // G20: Go QA needs no stand-in, only the pinned go
 		{t.TempDir(), "this machine's go is", true, 60},
 		{t.TempDir(), "deadline has passed", true, 0},
 	} {
@@ -468,14 +475,19 @@ func TestAWorkspacesInputsAreOutputsAnotherDeclares(t *testing.T) {
 	hosts := `{"id": "qa-hosts", "dir": "qa/hosts", "b": ["cargo build --release"], "package": [{"cmd": "x", "outputs": ["release/host{exe}"]}]}`
 	goWS := func(inputs string) string {
 		return `{"id": "qa-go", "dir": "qa/go", "kind": "go", "toolchain": "go1.27.5", "inputs": ` + inputs +
-			`, "b": [{"cmd": "go test -c -o .gate-go/a.test ./a", "outputs": [".gate-go/a.test"]}], "tests": [".gate-go/a.test -test.v=test2json"]}`
+			`, "tests": ["go test ./a"]}`
+	}
+	twice := `{"id": "qa-hosts", "dir": "qa/hosts", "b": [{"cmd": "x", "outputs": ["release/host{exe}"]}], "package": [{"cmd": "x", "outputs": ["release/host{exe}"]}]}`
+	if _, err := parseConfig(`{"checks": [`+standardCheck+`], "workspaces": [`+twice+`, `+goWS(`[{"workspace": "qa-hosts", "output": "release/host{exe}"}]`)+`]}`, "gate.json"); err == nil || !strings.Contains(err.Error(), "declared by 2") {
+		t.Errorf("an input two of its producer's steps declare: %v", err)
 	}
 	for ws, ok := range map[string]bool{
 		goWS(`[{"workspace": "qa-hosts", "output": "release/host{exe}"}]`):                                          true,
 		goWS(`[{"workspace": "qa-hosts", "output": "release/host` + exeSuffix + `"}]`):                              true,
 		goWS(`[{"workspace": "qa-hosts", "output": "release/other"}]`):                                              false,
-		goWS(`[{"workspace": "qa-go", "output": ".gate-go/a.test"}]`):                                               false,
 		goWS(`[{"workspace": "nobody", "output": "x"}]`):                                                            false,
+		goWS(`[{"workspace": "../qa-hosts", "output": "release/host{exe}"}]`):                                       false,
+		goWS(`[{"workspace": "qa/hosts", "output": "release/host{exe}"}]`):                                          false,
 		goWS(`[{"workspace": "qa-hosts", "output": "../escape"}]`):                                                  false,
 		goWS(`[{"workspace": "qa-hosts", "output": "release/host{exe}", "path": "/x"}]`):                            false,
 		`{"id": "w", "dir": "w", "b": ["x"], "inputs": [{"workspace": "qa-hosts", "output": "release/host{exe}"}]}`: false,
@@ -483,25 +495,6 @@ func TestAWorkspacesInputsAreOutputsAnotherDeclares(t *testing.T) {
 		_, err := parseConfig(`{"checks": [`+standardCheck+`], "workspaces": [`+hosts+`, `+ws+`]}`, "gate.json")
 		if (err == nil) != ok {
 			t.Errorf("%s: %v, want accepted %v", ws, err, ok)
-		}
-	}
-}
-
-// Gate boss's review of e1191cce: a job's inputs are staged, verified, before the job is planned, and its tests are
-// keyed on exactly what was staged; an input not yet stored never keys a test that could be reused or recorded.
-func TestInputsAreStagedBeforeThePlanAndBindItsTests(t *testing.T) {
-	broker, pipeline := readText("broker.go"), readText("pipeline.go")
-	stage, plan := strings.Index(broker, "stageInputs(repo, sha"), strings.Index(broker, "workspacePlan(repo, sha, cfg, ws, to, true)")
-	if stage < 0 || plan < 0 || stage > plan {
-		t.Fatal("execute plans before its inputs are staged")
-	}
-	if !strings.Contains(broker[plan:], `step.Class == "test" && step.Extra.Inputs != staged`) {
-		t.Error("execute does not bind its tests to the inputs it staged")
-	}
-	for _, want := range []string{`inputs = "missing"`, `hit = hit && !(class == "test" && extra.Inputs == "missing")`,
-		`cacheGet(step.Key) && outputsStored(step.Key, step.Outputs)`} {
-		if !strings.Contains(pipeline, want) {
-			t.Errorf("pipeline.go lost %q", want)
 		}
 	}
 }
@@ -538,7 +531,7 @@ func TestALeaseNamesItsProcessByStartAndGoByIdentity(t *testing.T) {
 		t.Fatalf("a lease whose process ended was taken by the process given its id: %q", why)
 	}
 	config, pipeline := readText("config.go"), readText("pipeline.go")
-	if !strings.Contains(config, `ctx.Go = []string{ws.Toolchain`) || !strings.Contains(config, `fileDigest(gotoolInstalled())`) {
+	if !strings.Contains(config, `ctx.Go = c.goIdentity(ws.Toolchain, where, env)`) || !strings.Contains(config, `fileDigest(gotoolInstalled())`) {
 		t.Error("a Go workspace's key lost the go or the stand-in it ran with")
 	}
 	if !strings.Contains(pipeline, `is a folder or a link: an input is one file`) {
@@ -576,48 +569,6 @@ func TestAGoWorkspaceNeedingOnlyItsOwnCommitNeedsNoSum(t *testing.T) {
 	}
 }
 
-// RightKit and the Gate boss, 13 December: a Go workspace's b builds the programs its tests run, `go build -o
-// .gate-go/<name>{exe} ./<package>`, into the gate's target (a test never compiles), and each test binary runs in its
-// producer's package folder, as go test runs it. One plain local package, one declared output, nothing else.
-func TestAGoProgramIsBuiltInBAndATestRunsInItsPackage(t *testing.T) {
-	ws := Workspace{ID: "qa-go", Kind: "go", B: []Step{
-		{Cmd: "go test -c -o .gate-go/cli.test{exe} ./cmd/cli", Outputs: []string{executableOutput(".gate-go/cli.test{exe}")}},
-		{Cmd: "go test -c -o .gate-go/root.test .", Outputs: []string{".gate-go/root.test"}}}}
-	for cmd, ok := range map[string]bool{
-		"go build -o .gate-go/rightkit{exe} ./cmd/rightkit":                                      true,
-		"go build -trimpath -ldflags=-X=main.version=9 -o .gate-go/rightkit{exe} ./cmd/rightkit": true,
-		"go build -o .gate-go/rightkit{exe} ./cmd/...":                                           false,
-		"go build -o .gate-go/rightkit{exe} ../outside":                                          false,
-		"go build -o .gate-go/rightkit{exe} ./cmd/rightkit ./other":                              false,
-		"go build -o .gate-go/rightkit{exe} main.go":                                             false,
-		"go build -o .gate-go/x.test ./cmd/rightkit":                                             false,
-		"go build -o=.gate-go/rightkit{exe} -o .gate-go/rightkit{exe} ./cmd/rightkit":            false,
-		"go build -o .gate-go/sub/rightkit{exe} ./cmd/rightkit":                                  false,
-	} {
-		out := []string{executableOutput(".gate-go/rightkit{exe}")}
-		if strings.Contains(cmd, "x.test") {
-			out = []string{".gate-go/x.test"}
-		} else if strings.Contains(cmd, "sub/") {
-			out = []string{executableOutput(".gate-go/sub/rightkit{exe}")}
-		}
-		if _, err := ws.goTestArgs("b", cmd, out, ""); (err == nil) != ok {
-			t.Errorf("%s: %v, want accepted %v", cmd, err, ok)
-		}
-	}
-	if dir := ws.goTestDir("test", ".gate-go/cli.test{exe} -test.v"); dir != "cmd/cli" {
-		t.Errorf("a test of ./cmd/cli runs in %q", dir)
-	}
-	if dir := ws.goTestDir("test", ".gate-go/root.test"); dir != "." {
-		t.Errorf("a test of the module's root runs in %q", dir)
-	}
-	if !strings.Contains(readText("broker.go"), `if dir := ws.goTestDir(step.Class, step.Cmd); dir != "" {`) {
-		t.Error("runs a Go test outside its package")
-	}
-	if dir := ws.goTestDir("b", "go test -c -o .gate-go/root.test ."); dir != "" {
-		t.Errorf("a b step was given a test's folder %q", dir)
-	}
-}
-
 // The Oracle on c3f1a492: Go reads require( and replace( as a block; a replacement outside the commit is refused
 // in that form too, go.sum or not.
 func TestACompactGoBlockIsReadAsGoReadsIt(t *testing.T) {
@@ -635,5 +586,64 @@ func TestACompactGoBlockIsReadAsGoReadsIt(t *testing.T) {
 	}
 	if why := goLocalOnly(r.dir, sha, "app/j", "module j\nrequire(github.com/x/qa/go v0.0.0)\n"); !strings.Contains(why, "more on its line") {
 		t.Errorf("a block on one line was read one way: %q", why)
+	}
+}
+
+// Mandate RR-04 (Pi's review of 64d95f0e): hosted CI keeps native timeout-minutes of 60 or less on every job, and
+// the gate records the workflow's critical path by those limits; it runs no remote cancellation of its own.
+func TestAWorkflowIsStartedOnlyWithNativeLimitsAndItsBoundIsKnown(t *testing.T) {
+	const w = "jobs:\n  plan:\n    timeout-minutes: 4\n  build:\n    needs: [plan]\n    timeout-minutes: ${{ inputs.x && 20 || 60 }}\n  sum:\n    needs:\n      - build\n      - plan\n    timeout-minutes: 5 # minutes\n"
+	if bound, why := workflowBound(w); why != "" || bound != 69 {
+		t.Fatalf("the bound of plan 4, build 60, sum 5 in a chain: %d %q", bound, why)
+	}
+	for _, bad := range []string{"jobs:\n  a:\n    runs-on: x\n", "jobs:\n  a:\n    timeout-minutes: 61\n", "jobs: {}\n", "jobs:\n  a:\n    steps:\n      - timeout-minutes: 5\n"} {
+		if _, why := workflowBound(bad); why == "" {
+			t.Errorf("startable without native limits: %q", bad)
+		}
+	}
+}
+
+// G20 (Adrian, 13 December: "tests don't block compile and are supposed to run outside the comile limts"): a Go
+// workspace is its tests alone, plain go test, run directly once Class A has passed, with Go's own caches.
+func TestGoQAIsPlainGoTestRunDirectlyAfterClassA(t *testing.T) {
+	for ws, ok := range map[string]bool{
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go test ./..."]}`:                               true,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": [{"cmd": "go test -count=1 ./a"}]}`:               true,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "b": ["go vet ./..."], "tests": ["go test ./..."]}`:        false,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go test -c -o x.test ./a"]}`:                    false,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go test -toolexec=x ./a"]}`:                     false,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["make test"]}`:                                   false,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "setup": ["go mod download"], "tests": ["go test ./..."]}`: false,
+	} {
+		if _, err := parseConfig(`{"checks": [`+standardCheck+`], "workspaces": [`+ws+`]}`, "gate.json"); (err == nil) != ok {
+			t.Errorf("%s: %v, want accepted %v", ws, err, ok)
+		}
+	}
+	version, err := exec.Command("go", "env", "GOVERSION").Output()
+	if err != nil {
+		t.Fatalf("go env GOVERSION: %v", err)
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("qa/go.mod", "module q\n\ngo 1.21\n")
+	r.write("qa/pass/pass_test.go", "package pass\n\nimport \"testing\"\n\nfunc TestPass(t *testing.T) {}\n")
+	r.write("qa/fail/fail_test.go", "package fail\n\nimport \"testing\"\n\nfunc TestFail(t *testing.T) { t.Fatal(\"fails\") }\n")
+	sha := r.commit()
+	ws := func(id, pkg string, inputs ...WorkspaceInput) *Workspace {
+		return &Workspace{ID: id, Dir: "qa", Kind: "go", Toolchain: strings.TrimSpace(string(version)), Tests: []Step{{Cmd: "go test -count=1 " + pkg}}, Inputs: inputs}
+	}
+	cfg := &Config{Workspaces: []Workspace{{ID: "hosts", Dir: "hosts", B: []Step{{Cmd: "x", Outputs: []string{"host"}}}}}}
+	got := goQA(r.dir, sha, cfg, "rk", []*Workspace{ws("ok", "./pass"), ws("bad", "./fail"), ws("needs", "./pass", WorkspaceInput{"hosts", "host"})}, now()+300)
+	if len(got) != 3 || got[0]["status"] != "pass" || got[1]["status"] != "fail" || got[2]["status"] != "fail" ||
+		!strings.Contains(fmt.Sprint(got[2]["reason"]), "has not passed and been stored") {
+		t.Fatalf("Go QA: %v", got)
+	}
+	if left, _ := filepath.Glob(p("builds", "rk", "goqa", "*")); len(left) != 0 {
+		t.Errorf("Go QA left its copy behind: %v", left)
+	}
+	pipeline := readText("pipeline.go")
+	if !strings.Contains(pipeline, "release()\n\tif len(goWanted) > 0 && stageIndex(to) > stageIndex(\"check\") {") {
+		t.Error("Go QA runs holding the admission lock, or for --to check")
 	}
 }

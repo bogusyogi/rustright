@@ -18,7 +18,6 @@ type Extra struct {
 	Setup   []string `json:"setup"`
 	Context Context  `json:"context"`
 	Builds  string   `json:"builds,omitempty"` // tests: the commands that build what they test
-	Inputs  string   `json:"inputs,omitempty"` // tests: the stored inputs they use, by producer key and SHA-256
 }
 
 func sortedPairs(inputs [][2]string) [][2]string {

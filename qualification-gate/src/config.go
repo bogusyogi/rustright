@@ -173,6 +173,8 @@ func show(v any) string {
 }
 
 // Only explicit executable outputs get a platform suffix. Data files keep their names.
+var inputProducer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
 // parseInputs reads a workspace's inputs: [{"workspace": id, "output": rel}], for a Go workspace only.
 func parseInputs(raw any, kind, where string, problems *[]string) (out []WorkspaceInput) {
 	if raw == nil {
@@ -187,7 +189,8 @@ func parseInputs(raw any, kind, where string, problems *[]string) (out []Workspa
 		obj, _ := item.(map[string]any)
 		ws, _ := obj["workspace"].(string)
 		rel, _ := obj["output"].(string)
-		if ws == "" || rel == "" || len(obj) != 2 || badPath(executableOutput(rel)) {
+		// The producer's id names a folder of .gate-inputs: one plain name, never a path (reviewer O24, 13 December).
+		if !inputProducer.MatchString(ws) || rel == "" || len(obj) != 2 || badPath(executableOutput(rel)) {
 			*problems = append(*problems, fmt.Sprintf("%s: an input is {\"workspace\": id, \"output\": the output as that workspace declares it}: %v", where, item))
 			continue
 		}
@@ -205,15 +208,17 @@ func inputProblems(all []Workspace) (problems []string) {
 	}
 	for _, ws := range all {
 		for _, in := range ws.Inputs {
-			from, declared := byID[in.Workspace], false
+			from, declared := byID[in.Workspace], 0
 			if from != nil && from.ID != ws.ID && len(from.Inputs) == 0 {
 				for _, class := range []string{"b", "build", "package"} {
 					for _, step := range from.steps(class) {
-						declared = declared || slices.Contains(step.Outputs, in.Output)
+						declared += either(slices.Contains(step.Outputs, in.Output), 1, 0)
 					}
 				}
 			}
-			if !declared {
+			if declared > 1 { // which step's file is the input would not be said (reviewer O24)
+				problems = append(problems, fmt.Sprintf("workspace %s: input %s of %s is declared by %d of its steps: one only", ws.ID, in.Output, in.Workspace, declared))
+			} else if declared == 0 {
 				problems = append(problems, fmt.Sprintf("workspace %s: input %s of %s is not an output that workspace declares (a workspace with inputs of its own, or itself, is none)", ws.ID, in.Output, in.Workspace))
 			}
 		}
@@ -476,7 +481,7 @@ func parseConfig(text, name string) (*Config, error) {
 		}
 		dir := idAndDir(item, id, where, seen, &problems)
 		b := parseSteps(item["b"], where+".b", &problems)
-		if len(b) == 0 {
+		if len(b) == 0 && item["kind"] != "go" {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")
 		}
 		if _, isBool := item["one_pass"].(bool); item["one_pass"] != nil && !isBool {
@@ -491,6 +496,9 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+": a Go workspace pins its toolchain exactly, as 'toolchain': \"go1.X.Y\"")
 		case kind != "go" && item["toolchain"] != nil:
 			problems = append(problems, where+": 'toolchain' is for a Go workspace; Rust's is pinned by rust-toolchain.toml")
+		case kind == "go" && (item["b"] != nil || item["build"] != nil || item["package"] != nil || item["setup"] != nil):
+			// G20: Go QA is its tests alone, run by go test after Class A; go test builds what it tests.
+			problems = append(problems, where+": a Go workspace has only 'tests' (go test ...): no b, build, package or setup")
 		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
 			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain, Inputs: parseInputs(item["inputs"], kind, where, &problems),
@@ -501,6 +509,14 @@ func parseConfig(text, name string) (*Config, error) {
 			Build:    parseSteps(item["build"], where+".build", &problems),
 			Package:  parseSteps(item["package"], where+".package", &problems),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
+		for _, step := range cfg.Workspaces[len(cfg.Workspaces)-1].Tests { // G20: plain go test, where it is
+			if w := words(step.Cmd); kind == "go" && (len(w) < 2 || w[0] != "go" || w[1] != "test" || slices.ContainsFunc(w, func(a string) bool {
+				flag, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+				return strings.HasPrefix(a, "-") && (flag == "c" || flag == "o" || flag == "exec" || flag == "toolexec")
+			})) {
+				problems = append(problems, fmt.Sprintf("%s: a Go workspace's test is plain go test, no -c, -o, -exec or -toolexec: %q", where, step.Cmd))
+			}
+		}
 	}
 	problems = append(problems, inputProblems(cfg.Workspaces)...)
 	cfg.Setup = parseSteps(raw["setup"], "setup", &problems)
@@ -522,11 +538,6 @@ func parseConfig(text, name string) (*Config, error) {
 	for _, ws := range append(cfg.Workspaces, Workspace{ID: "(setup)", Setup: cfg.Setup}) {
 		for _, class := range []string{"setup", "b", "build", "package", "test"} {
 			for _, step := range ws.steps(class) {
-				if ws.Kind == "go" && class != "setup" {
-					if _, err := ws.goTestArgs(class, step.Cmd, step.Outputs, ""); err != nil {
-						problems = append(problems, err.Error())
-					}
-				}
 				if why := cargoPolicy(step.Cmd); why != "" {
 					problems = append(problems, fmt.Sprintf("workspace %q: %s: %q", ws.ID, why, step.Cmd))
 				}
@@ -949,7 +960,8 @@ func cargoOverrides(repo, sha string) error {
 }
 
 // goModules holds a commit's Go workspaces to what the gate builds them from: each has its go.mod and, when it
-// requires any module, its go.sum (dependencies are read, never resolved); no go.work anywhere, which would let
+// requires any module that is not a folder of the same commit (goLocalOnly), its go.sum (dependencies are read,
+// never resolved); no go.work anywhere, which would let
 // the commit choose the modules a build sees (RightKit, 13 December: apps never choose it).
 func goModules(repo, sha string, cfg *Config) error {
 	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha)
@@ -1022,7 +1034,8 @@ func goLocalOnly(repo, sha, dir, mod string) string {
 		if at < 1 || at > 2 || len(r) < at+2 || len(r) > at+3 || replaced[r[0]] {
 			return "go.mod has a replace not read one way only (one per module): " + strings.Join(r, " ")
 		}
-		replaced[r[0]], to := true, r[at+1]
+		replaced[r[0]] = true
+		to := r[at+1]
 		if !strings.HasPrefix(to, "./") && !strings.HasPrefix(to, "../") && !filepath.IsAbs(to) && !strings.HasPrefix(to, "/") && !strings.Contains(to, ":") {
 			continue // by another module's version: verified by go.sum like any other
 		} else if at == 2 || len(r) == at+3 {

@@ -4,6 +4,16 @@ This page describes the gate as it is in `src/`. What is required of it, and
 what is proven so far, is in `HANDOFF.md`. Where this page and the source
 disagree, the source is right and this page needs fixing.
 
+## G20 · Go QA · 13 December 2026
+
+Class A must pass for the same repository, tree & commit before Go QA starts. Run `go vet` during Class A. A failed or missing Class A verdict stops QA.
+
+Run `go test` directly from each declared module. Go owns its build, module & test caches. Keep Go QA outside RustRight’s compile lock, scheduler, queue estimates, resource budgets & result cache. A Go test command may compile its own temporary test binary. Do not prebuild QA with `go test -c` or execute a stored test binary.
+
+Keep required package coverage, input identity, output verification & failure reporting. A test that needs a Rust host consumes its verified output for this commit. Any required Rust build still goes through RustRight. Go QA grants no permission to build shipping binaries, install, dispatch CI or publish.
+
+Source of authority is Orthic `OWNER-DECISIONS.md` G20. This decision supersedes earlier Go QA scheduling requirements.
+
 ## One program, four roles
 
 The gate is a single Go binary with no dependencies outside the standard

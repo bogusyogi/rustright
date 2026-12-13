@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type planStep struct {
@@ -42,22 +43,6 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		return nil, err
 	}
 	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx}
-	inputs := ""
-	if len(ws.Inputs) > 0 { // a changed or rebuilt input runs the tests that use it again; an intact one keeps their pass
-		refs, err := inputRefs(repo, sha, cfg, ws)
-		if err != nil {
-			return nil, err
-		}
-		inputs = digestOf(refs)
-		for _, r := range refs {
-			if r.Sha256 == "" { // an input not yet there keys nothing: its tests run, and only a runner with it staged records them
-				if runner {
-					return nil, fmt.Errorf("input %s of %s is not stored", r.Rel, r.Workspace)
-				}
-				inputs = "missing"
-			}
-		}
-	}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
@@ -94,7 +79,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	ids := map[string][][2]string{} // asked of git once for each set of reads
 	for _, class := range classes {
 		if class == "test" {
-			extra.Builds, extra.Inputs = digestOf(builds), inputs
+			extra.Builds = digestOf(builds)
 		}
 		if class != "test" && stageIndex(class) > last {
 			continue
@@ -124,7 +109,6 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
 			// a test's deleted or altered output was answered as stored).
 			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
-			hit = hit && !(class == "test" && extra.Inputs == "missing") // a test whose input is not yet there is never reused
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
@@ -295,6 +279,9 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 		ref := inputRef{Workspace: in.Workspace, Rel: in.Output}
 		for _, step := range plans[from.ID] {
 			if slices.Contains(step.Outputs, in.Output) {
+				if ref.Key != "" { // two steps declare it: which one's file is the input is not said (reviewer O24)
+					return nil, fmt.Errorf("input %s of %s is declared by more than one of its steps", in.Output, in.Workspace)
+				}
 				ref.Key = step.Key
 				if cacheGet(step.Key) && outputsStored(step.Key, step.Outputs) { // passed, and stored intact
 					sum := str(readJSON(sumsFile(step.Key)), in.Output)
@@ -580,14 +567,9 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"], out["error"], out["admission"] = "refused", why, adm
 		return out
 	}
-	// A Go repository's checks run Go, and so does any check that runs go itself (this repository's own: go run
-	// ./selfcheck, with no Go workspace): they run only with Go's door in place (reviewer 7662564854).
+	// A check that runs go itself (this repository's own: go run ./selfcheck) runs only with Go's door in place
+	// (reviewer 7662564854). Go QA after Class A needs none (G20).
 	runsGo := []string{}
-	for _, ws := range cfg.Workspaces {
-		if ws.Kind == "go" {
-			runsGo = append(runsGo, "workspace "+ws.ID)
-		}
-	}
 	for _, check := range cfg.Checks {
 		if _, runs := checkGoPolicy(check.Cmd); runs {
 			runsGo = append(runsGo, "check "+check.ID)
@@ -628,11 +610,15 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		toRun []string
 	}
 	var todo []planned
+	var goWanted []*Workspace // run directly after Class A, never queued (goQA, G20)
 	plans := map[string][]planStep{}
 	if to != "check" {
 		for i := range cfg.Workspaces {
 			ws := &cfg.Workspaces[i]
 			if len(wanted) > 0 && !wanted[ws.ID] {
+				continue
+			} else if ws.Kind == "go" {
+				goWanted = append(goWanted, ws)
 				continue
 			}
 			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
@@ -675,29 +661,10 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"], out["busy"] = "busy", busy
 		return out
 	}
-	// A workspace's inputs are other workspaces' stored outputs: its job queues after theirs, and a request that
-	// leaves out a producer whose output is not stored for this commit is refused (Gate boss, 13 December).
-	asked := map[string]bool{}
-	for _, item := range todo {
-		asked[item.ws] = true
-	}
-	sort.SliceStable(todo, func(a, b int) bool {
-		return len(cfg.workspace(todo[a].ws).Inputs) == 0 && len(cfg.workspace(todo[b].ws).Inputs) > 0
-	})
-	for _, item := range todo {
-		refs, err := inputRefs(repo, sha, cfg, cfg.workspace(item.ws))
-		if err != nil {
-			return stop("could not resolve the workspace's inputs", err)
-		}
-		for _, r := range refs {
-			if r.Sha256 == "" && !asked[r.Workspace] {
-				out["status"], out["error"] = "refused", fmt.Sprintf("workspace %s needs %s of %s, which is not stored for this commit: ask for %s too; nothing was queued", item.ws, r.Rel, r.Workspace, r.Workspace)
-				return out
-			}
-		}
-	}
 	deadline := started + stepTimeoutS
 	out["deadline"] = deadline // the one deadline, carried to CI's run (G16)
+	release := func() {}       // the admission lock, given back once this request's jobs are queued, never held through Go QA
+	defer func() { release() }()
 	if len(todo) > 0 {
 		// What is queued is read and this request queued under one lock of the machine's, so two requests cannot
 		// both be admitted on the same reading (G16: either arrival order).
@@ -708,7 +675,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		defer admission.release()
+		release = sync.OnceFunc(admission.release)
 		seconds, unknown := estimate(rkey, cfg, plans)
 		waiting, ahead, untimedAhead := queuedSeconds()
 		out["estimate"] = M{"seconds": round3(seconds), "queued_ahead": round3(waiting), "spent": round3(now() - started),
@@ -744,5 +711,15 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	}
 	out["jobs"] = jobs
 	out["status"] = either(len(jobs) > 0, "queued", "pass")
+	release()
+	if len(goWanted) > 0 && stageIndex(to) > stageIndex("check") {
+		results := goQA(repo, sha, cfg, rkey, goWanted, deadline)
+		out["go_qa"] = results
+		for _, r := range results {
+			if r["status"] != "pass" {
+				out["status"] = "fail"
+			}
+		}
+	}
 	return out
 }

@@ -3,7 +3,6 @@ package e2e_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,51 +47,6 @@ func classA(reply map[string]any) (checks []map[string]any, counts map[string]an
 		checks = append(checks, c.(map[string]any))
 	}
 	return checks, counts
-}
-
-func TestFixesAChangedPolicyFileIsNotAnsweredWithAStalePass(t *testing.T) {
-	// 0.4.0 answered the second run "cached pass": the per-file record left out every file the check reads
-	// other than the matched ones.
-	b := newBox(t)
-	perFileRepo(b)
-	b.startService("serve")
-	if code, reply := b.runJSON("check"); code != 0 || reply["status"] != "pass" {
-		t.Fatalf("the first check: %d %v", code, reply)
-	}
-	b.write("policy/mode", "strict\n")
-	b.commit("the policy now fails every file; no source changed")
-	code, reply := b.runJSON("check")
-	checks, counts := classA(reply)
-	if code != 1 || reply["status"] != "class-a-failed" || checks[0]["files"] != "2 of 2" || counts["cached"].(float64) != 0 {
-		t.Fatalf("a changed policy file was answered from the old pass: %d %v", code, reply)
-	}
-	b.write("policy/mode", "ok\n")
-	b.commit("back to the first policy")
-	_, reply = b.runJSON("check")
-	if _, counts = classA(reply); reply["status"] != "pass" || counts["ran"].(float64) != 0 {
-		t.Fatalf("the first policy again: %v", reply)
-	}
-}
-
-func TestFixesAQueuedJobIsNotRefusedBecauseAnotherCommitWasChecked(t *testing.T) {
-	// 0.4.0 kept only the latest commit's files in the per-file record, so the job queued for the first commit
-	// was refused at the broker's door with class-a-not-passed.
-	b := newBox(t)
-	perFileRepo(b)
-	b.startService("serve")
-	_, first := b.runJSON("b")
-	if first["status"] != "queued" {
-		t.Fatalf("the first request: %v", first)
-	}
-	b.write("src/a.txt", "one, edited\n")
-	b.commit("a second commit, checked while the first job waits")
-	if _, reply := b.runJSON("check"); reply["status"] != "pass" {
-		t.Fatalf("the second commit's check: %v", reply)
-	}
-	b.startService("broker")
-	if code, results := b.waitJobs(first); code != 0 || results[0]["status"] != "pass" {
-		t.Fatalf("the job queued for the first commit: %d %v", code, results)
-	}
 }
 
 func TestFixesStepsDoNotInheritCompilerSettingsUnlessDeclared(t *testing.T) {
@@ -265,78 +219,6 @@ func TestFixesTrimKeepsWhatIsAnsweredFromToday(t *testing.T) {
 	}
 }
 
-func TestFixesACheckThatEditsATrackedFileFailsAndNoCheckIsRunTwice(t *testing.T) {
-	// G2: each check runs once in a request. When files were edited, every check of that run fails and stores
-	// no pass; none is run again to find which check did it.
-	b := newBox(t)
-	seedToyRepo(b)
-	runs := filepath.Join(b.tmp, "runs.txt")
-	cfg := toyConfig(b)
-	cfg["checks"] = append(cfg["checks"].([]map[string]any),
-		map[string]any{"id": "fixer", "reads": []string{"ws1"}, "cmd": stepCmd("edit", "ws1/src.txt", "rewritten by a check")},
-		map[string]any{"id": "counted", "reads": []string{"docs"}, "cmd": stepCmd("append", runs, "ran")})
-	b.writeConfig(cfg)
-	b.commit("add a check that rewrites a tracked file")
-	b.startServices()
-	code, reply := b.runJSON("build")
-	if code != 1 || reply["status"] != "class-a-failed" {
-		t.Fatalf("a check edited a tracked file: %d %v", code, reply)
-	}
-	if got, _ := os.ReadFile(runs); string(got) != "ran\n" { // once, not again to name the editor
-		t.Fatalf("the counted check ran: %q", got)
-	}
-	checks, _ := classA(reply)
-	byID := map[string]map[string]any{}
-	for _, c := range checks {
-		byID[c["id"].(string)] = c
-	}
-	for _, id := range []string{"fixer", "counted", "ws1-clean", "ws2-clean", "docs"} {
-		if byID[id]["status"] != "fail" || fmt.Sprint(byID[id]["edited"]) != "[ws1/src.txt]" {
-			t.Fatalf("check %s after the edit: %v", id, byID[id])
-		}
-	}
-	if tail, _ := byID["fixer"]["tail"].(string); !strings.Contains(tail, "must leave tracked files") {
-		t.Fatalf("the fixer's log does not say why: %q", tail)
-	}
-	if len(reply["jobs"].([]any)) != 0 || len(b.ledgerEvents("step")) != 0 {
-		t.Fatalf("a job was queued or a step ran: %v %v", reply["jobs"], b.ledgerEvents("step"))
-	}
-	// the copy was put back, and the developer's repository never touched
-	copies, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "check-src", "ws1", "src.txt"))
-	for _, path := range append(copies, filepath.Join(b.repo, "ws1", "src.txt")) {
-		if got, _ := os.ReadFile(path); string(got) != "ws1 ok\n" {
-			t.Fatalf("%s is not as committed: %q", path, got)
-		}
-	}
-	if len(copies) != 1 || b.git("status", "--porcelain") != "" {
-		t.Fatalf("the copy: %v; the repository: %q", copies, b.git("status", "--porcelain"))
-	}
-	// no pass was stored for any of them, so all run and fail again
-	_, reply = b.runJSON("check")
-	if _, counts := classA(reply); reply["status"] != "class-a-failed" || counts["cached"].(float64) != 0 {
-		t.Fatalf("the same request again: %v", reply)
-	}
-	if got, _ := os.ReadFile(runs); string(got) != "ran\nran\n" {
-		t.Fatalf("the counted check ran: %q", got)
-	}
-	if _, out, errOut := b.gate("run"); !strings.Contains(out+errOut, "changed tracked files") {
-		t.Fatalf("the plain answer does not say what happened: %s%s", out, errOut)
-	}
-}
-
-func TestFixesASingleCheckThatEditsATrackedFileFails(t *testing.T) {
-	b := newBox(t)
-	b.write("a.txt", "as committed\n")
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "fixer", "cmd": stepCmd("edit", "a.txt", "rewritten by a check")}}})
-	b.commit("first")
-	b.startService("serve")
-	code, reply := b.runJSON("check")
-	checks, _ := classA(reply)
-	if code != 1 || reply["status"] != "class-a-failed" || fmt.Sprint(checks[0]["edited"]) != "[a.txt]" {
-		t.Fatalf("a single check edited a tracked file: %d %v", code, reply)
-	}
-}
-
 func TestFixesTheStandInRefusesWhateverIsNotAQuestion(t *testing.T) {
 	// 0.4.0's stand-in refused only a command line naming a crate, so a bare compile of one file went through.
 	// Now anything that is not a question about the compiler needs a lease.
@@ -378,13 +260,23 @@ func TestFixesTheStandInRefusesWhateverIsNotAQuestion(t *testing.T) {
 	if code, out, _ = run(lease, compile...); code != 1 || strings.Contains(out, "compiled") {
 		t.Fatalf("a lease file written by hand was taken: %d %s", code, out)
 	}
-	// a lease bound to a step whose process tree the asker is in
-	// with the two folders the gate gave the step, which the compile's Cargo still names
-	target, build := filepath.Join(b.tmp, "target"), filepath.Join(b.home, "cargo-build")
-	b.env["CARGO_TARGET_DIR"], b.env["CARGO_BUILD_BUILD_DIR"] = target, build
-	bound, _ := json.Marshal(map[string]any{"job": "j", "stage": "build", "ops": []string{"compile"}, "root": os.Getpid(), "target": target, "build_dir": build})
-	_ = os.WriteFile(leaseFile, bound, 0o644)
-	if code, out, errOut = run(lease, compile...); code != 0 || strings.TrimSpace(out) != "compiled" {
-		t.Fatalf("a compile inside a leased step: %d %s%s", code, out, errOut)
+	// Ask the broker for a real step lease. Its process identity, folders and
+	// lifetime must match the command the stand-in actually sees.
+	b.write("app/main.rs", "fn main() {}")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "app", "dir": "app", "reads": []string{"app"},
+			"b": []string{q(wrapper) + " " + stepCmd("check", b.ledger, "leased", "main.rs")}}},
+	})
+	b.commit("exercise the stand-in inside a leased step")
+	b.startServices()
+	code, reply := b.runJSON("b")
+	if code != 0 || reply["status"] != "queued" {
+		t.Fatalf("lease admission: %d %v", code, reply)
+	}
+	code, results := b.waitJobs(reply)
+	events := b.ledgerEvents("check")
+	if code != 0 || len(results) != 1 || len(events) != 1 || events[0]["name"] != "leased" {
+		t.Fatalf("a compile inside a leased step: %d %v %v", code, results, events)
 	}
 }

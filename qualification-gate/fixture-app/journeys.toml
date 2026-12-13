@@ -9,6 +9,7 @@
 # release-critical, for running one alone. A skipped test makes the journey `skipped`, which is never a pass.
 version = 1
 app = "rightapp"
+managed = true
 
 # Every test in the app is tagged (`// rk-test: pure` or `contract`); the count of untagged tests may only fall.
 [tests]
@@ -28,8 +29,7 @@ release_critical = true
 
 [[adapter]]
 name = "rightapp-release"
-build = ["rustright", "cargo", "test", "--locked", "--manifest-path", "qa-e2e/Cargo.toml", "--test", "release", "--no-run", "--message-format=json"]
-executable = { role = "adapter", cargo_target = "release" }
+output = "qa-e2e/journey-release.exe"
 sources = ["qa-e2e/src/**", "qa-e2e/Cargo.toml", "qa-e2e/Cargo.lock", "qa-e2e/tests/release.rs", "qa-e2e/tests/app_launch.rs", "qa-e2e/tests/first_run.rs"]
 
 [[bridge]]
@@ -54,8 +54,7 @@ tokens = ["gui-session"]
 
 [[adapter]]
 name = "rightapp-app-launch"
-build = ["rustright", "cargo", "test", "--locked", "--manifest-path", "qa-e2e/Cargo.toml", "--test", "app_launch", "--no-run", "--message-format=json"]
-executable = { role = "adapter", cargo_target = "app_launch" }
+output = "qa-e2e/journey-app_launch.exe"
 sources = ["qa-e2e/src/**", "qa-e2e/Cargo.toml", "qa-e2e/Cargo.lock", "qa-e2e/tests/app_launch.rs"]
 
 [[bridge]]
@@ -80,8 +79,7 @@ tokens = ["gui-session"]
 
 [[adapter]]
 name = "rightapp-first-run"
-build = ["rustright", "cargo", "test", "--locked", "--manifest-path", "qa-e2e/Cargo.toml", "--test", "first_run", "--no-run", "--message-format=json"]
-executable = { role = "adapter", cargo_target = "first_run" }
+output = "qa-e2e/journey-first_run.exe"
 sources = ["qa-e2e/src/**", "qa-e2e/Cargo.toml", "qa-e2e/Cargo.lock", "qa-e2e/tests/first_run.rs"]
 
 [[bridge]]

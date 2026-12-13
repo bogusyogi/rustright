@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -131,15 +130,10 @@ func gotoolUsable() string {
 	return ""
 }
 
-// goReady says why a Go workspace's job may not start, or "" (reviewer 7660580379): Go's door must be in place,
-// for without it nothing holds a go build to a lease; and the machine's go must be the pinned toolchain, asked
-// within the time the request has left, and never once it has none.
+// goReady says why a Go workspace's tests may not run, or "": the machine's go must be the pinned toolchain, asked
+// within the time the request has left, and never once it has none. Go QA needs no stand-in (G20).
 func goReady(ws *Workspace, cwd string, env Env, left float64) string {
-	if why := gotoolUsable(); why != "" {
-		return "workspace " + ws.ID + ": " + why
-	} else if !strings.Contains(env["GOFLAGS"], "-toolexec="+gotoolInstalled()) {
-		return "workspace " + ws.ID + ": Go would run without its stand-in"
-	} else if left <= 0 {
+	if left <= 0 {
 		return "workspace " + ws.ID + ": the request's deadline has passed"
 	}
 	c := exec.Command("go", "env", "GOVERSION")
@@ -490,22 +484,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(cwd) {
 		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 	}
-	// Another workspace's stored outputs, verified, before this job is planned: its tests are keyed on exactly what
-	// was staged, never on an input not yet there (Gate boss's review of e1191cce).
-	staged := ""
-	if len(ws.Inputs) > 0 {
-		refs, why := stageInputs(repo, sha, cfg, ws, cwd, str(job, "repo_key"), func() float64 { return capFor(job, ws) })
-		if why != "" {
-			return failNow(why)
-		}
-		staged = digestOf(refs)
-	}
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
-	for _, step := range steps { // the tests are keyed on exactly the inputs staged, or nothing runs
-		if step.Class == "test" && step.Extra.Inputs != staged {
-			return failNow("an input changed between its copy and the plan: nothing was built")
-		}
-	}
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}
@@ -519,12 +498,6 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if wrapper != "" {
 		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 	}
-	if ws.Kind == "go" { // read-only from go.sum, no network, no go.work; setup alone may fetch into the gate's cache
-		env = env.with("GOFLAGS", env["GOFLAGS"]+" -mod=readonly -trimpath", "GOWORK", "off", "GOPROXY", "off")
-		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
-			return failNow(why + ": nothing was built")
-		}
-	}
 	if ws.OnePass { // every step of the workspace, the tests too: Cargo must find in each what the others built
 		env["RUSTC_WORKSPACE_WRAPPER"], env["CLIPPY_ARGS"] = "clippy-driver", "-Dwarnings__CLIPPY_HACKERY__"
 	}
@@ -536,7 +509,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup", "GOPROXY", either(ws.Kind == "go", "", env["GOPROXY"])), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
 		for _, entry := range report {
 			if s, timed := num(entry, "seconds"); timed {
@@ -550,6 +523,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 				failed = true
 			}
 		}
+
 		for _, entry := range report { // what a setup step made again no journal describes: this job's rebuilds are not judged by it
 			if entry["status"] == "pass" {
 				noteSync(base, nil, false)
@@ -662,9 +636,12 @@ func capFor(job M, ws *Workspace) float64 {
 // An input not passed and stored, or not what was stored, fails the job before it is planned. The folder must be
 // the gate's: not in the commit, and no link or junction. Gives the staged inputs, or why not.
 func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) ([]inputRef, string) {
-	for _, in := range ws.Inputs {
-		for jobPending(rkey, in.Workspace, sha) && left() > 0 {
-			time.Sleep(5 * time.Second) // the queue only, nothing hashed
+	if left() <= 0 { // never staged after the request's time is over (G16, reviewer O24)
+		return nil, "inputs: the request's deadline has passed: nothing was staged"
+	}
+	for _, in := range ws.Inputs { // the broker starts this job only after them (nextJob): one still queued is a fault
+		if jobPending(rkey, in.Workspace, sha) {
+			return nil, "inputs: a job of " + in.Workspace + " for this commit is still queued: its outputs are not yet stored"
 		}
 	}
 	refs, err := inputRefs(repo, sha, cfg, ws)
@@ -697,7 +674,9 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 	entries := []M{}
 	for _, r := range refs {
 		dst := filepath.Join(root, r.Workspace, filepath.FromSlash(r.Rel))
-		if r.Sha256 == "" {
+		if in, err := filepath.Rel(root, dst); err != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) || filepath.IsAbs(in) {
+			return nil, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
+		} else if r.Sha256 == "" {
 			return nil, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
 		} else if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return nil, "inputs: " + err.Error()
@@ -733,88 +712,6 @@ func jobPending(rkey, wsID, sha string) bool {
 		}
 	}
 	return false
-}
-
-// The Go tool treats -o as cwd-relative. Bind both ends to the same gate-owned target
-// without changing cwd (module resolution) or passing the physical path through a shell.
-var goTestFile = regexp.MustCompile(`^\.gate-go/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.test(\.exe)?$`)
-
-// goProgramFile is a program a Go workspace's b builds for its tests to run (RightKit's CLI, the gate itself), never
-// compiled by a test: `go build [flags] -o .gate-go/<name>{exe} ./<package>`, kept in the gate's target.
-var goProgramFile = regexp.MustCompile(`^\.gate-go/[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
-
-// goPackage is a Go command's one package: "." or a plain ./path inside the module, no pattern, file or redirect.
-func goPackage(p string) bool {
-	return p == "." || strings.HasPrefix(p, "./") && !badPath(p) && path.Clean(p) == strings.TrimSuffix(p, "/") &&
-		!strings.ContainsAny(p, "*?[\\") && !strings.Contains(p, "...") && !strings.HasSuffix(p, ".go")
-}
-
-// goTestDir is the package folder, from the workspace's, that a Go test binary runs in, as go test runs it: its
-// one producer's package (RightKit, 13 December: a test reads its testdata from there). "" for any other step.
-func (ws *Workspace) goTestDir(class, cmd string) string {
-	if w := words(cmd); ws.Kind == "go" && class == "test" && len(w) > 0 {
-		for _, b := range ws.B {
-			if bw := words(b.Cmd); len(bw) == 6 && strings.Join(bw[:4], " ") == "go test -c -o" && len(b.Outputs) == 1 &&
-				b.Outputs[0] == executableOutput(w[0]) {
-				return path.Clean(bw[5])
-			}
-		}
-	}
-	return ""
-}
-
-func (ws *Workspace) goTestArgs(class, cmd string, outputs []string, target string) ([]string, error) {
-	if ws.Kind != "go" || !(strings.HasPrefix(strings.Join(strings.Fields(cmd), " "), "go test") || strings.Contains(cmd, ".gate-go")) {
-		return nil, nil
-	}
-	w := words(cmd)
-	for n := range w { // an output named with {exe} is named so in the command too
-		w[n] = executableOutput(w[n])
-	}
-	i, o := 0, slices.Index(w, "-o")
-	switch {
-	case class == "b" && len(w) == 6 && strings.Join(w[:4], " ") == "go test -c -o" &&
-		len(outputs) == 1 && outputs[0] == w[4] && goPackage(w[5]):
-		i = 4
-	case class == "b" && len(w) >= 5 && w[0] == "go" && w[1] == "build" && o == len(w)-3 && len(outputs) == 1 &&
-		outputs[0] == w[o+1] && goProgramFile.MatchString(w[o+1]) && !strings.HasSuffix(w[o+1], ".test") && goPackage(w[len(w)-1]):
-		for _, flag := range w[2:o] {
-			if !strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "-o=") || strings.HasPrefix(flag, "--o") {
-				return nil, fmt.Errorf("%s: go build takes options, one -o <declared output> and one package: %s", ws.ID, cmd)
-			}
-		}
-		i = o + 1
-	case class == "test" && len(w) > 0 && len(outputs) == 0:
-		found := 0
-		for _, b := range ws.B {
-			if len(b.Outputs) == 1 && b.Outputs[0] == w[0] && strings.HasPrefix(strings.Join(strings.Fields(b.Cmd), " "), "go test -c -o ") {
-				found++
-			}
-		}
-		if found != 1 {
-			return nil, fmt.Errorf("%s: Go test needs one declared producer: %s", ws.ID, cmd)
-		}
-	default:
-		return nil, fmt.Errorf("%s: expected go test -c -o <declared output> ./package in b or its binary in tests: %s", ws.ID, cmd)
-	}
-	if !goTestFile.MatchString(w[i]) && !(i > 4 && goProgramFile.MatchString(w[i])) {
-		return nil, fmt.Errorf("%s: invalid Go test output %q", ws.ID, w[i])
-	}
-	if target == "" { // plan only
-		return w, nil
-	}
-	w[i] = filepath.Join(target, filepath.FromSlash(w[i]))
-	dir := filepath.Dir(w[i])
-	if err := os.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
-		return nil, err
-	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("invalid Go output directory %s", dir)
-	}
-	if info, err := os.Lstat(w[i]); !(class == "b" && os.IsNotExist(err)) && (err != nil || !info.Mode().IsRegular()) {
-		return nil, fmt.Errorf("missing or invalid Go test binary %s", w[i])
-	}
-	return w, nil
 }
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
@@ -883,26 +780,11 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				continue
 			}
-			args, err := ws.goTestArgs(step.Class, step.Cmd, step.Outputs, target)
-			if err != nil {
-				entry["status"], entry["tail"], failed = "fail", err.Error(), true
-				report = append(report, entry)
-				continue
-			}
-			stepDir := cwd // a Go test binary runs in its package's folder, as go test runs it
-			if dir := ws.goTestDir(step.Class, step.Cmd); dir != "" {
-				stepDir = filepath.Join(cwd, filepath.FromSlash(dir))
-				if info, err := os.Lstat(stepDir); err != nil || !info.IsDir() {
-					entry["status"], entry["tail"], failed = "fail", "the Go test's package folder "+dir+" is not a folder of the commit", true
-					report = append(report, entry)
-					continue
-				}
-			}
 			bound := setLease(lease, job, step)
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"], bound["build_dir"] = target, buildDir()
 			}
-			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, stepDir, env, logPath, capFor(job, ws), func(pid int) {
+			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), func(pid int) {
 				if bound != nil {
 					bound["root"], bound["root_started"] = pid, strconv.FormatInt(started(pid), 10)
 					_ = writeJSON(p("leases", lease), bound)
@@ -910,7 +792,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				if notePid != nil {
 					notePid(pid)
 				}
-			}, args...)
+			})
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
 			problem := ""

@@ -157,7 +157,21 @@ func TestScopeSize(t *testing.T) {
 	// the gate's target and each test binary runs in its package's folder; go.mod read as Go reads it, a quoted,
 	// backslashed, versioned or repeated replacement or a one-line block refused; a check that runs Go keyed on Go's
 	// identity (9,357 to 9,432).
-	const limit = 9450
+	// 9,480 since 13 December, the reviewer's O24: a CI run cancelled only as the first attempt of its own
+	// dispatch, a cancel watched until GitHub reports the run completed, an unbound run surfaced and never cancelled;
+	// an input's producer one plain name, declared by one step, staged inside .gate-inputs, never after the request's
+	// time (9,432 to 9,462).
+	// 9,510 since 13 December, the reviewer's 7666627813: one writer of a dispatch record at a time, the watcher
+	// writing only over what it read; a run's own conclusion recorded beside a cancel asked; the workflow matched
+	// by its exact path (9,462 to 9,499).
+	// 9,530 since 13 December, Pi's review of 64d95f0e against the mandate: the CI watcher taken out again (RR-04:
+	// no remote cancellation of the gate's own); a workflow started only with native timeout-minutes of 60 or less
+	// on every job, and its critical path by them recorded; the run-name RightKit finds a run by required again; a
+	// consumer job dispatched only after its producers, staged inputs checked again after setup (9,499 to 9,522).
+	// 9,420 since 13 December, G20 (Adrian: Go QA runs outside the gate's limits): a Go workspace is plain go test
+	// run directly after Class A; the .gate-go routing, the inputs' test keys and job ordering, and the CI watcher
+	// are gone (9,522 to 9,414).
+	const limit = 9420
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -201,7 +215,9 @@ func TestScopeSettings(t *testing.T) {
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
-		"GATE_BUILD_DIR"}
+		"GATE_BUILD_DIR",
+		// GATE_SOURCE_REPO since 13 December (Gate boss): the source repository, given to the standard check alone
+		"GATE_SOURCE_REPO"}
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

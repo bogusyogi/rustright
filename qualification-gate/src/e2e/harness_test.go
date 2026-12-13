@@ -59,11 +59,7 @@ func TestMain(m *testing.M) {
 	gateBin = filepath.Join(binDir, "gate"+exeExt)
 	gateAltBin = filepath.Join(binDir, "gate-alt"+exeExt)
 	testStepBin = filepath.Join(binDir, "teststep"+exeExt)
-	shared := os.Getenv("GATE_E2E_BINS") // built once by `selfcheck e2e-local` for its parts
-	if target := os.Getenv("GATE_TARGET_DIR"); shared == "" && target != "" {
-		shared = filepath.Join(target, ".gate-go") // run by the gate: its b built them, and a test never compiles
-	}
-	if shared != "" {
+	if shared := os.Getenv("GATE_E2E_BINS"); shared != "" { // built once by `selfcheck e2e-local` for its parts
 		_ = os.RemoveAll(binDir)
 		binDir = ""
 		gateBin, gateAltBin = filepath.Join(shared, "gate"+exeExt), filepath.Join(shared, "gate-alt"+exeExt)
@@ -318,7 +314,7 @@ func (b *envBox) writeConfig(cfg any) {
 }
 
 // startableWorkflow is a workflow the gate's `--to ci` can start: on request, with its three inputs.
-const startableWorkflow = "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs: {}\n"
+const startableWorkflow = "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n"
 
 func (b *envBox) commit(msg string) string {
 	b.t.Helper()

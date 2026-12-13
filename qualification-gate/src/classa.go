@@ -198,8 +198,12 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		check := &cfg.Checks[i]
 		item := &planItem{check: check,
 			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
-		if check.Standard { // admission's key: the commit's inputs and the floor's pins, nothing the app runs or sets
-			item.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{"floor", digestOf(check.Pins)}}}}
+		if check.Standard {
+			// RightKit also checks the source repository's identity. Never share admission by tree alone.
+			origin, _ := gitLine(repo, "config", "--get", "remote.origin.url")
+			branch, _ := gitLine(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+			identity := digestOf([]string{repo, sha, origin, branch})
+			item.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{"floor", digestOf(check.Pins)}, {"source", identity}}}}
 		}
 		if len(check.Files) > 0 {
 			listKey := strings.Join(check.Reads, "\x00")
@@ -545,6 +549,9 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
+		if copyOf == "standard" {
+			env["GATE_SOURCE_REPO"] = repo
+		}
 		// With the stand-in in place and no lease, a check that tries to
 		// compile Rust is refused: Class A must compile nothing.
 		if wrapper := standinPath(); wrapper != "" {

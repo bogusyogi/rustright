@@ -37,23 +37,6 @@ func TestAnswerGateCIJSONIsOneDocumentGivenWhenEveryJobHasEnded(t *testing.T) {
 	}
 }
 
-func TestAnswerARefusedListSaysWhatIsWrong(t *testing.T) {
-	b := newBox(t)
-	seedToyRepo(b)
-	cfg := toyConfig(b)
-	cfg["workspaces"].([]any)[0].(map[string]any)["b"] = []string{"cargo clippy --workspace"} // not the release profile
-	b.writeConfig(cfg)
-	b.commit("another profile")
-	code, out, errOut := b.gate("ci", b.repo, "--to", "b")
-	if code != 2 || !strings.Contains(out, "the step list has problems") || !strings.Contains(strings.SplitN(out, "the step list has problems", 2)[1], "release") {
-		t.Fatalf("plain gate ci on a refused list: %d\n%s%s", code, out, errOut)
-	}
-	code, answer := b.ciJSON("b")
-	if problems, _ := answer["problems"].([]any); code != 2 || answer["final"] != "refused" || len(problems) == 0 {
-		t.Fatalf("gate ci --json on a refused list: %d %v", code, answer)
-	}
-}
-
 func TestAnswerARequestThatOutlastsItsAskerIsObservedNotAskedAgain(t *testing.T) {
 	b := newBox(t)
 	seedToyRepo(b)

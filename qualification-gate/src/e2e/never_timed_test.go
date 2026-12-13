@@ -21,11 +21,15 @@ func TestNeverTimedWorkRunsOnlyAloneInEitherOrder(t *testing.T) {
 		hold := b.held(filepath.Join(b.tmp, "hold"))
 		b.write("w0/a.txt", "0\n")
 		b.write("w1/a.txt", "1\n")
+		// A step never timed is estimated by its stage's longest in the repository's other workspaces, so w0's b
+		// borrows w1's time; w0's setup, which no workspace has timed, is what it has never been timed for.
 		ws := func(id string) map[string]any {
 			return map[string]any{"id": id, "dir": id, "reads": []string{id}, "b": []string{stepCmd("hold", hold)}}
 		}
+		w0 := ws("w0")
+		w0["setup"] = []string{stepCmd("pass")}
 		b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"w0"}}},
-			"workspaces": []any{ws("w0"), ws("w1")}})
+			"workspaces": []any{w0, ws("w1")}})
 		b.commit("two workspaces")
 		_, vout, _ := b.gate("verdict-path", b.repo)
 		b.timed("b", 60, filepath.Base(filepath.Dir(strings.TrimSpace(vout)))+"/w1/b:1") // w1 has been timed; w0 never
@@ -44,24 +48,31 @@ func TestNeverTimedWorkRunsOnlyAloneInEitherOrder(t *testing.T) {
 		}
 		code, reply := b.runJSON("b", "--workspace", second)
 		time.Sleep(2 * time.Second) // a later arrival, the first job still queued or running (it holds)
-		want := map[bool]string{true: "never-timed: 1 job(s) of work never timed", false: "never-timed: w0 b:1 has never been timed"}[untimedFirst]
+		want := map[bool]string{true: "never-timed: 1 job(s) of work never timed", false: "never-timed: w0 setup:1 has never been timed"}[untimedFirst]
 		if code == 0 || reply["status"] != "refused" || !strings.HasPrefix(fmt.Sprint(reply["error"]), want) || jobs() != 1 {
 			t.Fatalf("untimed first %v: %s after %s: %d %v; jobs %d", untimedFirst, second, first, code, reply, jobs())
 		}
 	}
 }
 
-// Reviewer 7661585533: a repository with a Go workspace gets no Class A without Go's stand-in in place: refused
-// before any setup or check runs (the box's home has none installed).
+// Reviewer 7661585533 and G20: a check that runs go itself gets no Class A without Go's stand-in in place, refused
+// before any check runs (the box's home has none installed); a Go workspace alone needs none, its tests being plain
+// go test after Class A (Adrian, 13 December).
 func TestAGoRepositorysClassARunsOnlyWithGosStandIn(t *testing.T) {
 	b := newBox(t)
 	b.write("app/go.mod", "module example.com/app\n\ngo 1.24\n")
 	b.write("app/main.go", "package main\n\nfunc main() {}\n")
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("check", b.ledger, "c1", "app/main.go"), "reads": []string{"app"}}},
-		"workspaces": []map[string]any{{"id": "app", "dir": "app", "kind": "go", "toolchain": "go1.24.4", "reads": []string{"app"}, "b": []string{"go vet ./..."}}}})
-	b.commit("a Go workspace")
-	code, reply := b.ciJSON("check")
-	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "Go's stand-in is not installed") || len(b.ledgerEvents("check")) != 0 {
-		t.Fatalf("Class A of a Go repository with no stand-in: %d %v; checks ran %v", code, reply, b.ledgerEvents("check"))
+	goWS := []map[string]any{{"id": "app", "dir": "app", "kind": "go", "toolchain": "go1.24.4", "reads": []string{"app"}, "tests": []string{"go test ./..."}}}
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "vet", "dir": "app", "cmd": "go vet ./...", "reads": []string{"app"}}}, "workspaces": goWS})
+	b.commit("a check that runs go")
+	b.startServices() // the resident gate: `gate ci` installs the stand-ins in its private home itself
+	code, reply := b.runJSON("check")
+	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "Go's stand-in is not installed") {
+		t.Fatalf("Class A whose check runs go, with no stand-in: %d %v", code, reply)
+	}
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("check", b.ledger, "c1", "app/main.go"), "reads": []string{"app"}}}, "workspaces": goWS})
+	b.commit("a Go workspace and a check that runs no go")
+	if code, reply = b.runJSON("check"); code != 0 || reply["status"] != "pass" || len(b.ledgerEvents("check")) == 0 {
+		t.Fatalf("Class A of a repository with a Go workspace and no stand-in: %d %v", code, reply)
 	}
 }

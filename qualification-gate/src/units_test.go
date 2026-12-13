@@ -662,7 +662,7 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 	}
 	// Anything further down the signer's tree may not sign.
 	if grand, _ := procOf(os.Getppid()); grand > 1 {
-		bound["root"] = grand
+		bound["root"], bound["root_started"] = grand, strconv.FormatInt(started(grand), 10)
 		_ = writeJSON(p("leases", name), bound)
 		if _, why := liveLease("sign"); !strings.Contains(why, "only the sealed signing program") {
 			t.Fatalf("a process the signer started was let sign: %q", why)

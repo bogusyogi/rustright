@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -84,48 +86,24 @@ type DispatchRecord struct {
 	// WorkflowRunID is the run GitHub's dispatch answer named; Binding is the ref that binds it to RunID (B3).
 	WorkflowRunID int64  `json:"workflow_run_id,omitempty"`
 	Binding       string `json:"binding,omitempty"`
-	// G16 (Gate boss, 13 December): the run lives no longer than the request that started it. Deadline is that
-	// request's original deadline, never moved by a later ask; Ended says how the run ended, as the service saw it.
-	Slug      string  `json:"repo_slug,omitempty"`
-	Deadline  float64 `json:"deadline,omitempty"`
-	Ended     string  `json:"ended,omitempty"`
-	WrittenAt float64 `json:"written_at"`
+	// BoundMinutes is the workflow's critical path by its jobs' native timeout-minutes: the most it can run.
+	BoundMinutes int     `json:"bound_minutes,omitempty"`
+	WrittenAt    float64 `json:"written_at"`
 }
 
 // replyDeadline is the request's one deadline, as its reply carries it (0: none).
 func replyDeadline(reply M) float64 { d, _ := num(reply, "deadline"); return d }
 
-// watchDispatches holds each CI run the gate started to the deadline of the request that started it (G16, Gate
-// boss 13 December): the resident service reads every run it bound and has not seen end, and cancels the one run,
-// verified as the record's own (its id and commit), that is still going at that deadline. A run it cannot read,
-// or one that is not the record's, is left alone: nothing is cancelled on a guess.
-func watchDispatches() {
-	records, _ := filepath.Glob(p("dispatches", "*", "*", "*.json"))
-	for _, path := range records {
-		var rec DispatchRecord
-		if !readJSONInto(path, &rec) || rec.Status != "dispatched" || rec.WorkflowRunID <= 0 || rec.Binding == "" || rec.Ended != "" || rec.Deadline <= 0 || rec.Slug == "" {
-			continue
+// recordLock is the one writer of a dispatch record at a time: two requests for one commit never both start or bind
+// its run. Waited for at most 30 s.
+func recordLock(at string) (*OsLock, bool) {
+	lock := &OsLock{path: at + ".lock"}
+	for end := time.Now().Add(30 * time.Second); !lock.acquire(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			return nil, false
 		}
-		run := fmt.Sprintf("repos/%s/actions/runs/%d", rec.Slug, rec.WorkflowRunID)
-		out, code, ok := ghCall(30*time.Second, "api", run, "--jq", `[.status, .head_sha, .conclusion // ""] | join(" ")`)
-		fields := strings.Fields(out)
-		if !ok || code != 0 || len(fields) < 2 || fields[1] != rec.Commit {
-			continue
-		}
-		switch {
-		case fields[0] == "completed":
-			rec.Ended = strings.TrimSpace("completed " + strings.Join(fields[2:], " "))
-		case now() >= rec.Deadline:
-			if _, code, ok := ghCall(30*time.Second, "api", "-X", "POST", run+"/cancel"); !ok || code != 0 {
-				continue // asked again at the next round
-			}
-			rec.Ended = "cancelled: still running at its request's deadline (G16)"
-		default:
-			continue
-		}
-		rec.WrittenAt = now()
-		_ = writeJSON(path, rec)
 	}
+	return lock, true
 }
 
 // ghAPIVersion is the REST version whose dispatch answer names the run it started (workflow_run_id).
@@ -216,6 +194,15 @@ func ciStartable(repo, sha string) string {
 	if !ok {
 		return fmt.Sprintf("the CI workflow .github/workflows/%s is not in this commit", wf)
 	}
+	// RightKit's door finds the gate's run by the request id in its name (rightkit docs/CI.md, gate-start-binding.mjs
+	// gateStartRequestId): the run-name must carry inputs.request_id in an expression, a fallback after it allowed
+	// (RightKit's own: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}), never in a comment.
+	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
+	}
+	if _, why := workflowBound(text); why != "" {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
+	}
 	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
 		indent := strings.Repeat("  ", level)
@@ -240,6 +227,72 @@ func ciStartable(repo, sha string) string {
 		return "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one"
 	}
 	return ""
+}
+
+// workflowBound is a workflow's critical path by its jobs' native limits, in minutes: the longest chain of needs,
+// each job at its timeout-minutes (an expression at its largest number). Every job must declare one, of at most 60
+// (mandate RR-04: hosted CI keeps native timeout-minutes of 60 or less; the gate adds no remote cancellation).
+func workflowBound(text string) (int, string) {
+	limit, needs, job, inJobs, listing := map[string]int{}, map[string][]string{}, "", false, false
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		code, _, _ := strings.Cut(line, " #")
+		switch m := regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*$`).FindStringSubmatch(code); {
+		case strings.TrimSpace(code) == "jobs:" && !strings.HasPrefix(code, " "):
+			inJobs = true
+		case inJobs && code != "" && !strings.HasPrefix(code, " "):
+			inJobs = false
+		case !inJobs:
+		case m != nil:
+			job, listing, limit[m[1]] = m[1], false, -1
+		case job == "":
+		case strings.HasPrefix(code, "    timeout-minutes:"):
+			limit[job] = 0
+			for _, n := range regexp.MustCompile(`\d+`).FindAllString(code, -1) {
+				v, _ := strconv.Atoi(n)
+				limit[job] = max(limit[job], v)
+			}
+		case strings.HasPrefix(code, "    needs:"):
+			list := strings.Trim(strings.TrimSpace(strings.TrimPrefix(code, "    needs:")), "[]")
+			for _, n := range strings.Split(list, ",") {
+				if n = strings.TrimSpace(n); n != "" {
+					needs[job] = append(needs[job], n)
+				}
+			}
+			listing = list == ""
+		case listing && strings.HasPrefix(code, "      - "):
+			needs[job] = append(needs[job], strings.TrimSpace(strings.TrimPrefix(code, "      - ")))
+		case strings.HasPrefix(code, "    ") && !strings.HasPrefix(code, "     "):
+			listing = false
+		}
+	}
+	var names []string
+	for name := range limit {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if limit[name] <= 0 || limit[name] > 60 {
+			return 0, fmt.Sprintf("job %s has no native timeout-minutes of 60 or less", name)
+		}
+	}
+	path := map[string]int{}
+	var longest func(name string, depth int) int
+	longest = func(name string, depth int) int {
+		if v, ok := path[name]; ok || depth > len(limit) {
+			return v
+		}
+		before := 0
+		for _, n := range needs[name] {
+			before = max(before, longest(n, depth+1))
+		}
+		path[name] = limit[name] + before
+		return path[name]
+	}
+	bound := 0
+	for _, name := range names {
+		bound = max(bound, longest(name, 0))
+	}
+	return bound, either(len(names) == 0, "it has no jobs", "")
 }
 
 // ciRefused is the reply for a `--to ci` request whose CI could not be started, or nil. CI qualifies the whole
@@ -299,6 +352,12 @@ func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) D
 	// A dispatch on record is never sent again (B3, reviewer O24 7658170753): bound, it is reused; started but
 	// unbound, only its binding is written again; anything else (an unknown outcome, a failure GitHub may still have
 	// acted on, a record from before runs were bound) waits for its owner to reconcile it.
+	lock, held := recordLock(recordPath)
+	if !held { // fails closed: nothing is started or bound beside another writer of the record
+		return DispatchRecord{Status: "pending", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(),
+			Reason: "another request holds this commit's CI dispatch record: nothing was started; ask again"}
+	}
+	defer lock.release()
 	if readJSONInto(recordPath, &existing) {
 		switch {
 		case existing.Status == "dispatched" && existing.Binding != "":
@@ -322,8 +381,9 @@ func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) D
 	if deadline <= now() { // nothing is started for a request that has no time left (G16)
 		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "the request's deadline has passed: CI is not started"}
 	}
-	rec := DispatchRecord{Status: "pending", RunID: runID, Commit: sha, Tree: tree, Workflow: wf, Ref: ref, Workspaces: workspaces, Log: logPath, WrittenAt: now(),
-		Slug: slug, Deadline: deadline}
+	text, _ := readCommitFile(repo, sha, ".github/workflows/"+wf)
+	bound, _ := workflowBound(text) // the hosted run's estimate by its jobs' native limits (G16, RR-04)
+	rec := DispatchRecord{Status: "pending", RunID: runID, Commit: sha, Tree: tree, Workflow: wf, Ref: ref, Workspaces: workspaces, Log: logPath, WrittenAt: now(), BoundMinutes: bound}
 	if err := writeJSON(recordPath, rec); err != nil {
 		rec.Status, rec.Reason = "fail", "could not persist pending dispatch record: "+err.Error()
 		return rec
