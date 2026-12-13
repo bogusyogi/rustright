@@ -437,7 +437,7 @@ func (r *runner) candidateInputs(label string) (string, []fileDigest, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	extra, err := dependencyFiles(deps, r.s.GoEnvironment["GOROOT"])
+	extra, err := dependencyFiles(deps)
 	if err != nil {
 		return "", nil, err
 	}
@@ -895,13 +895,14 @@ func hashFiles(root string, files []string) (string, []fileDigest, error) {
 	return hex.EncodeToString(h.Sum(nil)), sums, nil
 }
 
-func dependencyFiles(raw []byte, goroot string) ([]string, error) {
+func dependencyFiles(raw []byte) ([]string, error) {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	seen := map[string]bool{}
 	var files []string
 	for {
 		var pkg struct {
-			Dir, GoRoot                                    string
+			Goroot                                         bool
+			Dir                                            string
 			GoFiles, CgoFiles, CompiledGoFiles, EmbedFiles []string
 		}
 		if err := dec.Decode(&pkg); err != nil {
@@ -910,7 +911,7 @@ func dependencyFiles(raw []byte, goroot string) ([]string, error) {
 			}
 			return nil, err
 		}
-		if pkg.Dir == "" || pkg.Dir == goroot || strings.HasPrefix(filepath.Clean(pkg.Dir)+string(filepath.Separator), filepath.Clean(goroot)+string(filepath.Separator)) {
+		if pkg.Dir == "" || pkg.Goroot {
 			continue
 		}
 		for _, name := range append(append(append(pkg.GoFiles, pkg.CgoFiles...), pkg.CompiledGoFiles...), pkg.EmbedFiles...) {
