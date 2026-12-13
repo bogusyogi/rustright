@@ -4,30 +4,51 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
-// Native journeys may be selected alongside process journeys, but they share
-// one managed gate home so every Cargo invocation receives one intermediate
-// directory. The real gate still owns its account-wide compile lock; this
-// mutex only prevents two fixtures from mutating shared gate state together.
-var nativeJourneyMu sync.Mutex
-
-// This is correctness qualification, not a race against Cargo. It observes
-// Cargo's compiler-artifact messages, stored files, and the produced executable.
-// Excluding the native lane is reported by the runner as partial qualification;
-// selecting it with missing native tools is an error, never a successful skip.
-func TestNativeFrontendRustInvalidation(t *testing.T) {
+// One owner starts the stand-in, gate and broker once. Each client has its
+// own repository and witnesses. Only the broker schedules the compile lane.
+// Go runs the owner's cleanup after both parallel clients have finished.
+func TestNativeCargo(t *testing.T) {
 	RequireLane(t, "native")
 	RequireCargo(t)
 	t.Parallel()
-	r := nativeRig(t)
+	owner := newRig(t, "admitted", true)
+	nativeServices(t, owner)
+	for _, scenario := range []struct {
+		name string
+		run  func(*testing.T, *Rig)
+	}{
+		{"frontend", nativeFrontendRustInvalidation},
+		{"reuse", nativeCrossWorkspaceReuse},
+	} {
+		scenario := scenario
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			root := filepath.Join(owner.Root, scenario.name)
+			r := &Rig{T: t, Root: root, Repo: filepath.Join(root, "repo"),
+				Home: owner.Home, CargoHome: owner.CargoHome, Bin: owner.Bin,
+				Ledger: filepath.Join(root, "events.jsonl"), Env: maps.Clone(owner.Env)}
+			r.Env["GATE_TEST_LEDGER"] = r.Ledger
+			if err := os.MkdirAll(r.Repo, 0755); err != nil {
+				t.Fatal(err)
+			}
+			r.Git("init", "-q")
+			scenario.run(t, r)
+		})
+	}
+}
+
+func nativeFrontendRustInvalidation(t *testing.T, r *Rig) {
 	r.Write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n") // every app pins its Rust (standard P2); a machine's default stable may be older
 	r.Write("Cargo.toml", "[package]\nname = \"rr_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n")
 	r.Write("Cargo.lock", "version = 4\n\n[[package]]\nname = \"rr_native\"\nversion = \"0.1.0\"\n")
@@ -53,7 +74,6 @@ func TestNativeFrontendRustInvalidation(t *testing.T) {
 	}
 	r.Config(config(false))
 	r.Commit("frontend assets are independent of the tiny Rust executable")
-	nativeServices(t, r)
 
 	_, results := mixedRun(t, r, "build")
 	result := mixedOneResult(t, results)
@@ -118,11 +138,7 @@ func TestNativeFrontendRustInvalidation(t *testing.T) {
 	mixedWarm(t, r, "build")
 }
 
-func TestNativeCrossWorkspaceReuse(t *testing.T) {
-	RequireLane(t, "native")
-	RequireCargo(t)
-	t.Parallel()
-	r := nativeRig(t)
+func nativeCrossWorkspaceReuse(t *testing.T, r *Rig) {
 	r.Write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n") // every app pins its Rust (standard P2); a machine's default stable may be older
 	r.Write("shared/Cargo.toml", "[package]\nname = \"rr_shared\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	r.Write("shared/src/lib.rs", "pub fn value() -> u32 { 7 }\n")
@@ -149,7 +165,6 @@ func TestNativeCrossWorkspaceReuse(t *testing.T) {
 	}
 	r.Config(M{"checks": r.FloorChecks(), "workspaces": workspaces})
 	r.Commit("two independent Cargo roots with one identical shared source dependency")
-	nativeServices(t, r)
 
 	_, firstResults := mixedRun(t, r, "build", "--workspace", "one")
 	first := mixedOneResult(t, firstResults)
@@ -199,22 +214,16 @@ func TestNativeCrossWorkspaceReuse(t *testing.T) {
 	Assert(t, len(changedResults) == 2, "shared dependency edit did not schedule both consumers: %v", changedResults)
 	changedArtifacts := nativeArtifacts(t, r, changedResults)
 	nativeCompiled(t, changedArtifacts, "rr_one", "rr_shared", "rr_two")
-	Assert(t, nativeCompileCount(changedArtifacts, "rr_shared") == 1, "shared dependency was compiled more than once across both jobs")
-	nativeRunBinary(t, r, nativeExecutable(t, changedArtifacts, "rr_one"), "one:9")
-	nativeRunBinary(t, r, nativeExecutable(t, changedArtifacts, "rr_two"), "two:9")
+	nativeFresh(t, changedArtifacts, "rr_shared")
+	for name, env := range map[string]map[string]string{"one": firstEnv, "two": secondEnv} {
+		binary := nativeExecutable(t, changedArtifacts, "rr_"+name)
+		nativeUnder(t, binary, env["CARGO_TARGET_DIR"])
+		nativeRunBinary(t, r, binary, name+":9")
+	}
 	mixedWarm(t, r, "build")
 }
 
 const nativeCargoCommand = "cargo build --offline --locked --release --message-format=json-render-diagnostics"
-
-func nativeRig(t *testing.T) *Rig {
-	t.Helper()
-	nativeJourneyMu.Lock()
-	// Register release before NewRig's cleanup so fixture cleanup completes
-	// before another native journey can enter the shared gate home.
-	t.Cleanup(nativeJourneyMu.Unlock)
-	return newRig(t, "admitted", true)
-}
 
 func nativeServices(t *testing.T, r *Rig) {
 	t.Helper()
@@ -231,7 +240,7 @@ type nativeCargoArtifact struct {
 	} `json:"target"`
 	Filenames  []string `json:"filenames"`
 	Executable string   `json:"executable"`
-	Fresh      bool     `json:"fresh"`
+	Fresh      *bool    `json:"fresh"`
 }
 
 func nativeArtifacts(t *testing.T, r *Rig, results []M) []nativeCargoArtifact {
@@ -246,6 +255,7 @@ func nativeArtifacts(t *testing.T, r *Rig, results []M) []nativeCargoArtifact {
 			for _, line := range strings.Split(r.Read(path), "\n") {
 				var artifact nativeCargoArtifact
 				if json.Unmarshal([]byte(line), &artifact) == nil && artifact.Reason == "compiler-artifact" {
+					Assert(t, artifact.Fresh != nil && artifact.Target.Name != "", "incomplete Cargo artifact in %s: %s", path, line)
 					out = append(out, artifact)
 				}
 			}
@@ -256,41 +266,29 @@ func nativeArtifacts(t *testing.T, r *Rig, results []M) []nativeCargoArtifact {
 
 func nativeCompiled(t *testing.T, artifacts []nativeCargoArtifact, want ...string) {
 	t.Helper()
-	seen := map[string]bool{}
-	for _, artifact := range artifacts {
-		if !artifact.Fresh {
-			seen[artifact.Target.Name] = true
-		}
-	}
+	// Preserve duplicates: compiling the same crate twice must fail the count.
 	var got []string
-	for name := range seen {
-		got = append(got, name)
+	for _, artifact := range artifacts {
+		if !*artifact.Fresh {
+			got = append(got, artifact.Target.Name)
+		}
 	}
 	sort.Strings(got)
 	expected := append([]string(nil), want...)
 	sort.Strings(expected)
-	Assert(t, strings.Join(got, ",") == strings.Join(expected, ","),
+	Assert(t, slices.Equal(got, expected),
 		"Cargo compiler-artifact records: compiled=%v, want=%v; artifacts=%v", got, expected, artifacts)
-}
-
-func nativeCompileCount(artifacts []nativeCargoArtifact, crate string) int {
-	n := 0
-	for _, artifact := range artifacts {
-		if artifact.Target.Name == crate && !artifact.Fresh {
-			n++
-		}
-	}
-	return n
 }
 
 func nativeFresh(t *testing.T, artifacts []nativeCargoArtifact, crate string) {
 	t.Helper()
+	n := 0
 	for _, artifact := range artifacts {
-		if artifact.Target.Name == crate && artifact.Fresh {
-			return
+		if artifact.Target.Name == crate && *artifact.Fresh {
+			n++
 		}
 	}
-	t.Fatalf("Cargo did not report %s reused: %v", crate, artifacts)
+	Assert(t, n == 1, "Cargo reported %s reused %d times, want once: %v", crate, n, artifacts)
 }
 
 func nativeExecutable(t *testing.T, artifacts []nativeCargoArtifact, crate string) string {

@@ -155,19 +155,32 @@ func laneLock() *OsLock {
 	return &OsLock{path: filepath.Join(dir, "RustRight", "compile-lane.lock")}
 }
 
-// takeLane waits for the compile lane. A job cancelled by name, or one whose request has used its time (G16),
-// stops waiting.
-func takeLane(lane *OsLock, job M) string {
-	for !lane.acquire() {
+// Both locks can be held by another process. Check the stop conditions after
+// each attempt, including the one that acquires the lock, before doing work.
+func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
+	for {
+		held := lock.acquire()
 		if cancelAsked() {
-			return "cancelled by name while it waited for the machine's compile lane"
+			if held {
+				lock.release()
+			}
+			return "cancelled by name while it waited for " + what
 		}
 		if d, ok := num(job, "deadline"); ok && now() >= d {
-			return "over-deadline: the request's time (G16) ran out while it waited for the machine's compile lane"
+			if held {
+				lock.release()
+			}
+			return "over-deadline: the request's time (G16) ran out while it waited for " + what
 		}
-		time.Sleep(200 * time.Millisecond)
+		if held {
+			return ""
+		}
+		time.Sleep(poll)
 	}
-	return ""
+}
+
+func takeLane(lane *OsLock, job M) string {
+	return takeJobLock(lane, job, "the machine's compile lane", 200*time.Millisecond)
 }
 
 func identitiesFile() string { return p("state", "local-identities.json") }
@@ -272,9 +285,21 @@ func cargoAtLeast(version string, minor int) bool {
 	return err == nil && (major > 1 || major == 1 && got >= minor)
 }
 
+// rustc quotes spaces in dep-info prerequisites. Split before converting Windows separators.
+var depWord = regexp.MustCompile(`(?:\\ |[^ \t\r\n])+`)
+var depDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+func depPath(s string) string {
+	if depDrive.MatchString(s) {
+		s = strings.ReplaceAll(s, `\`, "/")
+	}
+	return path.Clean(filepath.ToSlash(s))
+}
+
 // unitReads: does a unit's dep-info (*.d) name a file under dir? known is false when no dep-info of the unit could
 // be read with an absolute source path in it: then whose unit it is cannot be told.
 func unitReads(unit, dir string) (reads, known bool) {
+	prefix := depPath(dir) + "/"
 	_ = filepath.WalkDir(unit, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".d") {
 			return nil
@@ -283,11 +308,24 @@ func unitReads(unit, dir string) (reads, known bool) {
 		if err != nil {
 			return nil
 		}
-		text := filepath.ToSlash(string(raw))
-		known = known || strings.Contains(text, ": /") || regexp.MustCompile(`(?m)(^|\s)[A-Za-z]:/`).MatchString(text)
-		if strings.Contains(text, filepath.ToSlash(dir)+"/") {
-			reads, known = true, true
-			return filepath.SkipAll
+		// Outputs, phony targets and env-dep comments are not evidence about the source.
+		text := strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(string(raw))
+		for _, line := range strings.Split(text, "\n") {
+			_, deps, ok := strings.Cut(line, ": ")
+			if !ok || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			for _, word := range depWord.FindAllString(deps, -1) {
+				src := depPath(strings.ReplaceAll(word, `\ `, " "))
+				if !strings.HasPrefix(src, "/") && !depDrive.MatchString(src) {
+					continue
+				}
+				known = true
+				if strings.HasPrefix(src, prefix) {
+					reads = true
+					return filepath.SkipAll
+				}
+			}
 		}
 		return nil
 	})
@@ -398,6 +436,19 @@ func sealedSigner(step planStep) string {
 func testingPath(id string) string { return p("state", "testing", id+".json") }
 func testsLock(id string) string   { return p("jobs", id, "tests.lock") }
 
+// Mark the outputs while trim is excluded. A job stopped while waiting
+// must return before creating a folder, syncing sources or starting setup.
+func markWorkspaceUsed(job M, base, target string) string {
+	retention := &OsLock{path: workspaceRetentionLock()}
+	if why := takeJobLock(retention, job, "the workspace retention lock", 100*time.Millisecond); why != "" {
+		return why
+	}
+	defer retention.release()
+	_ = os.MkdirAll(target, 0o755)
+	used(filepath.Join(target, ".gate-last-built.json"), base)
+	return ""
+}
+
 // execute runs one job. giveBack returns the broker to the next job; it is
 // called before the job's tests run.
 func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
@@ -456,13 +507,8 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	// gate trim removes build folders nobody has used for weeks, under its lock, after seeing no job. A job
 	// that was started just after it looked waits here until it is done, and marks its own folder as used:
 	// trim does not take a folder away under a build (the review of 9c854ca, 1.4).
-	for retention := (&OsLock{path: workspaceRetentionLock()}); ; time.Sleep(100 * time.Millisecond) {
-		if retention.acquire() {
-			_ = os.MkdirAll(target, 0o755)
-			used(filepath.Join(target, ".gate-last-built.json"), base)
-			retention.release()
-			break
-		}
+	if why := markWorkspaceUsed(job, base, target); why != "" {
+		return refuse(why)
 	}
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.

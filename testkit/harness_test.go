@@ -398,29 +398,47 @@ func (r *Rig) Run(to string, args ...string) (int, M) {
 }
 func (r *Rig) Wait(reply M) []M {
 	r.T.Helper()
-	jobs := Rows(reply["jobs"])
-	if len(jobs) == 0 {
+	var ids []string
+	for _, job := range Rows(reply["jobs"]) {
+		ids = append(ids, Text(job, "job"))
+	}
+	return r.waitJobs(ids...)
+}
+
+func (r *Rig) waitJobs(ids ...string) []M {
+	r.T.Helper()
+	if len(ids) == 0 {
 		return nil
 	}
 	args := []string{"wait"}
-	for _, j := range jobs {
-		args = append(args, Text(j, "job"))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		Assert(r.T, id != "" && !seen[id], "missing or duplicate job in %v", ids)
+		seen[id] = true
+		args = append(args, id)
 	}
 	args = append(args, "--timeout", "30")
-	_, out, stderr := r.Exec(args...)
+	code, out, stderr := r.Exec(args...)
+	Assert(r.T, code == 0 || code == 1, "gate wait %v: exit=%d\n%s%s", ids, code, out, stderr)
+	want := 0
 	var results []M
-	for _, j := range jobs {
-		path := filepath.Join(r.Home, "jobs", Text(j, "job"), "result.json")
+	for _, id := range ids {
+		path := filepath.Join(r.Home, "jobs", id, "result.json")
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			r.T.Fatalf("terminal result missing for %s: %v\n%s\n%s", Text(j, "job"), err, out, stderr)
+			r.T.Fatalf("terminal result missing for %s: %v\n%s\n%s", id, err, out, stderr)
 		}
 		var row M
 		if err := json.Unmarshal(raw, &row); err != nil {
 			r.T.Fatal(err)
 		}
+		Assert(r.T, Text(row, "job") == id && Text(row, "status") != "", "invalid result for %s: %v", id, row)
+		if Text(row, "status") != "pass" {
+			want = 1
+		}
 		results = append(results, row)
 	}
+	Assert(r.T, code == want, "gate wait %v: exit=%d, want %d from terminal results %v\n%s%s", ids, code, want, results, out, stderr)
 	return results
 }
 func (r *Rig) StartServices() { r.T.Helper(); r.StartOnly("serve", "broker") }

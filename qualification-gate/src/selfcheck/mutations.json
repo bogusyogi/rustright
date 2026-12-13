@@ -2358,8 +2358,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\tif retention.acquire() {",
-    "new": "\t\tif retention.acquire() || true {"
+    "old": "\t\theld := lock.acquire()",
+    "new": "\t\theld := lock.acquire() || lock.path == workspaceRetentionLock()"
    }
   ],
   "where": "e2e",

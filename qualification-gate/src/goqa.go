@@ -72,7 +72,9 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 		return []M{{"status": "fail", "reason": "could not copy the commit for Go QA: " + err.Error()}}
 	}
 	defer os.Remove(src + ".index")
-	base := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly", "GOWORK", "off", "GOPROXY", "off", "GATE_COMMIT", sha)
+	// Go hashes the package directory unless -trimpath replaces it with module identity.
+	// Keep the request copies private and let Go reuse the compiled packages across them.
+	base := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly -trimpath", "GOWORK", "off", "GOPROXY", "off", "GATE_COMMIT", sha)
 	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
 		if value := os.Getenv(key); value != "" {
 			base[key] = value

@@ -123,11 +123,7 @@ func tamperDurableRecords(t *testing.T, r *Rig, floorFile string, pinBytes []byt
 		t.Helper()
 		raw, _ := json.Marshal(job)
 		Assert(t, os.WriteFile(filepath.Join(r.Home, "queue", id+".json"), raw, 0o644) == nil, "cannot write the forged queue record")
-		r.Exec("wait", id, "--timeout", "30")
-		var result M
-		raw, err := os.ReadFile(filepath.Join(r.Home, "jobs", id, "result.json"))
-		Assert(t, err == nil && json.Unmarshal(raw, &result) == nil, "forged job %s has no terminal result: %v", id, err)
-		return result
+		return r.waitJobs(id)[0]
 	}
 	queuedPaused := func(t *testing.T) M { // serve takes and queues the request; nothing dispatches it yet
 		t.Helper()
