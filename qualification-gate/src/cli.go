@@ -637,7 +637,11 @@ func cmdCI(args []string) int {
 		}
 		return exitFailed
 	}
-	reply := pipelineRun(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""))
+	var qa pendingQA
+	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), &qa)
+	if str(reply, "status") != "queued" {
+		qa.finish(reply)
+	}
 	if wantCI {
 		reply["to"] = "ci"
 	}
@@ -678,6 +682,12 @@ func cmdCI(args []string) int {
 		pending[str(j, "job")] = true
 	}
 	worst := exitOK
+	// This process drives the broker. Never wait for an input before dispatching its job.
+	var qaDone chan []M
+	if qa != nil {
+		qaDone = make(chan []M, 1)
+		go func() { qaDone <- qa() }()
+	}
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	cancelled := false
 	for len(pending) > 0 {
@@ -711,6 +721,9 @@ func cmdCI(args []string) int {
 			continue
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if qaDone != nil && !recordGoQA(reply, <-qaDone) {
+		worst = exitFailed
 	}
 	if cancelled {
 		return final(exitTimeout, "timeout")

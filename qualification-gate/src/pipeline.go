@@ -497,6 +497,13 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 // working tree is never read, so uncommitted changes are simply not part
 // of it.
 func pipelineRun(path, to string, only []string, rev string) M {
+	var qa pendingQA
+	reply := planRequest(path, to, only, rev, &qa)
+	qa.finish(reply)
+	return reply
+}
+
+func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	started := now() // the request's 60 minutes (G16) run from here, Class A included
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
@@ -713,12 +720,12 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	out["status"] = either(len(jobs) > 0, "queued", "pass")
 	release()
 	if len(goWanted) > 0 && stageIndex(to) > stageIndex("check") {
-		results := goQA(repo, sha, cfg, rkey, goWanted, deadline)
-		out["go_qa"] = results
-		for _, r := range results {
-			if r["status"] != "pass" {
-				out["status"] = "fail"
-			}
+		producers := make(map[string]string, len(jobs))
+		for _, job := range jobs {
+			producers[str(job, "workspace")] = str(job, "job")
+		}
+		*qa = func() []M {
+			return goQA(repo, sha, cfg, rkey, goWanted, deadline, producers)
 		}
 	}
 	return out

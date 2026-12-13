@@ -634,7 +634,7 @@ func TestGoQAIsPlainGoTestRunDirectlyAfterClassA(t *testing.T) {
 		return &Workspace{ID: id, Dir: "qa", Kind: "go", Toolchain: strings.TrimSpace(string(version)), Tests: []Step{{Cmd: "go test -count=1 " + pkg}}, Inputs: inputs}
 	}
 	cfg := &Config{Workspaces: []Workspace{{ID: "hosts", Dir: "hosts", B: []Step{{Cmd: "x", Outputs: []string{"host"}}}}}}
-	got := goQA(r.dir, sha, cfg, "rk", []*Workspace{ws("ok", "./pass"), ws("bad", "./fail"), ws("needs", "./pass", WorkspaceInput{"hosts", "host"})}, now()+300)
+	got := goQA(r.dir, sha, cfg, "rk", []*Workspace{ws("ok", "./pass"), ws("bad", "./fail"), ws("needs", "./pass", WorkspaceInput{"hosts", "host"})}, now()+300, nil)
 	if len(got) != 3 || got[0]["status"] != "pass" || got[1]["status"] != "fail" || got[2]["status"] != "fail" ||
 		!strings.Contains(fmt.Sprint(got[2]["reason"]), "has not passed and been stored") {
 		t.Fatalf("Go QA: %v", got)
@@ -645,5 +645,37 @@ func TestGoQAIsPlainGoTestRunDirectlyAfterClassA(t *testing.T) {
 	pipeline := readText("pipeline.go")
 	if !strings.Contains(pipeline, "release()\n\tif len(goWanted) > 0 && stageIndex(to) > stageIndex(\"check\") {") {
 		t.Error("Go QA runs holding the admission lock, or for --to check")
+	}
+}
+
+func TestGoQARequiresTheRequestedProducersPass(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	ws := &Workspace{ID: "qa", Inputs: []WorkspaceInput{{"host", "bundle.bin"}}}
+	queued := map[string]string{"host": "requested-job"}
+	left := func() float64 { return 10 }
+	if why := waitForGoInputs(ws, "rev", nil, left); why != "" {
+		t.Fatal("a cached output goes straight to verification:", why)
+	}
+	if why := waitForGoInputs(ws, "rev", queued, func() float64 { return 0 }); !strings.Contains(why, "deadline") {
+		t.Fatalf("expired request: %q", why)
+	}
+	for _, tc := range []struct {
+		job, workspace, commit, status string
+		ok                             bool
+	}{
+		{"other", "host", "rev", "pass", false},
+		{"requested-job", "other", "rev", "pass", false},
+		{"requested-job", "host", "other", "pass", false},
+		{"requested-job", "host", "rev", "fail", false},
+		{"requested-job", "host", "rev", "cancelled", false},
+		{"requested-job", "host", "rev", "pass", true},
+	} {
+		if err := writeJSON(p("jobs", "requested-job", "result.json"), M{"job": tc.job, "workspace": tc.workspace, "commit": tc.commit, "status": tc.status}); err != nil {
+			t.Fatal(err)
+		}
+		if why := waitForGoInputs(ws, "rev", queued, left); (why == "") != tc.ok {
+			t.Errorf("%+v: %q", tc, why)
+		}
 	}
 }

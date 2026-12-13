@@ -4,14 +4,64 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
+
+// pendingQA belongs to the request, never to the broker queue.
+type pendingQA func() []M
+
+func (qa pendingQA) finish(reply M) {
+	if qa != nil {
+		recordGoQA(reply, qa())
+	}
+}
+
+func recordGoQA(reply M, results []M) bool {
+	reply["go_qa"] = results
+	for _, r := range results {
+		if r["status"] != "pass" {
+			reply["status"] = "fail"
+			return false
+		}
+	}
+	return true
+}
+
+// Only wait for producers actually queued by this request. Cached inputs and
+// producers outside its scope still require verified storage in stageInputs.
+func waitForGoInputs(ws *Workspace, sha string, producers map[string]string, left func() float64) string {
+	for _, input := range ws.Inputs {
+		id := producers[input.Workspace]
+		if id == "" {
+			continue
+		}
+		for {
+			if stopping.Load() {
+				return "inputs: stopped waiting for " + input.Workspace
+			}
+			remaining := left()
+			if remaining <= 0 {
+				return "inputs: deadline passed waiting for " + input.Workspace
+			}
+			if over(id) && !exists(runningFile(id)) && !exists(testingPath(id)) {
+				result := readJSON(p("jobs", id, "result.json"))
+				if str(result, "job") != id || str(result, "workspace") != input.Workspace ||
+					str(result, "commit") != sha || str(result, "status") != "pass" {
+					return fmt.Sprintf("inputs: producer %s job %s did not pass for this commit", input.Workspace, id)
+				}
+				break
+			}
+			time.Sleep(time.Duration(min(remaining, 0.1) * float64(time.Second)))
+		}
+	}
+	return ""
+}
 
 // goQA runs each Go workspace's tests directly once Class A has passed (G20, Adrian, 13 December: "tests don't block
 // compile and are supposed to run outside the comile limts"): plain go test on the exact commit, in a copy of its
 // own, with Go's own build and test cache, and outside the gate's queue, compile lane, budgets and pass cache. Only
-// Class A comes first. Another workspace's stored outputs it takes are staged verified before its tests; one not
-// yet stored refuses that workspace, to be asked again once its producer's job has passed.
-func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline float64) []M {
+// Class A comes first. Verify each required output after its producer finishes.
+func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline float64, producers map[string]string) []M {
 	left := func() float64 { return deadline - now() }
 	run := sha[:12] + "-" + newID() // one copy and one log folder per request: two at once never share either
 	src := p("builds", rkey, "goqa", run)
@@ -28,6 +78,9 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 		env := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly", "GOWORK", "off", "GOPROXY", "off",
 			"GATE_COMMIT", sha, "GATE_WORKSPACE", ws.ID)
 		why := goReady(ws, cwd, env, left())
+		if why == "" {
+			why = waitForGoInputs(ws, sha, producers, left)
+		}
 		if why == "" && len(ws.Inputs) > 0 {
 			_, why = stageInputs(repo, sha, cfg, ws, cwd, rkey, left)
 		}
