@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -460,7 +461,7 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 			defer endLease(lease)
 			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
 			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), func(pid int) {
-				held["root"] = pid
+				held["root"], held["root_started"] = pid, strconv.FormatInt(started(pid), 10)
 				_ = writeJSON(p("leases", lease), held)
 			})
 			got[i] = outcome{code, seconds, timedOut, log}

@@ -49,6 +49,14 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			return nil, err
 		}
 		inputs = digestOf(refs)
+		for _, r := range refs {
+			if r.Sha256 == "" { // an input not yet there keys nothing: its tests run, and only a runner with it staged records them
+				if runner {
+					return nil, fmt.Errorf("input %s of %s is not stored", r.Rel, r.Workspace)
+				}
+				inputs = "missing"
+			}
+		}
 	}
 	last := stageIndex(to)
 	lastBuilt := M{}
@@ -116,6 +124,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
 			// a test's deleted or altered output was answered as stored).
 			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
+			hit = hit && !(class == "test" && extra.Inputs == "missing") // a test whose input is not yet there is never reused
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
@@ -270,26 +279,29 @@ type inputRef struct {
 // bound to the producer's key and its verified raw SHA-256).
 func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error) {
 	var refs []inputRef
+	plans := map[string][]planStep{} // one plan per producer, however many of its outputs are inputs
 	for _, in := range ws.Inputs {
-		var from *Workspace
-		for i := range cfg.Workspaces {
-			if cfg.Workspaces[i].ID == in.Workspace {
-				from = &cfg.Workspaces[i]
-			}
-		}
+		from := cfg.workspace(in.Workspace)
 		if from == nil {
 			return nil, fmt.Errorf("input %s: there is no workspace %s", in.Output, in.Workspace)
 		}
-		steps, err := workspacePlan(repo, sha, cfg, from, "package", false)
-		if err != nil {
-			return nil, err
+		if _, planned := plans[from.ID]; !planned {
+			steps, err := workspacePlan(repo, sha, cfg, from, "package", false)
+			if err != nil {
+				return nil, err
+			}
+			plans[from.ID] = steps
 		}
 		ref := inputRef{Workspace: in.Workspace, Rel: in.Output}
-		for _, step := range steps {
+		for _, step := range plans[from.ID] {
 			if slices.Contains(step.Outputs, in.Output) {
 				ref.Key = step.Key
-				if outputsStored(step.Key, step.Outputs) {
-					ref.Sha256, _, _ = strings.Cut(str(readJSON(sumsFile(step.Key)), in.Output), ":")
+				if cacheGet(step.Key) && outputsStored(step.Key, step.Outputs) { // passed, and stored intact
+					sum := str(readJSON(sumsFile(step.Key)), in.Output)
+					if sum == "" || strings.HasPrefix(sum, "link to ") { // a folder's sums are its files'; a link has none
+						return nil, fmt.Errorf("input %s of %s is a folder or a link: an input is one file", in.Output, in.Workspace)
+					}
+					ref.Sha256, _, _ = strings.Cut(sum, ":")
 				}
 			}
 		}

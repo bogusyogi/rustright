@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -488,7 +489,22 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if !isDir(cwd) {
 		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 	}
+	// Another workspace's stored outputs, verified, before this job is planned: its tests are keyed on exactly what
+	// was staged, never on an input not yet there (Gate boss's review of e1191cce).
+	staged := ""
+	if len(ws.Inputs) > 0 {
+		refs, why := stageInputs(repo, sha, cfg, ws, cwd, str(job, "repo_key"), func() float64 { return capFor(job, ws) })
+		if why != "" {
+			return failNow(why)
+		}
+		staged = digestOf(refs)
+	}
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
+	for _, step := range steps { // the tests are keyed on exactly the inputs staged, or nothing runs
+		if step.Class == "test" && step.Extra.Inputs != staged {
+			return failNow("an input changed between its copy and the plan: nothing was built")
+		}
+	}
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}
@@ -537,11 +553,6 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			if entry["status"] == "pass" {
 				noteSync(base, nil, false)
 			}
-		}
-	}
-	if len(ws.Inputs) > 0 && !failed { // another workspace's stored outputs, verified, before any step of this one
-		if why := stageInputs(repo, sha, cfg, ws, cwd, str(job, "repo_key"), func() float64 { return capFor(job, ws) }); why != "" {
-			report, failed = append(report, M{"name": "inputs", "status": "fail", "reason": "input", "tail": why}), true
 		}
 	}
 	// The lease is what lets the compiler stand-in compile. It exists only
@@ -645,61 +656,78 @@ func capFor(job M, ws *Workspace) float64 {
 
 // stageInputs copies a workspace's inputs into <cwd>/.gate-inputs/<workspace>/<rel>, read-only, each checked against
 // the SHA-256 stored when its producer passed, with .gate-inputs/manifest.json (rightkit.gate-inputs/1, agreed
-// with RightKit 13 December); no path reaches the steps any other way. While a job of the producer for this commit
-// is queued or running it waits, within the request's time; an input still not stored, or not what was stored,
-// fails the job before any step. Says why, or "".
-func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) string {
+// with RightKit 13 December); no path reaches the steps any other way. While a job of a producer for this commit is
+// queued or running it waits, within the request's time, reading the queue only; then it resolves the inputs once.
+// An input not passed and stored, or not what was stored, fails the job before it is planned. The folder must be
+// the gate's: not in the commit, and no link or junction. Gives the staged inputs, or why not.
+func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) ([]inputRef, string) {
+	for _, in := range ws.Inputs {
+		for jobPending(rkey, in.Workspace, sha) && left() > 0 {
+			time.Sleep(5 * time.Second) // the queue only, nothing hashed
+		}
+	}
 	refs, err := inputRefs(repo, sha, cfg, ws)
-	for err == nil && left() > 0 {
-		missing := ""
-		for _, r := range refs {
-			if r.Sha256 == "" {
-				missing = r.Workspace
-			}
-		}
-		if missing == "" || !jobPending(rkey, missing, sha) {
-			break
-		}
-		time.Sleep(time.Second)
-		refs, err = inputRefs(repo, sha, cfg, ws)
-	}
 	if err != nil {
-		return "inputs: " + err.Error()
+		return nil, "inputs: " + err.Error()
 	}
-	root := filepath.Join(cwd, ".gate-inputs")
-	_ = filepath.Walk(root, func(path string, _ os.FileInfo, _ error) error { _ = os.Chmod(path, 0o755); return nil })
-	if err := os.RemoveAll(root); err != nil {
-		return "inputs: the last job's copies could not be removed: " + err.Error()
+	root, at := filepath.Join(cwd, ".gate-inputs"), strings.TrimSuffix(cwd, filepath.FromSlash(ws.Dir))
+	for _, part := range append(strings.Split(path.Clean(ws.Dir), "/"), ".gate-inputs") { // the folder and every folder to it
+		if at = filepath.Join(at, part); part == "." {
+			continue
+		} else if info, err := os.Lstat(at); err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return nil, "inputs: " + at + " is a link or junction: inputs are staged only in the gate's own folder"
+		}
+	}
+	if tracked, _ := gitRun(repo, nil, "", "ls-tree", "--name-only", sha, "--", path.Join(ws.Dir, ".gate-inputs")); strings.TrimSpace(tracked) != "" {
+		return nil, "inputs: the commit has a .gate-inputs of its own in " + ws.Dir + ", the gate's folder for inputs"
+	} else if info, err := os.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0) {
+		return nil, "inputs: " + root + " is a link, junction or file, not the gate's folder"
+	}
+	if err := filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return either(err != nil, err, fmt.Errorf("%s is a link or junction", at))
+		}
+		return os.Chmod(at, 0o755) // the last job's read-only copies, so they can be removed
+	}); err != nil && !os.IsNotExist(err) {
+		return nil, "inputs: " + err.Error()
+	} else if err := os.RemoveAll(root); err != nil {
+		return nil, "inputs: the last job's copies could not be removed: " + err.Error()
 	}
 	entries := []M{}
 	for _, r := range refs {
 		dst := filepath.Join(root, r.Workspace, filepath.FromSlash(r.Rel))
 		if r.Sha256 == "" {
-			return fmt.Sprintf("input %s of %s is not stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
+			return nil, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
 		} else if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "inputs: " + err.Error()
+			return nil, "inputs: " + err.Error()
 		} else if err := copyFile(p("artifacts", r.Key, filepath.FromSlash(r.Rel)), dst); err != nil {
-			return "inputs: " + err.Error()
+			return nil, "inputs: " + err.Error()
 		} else if fileDigest(dst) != r.Sha256 {
-			return fmt.Sprintf("input %s of %s is not what was stored (sha256 %s)", r.Rel, r.Workspace, r.Sha256)
+			return nil, fmt.Sprintf("input %s of %s is not what was stored (sha256 %s)", r.Rel, r.Workspace, r.Sha256)
+		} else if err := os.Chmod(dst, 0o555); err != nil {
+			return nil, "inputs: " + err.Error()
 		}
-		_ = os.Chmod(dst, 0o555)
 		entries = append(entries, M{"workspace": r.Workspace, "rel": r.Rel, "sha256": r.Sha256})
 	}
 	if err := writeJSON(filepath.Join(root, "manifest.json"), M{"schema": "rightkit.gate-inputs/1", "commit": sha, "entries": entries}); err != nil {
-		return "inputs: " + err.Error()
+		return nil, "inputs: " + err.Error()
 	}
-	return ""
+	return refs, ""
 }
 
-// jobPending says whether a job of that workspace, for that commit, is queued or running.
+// jobPending says whether a job of that workspace, for that commit, is queued or running: the queue and the running
+// lane only, never the history of jobs.
 func jobPending(rkey, wsID, sha string) bool {
-	queued, _ := filepath.Glob(p("queue", "*.json"))
-	started, _ := filepath.Glob(p("jobs", "*", "job.json"))
-	for _, path := range append(queued, started...) {
-		job := readJSON(path)
-		if str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "commit") == sha &&
-			(strings.HasPrefix(path, p("queue")) || !isFile(filepath.Join(filepath.Dir(path), "result.json"))) {
+	var paths []string
+	for _, id := range namesIn(p("queue"), ".json") {
+		paths = append(paths, p("queue", id+".json"))
+	}
+	for _, id := range namesIn(p("state", "running"), ".json") {
+		paths = append(paths, p("jobs", id, "job.json"))
+	}
+	for _, at := range paths {
+		job := readJSON(at)
+		if str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "commit") == sha {
 			return true
 		}
 	}
@@ -831,7 +859,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), func(pid int) {
 				if bound != nil {
-					bound["root"] = pid
+					bound["root"], bound["root_started"] = pid, strconv.FormatInt(started(pid), 10)
 					_ = writeJSON(p("leases", lease), bound)
 				}
 				if notePid != nil {

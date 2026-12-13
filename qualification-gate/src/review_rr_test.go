@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -342,7 +343,8 @@ func leaseFor(t *testing.T, kind string) {
 	case "foreign":
 		kind, root = "check", 2147480000 // no process: this one is inside no such tree
 	}
-	if err := writeJSON(p("leases", name), M{"job": "t", "stage": kind, "ops": []string{kind}, "root": root}); err != nil {
+	if err := writeJSON(p("leases", name), M{"job": "t", "stage": kind, "ops": []string{kind}, "root": root,
+		"root_started": strconv.FormatInt(started(root), 10)}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -481,6 +483,89 @@ func TestAWorkspacesInputsAreOutputsAnotherDeclares(t *testing.T) {
 		_, err := parseConfig(`{"checks": [`+standardCheck+`], "workspaces": [`+hosts+`, `+ws+`]}`, "gate.json")
 		if (err == nil) != ok {
 			t.Errorf("%s: %v, want accepted %v", ws, err, ok)
+		}
+	}
+}
+
+// Gate boss's review of e1191cce: a job's inputs are staged, verified, before the job is planned, and its tests are
+// keyed on exactly what was staged; an input not yet stored never keys a test that could be reused or recorded.
+func TestInputsAreStagedBeforeThePlanAndBindItsTests(t *testing.T) {
+	broker, pipeline := readText("broker.go"), readText("pipeline.go")
+	stage, plan := strings.Index(broker, "stageInputs(repo, sha"), strings.Index(broker, "workspacePlan(repo, sha, cfg, ws, to, true)")
+	if stage < 0 || plan < 0 || stage > plan {
+		t.Fatal("execute plans before its inputs are staged")
+	}
+	if !strings.Contains(broker[plan:], `step.Class == "test" && step.Extra.Inputs != staged`) {
+		t.Error("execute does not bind its tests to the inputs it staged")
+	}
+	for _, want := range []string{`inputs = "missing"`, `hit = hit && !(class == "test" && extra.Inputs == "missing")`,
+		`cacheGet(step.Key) && outputsStored(step.Key, step.Outputs)`} {
+		if !strings.Contains(pipeline, want) {
+			t.Errorf("pipeline.go lost %q", want)
+		}
+	}
+}
+
+// A producer's job counts as pending only while it is queued or running, never from the history of jobs.
+func TestAProducerIsPendingOnlyWhileQueuedOrRunning(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	job := M{"repo_key": "r", "workspace": "qa-hosts", "commit": "c"}
+	writeJSON(p("jobs", "done", "job.json"), job)
+	if jobPending("r", "qa-hosts", "c") {
+		t.Fatal("a finished job was taken as pending")
+	}
+	writeJSON(p("queue", "q.json"), job)
+	if !jobPending("r", "qa-hosts", "c") || jobPending("r", "qa-hosts", "other") {
+		t.Fatal("a queued job of the producer was not, or another commit's was, taken as pending")
+	}
+	os.Remove(p("queue", "q.json"))
+	writeJSON(p("jobs", "run", "job.json"), job)
+	writeJSON(p("state", "running", "run.json"), M{})
+	if !jobPending("r", "qa-hosts", "c") {
+		t.Fatal("a running job of the producer was not taken as pending")
+	}
+}
+
+// The independent Oracle on e1191cce: a lease names its process by id and start, so an id given again to another
+// process once the step's ended is refused; a Go workspace's pass is keyed on the go and the stand-in it ran with,
+// so a cached one never answers for another; an input is one stored file, never a folder read as "not stored".
+func TestALeaseNamesItsProcessByStartAndGoByIdentity(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	name := randomHex(16)
+	t.Setenv("GATE_LEASE", name)
+	_ = writeJSON(p("leases", name), M{"job": "t", "stage": "check", "ops": []string{"check"}, "root": os.Getpid(), "root_started": "1"})
+	if _, why := liveLease("check"); !inSession(os.Getpid()) && !strings.Contains(why, "has ended") {
+		t.Fatalf("a lease whose process ended was taken by the process given its id: %q", why)
+	}
+	config, pipeline := readText("config.go"), readText("pipeline.go")
+	if !strings.Contains(config, `ctx.Go = []string{ws.Toolchain`) || !strings.Contains(config, `fileDigest(gotoolInstalled())`) {
+		t.Error("a Go workspace's key lost the go or the stand-in it ran with")
+	}
+	if !strings.Contains(pipeline, `is a folder or a link: an input is one file`) {
+		t.Error("a folder input is no longer refused as one")
+	}
+}
+
+// Gate boss, 13 December: RightKit's qa/journeys-go needs only qa/go of the same commit, which needs nothing, and so
+// has no go.sum. Such a workspace is built; a replacement outside the commit, or any module not a folder of it
+// without a go.sum, is refused before anything runs.
+func TestAGoWorkspaceNeedingOnlyItsOwnCommitNeedsNoSum(t *testing.T) {
+	r := newRepo(t)
+	r.write("qa/go/go.mod", "module github.com/x/qa/go\n\ngo 1.24\n")
+	r.write("qa/far/go.mod", "module github.com/x/far\n\ngo 1.24\n\nrequire golang.org/x/text v0.1.0\n")
+	sha := r.commit()
+	for mod, ok := range map[string]bool{
+		"module j\n\ngo 1.24\n": true,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ../../qa/go\n":                          true,
+		"module j\n\nrequire (\n\tgithub.com/x/qa/go v0.0.0 // local\n)\n\nreplace (\n\tgithub.com/x/qa/go => ../../qa/go\n)\n": true,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n":                                                                       false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ../../../outside\n":                     false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => /abs/qa/go\n":                           false,
+		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ../../qa/none\n":                        false,
+		"module j\n\nrequire github.com/x/far v0.0.0\n\nreplace github.com/x/far => ../../qa/far\n":                             false,
+	} {
+		if why := goLocalOnly(r.dir, sha, "app/j", mod); (why == "") != ok {
+			t.Errorf("%q: %q, want accepted %v", mod, why, ok)
 		}
 	}
 }

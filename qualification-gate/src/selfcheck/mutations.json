@@ -1259,8 +1259,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\textra.Builds = digestOf(builds)",
-    "new": "\t\t\t_ = builds"
+    "old": "\t\t\textra.Builds, extra.Inputs = digestOf(builds), inputs",
+    "new": "\t\t\textra.Inputs = inputs"
    }
   ],
   "where": "e2e",
@@ -2086,8 +2086,8 @@
   "file": "run.go",
   "changes": [
    {
-    "old": "\tif w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one\n\t\tfmt.Fprintln(out, \"not plain words: this command is run without a shell, and is not run at all\")\n\t\treturn 127, since(), false\n\t} else if direct {",
-    "new": "\tif w := words(cmd); direct && w != nil {"
+    "old": "\t} else if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one\n\t\tfmt.Fprintln(out, \"not plain words: this command is run without a shell, and is not run at all\")\n\t\treturn 127, since(), false\n\t} else if direct {",
+    "new": "\t} else if w := words(cmd); direct && w != nil {"
    }
   ],
   "where": "unit",
@@ -3591,5 +3591,35 @@
    "TestGoToolsCompileAndLinkOnlyUnderALease"
   ],
   "expect": "with lease \"\": refused false, want true"
+ },
+ {
+  "name": "a-lease-taken-by-a-reused-process-id",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tcase !inSession(int(root)) && (started(int(root)) == 0 || str(lease, \"root_started\") != strconv.FormatInt(started(int(root)), 10)):",
+    "new": "\tcase false:"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestALeaseNamesItsProcessByStartAndGoByIdentity"
+  ],
+  "expect": "a lease whose process ended was taken"
+ },
+ {
+  "name": "a-go-replacement-outside-the-commit",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif filepath.IsAbs(to) || strings.HasPrefix(to, \"/\") || folder == \"..\" || strings.HasPrefix(folder, \"../\") {",
+    "new": "\t\tif false {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAGoWorkspaceNeedingOnlyItsOwnCommitNeedsNoSum"
+  ],
+  "expect": "want accepted false"
  }
 ]

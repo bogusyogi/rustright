@@ -638,7 +638,7 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 	name := newLease("job1")
 	t.Setenv("GATE_LEASE", name)
 	bound := setLease(name, M{"id": "job1", "workspace": "ws", "commit": "c"}, planStep{Class: "build"})
-	bound["root"] = os.Getpid() // this test stands for the step's command
+	bound["root"], bound["root_started"] = os.Getpid(), strconv.FormatInt(started(os.Getpid()), 10) // this test stands for the step's command
 	_ = writeJSON(p("leases", name), bound)
 	if lease, why := liveLease("compile"); why != "" || str(lease, "stage") != "build" {
 		t.Fatalf("the step itself was refused: %s", why)
@@ -655,7 +655,7 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 	// A signing step's lease signs and does not compile. This test stands
 	// for `gate authorize`; the process that started it, for the signer.
 	bound = setLease(name, M{"id": "job1"}, planStep{Class: "package", Signs: []string{"/x", "y"}})
-	bound["root"] = os.Getppid()
+	bound["root"], bound["root_started"] = os.Getppid(), strconv.FormatInt(started(os.Getppid()), 10)
 	_ = writeJSON(p("leases", name), bound)
 	if _, why := liveLease("sign"); why != "" {
 		t.Fatalf("the signing step was refused: %s", why)
@@ -667,7 +667,7 @@ func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
 		if _, why := liveLease("sign"); !strings.Contains(why, "only the sealed signing program") {
 			t.Fatalf("a process the signer started was let sign: %q", why)
 		}
-		bound["root"] = os.Getppid()
+		bound["root"], bound["root_started"] = os.Getppid(), strconv.FormatInt(started(os.Getppid()), 10)
 		_ = writeJSON(p("leases", name), bound)
 	}
 	if _, why := liveLease("compile"); why == "" {

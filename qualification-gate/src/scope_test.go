@@ -148,7 +148,12 @@ func TestScopeSize(t *testing.T) {
 	// 9,230 since 13 December, G16 (Gate boss): a CI run lives no longer than the request that started it; its
 	// record carries that request's original deadline and the service cancels the run, verified as its own, that is
 	// still going then (9,166 to 9,219).
-	const limit = 9230
+	// 9,370 since 13 December, Gate boss's review of e1191cce and its independent Oracle: inputs staged before the
+	// plan and the tests bound to them, a missing one keying nothing, only a passed producer's; the queue alone
+	// polled; the staging folder never the commit's, a link or a junction; a lease's process named by its start;
+	// a Go workspace keyed on its go and its stand-in; a folder input refused; a Go workspace that needs only
+	// folders of its own commit built without a go.sum, a replacement outside the commit refused (9,219 to 9,357).
+	const limit = 9370
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

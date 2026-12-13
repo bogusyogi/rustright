@@ -580,6 +580,7 @@ type Context struct {
 	Repo         string      `json:"repo,omitempty"`
 	Toolchain    []string    `json:"toolchain,omitempty"`
 	Cargo        string      `json:"cargo,omitempty"` // the machine's own Cargo configuration (machineCargo)
+	Go           []string    `json:"go,omitempty"`    // a Go workspace: the go it runs, and Go's door (gate-gotool) by content
 }
 
 // fingerprint is what a command such as `rustc --version` prints, run in
@@ -636,6 +637,12 @@ func (c *Config) context(dir string) Context {
 		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, c.fingerprint(shellCommand(cmd), where, env)})
 	}
 	ctx.Cargo = machineCargo()
+	for i := range c.Workspaces { // a Go workspace's pass holds for the go and the stand-in it ran with, never another
+		if ws := &c.Workspaces[i]; ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
+			ctx.Go = []string{ws.Toolchain, c.fingerprint(exec.Command("go", "env", "GOVERSION", "GOROOT"), where,
+				append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")), fileDigest(gotoolInstalled())}
+		}
+	}
 	for _, name := range c.Env {
 		if value, set := os.LookupEnv(name); set {
 			ctx.Env = append(ctx.Env, []any{name, value})
@@ -944,14 +951,80 @@ func goModules(repo, sha string, cfg *Config) error {
 		mod, ok := readCommitFile(repo, sha, path.Join(ws.Dir, "go.mod"))
 		if !ok {
 			problems = append(problems, "workspace "+ws.ID+": no go.mod in "+ws.Dir)
-		} else if _, sum := readCommitFile(repo, sha, path.Join(ws.Dir, "go.sum")); !sum && regexp.MustCompile(`(?m)^\s*require\b`).MatchString(mod) {
-			problems = append(problems, "workspace "+ws.ID+": go.mod requires modules and there is no go.sum: dependencies are verified, never resolved")
+		} else if why := goLocalOnly(repo, sha, ws.Dir, mod); why != "" {
+			problems = append(problems, "workspace "+ws.ID+": "+why)
 		}
 	}
 	if len(problems) > 0 {
 		return &ConfigError{problems}
 	}
 	return nil
+}
+
+// goDirectives are a go.mod's require or replace entries, in a block or one to a line, each split into its words.
+func goDirectives(mod, verb string) [][]string {
+	var out [][]string
+	block := false
+	for _, line := range strings.Split(mod, "\n") {
+		line, _, _ = strings.Cut(line, "//")
+		f := strings.Fields(line)
+		switch {
+		case block && len(f) == 1 && f[0] == ")":
+			block = false
+		case block && len(f) > 0:
+			out = append(out, f)
+		case len(f) == 2 && f[0] == verb && f[1] == "(":
+			block = true
+		case len(f) > 1 && f[0] == verb:
+			out = append(out, f[1:])
+		}
+	}
+	return out
+}
+
+// goLocalOnly says why a Go workspace's modules are not what the gate builds from, or "". A replacement by a path is
+// a folder of the same commit holding a go.mod, never one outside it. With a go.sum the modules it requires are
+// verified by it; without one, every module the workspace needs, its replacements' own included, must be such a
+// folder of the commit (Gate boss, 13 December: RightKit's journeys-go needs only qa/go, which needs nothing), for
+// Go has nothing to check anything else by. Nothing is resolved.
+func goLocalOnly(repo, sha, dir, mod string) string {
+	local := map[string]string{} // module to the commit's folder that replaces it
+	for _, r := range goDirectives(mod, "replace") {
+		at := slices.Index(r, "=>")
+		if at < 1 || at+1 >= len(r) {
+			return "go.mod has a replace it does not read as one: " + strings.Join(r, " ")
+		}
+		to := r[at+1]
+		if !strings.HasPrefix(to, "./") && !strings.HasPrefix(to, "../") && !filepath.IsAbs(to) && !strings.HasPrefix(to, "/") {
+			continue // by another module's version: verified by go.sum like any other
+		}
+		folder := path.Clean(path.Join(dir, filepath.ToSlash(to)))
+		if filepath.IsAbs(to) || strings.HasPrefix(to, "/") || folder == ".." || strings.HasPrefix(folder, "../") {
+			return "go.mod replaces " + r[0] + " with " + to + ", outside the commit: a build sees only the commit"
+		} else if _, ok := readCommitFile(repo, sha, path.Join(folder, "go.mod")); !ok {
+			return "go.mod replaces " + r[0] + " with " + to + ", and the commit has no go.mod there"
+		}
+		local[r[0]] = folder
+	}
+	if _, sum := readCommitFile(repo, sha, path.Join(dir, "go.sum")); sum {
+		return ""
+	}
+	seen, todo := map[string]bool{}, []string{mod}
+	for len(todo) > 0 {
+		next := todo[0]
+		todo = todo[1:]
+		for _, r := range goDirectives(next, "require") {
+			folder, ok := local[r[0]]
+			if !ok {
+				return "go.mod needs " + r[0] + ", not a folder of the commit, and there is no go.sum: dependencies are verified, never resolved"
+			} else if !seen[folder] {
+				seen[folder] = true
+				text, _ := readCommitFile(repo, sha, path.Join(folder, "go.mod"))
+				todo = append(todo, text)
+			}
+		}
+	}
+	return ""
 }
 
 // tomlCode says, for each byte of a TOML line, whether it is outside a string: a basic string with its escapes, or

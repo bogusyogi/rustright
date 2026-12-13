@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -75,6 +76,9 @@ func liveLease(op string) (M, string) {
 		return nil, "no live lease: only a running gate step may ask"
 	case !inTree(int(root)):
 		return nil, "the asker is not inside the process tree of the step this lease was given to"
+	case !inSession(int(root)) && (started(int(root)) == 0 || str(lease, "root_started") != strconv.FormatInt(started(int(root)), 10)):
+		// A process group in use keeps its id; a process id alone is given again once its process ends.
+		return nil, "the process the lease was given to has ended: its id now names another"
 	case !strings.Contains(" "+strings.Join(stringsOf(lease["ops"]), " ")+" ", " "+op+" "):
 		return nil, fmt.Sprintf("the step running now (%s) is not allowed to %s", str(lease, "stage"), op)
 	case op == "sign" && os.Getppid() != int(root):

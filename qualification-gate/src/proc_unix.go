@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const exeSuffix = ""
@@ -66,6 +67,25 @@ var psTable = sync.OnceValue(func() map[int][2]string {
 // to a group of its own session, and cannot join a session, so a process in that group is in the step's tree.
 // One call, where the walk up the tree is a lookup for each step (on macOS, a ps).
 func inSession(root int) bool { return root > 1 && syscall.Getpgrp() == root }
+
+// started is when pid began, as the system tells it (Linux: clock ticks since boot; macOS: ps's lstart), or 0: with
+// the id, it names one process, never a later one given the same id.
+func started(pid int) int64 {
+	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		if i := strings.LastIndex(string(raw), ") "); i >= 0 {
+			if f := strings.Fields(string(raw)[i+2:]); len(f) > 19 {
+				n, _ := strconv.ParseInt(f[19], 10, 64)
+				return n
+			}
+		}
+		return 0
+	}
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if t, perr := time.Parse("Mon Jan _2 15:04:05 2006", strings.TrimSpace(string(out))); err == nil && perr == nil {
+		return t.Unix()
+	}
+	return 0
+}
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { endGroup(c.Process.Pid) }
 
