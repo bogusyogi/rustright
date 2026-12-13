@@ -62,10 +62,7 @@ func waitForGoInputs(ws *Workspace, sha string, producers map[string]string, lef
 	return ""
 }
 
-// goQA runs each Go workspace's tests directly once Class A has passed (G20, Adrian, 13 December: "tests don't block
-// compile and are supposed to run outside the comile limts"): plain go test on the exact commit, in a copy of its
-// own, with Go's own build and test cache, and outside the gate's queue, compile lane, budgets and pass cache. Only
-// Class A comes first. Verify each required output after its producer finishes.
+// G20 runs Go QA on the admitted commit outside the broker, using Go's own caches.
 func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline float64, producers map[string]string) []M {
 	left := func() float64 { return deadline - now() }
 	run := sha[:12] + "-" + newID() // one copy and one log folder per request: two at once never share either
@@ -75,13 +72,16 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 		return []M{{"status": "fail", "reason": "could not copy the commit for Go QA: " + err.Error()}}
 	}
 	defer os.Remove(src + ".index")
+	base := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly", "GOWORK", "off", "GOPROXY", "off", "GATE_COMMIT", sha)
+	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
+		if value := os.Getenv(key); value != "" {
+			base[key] = value
+		}
+	}
 	var out []M
 	for _, ws := range wss {
 		cwd := filepath.Join(src, filepath.FromSlash(ws.Dir))
-		// The machine's own Go caches (the user's GOCACHE and GOMODCACHE, never the gate's); read-only from go.sum,
-		// no network, no go.work, the toolchain installed.
-		env := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly", "GOWORK", "off", "GOPROXY", "off",
-			"GATE_COMMIT", sha, "GATE_WORKSPACE", ws.ID)
+		env := base.with("GATE_WORKSPACE", ws.ID)
 		why := goReady(ws, cwd, env, left())
 		if why == "" {
 			why = waitForGoInputs(ws, sha, producers, left)

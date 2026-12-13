@@ -1,0 +1,116 @@
+{
+  "schema": "rustright.testkit.manifest/1",
+  "journeys": [
+    {
+      "name": "TestCommittedSourceAndClassA",
+      "lane": "process",
+      "contract": "Committed source identity, changed-input selection and Class A admission.",
+      "phases": [
+        "dirty-working-copy-is-not-input",
+        "execute-and-verify-artifacts",
+        "partial-correction",
+        "reject-before-work",
+        "restart-with-new-gate-version",
+        "warm-and-unrelated-commit"
+      ]
+    },
+    {
+      "name": "TestGoQAIndependentAfterClassA",
+      "lane": "process",
+      "contract": "Real Go QA starts after Class A and reports direct test outcomes.",
+      "phases": [
+        "class-a-failure-prevents-go",
+        "go-failure-has-real-failure-status-and-readable-log",
+        "go-finishes-without-the-occupied-build-lane",
+        "go-timeout-remains-timeout"
+      ]
+    },
+    {
+      "name": "TestGoQAProducerIntegrity",
+      "lane": "process",
+      "contract": "Go consumers receive the declared producer output only after verified production.",
+      "phases": [
+        "one-shot/corrupted-producer-output-is-repaired-before-consumption",
+        "one-shot/deleted-producer-output-is-repaired-before-consumption",
+        "resident/corrupted-producer-output-is-repaired-before-consumption",
+        "resident/deleted-producer-output-is-repaired-before-consumption",
+        "one-shot",
+        "resident"
+      ]
+    },
+    {
+      "name": "TestRecoveryFailureRepairAndStatusContract",
+      "lane": "process",
+      "contract": "Failure, repair, reuse and stable status reporting.",
+      "phases": [
+        "failed_admission_never_queues_a_build",
+        "repair_only_the_test_then_reuse_everything",
+        "test_failure_is_one_terminal_answer_and_is_not_cached",
+        "usage_errors_do_no_work"
+      ]
+    },
+    {
+      "name": "TestRecoveryCancellationQueueProgressAndRestart",
+      "lane": "process",
+      "contract": "Cancellation, queue progress, process cleanup and restart.",
+      "phases": [
+        "cancel_ends_descendants_and_the_next_request_progresses",
+        "cancelled_work_is_not_a_cached_pass",
+        "held_step_owns_lane_and_wait_timeout_does_not_cancel",
+        "killed_runner_is_interrupted_its_child_ends_and_queue_moves",
+        "service_restart_keeps_successful_results_without_reexecution",
+        "tests_release_compile_lane_and_receive_budgeted_threads"
+      ]
+    },
+    {
+      "name": "TestEnforcementFloorAdmissionAndTamper",
+      "lane": "process",
+      "contract": "Empty-home refusal, explicit floor admission and tamper rejection.",
+      "phases": [
+        "changed_pinned_policy_refuses_even_with_warm_results",
+        "changed_pinned_policy_restored_without_rebuilding",
+        "changed_pinned_program_refuses_even_with_warm_results",
+        "changed_pinned_program_restored_without_rebuilding",
+        "empty_machine_refuses_before_checks_or_steps",
+        "pinned_program_and_policy_admit_once_then_reuse",
+        "removed_floor_refuses_even_with_warm_results",
+        "removed_floor_restored_without_rebuilding"
+      ]
+    },
+    {
+      "name": "TestEnforcementLeaseAuthority",
+      "lane": "process",
+      "contract": "External processes cannot claim another request's compile authority.",
+      "phases": [
+        "build_cannot_sign_and_expired_lease_cannot_be_reused",
+        "copied_live_lease_cannot_escape_its_process_tree",
+        "no_lease_cannot_authorize_or_forward",
+        "real_child_gets_its_own_compile_authority"
+      ]
+    },
+    {
+      "name": "TestMixedStepSelectionAndArtifactReuse",
+      "lane": "process",
+      "contract": "Frontend, Rust-declared and packaging step selection with independently observed outputs.",
+      "phases": []
+    },
+    {
+      "name": "TestMixedWorkspaceSetupInvalidation",
+      "lane": "process",
+      "contract": "Explicit witness of current workspace setup invalidation behavior.",
+      "phases": []
+    },
+    {
+      "name": "TestNativeFrontendRustInvalidation",
+      "lane": "native",
+      "contract": "Actual Cargo proves frontend-only versus Rust-input invalidation.",
+      "phases": []
+    },
+    {
+      "name": "TestNativeCrossWorkspaceReuse",
+      "lane": "native",
+      "contract": "Actual Cargo proves shared dependencies are reused across workspaces.",
+      "phases": []
+    }
+  ]
+}

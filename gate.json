@@ -19,6 +19,14 @@
         "qualification-gate/src"
       ],
       "cmd": "go vet ./..."
+    },
+    {
+      "id": "go-vet-journeys",
+      "dir": "testkit",
+      "reads": [
+        "testkit"
+      ],
+      "cmd": "go vet ./..."
     }
   ],
   "workspaces": [
@@ -50,6 +58,22 @@
         },
         {
           "cmd": "go test -timeout=45m ./e2e"
+        }
+      ]
+    },
+    {
+      "id": "gate-journeys",
+      "dir": "testkit",
+      "kind": "go",
+      "toolchain": "go1.27.5",
+      "timeout_s": 1200,
+      "reads": [
+        "testkit",
+        "qualification-gate/src"
+      ],
+      "tests": [
+        {
+          "cmd": "go test -count=1 -timeout=15m ."
         }
       ]
     }

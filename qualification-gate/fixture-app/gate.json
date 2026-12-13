@@ -84,7 +84,9 @@
             "Cargo.lock",
             "rust-toolchain.toml",
             "crates",
-            "src-tauri"
+            "src-tauri",
+            "legal/legal-manifest.json",
+            "src/generated/legal-contract.json"
           ],
           "cmd": "cargo build --workspace --release --locked"
         }
