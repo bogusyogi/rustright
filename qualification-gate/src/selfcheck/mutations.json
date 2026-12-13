@@ -3576,5 +3576,20 @@
    "TestIntegrityATestStepsStoredOutputDeletedOrChangedIsNotStored"
   ],
   "expect": "the test step did not run again"
+ },
+ {
+  "name": "a-lane-variable-is-taken-as-class-a",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t_, unchecked := liveLease(\"check\") // a live check lease, and this process inside that check's tree",
+    "new": "\tunchecked := either(os.Getenv(\"GATE_LANE\") == \"check\", \"\", \"no\")"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestGoToolsCompileAndLinkOnlyUnderALease"
+  ],
+  "expect": "with lease \"\": refused false, want true"
  }
 ]

@@ -256,7 +256,8 @@ func gotoolMain(args []string) int {
 	compiles := tool == "compile" || tool == "asm" || tool == "cgo"
 	// Class A's checks are Go programs too (go run ./selfcheck, go vet): in the check lane Go compiles and links
 	// them, but never a test binary, which is built in 'b' under a lease (reviewer 7661585533).
-	inCheck := os.Getenv("GATE_LANE") == "check" && (compiles || tool == "link" && !linksATest(args[1:]))
+	_, unchecked := liveLease("check") // a live check lease, and this process inside that check's tree
+	inCheck := unchecked == "" && (compiles || tool == "link" && !linksATest(args[1:]))
 	if !version && (tool == "link" || compiles) && !leased() && !inCheck {
 		why := fmt.Sprintf("go %s without a lease (lane %q)", tool, os.Getenv("GATE_LANE"))
 		recordRefusal(why)

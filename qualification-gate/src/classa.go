@@ -453,8 +453,16 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 				return
 			}
 			defer giveSlot()
+			// The check's own lease, bound to its process tree once started: what Go's stand-in reads as Class A,
+			// never the lane variable alone, and never a lease to compile, sign or link a test (Gate boss, 13 December).
+			lease, held := randomHex(16), M{"job": "class-a", "stage": "check", "ops": []string{"check"}}
+			_ = writeJSON(p("leases", lease), held)
+			defer endLease(lease)
 			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
-			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, log, min(limit, max(deadline-now(), 0.001)), nil)
+			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), func(pid int) {
+				held["root"] = pid
+				_ = writeJSON(p("leases", lease), held)
+			})
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}

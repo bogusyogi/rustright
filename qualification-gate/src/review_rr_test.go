@@ -329,11 +329,31 @@ func TestAGoWorkspacePinsItsToolchainExactly(t *testing.T) {
 	}
 }
 
-// Go's one door (gate-gotool, -toolexec): with no lease a link is refused but for a check's own program in Class
-// A's check lane, and a compile outside that lane; a version question and a compile for go vet in the check lane are let through to the tool.
+// leaseFor makes GATE_LEASE name a lease of this kind for the test: "" none; "check" or "compile", live and bound to
+// this process's tree; "stale", named but gone; "foreign", a check lease bound to a process this one is not inside.
+func leaseFor(t *testing.T, kind string) {
+	t.Helper()
+	name := randomHex(16)
+	t.Setenv("GATE_LEASE", either(kind == "", "", name))
+	root := os.Getpid()
+	switch kind {
+	case "", "stale":
+		return
+	case "foreign":
+		kind, root = "check", 2147480000 // no process: this one is inside no such tree
+	}
+	if err := writeJSON(p("leases", name), M{"job": "t", "stage": kind, "ops": []string{kind}, "root": root}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Go's one door (gate-gotool, -toolexec), Gate boss 13 December: a compile or link is let through under a running
+// step's compile lease; under a live check lease of Class A, bound to the check's own process tree, a compile and the
+// link of a check's own program (go run) but never a test binary; with no lease, a stale one or one this process is
+// not inside, nothing but a version question or a tool that does not build. The lane variable proves nothing.
 func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_LEASE", "")
+	t.Setenv("GATE_LANE", "check") // claimed by every case: it is not proof of Class A
 	ensureHome()
 	tool := func(name string) string { return filepath.Join(t.TempDir(), name) } // never there: let through fails at exec
 	refusals := func() int {
@@ -341,24 +361,27 @@ func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
 		return strings.Count(string(raw), "without a lease")
 	}
 	for _, c := range []struct {
-		lane, tool string
-		args       []string
-		refused    bool
+		lease, tool string
+		args        []string
+		refused     bool
 	}{
-		{"build", "link", []string{"-o", "x"}, true},
-		{"check", "link", []string{"-o", "pkg.test.exe"}, true},   // a test binary: never in the check lane
-		{"check", "link", []string{"-o", "selfcheck.exe"}, false}, // a check's own program: go run
-		{"setup", "compile", []string{"-p", "main"}, true},
-		{"test", "compile", []string{"-p", "main"}, true},
+		{"", "link", []string{"-o", "selfcheck.exe"}, true},
+		{"", "compile", []string{"-p", "main"}, true},
+		{"", "compile", []string{"-V=full"}, false},
+		{"", "vet", []string{"cfg.json"}, false},
 		{"check", "compile", []string{"-p", "main"}, false},
-		{"build", "compile", []string{"-V=full"}, false},
-		{"build", "vet", []string{"cfg.json"}, false},
+		{"check", "link", []string{"-o", "selfcheck.exe"}, false}, // a check's own program: go run
+		{"check", "link", []string{"-o", "pkg.test.exe"}, true},   // a test binary: never under a check lease
+		{"stale", "compile", []string{"-p", "main"}, true},
+		{"foreign", "compile", []string{"-p", "main"}, true}, // a copied lease name, outside the check's tree
+		{"foreign", "link", []string{"-o", "selfcheck.exe"}, true},
+		{"compile", "link", []string{"-o", "x"}, false}, // a build step's lease
 	} {
-		t.Setenv("GATE_LANE", c.lane)
+		leaseFor(t, c.lease)
 		before := refusals()
 		gotoolMain(append([]string{tool(c.tool)}, c.args...))
 		if got := refusals() > before; got != c.refused {
-			t.Errorf("go %s %v in lane %s: refused %v, want %v", c.tool, c.args, c.lane, got, c.refused)
+			t.Errorf("go %s %v with lease %q: refused %v, want %v", c.tool, c.args, c.lease, got, c.refused)
 		}
 	}
 }
@@ -418,9 +441,9 @@ func TestAClassACheckRunsGoProgramsButBuildsAndTestsNothing(t *testing.T) {
 		}
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_LEASE", "")
 	t.Setenv("GATE_LANE", "check")
 	ensureHome()
+	leaseFor(t, "check") // as Class A runs a check: its own lease, bound to its tree
 	missing := filepath.Join(t.TempDir(), "link")
 	refused := func() bool {
 		raw, _ := os.ReadFile(p("logs", "refused.log"))
