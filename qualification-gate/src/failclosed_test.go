@@ -47,6 +47,35 @@ func TestFingerprintCheckFailsClosed(t *testing.T) {
 	}
 }
 
+func TestClassAGoPin(t *testing.T) {
+	r := newRepo(t)
+	r.write("qa/go.mod", "module qa\n\ngo 1.24\n")
+	sha := r.commit()
+	for _, tc := range []struct {
+		version, cmd string
+		reject       bool
+	}{
+		{"0:go1.27.5\r\nC:\\Go", "go vet ./...", false},
+		{"0:go1.27.50\n/go", "go vet ./...", true},
+		{"1:go1.27.5\n/go", "go vet ./...", true},
+		{"error:could not run", "go vet ./...", true},
+		{"0:go1.25.1\n/go", "go run ./selfcheck", true},
+		{"0:go1.25.1\n/go", "node lint.mjs", false},
+	} {
+		cfg := &Config{
+			Checks:     []Check{{ID: "qa-check", Dir: "qa", Cmd: tc.cmd, Reads: []string{"qa"}}},
+			Workspaces: []Workspace{{ID: "qa", Dir: "qa", Kind: "go", Toolchain: "go1.27.5"}},
+			ctxFor:     map[string]Context{"qa": {Go: []string{"go1.27.5", tc.version, "stand-in"}}},
+		}
+		_, err := planChecks(r.dir, sha, cfg)
+		for _, got := range []error{cfg.checkContext(), err} {
+			if (got != nil) != tc.reject || got != nil && !strings.Contains(got.Error(), "go1.27.5") {
+				t.Errorf("%s, %q: want rejection %v, got %v", tc.cmd, tc.version, tc.reject, got)
+			}
+		}
+	}
+}
+
 func TestSetupFailsWhenDeclaredOutputMissing(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()

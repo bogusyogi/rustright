@@ -686,6 +686,32 @@ func (c *Config) contextOfCheck(check *Check) Context {
 	return ctx
 }
 
+// Check the same local Go fingerprint used for the cache key. A different
+// version must fail before either running a check or reusing its pass.
+func (c *Config) checkGoPins() error {
+	for i := range c.Checks {
+		check := &c.Checks[i]
+		if _, runsGo := checkGoPolicy(check.Cmd); !runsGo {
+			continue
+		}
+		for _, ws := range c.Workspaces {
+			if ws.Kind != "go" || cleanOrDot(ws.Dir) != cleanOrDot(check.Dir) {
+				continue
+			}
+			identity := c.context(check.Dir).Go
+			var version string
+			if len(identity) >= 2 {
+				line, _, _ := strings.Cut(identity[1], "\n")
+				version = strings.TrimSuffix(line, "\r")
+			}
+			if version != "0:"+ws.Toolchain {
+				return fmt.Errorf("check %s: workspace %s pins Go %s, local Go probe returned %q", check.ID, ws.ID, ws.Toolchain, version)
+			}
+		}
+	}
+	return nil
+}
+
 // toolchainDir is a folder of the gate's own that holds the commit's rustup
 // toolchain file nearest to dir, looking from dir up to the root as rustup
 // does, and that file's text: a tool started there is the one a step in dir
@@ -793,7 +819,7 @@ func (c *Config) checkContext() error {
 			}
 		}
 	}
-	return nil
+	return c.checkGoPins()
 }
 
 // cargoPolicy is the owner's rule that only the release profile is ever

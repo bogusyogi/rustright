@@ -164,6 +164,9 @@ func compact(inputs [][2]string) [][2]string {
 }
 
 func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
+	if err := cfg.checkGoPins(); err != nil {
+		return nil, err
+	}
 	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", cfg.context("."))
 	if err != nil {
 		return nil, err
