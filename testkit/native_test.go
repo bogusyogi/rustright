@@ -28,6 +28,7 @@ func TestNativeFrontendRustInvalidation(t *testing.T) {
 	RequireCargo(t)
 	t.Parallel()
 	r := nativeRig(t)
+	r.Write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n") // every app pins its Rust (standard P2); a machine's default stable may be older
 	r.Write("Cargo.toml", "[package]\nname = \"rr_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n")
 	r.Write("Cargo.lock", "version = 4\n\n[[package]]\nname = \"rr_native\"\nversion = \"0.1.0\"\n")
 	r.Write("src/main.rs", "fn main() { println!(\"rust:v1\"); }\n")
@@ -122,6 +123,7 @@ func TestNativeCrossWorkspaceReuse(t *testing.T) {
 	RequireCargo(t)
 	t.Parallel()
 	r := nativeRig(t)
+	r.Write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n") // every app pins its Rust (standard P2); a machine's default stable may be older
 	r.Write("shared/Cargo.toml", "[package]\nname = \"rr_shared\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	r.Write("shared/src/lib.rs", "pub fn value() -> u32 { 7 }\n")
 	var workspaces []any
