@@ -173,7 +173,8 @@ func TestScopeSize(t *testing.T) {
 	// are gone (9,522 to 9,414).
 	// 9,559 since 13 December, G20 completion (9,414 to 9,559). Wait for verified host
 	// outputs, enforce Go version before vet, retain job results & honor the CLI timeout.
-	const limit = 9559
+	// 9,626 since 13 December: plain gate run progress, submission diagnostics and Windows state reads during replacement.
+	const limit = 9626
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
