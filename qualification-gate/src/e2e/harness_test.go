@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -58,15 +59,24 @@ func TestMain(m *testing.M) {
 	gateBin = filepath.Join(binDir, "gate"+exeExt)
 	gateAltBin = filepath.Join(binDir, "gate-alt"+exeExt)
 	testStepBin = filepath.Join(binDir, "teststep"+exeExt)
-	wd, _ := os.Getwd()
-	build(gateBin, srcDir)
-	build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
-	build(testStepBin, wd)
+	if shared := os.Getenv("GATE_E2E_BINS"); shared != "" { // built once by `selfcheck e2e-local` for its parts
+		_ = os.RemoveAll(binDir)
+		binDir = ""
+		gateBin, gateAltBin = filepath.Join(shared, "gate"+exeExt), filepath.Join(shared, "gate-alt"+exeExt)
+		testStepBin = filepath.Join(shared, "teststep"+exeExt)
+	} else {
+		wd, _ := os.Getwd()
+		build(gateBin, srcDir)
+		build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
+		build(testStepBin, wd)
+	}
 
 	// os.Exit skips deferred calls: the programs are removed here, or every run leaves 13 MB behind (775 runs
 	// had left about 10 GB on the cloud machine, 11 December 2026).
 	code := m.Run()
-	_ = os.RemoveAll(binDir)
+	if binDir != "" {
+		_ = os.RemoveAll(binDir)
+	}
 	os.Exit(code)
 }
 
@@ -93,10 +103,11 @@ type envBox struct {
 var alone = func() map[string]bool {
 	names := map[string]bool{}
 	for _, name := range strings.Fields(`
+		TestGoTimeoutAfterHost
 		TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
-		TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps
-		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsShareTheOneAllowance
-		TestOnceAFirstBuildGoesFirstAndTheRestReuseIt TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens`) {
+		TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder
+		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsTakeTurnsInTheOneLane
+		TestOnceTwoFirstBuildsTakeTurnsAndTheSecondReusesTheFirst TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder`) {
 		names[name] = true
 	}
 	return names
@@ -158,6 +169,10 @@ func newBox(t *testing.T) *envBox {
 		delete(b.env, clear)
 	}
 	b.env["GATE_HOME"] = b.home
+	// The compile lane is the user account's (Revision 3, RR-03), found in its cache folder: a test's gate gets a
+	// cache folder of its own, so the tests neither wait for nor hold up the gate installed on the machine. (macOS
+	// finds that folder under HOME, which the tests keep: there they take turns with it.)
+	b.env["LOCALAPPDATA"], b.env["XDG_CACHE_HOME"] = filepath.Join(tmp, "cache"), filepath.Join(tmp, "cache")
 	b.env["CARGO_HOME"] = b.cargoHome
 	b.env["CARGO_NET_OFFLINE"] = "true"
 	b.env["GATE_TEST_LEDGER"] = b.ledger
@@ -166,6 +181,12 @@ func newBox(t *testing.T) *envBox {
 	_ = os.MkdirAll(b.cargoHome, 0o755)
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
+	b.pinFloor("pass") // every machine pins a floor (mandate §6); a test of the floor pins its own
+	// and has built before: each stage has a time on record, so no test's work is never-timed, which runs only
+	// alone (G16); a test of a machine with no record takes them away (b.timed).
+	for _, stage := range []string{"setup", "b", "build", "test", "package"} {
+		b.timed(stage, 1)
+	}
 
 	b.git("init", "-q")
 	b.git("config", "user.email", "e2e@orthic.local")
@@ -247,9 +268,38 @@ func (b *envBox) write(rel, content string) {
 	}
 }
 
+// withStandard is a step list as a migrated app's is: its checks name the machine's standard check first, unless
+// the test wrote its own marker or means a list without one (key "_no_standard").
+func withStandard(cfg any) any {
+	in, ok := cfg.(map[string]any)
+	if !ok {
+		return cfg
+	}
+	m := map[string]any{} // the test's own map is left as it is: it may change a check in it and write it again
+	for k, v := range in {
+		m[k] = v
+	}
+	if _, without := m["_no_standard"]; without {
+		delete(m, "_no_standard")
+		return m
+	}
+	raw, _ := json.Marshal(m["checks"])
+	if strings.Contains(string(raw), `"standard":true`) {
+		return m
+	}
+	checks := []any{map[string]any{"id": "standard", "standard": true}}
+	if list := reflect.ValueOf(m["checks"]); list.Kind() == reflect.Slice {
+		for i := 0; i < list.Len(); i++ {
+			checks = append(checks, list.Index(i).Interface())
+		}
+	}
+	m["checks"] = checks
+	return m
+}
+
 func (b *envBox) writeConfig(cfg any) {
 	b.t.Helper()
-	raw, err := json.MarshalIndent(cfg, "", "  ")
+	raw, err := json.MarshalIndent(withStandard(cfg), "", "  ")
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -265,7 +315,7 @@ func (b *envBox) writeConfig(cfg any) {
 }
 
 // startableWorkflow is a workflow the gate's `--to ci` can start: on request, with its three inputs.
-const startableWorkflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs: {}\n"
+const startableWorkflow = "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n"
 
 func (b *envBox) commit(msg string) string {
 	b.t.Helper()
@@ -384,12 +434,17 @@ func (b *envBox) waitJobs(reply map[string]any) (int, []map[string]any) {
 	}
 	args := append([]string{"wait"}, ids...)
 	args = append(args, "--timeout", "120")
-	code, _, _ := b.gate(args...)
+	begun := time.Now()
+	code, out, errOut := b.gate(args...)
 	var results []map[string]any
 	for _, id := range ids {
 		raw, err := os.ReadFile(filepath.Join(b.home, "jobs", id, "result.json"))
-		if err != nil {
-			b.t.Fatalf("missing result.json for %s: %v", id, err)
+		if err != nil { // say where the job was when the wait gave up: queued, running which step, or gone
+			_, status, statusErr := b.gate("status", id)
+			_, qerr := os.Stat(filepath.Join(b.home, "queue", id+".json"))
+			queued := qerr == nil
+			b.t.Fatalf("no result for %s after %s: the wait exited %d (%s%s); queued=%v; gate status: %s%s",
+				id, time.Since(begun).Round(time.Second), code, strings.TrimSpace(out), strings.TrimSpace(errOut), queued, status, statusErr)
 		}
 		var res map[string]any
 		if err := json.Unmarshal(raw, &res); err != nil {
@@ -431,6 +486,34 @@ func (b *envBox) installMockGH() (binDir, logFile string) {
 	logFile = filepath.Join(binDir, "gh-calls.log")
 	b.env["PATH"] = binDir + string(os.PathListSeparator) + b.env["PATH"]
 	return binDir, logFile
+}
+
+// held is a file the test step `hold` waits on, made now and removed when the test ends however it ends; the test
+// removes it itself to let the step go.
+func (b *envBox) held(path string) string {
+	b.t.Helper()
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+	b.t.Cleanup(func() { _ = os.Remove(path) })
+	return path
+}
+
+// timed records seconds for a stage on this machine (ident ""), or for one step (ident: repo key/workspace/step),
+// as the gate keeps the longest time it has seen; seconds below zero takes the record away.
+func (b *envBox) timed(stage string, seconds float64, ident ...string) {
+	b.t.Helper()
+	key, _ := json.Marshal([]string{strings.TrimSuffix(stage+"/"+strings.Join(ident, ""), "/")})
+	sum := sha256.Sum256(key)
+	path := filepath.Join(b.home, "cache", "times", hex.EncodeToString(sum[:])+".json")
+	if seconds < 0 {
+		_ = os.Remove(path)
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"seconds": %g}`, seconds)), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
 }
 
 // pinFloor pins the test step, run with args, as this machine's standard check (<GATE_HOME>/floor.json).

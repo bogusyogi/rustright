@@ -125,6 +125,13 @@ the local compile passed for it in the same gate run, and it runs the
 commit's own `gate.json`: the checks that ran locally are the checks that run
 in CI.
 
+RightKit alone has an interim GC-T25 exception. Its reviewed `ci.yml` also
+runs checks on pushes to `main`. The four native matrices require dispatch.
+The floor verifies the workflow digest, the main ref, the package identity
+and the operative GC-T25 row. Any workflow change needs review. When the
+interim rule ends, remove the push trigger and this exception together.
+A push never qualifies a release.
+
 **C2. No other workflow compiles on a trigger of its own** (push, pull
 request, schedule). Every compile goes through the gate.
 
@@ -183,6 +190,13 @@ everything built from it recompiles on every commit, under the gate as under
 plain Cargo. A version comes from `Cargo.toml`; a binary is tied to its commit
 by the gate's job result, which names the commit.
 
+RightKit G35 reviewed one host identity lookup in
+`crates/rightkit-context-runtime/build.rs`. It requires an explicit
+`RIGHTKIT_CONTEXT_ENGINE_ROOT`. Without that opt-in, it does not read Git.
+Both the floor and the committed `ci/build-script-scope.json` must agree on
+the exact script digest. A different script or an edited digest in the ledger
+cannot grant itself this exception.
+
 **B2. A build script watches only files of its own package and writes only
 into `OUT_DIR`.** A file generated into the source changes the commit, and the
 step fails for editing it. It downloads nothing, and it watches no path the
@@ -202,7 +216,9 @@ folder, never elsewhere in the build folder or the repository.**
 **R3. Nothing names `target/release`.** The gate builds in its own folder; a
 script finds what was built through `CARGO_TARGET_DIR` or the step's outputs.
 Documents (`docs/`) and tests, where the words are a record or an assertion,
-are not held to it.
+are not held to it. A fallback to the literal directory is a lookup even
+when the line also mentions a target variable. G7's own diagnostic may
+quote the forbidden path without exempting another lookup on the line.
 
 **R2. What a check can find is found by a check** (G13, D1): `cargo fmt
 --check` and the lint and audit rules the app needs run as checks, before any

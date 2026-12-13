@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,18 +22,20 @@ var (
 // many checks at once as the core budget. It is a count of its own, beside the
 // broker's count of compiles, so for the length of a Class A run checks and
 // compiles can together pass the budget. Checks are short and come before a
-// request's builds; the overlap is with other requests' builds.
-func takeSlot() {
-	for {
+// request's builds; the overlap is with other requests' builds. The wait ends at
+// the request's deadline (G16, reviewer O24): false, and no slot, if it came first.
+func takeSlot(deadline float64) bool {
+	for now() < deadline {
 		slotMu.Lock()
 		if slotActive < budgetNow() {
 			slotActive++
 			slotMu.Unlock()
-			return
+			return true
 		}
 		slotMu.Unlock()
 		time.Sleep(50 * time.Millisecond)
 	}
+	return false
 }
 
 func giveSlot() {
@@ -161,6 +164,9 @@ func compact(inputs [][2]string) [][2]string {
 }
 
 func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
+	if err := cfg.checkGoPins(); err != nil {
+		return nil, err
+	}
 	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", cfg.context("."))
 	if err != nil {
 		return nil, err
@@ -194,7 +200,14 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	for i := range cfg.Checks {
 		check := &cfg.Checks[i]
 		item := &planItem{check: check,
-			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.context(check.Dir)}}
+			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
+		if check.Standard {
+			// RightKit also checks the source repository's identity. Never share admission by tree alone.
+			origin, _ := gitLine(repo, "config", "--get", "remote.origin.url")
+			branch, _ := gitLine(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+			identity := digestOf([]string{realPath(repo), sha, origin, branch})
+			item.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{"floor", digestOf(check.Pins)}, {"source", identity}}}}
+		}
 		if len(check.Files) > 0 {
 			listKey := strings.Join(check.Reads, "\x00")
 			all, listed := listings[listKey]
@@ -235,6 +248,9 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	}
 	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.context(".")) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
+			if item.check.Standard { // which the standard check never stands on: it runs in a copy of its own
+				continue
+			}
 			item.hit, item.todo = false, nil
 			for _, pair := range item.listed {
 				item.todo = append(item.todo, pair[0])
@@ -395,7 +411,8 @@ type outcome struct {
 	logPath  string
 }
 
-func runCheck(src string, item *planItem, logDir string, env Env) outcome {
+// deadline is the request's (G16): a check is never given more time than is left of it.
+func runCheck(src string, item *planItem, logDir string, env Env, deadline float64) outcome {
 	check := item.check
 	logPath := filepath.Join(logDir, check.ID+".log")
 	remove(logPath)
@@ -435,10 +452,25 @@ func runCheck(src string, item *planItem, logDir string, env Env) outcome {
 		wg.Add(1)
 		go func(i int, cmd string) {
 			defer wg.Done()
-			takeSlot()
-			defer giveSlot()
 			log := either(len(cmds) == 1, logPath, fmt.Sprintf("%s.%d", logPath, i+1))
-			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env, log, float64(check.TimeoutS), nil)
+			// Work whose request is out of time is not started after waiting for a slot, and is never given time past
+			// its deadline (G16, reviewer O24).
+			if !takeSlot(deadline) {
+				_ = os.WriteFile(log, []byte("not run: the request's deadline passed while it waited for a place\n"), 0o644)
+				got[i] = outcome{124, 0, true, log}
+				return
+			}
+			defer giveSlot()
+			// The check's own lease, bound to its process tree once started: what Go's stand-in reads as Class A,
+			// never the lane variable alone, and never a lease to compile, sign or link a test (Gate boss, 13 December).
+			lease, held := randomHex(16), M{"job": "class-a", "stage": "check", "ops": []string{"check"}}
+			_ = writeJSON(p("leases", lease), held)
+			defer endLease(lease)
+			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
+			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), func(pid int) {
+				held["root"], held["root_started"] = pid, strconv.FormatInt(started(pid), 10)
+				_ = writeJSON(p("leases", lease), held)
+			})
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}
@@ -482,7 +514,7 @@ func setOf(names []string) map[string]bool {
 
 // classARun runs every check that is not already satisfied, against the
 // committed files.
-func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
+func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (M, error) {
 	started := time.Now()
 	planned, err := planChecks(repo, sha, cfg)
 	if err != nil {
@@ -499,8 +531,11 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 	}
 	setupReport, ran, setupOK := []M{}, 0, true
 	base := p("builds", rkey)
-	src := filepath.Join(base, "check-src")
-	index := filepath.Join(base, "check-index")
+	// Admission's standard check has a copy of its own: sharing the checks' copy, it ran on what the app's setup
+	// left there and, syncing a new commit, removed it.
+	copyOf := either(cfg.copyOf == "", "check", cfg.copyOf)
+	src := filepath.Join(base, copyOf+"-src")
+	index := filepath.Join(base, copyOf+"-index")
 	var env Env
 	var bp *blueprintItem
 	if cfg.Blueprint != nil {
@@ -510,20 +545,23 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
 		ctx := cfg.context(".")
-		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, "check-setup"), ".", "checks")); err != nil {
+		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, copyOf+"-setup"), ".", "checks")); err != nil {
 			return nil, err
 		}
 		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
-		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check")
+		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
+		if copyOf == "standard" {
+			env["GATE_SOURCE_REPO"] = repo
+		}
 		// With the stand-in in place and no lease, a check that tries to
 		// compile Rust is refused: Class A must compile nothing.
 		if wrapper := standinPath(); wrapper != "" {
 			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 		}
-		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, "check-setup"),
-			env.with("GATE_LANE", "setup"), logDir, stepTimeoutS, "checks", ctx, nil,
+		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, copyOf+"-setup"),
+			env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", ctx, nil,
 			func() string { return setupCopyProblem(repo, sha, src, index) })
 	}
 	differs := func() []string {
@@ -546,7 +584,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 			wg.Add(1)
 			go func(i int, item *planItem) {
 				defer wg.Done()
-				outcomes[i] = runCheck(src, item, logDir, env)
+				outcomes[i] = runCheck(src, item, logDir, env, deadline)
 			}(i, item)
 		}
 		wg.Wait()
@@ -576,20 +614,20 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string) (M, error) {
 				entry["files"] = fmt.Sprintf("%d of %d", len(item.todo), len(item.listed))
 				done, known := readFileRecord(item.slot)
 				if !known {
-					entry["why"] = whyMissed("files", check.ID, check.Cmd, compact(item.others), item.extra)
+					entry["why"] = whyMissed("files", rkey+"/"+check.ID, check.Cmd, compact(item.others), item.extra)
 				}
 				if passed {
 					for _, pair := range item.listed {
 						done.add(pair[0], pair[1])
 					}
 					_ = writeJSON(filesPath(item.slot), done)
-					cacheNote("files", check.ID, check.Cmd, compact(item.others), item.extra)
+					cacheNote("files", rkey+"/"+check.ID, check.Cmd, compact(item.others), item.extra, got.seconds)
 				}
 			} else {
 				pinned := strings.Join(append([]string{check.Cmd}, check.Pins...), "\x00") // a changed pin is a changed command
-				entry["why"] = whyMissed("check", check.ID, pinned, item.inputs, item.extra)
+				entry["why"] = whyMissed("check", rkey+"/"+check.ID, pinned, item.inputs, item.extra)
 				if passed {
-					cachePut(item.key, "check", check.ID, sha, "", got.seconds, pinned, item.inputs, item.extra)
+					cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, pinned, item.inputs, item.extra)
 				}
 			}
 			if files := edited[check.ID]; files != nil {

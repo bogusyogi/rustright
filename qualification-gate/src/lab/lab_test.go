@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -75,5 +78,74 @@ func TestAnInstalledGatesStandInsAreNotOnTheLabsPath(t *testing.T) {
 		if strings.HasPrefix(kv, "PATH=") && strings.Contains(kv, native) {
 			t.Fatalf("an installed gate's stand-ins are on the lab's PATH: %s", kv)
 		}
+	}
+}
+
+func TestEachLabHomePinsItsStandard(t *testing.T) {
+	home := t.TempDir()
+	if err := pinStandard(home, filepath.Join(home, "missing")); err == nil {
+		t.Fatal("missing checker accepted")
+	}
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pinStandard(home, path); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "floor.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pin map[string][]string
+	if json.Unmarshal(data, &pin) != nil || len(pin["cmd"]) != 1 || pin["cmd"][0] != path || len(pin["sha256"]) != 1 || pin["sha256"][0] != fmt.Sprintf("%x", sha256.Sum256(content)) {
+		t.Fatalf("wrong floor pin %s", data)
+	}
+}
+
+func TestGeneratedWorldNamesTheFloorAndPinnedToolchain(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app-source")
+	w := newWorld(rand.New(rand.NewSource(12)), root)
+	w.write()
+	list, _ := w.steps()
+	if first := list["checks"].([]map[string]any)[0]; first["id"] != "standard" || first["standard"] != true {
+		t.Fatal("missing floor entry")
+	}
+	assertHas := func(rel, part string) {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil || !strings.Contains(string(data), part) {
+			t.Fatalf("%s missing %s: %v", rel, part, err)
+		}
+	}
+	assertHas("rust-toolchain.toml", `channel = "1.100.1"`)
+	for _, ws := range w.workspaces() {
+		assertHas(ws+"/Cargo.toml", `strip = "symbols"`)
+	}
+}
+
+func TestLabSeesSharedIntermediatesBesidePrivateOutputs(t *testing.T) {
+	l := &lab{home: t.TempDir(), targets: map[string]string{"app": t.TempDir()}}
+	before := l.snapTargets()
+	p := filepath.Join(l.gateBuild(), "release", "build", "one", "0123456789abcdef", "out", "libone-0123456789abcdef.rlib")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("fixture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after := l.snapTargets()
+	if !wrote(before[sharedUnits], after[sharedUnits])[unit{"deps", "one", "rlib"}] || len(after["app"]) != 0 {
+		t.Fatal("shared writes must be measured once")
+	}
+}
+
+func TestLabLateRequestSharesOneLane(t *testing.T) {
+	a, b := "S 1 1.00 mac lib build -a app", "S 2 2.00 t_lib lib build -b tools"
+	if lateLaneProblem([]string{a, b}) == "" || lateLaneProblem([]string{a}) == "" || lateLaneProblem([]string{a, "E 1 1.50", b}) != "" {
+		t.Fatal("a late request must compile after, never alongside, the first")
 	}
 }

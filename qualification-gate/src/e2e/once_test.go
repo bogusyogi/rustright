@@ -5,16 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 )
 
-// From acceptance/test_fixes.py (CompiledOnceForTheMachine), ported 11 December 2026. A crate from a registry
-// that one workspace has compiled is not compiled again for another: a build folder that has compiled nothing is
-// given what the other build folders hold, and Cargo decides what it uses.
+// From acceptance/test_fixes.py (CompiledOnceForTheMachine), ported 11 December 2026, and changed by Revision 3
+// (12 December 2026, RR-02): a crate from a registry that one workspace has compiled is not compiled again for
+// another, because every workspace's Cargo works in the machine's one build folder and Cargo decides what is fresh.
 
 func cargoIn(b *envBox, dir string, args ...string) {
 	b.t.Helper()
@@ -116,21 +115,10 @@ func sorted(names []string) string {
 	return fmt.Sprint(out)
 }
 
-// depsNamed is the compiled files of that name in a build folder, as paths below its release folder: in deps
-// until Cargo 1.100, and in build/<package>/<hash>/out since.
-func depsNamed(t *testing.T, target, prefix, suffix string) (names []string) {
-	t.Helper()
-	release := filepath.Join(target, "release")
-	old, _ := filepath.Glob(filepath.Join(release, "deps", prefix+"*"+suffix))
-	since, _ := filepath.Glob(filepath.Join(release, "build", "*", "*", "out", prefix+"*"+suffix))
-	for _, path := range append(old, since...) {
-		rel, _ := filepath.Rel(release, path)
-		names = append(names, rel)
-	}
-	if len(old)+len(since) == 0 && !exists(filepath.Join(release, "deps")) && !exists(filepath.Join(release, "build")) {
-		t.Fatalf("%s holds nothing Cargo compiled", release)
-	}
-	return names
+// unitsOf is the compiled units of a package in the machine's build folder (Cargo 1.100: build/<package>/<hash>).
+func unitsOf(b *envBox, pkg string) []string {
+	found, _ := filepath.Glob(filepath.Join(b.home, "cargo-build", "release", "build", pkg, "*"))
+	return found
 }
 
 func TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother(t *testing.T) {
@@ -144,36 +132,30 @@ func TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother(t *testing.T) 
 	if fmt.Sprint(compiled) != "[two]" {
 		t.Fatalf("the registry crate was compiled again for the second workspace: %v", compiled)
 	}
-	unit := depsNamed(t, first, "libvend_a-", ".rlib")
-	if len(unit) != 1 {
-		t.Fatalf("the first folder's vend_a: %v", unit)
+	if units := unitsOf(b, "vend_a"); len(units) == 0 { // its library, and its build script and that script's run, if it has one
+		t.Fatalf("vend_a in the machine's build folder: %v", units)
 	}
-	here, err1 := os.Stat(filepath.Join(first, "release", unit[0]))
-	there, err2 := os.Stat(filepath.Join(second, "release", unit[0]))
-	if err1 != nil || err2 != nil || here.Size() != there.Size() || !here.ModTime().Equal(there.ModTime()) {
-		t.Fatalf("a copy keeps the time of what it copies: %v %v %v %v", here, err1, there, err2)
-	}
-	// The workspace's own crate has no source in the lock file: it is not given, even under the same name.
-	if own := depsNamed(t, second, "libone-", ""); len(own) != 0 {
-		t.Fatalf("the second folder was given the first workspace's own crate: %v", own)
+	for _, out := range []string{first, second} { // each workspace's own folder holds no intermediate file of Cargo's
+		if found, _ := filepath.Glob(filepath.Join(out, "release", "build")); len(found) != 0 {
+			t.Fatalf("Cargo's working files are in %s: %v", out, found)
+		}
 	}
 }
 
 func TestOnceACrateAndItsDependencyComeFromTheSameFolder(t *testing.T) {
-	// one and second each compile vend_a themselves, in folders of their own, so the two vend_a are not the
-	// same file. third needs vend_c, which only one holds: it is given one's vend_c with one's vend_a, never
-	// with second's. Cargo would take that pair as fresh (second's vend_a is the older), and the compiler
-	// cannot use it (E0460).
+	// one and second each use a registry crate; with one build folder, what either compiled is the other's too.
+	// one, moved on to vend_c, compiles vend_c and itself: vend_a, which second compiled, is the same unit. third,
+	// on vend_c, compiles only itself.
 	b := registryRepo(t, [2]string{"one", "vend_c"}, [2]string{"second", "vend_a"}, [2]string{"third", "vend_c"})
 	workspaceOn(b, "one", "")
 	b.commit("one uses nothing yet")
 	b.startServices()
-	cargoBuilt(t, b, "one")    // one has compiled: from now on it is given nothing
-	cargoBuilt(t, b, "second") // second compiles vend_a: nothing to be given from one
+	cargoBuilt(t, b, "one")
+	cargoBuilt(t, b, "second")
 	time.Sleep(1100 * time.Millisecond)
 	workspaceOn(b, "one", "vend_c")
 	b.commit("one uses vend_c")
-	if _, compiled := cargoBuilt(t, b, "one"); sorted(compiled) != "[one vend_a vend_c]" {
+	if _, compiled := cargoBuilt(t, b, "one"); sorted(compiled) != "[one vend_c]" {
 		t.Fatalf("one, now on vend_c, compiled: %v", compiled)
 	}
 	if _, compiled := cargoBuilt(t, b, "third"); fmt.Sprint(compiled) != "[third]" {
@@ -181,23 +163,10 @@ func TestOnceACrateAndItsDependencyComeFromTheSameFolder(t *testing.T) {
 	}
 }
 
-func TestOnceAFirstBuildGoesFirstAndTheRestReuseIt(t *testing.T) {
-	// Two workspaces of a repository that has never built, asked together on a budget of two: the second waits
-	// for the first one's first compile step and is given what it compiled. Each crate is compiled once.
-	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
-	if everyCore() {
-		most = 1.0
-	}
-	if int(float64(runtime.NumCPU())*most) < 2 {
-		t.Skip("this machine's share of its cores is not a budget of two")
-	}
+func TestOnceTwoFirstBuildsTakeTurnsAndTheSecondReusesTheFirst(t *testing.T) {
+	// Two workspaces of a repository that has never built, asked together: one compiles at a time (RR-03), and
+	// the second compiles only its own crate.
 	b := registryRepo(t)
-	b.env["GATE_CORE_SHARE"] = fmt.Sprint(2.01 / float64(runtime.NumCPU()))
-	// A step after the compile: the second first build starts while the first is still in it (O1).
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": []map[string]any{
-		{"id": "one", "dir": "one", "reads": []string{"one", ".cargo"}, "b": []string{"cargo build --locked --offline --release", stepCmd("sleep", "2")}},
-		{"id": "two", "dir": "two", "reads": []string{"two", ".cargo"}, "b": []string{"cargo build --locked --offline --release", stepCmd("sleep", "2")}}}})
-	b.commit("a step after the compile")
 	b.startServices()
 	_, reply := b.runJSON("b")
 	if len(jobIDs(reply)) != 2 {
@@ -211,39 +180,16 @@ func TestOnceAFirstBuildGoesFirstAndTheRestReuseIt(t *testing.T) {
 	if second["started"].(float64) < first["started"].(float64) {
 		first, second = second, first
 	}
-	// It waits for the first one's first compile step, not for its whole job (O1, 11 December).
-	marker, err := os.Stat(filepath.Join(b.home, "jobs", first["id"].(string), "compiled"))
-	if err != nil || second["started"].(float64) < float64(marker.ModTime().UnixNano())/1e9-0.01 {
-		t.Fatalf("the second first build did not wait for the first one's first compile step: it started at %v (%v %v)", second["started"], marker, err)
-	}
-	if second["started"].(float64) >= first["ended"].(float64) {
-		t.Fatalf("the second first build waited for the first one's whole job: it started at %v, the first ended at %v", second["started"], first["ended"])
+	if second["started"].(float64) < first["ended"].(float64) {
+		t.Fatalf("the two first builds compiled at the same time: %v-%v and %v-", first["started"], first["ended"], second["started"])
 	}
 	if compiled := compiledIn(t, second); fmt.Sprint(compiled) != fmt.Sprint([]string{second["workspace"].(string)}) {
 		t.Fatalf("the second workspace compiled the registry crate again: %v", compiled)
 	}
-}
-
-func TestOnceAFolderThatHasCompiledIsCargosAndIsGivenNothing(t *testing.T) {
-	b := registryRepo(t)
-	b.startServices()
-	cargoBuilt(t, b, "one")
-	second, _ := cargoBuilt(t, b, "two")
-	// Something lands in the first folder that the lock file names. The second has compiled: nothing is copied.
-	held := depsNamed(t, filepath.Join(filepath.Dir(second), "one"), "libvend_a-", ".rlib")
-	if len(held) != 1 {
-		t.Fatalf("the first folder's vend_a: %v", held)
-	}
-	planted := filepath.Join(filepath.Dir(held[0]), "libvend_a-0000000000000000.rlib") // beside the real one
-	if err := os.WriteFile(filepath.Join(filepath.Dir(second), "one", "release", planted), []byte("not a library\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// An edit to one workspace compiles that workspace's crate only.
 	b.write("two/src/lib.rs", "pub fn f() -> u32 {\n    vend_a::a() + 1\n}\n")
 	b.commit("an edit to two")
 	if _, compiled := cargoBuilt(t, b, "two"); fmt.Sprint(compiled) != "[two]" {
 		t.Fatalf("after an edit to two, Cargo compiled: %v", compiled)
-	}
-	if exists(filepath.Join(second, "release", planted)) {
-		t.Fatal("a folder that has compiled was given a file from another")
 	}
 }

@@ -163,6 +163,16 @@ func ask(req M, timeoutS int) (M, int) {
 	if !alive("gate") {
 		return nil, exitDown
 	}
+	if str(req, "op") == "run" { // the running service must be this same gate, or nothing is scheduled (owner, 12 Dec)
+		pong, code := ask(M{"op": "ping"}, 15)
+		if code != exitOK {
+			return pong, code
+		}
+		if str(pong, "gate_commit") != gateCommit() || str(pong, "version") != version {
+			return M{"status": "refused", "error": fmt.Sprintf("gate-mismatch: the running gate service is %s %s and this gate is %s %s; nothing was scheduled. Install one gate and restart its service",
+				str(pong, "version"), either(str(pong, "gate_commit") != "", str(pong, "gate_commit"), "(no commit)"), version, gateCommit())}, exitOK
+		}
+	}
 	rid := newID()
 	_ = writeJSON(p("requests", rid+".req.json"), req)
 	replyPath := p("requests", rid+".reply.json")
@@ -278,6 +288,7 @@ func printRun(reply M) {
 			}
 		}
 	}
+	printGoFailures(reply)
 	if status == "busy" {
 		if e := str(reply, "error"); e != "" {
 			fmt.Printf("refused: %s\n", e)
@@ -306,6 +317,15 @@ func printRun(reply M) {
 	}
 	if status == "pass" {
 		fmt.Printf("pass: nothing left to run for --to %s\n", str(reply, "to"))
+	}
+}
+
+func printGoFailures(reply M) {
+	for _, row := range objs(reply["go_qa"]) {
+		if row["status"] != "pass" {
+			fmt.Printf("Go QA %s  %s %s  %s  %s  %s\n", str(row, "status"), str(row, "workspace"),
+				str(row, "name"), str(row, "cmd"), str(row, "reason"), str(row, "log"))
+		}
 	}
 }
 
@@ -354,11 +374,11 @@ func cmdRun(args []string) int {
 	}
 	a.show(reply, printRun)
 	switch str(reply, "status") {
-	case "pass", "queued":
+	case "pass", "queued", "dispatched": // dispatched: CI started; its hosted conclusion is not a pass here
 		return exitOK
-	case "class-a-failed", "fail", "refused", "pending":
+	case "class-a-failed", "fail", "refused", "pending", "unbound":
 		return exitFailed
-	case "timeout":
+	case "timeout", "running": // running: the wait ended, the jobs go on to their deadline
 		return exitTimeout
 	}
 	return exitUsage
@@ -443,8 +463,22 @@ func cmdStatus(args []string) int {
 	for _, id := range lastN(namesIn(p("jobs"), ""), 5) {
 		recent = append(recent, jobState(id))
 	}
-	if a.flag["json"] {
-		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running, "queued": queued, "recent": recent})
+	if a.flag["json"] { // service: the running service's own identity, for RightKit's door to compare with its pin
+		service := M{}
+		if alive("gate") {
+			if pong, code := ask(M{"op": "ping"}, 10); code == exitOK {
+				service = pong
+			}
+		}
+		brokerIdentity := M{} // as it started; "broker" stays the yes/no it has always been
+		if alive("broker") {
+			if got := readJSON(p("state", "broker.alive")); got != nil {
+				delete(got, "at")
+				brokerIdentity = got
+			}
+		}
+		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running, "queued": queued, "recent": recent,
+			"service": service, "broker_identity": brokerIdentity, "client": M{"version": version, "gate_commit": gateCommit(), "protocol": gateProtocol}})
 		return exitOK
 	}
 	fmt.Printf("gate service: %s   broker: %s\n", up("gate"), up("broker"))
@@ -604,7 +638,7 @@ func cmdCI(args []string) int {
 	}
 	watchStopSignals() // before Class A: a check this process has running is ended with it
 	endOnStop = true
-	if refused := ciRefused(pathArg(a.pos), a.one("commit", "")); wantCI && refused != nil {
+	if refused := ciRefused(pathArg(a.pos), a.one("commit", ""), a.val["workspace"]); wantCI && refused != nil {
 		if a.flag["json"] {
 			refused["final"] = "refused"
 			printJSON(refused)
@@ -613,7 +647,15 @@ func cmdCI(args []string) int {
 		}
 		return exitFailed
 	}
-	reply := pipelineRun(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""))
+	var qa pendingQA
+	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), &qa)
+	// The one-shot command drives both the broker and Go. Neither gets a
+	// fresh timeout when the other finishes.
+	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
+	until := float64(deadline.UnixNano()) / 1e9
+	if str(reply, "status") != "queued" && qa != nil {
+		recordGoQA(reply, qa(until))
+	}
 	if wantCI {
 		reply["to"] = "ci"
 	}
@@ -633,17 +675,20 @@ func cmdCI(args []string) int {
 	switch str(reply, "status") {
 	case "pass":
 		if wantCI {
-			disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
+			disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
 			reply["dispatch"] = disp
 			sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
 			if disp.Status != "dispatched" {
 				reply["status"] = disp.Status
 				return final(exitFailed, disp.Status)
 			}
+			return final(exitOK, "dispatched") // CI started: its hosted conclusion is not a pass here
 		}
 		return final(exitOK, "pass")
-	case "class-a-failed":
+	case "class-a-failed", "fail":
 		return final(exitFailed, "fail")
+	case "timeout":
+		return final(exitTimeout, "timeout")
 	case "queued":
 	default:
 		return final(exitUsage, "refused")
@@ -652,9 +697,13 @@ func cmdCI(args []string) int {
 	for _, j := range objs(reply["jobs"]) {
 		pending[str(j, "job")] = true
 	}
-	scheduler := newScheduler()
 	worst := exitOK
-	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
+	// This process drives the broker. Never wait for an input before dispatching its job.
+	var qaDone chan []M
+	if qa != nil {
+		qaDone = make(chan []M, 1)
+		go func() { qaDone <- qa(until) }()
+	}
 	cancelled := false
 	for len(pending) > 0 {
 		running := settle()
@@ -683,23 +732,30 @@ func cmdCI(args []string) int {
 				}
 			}
 		}
-		if !cancelled && scheduler.dispatch(running) {
+		if !cancelled && dispatch(running) {
 			continue
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	scheduler.share(nil) // closes the pools of the jobs that have ended
-	if cancelled {
+	if qaDone != nil && !recordGoQA(reply, <-qaDone) {
+		worst = exitFailed
+		if !a.flag["json"] {
+			printGoFailures(reply)
+		}
+	}
+	if cancelled || reply["status"] == "timeout" || qaDone != nil && time.Now().After(deadline) {
+		reply["status"] = "timeout"
 		return final(exitTimeout, "timeout")
 	}
 	if worst == exitOK && wantCI {
-		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"])
+		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
 		reply["dispatch"] = disp
 		sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
 		if disp.Status != "dispatched" {
 			reply["status"] = disp.Status
 			return final(exitFailed, disp.Status)
 		}
+		return final(exitOK, "dispatched")
 	}
 	return final(worst, either(worst == exitOK, "pass", "fail"))
 }
@@ -716,9 +772,10 @@ func cmdDoctor(args []string) int {
 	if len(args) == 1 {
 		return doctorRepo(args[0])
 	}
-	budget := cargoBudget(false)
-	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   budget: %v, shared via one token pool\n",
-		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"])
+	budget := cargoBudget()
+	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   Cargo jobs: %v, one compile at a time on this machine (lane %s, %s)\nbuild folder: %s\n",
+		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"], laneLock().path,
+		either(lockHeld(laneLock().path), "compiling now", "free"), buildDir())
 	// The installed program and its digest, to compare with the qualified commit: the install is the build
 	// account's own (DECISIONS.md, 12 December), so this is how a swapped gate is seen.
 	if self, err := os.Executable(); err == nil {
@@ -726,7 +783,7 @@ func cmdDoctor(args []string) int {
 		fmt.Printf("gate program: %s sha256 %s\n", self, sha256Hex(raw))
 	}
 	if total, free, ok := memoryMB(); ok {
-		fmt.Printf("memory: %.0f MB of %.0f MB free; another job starts above %d%% free\n", free, total, int(memoryFloor*100))
+		fmt.Printf("memory: %.0f MB of %.0f MB free; a job starts beside running tests above %d%% free\n", free, total, int(memoryFloor*100))
 	}
 	standin := standinPath()
 	fmt.Printf("step lists: %s in each commit\nstandard check: %s\nprocess ownership: %s\ncompiler stand-in: %s\ndirect compiles outside gate: %s\n",
@@ -811,7 +868,7 @@ func cmdStored(args []string) int {
 			if len(step.Outputs) == 0 {
 				continue
 			}
-			if s := stored(step); s != nil && !step.Run {
+			if s := stored(step); s != nil && !step.Run && outputsStored(step.Key, step.Outputs) { // each file still as stored
 				kept = append(kept, s)
 			} else {
 				missing, code = append(missing, step.Name), exitFailed

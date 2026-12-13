@@ -21,9 +21,10 @@ var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LAN
 	"COMPUTERNAME OS NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE"))
 
 // Variables the gate sets itself: never taken from the caller, whatever the step list declares.
-var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
-	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR " +
-	"GATE_TOKENS GATE_REFUSAL_WITNESS"))
+var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
+	"CARGO_MAKEFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTDOC RUSTC_BOOTSTRAP " +
+	"GOCACHE GOMODCACHE GOFLAGS GOTOOLCHAIN GOENV " +
+	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_REFUSAL_WITNESS"))
 
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
@@ -125,7 +126,7 @@ func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
 
 // direct runs cmd's words without a shell, so that the process started is
 // the program named (a step that signs; see words).
-func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int)) (int, float64, bool) {
+func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int), args ...string) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
@@ -142,7 +143,10 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	defer remove(witness)
 	c := shellCommand(cmd)
-	if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one
+	if len(args) > 0 {
+		c = exec.Command(args[0], args[1:]...)
+		quiet(c)
+	} else if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one
 		fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")
 		return 127, since(), false
 	} else if direct {

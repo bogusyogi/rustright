@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -101,13 +100,12 @@ func TestEveryMutationIsInExactlyOnePart(t *testing.T) {
 }
 
 func TestEveryEndToEndTestIsInExactlyOnePart(t *testing.T) {
-	declared := map[string]bool{}
-	files, _ := filepath.Glob(filepath.Join("..", "e2e", "*_test.go"))
-	for _, file := range files {
-		raw, _ := os.ReadFile(file)
-		for _, m := range regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`).FindAllStringSubmatch(string(raw), -1) {
-			declared[m[1]] = true
-		}
+	declared, err := declaredTests(filepath.Join("..", "e2e", "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declared["TestInput"] || !declared["TestGoQAColdHost"] {
+		t.Fatal("the host fixture must not be counted as a second gate test")
 	}
 	if len(declared) < 100 {
 		t.Fatalf("only %d end-to-end tests were found", len(declared))
@@ -133,6 +131,41 @@ func TestEveryEndToEndTestIsInExactlyOnePart(t *testing.T) {
 		}
 		if len(seen) != len(declared) {
 			t.Fatalf("%d parts hold %d tests; %d are declared", n, len(seen), len(declared))
+		}
+	}
+}
+
+// The heavy lane is the named tests, each declared once, and no part of the others holds one.
+func TestTheHeavyLaneIsItsNamedTestsAndNoPartHoldsOne(t *testing.T) {
+	heavy := map[string]bool{}
+	for _, name := range e2eHeavy {
+		heavy[name] = true
+	}
+	all, err := e2eParts("..", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, name := range all[0] {
+		if heavy[name] {
+			found++
+		}
+	}
+	if found != len(e2eHeavy) || len(heavy) != len(e2eHeavy) {
+		t.Fatalf("the heavy lane %v: %d of them are declared tests", e2eHeavy, found)
+	}
+	rest, err := e2eDeal("..", 2, heavy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rest[0])+len(rest[1])+len(e2eHeavy) != len(all[0]) {
+		t.Fatalf("the lane and the two groups hold %d+%d+%d of %d tests", len(e2eHeavy), len(rest[0]), len(rest[1]), len(all[0]))
+	}
+	for _, part := range rest {
+		for _, name := range part {
+			if heavy[name] {
+				t.Fatalf("%s is in the lane and a group", name)
+			}
 		}
 	}
 }

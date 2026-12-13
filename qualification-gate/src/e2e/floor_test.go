@@ -27,6 +27,7 @@ func floorRuns(b *envBox) int {
 
 func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 	b := newBox(t)
+	_ = os.Remove(filepath.Join(b.home, "floor.json")) // this machine pins none until the test pins its own
 	seedToyRepo(b)
 	cfg := toyConfig(b)
 	cfg["checks"] = append(cfg["checks"].([]map[string]any), map[string]any{"id": "standard", "standard": true})
@@ -35,7 +36,7 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 
 	// Named, and no floor on this machine: refused before anything runs.
 	code, reply := b.ciJSON("build")
-	if code == 0 || reply["status"] != "bad-config" || !strings.Contains(fmt.Sprint(reply["problems"]), "pins none") || len(b.ledgerEvents("")) != 0 {
+	if code == 0 || reply["status"] != "bad-config" || !strings.Contains(fmt.Sprint(reply["problems"]), "pins no standard check") || len(b.ledgerEvents("")) != 0 {
 		t.Fatalf("a list that names the floor on a machine that pins none: %d %v, ran %v", code, reply, b.ledgerEvents(""))
 	}
 
@@ -77,24 +78,18 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 		t.Fatalf("after the floor was pinned anew: %d %v, floor ran %d times", code, reply["final"], floorRuns(b))
 	}
 
-	// The program on the machine is not the one pinned: Class A fails, the floor does not run, nothing is built.
+	// The program on the machine is not the one pinned: the commit is not admitted, the floor does not run, nothing
+	// the app supplies runs and nothing is built.
 	pin(strings.Repeat("ab", 32), "check", b.ledger, "floor")
 	b.write("ws1/src.txt", "ws1 changed\n")
 	b.commit("the next commit")
-	steps := len(b.ledgerEvents("step"))
+	steps, checks := len(b.ledgerEvents("step")), len(b.ledgerEvents("check"))
 	code, reply = b.ciJSON("build")
-	if code == 0 || reply["status"] != "class-a-failed" || floorRuns(b) != 2 || len(b.ledgerEvents("step")) != steps {
+	if code == 0 || reply["status"] != "refused" || floorRuns(b) != 2 || len(b.ledgerEvents("step")) != steps || len(b.ledgerEvents("check")) != checks {
 		t.Fatalf("a floor program that is not the one pinned: %d %v, floor ran %d times, %d steps then %d", code, reply["status"], floorRuns(b), steps, len(b.ledgerEvents("step")))
 	}
-	said := ""
-	for _, c := range reply["class_a"].(map[string]any)["checks"].([]any) {
-		if check := c.(map[string]any); check["id"] == "standard" {
-			log, _ := os.ReadFile(fmt.Sprint(check["log"]))
-			said = string(log) + fmt.Sprint(check["tail"])
-		}
-	}
-	if !strings.Contains(said, "not the standard check") {
-		t.Fatalf("the failure does not say the program is not the one pinned: %q", said)
+	if said := fmt.Sprint(reply["error"]); !strings.Contains(said, "not-admitted") || !strings.Contains(said, "is not the program the floor pins") {
+		t.Fatalf("the refusal does not say the program is not the one pinned: %q", said)
 	}
 
 	// The other way round (Gemini's review of b7fa939): pinned as it is, then its bytes changed on the disk.
@@ -112,14 +107,8 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 	b.commit("one more commit")
 	steps = len(b.ledgerEvents("step"))
 	code, reply = b.ciJSON("build")
-	exit := -1.0
-	for _, c := range reply["class_a"].(map[string]any)["checks"].([]any) {
-		if check := c.(map[string]any); check["id"] == "standard" {
-			exit, _ = check["exit"].(float64)
-		}
-	}
-	if code == 0 || reply["status"] != "class-a-failed" || exit != 126 || floorRuns(b) != 3 || len(b.ledgerEvents("step")) != steps {
-		t.Fatalf("a floor program changed after it was pinned: %d %v, exit %v, floor ran %d times", code, reply["status"], exit, floorRuns(b))
+	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "is not the program the floor pins") || floorRuns(b) != 3 || len(b.ledgerEvents("step")) != steps {
+		t.Fatalf("a floor program changed after it was pinned: %d %v %v, floor ran %d times", code, reply["status"], reply["error"], floorRuns(b))
 	}
 }
 

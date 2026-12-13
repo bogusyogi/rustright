@@ -221,7 +221,47 @@ func main() {
 			os.Exit(1)
 		}
 		if len(os.Args) >= 3 && os.Args[1] == "api" {
-			endpoint := os.Args[2]
+			endpoint := ""
+			for _, a := range os.Args[2:] {
+				if strings.HasPrefix(a, "repos/") {
+					endpoint = a
+					break
+				}
+			}
+			switch {
+			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-fails")); err == nil {
+					fmt.Fprintln(os.Stderr, "gh: HTTP 502 (the run may or may not have started)")
+					os.Exit(1)
+				}
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-no-run-id")); err == nil {
+					fmt.Println("{}")
+				} else {
+					fmt.Println(`{"workflow_run_id": 27100000001, "run_url": "https://api.github.com/x", "html_url": "https://github.com/x"}`)
+				}
+				return
+			case strings.Contains(endpoint, "/actions/runs/") && strings.HasSuffix(endpoint, "/cancel"): // G16: the log records it
+				fmt.Println("{}")
+				return
+			case strings.Contains(endpoint, "/actions/runs/"): // a run as the test sets it: "<status> <head_sha> [conclusion]"
+				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run"))
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "gh: HTTP 404")
+					os.Exit(1)
+				}
+				fmt.Print(string(said))
+				return
+			case strings.HasSuffix(endpoint, "/git/commits"): // the binding's record commit; --jq .sha
+				fmt.Println("c0ffee0000000000000000000000000000000001")
+				return
+			case strings.HasSuffix(endpoint, "/git/refs"): // create-only: GitHub refuses a ref that exists
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-ref-exists")); err == nil {
+					fmt.Fprintln(os.Stderr, "gh: Reference already exists (HTTP 422)")
+					os.Exit(1)
+				}
+				fmt.Println(`{"ref": "created"}`)
+				return
+			}
 			if strings.Contains(endpoint, "/commits/") {
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-unpushed")); err == nil {
 					fmt.Fprintln(os.Stderr, "404 Not Found")
@@ -255,13 +295,22 @@ func main() {
 	case "pass":
 		return
 	case "hold":
-		// hold <file>: waits while the file is there (a minute at most), and passes
-		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-			if _, err := os.Stat(args[0]); err != nil {
-				break
+		// hold <file>: waits while the file is there and passes only when it is removed (the test's own release).
+		// Any other error reading it fails. A watchdog ends a step whose test was killed outright and never released
+		// it: that is a failure, said as one, never a pass (Gate boss, 12 December: a hold that passed by itself
+		// after a minute let a job pass and its request answer early).
+		for end := time.Now().Add(5 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+			_, err := os.Stat(args[0])
+			if os.IsNotExist(err) {
+				return
+			} else if err != nil {
+				fmt.Println("hold:", err)
+				os.Exit(1)
+			} else if time.Now().After(end) {
+				fmt.Println("hold: watchdog: " + args[0] + " was not released in five minutes; its test is gone or stuck")
+				os.Exit(1)
 			}
 		}
-		return
 	case "litter":
 		// litter: a step that leaves a product, a file in Cargo's deps folder, and a file in Cargo's scratch folder
 		target := os.Getenv("GATE_TARGET_DIR")
@@ -332,6 +381,12 @@ func main() {
 	case "made":
 		// made <name> <text>: writes a file into the step's build folder
 		if err := os.WriteFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0]), []byte(args[1]), 0o644); err != nil {
+			os.Exit(1)
+		}
+		return
+	case "unmade":
+		// unmade <name>: removes a file from the step's build folder
+		if err := os.Remove(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0])); err != nil {
 			os.Exit(1)
 		}
 		return
@@ -515,7 +570,7 @@ func main() {
 		}
 		appendEvent(ledger, map[string]any{
 			"kind": kind, "label": label, "start": start, "end": nowSec(),
-			"jobs": os.Getenv("CARGO_BUILD_JOBS"), "tokens": os.Getenv("CARGO_MAKEFLAGS"),
+			"jobs": os.Getenv("CARGO_BUILD_JOBS"), "tokens": os.Getenv("CARGO_MAKEFLAGS"), "build_dir": os.Getenv("CARGO_BUILD_BUILD_DIR"),
 			"lease": os.Getenv("GATE_LEASE"), "lane": os.Getenv("GATE_LANE"), "target": target,
 		})
 		if strings.HasSuffix(label, "-b") && strings.Contains(string(text), "FAILB") {

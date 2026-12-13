@@ -260,7 +260,7 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 	for _, f := range sorted(files) {
 		data := path.Ext(f) == ".json" && path.Base(f) != "package.json" && !strings.HasPrefix(path.Base(f), "tauri")
 		data = data || notScripts.MatchString(f) // documents and tests, where the words are a record or an assertion (C5)
-		if scripted[path.Ext(f)] && !data && targetFolder.MatchString(read(f)) {
+		if scripted[path.Ext(f)] && !data && looksInTarget(read(f)) {
 			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", f)
 		}
 	}
@@ -308,4 +308,34 @@ func tauri(ws, conf, text string, reads, made, b, build []string, packaged bool,
 				"(TAURI_CONFIG) and a package step makes it", ws, conf, target)
 		}
 	}
+}
+
+// looksInTarget says whether a line of code names Cargo's own build folder. Comments and detector messages are not lookups.
+func looksInTarget(text string) bool {
+	inBlock := false
+	for _, line := range strings.Split(text, "\n") {
+		code := strings.TrimSpace(line)
+		for inBlock || strings.HasPrefix(code, "/*") {
+			if !inBlock {
+				code = code[2:]
+			}
+			_, rest, closed := strings.Cut(code, "*/")
+			inBlock = !closed
+			code = strings.TrimSpace(rest)
+			if !closed {
+				break
+			}
+		}
+		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") || strings.HasPrefix(code, "::") || strings.HasPrefix(strings.ToLower(code), "rem ") {
+			continue
+		}
+		// Remove only the diagnostic phrase. A lookup on the same line still counts.
+		for _, name := range []string{"CARGO_TARGET_DIR", "GATE_TARGET_DIR"} {
+			code = strings.ReplaceAll(code, "hardcodes target/release instead of reading "+name, "")
+		}
+		if targetFolder.MatchString(code) {
+			return true
+		}
+	}
+	return false
 }

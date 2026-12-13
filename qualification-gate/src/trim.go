@@ -66,7 +66,7 @@ func cmdTrim(args []string) int {
 	}
 	for _, dir := range []string{p("jobs"), p("logs"), p("artifacts"), p("cache")} {
 		for _, path := range in(dir) {
-			if dir == p("cache") {
+			if dir == p("cache") && path != p("cache", "times") { // step times bound every estimate (G16): never aged out
 				for _, file := range in(path) {
 					if older(file) && erase(file, os.Remove) {
 						removed++
@@ -89,13 +89,39 @@ func cmdTrim(args []string) int {
 		}
 		return nil
 	})
-	for _, repo := range in(p("builds")) {
-		for _, ws := range in(filepath.Join(repo, "ws")) {
-			target := filepath.Join(repo, "target", filepath.Base(ws))
-			marker := filepath.Join(target, ".gate-last-built.json")
-			if (older(marker) || (!exists(marker) && older(ws))) && erase(target, os.RemoveAll) && erase(ws, os.RemoveAll) {
+	// The machine's build folder (Revision 3 §3): a package's units go only when Cargo is on record as neither
+	// building nor reusing that package in N days (state/unit-use.json, written from each step's Cargo log), and
+	// only with the compile lane held. A package with no record is kept: age alone takes nothing.
+	if lane := laneLock(); acquireSoon(lane) {
+		names, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*"))
+		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*"))
+		gone := map[string]bool{}
+		for _, dir := range append(names, more...) {
+			if last, known := num(readJSON(unitUseFile(filepath.Base(dir))), "at"); known && last < float64(cutoff.Unix()) && erase(dir, os.RemoveAll) {
+				gone[filepath.Base(dir)] = true
 				removed++
 			}
+		}
+		for name := range gone {
+			remove(unitUseFile(name))
+		}
+		lane.release()
+	}
+	// Trim idle outputs independently. The broker and cache hits touch repo for the shared checkout:
+	// nested edits leave src's directory time stale, and touching src could invalidate Cargo inputs.
+	// Keep the pre-RR-02 ws and target folders for rollback.
+	for _, repo := range in(p("builds")) {
+		for _, out := range in(filepath.Join(repo, "out")) {
+			marker := filepath.Join(out, ".gate-last-built.json")
+			if (older(marker) || (!exists(marker) && older(out))) && erase(out, os.RemoveAll) {
+				removed++
+			}
+		}
+		if src := filepath.Join(repo, "src"); len(in(filepath.Join(repo, "out"))) == 0 && exists(src) && older(repo) && older(src) {
+			for _, part := range []string{"src", "index", "setup", "audit", "sync.json"} {
+				erase(filepath.Join(repo, part), os.RemoveAll)
+			}
+			removed++
 		}
 	}
 	fmt.Printf("gate: removed %d entries older than %d days\n", removed, days)

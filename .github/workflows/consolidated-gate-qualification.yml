@@ -1,8 +1,8 @@
 name: Consolidated Gate qualification
 # Started only by the gate's third command, `gate ci . --to ci`, after Class A and the local build passed for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
-# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. Each job runs Class A
-# again here, through the gate, before anything else of the commit is built.
+# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. One Linux job checks
+# the step list against the standard. The testkit runs source hygiene on each native host. Each job checks the commit and tree it was given, then tests and qualifies.
 #
 # The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
 # repositories, which is how it is known to build exactly what it should), and every mutation. Each is dealt over
@@ -36,6 +36,9 @@ on:
 run-name: Gate qualification of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})
 permissions:
   contents: read
+env:
+  EXPECTED_SHA: ${{ inputs.expected_sha }}
+  EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
   qualify:
     name: Qualify (${{ matrix.os }}, ${{ matrix.part }} ${{ matrix.of }}${{ matrix.seeds }})
@@ -57,7 +60,8 @@ jobs:
           - {os: macos-latest, part: lab, seeds: 1-6}
           - {os: macos-latest, part: lab, seeds: 7-12}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    # G16 (Revision 3, RR-04): at most 60 minutes. The longest job of run 48868601207 took 10.8 minutes.
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -78,21 +82,30 @@ jobs:
         id: gate
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; cargo -V
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
           echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
           echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
-      # The one thing built before Class A: the gate itself, which runs Class A. From here on a step runs only
-      # if every step before it passed, so nothing is tested or built for a commit that failed Class A.
-      # gate.json at the root: Class A, then the gate's own compile, then the unit tests.
-      - name: Class A, the gate's own compile and the unit tests, through the gate
+      - name: All process and native journeys on the checked-out commit
         if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to package --commit "${{ inputs.expected_sha }}"
-      - name: Class A, through the gate
-        if: ${{ !(matrix.part == 'tests' && startsWith(matrix.of, '1/')) }}
-        run: GATE_HOME="$RUNNER_TEMP/gate-a-home" "${{ steps.gate.outputs.bin }}" ci . --to check --commit "${{ inputs.expected_sha }}"
+        working-directory: testkit
+        run: |
+          set -euo pipefail
+          go run ./cmd/qualify -repo .. -lanes all -out "$RUNNER_TEMP/journeys"
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (result.status !== "passed" || result.full_qualification !== true ||
+                result.candidate_sha !== process.env.EXPECTED_SHA || result.candidate_dirty !== false)
+              throw new Error("missing clean full testkit qualification for this commit");
+          ' "$RUNNER_TEMP"/journeys/run-*/summary.json
+      - name: The gate's unit tests (native, the same packages gate.json's build step tests)
+        if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
+        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       - name: This machine's part of the end-to-end tests, with real Cargo
@@ -105,7 +118,7 @@ jobs:
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
         if: ${{ matrix.part == 'lab' }}
-        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --seeds "${{ matrix.seeds }}" --events 10 --work "$RUNNER_TEMP/lab"
+        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --seeds "${{ matrix.seeds }}" --events 10 --work "$RUNNER_TEMP/lab"
 
   mutation:
     # Every mutation, on six machines at once: each breaks one fix in a copy of the source and expects the tests
@@ -117,7 +130,7 @@ jobs:
       matrix:
         of: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -135,15 +148,18 @@ jobs:
         with:
           toolchain: '1.100.1'
           components: clippy, rustfmt
-      - name: Class A and the gate's own compile, through the gate, before anything else (its tests run in the Qualify jobs)
+      - name: The commit the gate passed, and no other
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'HEAD^{tree}')" = "${{ inputs.expected_tree }}"  # the files the gate passed, and no others
-          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-a$ext" .)
-          GATE_HOME="$RUNNER_TEMP/gate-a-home" "$RUNNER_TEMP/gate-a$ext" ci . --to b --commit "${{ inputs.expected_sha }}"
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+      - name: Check the repository against the standard
+        if: ${{ matrix.of == '1/6' }}
+        working-directory: qualification-gate/src
+        run: go run -buildvcs=false ./standard ../..
       - name: Break each fix of this part in a copy of the source and expect its tests to fail
         working-directory: qualification-gate/src
         run: go run ./selfcheck mutations --part ${{ matrix.of }}

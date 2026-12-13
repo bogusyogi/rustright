@@ -1,32 +1,85 @@
 {
- "checks": [
-  {
-   "id": "class-a",
-   "cmd": "go run -buildvcs=false ./selfcheck",
-   "dir": "qualification-gate/src",
-   "reads": [
-    "qualification-gate/src"
-   ]
+  "checks": [
+    {
+      "id": "standard",
+      "standard": true
+    },
+    {
+      "id": "class-a",
+      "cmd": "go run -buildvcs=false ./selfcheck",
+      "dir": "qualification-gate/src",
+      "reads": [
+        "qualification-gate/src"
+      ]
+    },
+    {
+      "id": "go-vet-gate",
+      "dir": "qualification-gate/src",
+      "reads": [
+        "qualification-gate/src"
+      ],
+      "cmd": "go vet ./..."
+    },
+    {
+      "id": "go-vet-journeys",
+      "dir": "testkit",
+      "reads": [
+        "testkit"
+      ],
+      "cmd": "go vet ./..."
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "gate",
+      "dir": "qualification-gate/src",
+      "kind": "go",
+      "toolchain": "go1.27.5",
+      "timeout_s": 3300,
+      "reads": [
+        "qualification-gate/src",
+        "qualification-gate/sample-app"
+      ],
+      "tests": [
+        {
+          "cmd": "go test -timeout=20m ."
+        },
+        {
+          "cmd": "go test -timeout=20m ./bench"
+        },
+        {
+          "cmd": "go test -timeout=20m ./lab"
+        },
+        {
+          "cmd": "go test -timeout=20m ./selfcheck"
+        },
+        {
+          "cmd": "go test -timeout=20m ./standard"
+        },
+        {
+          "cmd": "go test -timeout=45m ./e2e"
+        }
+      ]
+    },
+    {
+      "id": "gate-journeys",
+      "dir": "testkit",
+      "kind": "go",
+      "toolchain": "go1.27.5",
+      "timeout_s": 1200,
+      "reads": [
+        "testkit",
+        "qualification-gate/src"
+      ],
+      "tests": [
+        {
+          "cmd": "go test -count=1 -timeout=15m ."
+        }
+      ]
+    }
+  ],
+  "ci": {
+    "workflow": "consolidated-gate-qualification.yml",
+    "ref": "main"
   }
- ],
- "workspaces": [
-  {
-   "id": "gate",
-   "dir": "qualification-gate/src",
-   "reads": [
-    "qualification-gate/src",
-    "qualification-gate/sample-app"
-   ],
-   "b": [
-    "go build -buildvcs=false -o gate-built ."
-   ],
-   "build": [
-    "go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard"
-   ]
-  }
- ],
- "ci": {
-  "workflow": "consolidated-gate-qualification.yml",
-  "ref": "main"
- }
 }

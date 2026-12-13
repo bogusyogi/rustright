@@ -1,6 +1,10 @@
 {
   "checks": [
     {
+      "id": "standard",
+      "standard": true
+    },
+    {
       "id": "mandatory-config-and-lockfiles",
       "reads": [
         "Cargo.toml",
@@ -80,19 +84,11 @@
             "Cargo.lock",
             "rust-toolchain.toml",
             "crates",
-            "src-tauri"
+            "src-tauri",
+            "legal/legal-manifest.json",
+            "src/generated/legal-contract.json"
           ],
           "cmd": "cargo build --workspace --release --locked"
-        },
-        {
-          "name": "qa-e2e-compile",
-          "reads": [
-            "Cargo.lock",
-            "rust-toolchain.toml",
-            "crates",
-            "qa-e2e"
-          ],
-          "cmd": "cargo test --manifest-path qa-e2e/Cargo.toml --release --no-run --locked"
         }
       ],
       "package": [
@@ -107,6 +103,25 @@
             "assets"
           ],
           "cmd": "right-release build"
+        }
+      ]
+    },
+    {
+      "id": "qa-e2e",
+      "dir": "qa-e2e",
+      "reads": [
+        "qa-e2e",
+        "rust-toolchain.toml"
+      ],
+      "b": [
+        {
+          "name": "qa-e2e-compile",
+          "cmd": "cargo test --release --no-run --locked --message-format=json > .gate-artifacts.json && node stage-journeys.mjs",
+          "outputs": [
+            "journey-release.exe",
+            "journey-app_launch.exe",
+            "journey-first_run.exe"
+          ]
         }
       ]
     }

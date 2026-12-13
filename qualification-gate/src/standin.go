@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -75,6 +76,9 @@ func liveLease(op string) (M, string) {
 		return nil, "no live lease: only a running gate step may ask"
 	case !inTree(int(root)):
 		return nil, "the asker is not inside the process tree of the step this lease was given to"
+	case !inSession(int(root)) && (started(int(root)) == 0 || str(lease, "root_started") != strconv.FormatInt(started(int(root)), 10)):
+		// A process group in use keeps its id; a process id alone is given again once its process ends.
+		return nil, "the process the lease was given to has ended: its id now names another"
 	case !strings.Contains(" "+strings.Join(stringsOf(lease["ops"]), " ")+" ", " "+op+" "):
 		return nil, fmt.Sprintf("the step running now (%s) is not allowed to %s", str(lease, "stage"), op)
 	case op == "sign" && os.Getppid() != int(root):
@@ -166,7 +170,7 @@ func standinMain(args []string) int {
 		if !leased() {
 			return refuseCompile(crate)
 		}
-		if why := offPolicy(args, str(readJSON(p("leases", os.Getenv("GATE_LEASE"))), "target")); why != "" {
+		if why := offPolicy(args, readJSON(p("leases", os.Getenv("GATE_LEASE"))), unnamed && tool == "rustdoc"); why != "" {
 			recordRefusal(why)
 			fmt.Fprintf(os.Stderr, "gate: refused: %s. A script run by a step is held to the same rule as the step list.\n", why)
 			return 1
@@ -224,6 +228,51 @@ const (
 
 func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 
+// gotoolInstalled is Go's stand-in, the same program under another name, which Go runs before each of its tools
+// (-toolexec) as Cargo runs gate-rustc before rustc.
+func gotoolInstalled() string { return p("bin", "gate-gotool"+exeSuffix) }
+
+// linksATest says whether a Go link makes a test binary: go test links its package to <name>.test.
+func linksATest(args []string) bool {
+	for i, a := range args {
+		out, set := strings.CutPrefix(a, "-o=")
+		if a == "-o" && i+1 < len(args) {
+			out, set = args[i+1], true
+		}
+		if set {
+			return strings.HasSuffix(strings.TrimSuffix(strings.ToLower(out), ".exe"), ".test")
+		}
+	}
+	return false
+}
+
+// gotoolMain is Go's one door (agreed with RightKit, 13 December): Go runs it as `gate-gotool <tool> <args>`. A
+// link is let through only under a running step's lease, or in Class A's check lane when it is no test binary; a
+// compile under a lease or in the check lane; a tool's version question always. Like gate-rustc, this finds
+// mistakes and skipped steps; it is not a wall.
+func gotoolMain(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "gate-gotool: this program is run by Go (-toolexec), not by hand")
+		return 2
+	}
+	tool := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
+	version := len(args) == 2 && strings.HasPrefix(args[1], "-V")
+	compiles := tool == "compile" || tool == "asm" || tool == "cgo"
+	// Class A's checks are Go programs too (go run ./selfcheck, go vet): in the check lane Go compiles and links
+	// them, but never a test binary, which is built in 'b' under a lease (reviewer 7661585533).
+	_, unchecked := liveLease("check") // a live check lease, and this process inside that check's tree
+	inCheck := unchecked == "" && (compiles || tool == "link" && !linksATest(args[1:]))
+	if !version && (tool == "link" || compiles) && !leased() && !inCheck {
+		why := fmt.Sprintf("go %s without a lease (lane %q)", tool, os.Getenv("GATE_LANE"))
+		recordRefusal(why)
+		_ = os.MkdirAll(p("logs"), 0o755)
+		appendLine(p("logs", "refused.log"), time.Now().Format("2006-01-02 15:04:05")+"  "+why)
+		fmt.Fprintf(os.Stderr, "gate: refused: %s. Go builds and links only in a gate step: build test binaries in a 'b' step (go test -c), run them in 'tests'.\n", why)
+		return 1
+	}
+	return passThrough("gate-gotool:", args[0], args[1:])
+}
+
 // standinPath is the stand-in in the gate's home, or "" if it is not
 // installed.
 func standinPath() string { return either(isFile(standinInstalled()), standinInstalled(), "") }
@@ -250,6 +299,13 @@ func standinInstall(source string) (string, error) {
 		return "", err
 	}
 	if err := os.Rename(tmp, dest); err != nil {
+		return "", err
+	}
+	if err := copyFile(source, gotoolInstalled()+".new"); err != nil {
+		return "", err
+	} else if err := os.Chmod(gotoolInstalled()+".new", 0o755); err != nil {
+		return "", err
+	} else if err := os.Rename(gotoolInstalled()+".new", gotoolInstalled()); err != nil {
 		return "", err
 	}
 	return dest, installNative()
@@ -374,10 +430,13 @@ func expanded(args []string) (out []string) {
 	return out
 }
 
-func readCompileLine(args []string) compileLine {
+func readCompileLine(args []string, doc bool) compileLine {
 	var c compileLine
 	args = expanded(args)
 	for i, a := range args {
+		if v, ok := strings.CutPrefix(a, "--out-dir="); ok {
+			c.outDir = v
+		}
 		if i+1 >= len(args) {
 			break
 		}
@@ -386,23 +445,49 @@ func readCompileLine(args []string) compileLine {
 			c.crate = args[i+1]
 		case "--out-dir":
 			c.outDir = args[i+1]
+		case "-o": // rustc's is an output file, whose folder is where it writes; rustdoc's is the folder itself
+			c.outDir = either(doc, args[i+1], filepath.Dir(args[i+1]))
 		}
 	}
 	return c
 }
 
-// offPolicy is the release-only rule on the compiler call itself. A compile must
-// write into the gate's target folder (as the lease says), in the release profile.
-func offPolicy(args []string, target string) string {
-	out := readCompileLine(args).outDir
-	if target == "" || out == "" {
+// offPolicy is the rule on the compiler call itself, so that a script a step runs is held to what the step list
+// is (reviewer and Gate boss, 12 December). The step's lease names the two folders the gate gave it: a compile's
+// Cargo must still name them (a nested script that changes or unsets either is refused), rustc writes only into the
+// machine's build folder (Cargo puts every intermediate there and links the finished products into the target
+// folder), rustdoc's documentation may go into the target folder, and only the release profile is built. A lease
+// without its folders is refused: nothing is let through on a missing identity. A question to the compiler, with
+// no output folder, is answered.
+func offPolicy(args []string, lease M, doc bool) string {
+	// Every real compile is held to the lease's folders first, with or without an output folder of its own (a
+	// doctest's compile names none); only then where it writes. Questions to the compiler never come here.
+	target, build := str(lease, "target"), str(lease, "build_dir")
+	if target == "" || build == "" {
+		return "this compile's step has no target and build folder on record, so where it may write cannot be told"
+	}
+	same := func(a, b string) bool { return a != "" && strings.EqualFold(realPath(a), realPath(b)) }
+	if !same(os.Getenv("CARGO_TARGET_DIR"), target) || !same(os.Getenv("CARGO_BUILD_BUILD_DIR"), build) {
+		return "this compile's Cargo was given other folders than the gate's (CARGO_TARGET_DIR or CARGO_BUILD_BUILD_DIR changed or unset by what the step ran)"
+	}
+	out := readCompileLine(args, doc).outDir
+	if out == "" {
 		return ""
 	}
-	rel, err := filepath.Rel(realPath(target), realPath(out))
+	root := build
+	rel, err := filepath.Rel(realPath(build), realPath(out))
+	if (err != nil || strings.HasPrefix(rel, "..")) && doc {
+		root = target
+		rel, err = filepath.Rel(realPath(target), realPath(out))
+	}
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return "this compile writes outside the gate's target folder"
+		return either(doc, "this documentation is written outside the gate's target and build folders",
+			"this compile writes outside the machine's build folder, where every intermediate belongs")
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if root == target && parts[0] == "doc" {
+		return ""
+	}
 	if parts[0] == "release" || (len(parts) > 1 && parts[1] == "release") {
 		return ""
 	}

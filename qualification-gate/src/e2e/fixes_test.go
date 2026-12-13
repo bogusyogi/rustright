@@ -26,12 +26,27 @@ func perFileRepo(b *envBox) {
 	b.commit("first")
 }
 
+// classA is the app's own checks and their counts. The machine's standard check (mandate §6) is in every reply,
+// run first by admission and answered from that run in Class A; a test of it reads the reply itself.
 func classA(reply map[string]any) (checks []map[string]any, counts map[string]any) {
 	ca, _ := reply["class_a"].(map[string]any)
+	counts = map[string]any{}
+	if all, ok := ca["counts"].(map[string]any); ok {
+		for k, v := range all {
+			counts[k] = v
+		}
+	}
 	for _, c := range ca["checks"].([]any) {
+		if c.(map[string]any)["id"] == "standard" {
+			for _, k := range []string{"total", c.(map[string]any)["status"].(string)} {
+				if n, ok := counts[k].(float64); ok {
+					counts[k] = n - 1
+				}
+			}
+			continue
+		}
 		checks = append(checks, c.(map[string]any))
 	}
-	counts, _ = ca["counts"].(map[string]any)
 	return checks, counts
 }
 
@@ -173,6 +188,10 @@ func TestFixesTrimRemovesOnlyWhatIsOldAndNeverWhileAJobWaits(t *testing.T) {
 			return nil
 		})
 	}
+	shared := filepath.Join(b.home, "cargo-build", "release", "build", "kept", "0123", "unit")
+	_ = os.MkdirAll(filepath.Dir(shared), 0o755)
+	_ = os.WriteFile(shared, []byte("x"), 0o644)
+	agedAMonth(t, shared)
 	b.stopServices() // so no broker takes the job that waits below
 	waiting := filepath.Join(b.home, "queue", "someone.json")
 	_ = os.WriteFile(waiting, []byte("{}"), 0o644)
@@ -183,9 +202,12 @@ func TestFixesTrimRemovesOnlyWhatIsOldAndNeverWhileAJobWaits(t *testing.T) {
 	if code, out, errOut := b.gate("trim", "--days", "14"); code != 0 {
 		t.Fatalf("gate trim of an idle home: %d %s%s", code, out, errOut)
 	}
-	copies, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "ws", "ws1"))
+	copies, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "src"))
 	if exists(job) || exists(target) || len(copies) != 0 {
 		t.Fatalf("gate trim left what was a month old: job %v, target %v, copies %v", exists(job), exists(target), copies)
+	}
+	if !exists(shared) {
+		t.Fatal("gate trim took a unit of the machine's build folder by its age (RR-02)")
 	}
 	_ = filepath.Walk(filepath.Join(b.home, "verdicts"), func(path string, info os.FileInfo, err error) error {
 		if err == nil && !info.IsDir() {
@@ -215,8 +237,11 @@ func TestFixesTrimKeepsWhatIsAnsweredFromToday(t *testing.T) {
 		t.Fatalf("the first package: %v %v", reply, results)
 	}
 	// everything trim goes by is a month old; the products themselves are as they were left
-	for _, pattern := range []string{"jobs/*", "cache/*/*", "artifacts/*", "builds/*/ws/*", "builds/*/target/*/.gate-last-built.json"} {
+	for _, pattern := range []string{"jobs/*", "cache/*/*", "artifacts/*", "builds/*", "builds/*/src", "builds/*/out/*/.gate-last-built.json"} {
 		paths, _ := filepath.Glob(filepath.Join(b.home, filepath.FromSlash(pattern)))
+		if strings.HasPrefix(pattern, "builds/") && len(paths) == 0 {
+			t.Fatalf("no current workspace paths matched %s", pattern)
+		}
 		agedAMonth(t, paths...)
 	}
 	stored := func(why string) {
@@ -234,12 +259,34 @@ func TestFixesTrimKeepsWhatIsAnsweredFromToday(t *testing.T) {
 	if ran := b.ledgerEvents(""); len(ran) != 0 { // no check and no step ran again
 		t.Fatalf("after the trim something ran again: %v", ran)
 	}
-	packs, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "target", "ws1", "ws1-pack.out"))
+	packs, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", "ws1", "ws1-pack.out"))
 	if len(packs) != 1 {
 		t.Fatalf("the package's product after the trim: %v", packs)
 	}
 	if got, _ := os.ReadFile(packs[0]); string(got) != "ws1 ok\n" {
 		t.Fatalf("the package's product after the trim: %q", got)
+	}
+	// Seed 11: only the private outputs go cold next. Losing the checkout here
+	// would give unchanged sources new timestamps and force a full rebuild.
+	markers, err := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", "*", ".gate-last-built.json"))
+	if err != nil || len(markers) == 0 {
+		t.Fatalf("missing workspace markers: %v %v", markers, err)
+	}
+	agedAMonth(t, markers...)
+	if code, out, errOut := b.gate("trim"); code != 0 {
+		t.Fatalf("trim of idle outputs: %d %s%s", code, out, errOut)
+	}
+	for _, marker := range markers {
+		target := filepath.Dir(marker)
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("trim left idle outputs at %s: %v", target, err)
+		}
+		repo := filepath.Dir(filepath.Dir(target))
+		for _, part := range []string{"src", "index"} {
+			if !exists(filepath.Join(repo, part)) {
+				t.Fatalf("trim discarded a recently used checkout: %s", part)
+			}
+		}
 	}
 }
 
@@ -356,10 +403,23 @@ func TestFixesTheStandInRefusesWhateverIsNotAQuestion(t *testing.T) {
 	if code, out, _ = run(lease, compile...); code != 1 || strings.Contains(out, "compiled") {
 		t.Fatalf("a lease file written by hand was taken: %d %s", code, out)
 	}
-	// a lease bound to a step whose process tree the asker is in
-	bound, _ := json.Marshal(map[string]any{"job": "j", "stage": "build", "ops": []string{"compile"}, "root": os.Getpid()})
-	_ = os.WriteFile(leaseFile, bound, 0o644)
-	if code, out, errOut = run(lease, compile...); code != 0 || strings.TrimSpace(out) != "compiled" {
-		t.Fatalf("a compile inside a leased step: %d %s%s", code, out, errOut)
+	// Ask the broker for a real step lease. Its process identity, folders and
+	// lifetime must match the command the stand-in actually sees.
+	b.write("app/main.rs", "fn main() {}")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "app", "dir": "app", "reads": []string{"app"},
+			"b": []string{q(wrapper) + " " + stepCmd("check", b.ledger, "leased", "main.rs")}}},
+	})
+	b.commit("exercise the stand-in inside a leased step")
+	b.startServices()
+	code, reply := b.runJSON("b")
+	if code != 0 || reply["status"] != "queued" {
+		t.Fatalf("lease admission: %d %v", code, reply)
+	}
+	code, results := b.waitJobs(reply)
+	events := b.ledgerEvents("check")
+	if code != 0 || len(results) != 1 || len(events) != 1 || events[0]["name"] != "leased" {
+		t.Fatalf("a compile inside a leased step: %d %v %v", code, results, events)
 	}
 }

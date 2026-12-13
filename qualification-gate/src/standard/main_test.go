@@ -298,6 +298,8 @@ func TestTheCIWorkflowIsStartedOnlyByTheGate(t *testing.T) {
 	a.expect("[]", "a workflow only the gate starts")
 	a.write(".github/workflows/ci.yml", strings.Replace(good, "on:\n", "on:\n  push:\n    branches: [main]\n", 1))
 	a.expect("[C1]", "a workflow a push starts too")
+	a.write(".github/workflows/ci.yml", strings.Replace(good, "on:\n", "on:\n  push: {branches: [main]}\n", 1))
+	a.expect("[C1]", "an inline push must not hide from C1")
 	a.write(".github/workflows/ci.yml", strings.Replace(good, "      request_id:\n        required: true\n", "", 1))
 	a.expect("[C1]", "a workflow that does not take what the gate sends")
 	a.write(".github/workflows/ci.yml", strings.Replace(good, "on:\n  workflow_dispatch:", "on: [push, workflow_dispatch]\nx:\n  y:", 1))
@@ -465,6 +467,12 @@ func TestATauriAppsInputsTheStepsAndCargosOwnFolder(t *testing.T) {
 	a = newApp(t)
 	a.write("scripts/release.sh", "cp target/release/app dist/\n")
 	a.expect("[R3]", "a script that looks in Cargo's own build folder")
+	a = newApp(t)
+	a.write("scripts/sync.mjs", "// Staging scripts hardcoding target/release\n"+
+		"if (/target[\\\\/]release/.test(raw) && !/CARGO_TARGET_DIR/.test(raw)) findings.push(\"hardcodes target/release instead of reading CARGO_TARGET_DIR\");\n")
+	a.expect("[]", "a detector of this rule: its comment and its message name target/release, and look nowhere (RightKit app-sync.mjs, 13 December)")
+	a.write("scripts/sync.mjs", "// reads the build\nconst app = path.join(root, \"target/release/app\");\n")
+	a.expect("[R3]", "a comment above it does not hide a lookup on the next line")
 }
 
 // 11 December (Savant, Gemini): four rules said too much or too little.
@@ -495,4 +503,24 @@ func TestTheReleaseProfileIsTheOneTableEverywhere(t *testing.T) {
 	a.expect("[]", "the table with Cargo's own default beside it")
 	a.write("tools/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"tool\"]\n"+release+"lto = \"thin\"\n")
 	a.expect("[P1]", "the table with a setting of its own beside it")
+}
+
+func TestR3TargetVariablesCannotHideLookups(t *testing.T) {
+	a := newApp(t)
+	a.write("scripts/sync.mjs", "const out = process.env.CARGO_TARGET_DIR || \"target/release/app\";\n")
+	a.expect("[R3]", "a fallback to a local output is still a lookup")
+	a.write("scripts/sync.mjs", "const app = read(\"target/release/app\"); // GATE_TARGET_DIR\n")
+	a.expect("[R3]", "a trailing comment cannot hide a real lookup")
+	a.write("scripts/sync.mjs", "/*\n * target/release is obsolete\n */\n")
+	a.expect("[]", "a multiline comment")
+	a.write("scripts/sync.mjs", "/*\n * output\n */ copy(\"target/release/app\");\n")
+	a.expect("[R3]", "a lookup after a multiline comment")
+	a.write("scripts/sync.mjs", `warn("hardcodes target/release instead of reading GATE_TARGET_DIR")`)
+	a.expect("[]", "the gate diagnostic")
+	a.write("scripts/stage.mjs", `/* note */ copy("target\\release\\app");`)
+	a.expect("[R3]", "inline block comment")
+	a.write("scripts/stage.mjs", `warn("hardcodes target/release instead of reading CARGO_TARGET_DIR"); copy("target/release/app");`)
+	a.expect("[R3]", "lookup beside a diagnostic")
+	a.write("scripts/stage.mjs", `copy(path.join(process.env.CARGO_TARGET_DIR, "release", "app"));`)
+	a.expect("[]", "gate-relative release path")
 }

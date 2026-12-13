@@ -13,6 +13,7 @@ func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
 	b := newBox(t)
 	b.write("app/a.txt", "1\n")
 	b.writeConfig(map[string]any{
+		"_no_standard": true,
 		"checks": []map[string]any{
 			{"id": "custom-1", "cmd": stepCmd("pass"), "reads": []string{"app"}},
 			{"id": "custom-2", "cmd": stepCmd("pass"), "reads": []string{"app"}},
@@ -59,7 +60,8 @@ func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
 	if ca["budget_s"] != 180.0 || ca["within_budget"] != true {
 		t.Fatalf("missing 180s Class A budget telemetry: %v", ca)
 	}
-	if ca["step_list_sha256"] == "" {
+	hash, _ := ca["step_list_sha256"].(string)
+	if len(hash) != 64 {
 		t.Fatalf("missing step_list_sha256 in Class A result: %v", ca)
 	}
 	if slow, _ := ca["slowest"].([]any); len(slow) == 0 || len(slow) > 3 {
@@ -79,7 +81,7 @@ func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
 	if err := json.Unmarshal(raw, &verdict); err != nil {
 		t.Fatalf("invalid verdict json: %v", err)
 	}
-	if verdict["step_list_sha256"] == "" || verdict["budget_s"] != 180.0 {
+	if verdict["step_list_sha256"] != hash || verdict["budget_s"] != 180.0 {
 		t.Fatalf("verdict missing Rev 5 fields: %v", verdict)
 	}
 }
@@ -94,6 +96,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
 	})
 	b.commit("red class a")
+	b.git("remote", "add", "origin", "https://github.com/example/app.git") // CI starts only where public is verifiable
 
 	// Standalone `dispatch` subcommand MUST NOT exist.
 	dcode, _, _ := b.gate("dispatch")
@@ -118,11 +121,11 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	})
 	b.commit("red compile")
 	code, reply = b.ciJSON("ci")
-	if code == 0 {
-		t.Fatalf("expected failure on red compile, got %v", reply)
-	}
 	if _, err := os.Stat(ghLog); err == nil {
 		t.Fatal("red compile must never call gh workflow run")
+	}
+	if code == 0 {
+		t.Fatalf("expected failure on red compile, got %v", reply)
 	}
 
 	// 3. Green Class A + green compile dispatches gh workflow run ONCE with exact SHA & tree.
@@ -134,17 +137,36 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	sha := b.commit("green ci")
 	tree := b.git("rev-parse", "HEAD^{tree}")
 	code, reply = b.ciJSON("ci")
-	if code != 0 || reply["final"] != "pass" || reply["to"] != "ci" {
+	if code != 0 || reply["final"] != "dispatched" || reply["to"] != "ci" {
 		t.Fatalf("expected green --to ci dispatch, got %d %v", code, reply)
 	}
 	disp, _ := reply["dispatch"].(map[string]any)
 	if disp["status"] != "dispatched" || disp["commit"] != sha || disp["tree"] != tree {
 		t.Fatalf("unexpected dispatch record: %v", disp)
 	}
+	runs := func() (lines []string) { // the visibility checks before it are gh api calls, not starts
+		raw, _ := os.ReadFile(ghLog)
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if strings.Contains(line, "/dispatches") { // REST dispatch (B3), not `gh workflow run`
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
 	ghCalls, _ := os.ReadFile(ghLog)
-	lines := strings.Split(strings.TrimSpace(string(ghCalls)), "\n")
-	if len(lines) != 1 || !strings.Contains(lines[0], "expected_sha="+sha) || !strings.Contains(lines[0], "expected_tree="+tree) {
+	lines := runs()
+	if len(lines) != 1 || !strings.Contains(lines[0], "inputs[expected_sha]="+sha) || !strings.Contains(lines[0], "inputs[expected_tree]="+tree) ||
+		!strings.Contains(lines[0], "X-GitHub-Api-Version: 2026-03-10") || !strings.Contains(lines[0], "inputs[request_id]="+fmt.Sprint(disp["run_id"])) {
 		t.Fatalf("unexpected gh calls: %q", string(ghCalls))
+	}
+	// B3: the run GitHub named is bound to this request by one create-only ref whose commit carries the record,
+	// field for field as RightKit reads it.
+	bound := "refs/rightkit-gate-starts/" + fmt.Sprint(disp["run_id"])
+	record := `{"schema":"rightkit.gate-start/1","repo":"example/app","workflow":".github/workflows/ci.yml","ref":"refs/heads/main","sha":"` + sha +
+		`","tree":"` + tree + `","request_id":"` + fmt.Sprint(disp["run_id"]) + `","run":{"id":27100000001,"attempt":1}}`
+	if disp["workflow_run_id"] != 27100000001.0 || disp["binding"] != bound || !strings.Contains(string(ghCalls), "git/commits -f message="+record+" -f tree="+tree) ||
+		!strings.Contains(string(ghCalls), "git/refs -f ref="+bound+" -f sha=c0ffee0000000000000000000000000000000001") {
+		t.Fatalf("the CI run is not bound to the request: %v\n%s", disp, ghCalls)
 	}
 
 	// 4. Duplicate --to ci on same commit/tree MUST NOT double-dispatch (reuses recorded dispatch).
@@ -157,7 +179,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 		t.Fatalf("expected reused dispatch on duplicate --to ci, got %v", disp2)
 	}
 	ghCalls2, _ := os.ReadFile(ghLog)
-	if len(strings.Split(strings.TrimSpace(string(ghCalls2)), "\n")) != 1 {
+	if len(runs()) != 1 {
 		t.Fatalf("duplicate --to ci double-dispatched gh: %q", string(ghCalls2))
 	}
 
@@ -187,16 +209,17 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
 	})
 	svcSHA := bSvc.commit("resident ci dispatch")
+	bSvc.git("remote", "add", "origin", "https://github.com/example/app.git")
 	bSvc.startServices()
 	code, svcReply := bSvc.runJSON("ci")
-	if code != 0 || svcReply["status"] != "pass" || svcReply["to"] != "ci" {
+	if code != 0 || svcReply["status"] != "dispatched" || svcReply["to"] != "ci" {
 		t.Fatalf("resident gate run --to ci failed: code=%d reply=%v", code, svcReply)
 	}
 	svcDisp, _ := svcReply["dispatch"].(map[string]any)
 	if svcDisp["status"] != "dispatched" || svcDisp["commit"] != svcSHA {
 		t.Fatalf("resident --to ci dispatch record unexpected: %v", svcDisp)
 	}
-	if raw, err := os.ReadFile(svcGHLog); err != nil || !strings.Contains(string(raw), "expected_sha="+svcSHA) {
+	if raw, err := os.ReadFile(svcGHLog); err != nil || !strings.Contains(string(raw), "inputs[expected_sha]="+svcSHA) {
 		t.Fatalf("resident --to ci did not dispatch via gh: %v %q", err, string(raw))
 	}
 
@@ -216,7 +239,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	if code == 0 || privReply["status"] != "refused" {
 		t.Fatalf("private repo must be refused for --to ci, got code=%d reply=%v", code, privReply)
 	}
-	if raw, _ := os.ReadFile(privGHLog); strings.Contains(string(raw), "workflow run") {
+	if raw, _ := os.ReadFile(privGHLog); strings.Contains(string(raw), "/dispatches") {
 		t.Fatalf("private repo called gh workflow run: %q", string(raw))
 	}
 }
@@ -253,5 +276,57 @@ func TestRev5SixtyMinuteCapG16AndFailedFingerprintProbe(t *testing.T) {
 	code, reply = b2.ciJSON("build")
 	if code == 0 || reply["status"] != "error" || !strings.Contains(reply["error"].(string), "fingerprint") {
 		t.Fatalf("expected fail-closed fingerprint error, got %d %v", code, reply)
+	}
+}
+
+// B3 (orthic#36 7651955997; reviewer O24 7658170753): a CI run the gate cannot bind to its request is never
+// answered as dispatched, and however often it is asked again, GitHub is asked to start a run once: an unknown
+// outcome waits to be reconciled, a known run that is unbound has only its binding written again, and a record
+// from before runs were bound is not taken as a pass.
+func TestRev5ACIRunThatCannotBeBoundIsNeverDispatchedTwice(t *testing.T) {
+	for _, tc := range []struct{ flag, status, says string }{
+		{"gh-ref-exists", "unbound", "was not created"},
+		{"gh-no-run-id", "pending", "names no workflow run"},
+		{"gh-dispatch-fails", "pending", "whether GitHub started a run is unknown"},
+		{"legacy", "pending", "never bound to its request"},
+	} {
+		b := newBox(t)
+		mockDir, ghLog := b.installMockGH()
+		if tc.flag != "legacy" {
+			if err := os.WriteFile(filepath.Join(mockDir, tc.flag), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.write("app/a.txt", tc.flag+"\n")
+		b.writeConfig(map[string]any{
+			"ci":         map[string]any{"workflow": "ci.yml"},
+			"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+			"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
+		})
+		sha := b.commit(tc.flag)
+		b.git("remote", "add", "origin", "https://github.com/example/app.git")
+		starts := 0
+		if tc.flag == "legacy" { // a dispatch recorded by a gate that did not bind runs
+			_, vout, _ := b.gate("verdict-path", b.repo)
+			rkey := filepath.Base(filepath.Dir(strings.TrimSpace(vout)))
+			tree := b.git("rev-parse", "HEAD^{tree}")
+			old := filepath.Join(b.home, "dispatches", rkey, sha, tree+"-ci.yml-0d6e4079.json")
+			_ = os.MkdirAll(filepath.Dir(old), 0o755)
+			_ = os.WriteFile(old, []byte(`{"status":"dispatched","run_id":"old","commit":"`+sha+`","tree":"`+tree+`","workflow":"ci.yml"}`), 0o644)
+		} else {
+			starts = 1
+		}
+		for round := 0; round < 3; round++ {
+			code, reply := b.ciJSON("ci")
+			disp, _ := reply["dispatch"].(map[string]any)
+			raw, _ := os.ReadFile(ghLog)
+			if code == 0 || reply["final"] == "dispatched" || disp["status"] != tc.status || !strings.Contains(fmt.Sprint(disp["reason"]), tc.says) && round == 0 ||
+				disp["binding"] != nil || strings.Count(string(raw), "/dispatches") != starts {
+				t.Fatalf("%s, round %d: %d %v\n%s", tc.flag, round, code, reply, raw)
+			}
+			if tc.flag == "gh-ref-exists" && strings.Count(string(raw), "/git/refs") != round+1 { // only its binding, again
+				t.Fatalf("%s, round %d: the binding was not written again: %s", tc.flag, round, raw)
+			}
+		}
 	}
 }

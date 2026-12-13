@@ -108,7 +108,7 @@ func TestRegressionASwallowedCompilerRefusalFailsClassA(t *testing.T) {
 	})
 	b.commit("a check that compiles and hides the refusal")
 	if code, _, errOut := b.gate("standin", "install"); code != 0 {
-		t.Skipf("the stand-in cannot be built here (no rustc): %s", errOut)
+		t.Fatalf("stand-in installation failed: %s", errOut)
 	}
 	b.startServices()
 	for round := 0; round < 2; round++ { // and again: the failure is not stored as a pass
@@ -117,8 +117,8 @@ func TestRegressionASwallowedCompilerRefusalFailsClassA(t *testing.T) {
 		if code != 1 || reply["status"] != "class-a-failed" || len(jobs) != 0 {
 			t.Fatalf("a check that swallowed a refused compile: %d %v", code, reply)
 		}
-		checks := reply["class_a"].(map[string]any)["checks"].([]any)
-		if tail, _ := checks[0].(map[string]any)["tail"].(string); !strings.Contains(tail, "compiler admission refused") {
+		checks, _ := classA(reply)
+		if tail, _ := checks[0]["tail"].(string); !strings.Contains(tail, "compiler admission refused") {
 			t.Fatalf("the check's failure does not say a compile was refused: %q", tail)
 		}
 	}
@@ -211,5 +211,36 @@ func TestRegressionADeletedProgramIsBuiltAgain(t *testing.T) {
 	}
 	if says() != "3" {
 		t.Fatalf("the program built again says %q", says())
+	}
+}
+
+// Gate boss's Savant finding, 12 December (broker.go): a later step that removes or rewrites a file an earlier step
+// with no declared outputs made took that step's evidence away but left it marked as built, so the next request
+// reused it with its product gone. The earlier step must run again.
+func TestRegressionAProductALaterStepRemovesOrRewritesIsBuiltAgain(t *testing.T) {
+	for _, later := range [][]string{{"unmade", "x.out"}, {"made", "x.out", "two"}} {
+		b := newBox(t)
+		b.write("app/a.txt", "1\n")
+		b.writeConfig(map[string]any{
+			"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+			"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")},
+				"build": []string{stepCmd("made", "x.out", "one"), stepCmd(later...)}}},
+		})
+		b.commit("two steps, one file")
+		b.startServices()
+		code, reply := b.runJSON("build")
+		if code != 0 || reply["status"] != "queued" {
+			t.Fatalf("%s: first build: %d %v", later[0], code, reply)
+		}
+		if wcode, results := b.waitJobs(reply); wcode != 0 {
+			t.Fatalf("%s: first build did not pass: %v", later[0], results)
+		}
+		code, reply = b.runJSON("build")
+		jobs, _ := reply["jobs"].([]any)
+		steps, _ := json.Marshal(jobs)
+		if code != 0 || len(jobs) != 1 || !strings.Contains(string(steps), `"build:1"`) {
+			t.Fatalf("%s: build:1's product is gone, yet it was reused: %d %v", later[0], code, reply)
+		}
+		_, _ = b.waitJobs(reply)
 	}
 }

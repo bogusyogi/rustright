@@ -289,6 +289,8 @@ func TestCoreClassAEditIsolationAndEnvScrubbing(t *testing.T) {
 
 func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 	b := newBox(t)
+	hold := b.held(filepath.Join(b.tmp, "ws1-tests-hold"))
+	defer os.Remove(hold)
 	b.write("ws1/src.txt", "ok\n")
 	b.write("ws2/src.txt", "ok\n")
 	b.writeConfig(map[string]any{
@@ -297,7 +299,7 @@ func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 			{
 				"id": "ws1", "dir": "ws1", "reads": []string{"ws1"},
 				"b":     []string{stepCmd("step", b.ledger, "ws1-b", "src.txt", "0.05")},
-				"tests": []string{stepCmd("step", b.ledger, "ws1-test", "src.txt", "8.0")},
+				"tests": []string{stepCmd("step", b.ledger, "ws1-test", "src.txt", "0.05"), stepCmd("hold", hold)}, // held until released
 			},
 			{
 				"id": "ws2", "dir": "ws2", "reads": []string{"ws2"},
@@ -313,23 +315,22 @@ func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 	if c1 != 0 {
 		t.Fatalf("ws1 failed: %v", r1)
 	}
-	// Wait until ws1 enters testing state.
+	// ws1's tests are running (a live step in the testing lane) and held there until released.
 	ws1Job := r1["jobs"].([]any)[0].(map[string]any)["job"].(string)
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(filepath.Join(b.home, "state", "testing", ws1Job+".json")); err == nil {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	laneState(t, b, "testing", ws1Job)
 	c2, r2 := b.runJSON("b", "--workspace", "ws2")
 	if c2 != 0 {
 		t.Fatalf("ws2 failed: %v", r2)
 	}
-	w2, _ := b.waitJobs(r2)
+	w2, _ := b.waitJobs(r2) // must finish while ws1's tests are still held
+	_, stillTesting := os.Stat(filepath.Join(b.home, "state", "testing", ws1Job+".json"))
+	_ = os.Remove(hold)
 	w1, _ := b.waitJobs(r1)
 	if w1 != 0 || w2 != 0 {
 		t.Fatalf("expected both jobs to pass: w1=%d w2=%d", w1, w2)
+	}
+	if stillTesting != nil {
+		t.Fatalf("ws1 had left its tests before ws2's build finished, so G11 was not exercised")
 	}
 	tests := b.ledgerEvents("test")
 	steps := b.ledgerEvents("step")
@@ -349,9 +350,6 @@ func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 	}
 	if ws1Test["lease"] != "" || ws1Test["lane"] != "test" {
 		t.Fatalf("tests must run without compile lease in test lane: %v", ws1Test)
-	}
-	if ws2B["end"].(float64) >= ws1Test["end"].(float64) {
-		t.Fatalf("ws2 build did not finish while ws1 tests were running: ws2.end=%v ws1Test.end=%v", ws2B["end"], ws1Test["end"])
 	}
 
 	// Cancel a running job by name, then verify gate trim works when idle.
@@ -507,7 +505,7 @@ func TestCoreAJobIsRefusedWhenTheGatesDiskIsUnderTheFloor(t *testing.T) {
 	if len(results) == 0 || len(b.ledgerEvents("step")) != 0 {
 		t.Fatalf("steps ran with the disk under the floor: %d results, %d steps", len(results), len(b.ledgerEvents("step")))
 	}
-	if built, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "target", "*", "release")); len(built) != 0 {
+	if built, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", "*", "release")); len(built) != 0 {
 		t.Fatalf("a build folder was made: %v", built)
 	}
 }

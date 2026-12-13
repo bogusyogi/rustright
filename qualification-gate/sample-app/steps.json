@@ -1,6 +1,6 @@
 {
   "env": ["RUSTDOCFLAGS"],
-  "checks": [
+  "checks": [{"id": "standard", "standard": true}, 
     {"id": "main-format", "cmd": "cargo fmt --all -- --check", "dir": "qualification-gate/sample-app",
      "reads": ["qualification-gate/sample-app/Cargo.toml", "qualification-gate/sample-app/crates"]},
     {"id": "tools-format", "cmd": "cargo fmt --all -- --check", "dir": "qualification-gate/sample-app/tools",

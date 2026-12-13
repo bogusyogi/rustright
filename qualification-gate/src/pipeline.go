@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
+	"time"
+
 	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type planStep struct {
@@ -44,12 +46,13 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
-	if rkey, err := repoKey(repo); err == nil {
-		base := p("builds", rkey, "ws", ws.ID)
+	rkey, keyErr := repoKey(repo)
+	if keyErr == nil {
+		base := p("builds", rkey)
 		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID, ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
-		used(marker)
+		used(marker, base)
 		// G3: a product changed or gone voids the step that made it, or the
 		// whole record when nothing says which step that was.
 		if void, all := targetVoids(filepath.Dir(marker), lastBuilt); lastBuilt != nil && (all || len(void) > 0) {
@@ -69,7 +72,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	var builds, built []string
 	for _, class := range classes[:2] {
 		for _, step := range ws.steps(class) {
-			builds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00")+either(ws.OnePass, "\x00one-pass", ""))
+			builds = append(builds, keyedCmd(step.Cmd, step.Signs, ws.OnePass))
 			built = append(built, readsOf(step)...)
 		}
 	}
@@ -94,15 +97,18 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				}
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
-			k := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), "\x00")+either(ws.OnePass, "\x00one-pass", ""), inputs, extra)
+			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, step.Signs, ws.OnePass), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build
 			// for this key (whichever commit was built there since), and its
 			// stored outputs are intact.
 			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
 			if class != "test" {     // tests reuse their verdict after compiler capacity is released
-				hit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
+				hit = hit && str(lastBuilt, stepName(class, n)) == k
 			}
+			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
+			// a test's deleted or altered output was answered as stored).
+			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
@@ -110,7 +116,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			case passed:
 				entry.Why = either(setupOK, "its stored output is missing or no longer what was stored", "what a setup step left is missing or changed")
 			default:
-				entry.Why = whyMissed(class, ws.ID, step.Cmd, inputs, extra)
+				entry.Why = whyMissed(class, stepIdent(rkey, ws.ID, entry.Name), keyedCmd(step.Cmd, step.Signs, ws.OnePass), inputs, extra)
 			}
 			steps = append(steps, entry)
 		}
@@ -118,9 +124,19 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	return steps, nil
 }
 
+// keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass
+// (clippy as the compiler) when the workspace asks for it.
+func keyedCmd(cmd string, signs []string, onePass bool) string {
+	return strings.Join(append([]string{cmd}, signs...), "\x00") + either(onePass, "\x00one-pass", "")
+}
+
+// outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's. (The gate before RR-02
+// kept a workspace's intermediate files there too, in builds/<repo>/target/<workspace>; that folder is left alone.)
+func outputsDir(rkey, wsID string) string { return p("builds", rkey, "out", wsID) }
+
 // Target-local markers disappear when a target is removed.
 func lastBuiltFile(rkey, wsID string) string {
-	return p("builds", rkey, "target", wsID, ".gate-last-built.json")
+	return filepath.Join(outputsDir(rkey, wsID), ".gate-last-built.json")
 }
 
 // fileEvidence shares one fail-closed walk for target metadata and sealed outputs.
@@ -234,6 +250,53 @@ func outputSums(root string) M {
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
 
+// inputRef is one input of a workspace for a commit: the producer's step key and, once that step's outputs are
+// stored intact, the input's SHA-256 as stored ("" before).
+type inputRef struct {
+	Workspace string `json:"workspace"`
+	Rel       string `json:"rel"`
+	Key       string `json:"key"`
+	Sha256    string `json:"sha256"`
+}
+
+// inputRefs resolves a workspace's inputs for a commit through each producer's own plan (Gate boss, 13 December:
+// bound to the producer's key and its verified raw SHA-256).
+func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error) {
+	var refs []inputRef
+	plans := map[string][]planStep{} // one plan per producer, however many of its outputs are inputs
+	for _, in := range ws.Inputs {
+		from := cfg.workspace(in.Workspace)
+		if from == nil {
+			return nil, fmt.Errorf("input %s: there is no workspace %s", in.Output, in.Workspace)
+		}
+		if _, planned := plans[from.ID]; !planned {
+			steps, err := workspacePlan(repo, sha, cfg, from, "package", false)
+			if err != nil {
+				return nil, err
+			}
+			plans[from.ID] = steps
+		}
+		ref := inputRef{Workspace: in.Workspace, Rel: in.Output}
+		for _, step := range plans[from.ID] {
+			if slices.Contains(step.Outputs, in.Output) {
+				if ref.Key != "" { // two steps declare it: which one's file is the input is not said (reviewer O24)
+					return nil, fmt.Errorf("input %s of %s is declared by more than one of its steps", in.Output, in.Workspace)
+				}
+				ref.Key = step.Key
+				if cacheGet(step.Key) && outputsStored(step.Key, step.Outputs) { // passed, and stored intact
+					sum := str(readJSON(sumsFile(step.Key)), in.Output)
+					if sum == "" || strings.HasPrefix(sum, "link to ") { // a folder's sums are its files'; a link has none
+						return nil, fmt.Errorf("input %s of %s is a folder or a link: an input is one file", in.Output, in.Workspace)
+					}
+					ref.Sha256, _, _ = strings.Cut(sum, ":")
+				}
+			}
+		}
+		refs = append(refs, ref)
+	}
+	return refs, nil
+}
+
 // stored is what the gate keeps of a step's declared outputs: the folder, and each file's SHA-256 as recorded when
 // the step passed (E2, 11 December: right-release publishes only these bytes, and a workspace answered from the
 // store named neither). Nil when the step declares no outputs or none are kept.
@@ -293,25 +356,109 @@ func holder(rkey, wsID, to, sha string) M {
 
 // enqueue hands one workspace to the broker. The job carries the id of the
 // step list it was checked under.
-func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, shares bool) (string, error) {
+func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, estimate float64, neverTimed bool) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
-		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "shares_crates": shares})
+		"steps_digest": stepsDigest, "id": id, "created": now(), "class_a_sha256": verdict, "deadline": deadline,
+		"estimate": estimate, "never_timed": neverTimed})
 	return either(err == nil, id, ""), err
 }
 
-// sharesCrates: does a Cargo.lock in the workspace's folder, or one folder below it, take a crate from a registry?
-func sharesCrates(repo, sha, dir string) bool {
-	base := strings.TrimPrefix(path.Clean("/"+dir), "/") // "" for the repository's own folder
-	names, _ := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha, "--", either(base == "", ".", base))
-	for _, name := range strings.Split(names, "\n") {
-		if rel := strings.TrimPrefix(strings.TrimPrefix(name, base), "/"); path.Base(rel) == "Cargo.lock" && strings.Count(rel, "/") <= 1 {
-			if lock, _ := gitRun(repo, nil, "", "show", sha+":"+name); lockName.MatchString(lock) {
-				return true
+// estimate is what a request's steps still to run are expected to take (G16, RR-04), setup included: each step's
+// longest time on record, failed and ended runs counted; for a step never timed, the longest of its stage in the
+// repository's other workspaces, then on the machine. Steps with none of these are named, and bounded by the
+// request's deadline alone (an empty home must be able to make its first record).
+func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, []string) {
+	total, unknown := 0.0, []string{}
+	guess := func(class, wsID, name string) {
+		if s, ok := stepSeconds(class, stepIdent(rkey, wsID, name)); ok {
+			total += s
+			return
+		}
+		like, found := 0.0, false
+		for i := range cfg.Workspaces {
+			for n := range cfg.Workspaces[i].steps(class) {
+				if s, ok := stepSeconds(class, stepIdent(rkey, cfg.Workspaces[i].ID, stepName(class, n))); ok {
+					like, found = max(like, s), true
+				}
+			}
+		}
+		if !found {
+			like, found = stepSeconds(class, "")
+		}
+		if total += like; !found {
+			unknown = append(unknown, wsID+" "+name)
+		}
+	}
+	for wsID, steps := range plans {
+		for i := range cfg.Workspaces {
+			if cfg.Workspaces[i].ID == wsID {
+				for n := range cfg.Workspaces[i].Setup {
+					guess("setup", wsID, stepName("setup", n))
+				}
+			}
+		}
+		for _, step := range steps {
+			if step.Run {
+				guess(step.Class, wsID, step.Name)
 			}
 		}
 	}
-	return false
+	sort.Strings(unknown)
+	return total, unknown
+}
+
+// queuedSeconds is what the jobs already queued or running are estimated at: one compile runs at a time, so a new
+// request waits behind them (G16, RR-04).
+//
+// A job of work never timed on this machine counts at all the time its request has left, not at an estimate it
+// has none of (G16, Gate boss, 12 December): what is behind it waits for its deadline. jobs is how many there are.
+func queuedSeconds() (total float64, jobs, untimed int) {
+	count := func(job M) {
+		s, _ := num(job, "estimate")
+		if d, ok := num(job, "deadline"); ok && truthy(job["never_timed"]) {
+			s, untimed = max(d-now(), 0), untimed+1
+		}
+		total, jobs = total+s, jobs+1
+	}
+	for _, id := range namesIn(p("queue"), ".json") {
+		count(readJSON(p("queue", id+".json")))
+	}
+	for _, id := range namesIn(p("state", "running"), ".json") {
+		count(readJSON(p("jobs", id, "job.json")))
+	}
+	return total, jobs, untimed
+}
+
+// standardAdmission runs the standard check alone, as the floor pins it, on a copy of the exact commit with no
+// setup, fingerprint or environment of the app's: the pinned programs' digests are read on every request, cached
+// or not, and a pass is reused only for the same tree and pins (planChecks keys it so), so the full Class A after
+// it finds it stored rather than running it twice. why is the refusal, empty when admitted.
+func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (string, M, error) {
+	var std *Check
+	for i := range cfg.Checks {
+		if cfg.Checks[i].Standard {
+			std = &cfg.Checks[i]
+		}
+	}
+	if std == nil || len(std.Pins) == 0 {
+		return "not-admitted: the step list carries no standard check pinned by this machine's floor", nil, nil
+	}
+	for i := 0; i+1 < len(std.Pins); i += 2 {
+		raw, err := os.ReadFile(std.Pins[i])
+		if got := sha256Hex(raw); err != nil || got != std.Pins[i+1] {
+			return fmt.Sprintf("not-admitted: %s is not the program the floor pins (sha256 %s, %v)", std.Pins[i], got, err), nil, nil
+		}
+	}
+	only := &Config{Checks: []Check{*std}, repo: cfg.repo, sha: cfg.sha, copyOf: "standard"}
+	adm, err := classARun(repo, sha, only, rkey, logDir, deadline)
+	if err != nil {
+		return "", nil, err
+	}
+	if adm["status"] != "pass" {
+		return "not-admitted: the standard check did not pass on this commit; nothing the app supplies was run", adm, nil
+	}
+	return "", adm, nil
 }
 
 // writeVerdict stores the Class A result for a commit, in the shape Legion
@@ -350,6 +497,14 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 // working tree is never read, so uncommitted changes are simply not part
 // of it.
 func pipelineRun(path, to string, only []string, rev string) M {
+	var qa pendingQA
+	reply := planRequest(path, to, only, rev, &qa)
+	qa.finish(reply)
+	return reply
+}
+
+func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
+	started := now() // the request's 60 minutes (G16) run from here, Class A included
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
 	}
@@ -406,6 +561,31 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["error"] = fmt.Sprintf("%s: %v", what, err)
 		return out
 	}
+	rkey, err := repoKey(repo)
+	if err != nil {
+		return stop("could not name the repository", err)
+	}
+	logDir := p("logs", "checks", rkey, sha[:12])
+	// Admission (mandate §6, IF-1): the machine's pinned standard check, on the exact commit, before any command the
+	// app supplies (its fingerprints, setup, other checks or steps). A repository without it is refused.
+	if why, adm, err := standardAdmission(repo, sha, cfg, rkey, logDir, started+stepTimeoutS); err != nil {
+		return stop("could not run the standard check", err)
+	} else if why != "" {
+		out["status"], out["error"], out["admission"] = "refused", why, adm
+		return out
+	}
+	// A check that runs go itself (this repository's own: go run ./selfcheck) runs only with Go's door in place
+	// (reviewer 7662564854). Go QA after Class A needs none (G20).
+	runsGo := []string{}
+	for _, check := range cfg.Checks {
+		if _, runs := checkGoPolicy(check.Cmd); runs {
+			runsGo = append(runsGo, "check "+check.ID)
+		}
+	}
+	if why := gotoolUsable(); len(runsGo) > 0 && why != "" {
+		out["status"], out["error"] = "refused", strings.Join(runsGo, ", ")+" run Go, and "+why+": no Class A ran"
+		return out
+	}
 	if err := cfg.checkContext(); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
@@ -414,12 +594,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["error"] = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
 		return out
 	}
-	rkey, err := repoKey(repo)
-	if err != nil {
-		return stop("could not name the repository", err)
-	}
-	logDir := p("logs", "checks", rkey, sha[:12])
-	classA, err := classARun(repo, sha, cfg, rkey, logDir)
+	classA, err := classARun(repo, sha, cfg, rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return stop("could not move the check copy to the commit", err)
 	}
@@ -442,10 +617,15 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		toRun []string
 	}
 	var todo []planned
+	var goWanted []*Workspace // run directly after Class A, never queued (goQA, G20)
+	plans := map[string][]planStep{}
 	if to != "check" {
 		for i := range cfg.Workspaces {
 			ws := &cfg.Workspaces[i]
 			if len(wanted) > 0 && !wanted[ws.ID] {
+				continue
+			} else if ws.Kind == "go" {
+				goWanted = append(goWanted, ws)
 				continue
 			}
 			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
@@ -476,6 +656,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 				continue
 			}
 			todo = append(todo, planned{ws.ID, toRun})
+			plans[ws.ID] = steps
 		}
 	}
 	out["cached"] = cached
@@ -487,8 +668,49 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"], out["busy"] = "busy", busy
 		return out
 	}
+	deadline := started + stepTimeoutS
+	out["deadline"] = deadline // the one deadline, carried to CI's run (G16)
+	release := func() {}       // the admission lock, given back once this request's jobs are queued, never held through Go QA
+	defer func() { release() }()
+	if len(todo) > 0 {
+		// What is queued is read and this request queued under one lock of the machine's, so two requests cannot
+		// both be admitted on the same reading (G16: either arrival order).
+		admission := &OsLock{path: p("state", "admission.lock")}
+		for !admission.acquire() {
+			if now() >= deadline {
+				return stop("could not be admitted", fmt.Errorf("the request's deadline passed while another was being admitted"))
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		release = sync.OnceFunc(admission.release)
+		seconds, unknown := estimate(rkey, cfg, plans)
+		waiting, ahead, untimedAhead := queuedSeconds()
+		out["estimate"] = M{"seconds": round3(seconds), "queued_ahead": round3(waiting), "spent": round3(now() - started),
+			"never_timed": unknown, "deadline": deadline}
+		// Work never timed on this machine (an empty home's first build) has no estimate to be weighed by, so it is
+		// admitted only alone, and once queued it counts at all its request's time (queuedSeconds): either order, it
+		// never runs beside other work. The request's one deadline still bounds it, queued or running (G16).
+		if len(unknown) > 0 && ahead > 0 {
+			out["status"] = "refused"
+			out["error"] = fmt.Sprintf("never-timed: %s %s never been timed on this machine, so it runs only alone, and %d job(s) are queued or running; nothing was queued",
+				strings.Join(unknown, ", "), either(len(unknown) == 1, "has", "have"), ahead)
+			return out
+		}
+		if untimedAhead > 0 { // however long it has been queued or running, and however cheap this request (reviewer 7659011894)
+			out["status"] = "refused"
+			out["error"] = fmt.Sprintf("never-timed: %d job(s) of work never timed on this machine are queued or running, and such work runs only alone; nothing was queued", untimedAhead)
+			return out
+		}
+		if now()-started+waiting+seconds > stepTimeoutS {
+			out["status"] = "refused"
+			out["error"] = fmt.Sprintf("over-60m: this request is estimated at %.0f s, behind %.0f s of queued work, after %.0f s already spent, over the %d s any request may take (G16); nothing was queued",
+				seconds, waiting, now()-started, stepTimeoutS)
+			return out
+		}
+	}
 	for _, item := range todo {
-		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, sharesCrates(repo, sha, cfg.workspace(item.ws).Dir))
+		part, unknown := estimate(rkey, cfg, map[string][]planStep{item.ws: plans[item.ws]})
+		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, deadline, part, len(unknown) > 0)
 		if err != nil {
 			return stop("could not queue the job", err)
 		}
@@ -496,5 +718,15 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	}
 	out["jobs"] = jobs
 	out["status"] = either(len(jobs) > 0, "queued", "pass")
+	release()
+	if len(goWanted) > 0 && stageIndex(to) > stageIndex("check") {
+		producers := make(map[string]string, len(jobs))
+		for _, job := range jobs {
+			producers[str(job, "workspace")] = str(job, "job")
+		}
+		*qa = func(until float64) []M {
+			return goQA(repo, sha, cfg, rkey, goWanted, min(deadline, until), producers)
+		}
+	}
 	return out
 }

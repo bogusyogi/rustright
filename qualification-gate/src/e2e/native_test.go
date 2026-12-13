@@ -251,9 +251,9 @@ func TestNativeAToolRunsOnABudgetOfOne(t *testing.T) {
 	}
 }
 
-func TestNativeToolsOfTwoJobsShareTheOneAllowance(t *testing.T) {
-	// a budget of two and two jobs: each tool runs on its own job's place, so the two may run at once and
-	// nothing waits; the compiler that one of them starts runs on the same place, or it would wait for ever
+func TestNativeToolsOfTwoJobsTakeTurnsInTheOneLane(t *testing.T) {
+	// a budget of two and two jobs: one compiles at a time (Revision 3, RR-03), and the compiler that a native
+	// tool starts runs inside its job's turn, or it would wait for ever
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
 	if everyCore() {
 		most = 1.0
@@ -281,8 +281,8 @@ func TestNativeToolsOfTwoJobsShareTheOneAllowance(t *testing.T) {
 	span := func(r map[string]any) (float64, float64) { return r["started"].(float64), r["ended"].(float64) }
 	s0, e0 := span(results[0])
 	s1, e1 := span(results[1])
-	if !(s0 < e1 && s1 < e0) {
-		t.Fatalf("the two jobs did not run at the same time: %v-%v and %v-%v", s0, e0, s1, e1)
+	if s0 < e1 && s1 < e0 {
+		t.Fatalf("the two jobs compiled at the same time: %v-%v and %v-%v", s0, e0, s1, e1)
 	}
 	started := n.started()
 	sort.Strings(started)

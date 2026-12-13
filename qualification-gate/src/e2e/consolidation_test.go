@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -211,7 +209,7 @@ func TestConsolidationGateCIRunsOneRequestToItsEndWithAGateOfItsOwn(t *testing.T
 	if code != 0 || !strings.Contains(out, "pass") || stepLabels(b) != "[ws1-b ws1-build]" {
 		t.Fatalf("gate ci: %d %s%s; ran %s", code, out, errOut, stepLabels(b))
 	}
-	if !strings.Contains(out, "Class A: 3 checks, 0 cached, 3 ran, 0 failed") { // found 11 December: it counted none
+	if !strings.Contains(out, "Class A: 4 checks, 1 cached, 3 ran, 0 failed") { // found 11 December: it counted none; the standard check is answered from admission's run
 		t.Fatalf("the plain answer does not count the checks that ran:\n%s", out)
 	}
 	for _, lock := range []string{"gate.lock", "broker.lock"} { // both stopped again
@@ -266,9 +264,10 @@ func TestConsolidationTheThirdCommandSaysWhatItDidAboutCI(t *testing.T) {
 	}
 }
 
-func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
-	// Adrian, 5 December: jobs of different workspaces run together, "token based". Real cargo, two
-	// workspaces, one pool.
+// Revision 3, 12 December 2026 (RR-02, RR-03), replacing Adrian's "token based" ruling of 5 December: real Cargo, two
+// workspaces, one compile at a time on the machine with the whole budget, and one build folder for both: Cargo's
+// intermediate files are in it, and each workspace's own folder has none of them.
+func TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder(t *testing.T) {
 	requireCargo(t)
 	most := 0.8 // D41, Dell and Mac; a cloud machine may use every core (DECISIONS.md, 10 December)
 	if everyCore() {
@@ -281,34 +280,19 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 	var workspaces []map[string]any
 	for _, ws := range []string{"wa", "wb"} {
 		var names, quoted []string
-		for n := 0; n < 10; n++ { // a wide phase long enough that the two jobs' wide phases meet, on any machine
+		for n := 0; n < 4; n++ {
 			names = append(names, fmt.Sprintf("k%s%d", ws, n))
 			quoted = append(quoted, fmt.Sprintf("%q", names[n]))
 		}
 		b.write(ws+"/Cargo.toml", "[workspace]\nmembers = ["+strings.Join(quoted, ", ")+"]\nresolver = \"2\"\n")
-		// One crate first and the other five on it. While a build has one crate ready it uses its own place
-		// only, so the second job has a place whenever it arrives in that second. (Cargo keeps a token for as
-		// long as it has a crate ready for it: a job that arrives while a wide build holds every place starts
-		// when it narrows.)
 		for _, name := range names {
-			needs := ""
-			if name != names[0] {
-				needs = "\n[dependencies]\n" + names[0] + " = { path = \"../" + names[0] + "\" }\n"
-			}
-			b.write(ws+"/"+name+"/Cargo.toml", "[package]\nname = \""+name+"\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"+needs)
+			b.write(ws+"/"+name+"/Cargo.toml", "[package]\nname = \""+name+"\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 			b.write(ws+"/"+name+"/src/lib.rs", "pub fn f() -> u32 {\n    1\n}\n")
 		}
 		workspaces = append(workspaces, map[string]any{"id": ws, "dir": ws, "reads": []string{ws}, "b": []string{"cargo check --workspace --offline --release"}})
 	}
-	wrapper, log := filepath.Join(b.tmp, "wrap"+exeExt), filepath.Join(b.tmp, "wrap.log")
-	raw, err := os.ReadFile(testStepBin)
-	if err != nil || os.WriteFile(wrapper, raw, 0o755) != nil {
-		t.Fatalf("the wrapper: %v", err)
-	}
-	b.writeConfig(map[string]any{"env": []string{"RUSTC_WRAPPER", "WRAPLOG"}, "checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": workspaces})
-	b.commit("two workspaces of ten crates each")
-	// a budget of two and two jobs: one compiler of its own for each, and no token to spare
-	b.env["RUSTC_WRAPPER"], b.env["WRAPLOG"] = wrapper, log
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}}, "workspaces": workspaces})
+	b.commit("two workspaces of four crates each")
 	b.env["GATE_CORE_SHARE"] = fmt.Sprint(2.01 / float64(runtime.NumCPU()))
 	b.startServices()
 	_, reply := b.runJSON("b")
@@ -324,45 +308,20 @@ func TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens(t *testing.T) {
 			t.Fatalf("a job's budget: %v", r["budget"])
 		}
 	}
-	type event struct {
-		at     float64
-		change int
-	}
-	var events []event
-	said, _ := os.ReadFile(log)
-	for _, line := range strings.Split(strings.TrimSpace(string(said)), "\n") {
-		kind, at, _ := strings.Cut(line, " ")
-		when, err := strconv.ParseFloat(at, 64)
-		if err != nil {
-			t.Fatalf("the wrapper's log: %q", line)
-		}
-		change := -1
-		if kind == "start" {
-			change = 1
-		}
-		events = append(events, event{when, change})
-	}
-	sort.Slice(events, func(i, j int) bool {
-		return events[i].at < events[j].at || (events[i].at == events[j].at && events[i].change < events[j].change)
-	})
-	now, peak := 0, 0
-	for _, e := range events {
-		if now += e.change; now > peak {
-			peak = now
-		}
-	}
-	// Twenty crates, each compiled once. Without the pools each job would run two compilers: four at once.
-	// With them: one each while both jobs run, two for the one that is left when the other has ended. Never
-	// more than the budget (D41).
-	if len(events) != 40 || peak != 2 {
-		t.Fatalf("%d starts and ends, and at most %d compilers at once; wanted 40 and 2", len(events), peak)
-	}
-	// They build side by side for most of the time either of them takes.
 	s0, e0 := results[0]["started"].(float64), results[0]["ended"].(float64)
 	s1, e1 := results[1]["started"].(float64), results[1]["ended"].(float64)
-	both, shorter := minFloat(e0, e1)-maxFloat(s0, s1), minFloat(e0-s0, e1-s1)
-	if both <= 0.5*shorter {
-		t.Fatalf("the two jobs did not build side by side: %v-%v and %v-%v", s0, e0, s1, e1)
+	if minFloat(e0, e1) > maxFloat(s0, s1) {
+		t.Fatalf("the two jobs compiled at the same time: %v-%v and %v-%v", s0, e0, s1, e1)
+	}
+	if units, _ := filepath.Glob(filepath.Join(b.home, "cargo-build", "*", "*")); len(units) == 0 {
+		t.Fatal("nothing of Cargo's is in the machine's build folder")
+	}
+	for _, ws := range []string{"wa", "wb"} {
+		for _, own := range []string{".fingerprint", "build", "deps"} {
+			if found, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "out", ws, "release", own)); len(found) != 0 {
+				t.Fatalf("Cargo's intermediate files are in %s's own folder: %v", ws, found)
+			}
+		}
 	}
 }
 
@@ -387,7 +346,7 @@ func TestConsolidationACIWorkflowTheGateCannotStartIsRefusedBeforeAnythingRuns(t
 	b := newBox(t)
 	b.installMockGH()
 	b.write("app/a.txt", "1\n")
-	b.write(".github/workflows/ci.yml", "on:\n  push:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      request_id:\n        required: true\njobs: {}\n")
+	b.write(".github/workflows/ci.yml", "run-name: ci ${{ inputs.request_id }}\non:\n  push:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      request_id:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n")
 	b.writeConfig(map[string]any{
 		"ci":         map[string]any{"workflow": "ci.yml"},
 		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("step", b.ledger, "c1", "app/a.txt", "0"), "reads": []string{"app"}}},
@@ -439,48 +398,76 @@ func TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns(t *testin
 func TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering(t *testing.T) {
 	b := newBox(t)
 	b.installMockGH()
-	hold := filepath.Join(b.tmp, "hold")
-	_ = os.WriteFile(hold, nil, 0o644)
-	var spaces []map[string]any
-	for n := 0; n < 9; n++ {
-		id := fmt.Sprintf("w%d", n)
-		b.write(id+"/a.txt", "1\n")
-		spaces = append(spaces, map[string]any{"id": id, "dir": id, "reads": []string{id}, "b": []string{stepCmd("hold", hold)}})
-	}
+	hold := b.held(filepath.Join(b.tmp, "hold"))
+	// Nine distinct requests (CI qualifies a whole commit, IF-1, so nine commits), each with one job that waits: more
+	// waiting requests than the service has places (eight).
+	b.write("w0/a.txt", "0\n")
 	b.writeConfig(map[string]any{"ci": map[string]any{"workflow": "ci.yml"},
-		"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"w0"}}}, "workspaces": spaces})
-	b.commit("nine workspaces whose builds wait")
+		"checks":     []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"w0"}}},
+		"workspaces": []map[string]any{{"id": "w0", "dir": "w0", "reads": []string{"w0"}, "b": []string{stepCmd("hold", hold)}}}})
+	var shas []string
+	for n := 0; n < 9; n++ {
+		b.write("w0/a.txt", fmt.Sprintf("%d\n", n+1))
+		shas = append(shas, b.commit(fmt.Sprintf("commit %d, whose build waits", n+1)))
+	}
 	b.git("remote", "add", "origin", "https://github.com/example/app.git")
 	b.startServices()
 	done := make(chan string, 9)
-	for n := 0; n < 9; n++ {
-		go func(id string) {
-			_, out, _ := b.gate("run", "--to", "ci", "--workspace", id, "--timeout", "120")
-			done <- out
-		}(fmt.Sprintf("w%d", n))
+	for _, sha := range shas {
+		go func(sha string) {
+			// Each request's own time covers its turn behind the others' admissions under a loaded machine; what is
+			// measured is the service answering, not how fast nine admissions run (a request past its time is refused).
+			_, out, errOut := b.gate("run", "--to", "ci", "--commit", sha, "--timeout", "600")
+			done <- out + errOut
+		}(sha)
 	}
-	waitFor(t, "eight jobs queued or running", func() bool { // as many as the service has places
+	jobsNow := func() int { // a job per request, queued or running
 		queued, _ := filepath.Glob(filepath.Join(b.home, "queue", "*.json"))
 		started, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "job.json"))
-		return len(queued)+len(started) >= 8
-	})
+		return len(queued) + len(started)
+	}
+	began := time.Now()
+	// Nine commits of one repository are checked one after another (its lock), each with its own admission: about
+	// 3.5 s each here alone, measured 12 December. The bound is on the service, not on how fast Class A is.
+	for end := time.Now().Add(3 * time.Minute); jobsNow() < 9; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			_, status, _ := b.gate("status")
+			var early []string
+			for len(done) > 0 {
+				early = append(early, <-done)
+			}
+			_ = os.Remove(hold)
+			log, _ := os.ReadFile(filepath.Join(b.home, "logs", "gate.log"))
+			t.Fatalf("%d of nine requests reached a job in three minutes\nanswered early: %q\nstatus: %s\nservice log:\n%s", jobsNow(), early, status, log)
+		}
+	}
+	if len(done) != 0 {
+		t.Fatalf("a request answered before its job ran: %q", <-done)
+	}
+	if took := time.Since(began); took > time.Minute {
+		fmt.Fprintf(os.Stderr, "SLOW: %s: nine requests reached a job in %s, over a minute: to be investigated\n", t.Name(), took.Round(time.Millisecond)) // seen without -v
+	} else {
+		t.Logf("nine requests reached a job in %s", took.Round(time.Millisecond))
+	}
 	answered := make(chan int, 1)
-	go func() { code, _, _ := b.gate("run", "--to", "check"); answered <- code }()
+	go func() { code, _, _ := b.gate("run", "--to", "check", "--commit", shas[8]); answered <- code }()
 	select {
 	case code := <-answered:
 		if code != 0 {
 			t.Fatalf("the check request beside nine waiting on CI: %d", code)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("nine requests waiting on CI left the service answering nothing else")
+		_, status, _ := b.gate("status")
+		_ = os.Remove(hold)
+		log, _ := os.ReadFile(filepath.Join(b.home, "logs", "gate.log"))
+		t.Fatalf("nine requests waiting on CI left the service answering nothing else\nstatus: %s\nservice log:\n%s", status, log)
+	}
+	if len(done) != 0 {
+		t.Fatal("a waiting request answered before its job was released, so the check was not beside nine waiting")
 	}
 	_ = os.Remove(hold)
-	var outs []string
-	for n := 0; n < 9; n++ { // every one answered: one CI start for the commit, the others told it is under way
-		outs = append(outs, <-done)
-	}
-	for _, out := range outs {
-		if !strings.Contains(out, "CI: dispatched") && !strings.Contains(out, "CI: pending") {
+	for n := 0; n < 9; n++ { // every one answered with its own CI start
+		if out := <-done; !strings.Contains(out, "CI: dispatched") && !strings.Contains(out, "CI: pending") {
 			t.Fatalf("a request waiting on CI was not answered: %s", out)
 		}
 	}

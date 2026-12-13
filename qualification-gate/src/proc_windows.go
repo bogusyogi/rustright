@@ -85,7 +85,6 @@ var (
 	assignJob    = k32.NewProc("AssignProcessToJobObject")
 	terminateJob = k32.NewProc("TerminateJobObject")
 	resumeProc   = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
-	lockFileEx   = k32.NewProc("LockFileEx")
 )
 
 type basicLimit struct {
@@ -276,26 +275,6 @@ func (l *OsLock) release() {
 		_ = syscall.CloseHandle(l.h)
 		l.held = false
 	}
-}
-
-// lockAsCargo takes one of Cargo's locks as Cargo takes it (LockFileEx, every kind of sharing allowed),
-// so a Cargo that starts meanwhile waits for it instead of failing to open the file. false: Cargo holds it now.
-func lockAsCargo(path string) (func(), bool) {
-	name, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, false
-	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE,
-		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		return nil, false
-	}
-	var over syscall.Overlapped // shared (two copies may read at once; Cargo, which writes, waits), and fail at once rather than wait
-	if r, _, _ := lockFileEx.Call(uintptr(h), 1, 0, ^uintptr(0), ^uintptr(0), uintptr(unsafe.Pointer(&over))); r == 0 {
-		_ = syscall.CloseHandle(h)
-		return nil, false
-	}
-	return func() { _ = syscall.CloseHandle(h) }, true
 }
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt} }

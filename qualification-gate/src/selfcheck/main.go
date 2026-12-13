@@ -18,6 +18,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,16 +64,57 @@ func part(spec string, i int) (bool, error) {
 // has none. The heaviest goes first to the lightest part, so the parts take about as long as each other, and
 // every test is in exactly one.
 func e2eParts(src string, n int) ([][]string, error) {
-	var names []string
-	files, _ := filepath.Glob(filepath.Join(src, "e2e", "*_test.go"))
+	return e2eDeal(src, n, nil)
+}
+
+// e2eHeavy is the end-to-end tests that compile a real workspace with every core of the machine, so that on one
+// machine they run one at a time, in a lane of their own, with nothing else in it (Gate boss, 12 December: shape
+// (a'), from the measured run of 3db7eb3a: 326 s and 160 s, under contention, of 2382 s in all).
+var e2eHeavy = []string{"TestSampleQualifiesColdThenTheSameAgainThenSixEdits", "TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce"}
+
+// Read declarations, never a test program embedded in fixture text.
+func declaredTests(pattern string) (map[string]bool, error) {
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
 	for _, file := range files {
-		raw, _ := os.ReadFile(file)
-		for _, line := range strings.Split(string(raw), "\n") {
-			if rest, ok := strings.CutPrefix(line, "func Test"); ok && strings.Contains(rest, "(t *testing.T)") && !strings.HasPrefix(rest, "Main(") {
-				names = append(names, "Test"+rest[:strings.Index(rest, "(")])
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Name.Name == "TestMain" || !strings.HasPrefix(fn.Name.Name, "Test") {
+				continue
+			}
+			if fn.Type.Params.NumFields() != 1 || fn.Type.Results != nil {
+				continue
+			}
+			if ptr, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr); ok {
+				if typ, ok := ptr.X.(*ast.SelectorExpr); ok && typ.Sel.Name == "T" {
+					names[fn.Name.Name] = true
+				}
 			}
 		}
 	}
+	return names, nil
+}
+
+// e2eDeal deals the tests, but those left out, into n parts by weight.
+func e2eDeal(src string, n int, leave map[string]bool) ([][]string, error) {
+	declared, err := declaredTests(filepath.Join(src, "e2e", "*_test.go"))
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for name := range declared {
+		if !leave[name] {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
 	weights := map[string]float64{}
 	raw, err := os.ReadFile(filepath.Join(src, "e2e", "weights.json"))
 	if err == nil {
@@ -169,12 +213,12 @@ func classA(src string) bool {
 	out, err = run(src, "go", "vet", "./...")
 	say("go vet", err == nil, out)
 	// the tests there are, by where they are: a mutation that names one that has gone would never be caught
-	tests := map[string]string{}
+	tests := map[string]map[string]bool{}
 	for where, pattern := range map[string]string{"unit": "*_test.go", "e2e": filepath.Join("e2e", "*_test.go"), "standard": filepath.Join("standard", "*_test.go")} {
-		files, _ := filepath.Glob(filepath.Join(src, pattern))
-		for _, file := range files {
-			raw, _ := os.ReadFile(file)
-			tests[where] += string(raw)
+		tests[where], err = declaredTests(filepath.Join(src, pattern))
+		if err != nil {
+			say("mutations", false, err.Error())
+			return false
 		}
 	}
 	var stale []string
@@ -185,7 +229,7 @@ func classA(src string) bool {
 		}
 		named := len(m.Tests) > 0
 		for _, test := range m.Tests {
-			named = named && strings.Contains(tests[m.Where], "\nfunc "+test+"(")
+			named = named && tests[m.Where][test]
 		}
 		if err != nil || !named {
 			stale = append(stale, m.Name)
@@ -318,8 +362,11 @@ func main() {
 		fmt.Println("^(" + strings.Join(parts[k-1], "|") + ")$")
 		return
 	}
+	if os.Args[1] == "e2e-local" { // the e2e parts on this machine at once, timed against CI (local.go)
+		os.Exit(e2eLocal(src, os.Args[2:]))
+	}
 	if os.Args[1] != "mutations" {
-		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [--part k/n] [name...] | e2e-part k/n]")
+		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [--part k/n] [name...] | e2e-part k/n | e2e-local [--parts n] [--limit 20m] [--out dir]]")
 		os.Exit(2)
 	}
 	only, known, bad, spec := map[string]bool{}, map[string]bool{}, 0, ""

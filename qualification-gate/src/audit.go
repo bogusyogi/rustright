@@ -244,6 +244,22 @@ func expected(base string, ws *Workspace, step planStep) expectation {
 	return expectation{Touched: touched}
 }
 
+func unitUseFile(name string) string { return p("state", "unit-use", digestOf([]string{name})+".json") }
+
+// noteUse records when Cargo last built or reused each package, by name, one small file per package: the evidence
+// gate trim goes by before it takes a package's units out of the machine's build folder (RR-02/03, Revision 3 §3).
+// One file per package, written whole, so two steps ending at once cannot lose each other's refresh.
+func noteUse(seen cargoSeen) {
+	pkgs := seen.compiled
+	for pkg := range seen.fresh {
+		pkgs = append(pkgs, pkg)
+	}
+	for _, pkg := range pkgs {
+		name, _, _ := strings.Cut(pkg, " v")
+		_ = writeJSON(unitUseFile(name), M{"name": name, "at": now()})
+	}
+}
+
 // auditReview observes one finished Cargo step without aborting valid builds.
 // Unexplained rebuilds are recorded in result.json, logs/cache-alerts.log, and
 // structured JSONL at logs/cache-anomalies.jsonl so downstream tooling can file
@@ -254,6 +270,7 @@ func auditReview(base, src, repo, sha string, ws *Workspace, step planStep, want
 	if len(seen.compiled) == 0 && len(seen.fresh) == 0 {
 		return nil
 	}
+	noteUse(seen)
 	found := M{"compiled": len(seen.compiled), "reused": len(seen.fresh)}
 	var surprises []M
 	if want.Note != "" {

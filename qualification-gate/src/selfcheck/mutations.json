@@ -66,7 +66,7 @@
   "changes": [
    {
     "old": "\t\t\t\tedited[item.check.ID] = changed",
-    "new": "\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env)"
+    "new": "\t\t\t\tedited[item.check.ID], outcomes[0] = changed, runCheck(src, item, logDir, env, deadline)"
    }
   ],
   "where": "e2e",
@@ -278,28 +278,20 @@
   "expect": "gate cancel after"
  },
  {
-  "name": "no-shared-pool",
+  "name": "build-folder-not-shared",
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\tenv[\"CARGO_MAKEFLAGS\"] = \"--jobserver-auth=\" + tokens",
-    "new": "\t\t_ = tokens"
-   }
-  ],
-  "where": "e2e",
-  "tests": [
-   "TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps",
-   "TestConsolidationTwoRealBuildsShareOnePoolOfCompileTokens"
-  ],
-  "expect": "a step's token pool and jobs | compilers at once; wanted 40 and 2"
- },
- {
-  "name": "cold-folder-given-nothing",
-  "file": "broker.go",
-  "changes": [
+    "old": "\t\t\"CARGO_TARGET_DIR\", target, \"CARGO_BUILD_BUILD_DIR\", buildDir(), \"CARGO_BUILD_JOBS\", jobs, \"GATE_JOBS\", jobs,",
+    "new": "\t\t\"CARGO_TARGET_DIR\", target, \"CARGO_BUILD_BUILD_DIR\", target + \"-intermediates\", \"CARGO_BUILD_JOBS\", jobs, \"GATE_JOBS\", jobs,"
+   },
    {
-    "old": "\tseed(filepath.Join(target, \"release\"), cwd)",
-    "new": "\t_ = seed"
+    "old": "\t\t\"GATE_COMMIT\", sha, \"GATE_WORKSPACE\", wsID, \"GATE_TARGET_DIR\", target, \"GATE_BUILD_DIR\", buildDir(),",
+    "new": "\t\t\"GATE_COMMIT\", sha, \"GATE_WORKSPACE\", wsID, \"GATE_TARGET_DIR\", target, \"GATE_BUILD_DIR\", target + \"-intermediates\","
+   },
+   {
+    "old": "\t\t\t\tbound[\"target\"], bound[\"build_dir\"] = target, buildDir()",
+    "new": "\t\t\t\tbound[\"target\"], bound[\"build_dir\"] = target, target + \"-intermediates\""
    }
   ],
   "where": "e2e",
@@ -307,144 +299,7 @@
    "TestOnceWhatOneWorkspaceCompiledIsNotCompiledAgainForAnother"
   ],
   "expect": "the registry crate was compiled again for the second workspace",
-  "why": "A build folder that has compiled nothing is given what the others hold: registry crates only, with their times, never from a folder Cargo is writing to, and never once it has compiled."
- },
- {
-  "name": "the-workspaces-own-crates-given",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "var lockName = regexp.MustCompile(`(?m)^name = \"([^\"]+)\"\\r?\\nversion = \"[^\"]+\"\\r?\\nsource = `)",
-    "new": "var lockName = regexp.MustCompile(`(?m)^name = \"([^\"]+)\"`)"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled"
-  ],
-  "expect": "given true, want false"
- },
- {
-  "name": "a-folder-that-has-compiled-given-more",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\tfor _, other := range either(hasCompiled(release), nil, others) {",
-    "new": "\tfor _, other := range others {"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled",
-   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
-  ],
-  "expect": "a build folder that had compiled something was given more"
- },
- {
-  "name": "copied-from-a-folder-cargo-writes-to",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tif !free || (!locks && ofAJob) {",
-    "new": "\t\tif !free && false || (!locks && ofAJob) {"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled"
-  ],
-  "expect": "panic:"
- },
- {
-  "name": "crates-taken-from-two-folders",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\treturn // the one that holds the most of what the workspace needs, and only that one",
-    "new": "\t\t_ = 0"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled"
-  ],
-  "expect": ".fingerprint"
- },
- {
-  "name": "first-build-does-not-wait",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tif job != nil && rkey != \"\" && (busy[held(job)] || first) {",
-    "new": "\t\tif job != nil && rkey != \"\" && (busy[held(job)] || first && false) {"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAWorkspacesFirstBuildWaitsForItsRepositorysJob"
-  ],
-  "expect": "a first build was started beside its repository's running job, with nothing to copy from",
-  "why": "A workspace's first build waits for its repository's running job only when it shares registry crates, nothing on the machine is free to copy from, and it has not built before."
- },
- {
-  "name": "first-build-waits-with-a-folder-to-copy",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tfirst := building[rkey] && truthy(job[\"shares_crates\"]) && !isFile(lastBuiltFile(rkey, str(job, \"workspace\"))) && !idle()",
-    "new": "\t\tfirst := building[rkey] && truthy(job[\"shares_crates\"]) && !isFile(lastBuiltFile(rkey, str(job, \"workspace\"))) && (!idle() || true)"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAWorkspacesFirstBuildWaitsForItsRepositorysJob"
-  ],
-  "expect": "with a build folder free to copy from, the first build must not wait"
- },
- {
-  "name": "first-build-waits-sharing-nothing",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tfirst := building[rkey] && truthy(job[\"shares_crates\"]) && !isFile(lastBuiltFile(rkey, str(job, \"workspace\"))) && !idle()",
-    "new": "\t\tfirst := building[rkey] && !isFile(lastBuiltFile(rkey, str(job, \"workspace\"))) && !idle()"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAWorkspacesFirstBuildWaitsForItsRepositorysJob"
-  ],
-  "expect": "a workspace that shares no crates must not wait"
- },
- {
-  "name": "built-before-still-waits",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tfirst := building[rkey] && truthy(job[\"shares_crates\"]) && !isFile(lastBuiltFile(rkey, str(job, \"workspace\"))) && !idle()",
-    "new": "\t\tfirst := building[rkey] && truthy(job[\"shares_crates\"]) && !idle()"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAWorkspacesFirstBuildWaitsForItsRepositorysJob"
-  ],
-  "expect": "a workspace that has built before must not wait"
- },
- {
-  "name": "copied-from-a-running-jobs-folder",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tinUse[held(job)] = true",
-    "new": "\t\t_ = job"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled"
-  ],
-  "expect": "given true, want false"
+  "why": "RR-02. Give each workspace its own intermediate folder in both the environment and the lease so the registry crate must compile twice."
  },
  {
   "name": "a-touched-file-taken-as-edited",
@@ -476,21 +331,6 @@
    "TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched"
   ],
   "expect": "differs:"
- },
- {
-  "name": "copies-shut-each-other-out",
-  "file": "proc_unix.go",
-  "changes": [
-   {
-    "old": "\tif syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil { // shared: two copies may read at once; Cargo, which writes, waits",
-    "new": "\tif syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil { // shared: two copies may read at once; Cargo, which writes, waits"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled"
-  ],
-  "expect": "two copies could not read one folder at the same time"
  },
  {
   "name": "ci-started-on-red",
@@ -528,8 +368,8 @@
   "file": "dispatch.go",
   "changes": [
    {
-    "old": "\tif readJSONInto(recordPath, &existing) && (existing.Status == \"dispatched\" || existing.Status == \"pending\") {",
-    "new": "\tif false && readJSONInto(recordPath, &existing) && (existing.Status == \"dispatched\" || existing.Status == \"pending\") {"
+    "old": "\tif readJSONInto(recordPath, &existing) {",
+    "new": "\tif false && readJSONInto(recordPath, &existing) {"
    }
   ],
   "where": "e2e",
@@ -539,49 +379,35 @@
   "expect": "expected reused dispatch on duplicate --to ci, got"
  },
  {
-  "name": "a-copy-loses-its-time",
+  "name": "two-compiles-at-once",
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\t_ = os.Chtimes(dest, st.ModTime(), st.ModTime())",
-    "new": "\t\t_ = st"
+    "old": "\tif len(running) > 0 || busy[\"\"] != \"\" {",
+    "new": "\tif busy[\"\"] != \"\" {"
    }
   ],
   "where": "unit",
   "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiled"
+   "TestOneCompileAtATime"
   ],
-  "expect": "its time was not kept"
- },
- {
-  "name": "one-job-at-a-time",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\tif q != \"\" && free > 0 && (len(running) == 0 || s.roomFor(q, running)) {",
-    "new": "\tif q != \"\" && free > 0 && len(running) == 0 {"
-   }
-  ],
-  "where": "e2e",
-  "tests": [
-   "TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps"
-  ],
-  "expect": "the two workspaces did not build at the same time: ws1"
+  "expect": "a second job was started beside a running one",
+  "why": "Revision 3 (12 December 2026, RR-02 to RR-05). One compile at a time on the machine."
  },
  {
   "name": "same-workspace-overlaps",
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\tbusy[held(job)] = true",
-    "new": "\t\tbusy[held(job)] = false"
+    "old": "\t\tif commit, inUse := busy[rkey]; job != nil && rkey != \"\" && (busy[held(job)] != \"\" || (inUse && commit != str(job, \"commit\"))) {",
+    "new": "\t\tif commit, inUse := busy[rkey]; job != nil && rkey != \"\" && (inUse && commit != str(job, \"commit\")) {"
    }
   ],
-  "where": "e2e",
+  "where": "unit",
   "tests": [
-   "TestFive5WorkspacesBuildTogetherFromOnePoolAndAWorkspaceNeverOverlaps"
+   "TestTestsHoldTheirWorkspaceAndTheirRepositorysCopy"
   ],
-  "expect": "the two workspaces did not build at the same time: ws1 | the three jobs:"
+  "expect": "started while tests held what it would change"
  },
  {
   "name": "changed-output-served",
@@ -710,8 +536,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" {",
-    "new": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); false && why != \"\" {"
+    "old": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); why != \"\" {",
+    "new": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); false && why != \"\" {"
    }
   ],
   "where": "e2e",
@@ -725,8 +551,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) != \"never\" && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) != \"never\""
    }
   ],
   "where": "e2e",
@@ -740,8 +566,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == \"never\" && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == \"never\""
    }
   ],
   "where": "e2e",
@@ -1255,67 +1081,6 @@
   "expect": "a Class A check that builds"
  },
  {
-  "name": "own-place-not-counted",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tfree -= 1 + int(n)",
-    "new": "\t\tfree -= int(n)"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestTheAllowanceIsASumTheBrokerKeeps"
-  ],
-  "expect": "two jobs on a budget of six hold",
-  "why": "The allowance is a sum the broker keeps (D41): a job's own compiler is counted, an ended job is not, and unused tokens move on."
- },
- {
-  "name": "ended-job-still-counted",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\t\tdelete(s.held, id)",
-    "new": "\t\t\t_ = id"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestTheAllowanceIsASumTheBrokerKeeps"
-  ],
-  "expect": "after job-1 ended, job-2 holds"
- },
- {
-  "name": "no-token-claimed-for-a-job-that-waits",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\t\tpool.claim(id, s.back)",
-    "new": "\t\t\t_ = pool"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestTheAllowanceIsASumTheBrokerKeeps"
-  ],
-  "expect": "the token that came back was not kept for the job that waits"
- },
- {
-  "name": "unused-tokens-not-taken-back",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\t\tn -= float64(s.pools[id].idle(int(n)))",
-    "new": "\t\t\t_ = n"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestTheAllowanceIsASumTheBrokerKeeps"
-  ],
-  "expect": "the tokens job-2 left unused did not go to job-1"
- },
- {
   "name": "native-stand-ins-call-each-other",
   "file": "native.go",
   "changes": [
@@ -1471,8 +1236,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k)"
    }
   ],
   "where": "e2e",
@@ -1487,8 +1252,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && truthy(lastBuilt[stepName(class, n)]) && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && truthy(lastBuilt[stepName(class, n)])"
    }
   ],
   "where": "e2e",
@@ -1523,9 +1288,11 @@
   ],
   "where": "e2e",
   "tests": [
-   "TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord"
+   "TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord",
+   "TestReuseANewFileInAnotherStepsOutputVoidsItsRecord"
   ],
-  "expect": "the same request again"
+  "expect": "a new file in a declared output kept its old record",
+  "why": "A new file inside a declared directory has no previous file owner. Only the directory declaration can invalidate the earlier step."
  },
  {
   "name": "stored-output-mode-ignored",
@@ -1592,8 +1359,8 @@
   "file": "service.go",
   "changes": [
    {
-    "old": "\t\tlock.Lock()",
-    "new": "\t\tif !lock.TryLock() { return M{\"status\": \"busy\"} }"
+    "old": "\t\t\tlock.Lock()",
+    "new": "\t\t\tif !lock.TryLock() { return M{\"status\": \"busy\"} }"
    }
   ],
   "where": "e2e",
@@ -1622,8 +1389,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\tq := nextJob(running) // asked at every pass: it also settles a test runner that died, when there is no room too",
-    "new": "\tq := \"\"; if free > 0 { q = nextJob(running) }"
+    "old": "\tq := nextJob(running) // asked at every pass: it also settles a test runner that died",
+    "new": "\tq := \"\"; if len(running) == 0 { q = nextJob(running) }"
    }
   ],
   "where": "unit",
@@ -1667,8 +1434,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tfor _, own := range []string{\"CARGO_TARGET_DIR\", \"CARGO_BUILD_\", \"CARGO_PROFILE\", \"CARGO_HOME\", \"RUSTUP_TOOLCHAIN\"} {",
-    "new": "\t\tfor _, own := range []string{\"NONE\"} {"
+    "old": "\t\tfor _, own := range []string{\"CARGO_TARGET_DIR\", \"CARGO_BUILD_\", \"CARGO_PROFILE\", \"CARGO_HOME\", \"RUSTUP_TOOLCHAIN\",",
+    "new": "\t\tfor _, own := range []string{\"NONE\","
    }
   ],
   "where": "unit",
@@ -1682,15 +1449,15 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\tout := readCompileLine(args).outDir",
-    "new": "\tout, target := readCompileLine(args).outDir, os.Getenv(\"CARGO_TARGET_DIR\")"
+    "old": "\ttarget, build := str(lease, \"target\"), str(lease, \"build_dir\")",
+    "new": "\ttarget, build := os.Getenv(\"CARGO_TARGET_DIR\"), os.Getenv(\"CARGO_BUILD_BUILD_DIR\")"
    }
   ],
   "where": "unit",
   "tests": [
    "TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget"
   ],
-  "expect": "a compile into the step's own target folder was let through"
+  "expect": "a compile whose Cargo was given its own target folder was let through"
  },
  {
   "name": "sample-rebuilds-every-crate",
@@ -1698,7 +1465,7 @@
   "changes": [
    {
     "old": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)",
-    "new": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false); _ = os.Remove(indexFile); known = false"
+    "new": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)\n\tif known && filepath.Base(indexFile) == \"index\" && strings.TrimSpace(readText(filepath.Join(dest, \".git\", \"HEAD\"))) != sha {\n\t\tif err := os.Remove(indexFile); err != nil {\n\t\t\treturn nil, false, err\n\t\t}\n\t\tknown = false\n\t}"
    }
   ],
   "where": "e2e",
@@ -1706,7 +1473,7 @@
    "TestSampleQualifiesColdThenTheSameAgainThenSixEdits"
   ],
   "expect": "rebuilt more than the edit affects",
-  "why": "The sample workspace: a gate that rewrites every file of its copy, and says so, makes cargo rebuild every crate."
+  "why": "Rewrite every tracked file when moving the shared build copy to a new commit. Never destroy that index again for a second workspace on the same commit while the first may still be testing."
  },
  {
   "name": "recovery-discards-state",
@@ -1994,11 +1761,12 @@
     "new": "\t\tif info.IsDir() || (!content && (rel == \".gate-last-built.json\")) {"
    }
   ],
-  "where": "e2e",
+  "where": "unit",
   "tests": [
-   "TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild"
+   "TestCompilerNoteIsNotATargetProduct"
   ],
-  "expect": "the same request again ran something"
+  "expect": "the compiler note was recorded as a target product",
+  "why": "RR-02 moves Cargo's live note out of the target. Check the target walk directly for targets left by earlier Cargo versions."
  },
  {
   "name": "windows-reasons-unread",
@@ -2097,8 +1865,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\treturn map[string]bool{\"\": true}",
-    "new": "\t\treturn map[string]bool{}"
+    "old": "\t\treturn map[string]string{\"\": \"?\"}",
+    "new": "\t\treturn map[string]string{}"
    }
   ],
   "where": "unit",
@@ -2127,7 +1895,7 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\t\t\t\tbusy[\"\"] = true",
+    "old": "\t\t\t\t\tbusy[\"\"] = \"?\"",
     "new": "\t\t\t\t\t_ = busy"
    }
   ],
@@ -2239,11 +2007,11 @@
     "new": "\t\tif got := sha256Hex(raw); false && (err != nil || got != check.Pins[i+1]) {"
    }
   ],
-  "where": "e2e",
+  "where": "unit",
   "tests": [
-   "TestFloorRunsAsPinnedAndAChangedProgramFailsClassA"
+   "TestFloorIsRecheckedAtExecution"
   ],
-  "expect": "a floor program that is not the one pinned"
+  "expect": "the check did not reject a changed floor before execution"
  },
  {
   "name": "floor-pass-kept-across-pins",
@@ -2252,13 +2020,18 @@
    {
     "old": "\t\t\titem.key = cacheKey(\"check\", check.ID, strings.Join(append([]string{check.Cmd}, check.Pins...), \"\\x00\"), inputs, item.extra)",
     "new": "\t\t\titem.key = cacheKey(\"check\", check.ID, check.Cmd, inputs, item.extra)"
+   },
+   {
+    "old": "\t\t\titem.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{\"floor\", digestOf(check.Pins)}, {\"source\", identity}}}}",
+    "new": "\t\t\titem.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{\"source\", identity}}}}"
    }
   ],
   "where": "e2e",
   "tests": [
    "TestFloorRunsAsPinnedAndAChangedProgramFailsClassA"
   ],
-  "expect": "after the floor was pinned anew"
+  "expect": "after the floor was pinned anew",
+  "why": "The floor pin participates in the command and in the check context. Lose it from both while preserving the source identity."
  },
  {
   "name": "ci-plain-answer-counts-no-checks",
@@ -2329,8 +2102,8 @@
   "file": "run.go",
   "changes": [
    {
-    "old": "\tif w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one\n\t\tfmt.Fprintln(out, \"not plain words: this command is run without a shell, and is not run at all\")\n\t\treturn 127, since(), false\n\t} else if direct {",
-    "new": "\tif w := words(cmd); direct && w != nil {"
+    "old": "\t} else if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one\n\t\tfmt.Fprintln(out, \"not plain words: this command is run without a shell, and is not run at all\")\n\t\treturn 127, since(), false\n\t} else if direct {",
+    "new": "\t} else if w := words(cmd); direct && w != nil {"
    }
   ],
   "where": "unit",
@@ -2425,12 +2198,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\tk := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\")+either(ws.OnePass, \"\\x00one-pass\", \"\"), inputs, extra)",
-    "new": "\t\t\tk := cacheKey(class, ws.ID, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\"), inputs, extra)"
-   },
-   {
-    "old": "\t\t\tbuilds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\")+either(ws.OnePass, \"\\x00one-pass\", \"\"))",
-    "new": "\t\t\tbuilds = append(builds, strings.Join(append([]string{step.Cmd}, step.Signs...), \"\\x00\"))"
+    "old": "\treturn strings.Join(append([]string{cmd}, signs...), \"\\x00\") + either(onePass, \"\\x00one-pass\", \"\")",
+    "new": "\treturn strings.Join(append([]string{cmd}, signs...), \"\\x00\")"
    }
   ],
   "where": "e2e",
@@ -2633,51 +2402,6 @@
   "why": "The Dell, 11 December 2026: on Rust 1.100.1 a doctest's compile reached the stand-in with no compiler named and was handed to rustdoc."
  },
  {
-  "name": "a-folder-of-package-folders-not-read-as-compiled",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\treturn isDir(filepath.Join(release, \".fingerprint\")) || len(found) > 0",
-    "new": "\treturn isDir(filepath.Join(release, \".fingerprint\")) || len(found) < 0"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
-  ],
-  "expect": "which folder has compiled was read wrongly"
- },
- {
-  "name": "package-folders-not-given",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tfor _, area := range either(isDir(filepath.Join(other, \".fingerprint\")), []string{\".fingerprint\", \"build\", \"deps\"}, []string{\"build\"}) {",
-    "new": "\t\tfor _, area := range either(isDir(filepath.Join(other, \".fingerprint\")), []string{\".fingerprint\", \"build\", \"deps\"}, []string{\"deps\"}) {"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
-  ],
-  "expect": "given false, want true"
- },
- {
-  "name": "a-file-of-a-packages-name-given",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\t\t\tif (e.IsDir() && names[name]) || (i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], \"lib\")])) {",
-    "new": "\t\t\t\tif names[name] || (i > 0 && (names[name[:i]] || names[strings.TrimPrefix(name[:i], \"lib\")])) {"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestAColdBuildFolderIsGivenWhatOthersCompiledSinceCargoKeepsAFolderForEachPackage"
-  ],
-  "expect": "given true, want false"
- },
- {
   "name": "a-profile-folder-without-deps-not-cargos",
   "file": "pipeline.go",
   "changes": [
@@ -2789,36 +2513,19 @@
   "why": "The Dell review, 1.6: programs the gate starts inherit the limit on open files it sets."
  },
  {
-  "name": "running-jobs-not-counted-for-memory",
+  "name": "memory-not-checked-beside-tests",
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\tleft -= max(0, memoryNeed(str(r, \"repo_key\"), str(r, \"workspace\"), total)-either(known, max(0, total-free-start), 0))",
-    "new": "\t\tleft -= 0 * either(known, start, 0)"
+    "old": "\treturn free-memoryNeed(str(job, \"repo_key\"), str(job, \"workspace\"), total) >= memoryFloor*total",
+    "new": "\treturn free-0*memoryNeed(str(job, \"repo_key\"), str(job, \"workspace\"), total) >= memoryFloor*total"
    }
   ],
   "where": "unit",
   "tests": [
-   "TestTwoFirstBuildsAreNotBothAdmittedOnMemoryNeitherHasUsedYet"
+   "TestAJobBesideRunningTestsIsAdmittedOnMemory"
   ],
-  "expect": "a second large first build was admitted on memory the first had not used yet",
-  "why": "The Dell review, 1.6: two first builds both admitted on memory neither had used yet."
- },
- {
-  "name": "unknown-start-counted-as-taken",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tleft -= max(0, memoryNeed(str(r, \"repo_key\"), str(r, \"workspace\"), total)-either(known, max(0, total-free-start), 0))",
-    "new": "\t\tleft -= max(0, memoryNeed(str(r, \"repo_key\"), str(r, \"workspace\"), total)-either(known, max(0, total-free-start), total))"
-   }
-  ],
-  "where": "unit",
-  "tests": [
-   "TestTwoFirstBuildsAreNotBothAdmittedOnMemoryNeitherHasUsedYet"
-  ],
-  "expect": "a job whose start the broker does not know was counted as having taken its memory",
-  "why": "A job the broker did not start is counted at its whole need."
+  "expect": "a large job was started beside tests"
  },
  {
   "name": "workspace-memory-not-kept",
@@ -3362,8 +3069,8 @@
   "file": "standard/inputs.go",
   "changes": [
    {
-    "old": "\t\tif scripted[path.Ext(f)] && !data && targetFolder.MatchString(read(f)) {",
-    "new": "\t\tif false && !data && scripted[path.Ext(f)] && targetFolder.MatchString(read(f)) {"
+    "old": "\t\tif scripted[path.Ext(f)] && !data && looksInTarget(read(f)) {",
+    "new": "\t\tif false && !data && scripted[path.Ext(f)] && looksInTarget(read(f)) {"
    }
   ],
   "where": "standard",
@@ -3377,8 +3084,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" {",
-    "new": "\t\tif why := offPolicy(args, str(readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), \"target\")); why != \"\" && !unnamed {"
+    "old": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); why != \"\" {",
+    "new": "\t\tif why := offPolicy(args, readJSON(p(\"leases\", os.Getenv(\"GATE_LEASE\"))), unnamed && tool == \"rustdoc\"); why != \"\" && !unnamed {"
    }
   ],
   "where": "e2e",
@@ -3508,21 +3215,6 @@
   "expect": "\"cargo build\": \"\""
  },
  {
-  "name": "first-builds-wait-for-the-whole-job",
-  "file": "broker.go",
-  "changes": [
-   {
-    "old": "\t\tbuilding[str(job, \"repo_key\")] = building[str(job, \"repo_key\")] || !isFile(p(\"jobs\", str(job, \"id\"), \"compiled\"))",
-    "new": "\t\tbuilding[str(job, \"repo_key\")] = building[str(job, \"repo_key\")] || true"
-   }
-  ],
-  "where": "e2e",
-  "tests": [
-   "TestOnceAFirstBuildGoesFirstAndTheRestReuseIt"
-  ],
-  "expect": "waited for the first one's whole job"
- },
- {
   "name": "waiting-requests-keep-their-places",
   "file": "service.go",
   "changes": [
@@ -3535,7 +3227,7 @@
   "tests": [
    "TestConsolidationRequestsWaitingOnCILeaveTheServiceAnswering"
   ],
-  "expect": "left the service answering nothing else"
+  "expect": "8 of nine requests reached a job in three minutes | left the service answering nothing else"
  },
  {
   "name": "standard-b1-any-file-ending-build-rs",
@@ -3731,5 +3423,324 @@
    "TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached"
   ],
   "expect": "gate stored for a commit never packaged"
+ },
+ {
+  "name": "lane-per-home",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tdir, err := os.UserCacheDir()",
+    "new": "\tdir, err := home(), error(nil)"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheCompileLaneIsTheMachinesWhateverTheHome"
+  ],
+  "expect": "another home has another lane",
+  "why": "Revision 3 (12 December 2026, RR-02 to RR-05). The lane is the machine's, whatever GATE_HOME."
+ },
+ {
+  "name": "identity-second-source-taken",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tif exists(was) {",
+    "new": "\t\tif false && exists(was) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestALocalPackageIdentityHasOneSource"
+  ],
+  "expect": "a second source of the same identity was not refused",
+  "why": "cargo#12516: one local package identity, one source."
+ },
+ {
+  "name": "identity-guard-not-run",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tif why := localIdentities(env.with(\"GATE_LANE\", \"setup\"), cargoRoots(repo, sha, src, ws.Dir), func() float64 { return capFor(job, ws) }); why != \"\" {",
+    "new": "\t\tif why := \"\"; why != \"\" && localIdentities(nil, nil, nil) != \"\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder"
+  ],
+  "expect": "was not refused"
+ },
+ {
+  "name": "deadline-not-in-step-cap",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tlimit = min(limit, d-now())",
+    "new": "\t\tlimit = min(limit, limit+0*d)"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestARequestIsEstimatedAndHeldToItsDeadline"
+  ],
+  "expect": "a step may run",
+  "why": "G16, RR-04: one deadline per request."
+ },
+ {
+  "name": "queued-job-outlives-deadline",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tif d, ok := num(readJSON(p(\"queue\", id+\".json\")), \"deadline\"); ok && now() >= d {",
+    "new": "\t\tif d, ok := num(readJSON(p(\"queue\", id+\".json\")), \"deadline\"); ok && now() >= d+1e9 {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestARequestIsEstimatedAndHeldToItsDeadline"
+  ],
+  "expect": "a queued job past its deadline stayed queued"
+ },
+ {
+  "name": "slot-not-per-repository",
+  "file": "cache.go",
+  "changes": [
+   {
+    "old": "func stepIdent(rkey, wsID, step string) string { return rkey + \"/\" + wsID + \"/\" + step }",
+    "new": "func stepIdent(rkey, wsID, step string) string { return wsID + \"/\" + step }"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAMissIsExplainedFromTheSameStepOnly"
+  ],
+  "expect": "another repository's record answered",
+  "why": "RR-05: diagnostic slots keyed on repository, workspace and step."
+ },
+ {
+  "name": "cargo-clean-allowed",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t} else if words[1] == \"clean\" {",
+    "new": "\t} else if words[1] == \"clean-never\" {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheSharedBuildFolderIsTheGates"
+  ],
+  "expect": "cargo clean"
+ },
+ {
+  "name": "build-folder-compile-refused",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\trel, err := filepath.Rel(realPath(build), realPath(out))",
+    "new": "\trel, err := \"..\", error(nil)"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestTheSharedBuildFolderIsTheGates"
+  ],
+  "expect": "a compile into the build folder was refused"
+ },
+ {
+  "name": "go-step-cleans-the-machines-cache",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tcase args[0] == \"clean\" && (flag == \"cache\" || flag == \"modcache\" || flag == \"testcache\" || flag == \"fuzzcache\"):",
+    "new": "\t\tcase false:"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches"
+  ],
+  "expect": "\"go clean -cache\": refused false"
+ },
+ {
+  "name": "go-links-without-a-lease",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tif !version && (tool == \"link\" || compiles) && !leased() && !inCheck {",
+    "new": "\tif !version && compiles && !leased() && !inCheck {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestGoToolsCompileAndLinkOnlyUnderALease"
+  ],
+  "expect": "refused false, want true"
+ },
+ {
+  "name": "a-test-steps-stored-output-is-not-checked",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\thit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
+    "new": "\t\t\thit = hit && (len(step.Outputs) == 0 || class == \"test\" || outputsStored(k, step.Outputs))"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIntegrityATestStepsStoredOutputDeletedOrChangedIsNotStored"
+  ],
+  "expect": "the test step did not run again"
+ },
+ {
+  "name": "a-lane-variable-is-taken-as-class-a",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t_, unchecked := liveLease(\"check\") // a live check lease, and this process inside that check's tree",
+    "new": "\tunchecked := either(os.Getenv(\"GATE_LANE\") == \"check\", \"\", \"no\")"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestGoToolsCompileAndLinkOnlyUnderALease"
+  ],
+  "expect": "with lease \"\": refused false, want true"
+ },
+ {
+  "name": "a-lease-taken-by-a-reused-process-id",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tcase !inSession(int(root)) && (started(int(root)) == 0 || str(lease, \"root_started\") != strconv.FormatInt(started(int(root)), 10)):",
+    "new": "\tcase !inSession(int(root)) && (started(int(root)) == 0 || str(lease, \"root_started\") == strconv.FormatInt(started(int(root)), 10)):"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestALeaseNamesItsProcessByStartAndGoByIdentity"
+  ],
+  "expect": "a lease whose process ended was taken"
+ },
+ {
+  "name": "a-go-replacement-outside-the-commit",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif filepath.IsAbs(to) || strings.HasPrefix(to, \"/\") || strings.Contains(to, \":\") || folder == \"..\" || strings.HasPrefix(folder, \"../\") {",
+    "new": "\t\tif false {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestACompactGoBlockIsReadAsGoReadsIt"
+  ],
+  "expect": "a compact block's outside replacement"
+ },
+ {
+  "name": "a-run-name-without-the-request-id",
+  "file": "dispatch.go",
+  "changes": [
+   {
+    "old": "\tif !regexp.MustCompile(`(?m)^run-name[ \\t]*:[^#\\n]*\\$\\{\\{[ \\t]*inputs\\.request_id\\b[^}#\\n]*\\}\\}`).MatchString(text) {",
+    "new": "\tif false {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestCIIsRefusedForAPartOrAnUnverifiableOrigin"
+  ],
+  "expect": "could never find by its name"
+ },
+ {
+  "name": "a-job-without-a-native-limit-started",
+  "file": "dispatch.go",
+  "changes": [
+   {
+    "old": "\t\tif limit[name] <= 0 || limit[name] > 60 {",
+    "new": "\t\tif false {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestAWorkflowIsStartedOnlyWithNativeLimitsAndItsBoundIsKnown"
+  ],
+  "expect": "startable without native limits"
+ },
+ {
+  "name": "standard-unreviewed-workflow",
+  "file": "standard/rightkit.go",
+  "changes": [
+   {
+    "old": "\tif rel != rkWorkflow || ref != \"main\" || digest != rkWorkflowSHA {",
+    "new": "\tif rel != rkWorkflow || ref != \"main\" {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestInterimMainPush"
+  ],
+  "expect": "unreviewed workflow allowed"
+ },
+ {
+  "name": "standard-unreviewed-identity",
+  "file": "standard/rightkit.go",
+  "changes": [
+   {
+    "old": "\tif rel != rkBuild || digest != rkBuildSHA {",
+    "new": "\tif rel != rkBuild {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestG35HostIdentity"
+  ],
+  "expect": "self-approved hash allowed"
+ },
+ {
+  "name": "standard-target-variable-hides-lookup",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\tif targetFolder.MatchString(code) {",
+    "new": "\t\tif targetFolder.MatchString(code) && !strings.Contains(code, \"CARGO_TARGET_DIR\") {"
+   }
+  ],
+  "where": "standard",
+  "tests": [
+   "TestR3TargetVariablesCannotHideLookups"
+  ],
+  "expect": "a fallback to a local output is still a lookup"
+ },
+ {
+  "name": "standard-physical-checkout-alias",
+  "file": "classa.go",
+  "changes": [
+   {
+    "old": "\t\t\tidentity := digestOf([]string{realPath(repo), sha, origin, branch})",
+    "new": "\t\t\tidentity := digestOf([]string{repo, sha, origin, branch})"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestStandardPassIsBoundToTheAdmittedRepository"
+  ],
+  "expect": "another spelling of the same checkout lost its standard pass"
+ },
+ {
+  "name": "trim-active-checkout",
+  "file": "trim.go",
+  "changes": [
+   {
+    "old": "\t\tif src := filepath.Join(repo, \"src\"); len(in(filepath.Join(repo, \"out\"))) == 0 && exists(src) && older(repo) && older(src) {",
+    "new": "\t\tif src := filepath.Join(repo, \"src\"); len(in(filepath.Join(repo, \"out\"))) == 0 && exists(src) && older(src) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestFixesTrimKeepsWhatIsAnsweredFromToday"
+  ],
+  "expect": "trim discarded a recently used checkout"
  }
 ]
