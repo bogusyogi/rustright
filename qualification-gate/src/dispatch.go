@@ -186,6 +186,11 @@ func ciStartable(repo, sha string) string {
 			missing = append(missing, "the input "+input)
 		}
 	}
+	// The run must carry the request in its name, where RightKit's door finds it beside the run id the dispatch
+	// answer gives (Savant B2, 13 December: a run named otherwise was started and could never be found).
+	if !regexp.MustCompile(`(?m)^run-name\s*:.*\$\{\{\s*inputs\.request_id\s*\}\}`).MatchString(text) {
+		missing = append(missing, "a run-name that carries ${{ inputs.request_id }}")
+	}
 	if len(missing) > 0 {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it lacks %s", wf, strings.Join(missing, ", "))
 	}

@@ -314,7 +314,7 @@ func (b *envBox) writeConfig(cfg any) {
 }
 
 // startableWorkflow is a workflow the gate's `--to ci` can start: on request, with its three inputs.
-const startableWorkflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs: {}\n"
+const startableWorkflow = "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs: {}\n"
 
 func (b *envBox) commit(msg string) string {
 	b.t.Helper()

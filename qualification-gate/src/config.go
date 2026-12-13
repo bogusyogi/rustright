@@ -458,7 +458,7 @@ func parseConfig(text, name string) (*Config, error) {
 	}
 	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
 	for _, check := range cfg.Checks { // a check runs Go programs; it builds and tests nothing of the product
-		if why := checkGoPolicy(check.Cmd); why != "" {
+		if why, _ := checkGoPolicy(check.Cmd); why != "" {
 			problems = append(problems, fmt.Sprintf("check %q: %s: %q", check.ID, why, check.Cmd))
 		}
 	}
@@ -913,7 +913,8 @@ func tomlCode(line string) []bool {
 
 // checkGoPolicy is the Go rule for a Class A check (reviewer 7661585533): Go's step rule, and no go build, go test or
 // go install, since what the product builds and tests is built in 'b' under a lease. go run and go vet stay.
-func checkGoPolicy(cmd string) string {
+// runsGo: the line runs go or gofmt itself (a script that runs it inside is the owner's to declare as Go).
+func checkGoPolicy(cmd string) (why string, runsGo bool) {
 	for _, sep := range []string{"&&", "||", ";", "|", "&", "\n"} {
 		cmd = strings.ReplaceAll(cmd, sep, "\x00")
 	}
@@ -922,7 +923,12 @@ func checkGoPolicy(cmd string) string {
 		for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
 			words = words[1:]
 		}
-		if len(words) < 2 || strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe") != "go" {
+		base := ""
+		if len(words) > 0 {
+			base = strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe")
+		}
+		runsGo = runsGo || base == "go" || base == "gofmt"
+		if len(words) < 2 || base != "go" {
 			continue
 		}
 		args := words[1:]
@@ -930,12 +936,12 @@ func checkGoPolicy(cmd string) string {
 			args = args[either(args[0] == "-C", 2, 1):]
 		}
 		if why := goCommand(words[1:]); why != "" {
-			return why
+			return why, true
 		} else if len(args) > 0 && (args[0] == "build" || args[0] == "test" || args[0] == "install") {
-			return "a Class A check does not go " + args[0] + ": the product is built and tested in 'b' and 'tests'"
+			return "a Class A check does not go " + args[0] + ": the product is built and tested in 'b' and 'tests'", true
 		}
 	}
-	return ""
+	return "", runsGo
 }
 
 // goCommand is the Go rule beside Cargo's: the caches are the machine's, so a step does not clean them; Go's

@@ -190,3 +190,43 @@ func TestIntegrityTheStoredPackageAndItsDigestsAreNamedBuiltOrCached(t *testing.
 		t.Fatalf("gate stored for a commit never packaged: %d\n%s", code, out)
 	}
 }
+
+// Savant B1 (13 December): a test step's declared output is held to what was stored, as a build's is. Deleted or
+// changed after it passed, it is not answered as stored (gate stored exits 1 and names the step), and the test
+// step runs again.
+func TestIntegrityATestStepsStoredOutputDeletedOrChangedIsNotStored(t *testing.T) {
+	for _, harm := range []string{"deleted", "changed"} {
+		b := newBox(t)
+		b.write("app/a.txt", "1\n")
+		b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
+			"workspaces": []map[string]any{{"id": "app", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")},
+				"package": []string{stepCmd("pass")},
+				"tests":   []map[string]any{{"cmd": stepCmd("step", b.ledger, "report", "a.txt"), "outputs": []string{"report.out"}}}}}})
+		b.commit("a test step with an output")
+		b.startServices()
+		_, reply := b.runJSON("package")
+		if code, results := b.waitJobs(reply); code != 0 {
+			t.Fatalf("%s: the first run: %v", harm, results)
+		}
+		if code, out, _ := b.gate("stored", b.repo, "--to", "package"); code != 0 || !strings.Contains(out, "report.out") {
+			t.Fatalf("%s: the stored output after a pass: %d %s", harm, code, out)
+		}
+		kept, _ := filepath.Glob(filepath.Join(b.home, "artifacts", "*", "report.out"))
+		if len(kept) != 1 {
+			t.Fatalf("%s: the stored copy: %v", harm, kept)
+		}
+		if harm == "deleted" {
+			_ = os.Remove(kept[0])
+		} else {
+			_ = os.WriteFile(kept[0], []byte("tampered\n"), 0o644)
+		}
+		code, out, _ := b.gate("stored", b.repo, "--to", "package")
+		if code == 0 || !strings.Contains(out, `"not_stored"`) || !strings.Contains(out, "test:1") {
+			t.Fatalf("%s: a test step's output was answered as stored: %d %s", harm, code, out)
+		}
+		_, reply = b.runJSON("package")
+		if _, results := b.waitJobs(reply); len(results) != 1 || stepNamed(results[0], "test:1")["status"] != "pass" {
+			t.Fatalf("%s: the test step did not run again: %v", harm, reply)
+		}
+	}
+}

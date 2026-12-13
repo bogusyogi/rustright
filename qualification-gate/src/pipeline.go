@@ -103,8 +103,11 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// stored outputs are intact.
 			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
 			if class != "test" {     // tests reuse their verdict after compiler capacity is released
-				hit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
+				hit = hit && str(lastBuilt, stepName(class, n)) == k
 			}
+			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
+			// a test's deleted or altered output was answered as stored).
+			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
@@ -516,11 +519,22 @@ func pipelineRun(path, to string, only []string, rev string) M {
 		out["status"], out["error"], out["admission"] = "refused", why, adm
 		return out
 	}
-	for _, ws := range cfg.Workspaces { // a Go repository's checks run Go: they run only with Go's door in place
-		if why := gotoolUsable(); ws.Kind == "go" && why != "" {
-			out["status"], out["error"] = "refused", "workspace "+ws.ID+" is Go and "+why+": no Class A ran"
-			return out
+	// A Go repository's checks run Go, and so does any check that runs go itself (this repository's own: go run
+	// ./selfcheck, with no Go workspace): they run only with Go's door in place (reviewer 7662564854).
+	runsGo := []string{}
+	for _, ws := range cfg.Workspaces {
+		if ws.Kind == "go" {
+			runsGo = append(runsGo, "workspace "+ws.ID)
 		}
+	}
+	for _, check := range cfg.Checks {
+		if _, runs := checkGoPolicy(check.Cmd); runs {
+			runsGo = append(runsGo, "check "+check.ID)
+		}
+	}
+	if why := gotoolUsable(); len(runsGo) > 0 && why != "" {
+		out["status"], out["error"] = "refused", strings.Join(runsGo, ", ")+" run Go, and "+why+": no Class A ran"
+		return out
 	}
 	if err := cfg.checkContext(); err != nil {
 		return stop("could not fingerprint the machine", err)

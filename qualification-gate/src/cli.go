@@ -836,7 +836,7 @@ func cmdStored(args []string) int {
 			if len(step.Outputs) == 0 {
 				continue
 			}
-			if s := stored(step); s != nil && !step.Run {
+			if s := stored(step); s != nil && !step.Run && outputsStored(step.Key, step.Outputs) { // each file still as stored
 				kept = append(kept, s)
 			} else {
 				missing, code = append(missing, step.Name), exitFailed

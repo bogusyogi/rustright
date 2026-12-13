@@ -543,8 +543,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) != \"never\" && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) != \"never\""
    }
   ],
   "where": "e2e",
@@ -558,8 +558,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == \"never\" && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == \"never\""
    }
   ],
   "where": "e2e",
@@ -1228,8 +1228,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k) && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && (len(step.Outputs) > 0 || str(lastBuilt, stepName(class, n)) == k)"
    }
   ],
   "where": "e2e",
@@ -1244,8 +1244,8 @@
   "file": "pipeline.go",
   "changes": [
    {
-    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
-    "new": "\t\t\t\thit = hit && truthy(lastBuilt[stepName(class, n)]) && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))"
+    "old": "\t\t\t\thit = hit && str(lastBuilt, stepName(class, n)) == k",
+    "new": "\t\t\t\thit = hit && truthy(lastBuilt[stepName(class, n)])"
    }
   ],
   "where": "e2e",
@@ -3561,5 +3561,20 @@
    "TestGoToolsCompileAndLinkOnlyUnderALease"
   ],
   "expect": "refused false, want true"
+ },
+ {
+  "name": "a-test-steps-stored-output-is-not-checked",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\thit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))",
+    "new": "\t\t\thit = hit && (len(step.Outputs) == 0 || class == \"test\" || outputsStored(k, step.Outputs))"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestIntegrityATestStepsStoredOutputDeletedOrChangedIsNotStored"
+  ],
+  "expect": "the test step did not run again"
  }
 ]

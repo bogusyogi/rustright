@@ -51,6 +51,13 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 	r.write(".github/workflows/ci.yml", "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n")
 	pinTestFloor(t)
 	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
+	unnamed := r.commit()
+	if why := ciStartable(r.dir, unnamed); !strings.Contains(why, "run-name that carries") { // Savant B2
+		t.Fatalf("a workflow whose runs do not carry the request id: %q", why)
+	}
+	r.write(".github/workflows/ci.yml", "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs: {}\n")
+	pinTestFloor(t)
+	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
 	sha := r.commit()
 	if got := ciRefused(r.dir, sha, []string{"main"}); got == nil || !strings.Contains(str(got, "error"), "whole repository") {
 		t.Fatalf("a request for one workspace was sent to CI: %v", got)
@@ -386,8 +393,14 @@ func TestAClassACheckRunsGoProgramsButBuildsAndTestsNothing(t *testing.T) {
 	for cmd, refused := range map[string]bool{"go run -buildvcs=false ./selfcheck": false, "go vet ./...": false, "gofmt -l .": false,
 		"go test ./...": true, "go -C sub build ./cmd": true, "x=1 go install ./...": true, "go vet ./... && go test ./pkg": true,
 		"go clean -cache": true, "cargo clippy --all-targets": false} {
-		if why := checkGoPolicy(cmd); (why != "") != refused {
+		if why, _ := checkGoPolicy(cmd); (why != "") != refused {
 			t.Errorf("check %q: refused %v (%q), want %v", cmd, why != "", why, refused)
+		}
+	}
+	for cmd, runs := range map[string]bool{"go run -buildvcs=false ./selfcheck": true, "gofmt -l .": true, "X=1 go vet ./...": true,
+		"cargo fmt --check": false, "echo go": false, "node lint.mjs && go vet ./...": true} { // reviewer 7662564854: the root gate.json's check
+		if _, got := checkGoPolicy(cmd); got != runs {
+			t.Errorf("check %q runs Go %v, want %v", cmd, got, runs)
 		}
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
