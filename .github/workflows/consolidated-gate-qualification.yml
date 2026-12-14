@@ -1,5 +1,5 @@
 name: Consolidated Gate qualification
-# Started only by the gate's third command, `gate ci . --to ci`, after Class A and the local build passed for the
+# Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
 # on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. One Linux job checks
 # the step list against the standard. The testkit runs source hygiene on each native host. Each job checks the commit and tree it was given, then tests and qualifies.

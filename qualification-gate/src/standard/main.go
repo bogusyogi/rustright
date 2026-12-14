@@ -463,7 +463,7 @@ func check(repo string) ([]string, error) {
 				if others == "" {
 					others = "nothing"
 				}
-				say("C1", "%s is started by %s: the gate's `--to ci` is the only thing that starts CI", rel, others)
+				say("C1", "%s is started by %s: only explicit gate requests (--to ci or --to ci-only) may start CI", rel, others)
 			}
 			var missing []string
 			for _, input := range ciInputs {

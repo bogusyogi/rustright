@@ -107,6 +107,9 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 		_, _ = f.WriteString("changed after it was pinned")
 		_ = f.Close()
 	}
+	if code, _, _ := b.gate("stored", b.repo, "--to", "preflight"); code == 0 {
+		t.Fatal("stored accepted a changed floor program")
+	}
 	b.write("ws1/src.txt", "ws1 changed again\n")
 	b.commit("one more commit")
 	steps = len(b.ledgerEvents("step"))

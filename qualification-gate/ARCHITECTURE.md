@@ -4,6 +4,23 @@ This page describes the gate as it is in `src/`. What is required of it, and
 what is proven so far, is in `HANDOFF.md`. Where this page and the source
 disagree, the source is right and this page needs fixing.
 
+## Preflight and explicit CI
+
+The shared RightKit entry offers preflight, compile, ci and ci-only. Preflight
+retains the check wire name for older clients. The ci route requires local
+compile and tests. The ci-only route performs preflight in the same request
+and dispatches the exact selected commit without a local build or local QA.
+Both routes require a public repository, the whole commit, an explicit
+workflow and a bound run. Dispatch is never a successful hosted conclusion.
+
+Checks that compare history declare `reads_commit: true` so an identical tree
+with a different parent cannot reuse a previous comparison.
+
+Stored build and package results require all required steps, including tests
+without outputs. A preflight record alone proves no build. A direct Go QA
+result identifies its attempt, step list and inputs and is used only for
+admission. It never skips the next Go test command.
+
 ## Stored workspace selection (#29)
 
 By default, `gate stored` reports every workspace. With `--workspace ID` it

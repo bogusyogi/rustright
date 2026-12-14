@@ -201,6 +201,9 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		check := &cfg.Checks[i]
 		item := &planItem{check: check,
 			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
+		if check.ReadsCommit {
+			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", sha}}, item.extra.Context.Fingerprints...)
+		}
 		if check.Standard {
 			// RightKit also checks the source repository's identity. Never share admission by tree alone.
 			origin, _ := gitLine(repo, "config", "--get", "remote.origin.url")

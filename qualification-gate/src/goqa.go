@@ -62,10 +62,48 @@ func waitForGoInputs(ws *Workspace, sha string, producers map[string]string, lef
 	return ""
 }
 
+// A completion record lets stored check Go QA. It never lets a run skip Go QA.
+// Give each attempt its own result so a slower, older attempt cannot overwrite a newer one.
+func goQARecord(rkey, sha, id string) string {
+	return p("verdicts", rkey, sha, "qa-"+digestOf(id)+".json")
+}
+func goQAPassed(repo, sha string, cfg *Config, rkey string, ws *Workspace) bool {
+	at := goQARecord(rkey, sha, ws.ID)
+	attempt := str(readJSON(at), "run")
+	refs, err := inputRefs(repo, sha, cfg, ws)
+	if attempt == "" || err != nil {
+		return false
+	}
+	checked := map[string]bool{}
+	for _, ref := range refs {
+		if ref.Sha256 == "" || storedPending(rkey, ref.Workspace, sha) {
+			return false
+		}
+		if !checked[ref.Workspace] {
+			steps, err := workspacePlan(repo, sha, cfg, cfg.workspace(ref.Workspace), "package", false)
+			if err != nil {
+				return false
+			}
+			for _, step := range steps {
+				if step.Class == "test" && step.Run {
+					return false
+				}
+			}
+			checked[ref.Workspace] = true
+		}
+	}
+	return str(readJSON(at+"."+digestOf(attempt)), "passed") == digestOf([]any{cfg.digest(), refs}) && str(readJSON(at), "run") == attempt
+}
+
 // G20 runs Go QA on the admitted commit outside the broker, using Go's own caches.
 func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline float64, producers map[string]string) []M {
 	left := func() float64 { return deadline - now() }
 	run := sha[:12] + "-" + newID() // one copy and one log folder per request: two at once never share either
+	for _, ws := range wss {
+		if err := writeJSON(goQARecord(rkey, sha, ws.ID), M{"run": run}); err != nil {
+			return []M{{"status": "fail", "reason": err.Error()}}
+		}
+	}
 	src := p("builds", rkey, "goqa", run)
 	defer os.RemoveAll(src)
 	if _, _, err := syncCopy(repo, sha, src, src+".index", nil); err != nil {
@@ -88,16 +126,19 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 		if why == "" {
 			why = waitForGoInputs(ws, sha, producers, left)
 		}
+		var refs []inputRef
 		if why == "" && len(ws.Inputs) > 0 {
-			_, why = stageInputs(repo, sha, cfg, ws, cwd, rkey, left)
+			refs, why = stageInputs(repo, sha, cfg, ws, cwd, rkey, left)
 		}
 		if why != "" {
 			out = append(out, M{"workspace": ws.ID, "status": either(left() <= 0, "timeout", "fail"), "reason": why})
 			continue
 		}
+		passed := len(ws.Tests) > 0
 		for n, step := range ws.Tests {
 			if left() <= 0 {
 				out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "cmd": step.Cmd, "status": "timeout", "reason": "Go QA deadline reached before starting the test"})
+				passed = false
 				break
 			}
 			log := p("logs", "goqa", rkey, run, fmt.Sprintf("%s-test-%d.log", ws.ID, n+1))
@@ -105,8 +146,14 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env, log, left(), nil)
 			out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "cmd": step.Cmd, "seconds": round3(seconds), "log": log,
 				"status": either(timedOut, "timeout", either(code == 0, "pass", "fail"))})
+			passed = passed && code == 0
 			if timedOut {
 				return out
+			}
+		}
+		if passed {
+			if err := writeJSON(goQARecord(rkey, sha, ws.ID)+"."+digestOf(run), M{"passed": digestOf([]any{cfg.digest(), refs})}); err != nil {
+				out = append(out, M{"workspace": ws.ID, "status": "fail", "reason": err.Error()})
 			}
 		}
 	}

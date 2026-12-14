@@ -45,17 +45,17 @@ const (
 	exitTimeout = 4
 )
 
-const usage = `gate: a small gate and broker. Class A first, then Class B, then the heavy
+const usage = `gate: a small gate and broker. Preflight first, then Class B, then the heavy
 compiles, one workspace at a time.
 
-  gate run [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
+  gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
   gate status [job] [--json]   show the services, the queue and recent jobs, or one job
   gate wait <job>... [--timeout S]   wait for jobs to finish
   gate cancel <job>       stop a job by name, queued or running
   gate serve              run the gate service (always on)
   gate broker             run the broker (always on)
-  gate ci [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
+  gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           run one request to its end in this process, with its own GATE_HOME
   gate doctor [repo]      show the setup; with a repository, whether its steps can run here
   gate stored [path] [--commit SHA] [--to package] [--workspace ID]
@@ -268,7 +268,7 @@ func printRun(reply M) {
 		}
 		n := func(key string) int { v, _ := num(c, key); return int(v) }
 		seconds, _ := num(classA, "seconds")
-		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", either(reply["class_a"] != nil, "Class A", "Admission"),
+		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", either(reply["class_a"] != nil, "Preflight", "Admission"),
 			n("total"), n("cached"), n("ran"), n("failed"), seconds)
 		var setup []M
 		for _, s := range objs(classA["setup"]) {
@@ -321,7 +321,7 @@ func printRun(reply M) {
 		}
 	}
 	if status == "class-a-failed" {
-		fmt.Println("stopped at Class A. Nothing was sent to the broker.")
+		fmt.Println("stopped at preflight. Nothing was sent to the broker.")
 	}
 	for _, name := range stringsOf(reply["cached"]) {
 		fmt.Printf("cached: workspace %s (nothing to run)\n", name)
@@ -352,6 +352,9 @@ func printGoFailures(reply M) {
 func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
 func normalizeTo(to string) (string, bool, bool) {
+	if to == "preflight" || to == "ci-only" {
+		return "check", to == "ci-only", true
+	}
 	if to == "compile" || to == "ci" {
 		return "build", to == "ci", true
 	}
@@ -361,12 +364,12 @@ func normalizeTo(to string) (string, bool, bool) {
 func cmdRun(args []string) int {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate run [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
+		eprint("usage: gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
 		return exitUsage
 	}
 	execTo, wantCI, ok := normalizeTo(a.one("to", "check"))
 	if !ok {
-		eprint("gate run: --to must be one of: " + strings.Join(stages, ", ") + ", compile, ci")
+		eprint("gate run: --to must be one of: " + strings.Join(stages, ", ") + ", preflight, compile, ci, ci-only")
 		return exitUsage
 	}
 	timeout, err := strconv.Atoi(a.one("timeout", "600"))
@@ -375,7 +378,7 @@ func cmdRun(args []string) int {
 		return exitUsage
 	}
 	abs, _ := filepath.Abs(pathArg(a.pos))
-	req := M{"op": "run", "path": abs, "to": either(wantCI, "ci", execTo), "timeout": timeout, "workspaces": nil, "commit": nil}
+	req := M{"op": "run", "path": abs, "to": either(wantCI, a.one("to", "ci"), execTo), "timeout": timeout, "workspaces": nil, "commit": nil}
 	if ws := a.val["workspace"]; len(ws) > 0 {
 		req["workspaces"] = ws
 	}
@@ -384,7 +387,7 @@ func cmdRun(args []string) int {
 	}
 	stage := ""
 	if !a.flag["json"] {
-		stage = a.one("to", "check")
+		stage = a.one("to", "preflight")
 		fmt.Fprintf(os.Stderr, "gate run --to %s: contacting the gate service for %s at %s.\n", stage, abs, a.one("commit", "HEAD"))
 	}
 	reply, code := askWithProgress(req, timeout, stage)
@@ -625,7 +628,7 @@ func cmdCI(args []string) int {
 	}
 	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [path] [--to check|b|compile|build|package|ci] [--commit SHA] [--workspace ID] [--timeout S]")
+		eprint("usage: gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID] [--timeout S]")
 		return exitUsage
 	}
 	execTo, wantCI, ok := normalizeTo(a.one("to", "check"))
@@ -669,6 +672,7 @@ func cmdCI(args []string) int {
 	endOnStop = true
 	if refused := ciRefused(pathArg(a.pos), a.one("commit", ""), a.val["workspace"]); wantCI && refused != nil {
 		if a.flag["json"] {
+			refused["to"] = a.one("to", "ci")
 			refused["final"] = "refused"
 			printJSON(refused)
 		} else {
@@ -686,7 +690,7 @@ func cmdCI(args []string) int {
 		recordGoQA(reply, qa(until))
 	}
 	if wantCI {
-		reply["to"] = "ci"
+		reply["to"] = a.one("to", "ci")
 	}
 	results := []M{}
 	// With --json there is one answer, printed when every job has ended:
@@ -848,11 +852,24 @@ func cmdDoctor(args []string) int {
 	return exitOK
 }
 
+func storedPending(rkey, id, sha string) bool {
+	if jobPending(rkey, id, sha) {
+		return true
+	}
+	for _, path := range namesIn(p("state", "testing"), ".json") {
+		job := readJSON(p("state", "testing", path+".json"))
+		if str(job, "repo_key") == rkey && str(job, "workspace") == id && str(job, "commit") == sha {
+			return true
+		}
+	}
+	return false
+}
+
 // cmdStored reports verified output digests without building. An explicit selector must match one workspace.
 func cmdStored(args []string) int {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace"}, nil)
 	if err != nil || len(a.pos) > 1 || len(a.val["workspace"]) > 1 || strings.TrimSpace(a.one("workspace", "-")) == "" {
-		eprint("usage: gate stored [path] [--commit SHA] [--to build|package] [--workspace ID]")
+		eprint("usage: gate stored [path] [--commit SHA] [--to preflight|compile|package] [--workspace ID]")
 		return exitUsage
 	}
 	ensureHome()
@@ -866,8 +883,8 @@ func cmdStored(args []string) int {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
 	}
-	to, _, ok := normalizeTo(a.one("to", "package"))
-	if !ok {
+	to, dispatch, ok := normalizeTo(a.one("to", "package"))
+	if !ok || dispatch {
 		return exitUsage
 	}
 	cfg, _, err := resolveConfig(repo, sha)
@@ -876,11 +893,30 @@ func cmdStored(args []string) int {
 		eprint(fmt.Sprintf("gate stored: the step list or the repository cannot be read: %v %v", err, kerr))
 		return exitFailed
 	}
-	classA := either(str(readJSON(p("verdicts", rkey, sha+".json")), "status") != "", str(readJSON(p("verdicts", rkey, sha+".json")), "status"), "none")
+	if _, why := standardPins(cfg); why != "" {
+		eprint("gate stored: " + why)
+		return exitFailed
+	}
+	verdict := readJSON(p("verdicts", rkey, sha+".json"))
+	classA := either(str(verdict, "commit") == sha && str(verdict, "repoKey") == rkey && str(verdict, "step_list_sha256") == cfg.digest(), str(verdict, "status"), "none")
+	if classA == "pass" && !classAPassed(repo, sha, cfg) {
+		classA = "none"
+	}
 	out, code := M{"commit": sha, "to": to, "class_a": classA}, either(classA == "pass", exitOK, exitFailed)
 	spaces := M{}
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
+			continue
+		}
+		kept, missing := []M{}, []string{}
+		if to != "check" && storedPending(rkey, ws.ID, sha) {
+			missing, code = append(missing, "pending"), exitFailed
+		}
+		if to == "check" || ws.Kind == "go" {
+			if to != "check" && !goQAPassed(repo, sha, cfg, rkey, &ws) {
+				missing, code = append(missing, "go-qa"), exitFailed
+			}
+			spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
 			continue
 		}
 		steps, err := workspacePlan(repo, sha, cfg, &ws, to, false)
@@ -888,9 +924,8 @@ func cmdStored(args []string) int {
 			eprint("gate stored: " + err.Error())
 			return exitFailed
 		}
-		kept, missing := []M{}, []string{}
 		for _, step := range steps {
-			if len(step.Outputs) == 0 {
+			if len(step.Outputs) == 0 && !step.Run {
 				continue
 			}
 			if s := stored(step); s != nil && !step.Run && outputsStored(step.Key, step.Outputs) { // each file still as stored
@@ -962,7 +997,7 @@ func cmdStandin(args []string) int {
 			eprint(err.Error())
 			return exitUsage
 		}
-		fmt.Printf("installed: %s\nClass A checks and setup steps that try to compile Rust are now refused.\nDirect compiles outside the gate are still allowed. To refuse them: gate standin block\n", dest)
+		fmt.Printf("installed: %s\nPreflight checks and setup steps that try to compile Rust are now refused.\nDirect compiles outside the gate are still allowed. To refuse them: gate standin block\n", dest)
 		return exitOK
 	case "block", "unblock":
 		done, message := setBlocking(args[0] == "block")
