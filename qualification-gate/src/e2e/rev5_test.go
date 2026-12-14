@@ -84,6 +84,21 @@ func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
 	if verdict["step_list_sha256"] != hash || verdict["budget_s"] != 180.0 {
 		t.Fatalf("verdict missing Rev 5 fields: %v", verdict)
 	}
+	if code, out, _ := b.gate("stored", b.repo, "--to", "preflight"); code != 0 {
+		t.Fatalf("complete preflight rejected: %s", out)
+	}
+	scans := verdict["scans"].([]any)
+	verdict["scans"], verdict["scanCount"] = scans[1:], len(scans)-1
+	altered, err := json.Marshal(verdict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(vpath, altered, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := b.gate("stored", b.repo, "--to", "preflight"); code == 0 {
+		t.Fatal("stored accepted an incomplete scan list")
+	}
 }
 
 func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
@@ -337,7 +352,7 @@ func TestRev5ACIRunThatCannotBeBoundIsNeverDispatchedTwice(t *testing.T) {
 	}
 }
 
-// A repository without a GitHub origin reaches the final dispatch refusal without network access.
+// Reuse the dispatch contract fixture for both routes. A real GitHub run is required for qualification.
 // A deliberately broken local build distinguishes the two routes even when neither can publish a run.
 func TestPreflightToCIHasNoLocalBuild(t *testing.T) {
 	for _, mode := range []string{"resident", "one-shot"} {
@@ -353,6 +368,8 @@ func TestPreflightToCIHasNoLocalBuild(t *testing.T) {
 				})
 				b.commit("preflight " + mode)
 			}
+			b.installMockGH()
+			b.git("remote", "add", "origin", "https://github.com/example/app.git")
 			config(stepCmd("fail", "1"))
 			run := b.ciJSON
 			if mode == "resident" {
@@ -372,7 +389,7 @@ func TestPreflightToCIHasNoLocalBuild(t *testing.T) {
 			code, r := run("ci-only")
 			d, _ := r["dispatch"].(map[string]any)
 			jobs, _ := r["jobs"].([]any)
-			if code == 0 || r["to"] != "ci-only" || len(jobs) != 0 || d["status"] != "refused" || !strings.Contains(fmt.Sprint(d["reason"]), "origin is not a GitHub repository") {
+			if code != 0 || r["to"] != "ci-only" || len(jobs) != 0 || d["status"] != "dispatched" || d["commit"] != b.git("rev-parse", "HEAD") || d["tree"] != b.git("rev-parse", "HEAD^{tree}") || d["binding"] == "" {
 				t.Fatalf("CI-only must reach dispatch with zero local jobs: %d %v", code, r)
 			}
 			if code, r = run("ci"); code == 0 || r["dispatch"] != nil || len(r["jobs"].([]any)) != 1 {

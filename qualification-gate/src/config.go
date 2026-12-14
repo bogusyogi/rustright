@@ -514,6 +514,9 @@ func parseConfig(text, name string) (*Config, error) {
 			Build:    parseSteps(item["build"], where+".build", &problems),
 			Package:  parseSteps(item["package"], where+".package", &problems),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
+		if kind == "go" && len(cfg.Workspaces[len(cfg.Workspaces)-1].Tests) == 0 {
+			problems = append(problems, where+": a Go workspace needs at least one test on this system")
+		}
 		for _, step := range cfg.Workspaces[len(cfg.Workspaces)-1].Tests { // G20: plain go test, where it is
 			if w := words(step.Cmd); kind == "go" && (len(w) < 2 || w[0] != "go" || w[1] != "test" || slices.ContainsFunc(w, func(a string) bool {
 				flag, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")

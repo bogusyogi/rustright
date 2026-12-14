@@ -176,7 +176,7 @@ func TestScopeSize(t *testing.T) {
 	// 9,626 since 13 December: plain gate run progress, submission diagnostics and Windows state reads during replacement.
 	// 9677 for cancellation while waiting for trim, timing retention, escaped dep-info and Go QA reuse.
 	// 14 December: preflight-only CI dispatch and mandatory outcomes for output-free work, including direct Go QA.
-	const limit = 9773
+	const limit = 9779
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

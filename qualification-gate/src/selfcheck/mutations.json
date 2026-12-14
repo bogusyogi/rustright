@@ -3772,5 +3772,50 @@
    "TestKilledAFailingTestFailsTheJobAndIsNotStored"
   ],
   "expect": "failed test without outputs was admitted"
+ },
+ {
+  "name": "stored-accepts-incomplete-preflight",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\tif classA == \"pass\" && !classAPassed(repo, sha, cfg) {",
+    "new": "\tif false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestRev5StandardFloorAndVerdictTelemetry"
+  ],
+  "expect": "stored accepted an incomplete scan list"
+ },
+ {
+  "name": "go-qa-with-no-tests",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif kind == \"go\" && len(cfg.Workspaces[len(cfg.Workspaces)-1].Tests) == 0 {",
+    "new": "\t\tif false {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestGoQARequiresRunnableTests"
+  ],
+  "expect": "empty Go QA accepted"
+ },
+ {
+  "name": "commit-range-cached-by-files",
+  "file": "classa.go",
+  "changes": [
+   {
+    "old": "\t\tif check.ReadsCommit {",
+    "new": "\t\tif false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestPreflightCommitRangeIdentity"
+  ],
+  "expect": "commit range and file reuse:"
  }
 ]

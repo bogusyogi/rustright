@@ -899,6 +899,9 @@ func cmdStored(args []string) int {
 	}
 	verdict := readJSON(p("verdicts", rkey, sha+".json"))
 	classA := either(str(verdict, "commit") == sha && str(verdict, "repoKey") == rkey && str(verdict, "step_list_sha256") == cfg.digest(), str(verdict, "status"), "none")
+	if classA == "pass" && !classAPassed(repo, sha, cfg) {
+		classA = "none"
+	}
 	out, code := M{"commit": sha, "to": to, "class_a": classA}, either(classA == "pass", exitOK, exitFailed)
 	spaces := M{}
 	for _, ws := range cfg.Workspaces {

@@ -679,3 +679,15 @@ func TestGoQARequiresTheRequestedProducersPass(t *testing.T) {
 		}
 	}
 }
+
+func TestGoQARequiresRunnableTests(t *testing.T) {
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "linux"
+	}
+	for _, tests := range []string{"", `, "tests":[]`, `, "tests":[{"cmd":"go test .","systems":["` + other + `"]}]`} {
+		if _, err := parseConfig(`{"checks":[`+standardCheck+`],"workspaces":[{"id":"qa","dir":"qa","kind":"go","toolchain":"go1.27.5"`+tests+`}]}`, "gate.json"); err == nil || !strings.Contains(err.Error(), "at least one test on this system") {
+			t.Errorf("empty Go QA accepted: %s %v", tests, err)
+		}
+	}
+}
