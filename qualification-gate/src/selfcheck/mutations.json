@@ -3742,5 +3742,35 @@
    "TestFixesTrimKeepsWhatIsAnsweredFromToday"
   ],
   "expect": "trim discarded a recently used checkout"
+ },
+ {
+  "name": "ci-only-runs-local-build",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\treturn \"check\", to == \"ci-only\", true",
+    "new": "\t\treturn either(to == \"ci-only\", \"build\", \"check\"), to == \"ci-only\", true"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestPreflightToCIHasNoLocalBuild"
+  ],
+  "expect": "CI-only must reach dispatch with zero local jobs"
+ },
+ {
+  "name": "stored-ignores-required-outputless-test",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\t\tif len(step.Outputs) == 0 && !step.Run {",
+    "new": "\t\t\tif len(step.Outputs) == 0 {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestKilledAFailingTestFailsTheJobAndIsNotStored"
+  ],
+  "expect": "failed test without outputs was admitted"
  }
 ]

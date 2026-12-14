@@ -77,6 +77,7 @@ func dispatchRequest(req M) M {
 		}
 		workspaces := stringsOf(req["workspaces"])
 		if refused := ciRefused(path, str(req, "commit"), workspaces); wantCI && refused != nil {
+			refused["to"] = str(req, "to")
 			return refused
 		}
 		var qa pendingQA
@@ -104,7 +105,7 @@ func dispatchRequest(req M) M {
 }
 
 func finishServiceCI(reply M, workspaces []string, req M) M {
-	reply["to"] = "ci"
+	reply["to"] = either(str(req, "to") == "ci-only", "ci-only", "ci")
 	status := str(reply, "status")
 	// A Go failure must veto dispatch without hiding the jobs already
 	// admitted. Collect their results even when QA finished first.

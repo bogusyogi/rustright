@@ -53,12 +53,13 @@ type WorkspaceInput struct {
 }
 
 type Check struct {
-	ID       string   `json:"id"`
-	Cmd      string   `json:"cmd"`
-	Dir      string   `json:"dir"`
-	Reads    []string `json:"reads"`
-	Files    []string `json:"files"`
-	TimeoutS int      `json:"timeout_s"`
+	ReadsCommit bool     `json:"reads_commit,omitempty"`
+	ID          string   `json:"id"`
+	Cmd         string   `json:"cmd"`
+	Dir         string   `json:"dir"`
+	Reads       []string `json:"reads"`
+	Files       []string `json:"files"`
+	TimeoutS    int      `json:"timeout_s"`
 	// The standard check: its command, and the digests of its programs as
 	// path then SHA-256, come from this machine's floor.json, not the list.
 	Standard bool     `json:"standard,omitempty"`
@@ -461,7 +462,11 @@ func parseConfig(text, name string) (*Config, error) {
 				files = list
 			}
 		}
-		cfg.Checks = append(cfg.Checks, Check{
+		readsCommit, isBool := item["reads_commit"].(bool)
+		if _, set := item["reads_commit"]; set && !isBool {
+			problems = append(problems, where+": reads_commit must be a boolean")
+		}
+		cfg.Checks = append(cfg.Checks, Check{ReadsCommit: readsCommit,
 			ID: id, Cmd: strings.TrimSpace(cmd), Dir: dir,
 			Reads:    parseReads(item["reads"], where, &problems),
 			Files:    files,

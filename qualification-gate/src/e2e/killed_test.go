@@ -94,6 +94,12 @@ func TestKilledAFailingTestFailsTheJobAndIsNotStored(t *testing.T) {
 	if wcode != 1 || results[0]["status"] != "fail" || results[0]["outcome"] != "code-failure" || steps[len(steps)-1].(map[string]any)["name"] != "test:1" {
 		t.Fatalf("a failing test: %d %v", wcode, results[0])
 	}
+	if code, out, _ := b.gate("stored", b.repo, "--to", "b", "--workspace", "ws"); code != 1 || !strings.Contains(out, "test:1") {
+		t.Fatalf("failed test without outputs was admitted: %d %s", code, out)
+	}
+	if code, out, _ := b.gate("stored", b.repo, "--to", "preflight", "--workspace", "ws"); code != 0 {
+		t.Fatalf("a failed test invalidated preflight: %d %s", code, out)
+	}
 	_, again := b.runJSON("b", "--workspace", "ws")
 	if got := fmt.Sprint(again["jobs"].([]any)[0].(map[string]any)["steps"]); got != "[test:1]" { // b is stored; the test is not
 		t.Fatalf("asked again after a failing test, the job's steps are %s", got)

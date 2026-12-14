@@ -183,6 +183,12 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 		t.Fatalf("duplicate --to ci double-dispatched gh: %q", string(ghCalls2))
 	}
 
+	code, remote := b.ciJSON("ci-only")
+	remoteDispatch, _ := remote["dispatch"].(map[string]any)
+	remoteJobs, _ := remote["jobs"].([]any)
+	if code != 0 || remote["to"] != "ci-only" || remote["final"] != "dispatched" || len(remoteJobs) != 0 || remoteDispatch["commit"] != sha || remoteDispatch["tree"] != tree || remoteDispatch["reused"] != true || remoteDispatch["run_id"] != disp["run_id"] || len(runs()) != 1 {
+		t.Fatalf("ci-only must reuse the exact bound run without local jobs: %d %v", code, remote)
+	}
 	// 5. Pending (unknown outcome) dispatch refuses blind retry.
 	b.write("app/a.txt", "pending-test\n")
 	sha2 := b.commit("pending dispatch test")
@@ -328,5 +334,74 @@ func TestRev5ACIRunThatCannotBeBoundIsNeverDispatchedTwice(t *testing.T) {
 				t.Fatalf("%s, round %d: the binding was not written again: %s", tc.flag, round, raw)
 			}
 		}
+	}
+}
+
+// A repository without a GitHub origin reaches the final dispatch refusal without network access.
+// A deliberately broken local build distinguishes the two routes even when neither can publish a run.
+func TestPreflightToCIHasNoLocalBuild(t *testing.T) {
+	for _, mode := range []string{"resident", "one-shot"} {
+		mode := mode
+		t.Run(mode, func(t *testing.T) {
+			b := newBox(t)
+			b.write("app/a.txt", "one")
+			config := func(check string) {
+				b.writeConfig(map[string]any{
+					"ci":         map[string]any{"workflow": "ci.yml"},
+					"checks":     []map[string]any{{"id": "c1", "cmd": check, "reads": []string{"app"}}},
+					"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("fail", "1")}}},
+				})
+				b.commit("preflight " + mode)
+			}
+			config(stepCmd("fail", "1"))
+			run := b.ciJSON
+			if mode == "resident" {
+				b.startServices()
+				run = b.runJSON
+			}
+			if code, r := run("ci-only"); code == 0 || r["status"] != "class-a-failed" || r["dispatch"] != nil {
+				t.Fatalf("red preflight reached dispatch: %d %v", code, r)
+			}
+			config(stepCmd("pass"))
+			if code, r := run("ci-only", "--workspace", "main"); code == 0 || r["status"] != "refused" || r["dispatch"] != nil {
+				t.Fatalf("scoped CI request was accepted: %d %v", code, r)
+			}
+			if code, r := run("preflight"); code != 0 || r["status"] != "pass" || r["dispatch"] != nil {
+				t.Fatalf("preflight alone: %d %v", code, r)
+			}
+			code, r := run("ci-only")
+			d, _ := r["dispatch"].(map[string]any)
+			jobs, _ := r["jobs"].([]any)
+			if code == 0 || r["to"] != "ci-only" || len(jobs) != 0 || d["status"] != "refused" || !strings.Contains(fmt.Sprint(d["reason"]), "origin is not a GitHub repository") {
+				t.Fatalf("CI-only must reach dispatch with zero local jobs: %d %v", code, r)
+			}
+			if code, r = run("ci"); code == 0 || r["dispatch"] != nil || len(r["jobs"].([]any)) != 1 {
+				t.Fatalf("normal CI must attempt the local build and stop on failure: %d %v", code, r)
+			}
+		})
+	}
+}
+
+func TestPreflightCommitRangeIdentity(t *testing.T) {
+	b := newBox(t)
+	b.write("app/a.txt", "one")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{
+			{"id": "range", "cmd": stepCmd("check", b.ledger, "range", "app/a.txt"), "reads": []string{"app"}, "reads_commit": true},
+			{"id": "files", "cmd": stepCmd("check", b.ledger, "files", "app/a.txt"), "reads": []string{"app"}},
+		},
+		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
+	})
+	b.commit("first tree")
+	for i := 0; i < 3; i++ {
+		if i == 2 {
+			b.git("commit", "--allow-empty", "-qm", "identical tree with a different parent")
+		}
+		if code, r := b.ciJSON("preflight"); code != 0 {
+			t.Fatalf("preflight: %d %v", code, r)
+		}
+	}
+	if got := checksRun(b); got != "[files range range]" {
+		t.Fatalf("commit range and file reuse: %s", got)
 	}
 }

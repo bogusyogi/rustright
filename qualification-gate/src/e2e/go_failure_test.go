@@ -66,6 +66,9 @@ func TestGoFailureReporting(t *testing.T) {
 				if code != 1 || reply["status"] != "fail" || mode != "resident" && reply["final"] != "fail" || exists(gh) || reply["dispatch"] != nil {
 					t.Fatalf("Go failure, run %d: exit %d, %v", i, code, reply)
 				}
+				if code, out, _ := b.gate("stored", b.repo, "--to", "build", "--workspace", "qa"); code != 1 || !strings.Contains(out, "go-qa") {
+					t.Fatalf("failed Go QA admitted: %d %s", code, out)
+				}
 				rows, _ := reply["go_qa"].([]any)
 				if len(rows) != 1 || rows[0].(map[string]any)["status"] != "fail" {
 					t.Fatalf("missing failed Go row: %v", reply)
