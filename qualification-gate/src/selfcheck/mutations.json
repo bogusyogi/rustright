@@ -3985,5 +3985,21 @@
   ],
   "expect": "the old ownerless folder was to go",
   "why": "L151: a run the test timeout kills cannot remove its programs, and with no run removing what a dead one left they add up again (775 folders, about 10 GB)."
+ },
+ {
+  "name": "a-lock-let-go-twice-closes-another-file",
+  "file": "e2e/harness_test.go",
+  "changes": [
+   {
+    "old": "\tvar done sync.Once\n\treturn func() { done.Do(closeIt) }",
+    "new": "\treturn closeIt"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestALockOrAReaderLetGoTwiceClosesNoOtherFile"
+  ],
+  "expect": "go twice closed another open file",
+  "why": "A second close of a number closes whatever was opened under it since. With the tests running at once that was another test's pipe, and that test then never ended."
  }
 ]

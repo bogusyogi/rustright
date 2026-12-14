@@ -102,6 +102,15 @@ func sweepLeftPrograms() {
 	}
 }
 
+// letGoOnce makes a way to close an open file safe to ask for twice. A second close of the same number closes
+// whatever this process opened under that number in the meantime. With the tests running at once that was the
+// pipe another test was reading a gate command's output from, and that test then waited for ever: three
+// different tests hung in three runs, each with no pipe left open and no program holding one (14 December 2026).
+func letGoOnce(closeIt func()) func() {
+	var done sync.Once
+	return func() { done.Do(closeIt) }
+}
+
 // envBox is a fully isolated test environment (isolated GATE_HOME, CARGO_HOME, repo, and services).
 type envBox struct {
 	t              *testing.T

@@ -41,7 +41,7 @@ func holdLock(path string) (func(), bool) {
 		_ = syscall.Close(fd)
 		return nil, false
 	}
-	return func() { _ = syscall.Close(fd) }, true
+	return letGoOnce(func() { _ = syscall.Close(fd) }), true
 }
 
 // openAsAReader opens a file as a program that reads it does, and returns how to close it.
@@ -50,7 +50,7 @@ func openAsAReader(path string) (func(), bool) {
 	if err != nil {
 		return nil, false
 	}
-	return func() { _ = syscall.Close(fd) }, true
+	return letGoOnce(func() { _ = syscall.Close(fd) }), true
 }
 
 // apart starts a program in a process group of its own, so it and all it starts can be killed together.
