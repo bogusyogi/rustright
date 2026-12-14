@@ -848,18 +848,15 @@ func cmdDoctor(args []string) int {
 	return exitOK
 }
 
-// cmdStored is `gate stored`: for a commit, what the gate keeps of each workspace's declared outputs up to a stage,
-// with every file's SHA-256 as recorded when its step passed, and the commit's Class A. It reads and runs nothing:
-// what right-release publishes (E2), found without the gate's layout and whether the workspace was built now or
-// answered from the store. Exit 0 only when Class A passed and every step asked for has its outputs kept.
+// cmdStored reports verified output digests without building. An explicit selector must match one workspace.
 func cmdStored(args []string) int {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace"}, nil)
-	if err != nil || len(a.pos) > 1 {
+	if err != nil || len(a.pos) > 1 || len(a.val["workspace"]) > 1 || strings.TrimSpace(a.one("workspace", "-")) == "" {
 		eprint("usage: gate stored [path] [--commit SHA] [--to build|package] [--workspace ID]")
 		return exitUsage
 	}
 	ensureHome()
-	repo, err := toplevel(either(len(a.pos) == 1, strings.Join(a.pos, ""), "."))
+	repo, err := toplevel(pathArg(a.pos))
 	if err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -882,12 +879,11 @@ func cmdStored(args []string) int {
 	classA := either(str(readJSON(p("verdicts", rkey, sha+".json")), "status") != "", str(readJSON(p("verdicts", rkey, sha+".json")), "status"), "none")
 	out, code := M{"commit": sha, "to": to, "class_a": classA}, either(classA == "pass", exitOK, exitFailed)
 	spaces := M{}
-	for i := range cfg.Workspaces {
-		ws := &cfg.Workspaces[i]
-		if one := a.one("workspace", ""); one != "" && one != ws.ID {
+	for _, ws := range cfg.Workspaces {
+		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
 			continue
 		}
-		steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
+		steps, err := workspacePlan(repo, sha, cfg, &ws, to, false)
 		if err != nil {
 			eprint("gate stored: " + err.Error())
 			return exitFailed
@@ -904,6 +900,10 @@ func cmdStored(args []string) int {
 			}
 		}
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
+	}
+	if len(a.val["workspace"]) != 0 && len(spaces) == 0 {
+		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", a.val["workspace"][0], sha))
+		return exitUsage
 	}
 	out["workspaces"] = spaces
 	printJSON(out)

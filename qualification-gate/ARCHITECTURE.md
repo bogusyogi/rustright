@@ -4,6 +4,14 @@ This page describes the gate as it is in `src/`. What is required of it, and
 what is proven so far, is in `HANDOFF.md`. Where this page and the source
 disagree, the source is right and this page needs fixing.
 
+## Stored workspace selection (#29)
+
+By default, `gate stored` reports every workspace. With `--workspace ID` it
+reports exactly one workspace from the selected commit. An empty, repeated
+or unknown selector exits 2 without a receipt, even after Class A passes.
+Consumers must check the requested workspace and the hashes of the outputs
+they need before using a receipt.
+
 ## G20 · Go QA · 13 December 2026
 
 Class A must pass for the same repository, tree & commit before Go QA starts. Run `go vet` during Class A. A failed or missing Class A verdict stops QA.
