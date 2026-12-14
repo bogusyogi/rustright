@@ -3969,5 +3969,21 @@
   ],
   "expect": "Go compiler produced an object during preflight",
   "why": "go tool compile bypasses GOFLAGS=-toolexec; the real opaque-script witness must detect missing Go driver admission."
+ },
+ {
+  "name": "l151-what-a-dead-run-left-is-never-removed",
+  "file": "e2e/harness_test.go",
+  "changes": [
+   {
+    "old": "\tsweepLeftPrograms()\n\tbinDir, err := os.MkdirTemp",
+    "new": "\tbinDir, err := os.MkdirTemp"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft"
+  ],
+  "expect": "the old ownerless folder was to go",
+  "why": "L151: a run the test timeout kills cannot remove its programs, and with no run removing what a dead one left they add up again (775 folders, about 10 GB)."
  }
 ]

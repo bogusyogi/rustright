@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,11 +29,13 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		exeExt = ".exe"
 	}
+	sweepLeftPrograms()
 	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mkdtemp:", err)
 		os.Exit(2)
 	}
+	_ = os.WriteFile(filepath.Join(binDir, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 
 	srcDir, err := filepath.Abs("..")
 	if err != nil {
@@ -78,6 +81,25 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(binDir)
 	}
 	os.Exit(code)
+}
+
+// A run ended by the test timeout, a kill or a crash dies before any code of its own can remove its programs
+// (the testing package's timeout panics, and nothing deferred runs). So each run names its owner in its folder,
+// and the next run removes every folder whose owner is gone. A folder a live run owns is left alone, and so is
+// one without an owner that is under an hour old: its run may not have written the name yet.
+func sweepLeftPrograms() {
+	left, _ := filepath.Glob(filepath.Join(os.TempDir(), "gate-e2e-bins-*"))
+	for _, dir := range left {
+		raw, err := os.ReadFile(filepath.Join(dir, "owner"))
+		if err != nil {
+			if info, statErr := os.Stat(dir); statErr != nil || time.Since(info.ModTime()) < time.Hour {
+				continue
+			}
+		} else if pid, _ := strconv.Atoi(strings.TrimSpace(string(raw))); pidAlive(pid) {
+			continue
+		}
+		_ = os.RemoveAll(dir)
+	}
 }
 
 // envBox is a fully isolated test environment (isolated GATE_HOME, CARGO_HOME, repo, and services).

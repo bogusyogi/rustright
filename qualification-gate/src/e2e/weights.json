@@ -161,5 +161,7 @@
  "TestStandInACallThatNamesNoCompilerCannotBuildAnotherProfile": 0.6,
  "TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns": 0.7,
  "TestSetupAStepWithNoOutputsIsHeldToWhatItMade": 1.2,
- "TestScaleAWideCrateWithDoctestsBuildsThroughTheGate": 8.7
+ "TestScaleAWideCrateWithDoctestsBuildsThroughTheGate": 8.7,
+ "TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft": 7.6,
+ "TestL151TheRunInside": 0.1
 }
