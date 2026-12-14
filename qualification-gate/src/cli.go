@@ -858,6 +858,11 @@ func cmdStored(args []string) int {
 		eprint("usage: gate stored [path] [--commit SHA] [--to build|package] [--workspace ID]")
 		return exitUsage
 	}
+	ids := a.val["workspace"]
+	if len(ids) > 1 || (len(ids) == 1 && strings.TrimSpace(ids[0]) == "") {
+		eprint("gate stored: --workspace needs exactly one nonempty workspace ID")
+		return exitUsage
+	}
 	ensureHome()
 	repo, err := toplevel(either(len(a.pos) == 1, strings.Join(a.pos, ""), "."))
 	if err != nil {
@@ -904,6 +909,10 @@ func cmdStored(args []string) int {
 			}
 		}
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
+	}
+	if len(ids) == 1 && len(spaces) == 0 {
+		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", ids[0], sha))
+		return exitUsage
 	}
 	out["workspaces"] = spaces
 	printJSON(out)
