@@ -8,7 +8,7 @@ import (
 )
 
 // Exercise the resident gate with a real module. Changing only the pin
-// must invalidate a warm vet pass before any of the module's checks run.
+// must invalidate a warm prebuilt check pass before any of the module's checks run.
 func TestClassAGoPin(t *testing.T) {
 	b := newBox(t)
 	version, err := exec.Command("go", "env", "GOVERSION").Output()
@@ -19,7 +19,7 @@ func TestClassAGoPin(t *testing.T) {
 	b.write("qa/qa.go", "package qa\n")
 	pin := func(v string) {
 		b.writeConfig(map[string]any{
-			"checks": []map[string]any{{"id": "vet", "dir": "qa", "cmd": "go vet ./...", "reads": []string{"qa"}}},
+			"checks": []map[string]any{{"id": "vet", "dir": "qa", "cmd": stepCmd("pass"), "kind": "go", "reads": []string{"qa"}}},
 			"workspaces": []map[string]any{{
 				"id": "qa", "kind": "go", "toolchain": v, "dir": "qa", "reads": []string{"qa"}, "tests": []string{"go test ."},
 			}},
@@ -38,7 +38,7 @@ func TestClassAGoPin(t *testing.T) {
 		}
 		checks, counts := classA(reply)
 		if len(checks) == 0 || counts["ran"] != float64(1-run) {
-			t.Fatalf("expected vet to run once then be cached: %v", reply)
+			t.Fatalf("expected the check to run once then be cached: %v", reply)
 		}
 	}
 	pin("go1.0.0")

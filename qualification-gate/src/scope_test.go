@@ -176,11 +176,19 @@ func TestScopeSize(t *testing.T) {
 	// 9,626 since 13 December: plain gate run progress, submission diagnostics and Windows state reads during replacement.
 	// 9677 for cancellation while waiting for trim, timing retention, escaped dep-info and Go QA reuse.
 	// 14 December: preflight-only CI dispatch and mandatory outcomes for output-free work, including direct Go QA.
-	const limit = 9779
+	// Same owner request: explicit Node capability, prebuilt source checks and compile-free native/Go guards.
+	const limit = 10450
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
 	}
+	// The prebuilt engine also links its shared source checker; extraction must not hide it from this count.
+	_ = filepath.WalkDir("internal", func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			total += strings.Count(readText(path), "\n")
+		}
+		return err
+	})
 	if total > limit {
 		t.Fatalf("the gate is %d lines, over its limit of %d. Take something out, or raise the limit on purpose.", total, limit)
 	}
@@ -205,7 +213,7 @@ func TestScopeCommands(t *testing.T) {
 	// trim the gate's home.
 	// "stored" added on 12 December 2026, asked for by Adrian for release (E2): what the gate keeps of a commit's
 	// outputs and their recorded SHA-256, read only.
-	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "run", "serve",
+	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "run", "selfcheck", "serve",
 		"standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
@@ -218,7 +226,7 @@ func TestScopeSettings(t *testing.T) {
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
+		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
 		"GATE_BUILD_DIR",
 		// GATE_SOURCE_REPO since 13 December (Gate boss): the source repository, given to the standard check alone

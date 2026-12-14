@@ -71,6 +71,14 @@ func hold(args []string) {
 }
 func main() {
 	args := os.Args[1:]
+	switch strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe") {
+	case "gh":
+		os.Exit(fixtureGitHub(args))
+	case "go":
+		os.Exit(observeGo(args))
+	case "git", "cargo", "rustc", "rustdoc", "clippy-driver":
+		os.Exit(observeNativeTool(args))
+	}
 	need(args, 1)
 	switch args[0] {
 	case "pass":
@@ -83,6 +91,10 @@ func main() {
 	case "--version", "version":
 		fmt.Println("rustright-test-probe 1")
 		return
+	case "fingerprint":
+		need(args, 3)
+		event(args[1], "call", args[2], nil)
+		fmt.Println("rustright-test-probe fingerprint 1")
 	case "check":
 		need(args, 4)
 		raw, err := os.ReadFile(args[3])
@@ -170,6 +182,32 @@ func main() {
 		event(args[1], "authorize", args[2], map[string]any{"code": code, "answer": answer, "raw": string(raw)})
 		fmt.Print(string(raw))
 		os.Exit(code)
+	case "indirect-go":
+		need(args, 5)
+		output := args[4]
+		if target := os.Getenv("GATE_TARGET_DIR"); target != "" {
+			output = filepath.Join(target, "go-checker.a")
+		}
+		fatal(os.MkdirAll(filepath.Dir(output), 0o755))
+		toolDir, err := exec.Command("go", "env", "GOTOOLDIR").Output()
+		fatal(err)
+		guard := filepath.Join(os.Getenv("GATE_HOME"), "bin", "gate-gotool"+filepath.Ext(os.Args[0]))
+		compiler := filepath.Join(strings.TrimSpace(string(toolDir)), "compile"+filepath.Ext(os.Args[0]))
+		// Compile one real leaf package without a repeated cold standard library.
+		c := exec.Command(guard, compiler, "-p", "example.invalid/checker", "-pack", "-o", output, "main.go")
+		raw, err := c.CombinedOutput()
+		code := 0
+		if err != nil {
+			if e, ok := err.(*exec.ExitError); ok {
+				code = e.ExitCode()
+			} else {
+				fatal(err)
+			}
+		}
+		event(args[1], "go-child", args[2], map[string]any{"code": code, "output": output, "raw": string(raw)})
+		fmt.Print(string(raw))
+		// Both positive and negative use this script. It deliberately swallows
+		// the child's status so the gate's own refusal witness is exercised.
 	default:
 		fatal(fmt.Errorf("unknown probe action %q", args[0]))
 	}

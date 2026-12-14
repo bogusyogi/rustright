@@ -37,7 +37,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
-	ctx := cfg.context(ws.Dir)
+	ctx := cfg.workspaceContext(ws)
 	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, ctx)
 	if err != nil {
 		return nil, err
@@ -550,6 +550,8 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		}
 		return out
 	}
+	cfg.probeOnly = to == "check"
+	cfg.deadline = started + stepTimeoutS
 	out["steps_from"] = source
 	wanted := setOf(only)
 	var unknown []string
@@ -574,6 +576,10 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		return stop("could not name the repository", err)
 	}
 	logDir := p("logs", "checks", rkey, sha[:12])
+	if err := ensureCompilerGuards(); err != nil {
+		out["status"], out["error"] = "refused", "cannot provision this gate's prebuilt compiler guards: "+err.Error()+"; run gate standin install in this GATE_HOME"
+		return out
+	}
 	// Admission (mandate §6, IF-1): the machine's pinned standard check, on the exact commit, before any command the
 	// app supplies (its fingerprints, setup, other checks or steps). A repository without it is refused.
 	if why, adm, err := standardAdmission(repo, sha, cfg, rkey, logDir, started+stepTimeoutS); err != nil {
@@ -594,7 +600,7 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		out["status"], out["error"] = "refused", strings.Join(runsGo, ", ")+" run Go, and "+why+": no Class A ran"
 		return out
 	}
-	if err := cfg.checkContext(); err != nil {
+	if err := cfg.checkContext(to, only); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
 	if missing := cfg.missingPrograms(to, only); len(missing) > 0 {
@@ -611,6 +617,7 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	if err != nil {
 		return stop("could not bind Class A to the tree", err)
 	}
+	out["tree"] = tree
 	verdict, err := writeVerdict(rkey, sha, tree, cfg.digest(), classA)
 	if err != nil {
 		return stop("could not persist Class A verdict", err)

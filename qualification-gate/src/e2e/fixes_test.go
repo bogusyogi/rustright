@@ -188,7 +188,7 @@ func TestFixesTrimRemovesOnlyWhatIsOldAndNeverWhileAJobWaits(t *testing.T) {
 			return nil
 		})
 	}
-	shared := filepath.Join(b.home, "cargo-build", "release", "build", "kept", "0123", "unit")
+	shared := filepath.Join(b.buildDir(), "release", "build", "kept", "0123", "unit")
 	_ = os.MkdirAll(filepath.Dir(shared), 0o755)
 	_ = os.WriteFile(shared, []byte("x"), 0o644)
 	agedAMonth(t, shared)

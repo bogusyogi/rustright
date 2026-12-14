@@ -172,6 +172,7 @@ type answer struct {
 type lab struct {
 	seed                      int64
 	gate, only, standard      string
+	sharedBuild               string
 	count                     int
 	rng                       *rand.Rand
 	dir, repo, ref, home      string
@@ -230,6 +231,25 @@ func (l *lab) env(more ...string) []string {
 		}
 	}
 	env["PATH"] = strings.Join(append([]string{filepath.Join(l.dir, "shim"), l.bin}, kept...), string(os.PathListSeparator))
+	// Each randomized world models one isolated user account. Multiple homes inside
+	// that world still see the engine's one shared intermediate directory.
+	env["LOCALAPPDATA"], env["XDG_CACHE_HOME"] = filepath.Join(l.dir, "user-cache"), filepath.Join(l.dir, "user-cache")
+	if runtime.GOOS == "darwin" {
+		realHome, err := os.UserHomeDir()
+		if err != nil {
+			panic(labBroke{err.Error()})
+		}
+		if env["RUSTUP_HOME"] == "" {
+			env["RUSTUP_HOME"] = filepath.Join(realHome, ".rustup")
+		}
+		if env["CARGO_HOME"] == "" {
+			env["CARGO_HOME"] = filepath.Join(realHome, ".cargo")
+		}
+		env["HOME"] = filepath.Join(l.dir, "user-home")
+		if err := os.MkdirAll(env["HOME"], 0o755); err != nil {
+			panic(labBroke{err.Error()})
+		}
+	}
 	// An empty RUSTC_WRAPPER is Cargo's own way to say "no wrapper", over its config: on a machine where
 	// `gate standin block` wrote one into ~/.cargo/config.toml, plain Cargo here is still plain.
 	for k, v := range map[string]string{"RUSTC_WRAPPER": "", "LAB_FLAVOUR": l.flavour, "CARGO_NET_OFFLINE": "true", "GIT_AUTHOR_NAME": "lab",
@@ -304,6 +324,12 @@ func (l *lab) setup() {
 	must(nil, l.repo, "git", "config", "core.autocrlf", "false")
 	l.commit("the world", false)
 	must(l.env("GATE_HOME", l.home), "", l.gate, "standin", "install")
+	var layout map[string]string
+	layoutJSON := must(l.genv(), "", l.gate, "paths", "--json")
+	if json.Unmarshal([]byte(layoutJSON), &layout) != nil || !filepath.IsAbs(layout["build_dir"]) {
+		panic(labBroke{"gate paths gave no shared intermediate directory"})
+	}
+	l.sharedBuild = layout["build_dir"]
 	if l.resident {
 		l.services(true)
 	}
@@ -654,8 +680,13 @@ func (l *lab) result(job string, seconds int) map[string]any {
 
 const sharedUnits = "cargo-build"
 
-func (l *lab) refBuild() string  { return filepath.Join(l.dir, "ref-build") }
-func (l *lab) gateBuild() string { return filepath.Join(l.home, sharedUnits) }
+func (l *lab) refBuild() string { return filepath.Join(l.dir, "ref-build") }
+func (l *lab) gateBuild() string {
+	if l.sharedBuild == "" {
+		panic(labBroke{"shared intermediate directory was not queried"})
+	}
+	return l.sharedBuild
+}
 func (l *lab) snapTargets() map[string]map[string]stamp {
 	out := map[string]map[string]stamp{sharedUnits: snap(l.gateBuild())}
 	for ws, target := range l.targets {

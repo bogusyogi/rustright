@@ -302,6 +302,62 @@
   "why": "RR-02. Give each workspace its own intermediate folder in both the environment and the lease so the registry crate must compile twice."
  },
  {
+  "name": "build-folder-follows-gate-home",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "func buildDir() string { return sharedPath(\"cargo-build\") }",
+    "new": "func buildDir() string { return p(\"cargo-build\") }"
+   }
+  ],
+  "where": "unit",
+  "tests": ["TestSharedCompilerDirectoryAcrossGateHomes"],
+  "expect": "compiler directory",
+  "why": "D05: another GATE_HOME must not select another machine compiler directory. Private outputs remain separate."
+ },
+ {
+  "name": "rustup-installer-error-hidden",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tcmd.Stderr = &stderr",
+    "new": "\tcmd.Stderr = nil"
+   }
+  ],
+  "where": "unit",
+  "tests": ["TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne"],
+  "expect": "bounded installer stderr was lost",
+  "why": "C05/J01: Rustup reports download and installation errors on stderr; preserve their bounded tail instead of an empty generic failure."
+ },
+ {
+  "name": "rustup-install-lock-follows-gate-home",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tlock := &OsLock{path: filepath.Join(root, \".rustright-install.lock\")}",
+    "new": "\tlock := &OsLock{path: p(\"state\", \"rustup.lock\")}"
+   }
+  ],
+  "where": "unit",
+  "tests": ["TestRustupOwnershipAndDeadlineSurviveAnotherGateHome"],
+  "expect": "bypassed the held installation lock",
+  "why": "C05: gate homes that use one physical RUSTUP_HOME share installation ownership and the original request deadline."
+ },
+ {
+  "name": "shared-active-use-ignored-by-trim",
+  "file": "trim.go",
+  "changes": [
+   {
+    "old": "\tif why := sharedBuildIdle(); why != \"\" {",
+    "new": "\tif why := sharedBuildIdle(); false {"
+   }
+  ],
+  "where": "unit",
+  "tests": ["TestSharedCompilerDirectoryAcrossGateHomes"],
+  "expect": "another home trimmed",
+  "why": "D05/E03: a held test keeps using shared units after releasing the compile lane; another home must not trim them."
+ },
+ {
   "name": "a-touched-file-taken-as-edited",
   "file": "commit.go",
   "changes": [
@@ -858,8 +914,8 @@
   "file": "classa.go",
   "changes": [
    {
-    "old": "\tif rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", cfg.context(\".\")) {",
-    "new": "\tif rkey, err := repoKey(repo); err != nil && !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", cfg.context(\".\")) {"
+    "old": "\tif rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", cfg.checkSetupContext()) {",
+    "new": "\tif rkey, err := repoKey(repo); err != nil && !setupIntact(repo, sha, cfg.Setup, p(\"builds\", rkey, \"check-src\"), p(\"builds\", rkey, \"check-setup\"), \"checks\", cfg.checkSetupContext()) {"
    }
   ],
   "where": "e2e",
@@ -889,8 +945,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t\t\"ops\": []string{either(len(step.Signs) > 0, \"sign\", \"compile\")}}",
-    "new": "\t\t\"ops\": []string{\"sign\", \"compile\"}}"
+    "old": "\t\tops = append(ops, \"compile\")",
+    "new": "\t\tops = append(ops, \"compile\", \"sign\")"
    }
   ],
   "where": "e2e",
@@ -1054,8 +1110,8 @@
   "file": "native.go",
   "changes": [
    {
-    "old": "\t\tif _, why := liveLease(\"compile\"); why != \"\" {",
-    "new": "\t\tif _, why := liveLease(\"compile\"); false && why != \"\" {"
+    "old": "\t\tif _, why := liveLease(\"compile\"); why != \"\" && !goNativeCaller(name) {",
+    "new": "\t\tif _, why := liveLease(\"compile\"); false && why != \"\" && !goNativeCaller(name) {"
    }
   ],
   "where": "e2e",
@@ -1588,8 +1644,8 @@
   "file": "native.go",
   "changes": [
    {
-    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\"}",
-    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"clang\", \"clang++\", \"cl\", \"msbuild\"}"
+    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\"}",
+    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"go\"}"
    }
   ],
   "where": "e2e",
@@ -2278,8 +2334,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tctx.Toolchain = []string{pin, c.fingerprint(exec.Command(\"rustc\", \"-vV\"), where, append(env, \"RUSTUP_AUTO_INSTALL=0\"))}",
-    "new": "\t\tctx.Toolchain = []string{pin}"
+    "old": "\t\t\tctx.Toolchain = []string{pin, c.fingerprint(exec.Command(\"rustc\", \"-vV\"), where, append(env, \"RUSTUP_AUTO_INSTALL=0\"))}",
+    "new": "\t\t\tctx.Toolchain = []string{pin}"
    }
   ],
   "where": "e2e",
@@ -2644,8 +2700,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\tfor _, ws := range c.Workspaces {",
-    "new": "\tfor _, ws := range c.Workspaces[:0] {"
+    "old": "\t\tfor _, ws := range c.Workspaces {",
+    "new": "\t\tfor _, ws := range c.Workspaces[:0] {"
    }
   ],
   "where": "unit",
@@ -2660,7 +2716,7 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\terr := c.ctxErr[dir]",
+    "old": "\t\terr := c.ctxErr[contextKey(dir, item.kind)]",
     "new": "\t\terr := error(nil)"
    }
   ],
@@ -2692,8 +2748,8 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\tfor !lock.acquire() {",
-    "new": "\tfor false && !lock.acquire() {"
+    "old": "\tif why := takeJobLock(lock, M{\"deadline\": deadline}, \"the Rust toolchain installation lock\", 200*time.Millisecond); why != \"\" {",
+    "new": "\tif why := \"\"; why != \"\" {"
    }
   ],
   "where": "unit",
@@ -2708,7 +2764,7 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tif !strings.HasPrefix(strings.ToUpper(kv), \"RUSTUP_AUTO_INSTALL=\") {",
+    "old": "\t\tif !strings.HasPrefix(strings.ToUpper(kv), \"RUSTUP_AUTO_INSTALL=\") && !strings.HasPrefix(strings.ToUpper(kv), \"RUSTUP_HOME=\") {",
     "new": "\t\tif true {"
    }
   ],
@@ -3429,8 +3485,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\tdir, err := os.UserCacheDir()",
-    "new": "\tdir, err := home(), error(nil)"
+    "old": "\treturn &OsLock{path: sharedPath(\"compile-lane.lock\")}",
+    "new": "\treturn &OsLock{path: p(\"compile-lane.lock\")}"
    }
   ],
   "where": "unit",
@@ -3568,8 +3624,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\tif !version && (tool == \"link\" || compiles) && !leased() && !inCheck {",
-    "new": "\tif !version && compiles && !leased() && !inCheck {"
+    "old": "\tif !version && (tool == \"link\" || compiles) && !leased() {",
+    "new": "\tif !version && compiles && !leased() {"
    }
   ],
   "where": "unit",
@@ -3598,8 +3654,8 @@
   "file": "standin.go",
   "changes": [
    {
-    "old": "\t_, unchecked := liveLease(\"check\") // a live check lease, and this process inside that check's tree",
-    "new": "\tunchecked := either(os.Getenv(\"GATE_LANE\") == \"check\", \"\", \"no\")"
+    "old": "\tif !version && (tool == \"link\" || compiles) && !leased() {",
+    "new": "\tif !version && (tool == \"link\" || compiles) && !leased() && os.Getenv(\"GATE_LANE\") != \"check\" {"
    }
   ],
   "where": "unit",
@@ -3817,5 +3873,101 @@
    "TestPreflightCommitRangeIdentity"
   ],
   "expect": "commit range and file reuse:"
+ },
+ {
+  "name": "node-work-inherits-rust-context",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\trust := kind != \"node\" && kind != \"go\"",
+    "new": "\trust := true"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestDeclaredLanguageScopesDoNotInheritUnrelatedRust"
+  ],
+  "expect": "unselected Rust blocked",
+  "why": "A Node-only nested package must not acquire its ancestor Cargo workspace or install a Rust toolchain."
+ },
+ {
+  "name": "node-step-acquires-compile-authority",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t} else if step.Extra.Context.Kind != \"node\" {",
+    "new": "\t} else {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestNodeCapabilityHasNoHiddenCompilerAuthority"
+  ],
+  "expect": "capability grants wrong authority",
+  "why": "Skipping Cargo identity is safe only when the declared Node capability cannot compile hidden Rust or native code."
+ },
+ {
+  "name": "go-qa-cgo-refused-as-product-build",
+  "file": "native.go",
+  "changes": [
+   {
+    "old": "\t\tif _, why := liveLease(\"compile\"); why != \"\" && !goNativeCaller(name) {",
+    "new": "\t\tif _, why := liveLease(\"compile\"); why != \"\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestGoQANativeCompilerAuthority"
+  ],
+  "expect": "denied false",
+  "why": "Direct Go QA may compile actual cgo dependencies outside the product compile lane."
+ },
+ {
+  "name": "go-qa-test-inherits-cgo-compiler-authority",
+  "file": "native.go",
+  "changes": [
+   {
+    "old": "\tif parent == int(root) {",
+    "new": "\tif parent > 0 {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestGoQANativeCompilerAuthority"
+  ],
+  "expect": "swallowed native refusal did not veto the step",
+  "why": "A test binary may not reuse the Go driver cgo exception for a native product compile."
+ },
+ {
+  "name": "go-qa-accepts-custom-vettool",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\t\t\treturn strings.HasPrefix(a, \"-\") && (flag == \"c\" || flag == \"o\" || flag == \"exec\" || flag == \"toolexec\" || flag == \"vettool\")",
+    "new": "\t\t\t\treturn strings.HasPrefix(a, \"-\") && (flag == \"c\" || flag == \"o\" || flag == \"exec\" || flag == \"toolexec\")"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestGoQAIsPlainGoTestRunDirectlyAfterClassA"
+  ],
+  "expect": "go vet -vettool",
+  "why": "A caller-supplied analyzer named cgo or link cannot acquire Go toolchain native compiler authority."
+ },
+ {
+  "name": "go-driver-bypasses-preflight-guard",
+  "file": "native.go",
+  "changes": [
+   {
+    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\"}",
+    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\"}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestFreshResidentPreflightGuardsOpaqueNativeChildren"
+  ],
+  "expect": "Go compiler produced an object during preflight",
+  "why": "go tool compile bypasses GOFLAGS=-toolexec; the real opaque-script witness must detect missing Go driver admission."
  }
 ]

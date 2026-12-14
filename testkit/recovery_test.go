@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -101,6 +102,7 @@ func TestRecoveryFailureRepairAndStatusContract(t *testing.T) {
 		Assert(t, len(Rows(reply["jobs"])) == 0 && r.Count("contract-build") == 1 && r.Count("contract-tests") == 3,
 			"identical repaired request did work: %v events=%v", reply, r.Events(""))
 	})
+	entryContractPhases(t, r)
 }
 
 func TestRecoveryCancellationQueueProgressAndRestart(t *testing.T) {
@@ -130,6 +132,9 @@ func TestRecoveryCancellationQueueProgressAndRestart(t *testing.T) {
 	var first, second M
 	var firstJob, secondJob string
 	var childPID int
+	clock := time.Now()
+	var queuedAt int64
+	var observed []observedSpan
 
 	lifecyclePhase(t, r, "held_step_owns_lane_and_wait_timeout_does_not_cancel", func(t *testing.T) {
 		r.StartServices()
@@ -149,6 +154,7 @@ func TestRecoveryCancellationQueueProgressAndRestart(t *testing.T) {
 		second, secondJob = reply, recoveryJob(t, reply)
 		Assert(t, secondJob != firstJob && Text(recoveryStatus(t, r, secondJob), "status") == "queued" && r.Count("next-step") == 0,
 			"second request crossed the held compile lane: %v", reply)
+		queuedAt = time.Since(clock).Nanoseconds()
 		code, out, errOut := r.Exec("wait", firstJob, "--timeout", "1")
 		Assert(t, code == 4 && strings.Contains(errOut, firstJob), "bounded wait: %d\n%s%s", code, out, errOut)
 		Assert(t, ProcessAlive(childPID) && r.Count("next-step") == 0,
@@ -156,6 +162,7 @@ func TestRecoveryCancellationQueueProgressAndRestart(t *testing.T) {
 	})
 
 	lifecyclePhase(t, r, "cancel_ends_descendants_and_the_next_request_progresses", func(t *testing.T) {
+		observed = append(observed, observedSpan{"observed-queued-wait", secondJob, queuedAt, time.Since(clock).Nanoseconds()})
 		code, out, errOut := r.Exec("cancel", firstJob)
 		Assert(t, code == 0 && strings.Contains(out, firstJob), "cancel: %d\n%s%s", code, out, errOut)
 		results := r.Wait(first)
@@ -239,22 +246,52 @@ func TestRecoveryCancellationQueueProgressAndRestart(t *testing.T) {
 		r.Await(testReady, recoveryJob(t, testing))
 		pid, err := strconv.Atoi(strings.TrimSpace(r.Read(testReady)))
 		Assert(t, err == nil && ProcessAlive(pid), "test did not reach its live holding point: %d %v", pid, err)
+		heldAt := time.Since(clock).Nanoseconds()
 		Assert(t, Text(recoveryStatus(t, r, recoveryJob(t, testing)), "status") == "testing", "test did not move outside the running compile lane")
 		recoveryBudget(t, r, testEnv, true)
+		// The second home has no local jobs. It still must not remove shared
+		// compiler files while this home's test reads them outside the lane.
+		other := *r
+		other.Home, other.Env = filepath.Join(r.Root, "other-gate"), maps.Clone(r.Env)
+		other.Env["GATE_HOME"] = other.Home
+		paths, otherPaths := r.Paths(), other.Paths()
+		for _, key := range []string{"build_dir", "local_identities_file", "unit_use_dir", "compile_lane_lock"} {
+			Assert(t, paths[key] == otherPaths[key], "gate homes chose different %s: %v %v", key, paths, otherPaths)
+		}
+		Assert(t, paths["builds_dir"] != otherPaths["builds_dir"], "gate homes share private writable outputs")
+		unit := filepath.Join(paths["build_dir"], "release", "build", "held_test_witness", "0123")
+		Assert(t, os.MkdirAll(unit, 0o755) == nil, "seed a declared old shared unit for the retention witness")
+		key, _ := json.Marshal([]string{"held_test_witness"})
+		hash := sha256.Sum256(key)
+		use := filepath.Join(paths["unit_use_dir"], hex.EncodeToString(hash[:])+".json")
+		Assert(t, os.MkdirAll(filepath.Dir(use), 0o755) == nil, "create shared use witness")
+		old, _ := json.Marshal(M{"name": "held_test_witness", "at": time.Now().AddDate(0, 0, -30).Unix()})
+		Assert(t, os.WriteFile(use, old, 0o644) == nil, "write shared use witness")
+		code, out, errOut := other.Exec("trim", "--days", "14")
+		Assert(t, code == 1 && strings.Contains(errOut, "another gate home"), "other home trimmed during a held test: %d %s%s", code, out, errOut)
+		_, err = os.Stat(unit)
+		Assert(t, err == nil, "trim removed a shared unit while tests still used the directory: %v", err)
+		compileAt := time.Since(clock).Nanoseconds()
 		code, compiling := r.Run("b", "--workspace", "next")
 		Assert(t, code == 0 && Text(compiling, "status") == "queued", "compile beside tests: %d %v", code, compiling)
 		results := r.Wait(compiling)
+		compileEnd := time.Since(clock).Nanoseconds()
 		Assert(t, len(results) == 1 && Text(results[0], "status") == "pass" && r.Count("next-step") == 3,
 			"held test blocked or duplicated the other compile: %v", results)
 		_, err = os.Stat(testRelease)
 		Assert(t, os.IsNotExist(err) && ProcessAlive(pid), "the test ended before the compile completed")
 		Assert(t, r.Read(filepath.Join(Text(results[0], "target"), "next.out")) == "a compile completed beside the held test\n",
 			"compile beside tests returned stale output")
+		observed = append(observed, observedSpan{"observed-held-test", recoveryJob(t, testing), heldAt, time.Since(clock).Nanoseconds()},
+			observedSpan{"concurrent-request", recoveryJob(t, compiling), compileAt, compileEnd})
 		Assert(t, os.WriteFile(testRelease, []byte("released\n"), 0o644) == nil, "release held test")
 		results = r.Wait(testing)
 		Assert(t, len(results) == 1 && Text(results[0], "status") == "pass" && r.Count("tests-build") == 1 && r.Count("outside-tests") == 1,
 			"test completion repeated its build/test: %v events=%v", results, r.Events("outside-tests"))
 		AwaitProcessExit(t, pid)
+		code, out, errOut = other.Exec("trim", "--days", "14")
+		_, err = os.Stat(unit)
+		Assert(t, code == 0 && os.IsNotExist(err), "unused shared units stayed locked after the test ended: %d %s%s (%v)", code, out, errOut, err)
 	})
 
 	lifecyclePhase(t, r, "service_restart_keeps_successful_results_without_reexecution", func(t *testing.T) {
@@ -267,6 +304,9 @@ func TestRecoveryCancellationQueueProgressAndRestart(t *testing.T) {
 			"restart repeated completed steps: %v", r.Events(""))
 		Assert(t, Text(recoveryStatus(t, r, firstJob), "status") == "cancelled" && Text(recoveryStatus(t, r, secondJob), "status") == "pass",
 			"restart rewrote earlier terminal results")
+	})
+	lifecyclePhase(t, r, "observed_interval_union_preserves_unattributed_time", func(t *testing.T) {
+		assertObservedIntervals(t, r, observed, time.Since(clock).Nanoseconds())
 	})
 	waitsAndNeverTimed(t, r)
 }
@@ -348,7 +388,7 @@ func recoveryBudget(t *testing.T, r *Rig, path string, testing bool) map[string]
 	Assert(t, err == nil, "invalid budget witness: %s: %v", path, err)
 	Assert(t, env["GATE_JOBS"] == "1" && env["CARGO_BUILD_JOBS"] == "1" && env["GATE_TOKENS"] == "",
 		"step did not receive the fixture's one-core compile cap: %v", env)
-	build := filepath.Join(r.Home, "cargo-build")
+	build := r.Paths()["build_dir"]
 	Assert(t, env["GATE_BUILD_DIR"] == build && env["CARGO_BUILD_BUILD_DIR"] == build &&
 		env["GATE_TARGET_DIR"] != "" && env["GATE_TARGET_DIR"] == env["CARGO_TARGET_DIR"],
 		"step received inconsistent build/output directories: %v", env)

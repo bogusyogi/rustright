@@ -409,7 +409,7 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 		q.fail("a stray file in a build folder made the same request run again: %d %v", code, reply["status"])
 	}
 	for ws, target := range targets {
-		disk[ws] = onDisk(target, filepath.Join(q.b.home, "cargo-build"))
+		disk[ws] = onDisk(target, q.b.buildDir())
 	}
 
 	own := func(value int) string { return fmt.Sprintf("const OWN: u64 = %d;\n", value) }
@@ -463,7 +463,7 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 		}
 		for ws, target := range targets {
 			before := disk[ws]
-			disk[ws] = onDisk(target, filepath.Join(q.b.home, "cargo-build"))
+			disk[ws] = onDisk(target, q.b.buildDir())
 			q.checkDisk(edit.what, ws, expected[ws], before, disk[ws])
 		}
 		// The package is made again for each commit, from that commit's build: what it prints changes exactly
@@ -478,7 +478,7 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 			q.fail("%s: the same request again did not answer pass with nothing to run: %d %v", edit.what, code, reply["status"])
 		}
 		for ws, target := range targets {
-			now := onDisk(target, filepath.Join(q.b.home, "cargo-build"))
+			now := onDisk(target, q.b.buildDir())
 			for rel, seen := range now {
 				if disk[ws][rel] != seen {
 					q.fail("%s: the same request again wrote %s in the %s target", edit.what, rel, ws)

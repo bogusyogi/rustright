@@ -10,6 +10,7 @@ import (
 )
 
 func TestTrimRetriesAnAgedJobWithAnOpenFile(t *testing.T) {
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	job := p("jobs", "aged-job")

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -14,11 +15,12 @@ func makeGoWorkload(r *Rig, withInput bool) M {
 	r.T.Helper()
 	r.Write("qa/go.mod", "module example.invalid/qa\n\ngo 1.21\n")
 	r.Write("qa/mode.txt", "pass\n")
-	body := "package qa\nimport(\"encoding/json\";\"os\";\"os/exec\";\"strings\";\"testing\";\"time\")\n" +
+	body := "package qa\nimport(\"encoding/json\";\"os\";\"os/exec\";\"strconv\";\"strings\";\"testing\";\"time\")\n" +
 		"func TestBehavior(t *testing.T) {\n" +
 		" mode,e:=os.ReadFile(\"mode.txt\");if e!=nil{t.Fatal(e)}\n" +
 		" cache,e:=exec.Command(\"go\",\"env\",\"-json\",\"GOCACHE\",\"GOMODCACHE\").Output();if e!=nil{t.Fatal(e)};var caches map[string]string;if e=json.Unmarshal(cache,&caches);e!=nil{t.Fatal(e)}\n" +
-		" row:=map[string]string{\"mode\":strings.TrimSpace(string(mode)),\"lease\":os.Getenv(\"GATE_LEASE\"),\"cache\":caches[\"GOCACHE\"],\"module_cache\":caches[\"GOMODCACHE\"],\"commit\":os.Getenv(\"GATE_COMMIT\")}\n"
+		" auth,e:=exec.Command(" + strconv.Quote(GatePath()) + ",\"authorize\",\"--operation\",\"compile\").CombinedOutput();authCode:=0;if e!=nil{if x,ok:=e.(*exec.ExitError);ok{authCode=x.ExitCode()}else{t.Fatal(e)}}\n" +
+		" row:=map[string]string{\"mode\":strings.TrimSpace(string(mode)),\"lease\":os.Getenv(\"GATE_LEASE\"),\"cache\":caches[\"GOCACHE\"],\"module_cache\":caches[\"GOMODCACHE\"],\"commit\":os.Getenv(\"GATE_COMMIT\"),\"authority\":string(auth),\"authority_code\":strconv.Itoa(authCode),\"jobs\":os.Getenv(\"GATE_JOBS\"),\"cargo_jobs\":os.Getenv(\"CARGO_BUILD_JOBS\"),\"target\":os.Getenv(\"GATE_TARGET_DIR\"),\"build\":os.Getenv(\"GATE_BUILD_DIR\")}\n"
 	if withInput {
 		body += " b,e:=os.ReadFile(\".gate-inputs/host/host.data\");if e!=nil{t.Fatal(e)};row[\"producer\"]=string(b)\n"
 	}
@@ -89,7 +91,8 @@ func TestGoQAIndependentAfterClassA(t *testing.T) {
 		rows := Rows(reply["go_qa"])
 		Assert(t, len(rows) == 1 && Text(rows[0], "status") == "pass", "direct Go result missing: %v", reply)
 		witness := goWitnesses(t, r)
-		Assert(t, len(witness) == 1 && Text(witness[0], "lease") == "", "Go received compile authority: %v", witness)
+		Assert(t, len(witness) == 1, "Go produced no actual execution witness: %v", witness)
+		assertGoNoRustAuthority(t, witness[0])
 		Assert(t, r.Count("busy-step") == 1, "held build was restarted")
 		for _, e := range r.Events("busy-step") {
 			Assert(t, Text(e, "kind") != "end", "build lane was released to make Go pass")
@@ -136,6 +139,16 @@ func TestGoQAIndependentAfterClassA(t *testing.T) {
 	}
 }
 
+func assertGoNoRustAuthority(t *testing.T, witness M) {
+	t.Helper()
+	var authority M
+	Assert(t, json.Unmarshal([]byte(Text(witness, "authority")), &authority) == nil && Text(witness, "authority_code") == "1" && authority["allowed"] == false,
+		"direct Go QA could authorize native/Rust compilation: %v", witness)
+	for _, field := range []string{"jobs", "cargo_jobs", "target", "build"} {
+		Assert(t, Text(witness, field) == "", "direct Go QA inherited the Rust lane's %s: %v", field, witness)
+	}
+}
+
 func TestGoQAProducerIntegrity(t *testing.T) {
 	RequireLane(t, "process")
 	t.Parallel()
@@ -150,6 +163,8 @@ func TestGoQAProducerIntegrity(t *testing.T) {
 				"workspaces": []any{qa, M{"id": "host", "dir": "host", "reads": []string{"host"}, "b": []any{M{"cmd": r.Step("producer", "input.txt", "host.data"), "outputs": []string{"host.data"}}}}}})
 			r.Commit("verified host output consumed by Go")
 			if mode == "resident" {
+				code, stdout, stderr := r.Exec("standin", "install")
+				Assert(t, code == 0, "prepare the resident Go QA compiler guards: %d %s%s", code, stdout, stderr)
 				r.StartServices()
 			}
 			run := r.CI

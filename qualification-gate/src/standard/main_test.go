@@ -545,3 +545,19 @@ func TestR3TargetVariablesCannotHideLookups(t *testing.T) {
 	a.write("scripts/stage.mjs", `copy(path.join(process.env.CARGO_TARGET_DIR, "release", "app"));`)
 	a.expect("[]", "gate-relative release path")
 }
+
+// An explicit non-Rust declaration cannot acquire every Cargo root below its directory. A conservative/default
+// declaration keeps Rust's lock, dependency and Class B checks, so this scope is a capability rather than a guess.
+func TestNodeWorkspaceDoesNotClaimIncidentalCargoRoots(t *testing.T) {
+	a := newApp(t)
+	a.write("web/test.mjs", "import assert from 'node:assert'; assert.equal(1, 1);\n")
+	a.write("Cargo.toml", "[workspace]\nmembers = []\n")
+	a.steps(func(cfg map[string]any) {
+		cfg["workspaces"] = append(cfg["workspaces"].([]any), map[string]any{"id": "web", "kind": "node", "dir": ".", "reads": []string{"web"}, "tests": []any{"node --test web/test.mjs"}})
+	})
+	a.expect("[]", "Node capability beneath an unrelated Cargo manifest")
+	a.steps(func(cfg map[string]any) { workspace(cfg, 3)["kind"] = "cargo" })
+	if got := a.broken(); !strings.Contains(got, "P1") || !strings.Contains(got, "S1") {
+		t.Fatalf("Cargo capability no longer checks its profile and inputs: %s", got)
+	}
+}

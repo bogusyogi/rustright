@@ -158,6 +158,7 @@ type stepList struct {
 	} `json:"checks"`
 	Workspaces []struct {
 		ID      string            `json:"id"`
+		Kind    string            `json:"kind"`
 		OnePass bool              `json:"one_pass"`
 		Dir     string            `json:"dir"`
 		Reads   []string          `json:"reads"`
@@ -282,6 +283,9 @@ func check(repo string) ([]string, error) {
 	// The workspaces' Cargo.toml and Cargo.lock: in the workspace's folder or one below (S3).
 	manifests := map[string]string{}
 	for _, ws := range steps.Workspaces {
+		if ws.Kind == "node" || ws.Kind == "go" {
+			continue
+		}
 		base, locked, cargo := strings.Trim(ws.Dir, "/"), false, false
 		atRoot := base == "" || base == "."
 		for _, rel := range sorted(files) {

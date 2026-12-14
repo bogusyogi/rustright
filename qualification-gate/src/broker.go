@@ -105,16 +105,15 @@ func copyTree(src, dest string) error {
 // buildDir is the machine's one CARGO_BUILD_BUILD_DIR: Cargo's intermediate files for every repository and
 // workspace, so a unit compiled once is not compiled again for the next (Revision 3, RR-02). Cargo decides what is
 // fresh; each workspace keeps its own outputs in its own CARGO_TARGET_DIR.
-func buildDir() string { return p("cargo-build") }
+func buildDir() string { return sharedPath("cargo-build") }
 
 // goEnv is Go's counterpart of the folders and share the gate gives Cargo (Adrian, 12 December: tests and QA in
 // Go): one build cache and one module cache for the machine, generated, never chosen by the app; at most jobs
 // packages compiled and tests run at once; the toolchain installed, never one a go.mod asks Go to fetch.
 func goEnv(jobs string) []string {
-	flags := "-p=" + jobs + " -parallel=" + jobs
-	if gotoolUsable() == "" {
-		flags += " -toolexec=" + gotoolInstalled()
-	}
+	// A missing door must fail closed when a child tries to compile, including an opaque check script.
+	// Direct Go QA deliberately uses its own environment without -toolexec after preflight has passed.
+	flags := "-p=" + jobs + " -parallel=" + jobs + " -toolexec=" + gotoolInstalled()
 	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", flags, "GOTOOLCHAIN", "local"}
 }
 
@@ -148,11 +147,7 @@ func goReady(ws *Workspace, cwd string, env Env, left float64) string {
 // laneLock is the machine's one compile lane (RR-03): one for the user account whatever GATE_HOME a gate runs with,
 // so a second home cannot open a second lane beside the first. Same-account trust (E3, option B), not a wall.
 func laneLock() *OsLock {
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		dir = os.TempDir()
-	}
-	return &OsLock{path: filepath.Join(dir, "RustRight", "compile-lane.lock")}
+	return &OsLock{path: sharedPath("compile-lane.lock")}
 }
 
 // Both locks can be held by another process. Check the stop conditions after
@@ -160,7 +155,7 @@ func laneLock() *OsLock {
 func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 	for {
 		held := lock.acquire()
-		if cancelAsked() {
+		if cancelAsked() || endOnStop && stopping.Load() {
 			if held {
 				lock.release()
 			}
@@ -183,7 +178,7 @@ func takeLane(lane *OsLock, job M) string {
 	return takeJobLock(lane, job, "the machine's compile lane", 200*time.Millisecond)
 }
 
-func identitiesFile() string { return p("state", "local-identities.json") }
+func identitiesFile() string { return sharedPath("local-identities.json") }
 
 // localIdentities holds the shared build folder to cargo#12516 and #17312: Cargo names the units of a package that
 // is not from a registry or git by its name, its version and its path from the workspace's root, so two different
@@ -477,7 +472,10 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if ws == nil {
 		return refuse(fmt.Sprintf("the step list declares no workspace %q", wsID))
 	}
-	if err := cfg.checkContext(); err != nil {
+	if deadline, ok := num(job, "deadline"); ok {
+		cfg.deadline = deadline
+	}
+	if err := cfg.checkContext(to, []string{wsID}); err != nil {
 		return refuse(err.Error())
 	}
 	if ws.TimeoutS > stepTimeoutS { // G16; a list that asks for more is refused when it is read, and here again
@@ -504,6 +502,13 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	base := p("builds", rkey)
 	src := filepath.Join(base, "src")
 	target := outputsDir(rkey, wsID)
+	if ws.Kind != "node" {
+		pin, why := pinSharedBuild(job)
+		if why != "" {
+			return refuse(why)
+		}
+		defer pin.release()
+	}
 	// gate trim removes build folders nobody has used for weeks, under its lock, after seeing no job. A job
 	// that was started just after it looked waits here until it is done, and marks its own folder as used:
 	// trim does not take a folder away under a build (the review of 9c854ca, 1.4).
@@ -541,6 +546,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
 	wrapper := standinPath()
+	if ws.Kind == "node" && (wrapper == "" || !isDir(nativeDir())) {
+		return refuse("node capability needs the compiler stand-ins installed: hidden Rust or native compilation must be refused")
+	}
 	if wrapper != "" {
 		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
 	}
@@ -555,7 +563,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.context(ws.Dir), notePid,
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws), notePid,
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
 		for _, entry := range report {
 			if s, timed := num(entry, "seconds"); timed {
@@ -597,7 +605,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		for _, step := range built {
 			compiles = compiles || step.Run
 		}
-		if !compiles || failed {
+		if !compiles || failed || ws.Kind == "node" {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
 			return
 		}
@@ -662,7 +670,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		failed = failed || entry["status"] == "fail"
 	}
 	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target, "snapshot": src,
-		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.context(ws.Dir))}
+		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
 
 // capFor is how long a step may still run: its workspace's cap, and never past its request's deadline (G16, RR-04).
