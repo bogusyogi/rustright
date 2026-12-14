@@ -27,6 +27,7 @@ func TestPublicRoutesHaveOneLocalAdmissionTarget(t *testing.T) {
 // An unrelated Cargo root and impossible Rust toolchain state must not be a dependency of a declared Node
 // check/workspace. The same repository's declared Cargo work must still fail closed on that state.
 func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
+	isolateAccountCache(t) // pinned toolchains are made in the account's shared directory, not in the gate home
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
@@ -35,7 +36,10 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 	r.write("Cargo.lock", "version = 4\n")
 	r.write("web/package.json", "{}\n")
 	sha := r.commit()
-	if err := os.WriteFile(p("state", "toolchains"), []byte("Rust context cannot be created here"), 0600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(sharedPath("toolchains")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sharedPath("toolchains"), []byte("Rust context cannot be created here"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := &Config{repo: r.dir, sha: sha, Checks: []Check{{ID: "node", Dir: "web", Kind: "node"}}, Workspaces: []Workspace{

@@ -127,10 +127,14 @@ func TestFixesStepsDoNotInheritCompilerSettingsUnlessDeclared(t *testing.T) {
 	got := seen()
 	for _, where := range []string{"check", "build"} {
 		// Nothing of the caller's shell reaches a step unless the step list names it.
-		for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "RUSTC_WRAPPER", "GIT_DIR", "GATE_TEST_KEEP"} {
+		for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_TEST_KEEP"} {
 			if v := got[where][name]; v != nil {
 				t.Fatalf("the %s step was given the caller's %s: %v", where, name, v)
 			}
+		}
+		// The gate puts its own compiler guard there (it installs the guards in every home before any step runs); the caller's wrapper never.
+		if v := got[where]["RUSTC_WRAPPER"]; v != filepath.Join(b.home, "bin", "gate-rustc"+exeExt) {
+			t.Fatalf("the %s step was given the caller's RUSTC_WRAPPER, not the gate's guard: %v", where, v)
 		}
 	}
 	if got["check"]["CARGO_TARGET_DIR"] != nil {

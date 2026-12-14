@@ -598,12 +598,12 @@ func TestStandInOnePassLintsWhileItCompiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.write("app/Cargo.toml", string(manifest)+"\n[[bench]]\nname = \"independent\"\nharness = false\n")
-	const compile = "cargo test --workspace --all-targets --locked --release --no-run --message-format=json-render-diagnostics"
+	const compile = "cargo test --workspace --all-targets --locked --release --no-run --message-format=json"
 	configure := func(onePass bool) {
 		s.ws()["one_pass"] = onePass
 		s.ws()["b"] = []any{compile}
 		if !onePass {
-			s.ws()["b"] = []any{"cargo clippy --workspace --all-targets --locked --release --message-format=json-render-diagnostics -- -D warnings", compile}
+			s.ws()["b"] = []any{"cargo clippy --workspace --all-targets --locked --release --message-format=json -- -D warnings", compile}
 		}
 	}
 	s.ws()["build"] = []any{"cargo build --workspace --all-targets --locked --release --message-format=json-render-diagnostics"}
@@ -627,8 +627,12 @@ func TestStandInOnePassLintsWhileItCompiles(t *testing.T) {
 		return found
 	}
 	var evidence []map[string]any
+	round := 0
 	positive := func(onePass bool) {
 		configure(onePass)
+		// Each valid control is a new source, so it really compiles and tests; identical sources would be reused.
+		round++
+		s.write("core/src/lib.rs", files[0].good+fmt.Sprintf("\npub const ROUND: u32 = %d;\n", round))
 		s.recommit(fmt.Sprintf("all five targets valid, one_pass=%v", onePass))
 		result := s.build(t)
 		if result["status"] != "pass" || stepNamed(result, "test:1")["status"] != "pass" {

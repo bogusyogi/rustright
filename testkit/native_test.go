@@ -23,6 +23,11 @@ func TestNativeCargo(t *testing.T) {
 	RequireCargo(t)
 	t.Parallel()
 	owner := newRig(t, "admitted", true)
+	// Resident services keep the environment they start with, and the step list declares these variables (they
+	// are in its keys): the Go consumer's witness file (named again by nativeGoConsumer, in the frontend
+	// scenario's own folder) and cgo's settings are given to them before they start, as the clients have them.
+	owner.Env["RR_QA_WITNESS"] = filepath.Join(owner.Root, "frontend", "native-go-witness.jsonl")
+	nativeRequireCgo(t, owner)
 	nativeServices(t, owner)
 	for _, scenario := range []struct {
 		name string
@@ -434,6 +439,8 @@ func nativeCrossHomeReuse(t *testing.T, first *Rig) {
 		Assert(t, err == nil, "resolve the controlled registry lock without compilation: %v\n%s", err, out)
 		r.Config(M{"checks": r.FloorChecks(), "workspaces": []any{M{
 			"id": name, "dir": name, "reads": []string{name, ".cargo"},
+			// Class B is not optional for a Cargo workspace; this step compiles nothing.
+			"b":     []any{M{"cmd": r.Probe("env", filepath.Join(r.Root, name+"-environment.json"), "GATE_BUILD_DIR"), "reads": []string{name + "/Cargo.toml"}}},
 			"build": []any{M{"cmd": nativeCargoCommand, "reads": []string{name, ".cargo"}, "outputs": []string{"release/" + name + "{exe}"}}},
 		}}})
 		r.Commit("compile one consumer of the same controlled registry unit in this home")
