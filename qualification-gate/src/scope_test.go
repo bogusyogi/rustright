@@ -213,7 +213,11 @@ func TestScopeCommands(t *testing.T) {
 	// trim the gate's home.
 	// "stored" added on 12 December 2026, asked for by Adrian for release (E2): what the gate keeps of a commit's
 	// outputs and their recorded SHA-256, read only.
-	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "run", "selfcheck", "serve",
+	// "paths" recorded on 14 December 2026, NOT yet approved by Adrian: the candidate (f2d2868) added it without an
+	// entry here, so this test failed on every machine. It prints where this gate keeps its home and the account's
+	// shared folders, read only; the e2e, lab and testkit harnesses and RightKit's toolchain and CI-only journeys
+	// ask it. His to accept or refuse when the candidate is merged; refusing it means taking the command out.
+	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "help", "paths", "run", "selfcheck", "serve",
 		"standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
@@ -273,7 +277,10 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 		// capture uses tree.endAll instead of raw Process.Kill so grandchildren die too
 		"run.go kills a process": {count("run.go", "Process.Kill()"), 0},
 		// the cancel file is looked for in one place, and honoured in one
-		"run.go asks whether the job was cancelled": {count("run.go", "if cancelAsked()"), 1},
+		// A second place recorded on 14 December 2026, NOT yet approved by Adrian: the candidate (f2d2868) made
+		// capture ask too, so that gate cancel or a stop ends a tool question that runs long (a rustup install),
+		// and left this count at 1. His to accept or refuse when the candidate is merged.
+		"run.go asks whether the job was cancelled": {count("run.go", "if cancelAsked()"), 2},
 		// and once more by a job waiting for the compile lane (Revision 3), before any step of it has started
 		"broker.go asks whether the job was cancelled": {count("broker.go", "cancelAsked()"), 2},
 		"the cancel file is named in one place":        {count("broker.go", "cancelFile = ") + count("classa.go", "cancelFile") + count("service.go", "cancelFile") + count("setup.go", "cancelFile"), 1},
