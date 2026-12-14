@@ -86,6 +86,50 @@ func nativeFrontendRustInvalidation(t *testing.T, r *Rig) {
 	Assert(t, r.Count("native-frontend") == 1, "first frontend step did not execute exactly once")
 	mixedWarm(t, r, "build")
 
+	// Even a configuration with a blank ID cannot make a blank selector valid.
+	// Require the CLI usage refusal before repository lookup.
+	for _, id := range []string{"", "  "} {
+		code, _, stderr := r.Exec("stored", filepath.Join(r.Root, "absent"), "--workspace", id)
+		Assert(t, code == 2 && strings.Contains(stderr, "usage: gate stored"), "blank selector reached repository lookup: %s", stderr)
+	}
+	// Exercise stored against a passing commit. A failed Class A would mask a missing selector.
+	for _, args := range [][]string{
+		{"--workspace", "desktpo"},
+		{"--workspace="},
+		{"--workspace", "  "},
+		{"--workspace", "desktpo", "--workspace", "desktop"},
+	} {
+		code, stdout, stderr := r.Exec(append([]string{"stored", ".", "--to", "build"}, args...)...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "workspace") {
+			t.Fatalf("stored %q: expected refusal, got %d stdout=%q stderr=%q", args, code, stdout, stderr)
+		}
+	}
+	for _, args := range [][]string{nil, {"--workspace", "desktop"}} {
+		code, stdout, stderr := r.Exec(append([]string{"stored", ".", "--to", "build"}, args...)...)
+		var reply struct {
+			ClassA     string `json:"class_a"`
+			Workspaces map[string]struct {
+				Stored []struct {
+					Step string            `json:"step"`
+					Sums map[string]string `json:"sha256"`
+				} `json:"stored"`
+			} `json:"workspaces"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &reply); err != nil || code != 0 ||
+			reply.ClassA != "pass" || len(reply.Workspaces["desktop"].Stored) == 0 {
+			t.Fatalf("stored %q: expected desktop output, got %d %s %s (decode: %v)", args, code, stdout, stderr, err)
+		}
+		matched := false
+		for _, entry := range reply.Workspaces["desktop"].Stored {
+			for name, sum := range entry.Sums {
+				if entry.Step == "build:1" && filepath.Base(name) == filepath.Base(binary) && sum == fmt.Sprintf("%x", rustBefore.SHA256) {
+					matched = true
+				}
+			}
+		}
+		Assert(t, matched, "stored %q: missing the build:1 executable digest", args)
+	}
+
 	// An independent frontend edit must not even launch the Cargo build step.
 	// Check its disposition, absence of Cargo artifact events, independent file
 	// evidence, and actual executable behavior rather than one cache-hit flag.
