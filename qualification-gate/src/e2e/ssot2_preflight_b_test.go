@@ -76,6 +76,28 @@ func TestL200TwelveLockChecksThatSkipResolutionAreRefusedAndTheResolvingOnesRun(
 		if code != 0 || code2 != 0 || reply["final"] != "pass" || len(rows) != 1 || rows[0]["id"] != shape.id || rows[0]["status"] != "pass" {
 			t.Fatalf("shape %d %q: standard %d %q; gate %d %v", n, shape.cmd, code, said, code2, reply)
 		}
+		// A member added without refreshing the lock turns the same real preflight red, and refreshing the lock
+		// recovers it: the check resolves the lock, it does not only key on it.
+		reads := []string{"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "core", "extra"}
+		b.write("Cargo.toml", "[workspace]\nmembers = [\"core\", \"extra\"]\nresolver = \"2\"\n\n[profile.release]\nstrip = \"symbols\"\n")
+		b.write("extra/Cargo.toml", "[package]\nname = \"extra_lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+		b.write("extra/src/lib.rs", "pub fn three() -> u32 {\n    3\n}\n")
+		b.writeConfig(map[string]any{
+			"checks": []map[string]any{{"id": shape.id, "cmd": shape.cmd, "reads": reads}},
+			"workspaces": []map[string]any{{"id": "main", "dir": ".", "reads": reads,
+				"b": []string{"cargo clippy --workspace --release --locked", "cargo test --workspace --no-run --release --locked"}, "tests": []string{}}},
+		})
+		b.commit(fmt.Sprintf("repository %d: a member added, the lock not refreshed", n))
+		code2, reply = b.ciJSON("check")
+		if rows, _ = classA(reply); code2 == 0 || reply["final"] == "pass" || len(rows) != 1 || rows[0]["id"] != shape.id || rows[0]["status"] != "fail" {
+			t.Fatalf("shape %d %q: a member added without the lock did not turn the check red: %d %v", n, shape.cmd, code2, reply)
+		}
+		cargoIn(b, b.repo, "generate-lockfile", "--offline")
+		b.commit(fmt.Sprintf("repository %d: the lock refreshed", n))
+		code2, reply = b.ciJSON("check")
+		if rows, _ = classA(reply); code2 != 0 || reply["final"] != "pass" || len(rows) != 1 || rows[0]["status"] != "pass" {
+			t.Fatalf("shape %d %q: refreshing the lock did not recover the check: %d %v", n, shape.cmd, code2, reply)
+		}
 	}
 }
 
