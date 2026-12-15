@@ -92,6 +92,10 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 		t.Fatalf("the refusal does not say the program is not the one pinned: %q", said)
 	}
 
+	if code, out, errOut := b.gate("ci", b.repo, "--to", "check"); code == 0 || !strings.Contains(out, "refused: not-admitted:") || !strings.Contains(out, "is not the program the floor pins") {
+		t.Fatalf("plain refusal lost its reason: %d %s %s", code, out, errOut)
+	}
+
 	// The other way round (Gemini's review of b7fa939): pinned as it is, then its bytes changed on the disk.
 	pin("", "check", b.ledger, "floor")
 	if code, reply = b.ciJSON("build"); code != 0 || floorRuns(b) != 3 {
@@ -102,6 +106,9 @@ func TestFloorRunsAsPinnedAndAChangedProgramFailsClassA(t *testing.T) {
 	} else {
 		_, _ = f.WriteString("changed after it was pinned")
 		_ = f.Close()
+	}
+	if code, _, _ := b.gate("stored", b.repo, "--to", "preflight"); code == 0 {
+		t.Fatal("stored accepted a changed floor program")
 	}
 	b.write("ws1/src.txt", "ws1 changed again\n")
 	b.commit("one more commit")
@@ -125,5 +132,18 @@ func TestFloorTheCommitsListIsInForceAndACommitWithoutOneIsRefused(t *testing.T)
 	code, reply = b.ciJSON("check")
 	if code == 0 || reply["status"] != "no-config" || !strings.Contains(fmt.Sprint(reply["error"]), "no gate.json in the commit") || len(b.ledgerEvents("")) != ran {
 		t.Fatalf("a commit with no step list: %d %v", code, reply)
+	}
+}
+
+func TestPlainRunReportsAdmissionFailure(t *testing.T) {
+	b := newBox(t)
+	seedToyRepo(b)
+	b.pinFloor("fail")
+	b.startServices()
+	code, out, errOut := b.gate("run", "--to", "check")
+	for _, want := range []string{"refused: not-admitted:", "Admission:", "FAIL standard", "log:", "forced failure"} {
+		if code == 0 || !strings.Contains(out, want) || strings.Contains(out, "Class A:") {
+			t.Fatalf("refusal should show %q without a Class A verdict: %d %s %s", want, code, out, errOut)
+		}
 	}
 }

@@ -209,7 +209,7 @@ func TestConsolidationGateCIRunsOneRequestToItsEndWithAGateOfItsOwn(t *testing.T
 	if code != 0 || !strings.Contains(out, "pass") || stepLabels(b) != "[ws1-b ws1-build]" {
 		t.Fatalf("gate ci: %d %s%s; ran %s", code, out, errOut, stepLabels(b))
 	}
-	if !strings.Contains(out, "Class A: 4 checks, 1 cached, 3 ran, 0 failed") { // found 11 December: it counted none; the standard check is answered from admission's run
+	if !strings.Contains(out, "Preflight: 4 checks, 1 cached, 3 ran, 0 failed") { // found 11 December: it counted none; the standard check is answered from admission's run
 		t.Fatalf("the plain answer does not count the checks that ran:\n%s", out)
 	}
 	for _, lock := range []string{"gate.lock", "broker.lock"} { // both stopped again
@@ -313,7 +313,7 @@ func TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder(t *testing.T) {
 	if minFloat(e0, e1) > maxFloat(s0, s1) {
 		t.Fatalf("the two jobs compiled at the same time: %v-%v and %v-%v", s0, e0, s1, e1)
 	}
-	if units, _ := filepath.Glob(filepath.Join(b.home, "cargo-build", "*", "*")); len(units) == 0 {
+	if units, _ := filepath.Glob(filepath.Join(b.buildDir(), "*", "*")); len(units) == 0 {
 		t.Fatal("nothing of Cargo's is in the machine's build folder")
 	}
 	for _, ws := range []string{"wa", "wb"} {

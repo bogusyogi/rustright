@@ -6,27 +6,28 @@
     },
     {
       "id": "class-a",
-      "cmd": "go run -buildvcs=false ./selfcheck",
       "dir": "qualification-gate/src",
       "reads": [
         "qualification-gate/src"
+      ],
+      "kind": "go",
+      "cmd": "\"$GATE_EXECUTABLE\" selfcheck",
+      "systems": [
+        "linux",
+        "macos"
       ]
     },
     {
-      "id": "go-vet-gate",
+      "id": "class-a",
       "dir": "qualification-gate/src",
       "reads": [
         "qualification-gate/src"
       ],
-      "cmd": "go vet ./..."
-    },
-    {
-      "id": "go-vet-journeys",
-      "dir": "testkit",
-      "reads": [
-        "testkit"
-      ],
-      "cmd": "go vet ./..."
+      "kind": "go",
+      "cmd": "\"%GATE_EXECUTABLE%\" selfcheck",
+      "systems": [
+        "windows"
+      ]
     }
   ],
   "workspaces": [
@@ -42,6 +43,9 @@
       ],
       "tests": [
         {
+          "cmd": "go vet ./..."
+        },
+        {
           "cmd": "go test -timeout=20m ."
         },
         {
@@ -55,6 +59,9 @@
         },
         {
           "cmd": "go test -timeout=20m ./standard"
+        },
+        {
+          "cmd": "go test -timeout=20m ./internal/..."
         },
         {
           "cmd": "go test -timeout=45m ./e2e"
@@ -72,6 +79,9 @@
         "qualification-gate/src"
       ],
       "tests": [
+        {
+          "cmd": "go vet ./..."
+        },
         {
           "cmd": "go test -count=1 -timeout=15m ."
         }

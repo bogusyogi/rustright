@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -62,17 +64,61 @@ func waitForGoInputs(ws *Workspace, sha string, producers map[string]string, lef
 	return ""
 }
 
+// A completion record lets stored check Go QA. It never lets a run skip Go QA.
+// Give each attempt its own result so a slower, older attempt cannot overwrite a newer one.
+func goQARecord(rkey, sha, id string) string {
+	return p("verdicts", rkey, sha, "qa-"+digestOf(id)+".json")
+}
+func goQAPassed(repo, sha string, cfg *Config, rkey string, ws *Workspace) bool {
+	at := goQARecord(rkey, sha, ws.ID)
+	attempt := str(readJSON(at), "run")
+	refs, err := inputRefs(repo, sha, cfg, ws)
+	if attempt == "" || err != nil {
+		return false
+	}
+	checked := map[string]bool{}
+	for _, ref := range refs {
+		if ref.Sha256 == "" || storedPending(rkey, ref.Workspace, sha) {
+			return false
+		}
+		if !checked[ref.Workspace] {
+			steps, err := workspacePlan(repo, sha, cfg, cfg.workspace(ref.Workspace), "package", false)
+			if err != nil {
+				return false
+			}
+			for _, step := range steps {
+				if step.Class == "test" && step.Run {
+					return false
+				}
+			}
+			checked[ref.Workspace] = true
+		}
+	}
+	return str(readJSON(at+"."+digestOf(attempt)), "passed") == digestOf([]any{cfg.digest(), refs}) && str(readJSON(at), "run") == attempt
+}
+
 // G20 runs Go QA on the admitted commit outside the broker, using Go's own caches.
 func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline float64, producers map[string]string) []M {
 	left := func() float64 { return deadline - now() }
 	run := sha[:12] + "-" + newID() // one copy and one log folder per request: two at once never share either
+	for _, ws := range wss {
+		if err := writeJSON(goQARecord(rkey, sha, ws.ID), M{"run": run}); err != nil {
+			return []M{{"status": "fail", "reason": err.Error()}}
+		}
+	}
+	if standinPath() == "" || slices.ContainsFunc(nativeTools, func(name string) bool { return !isFile(filepath.Join(nativeDir(), name+exeSuffix)) }) {
+		return []M{{"status": "fail", "reason": "Go QA needs the installed compiler guards to reject hidden product builds; run gate standin install (copies the prebuilt gate only, no Rust toolchain or compilation)"}}
+	}
 	src := p("builds", rkey, "goqa", run)
 	defer os.RemoveAll(src)
 	if _, _, err := syncCopy(repo, sha, src, src+".index", nil); err != nil {
 		return []M{{"status": "fail", "reason": "could not copy the commit for Go QA: " + err.Error()}}
 	}
 	defer os.Remove(src + ".index")
-	base := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly", "GOWORK", "off", "GOPROXY", "off", "GATE_COMMIT", sha)
+	// Go hashes the package directory unless -trimpath replaces it with module identity.
+	// Keep the request copies private and let Go reuse the compiled packages across them.
+	base := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly -trimpath", "GOWORK", "off", "GOPROXY", "off", "GATE_COMMIT", sha,
+		"GATE_HOME", home(), "GATE_LANE", "go-qa", "RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled())
 	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
 		if value := os.Getenv(key); value != "" {
 			base[key] = value
@@ -86,25 +132,50 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 		if why == "" {
 			why = waitForGoInputs(ws, sha, producers, left)
 		}
+		var refs []inputRef
 		if why == "" && len(ws.Inputs) > 0 {
-			_, why = stageInputs(repo, sha, cfg, ws, cwd, rkey, left)
+			refs, why = stageInputs(repo, sha, cfg, ws, cwd, rkey, left)
 		}
 		if why != "" {
 			out = append(out, M{"workspace": ws.ID, "status": either(left() <= 0, "timeout", "fail"), "reason": why})
 			continue
 		}
+		passed := len(ws.Tests) > 0
 		for n, step := range ws.Tests {
 			if left() <= 0 {
 				out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "cmd": step.Cmd, "status": "timeout", "reason": "Go QA deadline reached before starting the test"})
+				passed = false
 				break
 			}
 			log := p("logs", "goqa", rkey, run, fmt.Sprintf("%s-test-%d.log", ws.ID, n+1))
 			_ = os.MkdirAll(filepath.Dir(log), 0o755)
-			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env, log, left(), nil)
+			leaseName := randomHex(16)
+			lease := M{"job": "goqa-" + run, "workspace": ws.ID, "commit": sha, "stage": "go-qa", "ops": []string{"go-native"}}
+			if err := writeJSON(p("leases", leaseName), lease); err != nil {
+				out = append(out, M{"workspace": ws.ID, "status": "fail", "reason": "could not bind Go QA native compiler authority: " + err.Error()})
+				passed = false
+				continue
+			}
+			args := words(step.Cmd)
+			args[0] = realTool("go") // never start the PATH guard as the direct-QA root
+			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env.with("GATE_LEASE", leaseName), log, left(), func(pid int) {
+				lease["root"], lease["root_started"] = pid, strconv.FormatInt(started(pid), 10)
+				_ = writeJSON(p("leases", leaseName), lease)
+			}, args...)
+			endLease(leaseName)
 			out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "cmd": step.Cmd, "seconds": round3(seconds), "log": log,
 				"status": either(timedOut, "timeout", either(code == 0, "pass", "fail"))})
+			passed = passed && code == 0
 			if timedOut {
 				return out
+			}
+			if code != 0 && len(args) > 1 && args[1] == "vet" {
+				break // a failed vet check blocks later compilation; independent test failures are still collected
+			}
+		}
+		if passed {
+			if err := writeJSON(goQARecord(rkey, sha, ws.ID)+"."+digestOf(run), M{"passed": digestOf([]any{cfg.digest(), refs})}); err != nil {
+				out = append(out, M{"workspace": ws.ID, "status": "fail", "reason": err.Error()})
 			}
 		}
 	}

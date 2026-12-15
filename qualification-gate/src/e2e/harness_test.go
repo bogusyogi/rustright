@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,11 +29,13 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		exeExt = ".exe"
 	}
+	sweepLeftPrograms()
 	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mkdtemp:", err)
 		os.Exit(2)
 	}
+	_ = os.WriteFile(filepath.Join(binDir, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 
 	srcDir, err := filepath.Abs("..")
 	if err != nil {
@@ -80,17 +83,46 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// A run ended by the test timeout, a kill or a crash dies before any code of its own can remove its programs
+// (the testing package's timeout panics, and nothing deferred runs). So each run names its owner in its folder,
+// and the next run removes every folder whose owner is gone. A folder a live run owns is left alone, and so is
+// one without an owner that is under an hour old: its run may not have written the name yet.
+func sweepLeftPrograms() {
+	left, _ := filepath.Glob(filepath.Join(os.TempDir(), "gate-e2e-bins-*"))
+	for _, dir := range left {
+		raw, err := os.ReadFile(filepath.Join(dir, "owner"))
+		if err != nil {
+			if info, statErr := os.Stat(dir); statErr != nil || time.Since(info.ModTime()) < time.Hour {
+				continue
+			}
+		} else if pid, _ := strconv.Atoi(strings.TrimSpace(string(raw))); pidAlive(pid) {
+			continue
+		}
+		_ = os.RemoveAll(dir)
+	}
+}
+
+// letGoOnce makes a way to close an open file safe to ask for twice. A second close of the same number closes
+// whatever this process opened under that number in the meantime. With the tests running at once that was the
+// pipe another test was reading a gate command's output from, and that test then waited for ever: three
+// different tests hung in three runs, each with no pipe left open and no program holding one (14 December 2026).
+func letGoOnce(closeIt func()) func() {
+	var done sync.Once
+	return func() { done.Do(closeIt) }
+}
+
 // envBox is a fully isolated test environment (isolated GATE_HOME, CARGO_HOME, repo, and services).
 type envBox struct {
-	t         *testing.T
-	tmp       string
-	home      string
-	cargoHome string
-	repo      string
-	ledger    string
-	bin       string
-	env       map[string]string
-	procs     []*exec.Cmd
+	t              *testing.T
+	tmp            string
+	home           string
+	cargoHome      string
+	repo           string
+	ledger         string
+	bin            string
+	buildDirectory string
+	env            map[string]string
+	procs          []*exec.Cmd
 }
 
 // The end-to-end tests run at once, as many as the machine has cores: each has a folder, a gate home, a Cargo
@@ -170,9 +202,21 @@ func newBox(t *testing.T) *envBox {
 	}
 	b.env["GATE_HOME"] = b.home
 	// The compile lane is the user account's (Revision 3, RR-03), found in its cache folder: a test's gate gets a
-	// cache folder of its own, so the tests neither wait for nor hold up the gate installed on the machine. (macOS
-	// finds that folder under HOME, which the tests keep: there they take turns with it.)
+	// cache folder of its own, so independent fixture machines neither share package identities nor hold up an installed gate.
 	b.env["LOCALAPPDATA"], b.env["XDG_CACHE_HOME"] = filepath.Join(tmp, "cache"), filepath.Join(tmp, "cache")
+	if runtime.GOOS == "darwin" {
+		if b.env["RUSTUP_HOME"] == "" {
+			realHome, err := os.UserHomeDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.env["RUSTUP_HOME"] = filepath.Join(realHome, ".rustup")
+		}
+		b.env["HOME"] = filepath.Join(tmp, "user-home")
+		if err := os.MkdirAll(b.env["HOME"], 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	b.env["CARGO_HOME"] = b.cargoHome
 	b.env["CARGO_NET_OFFLINE"] = "true"
 	b.env["GATE_TEST_LEDGER"] = b.ledger
@@ -322,6 +366,21 @@ func (b *envBox) commit(msg string) string {
 	b.git("add", "-A")
 	b.git("commit", "-q", "-m", msg)
 	return b.git("rev-parse", "HEAD")
+}
+
+// Query the engine once instead of treating GATE_HOME as the machine cache root.
+func (b *envBox) buildDir() string {
+	b.t.Helper()
+	if b.buildDirectory != "" {
+		return b.buildDirectory
+	}
+	code, out, err := b.gate("paths", "--json")
+	var layout map[string]string
+	if code != 0 || json.Unmarshal([]byte(out), &layout) != nil || !filepath.IsAbs(layout["build_dir"]) {
+		b.t.Fatalf("gate paths did not name its shared intermediate directory: %d %s %s", code, out, err)
+	}
+	b.buildDirectory = layout["build_dir"]
+	return b.buildDirectory
 }
 
 func (b *envBox) gate(args ...string) (int, string, string) {

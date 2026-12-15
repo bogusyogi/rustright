@@ -1,18 +1,52 @@
 # How the gate is built
 
-This page describes the gate as it is in `src/`. What is required of it, and
-what is proven so far, is in `HANDOFF.md`. Where this page and the source
-disagree, the source is right and this page needs fixing.
+This is the active engine contract for the 14 December 2026 implementation. The owner's latest instructions take precedence over historical notes in `HANDOFF.md`, `CROSS-REPO.md` and earlier sections of the archive. A disagreement between this contract and code requires a regression and a correction; source code is not authority to weaken the contract. [ENTRY-ROUTES.md](ENTRY-ROUTES.md) records the four-route change. Qualification results must name the exact source and packaged binary they exercised; this document is not evidence of a passing run.
 
-## G20 · Go QA · 13 December 2026
+## Preflight and explicit CI
 
-Class A must pass for the same repository, tree & commit before Go QA starts. Run `go vet` during Class A. A failed or missing Class A verdict stops QA.
+The shared RightKit entry offers preflight, compile, ci and ci-only. Preflight
+retains the check wire name for older clients. The ci route requires local
+compile and tests. The ci-only route performs preflight in the same request
+and dispatches the exact selected commit without a local build or local QA.
+Both routes require a public repository, the whole commit, an explicit
+workflow and a bound run. Dispatch is never a successful hosted conclusion.
 
-Run `go test` directly from each declared module. Go owns its build, module & test caches. Keep Go QA outside RustRight’s compile lock, scheduler, queue estimates, resource budgets & result cache. A Go test command may compile its own temporary test binary. Do not prebuild QA with `go test -c` or execute a stored test binary.
+Checks that compare history declare `reads_commit: true` so an identical tree
+with a different parent cannot reuse a previous comparison.
 
-Keep required package coverage, input identity, output verification & failure reporting. A test that needs a Rust host consumes its verified output for this commit. Any required Rust build still goes through RustRight. Go QA grants no permission to build shipping binaries, install, dispatch CI or publish.
+Stored build and package results require all required steps, including tests
+without outputs. A preflight record alone proves no build. A direct Go QA
+result identifies its attempt, step list and inputs and is used only for
+admission. It never skips the next Go test command.
 
-Source of authority is Orthic `OWNER-DECISIONS.md` G20. This decision supersedes earlier Go QA scheduling requirements.
+## Stored workspace selection (#29)
+
+By default, `gate stored` reports every workspace. With `--workspace ID` it
+reports exactly one workspace from the selected commit. An empty, repeated
+or unknown selector exits 2 without an artifact manifest, even after Class A passes.
+Consumers must check the requested workspace and the hashes of the outputs
+they need before consuming the manifest or files.
+
+## Public entry routes
+
+| Route | Local result required | Hosted work |
+| --- | --- | --- |
+| `preflight` | Pinned admission and declared checks; no compilation | None |
+| `compile` | Preflight, declared build work, and tests; direct Go QA after preflight | None |
+| `ci` | The same local work as `compile` | The committed workflow for the exact admitted commit |
+| `ci-only` | Preflight only; no local build, package, test, Go QA, or workload toolchain installation | The same exact-commit workflow dispatch as `ci` |
+
+These are `--to` values for both `gate run` (resident service) and `gate ci` (one-shot). `check` and `build` remain compatible internal names; `b` and `package` remain available for declared packaging work. Both CI routes require the whole repository and the same floor, commit, pushed-source, workflow and dispatch-identity checks. Dispatch means a bound run was started, not that hosted CI passed. The packaged consumer waits for the matching run's conclusion.
+
+## G20 · Direct Go QA, with the 14 December preflight ruling
+
+Preflight must pass for the same repository, tree and commit before Go QA starts. The older instruction to run `go vet` in Class A is superseded: vet may compile on a cold cache, so explicit `go vet` and `go test` commands run in the admitted Go QA phase. Preflight uses prebuilt checkers and cannot compile even a helper program. `ci-only` does not start Go QA locally.
+
+Go owns its build, module and test caches. QA uses a private committed source copy per request with `-trimpath`, and shared build/module caches. It stays outside RustRight's product compile lane, broker queue, queue estimates and result cache. It may compile its temporary test binary; it is not prebuilt with `go test -c` or replaced by a stored test binary.
+
+Direct QA retains the installed Rust and native compiler guards. Its short-lived `go-native` capability allows only C/C++ compilers started by the owned Go command or its immediate cgo/link tool children. QA refuses `-vettool`, `-exec` and `-toolexec`, so a caller-supplied analyzer named cgo or link cannot claim that exception. The Go driver alias also guards direct `go tool compile` calls, which do not use Go's tool-exec hook. Direct QA starts the real Go executable; its arbitrary children receive no Rust/product compile permission. A swallowed child refusal still fails QA through the per-step witness. A failed admitted vet stops that module's later compiler-consuming commands; independent Go test failures are collected. Every public request first provisions matching prebuilt guards in its owned home. If provisioning fails, admission refuses with `gate standin install` guidance. Provisioning only copies/links the current gate and requires no Rust toolchain or compilation.
+
+Required package coverage, input identity, output verification and failure reporting remain mandatory. A test that needs a Rust host consumes its verified output for this commit. Any required Rust build goes through the ordinary compile lane. Go QA grants no permission to install, dispatch CI or publish. G20 supersedes earlier Go scheduling requirements; the owner's 14 December zero-compile preflight ruling supersedes the former checker-compilation exception.
 
 ## One program, four roles
 
@@ -51,24 +85,14 @@ started and jobs are refused (`no-process-ownership`).
 
 ## The order of work
 
-```
-check  ->  b  ->  build  ->  package          then: tests
-```
+The internal sequence is `check`, `b`, `build`, `package`, followed by the declared noncompiling test execution. The public preflight route ends after `check`. Compiler-dependent validation, test binaries and doctests belong in admitted compile steps; running a test command outside the lane does not authorize a hidden compilation. Direct Go QA has the separate G20 contract above.
 
-- **check** is Class A: deterministic checks that compile nothing. They run in
-  parallel inside the gate service. If one fails, nothing is queued.
-- **b** is Class B: the checks that need the compiler, such as lints.
-- **build** and **package** are the heavy steps.
-- **tests** are compiled as an ordinary step, under the compile allowance, and
-  run after the job has given its compile capacity back. A job that is only running tests holds its own
-  workspace and nothing else.
+- **Preflight / check** is Class A: deterministic checks that compile nothing. They run in parallel; a failure prevents all later work.
+- **b** is Class B: validation that needs a compiler, such as compiler lints and test-binary preparation.
+- **build** and **package** produce the declared outputs under the required compiler authority.
+- **tests** execute after the job releases product compile capacity. They retain their workspace and committed source identity. A hidden compile is refused and cannot be hidden by swallowing its exit.
 
-A request names a repository, a commit and how far to go (`--to`). It cannot
-name commands. The commands come from the repository's step list. `--to` picks
-the last compile stage only: tests are not a stage, and a workspace's `tests`
-steps run after the last compile stage at `--to b`, `build` and `package`
-alike (`pipeline.go`, `workspacePlan`). `--to check` runs Class A only and
-queues nothing.
+A request names a repository, commit and last stage; it cannot supply arbitrary commands. The committed step list determines the work. At `b`, `build` and `package`, declared tests follow the selected compile stage. At preflight/check, no workspace build or tests are planned. At CI-only, the resulting preflight verdict goes directly to the existing dispatch path.
 
 ## Step lists
 
@@ -81,17 +105,17 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
   owner-held lists, no signing). A commit without one is refused. A commit's
   list cannot change after the commit is made; what a commit cannot take out
   is the machine's standard check, below.
-- **The standard check (Rev 5, F3).** A machine can pin the shared Class A
+- **The mandatory standard check (Rev 5, F3 and the later admission mandate).** Every machine must pin the shared preflight
   check every list must run: `<GATE_HOME>/floor.json`,
   `{"cmd": [words], "sha256": [digests]}`, where the digests pin the first
   words, which are absolute paths (an interpreter, then its script). A list
   runs it as `{"id": "standard", "standard": true}` in `checks`, with no
   command, folder, `reads` or `files` of its own: the gate gives the words,
   runs them without a shell at the commit's root over the whole commit, and
-  checks each digest first. With a floor pinned, a list without that entry,
+  checks each digest first. A list without that entry,
   or one that gives it a command or scope, is refused before anything runs.
   A pass is kept under the pinned digests, so a new floor runs again. With no
-  floor pinned nothing is required, and `gate doctor` says so. What the floor
+  floor pinned, admission is refused before any app-supplied command runs. What the floor
   runs is RightKit's (`@rightkit/release`); the gate only holds lists to it.
 - A check, a workspace or a single step may name the systems it is for:
   `"systems": ["windows"]`, `["macos"]`, `["linux"]` or several. On any other
@@ -108,6 +132,7 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
   a build must not. A variable a build needs is named under `"env"` in the step
   list. Its value is then passed on, and it is part of every cache key, so a
   change to it is a planned rebuild and not a surprise.
+- **Declared language capability.** Checks and workspaces may declare `kind: node`, `kind: go` or `kind: cargo`; the default remains Cargo-capable. Node declarations do not inherit an ancestor Cargo workspace, install/fingerprint Rust or receive Rust/native compile authority. Unknown script wrappers that intentionally run Cargo keep the default or declare `cargo`. Mixed frontend/native work remains Cargo-capable with explicit per-step inputs. Tests-only Node workspaces are valid; they need no artificial build command.
 - **One pass.** A workspace that says `"one_pass": true` is linted while it
   is compiled: in every step of it the gate sets Cargo's workspace wrapper to
   clippy's own compiler, with warnings refused, behind the gate's stand-in.
@@ -116,14 +141,11 @@ a step list: a JSON file with `checks`, and `workspaces` that each have `b`,
 
 ## The exact commit, in the gate's own copy
 
-The gate never builds a developer's working folder. For each repository and
-workspace it keeps its own copy of the source and moves that copy to the
-commit asked for.
+The gate never builds a developer's working folder. For broker work it keeps one stable source copy per repository and moves it to the requested commit only when no active reader needs the older commit. Preflight/admission copies and direct Go QA copies have their own ownership; they do not rewrite a running product test's source.
 
 - Only the files that differ between commits are rewritten. Every other file
   keeps its timestamp, which is what lets Cargo reuse its earlier work.
-- Each workspace has one permanent build folder. It is never thrown away
-  between jobs.
+- Each workspace has a permanent output target. Cargo intermediates use one shared build directory for the user account, across gate homes; there is no per-workspace donor cache or fresh-copy seeding.
 - The copy has a small Git folder of its own, so a build script that asks Git
   about the commit gets the right answer. Nothing is written to the
   developer's repository. It is a real `.git` folder in the copy, as in a
@@ -161,47 +183,19 @@ commit asked for.
 - **A test step** is keyed on its command and reads, and on the commands and
   reads of the `b` and `build` steps that built what it tests. A package
   step's command is not among them.
-- **An identical request that already passed** runs nothing and answers `pass`.
+- **An identical admitted broker request** reuses verified step results. Direct Go QA runs each time and relies on Go's own caches, as G20 requires.
 - **Cargo's own reuse** does the rest, through the permanent build folder.
-- Nothing is invalidated because the gate's version or the commit ID changed.
-  Only a change to something a step actually reads does that.
+- Ordinary build-step reuse follows declared inputs, outputs and tool/environment identity rather than a blanket commit/version change. Admission separately binds the exact repository and commit. A prebuilt checker such as `gate selfcheck` also keys its executable digest; changing the checker must not reuse its old verdict.
 
-### Compiled once for the machine
+### One shared intermediate directory
 
-Each workspace has a build folder of its own, so two workspaces never wait for
-each other's Cargo lock. Left at that, a crate from a registry that five
-workspaces use is compiled five times, once in each folder.
+Revision 3 replaced the earlier per-workspace build folders, donor-copy seeding, first-build waiting and token pools. Those mechanisms are historical and are not alternative active designs.
 
-When a job starts and its build folder has compiled nothing (a new workspace,
-a new app, or one `gate trim` removed), the gate first copies into it what the
-other build folders on the machine hold, of any repository:
+Every admitted Cargo compile uses `<account-cache>/RustRight/cargo-build` for intermediates, independent of `GATE_HOME`, with `<GATE_HOME>/builds/<repo>/out/<workspace>` for private workspace outputs. The user's machine compile lane serializes product compilation across gate homes. Cargo decides unit freshness in the shared directory; the gate does not manufacture freshness by copying compiled units between targets. Matching toolchains, profiles, features and source identity permit reuse. The account-wide local package registry prevents two live source locations from occupying the same Cargo unit identity. `gate paths --json` reports these engine-owned paths to cache integrations.
 
-- only crates the workspace's `Cargo.lock` takes from a registry or a git
-  repository (a `source` line). The workspace's own crates are never copied;
-- the compiled files, Cargo's fingerprints for them and what their build
-  scripts wrote, each with the time it had;
-- not from a folder Cargo is writing to at that moment. The gate holds that
-  folder's Cargo lock while it copies, so Cargo cannot start there meanwhile.
+Stable committed source paths and unchanged file timestamps preserve Cargo's own reuse. Declared non-Rust input changes rerun only the steps that read them; they do not authorize unrelated Rust compilation. The corresponding native journeys compare observable compiler calls and outputs across cold, warm and changed-input requests, rather than enforcing a recurring speed race.
 
-Cargo then does what it always does: it compares each unit's fingerprint with
-what the build needs, uses the ones that match and compiles the rest. The gate
-decides nothing about freshness. A unit built with other features, another
-profile or another compiler has another name and is simply not used. A folder
-that has compiled anything is Cargo's from then on and is given nothing more.
-
-A repository's first build would still compile the shared crates once in
-each workspace, because all its folders start empty together. So a
-workspace that has never built, and whose lock file takes crates from a
-registry, waits while a job of its repository builds and no build folder on
-the machine is free to copy from. The running job gets the whole budget
-meanwhile. The waiting workspace then starts with what that job compiled;
-from its second build on it runs beside the others.
-
-What this needs from an app is in `STANDARD.md`: the same release profile and
-the same toolchain across workspaces, and dependencies from the registry and
-not vendored inside the repository (Cargo compiles a crate again when the
-path to its source differs, and each workspace's copy of the commit is at a
-path of its own).
+Pinned Rust installation has the same physical ownership rule: all gate homes using one resolved `RUSTUP_HOME` take that installation's `.rustright-install.lock`. Shared request folders and completion markers bind the actual installation root and complete pin bytes. Waiting for the lock and the installer process consume the original request's remaining deadline. Cancellation or interruption records no completion marker. Preflight and `ci-only` do not install workload toolchains.
 
 ## The rebuild audit
 
@@ -240,7 +234,7 @@ A step that runs because what it reads changed is not noted.
   runner. Native build tools run inside their job's turn.
 - **One build folder for the machine, one outputs folder per workspace, one
   copy per repository** (RR-02). `CARGO_BUILD_BUILD_DIR` is
-  `<GATE_HOME>/cargo-build` for every step, so a unit Cargo compiled for one
+  `<account-cache>/RustRight/cargo-build` for every step and every gate home, so a unit Cargo compiled for one
   workspace or repository is fresh for the next; each workspace's
   `CARGO_TARGET_DIR` is `<GATE_HOME>/builds/<repo>/out/<workspace>`; the
   commit is checked out once, in `<GATE_HOME>/builds/<repo>/src`, and moved in
@@ -250,22 +244,26 @@ A step that runs because what it reads changed is not noted.
   path package's units by its name, version and path from its workspace's root.
   Before a job compiles, inside the lane, the gate reads `cargo metadata` of
   each Cargo workspace of the workspace and records which folder each such
-  identity is built from (`<GATE_HOME>/state/local-identities.json`). A second
+  identity is built from (`<account-cache>/RustRight/local-identities.json`). A second
   folder is refused while the first exists; when the first is gone, that
   package's units leave the build folder first.
 - **Tests hold what they read.** A job's tests run after its compile steps,
-  outside the lane and without a lease. While they run, the same workspace
+  outside the lane and without compile authority. While they run, the same workspace
   takes no other job, and no job may move the repository's copy to another
   commit. A job that would start beside running tests starts only if what its
   workspace was seen to need fits in the free memory with 20% left (B2).
+  A shared-directory usage pin lasts through those tests. Trimming from any
+  gate home holds the account maintenance lock and requires every pin to be
+  free before removing shared units. Per-package last-use records are also
+  account-wide; a recently reused package is not stale in another home.
 - **A request has 60 minutes** (G16, RR-04). They run from the request's
   start, Class A included. A request is estimated before anything is queued
-  from each step's last passing time (or the longest of its stage elsewhere in
+  from each step's longest recorded time, including failures and ended runs (or the longest of its stage elsewhere in
   the repository) and refused over 60 minutes. Every step's cap is cut to what
   is left, a queued job past the deadline never starts, and one waiting for the
   lane stops waiting.
 - **Checks and test runs hold no compile capacity.**
-- **Nothing is cancelled automatically.** Only `gate cancel <job>` stops a job.
+- **No heuristic cancellation.** A job stops for its wall-clock deadline, explicit cancellation, or owner/process interruption; cache observations and performance estimates do not kill a running step.
 
 ## Compiles outside the gate
 
@@ -289,13 +287,11 @@ The gate checks every digest just before the step starts. Only that process may
 sign; anything it starts is refused. It must ask the gate itself, not through a
 shell.
 
-Native build tools (`xcodebuild`, `gradle`, `cmake`, `clang`, `clang++`,
+Native build tools (`xcodebuild`, `gradle`, `cmake`, `cc`, `c++`, `gcc`, `g++`, `clang`, `clang++`,
 `cl`, `msbuild`, SwiftPM's `swift` and `swiftc`) have stand-ins too. `gate standin install` puts them in
 `bin/native` in the gate's home, and every step the gate starts has that
 folder first on its `PATH`. A stand-in runs the real tool (the next one of
-that name on the `PATH`) only under a live compile lease, from inside the
-step's tree: never in a Class A check, a setup or test step, a step that
-only signs, or outside the gate. A one-word question (`--version`, `--help`)
+that name on the `PATH`) only under a live compile lease from inside the step's tree, except for the narrowly scoped direct-Go cgo authority described above. Preflight, setup, ordinary test execution and signing-only steps cannot compile. A refusal is recorded for the owning step even if a script ignores the child's nonzero exit. A one-word question (`--version`, `--help`)
 is not a build. A native tool runs on its job's own place, or on the place
 Cargo gave the build script that started it; it takes no token of its own,
 so nothing waits on itself (as above, "Native build tools"). What a tool runs
@@ -315,14 +311,15 @@ folder).
 
 | Folder | Holds |
 | --- | --- |
-| `floor.json` | The standard check every step list must run, if this machine pins one. |
+| `floor.json` | The mandatory pinned standard check; a missing or invalid floor refuses admission. |
 | `requests/`, `queue/` | Requests waiting for the service, and jobs waiting for the broker. |
 | `jobs/<job>/` | One job's logs and its `result.json`. |
 | `verdicts/<repository>/<commit>.json` | The Class A verdict for a commit, rewritten on each request. |
 | `verdicts/<repository>/<commit>/<sha256>.json` | The verdict a job was admitted on, keyed by its digest, written once. |
 | `cache/`, `artifacts/` | Stored passes, and the sums of the outputs they stand on. |
-| `builds/<repository>/` | The gate's copies of the source, and the permanent build folders. |
-| `leases/` | What the stand-in reads to decide whether a compile is allowed. |
+| `builds/<repository>/` | Owned committed source copies and per-workspace output targets. |
+| `cargo-build/` | Shared Cargo intermediates, independent of per-workspace output targets. |
+| `leases/` | Process-bound operation authority; Go-native authority does not imply Rust compile authority. |
 | `state/`, `logs/`, `bin/` | What is running now, the service logs, and the stand-in binary. |
 
 `gate trim [--days N]` (RR-8) removes what was last used more than N days ago,
@@ -363,7 +360,9 @@ end on it until it has a result.
 | `standin.go`, `audit.go` | The compiler stand-in and the rebuild audit. |
 | `commit.go`, `setup.go` | The gate's copies of a commit. |
 | `config.go` | Step lists. |
-| `dispatch.go` | Sending CI for a commit (`gate ci --to ci`). |
+| `dispatch.go` | The shared exact-commit dispatch path for `ci` and `ci-only`. |
+| `goqa.go` | Independent direct Go QA, verified inputs and scoped cgo authority. |
+| `internal/sourcecheck/` | Shared noncompiling source checks used by the prebuilt gate and developer wrapper. |
 | `trim.go` | `gate trim`. |
 | `native.go` | The native build tool stand-ins. |
 | `run.go`, `lock.go`, `util.go` | Running a command, locks, shared helpers. |
@@ -417,6 +416,4 @@ end on it until it has a result.
   - CodeRight's step list before `928dc407`, whose tests are refused.
 - `src/selfcheck` (Go): `go run ./selfcheck mutations` breaks the gate on
   purpose, one rule at a time (`selfcheck/mutations.json`), and checks that a
-  test fails each time; CI runs a sample of them. Without arguments it is
-  this repository's own Class A: formatting, `go vet`, and that every
-  mutation still changes the source it names.
+  test fails each time; CI runs a sample of them. The same noncompiling formatting and mutation-catalog validation is exposed by the prebuilt `gate selfcheck`; `gate.json` invokes it through the gate-owned `GATE_EXECUTABLE`. The developer wrapper may build itself when explicitly run, so `go run ./selfcheck` is not the preflight entrypoint. Explicit vet remains in the admitted Go QA steps.

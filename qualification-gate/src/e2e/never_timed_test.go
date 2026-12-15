@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,20 +56,26 @@ func TestNeverTimedWorkRunsOnlyAloneInEitherOrder(t *testing.T) {
 	}
 }
 
-// Reviewer 7661585533 and G20: a check that runs go itself gets no Class A without Go's stand-in in place, refused
-// before any check runs (the box's home has none installed); a Go workspace alone needs none, its tests being plain
-// go test after Class A (Adrian, 13 December).
+// Fresh resident preflight provisions only prebuilt guards, then refuses an actual Go compile. A harmless
+// prebuilt check still passes; Go workspace compilation is reserved for direct QA after preflight.
 func TestAGoRepositorysClassARunsOnlyWithGosStandIn(t *testing.T) {
 	b := newBox(t)
 	b.write("app/go.mod", "module example.com/app\n\ngo 1.24\n")
 	b.write("app/main.go", "package main\n\nfunc main() {}\n")
-	goWS := []map[string]any{{"id": "app", "dir": "app", "kind": "go", "toolchain": "go1.24.4", "reads": []string{"app"}, "tests": []string{"go test ./..."}}}
+	version, err := exec.Command("go", "env", "GOVERSION").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goWS := []map[string]any{{"id": "app", "dir": "app", "kind": "go", "toolchain": strings.TrimSpace(string(version)), "reads": []string{"app"}, "tests": []string{"go test ./..."}}}
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "vet", "dir": "app", "cmd": "go vet ./...", "reads": []string{"app"}}}, "workspaces": goWS})
 	b.commit("a check that runs go")
 	b.startServices() // the resident gate: `gate ci` installs the stand-ins in its private home itself
 	code, reply := b.runJSON("check")
-	if code == 0 || reply["status"] != "refused" || !strings.Contains(fmt.Sprint(reply["error"]), "Go's stand-in is not installed") {
-		t.Fatalf("Class A whose check runs go, with no stand-in: %d %v", code, reply)
+	if code == 0 || reply["status"] != "class-a-failed" || !strings.Contains(fmt.Sprint(reply), "compiler admission refused") {
+		t.Fatalf("fresh resident preflight compiled Go: %d %v", code, reply)
+	}
+	if !exists(filepath.Join(b.home, "bin", "gate-gotool"+exeExt)) {
+		t.Fatal("resident preflight did not provision its Go guard")
 	}
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("check", b.ledger, "c1", "app/main.go"), "reads": []string{"app"}}}, "workspaces": goWS})
 	b.commit("a Go workspace and a check that runs no go")

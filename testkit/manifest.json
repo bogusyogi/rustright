@@ -9,6 +9,12 @@
         "dirty-working-copy-is-not-input",
         "execute-and-verify-artifacts",
         "failing-fingerprint-probe-fails-closed",
+        "observed-helper-work-large-cold",
+        "observed-helper-work-large-edit",
+        "observed-helper-work-large-warm",
+        "observed-helper-work-small-cold",
+        "observed-helper-work-small-edit",
+        "observed-helper-work-small-warm",
         "partial-correction",
         "reject-before-work",
         "restart-with-new-gate-version",
@@ -43,9 +49,16 @@
     {
       "name": "TestRecoveryFailureRepairAndStatusContract",
       "lane": "process",
-      "contract": "Failure, repair, reuse and stable status reporting.",
+      "contract": "Failure/repair/reuse, four public routes, exact CI dispatch binding and no preflight/local compiler escape. GitHub transport is controlled; a hosted conclusion is separate evidence.",
       "phases": [
+        "ci_only_dispatches_without_local_build_or_go_qa",
+        "ci_only_reuses_its_bound_dispatch",
+        "ci_runs_local_work_before_dispatch",
+        "compile_runs_local_work_without_dispatch",
+        "declared_go_compilation_has_a_real_authorized_positive",
         "failed_admission_never_queues_a_build",
+        "preflight_admits_without_local_compilation",
+        "preflight_refuses_hidden_go_compilation_even_if_the_child_error_is_swallowed",
         "repair_only_the_test_then_reuse_everything",
         "test_failure_is_one_terminal_answer_and_is_not_cached",
         "usage_errors_do_no_work"
@@ -62,6 +75,7 @@
         "job_waits_while_trim_holds_the_build_folders_then_runs_once",
         "killed_runner_is_interrupted_its_child_ends_and_queue_moves",
         "never_timed_first_refuses_a_later_arrival",
+        "observed_interval_union_preserves_unattributed_time",
         "service_restart_keeps_successful_results_without_reexecution",
         "tests_release_compile_lane_and_receive_budgeted_threads",
         "timed_first_refuses_never_timed_later_arrival"
@@ -100,7 +114,7 @@
     {
       "name": "TestMixedStepSelectionAndArtifactReuse",
       "lane": "process",
-      "contract": "Frontend, Rust-declared and packaging step selection with independently observed outputs.",
+      "contract": "Frontend and Rust-declared step selection, composed package bytes and stored digests.",
       "phases": []
     },
     {
@@ -110,16 +124,14 @@
       "phases": []
     },
     {
-      "name": "TestNativeFrontendRustInvalidation",
+      "name": "TestNativeCargo",
       "lane": "native",
-      "contract": "Actual Cargo proves frontend-only versus Rust-input invalidation.",
-      "phases": []
-    },
-    {
-      "name": "TestNativeCrossWorkspaceReuse",
-      "lane": "native",
-      "contract": "Actual Cargo proves shared dependencies are reused across workspaces.",
-      "phases": []
+      "contract": "Real Node/Rust/Go products, Node-wrapped Cargo admission, frontend invalidation, undeclared test/compiler refusal, exact compilation counts and shared dependency reuse; same bodies optionally traverse the actual packaged RightKit launcher.",
+      "phases": [
+        "frontend",
+        "reuse",
+        "rustup-progress"
+      ]
     }
   ]
 }

@@ -141,6 +141,7 @@ func TestQueuedWorkCountsTowardANewRequestsEstimate(t *testing.T) {
 // Reviewer 7650614004 (5) and Revision 3 §3: the build folder is trimmed, but only of packages Cargo is on record as
 // not building or reusing in N days; a package with no record, however old its files, is kept.
 func TestTrimTakesOnlyUnitsOnRecordAsUnused(t *testing.T) {
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	unit := func(name string) string {
@@ -310,7 +311,7 @@ func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir()) // a home of the test's own: no stand-in installed in it
 	ensureHome()
 	env := Env{}.with(goEnv("4")...)
-	if env["GOFLAGS"] != "-p=4 -parallel=4" || env["GOTOOLCHAIN"] != "local" || env["GOCACHE"] != p("go-build") || env["GOMODCACHE"] != p("go-mod") {
+	if env["GOFLAGS"] != "-p=4 -parallel=4 -toolexec="+gotoolInstalled() || env["GOTOOLCHAIN"] != "local" || env["GOCACHE"] != p("go-build") || env["GOMODCACHE"] != p("go-mod") {
 		t.Fatalf("the Go environment the gate gives with no stand-in: %v", env)
 	}
 	for _, name := range []string{"GOCACHE", "GOMODCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOENV"} {
@@ -358,9 +359,8 @@ func leaseFor(t *testing.T, kind string) {
 }
 
 // Go's one door (gate-gotool, -toolexec), Gate boss 13 December: a compile or link is let through under a running
-// step's compile lease; under a live check lease of Class A, bound to the check's own process tree, a compile and the
-// link of a check's own program (go run) but never a test binary; with no lease, a stale one or one this process is
-// not inside, nothing but a version question or a tool that does not build. The lane variable proves nothing.
+// step's compile lease. Preflight's check lease, no lease, a stale lease, or a foreign process's lease permit
+// only version questions and tools that do not build. The lane variable proves nothing.
 func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	t.Setenv("GATE_LANE", "check") // claimed by every case: it is not proof of Class A
@@ -379,9 +379,9 @@ func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
 		{"", "compile", []string{"-p", "main"}, true},
 		{"", "compile", []string{"-V=full"}, false},
 		{"", "vet", []string{"cfg.json"}, false},
-		{"check", "compile", []string{"-p", "main"}, false},
-		{"check", "link", []string{"-o", "selfcheck.exe"}, false}, // a check's own program: go run
-		{"check", "link", []string{"-o", "pkg.test.exe"}, true},   // a test binary: never under a check lease
+		{"check", "compile", []string{"-p", "main"}, true},
+		{"check", "link", []string{"-o", "selfcheck.exe"}, true}, // even a helper must be prebuilt
+		{"check", "link", []string{"-o", "pkg.test.exe"}, true},  // a test binary: never under a check lease
 		{"stale", "compile", []string{"-p", "main"}, true},
 		{"foreign", "compile", []string{"-p", "main"}, true}, // a copied lease name, outside the check's tree
 		{"foreign", "link", []string{"-o", "selfcheck.exe"}, true},
@@ -417,7 +417,7 @@ func TestAGoJobStartsOnlyWithGosStandInInPlace(t *testing.T) {
 			_ = os.WriteFile(gotoolInstalled(), []byte("stand-in"), 0o755)
 		}
 		env := Env{"PATH": os.Getenv("PATH")}.with(goEnv("2")...)
-		if named := strings.Contains(env["GOFLAGS"], "-toolexec="); named != (gotoolUsable() == "") {
+		if named := strings.Contains(env["GOFLAGS"], "-toolexec="); !named {
 			t.Errorf("%s: GOFLAGS names the stand-in %v, usable %q", c.home, named, gotoolUsable())
 		}
 		if why := goReady(ws, c.home, env, c.left); !strings.Contains(why, c.want) {
@@ -426,16 +426,9 @@ func TestAGoJobStartsOnlyWithGosStandInInPlace(t *testing.T) {
 	}
 }
 
-// Reviewer 7661585533: Class A's checks are Go programs (this repository's own is go run ./selfcheck). In the
-// check lane Go compiles and links them with no lease, but never a test binary; and a check does not go build,
-// go test or go install the product.
+// The owner's four-route contract supersedes the earlier checker-compilation exception:
+// preflight starts prebuilt checks and never compiles or links even a helper program.
 func TestAClassACheckRunsGoProgramsButBuildsAndTestsNothing(t *testing.T) {
-	for args, test := range map[string]bool{"-o $WORK/b001/exe/selfcheck.exe a.o": false, "-o=$WORK/b001/pkg.test.exe a.o": true,
-		"-o $WORK/b001/pkg.test a.o": true, "-buildmode=exe -o x a.o": false} {
-		if linksATest(strings.Fields(args)) != test {
-			t.Errorf("link %s: a test binary %v", args, !test)
-		}
-	}
 	for cmd, refused := range map[string]bool{"go run -buildvcs=false ./selfcheck": false, "go vet ./...": false, "gofmt -l .": false,
 		"go test ./...": true, "go -C sub build ./cmd": true, "x=1 go install ./...": true, "go vet ./... && go test ./pkg": true,
 		"go clean -cache": true, "cargo clippy --all-targets": false} {
@@ -458,13 +451,11 @@ func TestAClassACheckRunsGoProgramsButBuildsAndTestsNothing(t *testing.T) {
 		raw, _ := os.ReadFile(p("logs", "refused.log"))
 		return strings.Contains(string(raw), "without a lease")
 	}
-	gotoolMain([]string{missing, "-o", "$WORK/b001/exe/selfcheck.exe", "a.o"})
-	if refused() {
-		t.Fatal("the check lane's link of a Go program was refused")
-	}
-	gotoolMain([]string{missing, "-o", "$WORK/b001/pkg.test.exe", "a.o"})
-	if !refused() {
-		t.Fatal("the check lane linked a test binary")
+	for _, output := range []string{"$WORK/b001/exe/selfcheck.exe", "$WORK/b001/pkg.test.exe"} {
+		remove(p("logs", "refused.log"))
+		if code := gotoolMain([]string{missing, "-o", output, "a.o"}); code != 1 || !refused() {
+			t.Fatalf("preflight linked %s without compile authority: exit %d", output, code)
+		}
 	}
 }
 
@@ -607,7 +598,9 @@ func TestAWorkflowIsStartedOnlyWithNativeLimitsAndItsBoundIsKnown(t *testing.T) 
 // workspace is its tests alone, plain go test, run directly once Class A has passed, with Go's own caches.
 func TestGoQAIsPlainGoTestRunDirectlyAfterClassA(t *testing.T) {
 	for ws, ok := range map[string]bool{
-		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go test ./..."]}`:                               true,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet ./...", "go test ./..."]}`:               true,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet -vettool=./link ./..."]}`:                false,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet -vettool ./cgo ./..."]}`:                 false,
 		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": [{"cmd": "go test -count=1 ./a"}]}`:               true,
 		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "b": ["go vet ./..."], "tests": ["go test ./..."]}`:        false,
 		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go test -c -o x.test ./a"]}`:                    false,
@@ -634,6 +627,12 @@ func TestGoQAIsPlainGoTestRunDirectlyAfterClassA(t *testing.T) {
 		return &Workspace{ID: id, Dir: "qa", Kind: "go", Toolchain: strings.TrimSpace(string(version)), Tests: []Step{{Cmd: "go test -count=1 " + pkg}}, Inputs: inputs}
 	}
 	cfg := &Config{Workspaces: []Workspace{{ID: "hosts", Dir: "hosts", B: []Step{{Cmd: "x", Outputs: []string{"host"}}}}}}
+	if refused := goQA(r.dir, sha, cfg, "rk", []*Workspace{ws("ok", "./pass")}, now()+300, nil); len(refused) != 1 || !strings.Contains(str(refused[0], "reason"), "gate standin install") {
+		t.Fatalf("Go QA without compiler guards was not refused: %v", refused)
+	}
+	if _, err := standinInstall(""); err != nil {
+		t.Fatal(err)
+	}
 	got := goQA(r.dir, sha, cfg, "rk", []*Workspace{ws("ok", "./pass"), ws("bad", "./fail"), ws("needs", "./pass", WorkspaceInput{"hosts", "host"})}, now()+300, nil)
 	if len(got) != 3 || got[0]["status"] != "pass" || got[1]["status"] != "fail" || got[2]["status"] != "fail" ||
 		!strings.Contains(fmt.Sprint(got[2]["reason"]), "has not passed and been stored") {
@@ -676,6 +675,18 @@ func TestGoQARequiresTheRequestedProducersPass(t *testing.T) {
 		}
 		if why := waitForGoInputs(ws, "rev", queued, left); (why == "") != tc.ok {
 			t.Errorf("%+v: %q", tc, why)
+		}
+	}
+}
+
+func TestGoQARequiresRunnableTests(t *testing.T) {
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "linux"
+	}
+	for _, tests := range []string{"", `, "tests":[]`, `, "tests":[{"cmd":"go test .","systems":["` + other + `"]}]`} {
+		if _, err := parseConfig(`{"checks":[`+standardCheck+`],"workspaces":[{"id":"qa","dir":"qa","kind":"go","toolchain":"go1.27.5"`+tests+`}]}`, "gate.json"); err == nil || !strings.Contains(err.Error(), "at least one test on this system") {
+			t.Errorf("empty Go QA accepted: %s %v", tests, err)
 		}
 	}
 }

@@ -24,6 +24,10 @@ func cmdTrim(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: gate trim [--days N]")
 		return exitUsage
 	}
+	if _, err := sharedCacheRoot(); err != nil {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed:", err)
+		return 1
+	}
 	retention := &OsLock{path: workspaceRetentionLock()}
 	if !acquireSoon(retention) {
 		fmt.Fprintln(os.Stderr, "gate: not trimmed: workspace maintenance is busy.")
@@ -42,6 +46,19 @@ func cmdTrim(args []string) int {
 	}
 	if len(queued)+len(runningJobs())+len(testing) > 0 {
 		fmt.Fprintln(os.Stderr, "gate: not trimmed: a job is queued, running or testing. Try again when the gate is idle.")
+		return 1
+	}
+	// A different gate home can be testing outside the compile lane while it
+	// reads these same units. Prevent new users, then establish that every
+	// existing usage pin is free before deleting anything shared.
+	shared := &OsLock{path: sharedRetentionLock()}
+	if !acquireSoon(shared) {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed: shared build maintenance is busy.")
+		return 1
+	}
+	defer shared.release()
+	if why := sharedBuildIdle(); why != "" {
+		fmt.Fprintln(os.Stderr, "gate: not trimmed:", why)
 		return 1
 	}
 	cutoff, removed, failed := time.Now().AddDate(0, 0, -days), 0, false
@@ -66,7 +83,10 @@ func cmdTrim(args []string) int {
 	}
 	for _, dir := range []string{p("jobs"), p("logs"), p("artifacts"), p("cache")} {
 		for _, path := range in(dir) {
-			if dir == p("cache") && path != p("cache", "times") { // step times bound every estimate (G16): never aged out
+			if path == p("cache", "times") {
+				continue // G16: keep the step and stage maxima even when the directory itself is old.
+			}
+			if dir == p("cache") {
 				for _, file := range in(path) {
 					if older(file) && erase(file, os.Remove) {
 						removed++
@@ -90,8 +110,8 @@ func cmdTrim(args []string) int {
 		return nil
 	})
 	// The machine's build folder (Revision 3 §3): a package's units go only when Cargo is on record as neither
-	// building nor reusing that package in N days (state/unit-use.json, written from each step's Cargo log), and
-	// only with the compile lane held. A package with no record is kept: age alone takes nothing.
+	// building nor reusing that package in N days (the account-wide unit-use records, written from each step's
+	// Cargo log), with no active usage pin and the compile lane held. No record means keep: age alone takes nothing.
 	if lane := laneLock(); acquireSoon(lane) {
 		names, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*"))
 		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*"))

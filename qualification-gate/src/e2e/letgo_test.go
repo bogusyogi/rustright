@@ -148,13 +148,29 @@ func TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo(t *testing.T) {
 // recordHeldOrPutBack starts a job whose tests run long enough for the broker to look many times, lets disturb
 // act on the runner's record in state/running while the tests run, and holds that the job passes and was never
 // called interrupted.
-func recordHeldOrPutBack(t *testing.T, disturb func(t *testing.T, b *envBox, job, record string)) {
+func recordHeldOrPutBack(t *testing.T, disturb func(t *testing.T, b *envBox, job, record string, enterTests func())) {
 	b := newBox(t)
-	withATest(b, "one", "4")
+	// Hold each real child until the observer sees it. A 50 ms compile
+	// could finish between two reads of the running lane.
+	building := b.held(filepath.Join(b.tmp, "building"))
+	testing := b.held(filepath.Join(b.tmp, "testing"))
+	b.write("ws/src.txt", "one")
+	b.writeConfig(map[string]any{
+		"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "ws", "dir": "ws", "reads": []string{"ws"}, "b": []string{stepCmd("hold", building)}, "tests": []string{stepCmd("hold", testing)}}},
+	})
+	b.commit("synchronize both lanes")
 	b.startServices()
 	_, reply := b.runJSON("b", "--workspace", "ws")
 	job := jobIDs(reply)[0]
-	disturb(t, b, job, filepath.Join(b.home, "state", "running", job+".json"))
+	disturb(t, b, job, filepath.Join(b.home, "state", "running", job+".json"), func() {
+		if err := os.Remove(building); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Remove(testing); err != nil {
+		t.Fatal(err)
+	}
 	if code, out, errOut := b.gate("wait", job, "--timeout", "60"); code != 0 {
 		t.Fatalf("the job did not pass: %d %s%s", code, out, errOut)
 	}
@@ -169,13 +185,14 @@ func recordHeldOrPutBack(t *testing.T, disturb func(t *testing.T, b *envBox, job
 
 func TestLetGoARecordLeftBehindByALiveRunnerIsNotADeadRunner(t *testing.T) {
 	// Every system: the record is put back, as if its removal had failed.
-	recordHeldOrPutBack(t, func(t *testing.T, b *envBox, job, record string) {
+	recordHeldOrPutBack(t, func(t *testing.T, b *envBox, job, record string, enterTests func()) {
 		state := laneState(t, b, "running", job) // as the runner last wrote it
 		_ = state
 		text, err := os.ReadFile(record)
 		if err != nil {
 			t.Fatal(err)
 		}
+		enterTests()
 		if inTests(t, b) != job {
 			t.Fatal("another job is in tests")
 		}
@@ -194,7 +211,7 @@ func TestLetGoARecordLeftBehindByALiveRunnerIsNotADeadRunner(t *testing.T) {
 
 func TestLetGoARecordSomeoneHasOpenIsNotADeadRunner(t *testing.T) {
 	// Windows is where this bites: the record is held open, as by a reader, across the moment the runner removes it.
-	recordHeldOrPutBack(t, func(t *testing.T, b *envBox, job, record string) {
+	recordHeldOrPutBack(t, func(t *testing.T, b *envBox, job, record string, enterTests func()) {
 		laneState(t, b, "running", job) // the runner has written all it will
 		var closeIt func()
 		waitFor(t, "the record to be opened", func() bool {
@@ -203,6 +220,7 @@ func TestLetGoARecordSomeoneHasOpenIsNotADeadRunner(t *testing.T) {
 			return ok
 		})
 		defer closeIt()
+		enterTests()
 		if inTests(t, b) != job {
 			t.Fatal("another job is in tests")
 		}

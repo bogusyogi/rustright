@@ -24,10 +24,30 @@ var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LAN
 var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
 	"CARGO_MAKEFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTDOC RUSTC_BOOTSTRAP " +
 	"GOCACHE GOMODCACHE GOFLAGS GOTOOLCHAIN GOENV " +
-	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_REFUSAL_WITNESS"))
+	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_REFUSAL_WITNESS GATE_EXECUTABLE"))
 
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
+
+// diagnosticTail retains the last bytes of a subprocess's diagnostic stream.
+// Installer progress may be long; failure still needs the underlying error.
+type diagnosticTail struct{ bytes []byte }
+
+func (b *diagnosticTail) Write(p []byte) (int, error) {
+	const limit = 16 * 1024
+	n := len(p)
+	if len(p) >= limit {
+		b.bytes = append(b.bytes[:0], p[len(p)-limit:]...)
+	} else {
+		if excess := len(b.bytes) + len(p) - limit; excess > 0 {
+			b.bytes = b.bytes[excess:]
+		}
+		b.bytes = append(b.bytes, p...)
+	}
+	return n, nil
+}
+
+func (b *diagnosticTail) String() string { return strings.TrimSpace(string(b.bytes)) }
 
 // stepEnv is what a step is given of this process's environment: the
 // machine's own variables and the ones the step list declares.
@@ -37,6 +57,9 @@ func stepEnv(declared []string) Env {
 		keep[strings.ToUpper(name)] = true
 	}
 	env := Env{}
+	if executable, err := os.Executable(); err == nil {
+		env["GATE_EXECUTABLE"] = executable
+	}
 	for _, kv := range os.Environ() {
 		name, value, ok := strings.Cut(kv, "=")
 		upper := strings.ToUpper(name)
@@ -242,10 +265,22 @@ func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
 	finished := false
-	select {
-	case <-done:
-		finished = true
-	case <-time.After(timeout):
+	timer, poll := time.NewTimer(timeout), time.NewTicker(100*time.Millisecond)
+	defer timer.Stop()
+	defer poll.Stop()
+wait:
+	for {
+		select {
+		case <-done:
+			finished = true
+			break wait
+		case <-timer.C:
+			break wait
+		case <-poll.C:
+			if cancelAsked() || endOnStop && stopping.Load() {
+				break wait
+			}
+		}
 	}
 	tree.endAll(c, finished)
 	if !finished {

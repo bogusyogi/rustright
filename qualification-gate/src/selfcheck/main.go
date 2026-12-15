@@ -1,8 +1,8 @@
 // Command selfcheck is the gate's checks on its own source.
 //
-//	go run ./selfcheck                  Class A, run by the gate on its own repository (gate.json at the root):
-//	                                    every Go file is formatted, the source passes go vet, and every mutation
-//	                                    below still changes the source it names. Nothing here builds the gate.
+//	gate selfcheck                     Preflight, run by the prebuilt gate on its own repository:
+//	                                    every Go file is formatted and every mutation
+//	                                    below still changes the source it names. Vet runs in admitted Go QA.
 //	go run ./selfcheck mutations        Show that the tests have teeth: break each fix in a copy of the source,
 //	                                    build it, and expect that fix's test to fail. All of them take about
 //	                                    forty minutes on two cores.
@@ -18,9 +18,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"gate/internal/sourcecheck"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,18 +31,7 @@ import (
 //go:embed mutations.json
 var mutationsJSON []byte
 
-type mutation struct {
-	Name    string `json:"name"`
-	File    string `json:"file"`
-	Changes []struct {
-		Old string `json:"old"`
-		New string `json:"new"`
-	} `json:"changes"`
-	Where  string   `json:"where"`  // "unit": tests of src; "e2e": tests of src/e2e; "standard": of src/standard
-	Tests  []string `json:"tests"`  // any of them failing catches the mutation
-	Expect string   `json:"expect"` // words the failing test must say; " | " between the ways it may fail
-	Why    string   `json:"why"`
-}
+type mutation = sourcecheck.Mutation
 
 // part says whether item i of n items falls in the part named "k/n": every item is in exactly one of the n parts.
 // "" is everything. The parts are for running one list on several machines at once.
@@ -72,35 +59,7 @@ func e2eParts(src string, n int) ([][]string, error) {
 // (a'), from the measured run of 3db7eb3a: 326 s and 160 s, under contention, of 2382 s in all).
 var e2eHeavy = []string{"TestSampleQualifiesColdThenTheSameAgainThenSixEdits", "TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce"}
 
-// Read declarations, never a test program embedded in fixture text.
-func declaredTests(pattern string) (map[string]bool, error) {
-	files, err := filepath.Glob(pattern)
-	if err != nil {
-		return nil, err
-	}
-	names := map[string]bool{}
-	for _, file := range files {
-		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, err
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || fn.Name.Name == "TestMain" || !strings.HasPrefix(fn.Name.Name, "Test") {
-				continue
-			}
-			if fn.Type.Params.NumFields() != 1 || fn.Type.Results != nil {
-				continue
-			}
-			if ptr, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr); ok {
-				if typ, ok := ptr.X.(*ast.SelectorExpr); ok && typ.Sel.Name == "T" {
-					names[fn.Name.Name] = true
-				}
-			}
-		}
-	}
-	return names, nil
-}
+var declaredTests = sourcecheck.DeclaredTests
 
 // e2eDeal deals the tests, but those left out, into n parts by weight.
 func e2eDeal(src string, n int, leave map[string]bool) ([][]string, error) {
@@ -164,31 +123,6 @@ func mutations() []mutation {
 	return all
 }
 
-// apply makes a mutation's changes to its file's text. A change of one line is made to every line that is exactly
-// that line; a change of several lines must find them once.
-func (m mutation) apply(text string) (string, error) {
-	for _, c := range m.Changes {
-		if strings.Contains(c.Old, "\n") {
-			if n := strings.Count(text, c.Old); n != 1 {
-				return "", fmt.Errorf("these lines are in %s %d times, not once:\n%s", m.File, n, c.Old)
-			}
-			text = strings.Replace(text, c.Old, c.New, 1)
-			continue
-		}
-		lines, found := strings.Split(text, "\n"), false
-		for i, line := range lines {
-			if line == c.Old {
-				lines[i], found = c.New, true
-			}
-		}
-		if !found {
-			return "", fmt.Errorf("this line is no longer in %s:\n%s", m.File, c.Old)
-		}
-		text = strings.Join(lines, "\n")
-	}
-	return text, nil
-}
-
 func run(dir string, name string, args ...string) (string, error) {
 	c := exec.Command(name, args...)
 	c.Dir = dir
@@ -197,47 +131,8 @@ func run(dir string, name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// classA is the checks that build nothing of the gate.
-func classA(src string) bool {
-	ok := true
-	say := func(name string, pass bool, detail string) {
-		if pass {
-			fmt.Printf("%-10s pass\n", name)
-		} else {
-			fmt.Printf("%-10s FAIL: %s\n", name, strings.TrimSpace(detail))
-			ok = false
-		}
-	}
-	out, err := run(src, "gofmt", "-l", ".")
-	say("gofmt", err == nil && strings.TrimSpace(out) == "", "not formatted: "+out)
-	out, err = run(src, "go", "vet", "./...")
-	say("go vet", err == nil, out)
-	// the tests there are, by where they are: a mutation that names one that has gone would never be caught
-	tests := map[string]map[string]bool{}
-	for where, pattern := range map[string]string{"unit": "*_test.go", "e2e": filepath.Join("e2e", "*_test.go"), "standard": filepath.Join("standard", "*_test.go")} {
-		tests[where], err = declaredTests(filepath.Join(src, pattern))
-		if err != nil {
-			say("mutations", false, err.Error())
-			return false
-		}
-	}
-	var stale []string
-	for _, m := range mutations() {
-		raw, err := os.ReadFile(filepath.Join(src, m.File))
-		if err == nil {
-			_, err = m.apply(string(raw))
-		}
-		named := len(m.Tests) > 0
-		for _, test := range m.Tests {
-			named = named && tests[m.Where][test]
-		}
-		if err != nil || !named {
-			stale = append(stale, m.Name)
-		}
-	}
-	say("mutations", len(stale) == 0, "these no longer change the source they name, or name a test that is not there: "+strings.Join(stale, ", "))
-	return ok
-}
+// classA uses the same noncompiling checks exposed by the prebuilt gate.
+func classA(src string) bool { return sourcecheck.Check(src, os.Stdout) }
 
 // copyTree copies a folder, leaving out build folders and what git keeps.
 func copyTree(from, to string) error {
@@ -279,7 +174,7 @@ func caught(src string, m mutation) (verdict string, ok bool, detail string) {
 	if err != nil {
 		return "NOT APPLIED", false, err.Error()
 	}
-	changed, err := m.apply(string(raw))
+	changed, err := m.Apply(string(raw))
 	if err != nil {
 		return "NOT APPLIED", false, "the source moved; update mutations.json\n" + err.Error()
 	}

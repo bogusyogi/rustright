@@ -53,12 +53,14 @@ type WorkspaceInput struct {
 }
 
 type Check struct {
-	ID       string   `json:"id"`
-	Cmd      string   `json:"cmd"`
-	Dir      string   `json:"dir"`
-	Reads    []string `json:"reads"`
-	Files    []string `json:"files"`
-	TimeoutS int      `json:"timeout_s"`
+	ReadsCommit bool     `json:"reads_commit,omitempty"`
+	ID          string   `json:"id"`
+	Cmd         string   `json:"cmd"`
+	Dir         string   `json:"dir"`
+	Kind        string   `json:"kind,omitempty"`
+	Reads       []string `json:"reads"`
+	Files       []string `json:"files"`
+	TimeoutS    int      `json:"timeout_s"`
 	// The standard check: its command, and the digests of its programs as
 	// path then SHA-256, come from this machine's floor.json, not the list.
 	Standard bool     `json:"standard,omitempty"`
@@ -71,6 +73,8 @@ type Workspace struct {
 	Reads    []string `json:"reads"`
 	TimeoutS int      `json:"timeout_s"`
 	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
+	// Kind "node" grants no Rust or native compilation and inherits no Rust toolchain or Cargo identity.
+	// An omitted kind or "cargo" remains compile-capable, including scripts that invoke Cargo indirectly.
 	// Kind "go" is a Go module (agreed with RightKit, 13 December): its toolchain is pinned here, exactly, as
 	// rust-toolchain.toml pins Rust's; its steps are built read-only from go.sum, with no network and no go.work.
 	Kind      string `json:"kind,omitempty"`
@@ -113,12 +117,14 @@ type Config struct {
 	copyOf       string      // the folder prefix Class A checks out into: "check", or "standard" for admission's own copy
 	ctxMu        sync.Mutex
 	ctxFor       map[string]Context
+	probeOnly    bool              // preflight probes required tools but never installs workload toolchains
+	deadline     float64           // this request's original time limit also bounds installation and its lock wait
 	ctxErr       map[string]error  // a folder whose context could not be made: the request stops (checkContext)
 	said         map[string]string // what each tool answered in this request, by command, folder and environment
 }
 
-// CI is the repository's CI, which `--to ci` starts for a commit that has just passed Class A and its local
-// build in that same run: a workflow of the repository that GitHub starts on request (workflow_dispatch).
+// CI is the repository's workflow_dispatch workflow. `--to ci` requires local Class A, build and tests;
+// `--to ci-only` requires local Class A and leaves all build and test work to that workflow.
 // Each repository names its own in its committed gate.json; nothing on the machine names it.
 type CI struct {
 	Workflow string `json:"workflow"`
@@ -461,8 +467,12 @@ func parseConfig(text, name string) (*Config, error) {
 				files = list
 			}
 		}
-		cfg.Checks = append(cfg.Checks, Check{
-			ID: id, Cmd: strings.TrimSpace(cmd), Dir: dir,
+		readsCommit, isBool := item["reads_commit"].(bool)
+		if _, set := item["reads_commit"]; set && !isBool {
+			problems = append(problems, where+": reads_commit must be a boolean")
+		}
+		cfg.Checks = append(cfg.Checks, Check{ReadsCommit: readsCommit,
+			ID: id, Cmd: strings.TrimSpace(cmd), Dir: dir, Kind: parseKind(item["kind"], where, &problems),
 			Reads:    parseReads(item["reads"], where, &problems),
 			Files:    files,
 			TimeoutS: parseTimeout(item["timeout_s"], checkTimeoutS, where, &problems)})
@@ -481,17 +491,15 @@ func parseConfig(text, name string) (*Config, error) {
 		}
 		dir := idAndDir(item, id, where, seen, &problems)
 		b := parseSteps(item["b"], where+".b", &problems)
-		if len(b) == 0 && item["kind"] != "go" {
+		if len(b) == 0 && item["kind"] != "go" && item["kind"] != "node" {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")
 		}
 		if _, isBool := item["one_pass"].(bool); item["one_pass"] != nil && !isBool {
 			problems = append(problems, where+": 'one_pass' must be true or false")
 		}
-		kind, _ := item["kind"].(string)
+		kind := parseKind(item["kind"], where, &problems)
 		toolchain, _ := item["toolchain"].(string)
 		switch {
-		case item["kind"] != nil && kind != "cargo" && kind != "go":
-			problems = append(problems, where+": 'kind' is \"cargo\" or \"go\"")
 		case kind == "go" && !regexp.MustCompile(`^go1\.\d+\.\d+$`).MatchString(toolchain):
 			problems = append(problems, where+": a Go workspace pins its toolchain exactly, as 'toolchain': \"go1.X.Y\"")
 		case kind != "go" && item["toolchain"] != nil:
@@ -509,12 +517,18 @@ func parseConfig(text, name string) (*Config, error) {
 			Build:    parseSteps(item["build"], where+".build", &problems),
 			Package:  parseSteps(item["package"], where+".package", &problems),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
-		for _, step := range cfg.Workspaces[len(cfg.Workspaces)-1].Tests { // G20: plain go test, where it is
-			if w := words(step.Cmd); kind == "go" && (len(w) < 2 || w[0] != "go" || w[1] != "test" || slices.ContainsFunc(w, func(a string) bool {
+		if kind == "go" && len(cfg.Workspaces[len(cfg.Workspaces)-1].Tests) == 0 {
+			problems = append(problems, where+": a Go workspace needs at least one test on this system")
+		}
+		if ws := cfg.Workspaces[len(cfg.Workspaces)-1]; kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
+			problems = append(problems, where+": a Node workspace needs at least one declared build, package or test step")
+		}
+		for _, step := range cfg.Workspaces[len(cfg.Workspaces)-1].Tests { // Direct Go QA includes vet, which may compile on a cold cache.
+			if w := words(step.Cmd); kind == "go" && (len(w) < 2 || w[0] != "go" || (w[1] != "test" && w[1] != "vet") || slices.ContainsFunc(w, func(a string) bool {
 				flag, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
-				return strings.HasPrefix(a, "-") && (flag == "c" || flag == "o" || flag == "exec" || flag == "toolexec")
+				return strings.HasPrefix(a, "-") && (flag == "c" || flag == "o" || flag == "exec" || flag == "toolexec" || flag == "vettool")
 			})) {
-				problems = append(problems, fmt.Sprintf("%s: a Go workspace's test is plain go test, no -c, -o, -exec or -toolexec: %q", where, step.Cmd))
+				problems = append(problems, fmt.Sprintf("%s: a Go workspace's QA is plain go test or go vet, no -c, -o, -exec, -toolexec or -vettool: %q", where, step.Cmd))
 			}
 		}
 	}
@@ -569,6 +583,14 @@ func parseConfig(text, name string) (*Config, error) {
 	return cfg, nil
 }
 
+func parseKind(raw any, where string, problems *[]string) string {
+	kind, _ := raw.(string)
+	if raw != nil && kind != "cargo" && kind != "go" && kind != "node" {
+		*problems = append(*problems, where+`: 'kind' is "cargo", "go" or "node"`)
+	}
+	return kind
+}
+
 func digestOf(v any) string {
 	b, _ := json.Marshal(v)
 	return sha256Hex(b)
@@ -586,6 +608,7 @@ func (c *Config) digest() string { return digestOf(c) }
 // reads that file or the list names the compiler. Then what the list
 // declares: tool versions and named environment variables.
 type Context struct {
+	Kind         string      `json:"kind,omitempty"`
 	Fingerprints [][2]string `json:"fingerprints"`
 	Env          [][]any     `json:"env"`
 	Repo         string      `json:"repo,omitempty"`
@@ -599,7 +622,24 @@ type Context struct {
 // (the caller holds ctxMu), so a tool changed between two requests is seen by
 // the second: the service lives for days (rustright#15, the B11 review).
 func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
+	guarded := Env{}
+	for _, kv := range env {
+		if name, value, ok := strings.Cut(kv, "="); ok {
+			guarded[name] = value
+		}
+	}
+	guarded = guarded.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint", "RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled())
+	// A fingerprint is a version question, never permission to compile while planning preflight.
+	// Preserve a refusal even when a shell script ignores its child's failure.
+	guarded, witness, err := refusalWitness(guarded)
+	if err != nil {
+		return "error:" + err.Error()
+	}
+	defer remove(witness)
+	env = guarded.list()
 	sorted := slices.Clone(env)
+	// The per-command refusal file is transient and not part of this request's fingerprint memo key.
+	sorted = slices.DeleteFunc(sorted, func(kv string) bool { return strings.HasPrefix(kv, "GATE_REFUSAL_WITNESS=") })
 	slices.Sort(sorted)
 	id := digestOf([]any{cmd.Args, where, sorted})
 	if known, ok := c.said[id]; ok {
@@ -610,6 +650,9 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	if code, out, ok := capture(cmd, 30*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
+	if why := refusalProblem(witness); why != "" {
+		value = "error:" + why
+	}
 	if c.said == nil {
 		c.said = map[string]string{}
 	}
@@ -619,39 +662,76 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 
 // context is what can change a result of a step that runs in dir.
 func (c *Config) context(dir string) Context {
+	return c.contextFor(dir, "")
+}
+
+func contextKey(dir, kind string) string {
+	return cleanOrDot(dir) + either(kind == "node" || kind == "go", "\x00"+kind, "")
+}
+
+func (c *Config) workspaceContext(ws *Workspace) Context { return c.contextFor(ws.Dir, ws.Kind) }
+
+// Check setup has only the capabilities its declared checks need. The presence of an unrelated Rust
+// workspace is not a request to install that workspace's compiler during preflight.
+func (c *Config) checkSetupContext() Context {
+	for _, check := range c.Checks {
+		if !check.Standard && check.Kind != "node" && check.Kind != "go" {
+			return c.context(".")
+		}
+	}
+	return c.contextFor(".", "node")
+}
+
+func (c *Config) contextFor(dir, kind string) Context {
 	c.ctxMu.Lock()
 	defer c.ctxMu.Unlock()
 	dir = cleanOrDot(dir)
-	if ctx, ok := c.ctxFor[dir]; ok {
+	key := contextKey(dir, kind)
+	if ctx, ok := c.ctxFor[key]; ok {
 		return ctx
 	}
 	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+	rust := kind != "node" && kind != "go"
+	if !rust {
+		ctx.Kind = kind
+	}
 	where, env := "", stepEnv(c.Env).list()
 	if c.repo != "" {
 		pin := ""
 		var err, keyErr error
-		where, pin, err = c.toolchainDir(dir)
-		if err == nil && pin != "" {
-			err = installPinned(where, env)
+		if rust {
+			where, pin, err = c.toolchainDir(dir)
+			if err == nil && pin != "" && !c.probeOnly {
+				err = installPinned(where, env, c.deadline)
+			}
+		} else {
+			where = home()
 		}
 		ctx.Repo, keyErr = repoKey(c.repo)
 		if err = errors.Join(err, keyErr); err != nil { // keyed as no repository, or on the machine's default toolchain
 			if c.ctxErr == nil {
 				c.ctxErr = map[string]error{}
 			}
-			c.ctxErr[dir] = err
+			c.ctxErr[key] = err
 		}
 		// rustup is not to fetch a toolchain for a question: one that is not there says so, at once.
-		ctx.Toolchain = []string{pin, c.fingerprint(exec.Command("rustc", "-vV"), where, append(env, "RUSTUP_AUTO_INSTALL=0"))}
+		if rust {
+			ctx.Toolchain = []string{pin, c.fingerprint(exec.Command("rustc", "-vV"), where, append(env, "RUSTUP_AUTO_INSTALL=0"))}
+		}
 	}
 	for _, cmd := range c.Fingerprints {
 		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, c.fingerprint(shellCommand(cmd), where, env)})
 	}
-	ctx.Cargo = machineCargo()
+	if rust {
+		ctx.Cargo = machineCargo()
+	}
 	for i := range c.Workspaces { // a Go workspace's pass holds for the go and the stand-in it ran with, never another
-		if ws := &c.Workspaces[i]; ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
+		if ws := &c.Workspaces[i]; kind != "node" && ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
 			ctx.Go = c.goIdentity(ws.Toolchain, where, env)
 		}
+	}
+	if kind == "go" && ctx.Go == nil {
+		ctx.Go = c.goIdentity("", where, env)
 	}
 	for _, name := range c.Env {
 		if value, set := os.LookupEnv(name); set {
@@ -663,7 +743,7 @@ func (c *Config) context(dir string) Context {
 	if c.ctxFor == nil {
 		c.ctxFor = map[string]Context{}
 	}
-	c.ctxFor[dir] = ctx
+	c.ctxFor[key] = ctx
 	return ctx
 }
 
@@ -677,7 +757,14 @@ func (c *Config) goIdentity(pin, where string, env []string) []string {
 // contextOfCheck is a check's context: a check that runs go or gofmt holds for that go and Go's door too, as a Go
 // workspace does, whatever folder it runs in (the Oracle on c3f1a492). The standard check is keyed on its pins alone.
 func (c *Config) contextOfCheck(check *Check) Context {
-	ctx := c.context(check.Dir)
+	if check.Standard {
+		return Context{} // classAPlan binds this check to the floor pins and exact source identity instead
+	}
+	ctx := c.contextFor(check.Dir, check.Kind)
+	if strings.Contains(check.Cmd, "GATE_EXECUTABLE") {
+		executable, _ := os.Executable()
+		ctx.Fingerprints = append(slices.Clone(ctx.Fingerprints), [2]string{"gate-checker", fileDigest(executable)})
+	}
 	if _, runsGo := checkGoPolicy(check.Cmd); runsGo && ctx.Go == nil {
 		c.ctxMu.Lock()
 		ctx.Go = c.goIdentity("", home(), stepEnv(c.Env).list())
@@ -691,14 +778,14 @@ func (c *Config) contextOfCheck(check *Check) Context {
 func (c *Config) checkGoPins() error {
 	for i := range c.Checks {
 		check := &c.Checks[i]
-		if _, runsGo := checkGoPolicy(check.Cmd); !runsGo {
+		if _, runsGo := checkGoPolicy(check.Cmd); !runsGo && check.Kind != "go" {
 			continue
 		}
 		for _, ws := range c.Workspaces {
 			if ws.Kind != "go" || cleanOrDot(ws.Dir) != cleanOrDot(check.Dir) {
 				continue
 			}
-			identity := c.context(check.Dir).Go
+			identity := c.workspaceContext(&ws).Go
 			var version string
 			if len(identity) >= 2 {
 				line, _, _ := strings.Cut(identity[1], "\n")
@@ -722,7 +809,14 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 	for d := dir; ; d = path.Dir(d) {
 		for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
 			if text, ok := readCommitFile(c.repo, c.sha, path.Join(d, name)); ok {
-				where = p("state", "toolchains", digestOf([]string{name, text})[:16])
+				root, why := rustupLocation(stepEnv(c.Env).list())
+				if why != nil {
+					return "", "", why
+				}
+				if _, why = sharedCacheRoot(); why != nil {
+					return "", "", why
+				}
+				where = sharedPath("toolchains", digestOf([]string{root, name, text})[:32])
 				if readText(filepath.Join(where, name)) != text {
 					err = writeBytes(filepath.Join(where, name), []byte(text))
 				}
@@ -762,53 +856,120 @@ func machineCargo() string {
 	return either(len(parts) == 0, "", digestOf(parts))
 }
 
+// Resolve the installation root from the environment rustup will actually
+// receive. A missing leaf is resolved through its nearest existing parent,
+// so two symlink spellings cannot create two locks for one installation.
+func rustupLocation(env []string) (string, error) {
+	values := Env{}
+	for _, kv := range env {
+		if name, value, ok := strings.Cut(kv, "="); ok {
+			values[strings.ToUpper(name)] = value
+		}
+	}
+	root, explicit := values["RUSTUP_HOME"]
+	if !explicit {
+		user := values[either(runtime.GOOS == "windows", "USERPROFILE", "HOME")]
+		if user == "" {
+			user, _ = os.UserHomeDir()
+		}
+		if filepath.IsAbs(user) {
+			root = filepath.Join(user, ".rustup")
+		}
+	}
+	if !filepath.IsAbs(root) {
+		return "", fmt.Errorf("toolchain installation needs an absolute RUSTUP_HOME or account home")
+	}
+	probe, suffix := filepath.Clean(root), []string{}
+	for {
+		resolved, err := filepath.EvalSymlinks(probe)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, suffix...)...), nil
+		}
+		if !os.IsNotExist(err) || filepath.Dir(probe) == probe {
+			return "", fmt.Errorf("could not resolve Rust toolchain installation root %s: %w", root, err)
+		}
+		suffix = append([]string{filepath.Base(probe)}, suffix...)
+		probe = filepath.Dir(probe)
+	}
+}
+
 // installPinned makes sure the toolchain a commit pins, with the components and targets its file names, is on
 // the machine, once for each file and machine. Steps run with RUSTUP_AUTO_INSTALL=0 (stepEnv): two Class A checks
 // under a pin not yet installed each had rustup download it at once, and one failed ("could not rename
 // downloaded file": HeardRight, 11 December). Here rustup is asked once, under one lock for the machine, as a step
 // would ask it, and the answer is kept.
-func installPinned(where string, env []string) error {
+func installPinned(where string, env []string, deadline float64) error {
+	root, err := rustupLocation(env)
+	if err != nil {
+		return err
+	}
+	if deadline <= 0 {
+		deadline = now() + stepTimeoutS
+	}
 	done := filepath.Join(where, ".installed")
-	if isFile(done) {
+	pin := digestOf([]string{readText(filepath.Join(where, "rust-toolchain")), readText(filepath.Join(where, "rust-toolchain.toml"))})
+	installed := func() bool {
+		record := readJSON(done)
+		return str(record, "rustup_home") == root && str(record, "pin") == pin
+	}
+	if installed() {
 		return nil
 	}
-	lock := &OsLock{path: p("state", "rustup.lock")}
-	for !lock.acquire() {
-		time.Sleep(200 * time.Millisecond)
+	lock := &OsLock{path: filepath.Join(root, ".rustright-install.lock")}
+	if why := takeJobLock(lock, M{"deadline": deadline}, "the Rust toolchain installation lock", 200*time.Millisecond); why != "" {
+		return fmt.Errorf("toolchain installation: %s", why)
 	}
 	defer lock.release()
-	if isFile(done) {
+	if installed() {
 		return nil
 	}
 	var allowed []string
 	for _, kv := range env {
-		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") {
+		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") && !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_HOME=") {
 			allowed = append(allowed, kv)
 		}
 	}
+	allowed = append(allowed, "RUSTUP_HOME="+root)
 	cmd := exec.Command("rustc", "-vV")
 	cmd.Dir, cmd.Env = where, allowed
-	if code, out, ok := capture(cmd, 30*time.Minute); !ok || code != 0 {
-		return fmt.Errorf("the toolchain the commit pins could not be installed: in %s, `rustc -vV` with rustup allowed to install said %q; run `rustup toolchain install` there", where, strings.TrimSpace(out))
+	var stderr diagnosticTail
+	cmd.Stderr = &stderr
+	left := deadline - now()
+	if left <= 0 {
+		return fmt.Errorf("over-deadline: the request's time ran out before installing its Rust toolchain")
 	}
-	return writeBytes(done, []byte(fmt.Sprint(now())))
+	if code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second))); !ok || code != 0 {
+		return fmt.Errorf("the toolchain the commit pins could not be installed: in %s, `rustc -vV` with rustup allowed to install exited %d (completed=%v); stdout=%q; stderr=%q; run `rustup toolchain install` there", where, code, ok, strings.TrimSpace(out), stderr.String())
+	}
+	return writeJSON(done, M{"rustup_home": root, "pin": pin, "at": now()})
 }
 
 // checkContext stops a request whose context could not be made, or whose declared fingerprints fail, for the
 // repository's root or for any folder a check or workspace runs in: each may pin its own toolchain (B11 review).
-func (c *Config) checkContext() error {
-	dirs := []string{"."}
+func (c *Config) checkContext(to string, only []string) error {
+	type scope struct{ dir, kind string }
+	var scopes []scope
 	for _, check := range c.Checks {
-		dirs = append(dirs, check.Dir)
+		if !check.Standard {
+			scopes = append(scopes, scope{check.Dir, check.Kind})
+		}
 	}
-	for _, ws := range c.Workspaces {
-		dirs = append(dirs, ws.Dir)
+	if to != "check" {
+		wanted := setOf(only)
+		for _, ws := range c.Workspaces {
+			if len(wanted) == 0 || wanted[ws.ID] {
+				scopes = append(scopes, scope{ws.Dir, ws.Kind})
+			}
+		}
 	}
-	for _, dir := range dirs {
-		dir = cleanOrDot(dir)
-		ctx := c.context(dir)
+	if len(scopes) == 0 && len(c.Fingerprints) > 0 {
+		scopes = append(scopes, scope{".", "node"}) // explicit global fingerprints still apply to preflight
+	}
+	for _, item := range scopes {
+		dir := cleanOrDot(item.dir)
+		ctx := c.contextFor(dir, item.kind)
 		c.ctxMu.Lock()
-		err := c.ctxErr[dir]
+		err := c.ctxErr[contextKey(dir, item.kind)]
 		c.ctxMu.Unlock()
 		if err != nil {
 			return fmt.Errorf("%s: %v", dir, err)
@@ -945,7 +1106,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	cfg.repo, cfg.sha = repo, sha
+	cfg.repo, cfg.sha, cfg.deadline = repo, sha, now()+stepTimeoutS
 	return cfg, "commit: " + configFile, nil
 }
 

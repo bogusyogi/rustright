@@ -46,6 +46,9 @@ func TestInput(t *testing.T) {
 			if oneShot != (mode == "one-shot") || code != 0 || len(tests) != 1 || fmt.Sprint(tests[0].(map[string]any)["status"]) != "pass" {
 				t.Fatalf("code %d, reply %v", code, reply)
 			}
+			if code, out, _ := b.gate("stored", b.repo, "--to", "b", "--workspace", "qa"); code != 0 {
+				t.Fatalf("successful Go QA refused: %d %s", code, out)
+			}
 		})
 	}
 }

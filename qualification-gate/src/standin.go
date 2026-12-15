@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -232,24 +233,10 @@ func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 // (-toolexec) as Cargo runs gate-rustc before rustc.
 func gotoolInstalled() string { return p("bin", "gate-gotool"+exeSuffix) }
 
-// linksATest says whether a Go link makes a test binary: go test links its package to <name>.test.
-func linksATest(args []string) bool {
-	for i, a := range args {
-		out, set := strings.CutPrefix(a, "-o=")
-		if a == "-o" && i+1 < len(args) {
-			out, set = args[i+1], true
-		}
-		if set {
-			return strings.HasSuffix(strings.TrimSuffix(strings.ToLower(out), ".exe"), ".test")
-		}
-	}
-	return false
-}
-
 // gotoolMain is Go's one door (agreed with RightKit, 13 December): Go runs it as `gate-gotool <tool> <args>`. A
-// link is let through only under a running step's lease, or in Class A's check lane when it is no test binary; a
-// compile under a lease or in the check lane; a tool's version question always. Like gate-rustc, this finds
-// mistakes and skipped steps; it is not a wall.
+// compiler/linker invocation needs a compile lease. Preflight runs already-built checkers, even on a cold Go
+// cache; it cannot quietly compile a checker or a product. Direct Go QA is separate and installs no -toolexec.
+// A tool's version question is always allowed. Like gate-rustc, this detects mistakes; it is not an OS wall.
 func gotoolMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "gate-gotool: this program is run by Go (-toolexec), not by hand")
@@ -258,16 +245,12 @@ func gotoolMain(args []string) int {
 	tool := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
 	version := len(args) == 2 && strings.HasPrefix(args[1], "-V")
 	compiles := tool == "compile" || tool == "asm" || tool == "cgo"
-	// Class A's checks are Go programs too (go run ./selfcheck, go vet): in the check lane Go compiles and links
-	// them, but never a test binary, which is built in 'b' under a lease (reviewer 7661585533).
-	_, unchecked := liveLease("check") // a live check lease, and this process inside that check's tree
-	inCheck := unchecked == "" && (compiles || tool == "link" && !linksATest(args[1:]))
-	if !version && (tool == "link" || compiles) && !leased() && !inCheck {
+	if !version && (tool == "link" || compiles) && !leased() {
 		why := fmt.Sprintf("go %s without a lease (lane %q)", tool, os.Getenv("GATE_LANE"))
 		recordRefusal(why)
 		_ = os.MkdirAll(p("logs"), 0o755)
 		appendLine(p("logs", "refused.log"), time.Now().Format("2006-01-02 15:04:05")+"  "+why)
-		fmt.Fprintf(os.Stderr, "gate: refused: %s. Go builds and links only in a gate step: build test binaries in a 'b' step (go test -c), run them in 'tests'.\n", why)
+		fmt.Fprintf(os.Stderr, "gate: refused: %s. Preflight uses already-built checkers; Go compilation belongs to admitted build work or direct Go QA after preflight.\n", why)
 		return 1
 	}
 	return passThrough("gate-gotool:", args[0], args[1:])
@@ -276,6 +259,36 @@ func gotoolMain(args []string) int {
 // standinPath is the stand-in in the gate's home, or "" if it is not
 // installed.
 func standinPath() string { return either(isFile(standinInstalled()), standinInstalled(), "") }
+
+var guardInstallMu sync.Mutex
+
+// Provision the same prebuilt engine's compiler doors before any repository command can run. A fresh
+// resident home must not silently grant native compilation because PATH contains no stand-ins yet.
+// This only copies/links this executable; it never probes or installs a workload toolchain.
+func ensureCompilerGuards() error {
+	guardInstallMu.Lock()
+	defer guardInstallMu.Unlock()
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	want := fileDigest(self)
+	if want == "" {
+		return fmt.Errorf("cannot identify the running gate executable")
+	}
+	intact := fileDigest(standinInstalled()) == want && fileDigest(gotoolInstalled()) == want
+	base, _ := os.Stat(standinInstalled())
+	for _, name := range nativeTools {
+		file := filepath.Join(nativeDir(), name+exeSuffix)
+		info, err := os.Stat(file)
+		intact = intact && err == nil && (base != nil && os.SameFile(base, info) || fileDigest(file) == want)
+	}
+	if intact {
+		return nil
+	}
+	_, err = standinInstall(self)
+	return err
+}
 
 // standinInstall copies this program (or the one named) into the gate's
 // home under the stand-in's name.
@@ -395,8 +408,13 @@ func setLease(name string, job M, step planStep) M {
 	if name == "" {
 		return nil
 	}
-	lease := M{"job": str(job, "id"), "workspace": str(job, "workspace"), "commit": str(job, "commit"), "stage": step.Class,
-		"ops": []string{either(len(step.Signs) > 0, "sign", "compile")}}
+	ops := []string{}
+	if len(step.Signs) > 0 {
+		ops = append(ops, "sign")
+	} else if step.Extra.Context.Kind != "node" {
+		ops = append(ops, "compile")
+	}
+	lease := M{"job": str(job, "id"), "workspace": str(job, "workspace"), "commit": str(job, "commit"), "stage": step.Class, "ops": ops}
 	_ = writeJSON(p("leases", name), lease)
 	return lease
 }

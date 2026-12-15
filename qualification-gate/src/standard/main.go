@@ -26,6 +26,7 @@ import (
 
 var (
 	compiles     = regexp.MustCompile(`\bcargo\s+(build|test|clippy|check|doc|rustc)\b`)
+	cargoMeta    = regexp.MustCompile(`(?i)\bcargo(\.exe)?\s+(\+\S+\s+)?metadata\b`)
 	cargoCheck   = regexp.MustCompile(`\bcargo\s+check\b`)
 	clippyOrMake = regexp.MustCompile(`\bcargo\s+(clippy|build)\b`)
 	cargoClippy  = regexp.MustCompile(`\bcargo\s+clippy\b`)
@@ -151,11 +152,13 @@ func stepOf(raw json.RawMessage) step {
 type stepList struct {
 	Checks []struct {
 		ID       string          `json:"id"`
+		Cmd      string          `json:"cmd"`
 		Standard json.RawMessage `json:"standard"`
 		Reads    []string        `json:"reads"`
 	} `json:"checks"`
 	Workspaces []struct {
 		ID      string            `json:"id"`
+		Kind    string            `json:"kind"`
 		OnePass bool              `json:"one_pass"`
 		Dir     string            `json:"dir"`
 		Reads   []string          `json:"reads"`
@@ -227,6 +230,17 @@ func check(repo string) ([]string, error) {
 		if string(c.Standard) == "true" { // the machine's floor: the gate gives it the whole commit
 			continue
 		}
+		// R1: both the app generator and qualification examples name lock checks.
+		// Unrelated metadata discovery and clippy --no-deps remain valid.
+		if strings.HasPrefix(c.ID, "lock-") || strings.HasSuffix(c.ID, "-lock") || c.ID == "lock" {
+			cmd := strings.NewReplacer("\"", "", "'", "").Replace(c.Cmd)
+			words := strings.Fields(cmd)
+			frozen := slices.Contains(words, "--frozen") || slices.Contains(words, "--locked") && slices.Contains(words, "--offline")
+			// A named lock check must stand alone. Flags on a second command cannot validate the first.
+			if cargoMeta.MatchString(cmd) && (strings.ContainsAny(cmd, "&|;\r\n") || strings.Contains(cmd, "--no-deps") || !frozen) {
+				say("R1", "check %s: resolve dependencies with cargo metadata --locked --offline --format-version 1", c.ID)
+			}
+		}
 		if !namesWhatItReads(c.Reads) {
 			say("S1", "check %s: 'reads' must name what it reads, and not the whole repository", c.ID)
 		}
@@ -269,6 +283,9 @@ func check(repo string) ([]string, error) {
 	// The workspaces' Cargo.toml and Cargo.lock: in the workspace's folder or one below (S3).
 	manifests := map[string]string{}
 	for _, ws := range steps.Workspaces {
+		if ws.Kind == "node" || ws.Kind == "go" {
+			continue
+		}
 		base, locked, cargo := strings.Trim(ws.Dir, "/"), false, false
 		atRoot := base == "" || base == "."
 		for _, rel := range sorted(files) {
@@ -450,7 +467,7 @@ func check(repo string) ([]string, error) {
 				if others == "" {
 					others = "nothing"
 				}
-				say("C1", "%s is started by %s: the gate's `--to ci` is the only thing that starts CI", rel, others)
+				say("C1", "%s is started by %s: only explicit gate requests (--to ci or --to ci-only) may start CI", rel, others)
 			}
 			var missing []string
 			for _, input := range ciInputs {

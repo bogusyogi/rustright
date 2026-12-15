@@ -167,7 +167,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	if err := cfg.checkGoPins(); err != nil {
 		return nil, err
 	}
-	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", cfg.context("."))
+	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", cfg.checkSetupContext())
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +201,9 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		check := &cfg.Checks[i]
 		item := &planItem{check: check,
 			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
+		if check.ReadsCommit {
+			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", sha}}, item.extra.Context.Fingerprints...)
+		}
 		if check.Standard {
 			// RightKit also checks the source repository's identity. Never share admission by tree alone.
 			origin, _ := gitLine(repo, "config", "--get", "remote.origin.url")
@@ -246,7 +249,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		}
 		out = append(out, item)
 	}
-	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.context(".")) {
+	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.checkSetupContext()) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
 			if item.check.Standard { // which the standard check never stands on: it runs in a copy of its own
 				continue
@@ -299,7 +302,7 @@ func blueprintPlan(repo, sha string, cfg *Config) (*blueprintItem, error) {
 	if identity == "" {
 		return nil, fmt.Errorf("Blueprint tool identity unavailable")
 	}
-	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.context(".")}
+	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.contextFor(".", "node")}
 	item.key = cacheKey("blueprint", blueprintRow, strings.Join(cfg.Blueprint.Argv, " "), item.inputs, item.extra)
 	item.hit = cacheGet(item.key)
 	return item, nil
@@ -544,7 +547,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		}
 	}
 	if len(todo) > 0 || (bp != nil && !bp.hit) {
-		ctx := cfg.context(".")
+		ctx := cfg.checkSetupContext()
 		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, copyOf+"-setup"), ".", "checks")); err != nil {
 			return nil, err
 		}

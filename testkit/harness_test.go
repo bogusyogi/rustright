@@ -25,6 +25,8 @@ type Rig struct {
 	T                                        *testing.T
 	Root, Repo, Home, CargoHome, Ledger, Bin string
 	Env                                      map[string]string
+	Door                                     *packagedDoor
+	NativeTools                              string
 	procs                                    []*exec.Cmd
 	logs                                     []*os.File
 }
@@ -55,7 +57,19 @@ func TestMain(m *testing.M) {
 			os.Exit(2)
 		}
 	}
+	var err error
+	qualifiedDoor, err = preparePackagedDoor()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	code := m.Run()
+	if qualifiedDoor != nil {
+		if err := qualifiedDoor.verifyPackage(); err != nil {
+			fmt.Fprintln(os.Stderr, "packaged entry changed during qualification:", err)
+			code = 1
+		}
+	}
 	// The only directory removed here is the disposable directory created
 	// by prepareManaged. Preserve logs and failed fixtures on any failure.
 	if managed && code == 0 {
@@ -130,6 +144,7 @@ func newRig(t *testing.T, state string, native bool) *Rig {
 	if native {
 		// Native jobs share one managed build directory across repositories.
 		r.Home = filepath.Join(os.Getenv("RR_RUN_DIR"), "native-gate")
+		r.Door = qualifiedDoor
 	}
 	originalHome := r.Env["HOME"]
 	for k := range r.Env {
@@ -147,20 +162,10 @@ func newRig(t *testing.T, state string, native bool) *Rig {
 	r.Env["GATE_CORE_SHARE"] = strconv.FormatFloat(1.01/float64(runtime.NumCPU()), 'f', 8, 64)
 	r.Env["HOME"] = filepath.Join(root, "user")
 	r.Env["USERPROFILE"] = r.Env["HOME"]
-	if !native {
-		r.Env["LOCALAPPDATA"] = filepath.Join(root, "cache")
-		r.Env["XDG_CACHE_HOME"] = filepath.Join(root, "cache")
-	} else {
-		// laneLock uses os.UserCacheDir, including HOME on macOS.
-		cache, err := os.UserCacheDir()
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Env["LOCALAPPDATA"], r.Env["XDG_CACHE_HOME"] = cache, cache
-		if runtime.GOOS == "darwin" {
-			r.Env["HOME"] = originalHome
-		}
-	}
+	// Every journey owns one isolated account cache on every platform. Its
+	// native clients and second gate home inherit this same environment.
+	r.Env["LOCALAPPDATA"] = filepath.Join(root, "cache")
+	r.Env["XDG_CACHE_HOME"] = filepath.Join(root, "cache")
 	r.Env["GIT_CONFIG_NOSYSTEM"] = "1"
 	r.Env["GIT_CONFIG_GLOBAL"] = filepath.Join(root, "gitconfig")
 	r.Env["GIT_AUTHOR_NAME"], r.Env["GIT_COMMITTER_NAME"] = "RustRight E2E", "RustRight E2E"
@@ -356,6 +361,20 @@ func (r *Rig) Exec(args ...string) (int, string, string) {
 	r.phase("gate."+strings.Join(args[:minInt(1, len(args))], ""), start)
 	return code, out.String(), errout.String()
 }
+
+func (r *Rig) Paths() map[string]string {
+	r.T.Helper()
+	code, out, stderr := r.Exec("paths", "--json")
+	var paths map[string]string
+	err := json.Unmarshal([]byte(out), &paths)
+	Assert(r.T, code == 0 && err == nil, "engine paths: %d %v\n%s%s", code, err, out, stderr)
+	for _, key := range []string{"home", "build_dir", "cache_dir", "artifacts_dir", "builds_dir", "local_identities_file", "unit_use_dir", "compile_lane_lock"} {
+		Assert(r.T, filepath.IsAbs(paths[key]), "engine omitted an absolute %s: %v", key, paths)
+	}
+	Assert(r.T, filepath.Clean(paths["home"]) == filepath.Clean(r.Home), "paths answered for another gate home: %v", paths)
+	return paths
+}
+
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -365,6 +384,11 @@ func minInt(a, b int) int {
 func (r *Rig) jsonCall(args ...string) (int, M) {
 	r.T.Helper()
 	code, out, stderr := r.Exec(args...)
+	return r.decodeReply(code, out, stderr, args)
+}
+
+func (r *Rig) decodeReply(code int, out, stderr string, args []string) (int, M) {
+	r.T.Helper()
 	var reply M
 	if err := json.Unmarshal([]byte(out), &reply); err != nil {
 		r.T.Fatalf("gate %v code=%d: JSON %v\n%s\n%s", args, code, err, out, stderr)
@@ -391,36 +415,60 @@ func (r *Rig) jsonCall(args ...string) (int, M) {
 	return code, reply
 }
 func (r *Rig) CI(to string, args ...string) (int, M) {
+	if r.Door != nil {
+		return r.packagedRequest(to, args...)
+	}
 	return r.jsonCall(append([]string{"ci", r.Repo, "--to", to, "--json"}, args...)...)
 }
 func (r *Rig) Run(to string, args ...string) (int, M) {
+	if r.Door != nil {
+		return r.packagedRequest(to, args...)
+	}
 	return r.jsonCall(append([]string{"run", r.Repo, "--to", to, "--json"}, args...)...)
 }
 func (r *Rig) Wait(reply M) []M {
 	r.T.Helper()
-	jobs := Rows(reply["jobs"])
-	if len(jobs) == 0 {
+	var ids []string
+	for _, job := range Rows(reply["jobs"]) {
+		ids = append(ids, Text(job, "job"))
+	}
+	return r.waitJobs(ids...)
+}
+
+func (r *Rig) waitJobs(ids ...string) []M {
+	r.T.Helper()
+	if len(ids) == 0 {
 		return nil
 	}
 	args := []string{"wait"}
-	for _, j := range jobs {
-		args = append(args, Text(j, "job"))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		Assert(r.T, id != "" && !seen[id], "missing or duplicate job in %v", ids)
+		seen[id] = true
+		args = append(args, id)
 	}
 	args = append(args, "--timeout", "30")
-	_, out, stderr := r.Exec(args...)
+	code, out, stderr := r.Exec(args...)
+	Assert(r.T, code == 0 || code == 1, "gate wait %v: exit=%d\n%s%s", ids, code, out, stderr)
+	want := 0
 	var results []M
-	for _, j := range jobs {
-		path := filepath.Join(r.Home, "jobs", Text(j, "job"), "result.json")
+	for _, id := range ids {
+		path := filepath.Join(r.Home, "jobs", id, "result.json")
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			r.T.Fatalf("terminal result missing for %s: %v\n%s\n%s", Text(j, "job"), err, out, stderr)
+			r.T.Fatalf("terminal result missing for %s: %v\n%s\n%s", id, err, out, stderr)
 		}
 		var row M
 		if err := json.Unmarshal(raw, &row); err != nil {
 			r.T.Fatal(err)
 		}
+		Assert(r.T, Text(row, "job") == id && Text(row, "status") != "", "invalid result for %s: %v", id, row)
+		if Text(row, "status") != "pass" {
+			want = 1
+		}
 		results = append(results, row)
 	}
+	Assert(r.T, code == want, "gate wait %v: exit=%d, want %d from terminal results %v\n%s%s", ids, code, want, results, out, stderr)
 	return results
 }
 func (r *Rig) StartServices() { r.T.Helper(); r.StartOnly("serve", "broker") }

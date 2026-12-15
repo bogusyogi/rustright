@@ -26,6 +26,7 @@ import (
 
 type options struct {
 	repo, lanes, out, cache, gate, goBin string
+	rightkitEntry, rightkitArchive, node string
 	parallel                             int
 	timeout                              time.Duration
 }
@@ -109,6 +110,7 @@ type summary struct {
 	KitSourceHash    string            `json:"testkit_source_hash"`
 	KitSourceFiles   []fileDigest      `json:"testkit_source_files"`
 	ManifestSHA256   string            `json:"manifest_sha256"`
+	AcceptanceMapSHA string            `json:"acceptance_map_sha256"`
 	GoBinary         string            `json:"go_binary"`
 	GoBinarySHA256   string            `json:"go_binary_sha256"`
 	GoVersion        string            `json:"go_version"`
@@ -150,6 +152,9 @@ func execute(args []string) (exit int) {
 	fs.StringVar(&o.cache, "cache", "", "persistent binary cache (Go's own caches are preserved separately)")
 	fs.StringVar(&o.gate, "gate", "", "optional prebuilt gate; source binding is reported as unverified")
 	fs.StringVar(&o.goBin, "go", "", "Go executable; defaults to this runner's GOROOT/bin/go")
+	fs.StringVar(&o.rightkitEntry, "rightkit-entry", os.Getenv("RR_RIGHTKIT_ENTRY"), "actual unpacked RightKit bin/rightkit-gate.mjs for the existing native journeys")
+	fs.StringVar(&o.rightkitArchive, "rightkit-archive", os.Getenv("RR_RIGHTKIT_ARCHIVE"), "exact launcher archive whose unpacked file tree is verified before and after native journeys")
+	fs.StringVar(&o.node, "node", os.Getenv("RR_NODE_BIN"), "Node executable for the real packaged launcher; defaults to PATH node")
 	fs.IntVar(&o.parallel, "parallel", 4, "maximum concurrent journeys and harness Go compiler packages (1 through 64)")
 	fs.DurationVar(&o.timeout, "timeout", 15*time.Minute, "go test timeout and bounded wait for each preparation command")
 	if err := fs.Parse(args); err != nil {
@@ -235,6 +240,12 @@ func execute(args []string) (exit int) {
 		s.Problems = append(s.Problems, err.Error())
 		return 1
 	}
+	s.AcceptanceMapSHA, err = checkAcceptanceMap(o.repo, r.kit, m)
+	if err != nil {
+		s.Problems = append(s.Problems, err.Error())
+		return 1
+	}
+	s.Notes = append(s.Notes, "Acceptance-map validation checks source traceability for 53 design groups and 215 historical IDs; it is not execution evidence or a claim of complete historical equivalence. Retained component, native, packaged-consumer and publication proofs remain required for their scopes.")
 	s.KitSourceHash, s.KitSourceFiles, err = hashKit(r.kit)
 	if err != nil {
 		s.Problems = append(s.Problems, err.Error())
@@ -271,11 +282,18 @@ func execute(args []string) (exit int) {
 		"RR_GATE_BIN": gate.Path, "RR_GATE_ALT_BIN": alt.Path, "RR_PROBE_BIN": probe.Path,
 		"RR_GATE_SHA256": gate.SHA256, "RR_GATE_ALT_SHA256": alt.SHA256, "RR_PROBE_SHA256": probe.SHA256,
 		"RR_SOURCE_ROOT": o.repo, "RR_LANES": strings.Join(s.SelectedLanes, ","), "RR_GO_VERSION": strings.TrimPrefix(s.GoVersion, "go"),
-		"RR_RUN_DIR": runDir, "RR_MAX_PARALLEL": fmt.Sprint(o.parallel),
+		"RR_CANDIDATE_SHA": s.CandidateSHA,
+		"RR_RUN_DIR":       runDir, "RR_MAX_PARALLEL": fmt.Sprint(o.parallel),
 	})
 	if err = r.tests(m, selected); err != nil {
 		s.Problems = append(s.Problems, err.Error())
 		return 1
+	}
+	for _, a := range s.Artifacts {
+		if hash, err := fileHash(a.Path); err != nil || hash != a.SHA256 {
+			s.Problems = append(s.Problems, fmt.Sprintf("qualification artifact changed: %s (%v)", a.Name, err))
+			return 1
+		}
 	}
 	currentHash, _, err := r.candidateInputs("candidate-files-final")
 	if err != nil || currentHash != s.SourceHash {
@@ -418,6 +436,49 @@ func (r *runner) prepare(selected map[string]bool) error {
 			}
 		}
 	}
+	if (r.o.rightkitEntry == "") != (r.o.rightkitArchive == "") {
+		return fmt.Errorf("packaged qualification requires both -rightkit-entry and -rightkit-archive")
+	}
+	if r.o.rightkitEntry != "" {
+		if !selected["native"] {
+			return fmt.Errorf("packaged entry requires the native lane; a process-only run cannot qualify its native consumers")
+		}
+		if r.o.node == "" {
+			r.o.node = "node"
+		}
+		node, err := exec.LookPath(r.o.node)
+		if err != nil {
+			return fmt.Errorf("packaged launcher Node executable: %w", err)
+		}
+		r.o.node, err = filepath.Abs(node)
+		if err != nil {
+			return err
+		}
+		for _, item := range []struct {
+			name string
+			path *string
+			env  string
+		}{
+			{"rightkit-launcher-archive", &r.o.rightkitArchive, "RR_RIGHTKIT_ARCHIVE"},
+			{"rightkit-launcher-entry", &r.o.rightkitEntry, "RR_RIGHTKIT_ENTRY"},
+			{"node-runtime", &r.o.node, "RR_NODE_BIN"},
+		} {
+			*item.path, err = filepath.Abs(*item.path)
+			if err != nil {
+				return err
+			}
+			hash, err := fileHash(*item.path)
+			if err != nil {
+				return fmt.Errorf("%s: %w", item.name, err)
+			}
+			r.s.Artifacts = append(r.s.Artifacts, artifact{Name: item.name, Path: *item.path, SHA256: hash, Prebuilt: true})
+			r.env = withEnv(r.env, map[string]string{item.env: *item.path})
+			if item.name == "rightkit-launcher-archive" {
+				r.env = withEnv(r.env, map[string]string{"RR_RIGHTKIT_ARCHIVE_SHA256": hash})
+			}
+		}
+		r.s.Notes = append(r.s.Notes, "Native journeys use the actual unpacked RightKit launcher, verified against the supplied archive. Per-home one-shot requests are serialized; existing direct process journeys retain resident-service scheduling proofs.")
+	}
 	return nil
 }
 
@@ -434,7 +495,7 @@ func (r *runner) candidateInputs(label string) (string, []fileDigest, error) {
 			files = append(files, path)
 		}
 	}
-	deps, err := r.command("go-deps-"+label, r.src, r.o.goBin, "list", "-deps", "-json", ".")
+	deps, err := r.command("go-deps-"+label, r.src, r.o.goBin, "list", "-buildvcs=false", "-deps", "-json", ".")
 	if err != nil {
 		return "", nil, err
 	}
@@ -475,7 +536,57 @@ func (r *runner) classA() error {
 
 func (r *runner) gateArtifact() (artifact, error) {
 	if r.o.gate == "" {
-		return r.build("gate", r.src, r.s.SourceHash, "-ldflags", "-X main.commit="+r.s.CandidateSHA)
+		built, err := r.build("gate", r.src, r.s.SourceHash, "-ldflags", "-X main.commit="+r.s.CandidateSHA)
+		if err != nil || r.o.rightkitEntry == "" {
+			return built, err
+		}
+		// The actual RightKit hosted entry admits only RUNNER_TEMP/gate-bin.
+		// Stage the already source-bound bytes there; do not compile another
+		// gate or promote an unverified --gate input into qualification.
+		base := envValue(r.env, "RUNNER_TEMP")
+		if base == "" {
+			base = filepath.Join(r.s.RunDirectory, "runner-temp")
+		}
+		base, err = filepath.Abs(base)
+		if err != nil {
+			return artifact{}, err
+		}
+		dir := filepath.Join(base, "gate-bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return artifact{}, err
+		}
+		path := filepath.Join(dir, filepath.Base(built.Path))
+		if current, err := fileHash(path); err == nil {
+			if current != built.SHA256 {
+				return artifact{}, fmt.Errorf("staged candidate already exists with different bytes: %s", path)
+			}
+		} else if !os.IsNotExist(err) {
+			return artifact{}, err
+		} else {
+			raw, err := os.ReadFile(built.Path)
+			if err != nil || digest(raw) != built.SHA256 {
+				return artifact{}, fmt.Errorf("source-bound gate changed before staging: %v", err)
+			}
+			file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
+			if err != nil {
+				return artifact{}, err
+			}
+			_, writeErr := file.Write(raw)
+			closeErr := file.Close()
+			if writeErr != nil {
+				return artifact{}, writeErr
+			}
+			if closeErr != nil {
+				return artifact{}, closeErr
+			}
+		}
+		if current, err := fileHash(path); err != nil || current != built.SHA256 {
+			return artifact{}, fmt.Errorf("staged gate differs from bound candidate: %v", err)
+		}
+		r.env = withEnv(r.env, map[string]string{"RUNNER_TEMP": base})
+		r.s.Notes = append(r.s.Notes, "Source-bound gate copied without rebuilding from "+built.Path+" to the actual launcher's admitted gate-bin directory.")
+		built.Path = path
+		return built, nil
 	}
 	path, err := filepath.Abs(r.o.gate)
 	if err != nil {
@@ -782,7 +893,7 @@ func hashProbe(root string) (string, error) {
 }
 
 func hashKit(root string) (string, []fileDigest, error) {
-	files := []string{"go.mod", "manifest.json"}
+	files := []string{"go.mod", "manifest.json", "ACCEPTANCE-MAP.json"}
 	for _, subdir := range []string{".", "cmd/probe", "cmd/qualify"} {
 		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(subdir)))
 		if err != nil {
@@ -1008,6 +1119,16 @@ func humanSummary(s *summary) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "RustRight testkit: %s\nScope: %s; full qualification: %t\nCandidate: %s (dirty: %t)\n", s.Status, s.Scope, s.Full, s.CandidateSHA, s.Dirty)
 	fmt.Fprintf(&b, "Host: %s/%s; Go: %s; journey parallelism: %d\nJourneys: %d passed, %d failed, %d skipped, %d excluded\nSubcases: %d passed, %d failed, %d skipped, %d excluded\nWall: %.3f s\n", s.OS, s.Architecture, s.GoVersion, s.Parallel, s.Journeys.Passed, s.Journeys.Failed, s.Journeys.Skipped, s.Journeys.Excluded, s.Subcases.Passed, s.Subcases.Failed, s.Subcases.Skipped, s.Subcases.Excluded, s.WallSeconds)
+	// Show setup, execution and individual case costs even on a failed run.
+	// Phase durations can overlap and must not be added to obtain wall time.
+	for _, cmd := range s.Commands {
+		fmt.Fprintf(&b, "Command %s  %.3f s  exit %d\n", cmd.Name, cmd.WallSecond, cmd.ExitCode)
+	}
+	for _, item := range s.Cases {
+		if !item.Excluded {
+			fmt.Fprintf(&b, "Case %s  %s  %.3f s  %s\n", item.Lane, item.Name, item.Seconds, item.Outcome)
+		}
+	}
 	for _, p := range s.Problems {
 		fmt.Fprintf(&b, "Problem: %s\n", p)
 	}

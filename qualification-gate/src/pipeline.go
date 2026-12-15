@@ -37,7 +37,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
-	ctx := cfg.context(ws.Dir)
+	ctx := cfg.workspaceContext(ws)
 	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, ctx)
 	if err != nil {
 		return nil, err
@@ -434,7 +434,7 @@ func queuedSeconds() (total float64, jobs, untimed int) {
 // setup, fingerprint or environment of the app's: the pinned programs' digests are read on every request, cached
 // or not, and a pass is reused only for the same tree and pins (planChecks keys it so), so the full Class A after
 // it finds it stored rather than running it twice. why is the refusal, empty when admitted.
-func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (string, M, error) {
+func standardPins(cfg *Config) (*Check, string) {
 	var std *Check
 	for i := range cfg.Checks {
 		if cfg.Checks[i].Standard {
@@ -442,13 +442,21 @@ func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadl
 		}
 	}
 	if std == nil || len(std.Pins) == 0 {
-		return "not-admitted: the step list carries no standard check pinned by this machine's floor", nil, nil
+		return nil, "not-admitted: the step list carries no standard check pinned by this machine's floor"
 	}
 	for i := 0; i+1 < len(std.Pins); i += 2 {
 		raw, err := os.ReadFile(std.Pins[i])
 		if got := sha256Hex(raw); err != nil || got != std.Pins[i+1] {
-			return fmt.Sprintf("not-admitted: %s is not the program the floor pins (sha256 %s, %v)", std.Pins[i], got, err), nil, nil
+			return nil, fmt.Sprintf("not-admitted: %s is not the program the floor pins (sha256 %s, %v)", std.Pins[i], got, err)
 		}
+	}
+	return std, ""
+}
+
+func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (string, M, error) {
+	std, why := standardPins(cfg)
+	if why != "" {
+		return why, nil, nil
 	}
 	only := &Config{Checks: []Check{*std}, repo: cfg.repo, sha: cfg.sha, copyOf: "standard"}
 	adm, err := classARun(repo, sha, only, rkey, logDir, deadline)
@@ -542,6 +550,8 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		}
 		return out
 	}
+	cfg.probeOnly = to == "check"
+	cfg.deadline = started + stepTimeoutS
 	out["steps_from"] = source
 	wanted := setOf(only)
 	var unknown []string
@@ -566,6 +576,10 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		return stop("could not name the repository", err)
 	}
 	logDir := p("logs", "checks", rkey, sha[:12])
+	if err := ensureCompilerGuards(); err != nil {
+		out["status"], out["error"] = "refused", "cannot provision this gate's prebuilt compiler guards: "+err.Error()+"; run gate standin install in this GATE_HOME"
+		return out
+	}
 	// Admission (mandate §6, IF-1): the machine's pinned standard check, on the exact commit, before any command the
 	// app supplies (its fingerprints, setup, other checks or steps). A repository without it is refused.
 	if why, adm, err := standardAdmission(repo, sha, cfg, rkey, logDir, started+stepTimeoutS); err != nil {
@@ -586,7 +600,7 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		out["status"], out["error"] = "refused", strings.Join(runsGo, ", ")+" run Go, and "+why+": no Class A ran"
 		return out
 	}
-	if err := cfg.checkContext(); err != nil {
+	if err := cfg.checkContext(to, only); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
 	if missing := cfg.missingPrograms(to, only); len(missing) > 0 {
@@ -603,6 +617,7 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	if err != nil {
 		return stop("could not bind Class A to the tree", err)
 	}
+	out["tree"] = tree
 	verdict, err := writeVerdict(rkey, sha, tree, cfg.digest(), classA)
 	if err != nil {
 		return stop("could not persist Class A verdict", err)

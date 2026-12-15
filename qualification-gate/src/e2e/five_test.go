@@ -319,7 +319,7 @@ func TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder(t *testing.T) {
 	}
 	// every step has the whole budget, no token pool, the machine's one build folder, and its workspace's own outputs
 	for _, s := range steps {
-		if s["tokens"] != "" || s["jobs"] != "2" || s["build_dir"] != filepath.Join(b.home, "cargo-build") {
+		if s["tokens"] != "" || s["jobs"] != "2" || s["build_dir"] != b.buildDir() {
 			t.Fatalf("a step's jobs, pool and build folder: %v", s)
 		}
 	}

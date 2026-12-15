@@ -1,5 +1,5 @@
 name: Consolidated Gate qualification
-# Started only by the gate's third command, `gate ci . --to ci`, after Class A and the local build passed for the
+# Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
 # on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. One Linux job checks
 # the step list against the standard. The testkit runs source hygiene on each native host. Each job checks the commit and tree it was given, then tests and qualifies.
@@ -105,7 +105,7 @@ jobs:
           ' "$RUNNER_TEMP"/journeys/run-*/summary.json
       - name: The gate's unit tests (native, the same packages gate.json's build step tests)
         if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard
+        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard ./internal/...
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       - name: This machine's part of the end-to-end tests, with real Cargo

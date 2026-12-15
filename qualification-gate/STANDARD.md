@@ -211,7 +211,12 @@ folder, never elsewhere in the build folder or the repository.**
 ## 5. The repository
 
 **R1. `Cargo.lock` is committed for every workspace**, and the lock check
-(`cargo metadata --locked --offline --no-deps`) is a check in the step list.
+(`cargo metadata --locked --offline --format-version 1`) resolves dependencies
+before compilation. Run it as a standalone check. List the lock, workspace, member and path dependency
+manifests as inputs, including inherited manifests. A missing offline
+dependency can also fail resolution. Read the Cargo error before diagnosing
+a stale lock. `--no-deps` is for discovery only. It can succeed even if
+Cargo.lock is missing or out of date.
 
 **R3. Nothing names `target/release`.** The gate builds in its own folder; a
 script finds what was built through `CARGO_TARGET_DIR` or the step's outputs.

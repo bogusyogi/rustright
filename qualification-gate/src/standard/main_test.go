@@ -36,7 +36,7 @@ func stepsAsTheStandardSays() map[string]any {
 	}{{"app", "", []string{"app"}}, {"tools", "", append([]string{"tools"}, shared...)}, {"desk", " --manifest-path src-tauri/Cargo.toml", append([]string{"desk"}, shared...)}} {
 		checks = append(checks,
 			map[string]any{"id": w.id + "-format", "cmd": "cargo fmt --all" + w.at + " -- --check", "dir": w.id, "reads": w.reads},
-			map[string]any{"id": w.id + "-lock", "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps" + w.at, "dir": w.id, "reads": w.reads})
+			map[string]any{"id": w.id + "-lock", "cmd": "cargo metadata --locked --offline --format-version 1" + w.at, "dir": w.id, "reads": w.reads})
 		f := flags + w.at
 		space := map[string]any{"id": w.id, "dir": w.id, "reads": w.reads,
 			"b":     []any{"cargo clippy " + f + " --all-targets -- -D warnings", "cargo test " + f + " --no-run"},
@@ -306,6 +306,27 @@ func TestTheCIWorkflowIsStartedOnlyByTheGate(t *testing.T) {
 	a.expect("[C1]", "a workflow whose triggers are written on one line")
 }
 
+func TestLockChecksRequireResolution(t *testing.T) {
+	for _, row := range []struct{ id, cmd, want string }{
+		{"lock-app", "cargo metadata --locked --offline --no-deps", "[R1]"},
+		{"app-lock", "cargo metadata --no-deps --format-version 1 --locked", "[R1]"},
+		{"app-lock", "cargo metadata --offline --format-version 1", "[R1]"},
+		{"lock-app", "cargo.exe metadata --locked --offline --no-deps", "[R1]"},
+		{"lock-app", `cargo metadata --locked --offline "--no-deps"`, "[R1]"},
+		{"lock-app", "cargo metadata --locked --format-version 1", "[R1]"},
+		{"lock-app", "cargo metadata --offline && cargo tree --locked", "[R1]"},
+		{"app-lock", "cargo metadata --frozen --format-version 1", "[]"},
+		{"discovery", "cargo metadata --no-deps --locked", "[]"},
+	} {
+		a := newApp(t)
+		a.steps(func(cfg map[string]any) {
+			c := cfg["checks"].([]any)[2].(map[string]any)
+			c["id"], c["cmd"] = row.id, row.cmd
+		})
+		a.expect(row.want, row.id+" "+row.cmd)
+	}
+}
+
 func TestNoLockFileAndNoToolchainFile(t *testing.T) {
 	a := newApp(t)
 	a.remove("tools/Cargo.lock")
@@ -523,4 +544,20 @@ func TestR3TargetVariablesCannotHideLookups(t *testing.T) {
 	a.expect("[R3]", "lookup beside a diagnostic")
 	a.write("scripts/stage.mjs", `copy(path.join(process.env.CARGO_TARGET_DIR, "release", "app"));`)
 	a.expect("[]", "gate-relative release path")
+}
+
+// An explicit non-Rust declaration cannot acquire every Cargo root below its directory. A conservative/default
+// declaration keeps Rust's lock, dependency and Class B checks, so this scope is a capability rather than a guess.
+func TestNodeWorkspaceDoesNotClaimIncidentalCargoRoots(t *testing.T) {
+	a := newApp(t)
+	a.write("web/test.mjs", "import assert from 'node:assert'; assert.equal(1, 1);\n")
+	a.write("Cargo.toml", "[workspace]\nmembers = []\n")
+	a.steps(func(cfg map[string]any) {
+		cfg["workspaces"] = append(cfg["workspaces"].([]any), map[string]any{"id": "web", "kind": "node", "dir": ".", "reads": []string{"web"}, "tests": []any{"node --test web/test.mjs"}})
+	})
+	a.expect("[]", "Node capability beneath an unrelated Cargo manifest")
+	a.steps(func(cfg map[string]any) { workspace(cfg, 3)["kind"] = "cargo" })
+	if got := a.broken(); !strings.Contains(got, "P1") || !strings.Contains(got, "S1") {
+		t.Fatalf("Cargo capability no longer checks its profile and inputs: %s", got)
+	}
 }

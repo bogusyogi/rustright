@@ -128,7 +128,7 @@ func TestGeneratedWorldNamesTheFloorAndPinnedToolchain(t *testing.T) {
 }
 
 func TestLabSeesSharedIntermediatesBesidePrivateOutputs(t *testing.T) {
-	l := &lab{home: t.TempDir(), targets: map[string]string{"app": t.TempDir()}}
+	l := &lab{home: t.TempDir(), sharedBuild: t.TempDir(), targets: map[string]string{"app": t.TempDir()}}
 	before := l.snapTargets()
 	p := filepath.Join(l.gateBuild(), "release", "build", "one", "0123456789abcdef", "out", "libone-0123456789abcdef.rlib")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

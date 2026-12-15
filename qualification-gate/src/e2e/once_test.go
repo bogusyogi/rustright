@@ -117,7 +117,7 @@ func sorted(names []string) string {
 
 // unitsOf is the compiled units of a package in the machine's build folder (Cargo 1.100: build/<package>/<hash>).
 func unitsOf(b *envBox, pkg string) []string {
-	found, _ := filepath.Glob(filepath.Join(b.home, "cargo-build", "release", "build", pkg, "*"))
+	found, _ := filepath.Glob(filepath.Join(b.buildDir(), "release", "build", pkg, "*"))
 	return found
 }
 

@@ -1,6 +1,9 @@
 package e2e_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -123,6 +126,91 @@ func TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass(t *testing.T) {
 	if code == 0 || reply["status"] != "bad-config" || !strings.Contains(fmt.Sprint(reply["problems"]), "only the release profile is built: add --release") {
 		t.Fatalf("off-profile cargo command must fail bad-config, got %d %v", code, reply)
 	}
+
+	// Reuse this workspace and Cargo home for the lock check. The lock check compiles no Rust.
+	checkStaleCargoLock(t, b)
+}
+
+func checkStaleCargoLock(t *testing.T, b *envBox) {
+	t.Helper()
+	// Native qualification already built the standard from this commit. Standalone runs
+	// build the same standard in the isolated box, with no network or external modules.
+	standard := filepath.Join(b.tmp, "gate-standard"+exeExt)
+	hosted := filepath.Join(os.Getenv("RUNNER_TEMP"), "gate-standard"+exeExt)
+	if os.Getenv("GITHUB_ACTIONS") == "true" && filepath.IsAbs(hosted) && exists(hosted) {
+		standard = hosted
+	} else {
+		c := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", standard, "../standard")
+		c.Env = append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("build gate-standard: %v\n%s", err, out)
+		}
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	pin, err := json.Marshal(map[string]any{"cmd": []string{standard}, "sha256": []string{fmt.Sprintf("%x", sha256.Sum256(read(standard)))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.home, "floor.json"), pin, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.env["RUSTUP_AUTO_INSTALL"] = "0"
+	b.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\n")
+	b.write("Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\nresolver = \"2\"\n\n[profile.release]\nstrip = \"symbols\"\n")
+	// Fail offline before the gate can ask rustup to install a missing pinned toolchain.
+	cargoIn(b, b.repo, "--version")
+	reads := []string{"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "core", "app"}
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "cargo-lock", "cmd": "cargo metadata --locked --offline --format-version 1", "reads": reads}},
+		"workspaces": []map[string]any{{
+			"id": "main", "dir": ".", "reads": reads,
+			"b":     []string{"cargo clippy --workspace --release --locked", "cargo test --workspace --no-run --release --locked"},
+			"tests": []string{},
+		}},
+	})
+	lock := filepath.Join(b.repo, "Cargo.lock")
+	check := func(msg string, stale bool) {
+		t.Helper()
+		sha := b.commit(msg)
+		before := read(lock)
+		code, reply := b.ciJSON("check")
+		if reply["commit"] != sha || reply["class_a"] == nil {
+			t.Fatalf("%s: no Class A verdict for %s: %d %v", msg, sha, code, reply)
+		}
+		rows, _ := classA(reply)
+		if len(rows) != 1 || rows[0]["id"] != "cargo-lock" {
+			t.Fatalf("%s: missing lock check: %v", msg, reply)
+		}
+		row := rows[0]
+		if stale {
+			tail, _ := row["tail"].(string)
+			_, diagnostic, _ := strings.Cut(tail, "error:")
+			if code != 1 || reply["status"] != "class-a-failed" || reply["final"] != "fail" ||
+				row["status"] != "fail" || row["exit"] != 101.0 ||
+				!strings.Contains(diagnostic, "--locked") || !strings.Contains(diagnostic, "update") || !strings.Contains(diagnostic, "Cargo.lock") {
+				t.Fatalf("expected Cargo's locked update refusal, got %d %v", code, reply)
+			}
+		} else if code != 0 || reply["status"] != "pass" || reply["final"] != "pass" || row["status"] != "pass" {
+			t.Fatalf("%s: expected a fresh metadata pass: %d %v", msg, code, reply)
+		}
+		copies, err := filepath.Glob(filepath.Join(b.home, "builds", "*", "check-src", "Cargo.lock"))
+		if err != nil || len(copies) != 1 || !bytes.Equal(before, read(copies[0])) || !bytes.Equal(before, read(lock)) || row["edited"] != nil {
+			t.Fatalf("%s: the check changed tracked files: %v", msg, row)
+		}
+	}
+	check("valid locked workspace", false)
+	// Only a member changes. Reusing the previous answer or passing --no-deps would hide this.
+	b.write("core/Cargo.toml", "[package]\nname = \"core_lib\"\nversion = \"0.2.0\"\nedition = \"2021\"\n")
+	check("stale lock after member version change", true)
+	cargoIn(b, b.repo, "generate-lockfile", "--offline")
+	check("refreshed lock for the same members", false)
 }
 
 func TestFixtureAppA26ConfigValidityAndIsolation(t *testing.T) {

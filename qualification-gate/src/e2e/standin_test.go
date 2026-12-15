@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -370,7 +371,7 @@ func TestStandInClippyAsTheLastCompileStepDoesNotRerunTheBuild(t *testing.T) {
 	s.recommit("clippy last")
 	s.startServices()
 	// Since Revision 3 Cargo keeps that note in the machine's build folder, not in the workspace's outputs.
-	if first := s.build(t); first["status"] != "pass" || !exists(filepath.Join(s.home, "cargo-build", ".rustc_info.json")) {
+	if first := s.build(t); first["status"] != "pass" || !exists(filepath.Join(s.buildDir(), ".rustc_info.json")) {
 		t.Fatalf("the first build: %v", first)
 	}
 	s.answeredFromStore(t)
@@ -574,36 +575,130 @@ func TestStandIn100CratesTwoRootsChangedTwentyRebuild(t *testing.T) {
 }
 
 func TestStandInOnePassLintsWhileItCompiles(t *testing.T) {
-	// The owner, 10 December: check and compile, "one of them duplicates the other". Measured: the clippy step is
-	// about 38% of a first build. A workspace that says "one_pass" has no clippy step: every crate of it is
-	// compiled by clippy's own compiler, which lints and compiles in one go. What clippy refuses is still refused.
+	// One fixture compares actual separate Clippy with one-pass lint/compile
+	// for each target category. Each negative plants one independent named
+	// diagnostic, so a lib-only lint cannot mask missing examples or benches.
 	s := newStandinBox(t)
 	if code, _, _ := s.cargo(nil, "clippy", "--version"); code != 0 {
-		t.Skip("clippy is not installed")
+		t.Fatal("required native prerequisite clippy is not installed")
 	}
-	s.ws()["one_pass"] = true
-	s.ws()["b"] = []any{"cargo test --workspace --locked --release --no-run"}
-	s.ws()["build"] = []any{"cargo build --workspace --locked --release"}
+	const lint = "pub fn lint_me(v: &[u8]) -> usize {\n    v.len()\n}\n"
+	files := []struct{ kind, path, good string }{
+		{"lib", "core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\n" + lint},
+		{"bin", "app/src/main.rs", "fn main() {\n    assert_eq!(lint_me(&Vec::new()), 0);\n    println!(\"{}\", core_lib::two());\n}\n\n" + lint},
+		{"test", "app/tests/independent.rs", "#[test]\nfn works() {\n    assert_eq!(lint_me(&Vec::new()), 0);\n}\n\n" + lint},
+		{"example", "app/examples/independent.rs", "fn main() {\n    assert_eq!(lint_me(&Vec::new()), 0);\n}\n\n" + lint},
+		{"bench", "app/benches/independent.rs", "fn main() {\n    assert_eq!(lint_me(&Vec::new()), 0);\n}\n\n" + lint},
+	}
+	for _, file := range files {
+		s.write(file.path, file.good)
+	}
+	manifest, err := os.ReadFile(filepath.Join(s.repo, "app", "Cargo.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write("app/Cargo.toml", string(manifest)+"\n[[bench]]\nname = \"independent\"\nharness = false\n")
+	const compile = "cargo test --workspace --all-targets --locked --release --no-run --message-format=json"
+	configure := func(onePass bool) {
+		s.ws()["one_pass"] = onePass
+		s.ws()["b"] = []any{compile}
+		if !onePass {
+			s.ws()["b"] = []any{"cargo clippy --workspace --all-targets --locked --release --message-format=json -- -D warnings", compile}
+		}
+	}
+	s.ws()["build"] = []any{"cargo build --workspace --all-targets --locked --release --message-format=json-render-diagnostics"}
 	s.ws()["tests"] = []any{"cargo test --workspace --locked --release --lib --bins --tests"}
-	s.recommit("one pass")
 	s.startServices()
-	first := s.build(t)
-	if first["status"] != "pass" || stepNamed(first, "test:1")["status"] != "pass" { // the tests compiled nothing
-		t.Fatalf("the first build in one pass: %v", first)
+	// Read machine-readable Cargo output. Failure from another prerequisite
+	// is not evidence that the intended Clippy rule ran.
+	records := func(result map[string]any) []map[string]any {
+		var found []map[string]any
+		for _, rawStep := range result["steps"].([]any) {
+			step := rawStep.(map[string]any)
+			log, _ := step["log"].(string)
+			body, _ := os.ReadFile(log)
+			for _, line := range strings.Split(string(body), "\n") {
+				var record map[string]any
+				if json.Unmarshal([]byte(line), &record) == nil && record != nil {
+					found = append(found, record)
+				}
+			}
+		}
+		return found
 	}
-	s.answeredFromStore(t)
-	// a lint only clippy has: the compile step refuses it, with no clippy step in the list
-	s.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\npub fn lint_me(v: &Vec<u8>) -> usize {\n    v.len()\n}\n")
-	s.commit("what clippy refuses")
-	code, result := s.attempt(t, "build")
-	tail, _ := stepNamed(result, "b:1")["tail"].(string)
-	if code == 0 || result["status"] != "fail" || !strings.Contains(tail, "ptr_arg") {
-		t.Fatalf("a clippy lint in a one-pass workspace: %d %v\n%s", code, result["status"], tail)
+	var evidence []map[string]any
+	round := 0
+	positive := func(onePass bool) {
+		configure(onePass)
+		// Each valid control is a new source, so it really compiles and tests; identical sources would be reused.
+		round++
+		s.write("core/src/lib.rs", files[0].good+fmt.Sprintf("\npub const ROUND: u32 = %d;\n", round))
+		s.recommit(fmt.Sprintf("all five targets valid, one_pass=%v", onePass))
+		result := s.build(t)
+		if result["status"] != "pass" || stepNamed(result, "test:1")["status"] != "pass" {
+			t.Fatalf("valid all-target control one_pass=%v: %v", onePass, result)
+		}
+		kinds := map[string]bool{}
+		for _, record := range records(result) {
+			if record["reason"] == "compiler-artifact" {
+				target, _ := record["target"].(map[string]any)
+				list, _ := target["kind"].([]any)
+				for _, kind := range list {
+					if name, ok := kind.(string); ok {
+						kinds[name] = true
+					}
+				}
+			}
+		}
+		for _, file := range files {
+			if !kinds[file.kind] {
+				t.Fatalf("valid control did not compile %s targets, one_pass=%v: %v", file.kind, onePass, kinds)
+			}
+		}
+		binary := filepath.Join(result["target"].(string), "release", "app"+exeExt)
+		command := exec.Command(binary)
+		command.Env = s.envList()
+		if out, err := command.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "2" {
+			t.Fatalf("valid control produced the wrong executable, one_pass=%v: %v %q", onePass, err, out)
+		}
+		s.answeredFromStore(t)
+		evidence = append(evidence, map[string]any{"one_pass": onePass, "positive_target_kinds": kinds})
 	}
-	s.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\npub fn lint_me(v: &[u8]) -> usize {\n    v.len()\n}\n")
-	s.commit("as clippy wants it")
-	s.build(t)
-	s.answeredFromStore(t)
+	positive(false)
+	positive(true)
+	for _, file := range files {
+		s.write(file.path, strings.Replace(file.good, "&[u8]", "&Vec<u8>", 1))
+		for _, onePass := range []bool{false, true} {
+			configure(onePass)
+			s.recommit(fmt.Sprintf("only %s has ptr_arg, one_pass=%v", file.kind, onePass))
+			code, result := s.attempt(t, "build")
+			matched := false
+			for _, record := range records(result) {
+				message, _ := record["message"].(map[string]any)
+				diagnostic, _ := message["code"].(map[string]any)
+				if diagnostic["code"] != "clippy::ptr_arg" {
+					continue
+				}
+				spans, _ := message["spans"].([]any)
+				for _, rawSpan := range spans {
+					span, _ := rawSpan.(map[string]any)
+					path, _ := span["file_name"].(string)
+					matched = matched || strings.HasSuffix(filepath.ToSlash(path), file.path)
+				}
+			}
+			if code == 0 || result["status"] != "fail" || !matched {
+				t.Fatalf("a clippy lint in a one-pass workspace must match the separate control: target=%s one_pass=%v exit=%d named-diagnostic=%v result=%v", file.kind, onePass, code, matched, result)
+			}
+			evidence = append(evidence, map[string]any{"one_pass": onePass, "target": file.kind, "path": file.path, "diagnostic": "clippy::ptr_arg", "refused": true})
+		}
+		s.write(file.path, file.good) // explicitly repair before planting the next target's independent fault
+	}
+	positive(false)
+	positive(true)
+	raw, _ := json.MarshalIndent(evidence, "", "  ")
+	if err := os.WriteFile(filepath.Join(s.tmp, "one-pass-target-coverage.json"), append(raw, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// the switch is in the steps' keys: turned off, the workspace is built the plain way, not answered from the store
 	s.ws()["one_pass"] = false
 	s.recommit("the plain way again")

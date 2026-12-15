@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -112,14 +113,23 @@ func words(cmd string) []string {
 
 func readJSONInto(path string, v any) bool {
 	var b []byte
-	read := func() (err error) { b, err = os.ReadFile(path); return }
+	read := func() error {
+		f, err := openStateFile(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		b, err = io.ReadAll(f)
+		return err
+	}
 	err := settled(read)
-	// A Windows atomic replace can briefly look absent or yield partial bytes.
-	for attempt := 0; runtime.GOOS == "windows" && attempt < 3; attempt++ {
-		if (err == nil && json.Valid(b)) || (err != nil && !os.IsNotExist(err)) {
+	// On Windows a replacement can briefly look absent. Reopen the name on
+	// every retry, with a short budget for paths that really are missing.
+	for attempt := 0; runtime.GOOS == "windows" && attempt < 8; attempt++ {
+		if err == nil && json.Valid(b) || err != nil && !os.IsNotExist(err) {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 		err = settled(read)
 	}
 	return err == nil && json.Unmarshal(b, v) == nil
@@ -154,7 +164,7 @@ func writeBytes(path string, raw []byte) error {
 	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
 		return err
 	}
-	err := settled(func() error { return os.Rename(tmp, path) })
+	err := settled(func() error { return replaceFile(tmp, path) })
 	if err != nil {
 		_ = os.Remove(tmp)
 	}

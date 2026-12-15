@@ -36,7 +36,7 @@ func holdLock(path string) (func(), bool) {
 	if err != nil {
 		return nil, false
 	}
-	return func() { _ = syscall.CloseHandle(h) }, true
+	return letGoOnce(func() { _ = syscall.CloseHandle(h) }), true
 }
 
 // openAsAReader opens a file as a program that reads it does on Windows: others may read and write it, and
@@ -46,11 +46,14 @@ func openAsAReader(path string) (func(), bool) {
 	if err != nil {
 		return nil, false
 	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	// As the gate's own reader opens it (state_windows.go): L214's fix is that a reader shares deletion, so a writer
+	// can replace the record under it. A reader that does not is one Windows never lets a file be replaced under.
+	const share = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE
+	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, share, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		return nil, false
 	}
-	return func() { _ = syscall.CloseHandle(h) }, true
+	return letGoOnce(func() { _ = syscall.CloseHandle(h) }), true
 }
 
 // apart starts a program in a process group of its own, so it and all it starts can be killed together.
