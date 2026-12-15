@@ -105,7 +105,9 @@ func TestL150AnAllowedMissingToolchainRequestedAtOnceIsInstalledOnceAndNoStepIns
 		t.Fatal(err)
 	}
 	second := newBox(t)
-	for _, k := range []string{"PATH", "RUSTUP_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
+	// One account: the account's shared folder is XDG_CACHE_HOME on Linux, LOCALAPPDATA on Windows and under HOME on
+	// macOS (os.UserCacheDir). Without HOME the two requests were two accounts on macOS, each with its own install lock.
+	for _, k := range []string{"PATH", "RUSTUP_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA", "HOME"} {
 		second.env[k] = first.env[k]
 	}
 	if key, _ := pathOf(first); key != "PATH" {

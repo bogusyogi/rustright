@@ -84,13 +84,25 @@ func TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner(t *testing.T) {
 	}
 
 	// The tree is running now: more than one process, one lease owner, one job.
-	state := laneState(t, b, "running", job)
-	root, _ := state["step_pid"].(float64)
+	// The gate writes the lease with the step's root, then the job's own record: wait for both to name b:2.
+	var state map[string]any
+	var root float64
+	var leases map[string]map[string]any
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		state, leases = laneState(t, b, "running", job), ssotDiagnosticsLeases(b)
+		root, _ = state["step_pid"].(float64)
+		settled := len(leases) == 1
+		for _, lease := range leases {
+			settled = settled && lease["root"] == root
+		}
+		if settled || time.Now().After(deadline) {
+			break
+		}
+	}
 	bottom, perr := strconv.Atoi(strings.TrimSpace(func() string { r, _ := os.ReadFile(deepest); return string(r) }()))
 	if perr != nil || bottom <= 0 || float64(bottom) == root || !pidAlive(bottom) {
 		t.Fatalf("the bottom process %d is not a live process other than the step's root %v: %v", bottom, root, perr)
 	}
-	leases := ssotDiagnosticsLeases(b)
 	var leaseName string
 	for name, lease := range leases {
 		leaseName = name
