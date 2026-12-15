@@ -3,7 +3,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -14,25 +13,7 @@ import (
 func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
-		root, files := filepath.Join(cwd, filepath.FromSlash(rel)), M{}
-		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-			at, _ := filepath.Rel(root, path)
-			switch link, linkErr := os.Readlink(path); {
-			case info.Mode()&os.ModeSymlink != 0 && linkErr == nil:
-				files[filepath.ToSlash(at)] = "link to " + link
-			case info.Mode().IsRegular():
-				at = filepath.ToSlash(at)
-				if files[at] = fileDigest(path) + ":" + info.Mode().String(); strings.HasPrefix(str(files, at), ":") {
-					return fmt.Errorf("%s could not be read", rel)
-				}
-			case !info.IsDir():
-				return fmt.Errorf("%s is not a file, a folder or a link", path)
-			}
-			return nil
-		})
+		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)), true)
 		if err == nil {
 			found[rel] = digestOf(files)
 		}

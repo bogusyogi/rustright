@@ -129,20 +129,9 @@ func refusalProblem(path string) string {
 	return ""
 }
 
-// runLogged runs one shell command, with its output in a log file, as the
-// owner of its whole process tree.
-//
-// Returns (exit code, seconds, timed out). Nothing ends the command early
-// except the wall-clock cap. When it has exited, anything it left running
-// is ended too, so no stray process outlives its step.
-// cancelFile is set only in a job's runner: the file `gate cancel <job>`
-// leaves for a job that has started. Nothing else stops a running step
-// before its cap: no guard, no measurement, no idle timer.
+// A job runner observes its explicit gate cancel file. One-shot CI also observes interrupts.
+// Both stop the owned process tree, as do timeouts and normal command completion.
 var cancelFile string
-
-// endOnStop is set by `gate ci`, which runs Class A in the process a person
-// may interrupt: a command it has running is then ended with its tree, not
-// left behind in a session of its own (the review of 9c854ca, 1.9).
 var endOnStop bool
 
 func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }

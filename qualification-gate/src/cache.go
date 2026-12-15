@@ -56,11 +56,11 @@ func stepIdent(rkey, wsID, step string) string { return rkey + "/" + wsID + "/" 
 
 func cacheGet(k string) bool {
 	record := readJSON(cachePath(k))
-	return record != nil && str(record, "status") == "pass" && used(cachePath(k))
+	return str(record, "key") == k && str(record, "status") == "pass" && used(cachePath(k))
 }
 
 func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
-	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident, "job": job,
+	_ = writeJSON(cachePath(k), M{"key": k, "status": "pass", "kind": kind, "id": ident, "job": job,
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
 	cacheNote(kind, ident, cmd, inputs, extra, seconds)
 	noteSeconds(kind, ident, seconds)

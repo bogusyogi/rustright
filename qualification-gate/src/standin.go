@@ -1,17 +1,6 @@
-// The compiler stand-in.
-//
-// The gate binary, when Cargo runs it under the name gate-rustc, stands in
-// for the compiler. It lets a Rust compile through only when the runner has
-// issued a lease, so:
-//
-//   - inside a job's Class B, build and package steps, compiles run as usual;
-//   - a Class A check or a setup step that tries to compile is refused;
-//   - once `gate standin block` has added one line to Cargo's config, a
-//     direct `cargo build`, an IDE's background check and any other route
-//     outside the gate is refused too.
-//
-// This is detection of mistakes and skipped steps, not a wall: running a
-// command with RUSTC_WRAPPER set to empty skips the stand-in.
+// Cargo invokes gate-rustc to enforce compilation leases in Class B, build and package.
+// A check, setup or unleased caller cannot compile through it. A caller can still
+// bypass the wrapper by unsetting RUSTC_WRAPPER.
 package main
 
 import (

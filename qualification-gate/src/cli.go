@@ -721,6 +721,12 @@ func cmdCI(args []string) int {
 			return final(exitOK, "dispatched") // CI started: its hosted conclusion is not a pass here
 		}
 		return final(exitOK, "pass")
+	case "refused":
+		if d, ok := reply["dispatch"].(M); ok {
+			sayDispatch(a.flag["json"], "refused", str(d, "workflow"), str(d, "reason"))
+			return final(exitFailed, "refused")
+		}
+		return final(exitUsage, "refused")
 	case "class-a-failed", "fail":
 		return final(exitFailed, "fail")
 	case "timeout":

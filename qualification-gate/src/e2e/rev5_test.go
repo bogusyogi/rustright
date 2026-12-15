@@ -136,7 +136,7 @@ func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	})
 	b.commit("red compile")
 	code, reply = b.ciJSON("ci")
-	if _, err := os.Stat(ghLog); err == nil {
+	if unexpectedRemoteCall(t, ghLog) {
 		t.Fatal("red compile must never call gh workflow run")
 	}
 	if code == 0 {

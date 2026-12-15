@@ -162,6 +162,9 @@ func fileEvidence(root string, content bool) (M, error) {
 		link, err := os.Readlink(path)
 		value := "link to " + link
 		if err != nil && content {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%s is not a regular file", rel)
+			}
 			if value = fileDigest(path); value == "" {
 				return fmt.Errorf("%s could not be read", rel)
 			}
@@ -506,12 +509,12 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 // of it.
 func pipelineRun(path, to string, only []string, rev string) M {
 	var qa pendingQA
-	reply := planRequest(path, to, only, rev, &qa)
+	reply := planRequest(path, to, only, rev, &qa, false)
 	qa.finish(reply)
 	return reply
 }
 
-func planRequest(path, to string, only []string, rev string, qa *pendingQA, dispatch ...bool) M {
+func planRequest(path, to string, only []string, rev string, qa *pendingQA, dispatch bool) M {
 	started := now() // the request's 60 minutes (G16) run from here, Class A included
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
@@ -630,9 +633,10 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 		out["status"] = "class-a-failed"
 		return out
 	}
-	if len(dispatch) > 0 && dispatch[0] && to != "check" {
+	if dispatch && to != "check" {
 		if _, why := remoteSource(repo, sha); why != "" {
 			out["status"], out["error"] = "refused", why
+			out["dispatch"] = M{"status": "refused", "workflow": cfg.CI.Workflow, "reason": why}
 			return out
 		}
 	}

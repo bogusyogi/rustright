@@ -18,12 +18,8 @@ var (
 	slotActive int
 )
 
-// takeSlot is one shared limit for every Class A check of every request: as
-// many checks at once as the core budget. It is a count of its own, beside the
-// broker's count of compiles, so for the length of a Class A run checks and
-// compiles can together pass the budget. Checks are short and come before a
-// request's builds; the overlap is with other requests' builds. The wait ends at
-// the request's deadline (G16, reviewer O24): false, and no slot, if it came first.
+// Class A shares the host core budget across requests, separately from compiles.
+// A request that reaches its deadline acquires no slot.
 func takeSlot(deadline float64) bool {
 	for now() < deadline {
 		slotMu.Lock()

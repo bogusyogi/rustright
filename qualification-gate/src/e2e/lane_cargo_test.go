@@ -11,7 +11,8 @@ import (
 
 // Revision 3 §2, reviewer 7650614004 (4): with one build folder for the machine, a running `cargo test` must not
 // hold Cargo's lock on it while another repository compiles (G11). One repository's test waits on a file; the
-// other's compile must finish while it waits.
+// other's compile must finish while it waits. Every home has the compiler guard installed, so the test step may
+// compile nothing, not even for doctests: its `b` step builds the tests and the step runs them alone.
 func TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns(t *testing.T) {
 	requireCargo(t)
 	b := newBox(t)
@@ -44,7 +45,7 @@ func TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns(t *testing.T) {
 	waiting := repo("waits", "#[test]\nfn waits() {\n    std::fs::write(\""+quote(started)+"\", \"\").unwrap();\n"+
 		"    for _ in 0..1200 {\n        if !std::path::Path::new(\""+quote(hold)+"\").exists() { return; }\n"+
 		"        std::thread::sleep(std::time::Duration::from_millis(100));\n    }\n    panic!(\"held\");\n}\n",
-		map[string]any{"b": []string{"cargo build --release --locked --offline --tests"}, "tests": []string{"cargo test --release --locked --offline"}})
+		map[string]any{"b": []string{"cargo build --release --locked --offline --tests"}, "tests": []string{"cargo test --release --locked --offline --lib --bins --tests"}})
 	compiling := repo("compiles", "pub fn one() -> u32 { 1 }\n", map[string]any{"b": []string{"cargo build --release --locked --offline"}})
 	b.startServices()
 

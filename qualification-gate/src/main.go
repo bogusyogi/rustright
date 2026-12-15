@@ -1,11 +1,5 @@
-// simple-gate: a small gate and broker, in one program.
-//
-// The gate holds no rules. Each repository's steps are declared in a step
-// list, and the gate orders, caches and reports them. The broker runs one
-// workspace build at a time. Standard library only.
-//
-// The same program, when Cargo runs it under the name gate-rustc, is the
-// compiler stand-in (see standin.go).
+// simple-gate orders, caches and reports repository steps and brokers one build per workspace.
+// The same executable also serves as the compiler stand-in.
 package main
 
 import (
