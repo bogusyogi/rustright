@@ -309,6 +309,68 @@ func (r *testRepo) commit() string {
 	return r.git("rev-parse", "HEAD")
 }
 
+// A hosted cache restores the copy's files with their contents and their times to the second, as tar keeps them,
+// but on a new machine: new inodes, new change times, no nanoseconds. git's index then takes every file as changed,
+// and read-tree --reset would rewrite each one with a new time, so Cargo would build again what the cache holds.
+func TestACopyRestoredFromAHostedCacheKeepsItsFilesAndTheirTimes(t *testing.T) {
+	r := newRepo(t)
+	r.write("src/main.rs", "fn main() {}\n")
+	r.write("Cargo.toml", "[package]\nname = \"x\"\n")
+	sha := r.commit()
+	tmp := t.TempDir()
+	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
+	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The cache is restored later, as new files: another inode and change time, the same content.
+	time.Sleep(1100 * time.Millisecond)
+	restored := map[string]time.Time{}
+	for _, rel := range []string{"src/main.rs", "Cargo.toml"} {
+		path := filepath.Join(dest, filepath.FromSlash(rel))
+		st, _ := os.Stat(path)
+		raw, _ := os.ReadFile(path)
+		if err := os.WriteFile(path+".new", raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+		restored[rel] = st.ModTime().Truncate(time.Second)
+		_ = os.Chtimes(path, restored[rel], restored[rel])
+	}
+	// The copy's index comes back the same way, its time to the second: no later than its files', so git
+	// takes every entry as racily clean and read-tree would rewrite each file.
+	raw, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(index)
+	if err := os.WriteFile(index, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(index, restored["src/main.rs"], restored["src/main.rs"])
+	// The repository is checked out afresh on the new machine, at the same path.
+	moved := r.dir + ".old"
+	if err := os.Rename(r.dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "clone", "-q", "--no-hardlinks", moved, r.dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	// git's own stat checks, as a hosted runner has them, whatever this machine's global settings say.
+	r.git("config", "core.checkStat", "default")
+	r.git("config", "core.trustctime", "true")
+	rewritten, known, err := syncCopy(r.dir, sha, dest, index, nil)
+	if err != nil || !known || len(rewritten) != 0 {
+		t.Fatalf("a restored copy of the same commit had files rewritten: %v %v %v", rewritten, known, err)
+	}
+	for rel, want := range restored {
+		if st, _ := os.Stat(filepath.Join(dest, filepath.FromSlash(rel))); !st.ModTime().Equal(want) {
+			t.Fatalf("%s was rewritten: its time moved from %v to %v", rel, want, st.ModTime())
+		}
+	}
+}
+
 func TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched(t *testing.T) {
 	r := newRepo(t)
 	r.write("a/keep.txt", "keep\n")

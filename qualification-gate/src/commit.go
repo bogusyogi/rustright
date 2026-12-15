@@ -288,6 +288,7 @@ func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []strin
 	if err != nil {
 		return nil, false
 	}
+	_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh") // a restored copy (a hosted cache) has new inodes
 	out, err := gitRun(dest, env, "", "diff-index", "--name-only", "-z", sha)
 	if err != nil {
 		return nil, false
@@ -342,8 +343,8 @@ func sameAsCommitted(path string, entry [3]string) bool {
 //
 // The files come straight from the repository's own objects, with a private
 // index, so the working repository is not touched and nothing is cloned or
-// fetched. Only files that differ are rewritten, which leaves every other
-// file's timestamp alone and so keeps cargo's reuse working.
+// fetched. Only files whose content differs are rewritten (read-tree would rewrite a file whose
+// inode alone moved), which leaves every other file's time alone and keeps cargo's reuse working.
 //
 // A move to another commit also removes every file the commit does not have,
 // ignored ones included, except keep: the outputs setup declared, which
@@ -357,8 +358,7 @@ func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []str
 	if err != nil {
 		return nil, false, err
 	}
-	// What differs from the commit now is what is about to be rewritten:
-	// files that changed between commits, and files a tool changed.
+	// What differs from the commit now is about to be rewritten: what changed between commits, or a tool changed.
 	rewritten, known = copyDiffers(repo, sha, dest, indexFile, false)
 	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
 		return nil, false, err
