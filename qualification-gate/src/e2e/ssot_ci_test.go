@@ -393,8 +393,9 @@ func TestL141ABuiltGateNamesItsPinnedCommitInTheLineTheDoorReads(t *testing.T) {
 			t.Fatalf("a gate built with its commit said %q (exit %d) in %s: the door would not take it as %s", said, code, cwd, pinned)
 		}
 	}
-	// A gate built without its commit never reads as the pinned one.
-	if code, said := run(gateBin, b.repo); code != 0 || door.MatchString(said) {
+	// The shared gate may be the stamped acceptance candidate. The alternate
+	// is explicitly built with -buildvcs=false and never carries a commit.
+	if code, said := run(gateAltBin, b.repo); code != 0 || !strings.Contains(said, "9.9.9") || door.MatchString(said) {
 		t.Fatalf("a gate built without a commit said %q (exit %d): the door would take it for a pinned gate", said, code)
 	}
 }

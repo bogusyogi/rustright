@@ -17,7 +17,7 @@ func main() {
 	if strings.HasPrefix(name, "gate-gotool") {
 		os.Exit(gotoolMain(os.Args[1:]))
 	}
-	if isNativeTool(name) {
+	if isNativeTool(name) || name == "rustc" {
 		os.Exit(nativeMain(name, os.Args[1:]))
 	}
 	os.Exit(cliMain(os.Args[1:]))

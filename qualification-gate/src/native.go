@@ -45,11 +45,8 @@ func goReadOnly(args []string) bool {
 	return false
 }
 
-// Direct Go QA may compile its cgo dependencies without taking the Rust/native product lane. That permission
-// belongs only to the owned Go command and its cgo/link tools, not to the test program or arbitrary children.
-// It never grants the compile operation used by Cargo/rustc, CMake or other product build tools.
-// Go QA's command validator refuses -vettool/-exec/-toolexec: user-supplied direct children must never be
-// admitted here merely because their executable is named cgo or link.
+// The Go driver and its own cgo/link tools may compile C dependencies.
+// Go QA rejects -vettool/-exec/-toolexec. Test programs have no such permission.
 func goNativeCaller(name string) bool {
 	if !slices.Contains([]string{"cc", "c++", "gcc", "g++", "clang", "clang++"}, name) {
 		return false
@@ -68,11 +65,8 @@ func goNativeCaller(name string) bool {
 	return grandparent == int(root) && (tool == "cgo" || tool == "link")
 }
 
-// nativeMain runs the real tool only for a step that may compile, so never
-// outside the gate, in a Class A check, a setup or test step, or a step that
-// only signs. It runs on its job's own place in the machine's allowance: the
-// one every running job has, or the one cargo gave the build script that
-// started it. A one-word question about the tool's version is not a build.
+// Only a live compile lease (or the narrow cgo exception) authorizes work.
+// Version and help requests are read-only.
 func nativeMain(name string, args []string) int {
 	real := realTool(name)
 	if real == "" {

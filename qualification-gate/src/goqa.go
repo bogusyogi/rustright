@@ -121,6 +121,13 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 	// Keep the request copies private and let Go reuse the compiled packages across them.
 	base := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly -trimpath", "GOWORK", "off", "GOPROXY", "off", "GATE_COMMIT", sha,
 		"GATE_HOME", home(), "GATE_LANE", "go-qa", "RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled())
+	// RUSTC_WRAPPER covers Cargo. A Go test can also start rustc directly.
+	tools := src + ".tools"
+	defer os.RemoveAll(tools)
+	if err := copyFile(standinInstalled(), filepath.Join(tools, "rustc"+exeSuffix)); err != nil {
+		return []M{{"status": "fail", "reason": "could not install the Go QA rustc guard: " + err.Error()}}
+	}
+	base["PATH"] = tools + string(os.PathListSeparator) + base["PATH"]
 	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
 		if value := os.Getenv(key); value != "" {
 			base[key] = value
