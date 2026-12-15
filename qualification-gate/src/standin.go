@@ -15,24 +15,11 @@ import (
 	"time"
 )
 
-// -- the stand-in itself: run by Cargo ------------------------------------------
-
-func isLeaseName(s string) bool {
-	if len(s) < 16 || len(s) > 64 {
-		return false
-	}
-	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+var isLeaseName = regexp.MustCompile(`^[a-f0-9]{16,64}$`).MatchString
 
 func leased() bool { _, why := liveLease("compile"); return why == "" }
 
-// inTree: this process descends from root, the command a gate step started
-// (the gate recorded it).
+// Check ancestry against the recorded step leader.
 func inTree(root int) bool {
 	if sessionFirst && inSession(root) {
 		return true
@@ -459,13 +446,8 @@ func readCompileLine(args []string, doc bool) compileLine {
 	return c
 }
 
-// offPolicy is the rule on the compiler call itself, so that a script a step runs is held to what the step list
-// is (reviewer and Gate boss, 12 December). The step's lease names the two folders the gate gave it: a compile's
-// Cargo must still name them (a nested script that changes or unsets either is refused), rustc writes only into the
-// machine's build folder (Cargo puts every intermediate there and links the finished products into the target
-// folder), rustdoc's documentation may go into the target folder, and only the release profile is built. A lease
-// without its folders is refused: nothing is let through on a missing identity. A question to the compiler, with
-// no output folder, is answered.
+// The compiler must use the lease's exact build and target folders, including through scripts.
+// Only rustdoc can write documentation directly to the target folder.
 func offPolicy(args []string, lease M, doc bool) string {
 	// Every real compile is held to the lease's folders first, with or without an output folder of its own (a
 	// doctest's compile names none); only then where it writes. Questions to the compiler never come here.

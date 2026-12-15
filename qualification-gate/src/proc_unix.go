@@ -17,11 +17,9 @@ const exeSuffix = ""
 
 func shellCommand(cmd string) *exec.Cmd { return exec.Command("/bin/sh", "-c", cmd) }
 
-// quiet is only needed on Windows (no console windows for helper commands).
 func quiet(c *exec.Cmd) {}
 
-// procTree owns a command's whole process tree. On POSIX the command leads
-// its own session and process group, so the group can be ended as one.
+// Each step leads its own session and process group.
 type procTree struct{}
 
 func ownTree(c *exec.Cmd) *procTree {
@@ -31,20 +29,21 @@ func ownTree(c *exec.Cmd) *procTree {
 
 func (t *procTree) adopt(c *exec.Cmd) bool { return true }
 
-// procOf is the process that started pid (or 0) and pid's program name.
-// Linux has both in /proc; macOS answers through ps, once for every process: the
-// processes that ask (the stand-ins) live for one compile, and a ps for each
-// step up the tree cost more than the compile on a small crate.
+// The executable name in a Linux stat entry can contain spaces and parentheses.
+func procStat(pid int) (string, []string) {
+	raw, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	_, tail, _ := strings.Cut(string(raw), " (")
+	if i := strings.LastIndex(tail, ") "); i >= 0 {
+		return tail[:i], strings.Fields(tail[i+2:])
+	}
+	return "", nil
+}
+
+// Stand-ins on macOS take one ps snapshot per invocation, not one per ancestor.
 func procOf(pid int) (int, string) {
-	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
-		head, tail, _ := strings.Cut(string(raw), " (")
-		if i := strings.LastIndex(tail, ") "); i >= 0 && head != "" {
-			if fields := strings.Fields(tail[i+2:]); len(fields) > 1 {
-				ppid, _ := strconv.Atoi(fields[1])
-				return ppid, tail[:i]
-			}
-		}
-		return 0, ""
+	if name, fields := procStat(pid); len(fields) > 1 {
+		ppid, _ := strconv.Atoi(fields[1])
+		return ppid, name
 	}
 	row := psTable()[pid]
 	n, _ := strconv.Atoi(row[0])
@@ -63,41 +62,87 @@ var psTable = sync.OnceValue(func() map[int][2]string {
 	return table
 })
 
-// inSession: a step's command starts a session of its own, and leads its process group. A process can move only
-// to a group of its own session, and cannot join a session, so a process in that group is in the step's tree.
-// One call, where the walk up the tree is a lookup for each step (on macOS, a ps).
+// A process can only join a group in its own session.
 func inSession(root int) bool { return root > 1 && syscall.Getpgrp() == root }
 
-// started is when pid began, as the system tells it (Linux: clock ticks since boot; macOS: ps's lstart), or 0: with
-// the id, it names one process, never a later one given the same id.
+// Bind process numbers to their start times. An unknown start is zero.
 func started(pid int) int64 {
-	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
-		if i := strings.LastIndex(string(raw), ") "); i >= 0 {
-			if f := strings.Fields(string(raw)[i+2:]); len(f) > 19 {
-				n, _ := strconv.ParseInt(f[19], 10, 64)
-				return n
-			}
-		}
-		return 0
+	if _, fields := procStat(pid); len(fields) > 19 {
+		n, _ := strconv.ParseInt(fields[19], 10, 64)
+		return n
 	}
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
-	if t, perr := time.Parse("Mon Jan _2 15:04:05 2006", strings.TrimSpace(string(out))); err == nil && perr == nil {
+	if t, perr := time.Parse("Mon Jan _2 15:04:05 2006", leaderStart(pid)); perr == nil {
 		return t.Unix()
 	}
 	return 0
 }
 
-func (t *procTree) endAll(c *exec.Cmd, finished bool) { endGroup(c.Process.Pid) }
+// An alternate shell may create its own session. On cancellation, observe
+// current descendants before the live step leader loses its children. Read
+// only numeric identities and system start times, never command strings.
+func detached(root int) map[int]string {
+	ps := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,lstart=")
+	ps.Env = []string{"LC_ALL=C"}
+	out, err := ps.Output()
+	if err != nil {
+		return nil
+	}
+	rows, owned := map[string][]string{}, map[int]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) == 8 {
+			rows[f[0]] = f
+		}
+	}
+	leader := strconv.Itoa(root)
+	for key, row := range rows {
+		if row[2] == leader {
+			continue
+		}
+		for cur, hops := row, 0; cur != nil && cur[1] != "1" && hops < len(rows); hops++ {
+			if cur[1] == leader {
+				if pid, err := strconv.Atoi(key); err == nil && pid > 1 && pid != root {
+					owned[pid] = strings.Join(row[1:], " ")
+				}
+				break
+			}
+			cur = rows[cur[1]]
+		}
+	}
+	return owned
+}
+
+func (t *procTree) endAll(c *exec.Cmd, finished bool) {
+	root := c.Process.Pid
+	defer endGroup(root)
+	if finished || root <= 1 {
+		return
+	}
+	// Pin process handles, then recheck ancestry, start and group. Never
+	// extend this to stale runner records or signal a whole foreign group.
+	first := detached(root)
+	handles := map[int]*os.Process{}
+	for pid := range first {
+		if p, err := os.FindProcess(pid); err == nil {
+			handles[pid] = p
+			defer p.Release()
+		}
+	}
+	if len(handles) != 0 {
+		for pid, identity := range detached(root) {
+			if p := handles[pid]; p != nil && first[pid] == identity && c.Process.Signal(syscall.Signal(0)) == nil {
+				_ = p.Kill()
+			}
+		}
+	}
+}
 
 func (t *procTree) close() {}
 
 func ownsTrees() bool       { return true }
 func ownershipMode() string { return "process group" }
 
-// groupAlive: is anything left in the process group that pid led?
 func groupAlive(pid int) bool { return pid > 1 && syscall.Kill(-pid, 0) == nil }
 
-// bootID names this boot of the machine.
 func bootID() string {
 	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
 		return strings.TrimSpace(string(raw))
@@ -106,21 +151,17 @@ func bootID() string {
 	return strings.TrimSpace(string(out))
 }
 
-// leaderStart is when process pid started, as ps gives it; "" once it has exited.
 func leaderStart(pid int) string {
 	out, _ := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
 	return strings.TrimSpace(string(out))
 }
 
-// endGroup ends whatever is left of that process group.
 func endGroup(pid int) {
 	if pid > 1 {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
 }
 
-// spawnDetached starts a process that keeps running if its parent dies.
-// The returned channel is closed when it exits.
 func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Env = env
@@ -133,9 +174,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	return gone, nil
 }
 
-// OsLock is an OS lock on a file. The operating system releases it when the
-// process dies, so a crash never leaves a stale lock behind and nobody ever
-// has to clear one by hand.
+// Kernel file locks are released on process exit.
 type OsLock struct {
 	path string
 	f    *os.File
@@ -164,10 +203,7 @@ func (l *OsLock) release() {
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
 
-// raiseFileLimit lifts the limit on open files to what the machine allows (at most 65,536) for the gate and
-// everything it starts (the Dell review, 1.6; the old broker did it). Go raises its own limit at start but gives
-// the programs it starts the limit it found, on macOS 256, too few for a linker or a wide build. A limit set here
-// is the one they inherit.
+// Go passes the original limit to children unless explicitly raised. macOS often starts at 256.
 func raiseFileLimit() uint64 {
 	var lim syscall.Rlimit
 	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim) != nil {

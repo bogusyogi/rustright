@@ -35,6 +35,10 @@ def main():
     parser.add_argument("--go", help="Actual Go compiler path, not the unrelated GNU Go board game")
     parser.add_argument("--previous-source", type=Path, help="Clean legacy parser checkout at the revision in history/upgrade.py")
     parser.add_argument("--native", action="store_true")
+    parser.add_argument("--interactive-windows", action="store_true", help="Permit one deliberate visible control on a disposable Windows desktop")
+    parser.add_argument("--disposable-product", type=Path, help="Opt in to real application packaging and installation in this disposable native checkout")
+    parser.add_argument("--product-commit", help="Exact application source SHA, defaults to audited selection")
+    parser.add_argument("--product-config", help="Path to the release configuration relative to the product root")
     parser.add_argument("--rightkit", type=Path, help="Exact RightKit checkout with its pinned dependencies")
     parser.add_argument("--rightkit-commit", help="Expected consumer Git SHA, defaults to the audited baseline")
     parser.add_argument("--hosted-run", help="Existing GitHub RightKit qualification run ID for the exact paired commit")
@@ -117,6 +121,14 @@ def main():
             commands[lane] += ["--rightkit", str(args.rightkit.resolve())]
         if args.rightkit_commit:
             commands[lane] += ["--rightkit-commit", args.rightkit_commit]
+    if args.disposable_product:
+        commands["consumers"] += ["--disposable-product", str(args.disposable_product.resolve(strict=True))]
+        if args.product_commit:
+            commands["consumers"] += ["--product-commit", args.product_commit]
+        if args.product_config:
+            commands["consumers"] += ["--product-config", args.product_config]
+    if args.interactive_windows:
+        commands["consumers"].append("--interactive-windows")
     if args.hosted_run:
         commands["hosted"] += ["--hosted-run", args.hosted_run, "--hosted-attempt", args.hosted_attempt]
     env = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
@@ -222,6 +234,7 @@ def main():
               "started_at":started,"finished_at":now(),"duration_seconds":round(time.monotonic()-timer,3),"status":status,"full_qualification":False,
               "results":rows,"counts":counts,"current_required_counts":required_counts,"reference_only_count":reference_count,"commands":execution,"runner_errors":runner_errors,
               "coverage_note":"Every catalogue case is accounted for. This is not full qualification: required unimplemented, unrun, blocked or failed controls remain visible."}
+    report["interactive"] = any(r.get("interactive_host_witness") is True and r["status"] == "pass" for r in rows)
     paths = {p for row in rows for p in row.get("evidence", [])}
     paths.update(x["origin_report"] for x in rows if x.get("origin_report"))
     paths.update(command[key] for command in execution for key in ("stdout","stderr"))

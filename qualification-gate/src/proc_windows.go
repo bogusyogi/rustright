@@ -13,18 +13,10 @@ import (
 	"unsafe"
 )
 
-// Process ownership on Windows: a Job Object set to end its processes when
-// it is closed. Everything the command starts joins the job, so the tree can
-// be ended as one, and it ends by itself if the runner dies. Where the system
-// gives no Job Object, nothing is started: jobs are refused.
-
+// Each Windows job terminates all of its processes on close.
 const exeSuffix = ".exe"
 
-// procOf is the process that started pid (or 0) and pid's program name, from
-// one snapshot of the system's processes taken the first time it is asked, as
-// macOS reads ps once. The processes that ask (the stand-ins) live for one
-// compile; a snapshot of every process for each step up the tree cost more.
-// Whether the parent still runs, and is older, is asked live (olderParent).
+// One snapshot per stand-in invocation. Check the parent birth time live.
 func procOf(pid int) (int, string) {
 	row, ok := processTable()[pid]
 	if !ok {
@@ -55,9 +47,7 @@ var processTable = sync.OnceValue(func() map[int]processRow {
 // inSession: Windows has no sessions of this kind; the walk up the tree answers.
 func inSession(int) bool { return false }
 
-// olderParent is parent if it still runs and was started before pid, else 0.
-// Windows gives the id of a process that has ended to a new one, so a process
-// started later under the parent's old id is not pid's parent.
+// Discard a reused parent PID.
 func olderParent(parent, pid int) int {
 	if born := started(parent); born == 0 || born > started(pid) {
 		return 0
@@ -174,11 +164,7 @@ func ownTree(c *exec.Cmd) *procTree {
 	return t
 }
 
-// adopt puts the started, still suspended command in the job and lets it
-// run, so nothing it starts is outside the job (the review of 9c854ca, 1.3:
-// it was started running and put in the job a moment later). If that fails
-// the command is ended at once and false returned: it is not run where
-// nothing owns its tree.
+// Assign the still-suspended step to its job before any child can start.
 func (t *procTree) adopt(c *exec.Cmd) bool {
 	// PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME
 	h, err := syscall.OpenProcess(0x0100|0x0001|0x0800, false, uint32(c.Process.Pid))
@@ -219,15 +205,12 @@ func ownershipMode() string {
 	return either(ownsTrees(), "job object", "none: no job object, so jobs are refused")
 }
 
-// On Windows the Job Object ends every child when the runner dies, so there
-// is no group left to find or end.
+// The kernel cleans up after a killed runner.
 func groupAlive(pid int) bool    { return false }
 func endGroup(pid int)           {}
 func bootID() string             { return "" } // nothing is ended by number here
 func leaderStart(pid int) string { return "" }
 
-// spawnDetached starts a process that keeps running if its parent dies.
-// The returned channel is closed when it exits.
 func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	start := func(flags uint32) (*exec.Cmd, error) {
 		c := exec.Command(argv[0], argv[1:]...)
@@ -279,5 +262,4 @@ func (l *OsLock) release() {
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt} }
 
-// raiseFileLimit: Windows has no per-process limit of this kind to raise.
 func raiseFileLimit() uint64 { return 0 }

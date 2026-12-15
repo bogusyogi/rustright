@@ -5,7 +5,7 @@ A03,Changing code cannot erase its test,11,4,4,4,No,,2,not_run 4
 A04,One fault per negative control,11,6,6,6,No,,2,not_run 6
 A05,Evidence before claims,30,6,6,6,No,,2,not_run 6
 A06,Finish the requested scope,33,4,4,4,No,,2,not_run 4
-A07,Real application release acceptance,4,2,0,0,No,G-A07-P | G-A07-N,0,not_run 2
+A07,Real application release acceptance,4,4,4,4,No,,2,not_run 4
 A08,Host facts have a scope,7,4,4,4,No,,2,not_run 4
 B01,One managed entry,15,8,8,8,No,,2,not_run 8
 B02,Generate and compare the whole plan,6,29,29,29,No,,4,not_run 29
@@ -37,7 +37,7 @@ E05,Deadline spans the full request,12,8,8,8,No,,2,not_run 8
 F01,A busy service is still alive,9,11,11,11,No,,4,not_run 11
 F02,A job ID always resolves,7,23,23,23,No,,6,not_run 23
 F03,Crash-safe ownership,13,21,21,21,No,,6,not_run 21
-F04,Host containment,6,12,8,8,No,G-F04-P | G-F04-N | V-windows-console-P | V-windows-console-N,0,not_run 12
+F04,Host containment,6,16,16,16,No,,4,not_run 16
 G01,Real tool invocation shapes,10,11,11,11,No,,4,not_run 11
 G02,Tests must actually run,10,17,15,15,No,,4,not_run 17
 G03,Lint equivalence before merging passes,5,7,7,7,No,,2,not_run 7

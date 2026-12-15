@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from packlib import digest, suite_digest, SCHEMA
 
 PIN = 'a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6'
-MODULES = {'source': __name__, 'capabilities': 'capabilities', 'generation': 'generation', 'real_steps': 'generation',
+MODULES = {'source': __name__, 'desktop': 'desktop', 'installed': 'installed', 'capabilities': 'capabilities', 'generation': 'generation', 'real_steps': 'generation',
            'seam': 'generation', 'order': 'order', 'packaged': 'packaged', 'workflow': 'workflow',
            'verifier': 'workflow', 'toolchain': 'workflow'}
 
@@ -40,6 +40,11 @@ def main():
     parser.add_argument('--candidate-commit', required=True)
     parser.add_argument('--rightkit-commit', default=PIN)
     parser.add_argument("--native", action="store_true")
+    parser.add_argument("--interactive-windows", action="store_true", help="Permit one deliberate visible control on a disposable Windows desktop")
+    parser.add_argument("--disposable-product", type=lambda name: Path(name).resolve(strict=True),
+                        help="Opt in to packaging, native installation and QA on this disposable application checkout")
+    parser.add_argument("--product-commit", help="Exact selected app SHA, defaults to its matrix revision")
+    parser.add_argument("--product-config", default="right-release.config.mjs")
     parser.add_argument('--only', choices=MODULES)
     a = parser.parse_args()
     a.out.mkdir(parents=True)
@@ -77,7 +82,7 @@ def main():
             unavailable = reason
         for cid in selected.keys() - rows.keys():
             r.finish(cid, status, reason)
-    counts = {s: sum(row['status'] == s for row in rows.values()) for s in ('pass', 'blocked', 'fail')}
+    counts = {s: sum(row['status'] == s for row in rows.values()) for s in ('pass', 'blocked', 'fail', 'not_run')}
     result = 'fail' if errors or counts['fail'] else 'blocked' if counts['blocked'] else 'pass'
     report = dict(schema=SCHEMA, run_id='consumer-' + started.isoformat(), suite_digest=suite,
                   platform=dict(os=platform.system().lower(), arch=platform.machine()),

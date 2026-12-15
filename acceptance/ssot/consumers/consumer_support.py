@@ -13,6 +13,8 @@ class Journey:
     def __init__(self, args, name, cases, rows):
         self.root = args.rightkit
         self.native = args.native
+        self.interactive = args.interactive_windows
+        self.product, self.product_commit, self.product_config = args.disposable_product, args.product_commit, args.product_config
         self.gate = args.gate
         self.standard = args.standard
         self.commit = args.candidate_commit
@@ -35,6 +37,7 @@ class Journey:
         argv = list(map(str, argv))
         try:
             proc = subprocess.run(argv, cwd=cwd, env={**self.env, **(env or {})},
+                                  creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                                   timeout=timeout, capture_output=True, encoding='utf-8', errors='replace')
         except (OSError, subprocess.TimeoutExpired) as exc:
             self.record(dict(argv=argv, cwd=cwd, error=str(exc)))

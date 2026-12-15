@@ -29,6 +29,7 @@ def bindings(catalogue):
 
     for group in ('A02','A03','A04','A05','A06'):
         pair(group, f'EVID-{group}-P', f'EVID-{group}-N')
+    pair('A07','RK-INSTALLED-P','RK-INSTALLED-N')
     pair('A08', 'HIST-host-access-P', 'HIST-host-access-N')
     pair('B01', 'RK-PACK-P RK-ENTRY-P RK-INSTALL-P', 'RK-ENGINE-PIN-N')
     pair('B02', 'RK-GENERATE-P RK-GENERATE-STABLE-P RK-ROOT-STEPS-P RK-ROOT-SUITES-P RK-WORKFLOW-P RK-WORKFLOW-STABLE-P SEAM-04-valid-verifier',
@@ -114,6 +115,8 @@ def bindings(catalogue):
     pair('native-missing-command', '@L192', '@L192')
     pair('D08','HIST-trim-pin-P','HIST-trim-pin-N')
     pair('admission-after-observation-error','HIST-observation-P','HIST-observation-N')
+    pair('F04','HIST-owned-child-P','HIST-owned-child-N')
+    pair('windows-console','RK-CONSOLE-P','RK-CONSOLE-N')
     return result
 
 
@@ -127,6 +130,8 @@ def bind(catalogue):
                                       function='evaluate', test_ids=leaves,
                                       binding_scope='All explicitly listed assertions in one coordinated run.')
         case['assertion_ids'] = leaves
+        if cid in ('G-F04-P','G-F04-N'):
+            case['host_assertion_ids'] = {'windows':['RK-CONSOLE-P'] + (['RK-CONSOLE-N'] if cid.endswith('-N') else [])}
     counts = Counter(c['implementation']['status'] for c in by_id.values())
     catalogue['metadata'].update(executable_checkpoint_count=counts['implemented'],
                                  implementation_counts=dict(counts),
@@ -152,8 +157,13 @@ def evaluate(catalogue, results, host):
                                 scope='derived-control', gate_mocked=False, status='not_run', evidence=[],
                                 observed='Requires the specified host: ' + ', '.join(case['platforms']))
             continue
+        needed.extend(case.get('host_assertion_ids',{}).get(host,[]))
         verdict = derive_composite(needed, raw)
         results[cid] = dict(case_id=cid, polarity=case['polarity'], group_id=case['group_id'],
                             scope='derived-control', gate_mocked=False,
                             observed={k: v for k, v in verdict.items() if k != 'evidence'},
                             evidence=verdict['evidence'], status=verdict['status'])
+        if host == 'windows' and ('windows-interactive' in case['platforms'] or 'host_assertion_ids' in case):
+            witnesses = [i for i in needed if i.startswith('RK-CONSOLE-')]
+            results[cid]['interactive_host_witness'] = bool(witnesses) and all(
+                results.get(i,{}).get('interactive_host_witness') is True for i in witnesses)

@@ -5867,5 +5867,21 @@
    "TestACopyRestoredFromAHostedCacheKeepsItsFilesAndTheirTimes"
   ],
   "expect": "a restored copy of the same commit had files rewritten"
+ },
+ {
+  "name": "cancel-leaves-detached-shell",
+  "file": "proc_unix.go",
+  "changes": [
+   {
+    "old": "\tif finished || root <= 1 {",
+    "new": "\tif root > 0 || finished {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestCancellationEndsAChildInAnotherSession"
+  ],
+  "expect": "cancelled child still holds its lease outside the step group",
+  "why": "A cancelled alternate shell launched in another session survives a signal to the original process group."
  }
 ]

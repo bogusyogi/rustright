@@ -493,6 +493,7 @@ class Fixture:
                 log = self.r.out / (operation + ".log")
                 with log.open("wb") as stream:
                     proc = subprocess.Popen([self.bin, operation], cwd=self.repo,
+                                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                                             env={**self.r.env, **self.env}, stdout=stream,
                                             stderr=subprocess.STDOUT)
                 owned.append((proc, log))

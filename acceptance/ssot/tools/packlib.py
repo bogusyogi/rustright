@@ -26,6 +26,8 @@ def source_files(root):
             paths.extend(p for p in folder.rglob("*") if p.is_file()
                          and "__pycache__" not in p.parts
                          and p.suffix in {".py", ".json", ".go", ".mod", ".sum", ".toml", ".yaml", ".yml", ".mjs", ".js", ".cjs", ".rs", ".sh", ".ps1", ".cmd", ".c", ".h", ".patch"})
+    if (root / "Right-Suite-Delivery-Matrix.csv").is_file():
+        paths.append(root / "Right-Suite-Delivery-Matrix.csv")
     if (root / "tracker.template.html").is_file():
         paths.append(root / "tracker.template.html")
     return sorted(paths, key=lambda p: p.relative_to(root).as_posix())
@@ -309,6 +311,9 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
         origins = {}
         by_id = {r["case_id"]: r for r in rows}
         if report.get("synthetic_component_input_only") is not True:
+            interactive = any(r.get("interactive_host_witness") is True and r.get("status") == "pass" for r in rows)
+            if interactive != (report.get("interactive") is True) or (interactive and host != "windows"):
+                errors.append("PROOF: interactive desktop identity differs from terminal witnesses")
             errors.extend(identity_errors(report, evidence_root, by_id))
             if host not in {"windows","macos","linux"}:
                 errors.append("IDENTITY: unsupported coordinator host " + host)
@@ -326,6 +331,7 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
                 if case["polarity"] == "negative":
                     baseline = by_case[case["paired_case_id"]]
                     leaves = list(dict.fromkeys(baseline.get("assertion_ids", []) + leaves))
+                leaves.extend(case.get("host_assertion_ids",{}).get(host,[]))
                 if any(by_id.get(i, {}).get("status") != "pass" for i in leaves):
                     errors.append("PROOF: non-passing prerequisite for " + cid)
                 paths = {p for i in leaves for p in by_id.get(i, {}).get("evidence", [])}

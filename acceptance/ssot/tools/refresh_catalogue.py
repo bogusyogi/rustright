@@ -16,6 +16,7 @@ def main():
     subprocess.run([sys.executable, str(root / "catalogue/build_catalogue.py")], cwd=root, check=True)
     path = root / "catalogue/requirements.json"
     catalogue = json.loads(path.read_text(encoding="utf-8"))
+    sys.path.insert(0, str(root / "tools"))
     sys.path.insert(0, str(root / "catalogue"))
     sys.path.insert(0, str(root / "consumers"))
     from compose_registry import compose_registries
