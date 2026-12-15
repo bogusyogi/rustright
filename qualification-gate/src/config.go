@@ -83,6 +83,8 @@ type Workspace struct {
 	Build   []Step           `json:"build"`
 	Package []Step           `json:"package"`
 	Tests   []Step           `json:"tests"`
+	// DeclaredTests counts the tests listed for any system; Tests keeps only this system's.
+	DeclaredTests int `json:"-"`
 }
 
 func (w *Workspace) steps(class string) []Step {
@@ -511,6 +513,7 @@ func parseConfig(text, name string) (*Config, error) {
 			Package:  parseSteps(item["package"], where+".package", &problems),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
 		ws := &cfg.Workspaces[len(cfg.Workspaces)-1]
+		ws.DeclaredTests = len(listOf(item["tests"]))
 		if kind == "go" && len(ws.Build) > 0 {
 			step := ws.Build[0]
 			if len(ws.Build) != 1 || step.Cmd != "go build ." || len(step.Outputs) != 1 || !filepath.IsLocal(step.Outputs[0]) ||

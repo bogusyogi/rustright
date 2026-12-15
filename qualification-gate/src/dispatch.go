@@ -200,8 +200,10 @@ func ciStartable(repo, sha string) string {
 	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
 	}
-	if _, why := workflowBound(text); why != "" {
+	if bound, why := workflowBound(text); why != "" {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
+	} else if bound > 60 {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: workflow critical path is %d minutes, over the 60-minute request limit", wf, bound)
 	}
 	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
@@ -294,7 +296,10 @@ func workflowBound(text string) (int, string) {
 	for _, name := range names {
 		bound = max(bound, longest(name, 0))
 	}
-	return bound, either(len(names) == 0, "it has no jobs", "")
+	if len(names) == 0 {
+		return bound, "it has no jobs"
+	}
+	return bound, ""
 }
 
 // ciRefused is the reply for a `--to ci` request whose CI could not be started, or nil. CI qualifies the whole

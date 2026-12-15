@@ -8,15 +8,124 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"time"
 
+	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 )
+
+var (
+	hostLibraryNames = []*regexp.Regexp{ // the first is unconditional; the second is a Unix pkg-config probe
+		regexp.MustCompile("The system library `([^`]+)` required by crate"),
+		regexp.MustCompile(`pkg_config::.*probe\("([^"]+)"\)`),
+	}
+	systemDepsHeader = regexp.MustCompile(`^\[package\.metadata\.system-deps\.(?:"([^"]+)"|'([^']+)'|([^\].\s"']+))[^\]]*\]`)
+	optionalTrue     = regexp.MustCompile(`^optional\s*=\s*true\b`)
+)
+
+// systemDepsNames lists the libraries a manifest's system-deps tables require; an optional table is not required.
+func systemDepsNames(manifest string) []string {
+	var names []string
+	name, optional := "", false
+	flush := func() {
+		if name != "" && !optional {
+			names = append(names, name)
+		}
+		name, optional = "", false
+	}
+	for _, line := range strings.Split(manifest, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			flush()
+			if m := systemDepsHeader.FindStringSubmatch(line); m != nil {
+				name = m[1] + m[2] + m[3]
+			}
+		} else if optionalTrue.MatchString(line) {
+			optional = true
+		}
+	}
+	flush()
+	return names
+}
+
+// vendoredByDefault is true when the crate's default features build the library itself.
+func vendoredByDefault(manifest string) bool {
+	in := false
+	for _, line := range strings.Split(manifest, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			in = line == "[features]"
+		} else if in && strings.HasPrefix(line, "default") && (strings.Contains(line, "vendored") || strings.Contains(line, "bundled")) {
+			return true
+		}
+	}
+	return false
+}
+
+// missingHostLibrary reads, without compiling, the committed files of every sys crate in the selected
+// workspaces and answers the first system library they name that pkg-config cannot find on this machine.
+func missingHostLibrary(repo, sha string, cfg *Config, wanted map[string]bool) (lib, crate string) {
+	// Without pkg-config on Windows only the unconditional diagnostic names a library the build needs.
+	_, noPkg := exec.LookPath("pkg-config")
+	unconditionalOnly := runtime.GOOS == "windows" && noPkg != nil
+	missing := func(l string) bool {
+		return l != "" && !strings.HasPrefix(l, "-") && !strings.ContainsAny(l, " \t\r\n") &&
+			exec.Command("pkg-config", "--exists", l).Run() != nil
+	}
+	for i := range cfg.Workspaces {
+		ws := &cfg.Workspaces[i]
+		if ws.Kind == "node" || ws.Kind == "go" || len(wanted) > 0 && !wanted[ws.ID] {
+			continue
+		}
+		files, err := lsFiles(repo, sha, []string{ws.Dir})
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if path.Base(f[0]) != "Cargo.toml" {
+				continue
+			}
+			dir := path.Dir(f[0])
+			manifest, _ := readCommitFile(repo, sha, f[0])
+			name := path.Base(dir)
+			if !strings.HasSuffix(name, "-sys") && !strings.HasSuffix(name, "_sys") && !strings.Contains(manifest, "[package.metadata.system-deps") {
+				continue
+			}
+			if vendoredByDefault(manifest) {
+				continue
+			}
+			script, _ := readCommitFile(repo, sha, path.Join(dir, "build.rs"))
+			for _, text := range []string{manifest, script} {
+				for n, re := range hostLibraryNames {
+					if unconditionalOnly && n > 0 {
+						continue
+					}
+					for _, m := range re.FindAllStringSubmatch(text, -1) {
+						if missing(m[1]) {
+							return m[1], name
+						}
+					}
+				}
+			}
+			if !unconditionalOnly {
+				for _, l := range systemDepsNames(manifest) {
+					if missing(l) {
+						return l, name
+					}
+				}
+			}
+		}
+	}
+	return "", ""
+}
 
 type planStep struct {
 	Name    string
@@ -32,6 +141,36 @@ type planStep struct {
 	Why     string
 }
 
+// workspaceTagsDigest keys a workspace on the repository's tags only when it reads them.
+func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
+	mentions := func(text string) bool {
+		return strings.Contains(text, "packed-refs") || strings.Contains(text, "refs/tags")
+	}
+	readsTags := func(text string) bool {
+		return mentions(text) || strings.Contains(text, "git describe") || strings.Contains(text, "git tag") ||
+			strings.Contains(text, `"git"`) && (strings.Contains(text, `"describe"`) || strings.Contains(text, `"tag"`))
+	}
+	reads := false
+	for _, steps := range [][]Step{ws.B, ws.Build, ws.Package, ws.Tests} {
+		for _, st := range steps {
+			reads = reads || readsTags(st.Cmd)
+		}
+	}
+	files, _ := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
+	for _, f := range files {
+		if reads || filepath.Base(f[0]) != "build.rs" {
+			continue
+		}
+		text, _ := readCommitFile(repo, sha, f[0])
+		reads = readsTags(text)
+	}
+	if !reads {
+		return ""
+	}
+	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	return sha256Hex([]byte("tags:" + tags))
+}
+
 // Plan only necessary steps; output content and target-local markers validate reuse.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
 	// A step that declares its own reads is keyed on them, not the workspace's
@@ -42,7 +181,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	if err != nil {
 		return nil, err
 	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx, Tags: workspaceTagsDigest(repo, sha, ws)}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
@@ -544,6 +683,17 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 		out["error"] = "unknown workspace: " + strings.Join(unknown, ", ")
 		return out
 	}
+	if stageIndex(to) >= stageIndex("build") { // only the stages that run tests need one for this system
+		for i := range cfg.Workspaces {
+			ws := &cfg.Workspaces[i]
+			if (len(wanted) == 0 || wanted[ws.ID]) && ws.DeclaredTests > 0 && len(ws.Tests) == 0 {
+				out["status"] = "error"
+				out["error"] = fmt.Sprintf("workspace %q has no tests for %s", ws.ID, strings.Replace(runtime.GOOS, "darwin", "macos", 1))
+				out["jobs"] = []M{}
+				return out
+			}
+		}
+	}
 	stop := func(what string, err error) M {
 		out["status"] = "error"
 		out["error"] = fmt.Sprintf("%s: %v", what, err)
@@ -581,16 +731,22 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 	if err := cfg.checkContext(to, only); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
+	// Run compile-free Class A checks even when a later compile/package step lacks a program on this machine (L105),
+	// so static check failures and missing step programs are named together in one answer while zero build steps run.
+	var missingErr string
 	if missing := cfg.missingPrograms(to, only); len(missing) > 0 {
-		out["status"] = "error"
-		out["error"] = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
-		return out
+		missingErr = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
 	}
 	classA, err := classARun(repo, sha, cfg, rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return stop("could not move the check copy to the commit", err)
 	}
 	out["class_a"] = classA
+	if missingErr != "" {
+		out["status"] = "error"
+		out["error"] = missingErr
+		return out
+	}
 	tree, err := treeOf(repo, sha)
 	if err != nil {
 		return stop("could not bind Class A to the tree", err)
@@ -603,6 +759,13 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 	if classA["status"] != "pass" {
 		out["status"] = "class-a-failed"
 		return out
+	}
+	if stageIndex(to) >= 1 {
+		if lib, crate := missingHostLibrary(repo, sha, cfg, wanted); lib != "" {
+			out["status"], out["outcome"], out["jobs"] = "error", "infrastructure", []M{}
+			out["error"] = fmt.Sprintf("missing host system library %q required by %s", lib, crate)
+			return out
+		}
 	}
 	if dispatch && to != "check" {
 		if _, why := remoteSource(repo, sha); why != "" {

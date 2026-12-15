@@ -16,9 +16,9 @@ import (
 
 // Tests of failures the engine still has (FINDINGS): each is the faithful test of its row and fails today.
 
-// ssot2ReplayATagsBuildScript is core's build script: it names the repository's literal HEAD and refs/tags by path,
-// as build scripts that stamp a version do.
-const ssot2ReplayATagsBuildScript = "fn main() {\n    println!(\"cargo:rerun-if-changed=../.git/HEAD\");\n    println!(\"cargo:rerun-if-changed=../.git/refs/tags\");\n}\n"
+// ssot2ReplayATagsBuildScript is core's build script: it names the repository's literal refs/tags by path,
+// as build scripts that watch tag refs do (isolating refs/tags from .git/HEAD, which moves on every commit; A2).
+const ssot2ReplayATagsBuildScript = "fn main() {\n    println!(\"cargo:rerun-if-changed=../.git/refs/tags\");\n}\n"
 
 // L121 (first half): the gate's copy has the Git layout a build script that names .git/HEAD and .git/refs/tags by
 // path expects, so real Cargo reruns that script when the commit or the tags change, and not on a build of the same

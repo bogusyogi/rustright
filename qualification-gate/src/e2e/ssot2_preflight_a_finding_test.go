@@ -8,6 +8,8 @@ package e2e_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -66,5 +68,19 @@ func TestL105AMissingProgramAndAFailingCheckAreNamedInOneAnswer(t *testing.T) {
 	if code == 0 || !strings.Contains(said, "gate-missing-tsc") || !strings.Contains(said, "docs") {
 		t.Fatalf("a missing program and a failing check in one request, exit %d, answered: %v (one kind hides the other until the first is fixed)", code, reply)
 	}
-	ssotPreflightANothingRan(t, b, "a request with a missing program and a failing check")
+	// Owner ruling A1 (15 Dec 2026): compile-free Class A checks run so both problems are named in one answer,
+	// while zero compile/build/package/test steps or jobs run and no Class A verdict is persisted.
+	if steps := b.ledgerEvents("step"); len(steps) != 0 {
+		t.Fatalf("a request with a missing program and a failing check: a build step ran: %v", steps)
+	}
+	for _, folder := range []string{"queue", "jobs", "state/running", "state/testing"} {
+		if left, _ := os.ReadDir(filepath.Join(b.home, filepath.FromSlash(folder))); len(left) != 0 {
+			t.Fatalf("a request with a missing program and a failing check: %s is not empty: %d entries", folder, len(left))
+		}
+	}
+	for _, pat := range []string{"verdicts/*/*.json", "verdicts/*/*/*.json"} {
+		if found, _ := filepath.Glob(filepath.Join(b.home, filepath.FromSlash(pat))); len(found) != 0 {
+			t.Fatalf("a request with a missing program and a failing check: a Class A verdict was written: %v", found)
+		}
+	}
 }

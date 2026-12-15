@@ -107,7 +107,7 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 			return []M{{"status": "fail", "reason": err.Error()}}
 		}
 	}
-	if standinPath() == "" || slices.ContainsFunc(nativeTools, func(name string) bool { return !isFile(filepath.Join(nativeDir(), name+exeSuffix)) }) {
+	if standinPath() == "" || slices.ContainsFunc(allNativeTools(), func(name string) bool { return !isFile(filepath.Join(nativeDir(), name+exeSuffix)) }) {
 		return []M{{"status": "fail", "reason": "Go QA needs the installed compiler guards to reject hidden product builds; run gate standin install (copies the prebuilt gate only, no Rust toolchain or compilation)"}}
 	}
 	src := p("builds", rkey, "goqa", run)

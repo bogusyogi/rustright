@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -363,10 +364,46 @@ func normalizeTo(to string) (string, bool, bool) {
 	return to, false, stageIndex(to) >= 0
 }
 
+// reportStaleConfig reads the repository's step list, read-only, so a request with a bad flag
+// also names what is wrong with the step list. Nothing runs and no job is made.
+func reportStaleConfig(args []string) {
+	path := "."
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "--") && a != "--" {
+			if !strings.Contains(a, "=") && slices.Contains([]string{"--to", "--commit", "--workspace", "--timeout"}, a) {
+				i++
+			}
+			continue
+		}
+		path = a
+		break
+	}
+	repo, err := toplevel(path)
+	if err != nil {
+		return
+	}
+	sha, err := headOf(repo)
+	if err != nil {
+		return
+	}
+	if _, _, err := resolveConfig(repo, sha); err != nil {
+		if bad, ok := err.(*ConfigError); ok {
+			for _, problem := range bad.Problems {
+				eprint(problem)
+			}
+		}
+	}
+}
+
 func cmdRun(args []string) int {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
 		eprint("usage: gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
+		if err != nil {
+			eprint(err.Error())
+		}
+		reportStaleConfig(args)
 		return exitUsage
 	}
 	execTo, wantCI, ok := normalizeTo(a.one("to", "check"))
@@ -517,6 +554,10 @@ func cmdStatus(args []string) int {
 	}
 	fmt.Printf("gate service: %s   broker: %s\n", up("gate"), up("broker"))
 	for _, job := range running {
+		if truthy(job["_unreadable"]) {
+			fmt.Printf("running: job %s  (record unreadable)\n", str(job, "id"))
+			continue
+		}
 		fmt.Printf("running: job %s  workspace %s  commit %s\n", str(job, "id"), str(job, "workspace"), short(job["commit"]))
 	}
 	fmt.Printf("queued: %d\n", len(queued))
@@ -605,7 +646,7 @@ func cmdCancel(args []string) int {
 		fmt.Printf("job %s is not queued or running; nothing to cancel\n", id)
 		return exitFailed
 	}
-	_ = os.WriteFile(p("jobs", id, "cancel"), nil, 0o644)
+	_ = os.WriteFile(p("jobs", id, "cancel"), []byte(fmt.Sprintf("pid=%d\n", os.Getpid())), 0o644)
 	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		if result := readJSON(p("jobs", id, "result.json")); result != nil {
 			if str(result, "status") == "cancelled" {

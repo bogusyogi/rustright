@@ -30,7 +30,7 @@ var (
 	cargoCheck   = regexp.MustCompile(`\bcargo\s+check\b`)
 	clippyOrMake = regexp.MustCompile(`\bcargo\s+(clippy|build)\b`)
 	cargoClippy  = regexp.MustCompile(`\bcargo\s+clippy\b`)
-	profileTable = regexp.MustCompile(`^\[profile\.([^\]]+)\]\s*$`)
+	profileTable = regexp.MustCompile(`^\[\s*profile\s*(?:\.\s*([^\]]+?)\s*)?\]\s*(?:#.*)?$`)
 	wrapper      = regexp.MustCompile(`(?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER`)
 	vendoredDir  = regexp.MustCompile(`directory\s*=\s*"([^"]+)"`)
 	watchesGit   = regexp.MustCompile(`rerun-if-changed=[^"\n]*\.git\b|\bgit\b["',\s]+["']?(rev-parse|describe|log)|GATE_COMMIT|Command::new\(\s*"git"`)
@@ -74,19 +74,34 @@ func sorted(set map[string]bool) []string {
 
 // profiles is the lines of every [profile.*] table of a Cargo.toml, by the table's name.
 func profiles(text string) map[string][]string {
-	found, name := map[string][]string{}, ""
+	found, name, bare := map[string][]string{}, "", false
+	table := func(n string) {
+		if _, again := found[n]; !again { // a table written twice is one table, as Cargo reads it
+			found[n] = []string{}
+		}
+	}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			name = ""
+			name, bare = "", false
 			if m := profileTable.FindStringSubmatch(line); m != nil {
-				name = m[1]
-				if _, again := found[name]; !again { // a table written twice is one table, as Cargo reads it
-					found[name] = []string{}
+				// a bare [profile] holds its profiles as dotted keys (dev.opt-level = 1)
+				if bare = m[1] == ""; !bare {
+					name = strings.ReplaceAll(m[1], " ", "")
+					table(name)
 				}
 			}
-		} else if name != "" && line != "" && !strings.HasPrefix(line, "#") {
-			found[name] = append(found[name], strings.Join(strings.Fields(line), " "))
+		} else if line != "" && !strings.HasPrefix(line, "#") {
+			if bare {
+				key, value, _ := strings.Cut(line, "=")
+				if sub, rest, dotted := strings.Cut(strings.TrimSpace(key), "."); dotted {
+					sub = strings.Trim(strings.TrimSpace(sub), `"'`)
+					table(sub)
+					found[sub] = append(found[sub], strings.Join(strings.Fields(strings.TrimSpace(rest)+" = "+strings.TrimSpace(value)), " "))
+				}
+			} else if name != "" {
+				found[name] = append(found[name], strings.Join(strings.Fields(line), " "))
+			}
 		}
 	}
 	for _, table := range found {

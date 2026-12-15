@@ -177,7 +177,8 @@ func TestScopeSize(t *testing.T) {
 	// 9677 for cancellation while waiting for trim, timing retention, escaped dep-info and Go QA reuse.
 	// 14 December: preflight-only CI dispatch and mandatory outcomes for output-free work, including direct Go QA.
 	// Same owner request: explicit Node capability, prebuilt source checks and compile-free native/Go guards.
-	const limit = 10450
+	// 15 December (OD-16 / A3): raised from 10450 to 11200 after fixing the 23 SSOT open-failure findings.
+	const limit = 11200
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -25,6 +26,10 @@ var (
 	notScripts   = regexp.MustCompile(`(^|/)docs/|\.test\.[a-z]+$|_test\.[a-z]+$|(^|/)tests?/`)
 	memberList   = regexp.MustCompile(`(?s)\bmembers\s*=\s*\[(.*?)\]`)
 	quoted       = regexp.MustCompile(`"([^"]+)"`)
+	packageName  = regexp.MustCompile(`(?m)^\s*name\s*=\s*"([^"]+)"`)
+	cargoScope   = regexp.MustCompile(`(?:^|\s)(?:-p|--package)(?:=|\s+)([^\s=]+)`)
+	cargoAll     = regexp.MustCompile(`(?:^|\s)--(?:workspace|all)(?:\s|$)`)
+	cargoSplit   = regexp.MustCompile(`&&|\|\||[;|\n]`)
 	// Set by Cargo for every compile and build script, or given to every step by the gate (run.go, machineEnv);
 	// GATE_COMMIT is B1's.
 	cargoSets    = regexp.MustCompile(`^(CARGO|CARGO_.*|OUT_DIR|TARGET|HOST|NUM_JOBS|OPT_LEVEL|DEBUG|PROFILE|RUSTC|RUSTC_.*|RUSTDOC|DEP_.*|DOCS_RS|GATE_COMMIT)$`)
@@ -51,6 +56,143 @@ func owner(f string, files map[string]bool) string {
 			return "-"
 		}
 	}
+}
+
+// tomlText reads a manifest as Cargo does: comments dropped, literal strings written as the double-quoted ones, and a
+// quoted "path" key as path. Quotes are tracked, so a # or an apostrophe inside a string is left alone.
+func tomlText(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		switch c := text[i]; {
+		case c == '#':
+			for i < len(text) && text[i] != '\n' {
+				i++
+			}
+		case strings.HasPrefix(text[i:], `"""`) || strings.HasPrefix(text[i:], `'''`):
+			q := text[i : i+3]
+			end := strings.Index(text[i+3:], q)
+			if end < 0 {
+				end = len(text) - i - 3
+			}
+			out.WriteString(text[i : i+3+end])
+			i += 3 + end
+			if i < len(text) {
+				out.WriteString(q)
+				i += 3
+			}
+		case c == '"':
+			j := i + 1
+			for j < len(text) && text[j] != '"' && text[j] != '\n' {
+				if text[j] == '\\' && j+1 < len(text) {
+					j++
+				}
+				j++
+			}
+			end := min(j+1, len(text))
+			if text[i:end] == `"path"` && strings.HasPrefix(strings.TrimLeft(text[end:], " \t"), "=") {
+				out.WriteString("path")
+			} else {
+				out.WriteString(text[i:end])
+			}
+			i = end
+		case c == '\'':
+			j := i + 1
+			for j < len(text) && text[j] != '\'' && text[j] != '\n' {
+				j++
+			}
+			out.WriteString(`"` + strings.ReplaceAll(text[i+1:j], `"`, `\"`) + `"`)
+			i = min(j+1, len(text))
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String()
+}
+
+// cargoGlobalValued are Cargo's options before the subcommand that take their value as the next argument.
+var cargoGlobalValued = []string{"-C", "-Z", "--color", "--config", "--explain", "--manifest-path", "--target-dir"}
+
+// cargoBuilds is whether a command part runs Cargo with a subcommand that compiles, runs, lints, tests or packages.
+func cargoBuilds(part string) bool {
+	words := strings.Fields(part)
+	for i, w := range words {
+		if strings.TrimSuffix(path.Base(w), ".exe") != "cargo" {
+			continue
+		}
+		for j := i + 1; j < len(words); j++ {
+			switch a := words[j]; {
+			case strings.HasPrefix(a, "+"):
+			case slices.Contains(cargoGlobalValued, a):
+				j++
+			case strings.HasPrefix(a, "-"):
+			default:
+				return slices.Contains(strings.Fields("build run test check clippy bench doc install rustc package publish fix"), a)
+			}
+		}
+	}
+	return false
+}
+
+// onlyPackages is the packages every Cargo build, run, lint, test or package command of a workspace names with -p or
+// --package, or nil when any such command is unscoped (or takes --workspace or --all), or there is none.
+func onlyPackages(commands []string) (names []string) {
+	for _, command := range commands {
+		for _, part := range cargoSplit.Split(command, -1) {
+			if !cargoBuilds(part) {
+				continue
+			}
+			scoped := cargoScope.FindAllStringSubmatch(part, -1)
+			if cargoAll.MatchString(part) || len(scoped) == 0 {
+				return nil
+			}
+			for _, m := range scoped {
+				names = append(names, m[1])
+			}
+		}
+	}
+	return names
+}
+
+// memberDirs is the folders of the members a workspace manifest lists, globs expanded against the committed files.
+func memberDirs(crate, text string, files map[string]bool) (dirs []string) {
+	if m := memberList.FindStringSubmatch(tomlText(text)); m != nil {
+		for _, pattern := range quoted.FindAllStringSubmatch(m[1], -1) {
+			for _, f := range sorted(files) {
+				if ok, _ := path.Match(path.Join(crate, pattern[1], "Cargo.toml"), f); ok {
+					dirs = append(dirs, path.Dir(f))
+				}
+			}
+		}
+	}
+	return dirs
+}
+
+// scopedMembers is the member folders of a workspace root that its commands name by package, or nil when they do not
+// all name one or a name is no member (then every member is compiled).
+func scopedMembers(crate, text string, commands []string, files map[string]bool, read func(string) string) []string {
+	names := onlyPackages(commands)
+	if names == nil {
+		return nil
+	}
+	byName := map[string]string{}
+	for _, dir := range memberDirs(crate, text, files) {
+		manifest := tomlText(read(path.Join(dir, "Cargo.toml")))
+		if _, pkg, ok := strings.Cut(manifest, "[package]"); ok {
+			if m := packageName.FindStringSubmatch(pkg); m != nil {
+				byName[m[1]] = dir
+			}
+		}
+	}
+	var dirs []string
+	for _, name := range names {
+		dir, ok := byName[name]
+		if !ok {
+			return nil
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs
 }
 
 func coveredBy(p string, reads []string) bool {
@@ -164,7 +306,11 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 					say("S1", "workspace %s compiles %s, and its 'reads' do not name it", ws.ID, n)
 				}
 			}
-			if m := memberList.FindStringSubmatch(text); m != nil {
+			if only := scopedMembers(crate, text, commands, files, read); only != nil && crate == path.Dir(path.Join(dir, "Cargo.toml")) {
+				for _, member := range only { // every command names its packages: only those members, and what they reach
+					visit(member)
+				}
+			} else if m := memberList.FindStringSubmatch(tomlText(text)); m != nil {
 				for _, pattern := range quoted.FindAllStringSubmatch(m[1], -1) {
 					for f := range files {
 						if ok, _ := path.Match(path.Join(crate, pattern[1], "Cargo.toml"), f); ok {
@@ -173,7 +319,7 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 					}
 				}
 			}
-			for _, m := range pathValue.FindAllStringSubmatch(text, -1) {
+			for _, m := range pathValue.FindAllStringSubmatch(tomlText(text), -1) {
 				if strings.HasSuffix(m[1], ".rs") { // a target's source, inside the crate
 					continue
 				}

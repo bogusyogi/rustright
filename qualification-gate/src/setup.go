@@ -135,7 +135,13 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			}
 			outputs := setupOutputs(cwd, step.Outputs)
 			if problem == "" && len(outputs) != len(step.Outputs) {
-				problem = "setup did not produce every declared output, or an output could not be read"
+				missing := []string{}
+				for _, rel := range step.Outputs {
+					if _, ok := outputs[rel]; !ok {
+						missing = append(missing, rel)
+					}
+				}
+				problem = "setup did not produce every declared output, or an output could not be read: " + strings.Join(missing, ", ")
 			}
 			if problem == "" {
 				made := []string{}

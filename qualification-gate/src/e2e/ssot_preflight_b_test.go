@@ -421,13 +421,13 @@ func TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns(t *test
 	}
 	b.write("app/a.txt", "2\n")
 	b.commit("the next commit")
-	ran := len(b.ledgerEvents(""))
+	ran := len(b.ledgerEvents("step"))
 	code, reply = b.runJSON("package")
 	b.stopServices()
-	if code == 0 || reply["status"] != "error" || !strings.Contains(fmt.Sprint(reply["error"]), "nothing ran: programs the steps need are not on this machine: gate-ssot-unzip") || len(b.ledgerEvents("")) != ran {
-		t.Fatalf("a package whose extractor is gone: %d %v; ran %d more events", code, reply, len(b.ledgerEvents(""))-ran)
+	if code == 0 || reply["status"] != "error" || !strings.Contains(fmt.Sprint(reply["error"]), "nothing ran: programs the steps need are not on this machine: gate-ssot-unzip") || len(b.ledgerEvents("step")) != ran {
+		t.Fatalf("a package whose extractor is gone: %d %v; ran %d more step events", code, reply, len(b.ledgerEvents("step"))-ran)
 	}
-	if code, out, errOut := b.gate("ci", b.repo, "--to", "package"); code == 0 || !strings.Contains(out, "gate-ssot-unzip") || len(b.ledgerEvents("")) != ran {
+	if code, out, errOut := b.gate("ci", b.repo, "--to", "package"); code == 0 || !strings.Contains(out, "gate-ssot-unzip") || len(b.ledgerEvents("step")) != ran {
 		t.Fatalf("plain gate ci --to package: %d\n%s%s", code, out, errOut)
 	}
 	if code, out, _ := b.gate("doctor", b.repo); code == 0 || !strings.Contains(out, "missing: gate-ssot-unzip") {

@@ -236,7 +236,7 @@ func ensureCompilerGuards() error {
 	}
 	intact := fileDigest(standinInstalled()) == want && fileDigest(gotoolInstalled()) == want
 	base, _ := os.Stat(standinInstalled())
-	for _, name := range nativeTools {
+	for _, name := range allNativeTools() {
 		file := filepath.Join(nativeDir(), name+exeSuffix)
 		info, err := os.Stat(file)
 		intact = intact && err == nil && (base != nil && os.SameFile(base, info) || fileDigest(file) == want)

@@ -13,9 +13,11 @@ import (
 
 var nativeTools = []string{"xcodebuild", "gradle", "cmake", "cc", "c++", "gcc", "g++", "clang", "clang++", "cl", "msbuild", "swift", "swiftc", "go", "rustc", "node"}
 
+func allNativeTools() []string { return append(slices.Clone(nativeTools), "cargo") }
+
 func nativeDir() string { return p("bin", "native") }
 
-func isNativeTool(name string) bool { return slices.Contains(nativeTools, name) }
+func isNativeTool(name string) bool { return slices.Contains(allNativeTools(), name) }
 
 // Guard Go on PATH too. Direct go tool compile skips GOFLAGS=-toolexec.
 func goReadOnly(args []string) bool {
@@ -71,6 +73,9 @@ func nativeMain(name string, args []string) int {
 	if name == "node" {
 		return nodeMain(real, args)
 	}
+	if name == "cargo" {
+		return cargoMain(real, args)
+	}
 	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ") || name == "go" && goReadOnly(args)
 	if name == "rustc" {
 		_, compile := compileAsked(expanded(args))
@@ -87,6 +92,36 @@ func nativeMain(name string, args []string) int {
 		}
 	}
 	return passThrough("gate: "+name+":", real, args)
+}
+
+// cargoMain holds a script's Cargo to the policy a step line is held to: it neither cleans the build folder nor
+// chooses its own --target-dir. Everything else passes through; gate-rustc admits the compile and the profile.
+func cargoMain(real string, args []string) int {
+	sub := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "--target-dir" || strings.HasPrefix(a, "--target-dir=") {
+			recordRefusal("cargo must not choose --target-dir")
+			fmt.Fprintln(os.Stderr, "gate: refused: step must not choose --target-dir")
+			return 1
+		}
+		if sub == "" && slices.Contains([]string{"-C", "-Z", "--color", "--config", "--explain", "--manifest-path"}, a) {
+			i++ // its value is not the subcommand
+			continue
+		}
+		if sub == "" && !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+") {
+			sub = a
+		}
+	}
+	if sub == "clean" {
+		recordRefusal("cargo must not clean")
+		fmt.Fprintln(os.Stderr, "gate: refused: step must not clean the build folder")
+		return 1
+	}
+	return passThrough("gate: cargo:", real, args)
 }
 
 // realTool is the first program of that name on PATH that is not a stand-in,
@@ -114,7 +149,7 @@ func installNative() error {
 	if err := os.MkdirAll(nativeDir(), 0o755); err != nil {
 		return err
 	}
-	for _, tool := range nativeTools {
+	for _, tool := range allNativeTools() {
 		dest := filepath.Join(nativeDir(), tool+exeSuffix)
 		remove(dest)
 		if os.Link(standinInstalled(), dest) != nil {

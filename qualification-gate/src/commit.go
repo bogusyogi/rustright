@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Variables that would point git at some other repository. The gate's own
@@ -371,7 +372,7 @@ func linkGit(repo, sha, dest, indexFile string) {
 	}
 	gitDir := filepath.Join(dest, ".git") // a folder, as in a clone: build scripts name .git/HEAD
 	_ = os.Remove(gitDir)                 // the link file an earlier gate wrote; a folder with files in it stays
-	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs")} {
+	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs", "tags")} {
 		if os.MkdirAll(dir, 0o755) != nil {
 			return
 		}
@@ -383,7 +384,12 @@ func linkGit(repo, sha, dest, indexFile string) {
 	}
 	write(filepath.Join(gitDir, "HEAD"), sha+"\n")
 	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	changed := readText(filepath.Join(gitDir, "packed-refs")) != tags // build scripts naming packed-refs or refs/tags rerun only when the tags change
 	write(filepath.Join(gitDir, "packed-refs"), tags)
+	if changed {
+		now := time.Now()
+		_ = os.Chtimes(filepath.Join(gitDir, "refs", "tags"), now, now)
+	}
 	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n")
 	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
 	write(filepath.Join(gitDir, "index"), readText(indexFile))

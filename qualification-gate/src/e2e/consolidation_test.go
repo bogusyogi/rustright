@@ -380,7 +380,7 @@ func TestConsolidationAProgramTheMachineLacksIsNamedBeforeAnythingRuns(t *testin
 	b.commit("a package step whose program is not here")
 	b.startServices()
 	code, reply := b.runJSON("package")
-	if code == 0 || !strings.Contains(fmt.Sprint(reply["error"]), "gate-no-such-packager") || len(b.ledgerEvents("")) != 0 {
+	if code == 0 || !strings.Contains(fmt.Sprint(reply["error"]), "gate-no-such-packager") || strings.Contains(stepLabels(b), "main-b") || len(ssotPreflightAJobFolders(b)) != 0 {
 		t.Fatalf("a request that needs a missing program: %d %v; ran: %v", code, reply, b.ledgerEvents(""))
 	}
 	if _, reply := b.runJSON("b"); reply["status"] == "error" {

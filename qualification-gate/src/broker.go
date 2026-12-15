@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -381,6 +382,24 @@ func cargoRoots(repo, sha, src, dir string) []string {
 	return roots
 }
 
+// clearOutputs removes declared outputs from the target, refusing any path that leaves it through a link.
+func clearOutputs(target string, outputs []string) error {
+	for _, rel := range outputs {
+		clean := path.Clean(filepath.ToSlash(rel))
+		if clean == "." || clean == "" || clean == ".." || strings.HasPrefix(clean, "../") {
+			return fmt.Errorf("declared output is not inside target: %s", rel)
+		}
+		out := filepath.Join(target, filepath.FromSlash(clean))
+		if actual, err := filepath.EvalSymlinks(out); err == nil && actual != filepath.Join(realPath(target), filepath.FromSlash(clean)) {
+			return fmt.Errorf("declared output traverses a symbolic link: %s", rel)
+		}
+		if err := os.RemoveAll(out); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // copyOutputs stages declared outputs and atomically swaps them into place.
 func copyOutputs(target string, step planStep) string {
 	if len(step.Outputs) == 0 {
@@ -534,16 +553,17 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	base := p("builds", rkey)
 	src := filepath.Join(base, "src")
 	target := outputsDir(rkey, wsID)
+	// Take the trim lock before marking the folder in use, including jobs started during trim (9c854ca, 1.4).
+	// Matches trim.go's lock order (workspace retention before shared build retention).
+	if why := markWorkspaceUsed(job, base, target); why != "" {
+		return refuse(why)
+	}
 	if ws.Kind != "node" && ws.Kind != "go" {
 		pin, why := pinSharedBuild(job)
 		if why != "" {
 			return refuse(why)
 		}
 		defer pin.release()
-	}
-	// Take the trim lock before marking the folder in use, including jobs started during trim (9c854ca, 1.4).
-	if why := markWorkspaceUsed(job, base, target); why != "" {
-		return refuse(why)
 	}
 	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
 	// copy's git folder: what reads either rebuilds, and the audit expects it.
@@ -877,7 +897,17 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				argv = []string{"go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", dest, "."}
 				entry["argv"] = argv
 			}
+			if step.Class == "package" { // an earlier archive must not stand in for one this step fails to write
+				if err := clearOutputs(target, step.Outputs); err != nil {
+					entry["status"], entry["reason"], failed = "fail", err.Error(), true
+					report = append(report, entry)
+					continue
+				}
+			}
+			activePath := p("jobs", str(job, "id"), "active.json")
+			_ = writeJSON(activePath, M{"name": step.Name, "cmd": step.Cmd, "key": step.Key, "log": logPath})
 			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), bindStep(lease, bound, notePid), argv...)
+			remove(activePath)
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
 			problem := ""
@@ -1029,11 +1059,72 @@ func finishJob(job M, result M, started any) bool {
 	if rkey, vd := str(job, "repo_key"), str(job, "class_a_sha256"); rkey != "" && vd != "" {
 		result["class_a_verdict"] = p("verdicts", rkey, str(job, "commit"), vd+".json")
 	}
-	result["ended"] = now()
+	ended := now()
+	result["ended"] = ended
 	result["gate_commit"] = gateCommit()
+	addTiming(job, result, ended)
+	keepInterruptedStep(id, result)
+	if str(result, "status") == "cancelled" {
+		if pid, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(readText(p("jobs", id, "cancel")), "pid="))); err == nil {
+			result["cancelled_by_pid"] = pid
+		}
+	}
+	readyMu.Lock()
+	delete(readyAt, id)
+	readyMu.Unlock()
 	written := writeJSON(p("jobs", id, "result.json"), result) == nil
 	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
 	return written
+}
+
+// addTiming divides a job's time: queue wait (necessary), ready-but-idle time, and what no step accounts for.
+func addTiming(job, result M, ended float64) {
+	queued, idle := 0.0, 0.0
+	if created, ok := num(job, "created"); ok {
+		if started, ok := num(result, "started"); ok {
+			if ready, ok := num(job, "ready_at"); ok && ready >= created && ready <= started {
+				idle = started - ready
+			}
+			queued = max(0, started-created-idle)
+			worked := 0.0
+			for _, s := range stepList(result["steps"]) {
+				w, _ := num(s, "seconds")
+				worked += w
+			}
+			result["unattributed_seconds"] = round3(max(0, ended-started-worked))
+		} else {
+			queued = max(0, ended-created)
+		}
+	}
+	result["queued_seconds"], result["idle_seconds"] = round3(queued), round3(idle)
+}
+
+func stepList(v any) []M {
+	switch x := v.(type) {
+	case []M:
+		return x
+	case []any:
+		var out []M
+		for _, e := range x {
+			if m, ok := e.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// keepInterruptedStep names the step that was running when an interrupted job's runner died, with its last output.
+func keepInterruptedStep(id string, result M) {
+	if str(result, "status") != "interrupted" || len(stepList(result["steps"])) > 0 {
+		return
+	}
+	if a := readJSON(p("jobs", id, "active.json")); str(a, "name") != "" {
+		result["steps"] = []M{{"name": a["name"], "cmd": a["cmd"], "key": a["key"], "log": a["log"],
+			"status": "interrupted", "tail": logTail(str(a, "log"))}}
+		remove(p("jobs", id, "active.json"))
+	}
 }
 
 func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
@@ -1042,7 +1133,14 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 		defer f.Close()
 	}
 	samples, minFree, peakUsed, firstUsed := 0, -1.0, 0.0, 0.0
+	loads, lastLoad, peakLoad := 0, 0.0, 0.0
 	record := func() {
+		if l, ok := cpuLoad(); ok {
+			loads, lastLoad, peakLoad = loads+1, l, max(peakLoad, l)
+			if f != nil {
+				_, _ = fmt.Fprintf(f, "{\"ts\":%.3f,\"cpu_load\":%.2f}\n", now(), l)
+			}
+		}
 		total, free, ok := memoryMB()
 		if !ok {
 			return
@@ -1060,8 +1158,12 @@ func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
 	for {
 		select {
 		case <-stop:
-			out <- either(samples == 0, M(nil), M{"samples": samples, "min_mem_free_mb": round3(minFree), "peak_mem_used_mb": round3(peakUsed),
+			stats := either(samples == 0, M(nil), M{"samples": samples, "min_mem_free_mb": round3(minFree), "peak_mem_used_mb": round3(peakUsed),
 				"grew_mb": round3(max(0, peakUsed-firstUsed))})
+			if stats != nil && loads > 0 {
+				stats["cpu_load"], stats["peak_cpu_load"] = round3(lastLoad), round3(peakLoad)
+			}
+			out <- stats
 			return
 		case <-tk.C:
 			record()
@@ -1131,7 +1233,11 @@ func runJob(jobID string) int {
 	}()
 	if cancelAsked() && str(result, "status") != "pass" {
 		result["status"] = "cancelled"
+		prevReason := str(result, "reason")
 		result["reason"] = "cancelled by name while it was running; the step in progress was stopped"
+		if strings.Contains(prevReason, "waited for") { // cancelled at a lock, before any step ran
+			result["reason"] = "cancelled by name while it was running: " + strings.TrimPrefix(prevReason, "cancelled by name while it ") + " before any step"
+		}
 	}
 	if !finishJob(job, result, state["started"]) {
 		lock.release()
@@ -1246,10 +1352,23 @@ func claim(path, jobID string, state M) bool {
 	return true
 }
 
+// readyAt is when a queued job could first have started, so its wait can be told from time spent ready and idle.
+var (
+	readyAt = map[string]float64{}
+	readyMu sync.Mutex
+)
+
 func dispatchJob(path string) {
 	jobID := strings.TrimSuffix(filepath.Base(path), ".json")
 	job := jobFile(path, jobID)
 	jobDir := p("jobs", jobID)
+	readyMu.Lock()
+	ready, ok := readyAt[jobID]
+	delete(readyAt, jobID)
+	readyMu.Unlock()
+	if ok {
+		job["ready_at"] = ready
+	}
 	_ = os.MkdirAll(jobDir, 0o755)
 	started := now()
 	_ = writeJSON(filepath.Join(jobDir, "job.json"), job)
@@ -1409,7 +1528,15 @@ func roomFor(q string) bool {
 func dispatch(running []M) bool {
 	expireQueued()
 	q := nextJob(running) // asked at every pass: it also settles a test runner that died
-	if q == "" || !roomFor(q) {
+	if q == "" {
+		return false
+	}
+	readyMu.Lock()
+	if id := strings.TrimSuffix(filepath.Base(q), ".json"); readyAt[id] == 0 {
+		readyAt[id] = now()
+	}
+	readyMu.Unlock()
+	if !roomFor(q) {
 		return false
 	}
 	dispatchJob(q)
