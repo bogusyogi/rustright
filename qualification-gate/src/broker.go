@@ -1022,24 +1022,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 
 // -- the runner: one process per job ------------------------------------------
 
-// Cargo returns 101 for both source errors and a failed build script.
-// Only identify the pkg-config diagnostic in the script's stderr. A compiler
-// diagnostic quoting that same text is still a source failure.
+// Match pkg-config only inside Cargo build-script stderr. A compiler diagnostic can quote the same text.
 var missingSystemLibrary = regexp.MustCompile("(?m)^[ \\t]+The system library `[^`\\r\\n]+` required by crate `[^`\\r\\n]+` was not found\\.\\r?$")
-
-func missingHostLibrary(step M) bool {
-	code, _ := num(step, "exit")
-	if code != 101 || step["timed_out"] == true {
-		return false
-	}
-	tail := strings.ReplaceAll(str(step, "tail"), "\r\n", "\n")
-	_, failure, ok := strings.Cut("\n"+tail, "\nerror: failed to run custom build command for `")
-	if !ok {
-		return false
-	}
-	_, stderr, ok := strings.Cut(failure, "\n  --- stderr\n")
-	return ok && missingSystemLibrary.MatchString(stderr)
-}
 
 // Map terminal results to Legion's pass, code-failure, refused, cancelled and infrastructure outcomes.
 func outcomeOf(result M) string {
@@ -1049,7 +1033,12 @@ func outcomeOf(result M) string {
 	case "fail":
 		for _, step := range objs(result["steps"]) {
 			if str(step, "status") == "fail" {
-				if strings.HasPrefix(str(step, "name"), "setup:") || missingHostLibrary(step) {
+				code, _ := num(step, "exit")
+				tail := strings.ReplaceAll(str(step, "tail"), "\r\n", "\n")
+				_, failure, _ := strings.Cut("\n"+tail, "\nerror: failed to run custom build command for `")
+				_, stderr, _ := strings.Cut(failure, "\n  --- stderr\n")
+				missing := code == 101 && step["timed_out"] != true && missingSystemLibrary.MatchString(stderr)
+				if strings.HasPrefix(str(step, "name"), "setup:") || missing {
 					return "infrastructure"
 				}
 				return "code-failure"

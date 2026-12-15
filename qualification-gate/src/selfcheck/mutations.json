@@ -5937,8 +5937,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\t\t\tif strings.HasPrefix(str(step, \"name\"), \"setup:\") || missingHostLibrary(step) {",
-    "new": "\t\t\t\tif strings.HasPrefix(str(step, \"name\"), \"setup:\") {"
+    "old": "\t\t\t\tmissing := code == 101 && step[\"timed_out\"] != true && missingSystemLibrary.MatchString(stderr)",
+    "new": "\t\t\t\tmissing := code == 0 && step[\"timed_out\"] != true && missingSystemLibrary.MatchString(stderr)"
    }
   ],
   "where": "e2e",
@@ -5953,8 +5953,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "if !ok {\n\t\treturn false\n\t}\n\t_, stderr, ok := strings.Cut(failure,",
-    "new": "if !ok {\n\t\treturn strings.Contains(str(step, \"tail\"), \"The system library\")\n\t}\n\t_, stderr, ok := strings.Cut(failure,"
+    "old": "\t\t\t\tmissing := code == 101 && step[\"timed_out\"] != true && missingSystemLibrary.MatchString(stderr)",
+    "new": "\t\t\t\tmissing := code == 101 && step[\"timed_out\"] != true && (missingSystemLibrary.MatchString(stderr) || strings.Contains(tail, \"The system library\"))"
    }
   ],
   "where": "e2e",
