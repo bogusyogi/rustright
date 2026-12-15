@@ -3857,7 +3857,7 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tif kind == \"go\" && len(cfg.Workspaces[len(cfg.Workspaces)-1].Tests) == 0 {",
+    "old": "\t\tif kind == \"go\" && len(ws.Tests) == 0 {",
     "new": "\t\tif false {"
    }
   ],
@@ -4259,7 +4259,7 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tcase kind == \"go\" && (item[\"b\"] != nil || item[\"build\"] != nil || item[\"package\"] != nil || item[\"setup\"] != nil):",
+    "old": "\t\tcase kind == \"go\" && (item[\"b\"] != nil || item[\"package\"] != nil || item[\"setup\"] != nil):",
     "new": "\t\tcase false:"
    }
   ],
@@ -5779,8 +5779,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\t\tdefer lane.release()\n\t\tclearUnfinished()\n",
-    "new": "\t\tdefer lane.release()\n"
+    "old": "\t\tclearUnfinished()\n",
+    "new": ""
    }
   ],
   "where": "e2e",
@@ -5883,5 +5883,37 @@
   ],
   "expect": "cancelled child still holds its lease outside the step group",
   "why": "A cancelled alternate shell launched in another session survives a signal to the original process group."
+ },
+ {
+  "name": "go-product-skipped-by-stored",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\tif to == \"check\" || ws.Kind == \"go\" && len(ws.Build) == 0 {",
+    "new": "\t\tif to == \"check\" || ws.Kind == \"go\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestGoOnlyBuildRequiresStoredExecutableAndDirectQA"
+  ],
+  "expect": "expected stored Go product",
+  "why": "A passing direct QA observation alone cannot satisfy an explicit Go product requirement."
+ },
+ {
+  "name": "go-library-as-product",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\tif ok && ws.Kind == \"go\" {",
+    "new": "\t\t\tif false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestGoOnlyBuildRequiresStoredExecutableAndDirectQA"
+  ],
+  "expect": "a Go archive was admitted",
+  "why": "A successful package archive is not an executable."
  }
 ]

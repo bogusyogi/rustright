@@ -9,7 +9,7 @@ A07,Real application release acceptance,4,4,4,4,No,,2,not_run 4
 A08,Host facts have a scope,7,4,4,4,No,,2,not_run 4
 B01,One managed entry,15,8,8,8,No,,2,not_run 8
 B02,Generate and compare the whole plan,6,29,29,29,No,,4,not_run 29
-B03,Route by capability,6,14,12,12,No,V-go-only-build-store-P | V-go-only-build-store-N,2,not_run 14
+B03,Route by capability,6,17,17,17,No,,4,not_run 17
 B04,Upgrade without circular admission,3,4,4,4,No,,2,not_run 4
 B05,One invocation contract,8,9,9,9,No,,2,not_run 9
 B06,No alternative build route,10,26,26,26,No,,6,not_run 26

@@ -45,6 +45,7 @@
   "e2e/ssot_ci_test.go": "7dc415e90bd0f8ccfcd2af98ed1c4a8d68c51119bd1a7b1522254355b004ac48",
   "e2e/ssot_compile_test.go": "7ce4ad47151786b75f461fb7835deebef5ebc5eef4d9e8c4acac32d762b020aa",
   "e2e/ssot_diagnostics_test.go": "8157bc319670b61241dd3495d0d09ff4c47b297b53f76d3f38b53fc81997b02c",
+  "e2e/ssot_go_product_test.go": "2e26918e9f231cc9891d130b74e43430f7f5b3f21f3907d12d77f1db577e2664",
   "e2e/ssot_l151_harness_test.go": "78a52a61f2b5cfdda44a95899caf9139dd7e3007d16616d3e44b3ee27571751b",
   "e2e/ssot_lifecycle_test.go": "8bcd7c8a724832f8a27f323f2a38d3398c3d616d7f56f71ef2f8bf273159c8e3",
   "e2e/ssot_lifecycle_unix_test.go": "ef8d3d1ce4a191417402d95399de2370bfaf53acb02a7115420b6b0ed8990cc0",

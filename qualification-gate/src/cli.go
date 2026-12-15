@@ -921,10 +921,10 @@ func cmdStored(args []string) int {
 		if to != "check" && storedPending(rkey, ws.ID, sha) {
 			missing, code = append(missing, "pending"), exitFailed
 		}
-		if to == "check" || ws.Kind == "go" {
-			if to != "check" && !goQAPassed(repo, sha, cfg, rkey, &ws) {
-				missing, code = append(missing, "go-qa"), exitFailed
-			}
+		if to != "check" && ws.Kind == "go" && !goQAPassed(repo, sha, cfg, rkey, &ws) {
+			missing, code = append(missing, "go-qa"), exitFailed
+		}
+		if to == "check" || ws.Kind == "go" && len(ws.Build) == 0 {
 			spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
 			continue
 		}

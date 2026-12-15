@@ -1,9 +1,5 @@
-// The step list of a repository (gate.json).
-//
-// Per Rev 5 G10, each repository owns its committed gate.json (no owner-held
-// lists or build/CI signing). An optional unsigned override at
-// <GATE_HOME>/owner/<repo>.json is also accepted when explicitly placed there.
-// Every problem with a step list is reported together.
+// G10. Repositories own gate.json. An explicit unsigned <GATE_HOME>/owner/<repo>.json
+// can override it. Report all step-list problems together.
 package main
 
 import (
@@ -40,9 +36,7 @@ type Step struct {
 	Cmd     string   `json:"cmd"`
 	Outputs []string `json:"outputs"`
 	Reads   []string `json:"reads,omitempty"`
-	// Signs pins, as path then SHA-256, every program a package step starts:
-	// the sealed program, or an interpreter and its sealed script. Only the
-	// program the gate starts may sign.
+	// Signs pins the signing program or interpreter and script by path and SHA-256.
 	Signs []string `json:"signs,omitempty"`
 }
 
@@ -75,12 +69,10 @@ type Workspace struct {
 	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
 	// Kind "node" grants no Rust or native compilation and inherits no Rust toolchain or Cargo identity.
 	// An omitted kind or "cargo" remains compile-capable, including scripts that invoke Cargo indirectly.
-	// Kind "go" is a Go module (agreed with RightKit, 13 December): its toolchain is pinned here, exactly, as
-	// rust-toolchain.toml pins Rust's; its steps are built read-only from go.sum, with no network and no go.work.
+	// Go uses a pinned offline module, optional executable build and direct G20 QA.
 	Kind      string `json:"kind,omitempty"`
 	Toolchain string `json:"toolchain,omitempty"`
-	// Inputs are other workspaces' stored outputs a Go workspace's steps use (test hosts, agreed with RightKit, 13
-	// December): copied in verified before its steps, never named by a path the caller gives.
+	// Staged, verified host products consumed by Go QA.
 	Inputs  []WorkspaceInput `json:"inputs,omitempty"`
 	Setup   []Step           `json:"setup"`
 	B       []Step           `json:"b"`
@@ -504,9 +496,8 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+": a Go workspace pins its toolchain exactly, as 'toolchain': \"go1.X.Y\"")
 		case kind != "go" && item["toolchain"] != nil:
 			problems = append(problems, where+": 'toolchain' is for a Go workspace; Rust's is pinned by rust-toolchain.toml")
-		case kind == "go" && (item["b"] != nil || item["build"] != nil || item["package"] != nil || item["setup"] != nil):
-			// G20: Go QA is its tests alone, run by go test after Class A; go test builds what it tests.
-			problems = append(problems, where+": a Go workspace has only 'tests' (go test ...): no b, build, package or setup")
+		case kind == "go" && (item["b"] != nil || item["package"] != nil || item["setup"] != nil):
+			problems = append(problems, where+": a Go workspace accepts direct QA and an optional executable build, no b, package or setup")
 		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
 			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain, Inputs: parseInputs(item["inputs"], kind, where, &problems),
@@ -517,13 +508,23 @@ func parseConfig(text, name string) (*Config, error) {
 			Build:    parseSteps(item["build"], where+".build", &problems),
 			Package:  parseSteps(item["package"], where+".package", &problems),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
-		if kind == "go" && len(cfg.Workspaces[len(cfg.Workspaces)-1].Tests) == 0 {
+		ws := &cfg.Workspaces[len(cfg.Workspaces)-1]
+		if kind == "go" && len(ws.Build) > 0 {
+			step := ws.Build[0]
+			if len(ws.Build) != 1 || step.Cmd != "go build ." || len(step.Outputs) != 1 || !filepath.IsLocal(step.Outputs[0]) ||
+				!regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`).MatchString(strings.TrimSuffix(step.Outputs[0], exeSuffix)) ||
+				!strings.HasSuffix(step.Outputs[0], exeSuffix) || ws.OnePass || len(ws.Inputs) > 0 {
+				problems = append(problems, where+": a Go product requires one 'go build .' and a single executable name, without one_pass or staged inputs")
+			}
+			ws.Build[0].Reads = []string{"."} // go:embed and local module replacements can read outside the package
+		}
+		if kind == "go" && len(ws.Tests) == 0 {
 			problems = append(problems, where+": a Go workspace needs at least one test on this system")
 		}
-		if ws := cfg.Workspaces[len(cfg.Workspaces)-1]; kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
+		if kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
 			problems = append(problems, where+": a Node workspace needs at least one declared build, package or test step")
 		}
-		for _, step := range cfg.Workspaces[len(cfg.Workspaces)-1].Tests { // Direct Go QA includes vet, which may compile on a cold cache.
+		for _, step := range ws.Tests { // Direct Go QA includes vet, which may compile on a cold cache.
 			if w := words(step.Cmd); kind == "go" && (len(w) < 2 || w[0] != "go" || (w[1] != "test" && w[1] != "vet") || slices.ContainsFunc(w, func(a string) bool {
 				flag, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
 				return strings.HasPrefix(a, "-") && (flag == "c" || flag == "o" || flag == "exec" || flag == "toolexec" || flag == "vettool")
@@ -600,13 +601,8 @@ func digestOf(v any) string {
 // runner refuses the job if the list in force is no longer the same.
 func (c *Config) digest() string { return digestOf(c) }
 
-// Context is what can change a result from outside the files a step reads.
-// It goes into every key of that step list. A result is one repository's
-// (D11: no two repositories share one, however alike their files) on one
-// toolchain: the commit's toolchain file nearest the step's folder, and what
-// the compiler a step there is given says of itself, whether or not a step
-// reads that file or the list names the compiler. Then what the list
-// declares: tool versions and named environment variables.
+// Every key binds the repository, nearest toolchain file and actual compiler,
+// plus declared versions and environment variables (D11).
 type Context struct {
 	Kind         string      `json:"kind,omitempty"`
 	Fingerprints [][2]string `json:"fingerprints"`
@@ -984,13 +980,8 @@ func (c *Config) checkContext(to string, only []string) error {
 	return c.checkGoPins()
 }
 
-// cargoPolicy is the owner's rule that only the release profile is ever
-// built, in the gate's own target folder, with the gate's share of the
-// cores. It reads a step that calls cargo directly; a step that calls
-// cargo through a script is the owner's to keep to the rule. (From GPT's
-// RustRight 0.8.0, which rewrites the command; this refuses it instead,
-// so the step list says what runs.) Every command a step's shell line
-// chains (&&, ||, ;, |, &, a new line) is held to the rule, not only the first.
+// Apply the owner's release, output folder and parallelism rules to every direct Cargo
+// command in a shell chain. Scripts are additionally checked by the compiler stand-ins.
 func cargoPolicy(cmd string) string {
 	for _, sep := range []string{"&&", "||", ";", "|", "&", "\n"} {
 		cmd = strings.ReplaceAll(cmd, sep, "\x00")
@@ -1147,10 +1138,7 @@ func cargoOverrides(repo, sha string) error {
 	return nil
 }
 
-// goModules holds a commit's Go workspaces to what the gate builds them from: each has its go.mod and, when it
-// requires any module that is not a folder of the same commit (goLocalOnly), its go.sum (dependencies are read,
-// never resolved); no go.work anywhere, which would let
-// the commit choose the modules a build sees (RightKit, 13 December: apps never choose it).
+// Check the committed module and lock files. Never resolve modules or use go.work.
 func goModules(repo, sha string, cfg *Config) error {
 	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha)
 	if err != nil {
@@ -1277,9 +1265,7 @@ func tomlCode(line string) []bool {
 	return code
 }
 
-// checkGoPolicy is the Go rule for a Class A check (reviewer 7661585533): Go's step rule, and no go build, go test or
-// go install, since what the product builds and tests is built in 'b' under a lease. go run and go vet stay.
-// runsGo: the line runs go or gofmt itself (a script that runs it inside is the owner's to declare as Go).
+// Preflight may run go run or vet, with compiler guards. Builds need admission.
 func checkGoPolicy(cmd string) (why string, runsGo bool) {
 	for _, sep := range []string{"&&", "||", ";", "|", "&", "\n"} {
 		cmd = strings.ReplaceAll(cmd, sep, "\x00")

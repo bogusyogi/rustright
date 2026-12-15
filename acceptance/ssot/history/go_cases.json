@@ -28,6 +28,15 @@
       "L25"
     ]
   },
+  "TestGoOnlyBuildRequiresStoredExecutableAndDirectQA": {
+    "group": "B03",
+    "polarity": "negative",
+    "records": [
+      "L159",
+      "L178",
+      "L201"
+    ]
+  },
   "TestL101ReleaseOnlyToolsAreNotNeededByPreflightOrCompile": {
     "group": "C07",
     "polarity": "positive",

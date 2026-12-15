@@ -79,6 +79,9 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	ids := map[string][][2]string{} // asked of git once for each set of reads
 	for _, class := range classes {
 		if class == "test" {
+			if ws.Kind == "go" {
+				continue
+			} // G20 keeps Go tests on the direct QA path.
 			extra.Builds = digestOf(builds)
 		}
 		if class != "test" && stageIndex(class) > last {
@@ -655,7 +658,9 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 				continue
 			} else if ws.Kind == "go" {
 				goWanted = append(goWanted, ws)
-				continue
+				if len(ws.Build) == 0 || stageIndex(to) < stageIndex("build") {
+					continue
+				}
 			}
 			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
 			if err != nil {

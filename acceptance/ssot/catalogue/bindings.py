@@ -98,6 +98,7 @@ def bindings(catalogue):
     pair('private-ci-refusal', 'TRANSPORT-private-local-P', 'TRANSPORT-private-local-N TRANSPORT-public-guard-N TRANSPORT-warm-ci-only-N')
     pair('frontend-only-rust-unchanged', 'HIST-native-mixed-P', 'HIST-native-mixed-N UP-TestNativeCargo--frontend')
     pair('embedded-frontend-rust-changes', 'HIST-native-embedded-P', 'HIST-native-embedded-N')
+    pair('go-only-build-store','RK-GO-PRODUCT-P','RK-GO-PRODUCT-N')
     pair('go-only-test-failure', 'HIST-go-fail-P', 'HIST-go-fail-N')
     pair('same-size-tamper', 'RK-ADMIT-P HIST-producer-seal-P', 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N')
     for name in ('unknown', 'blank'):

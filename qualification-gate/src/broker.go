@@ -2,6 +2,7 @@
 package main
 
 import (
+	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -102,9 +103,7 @@ func copyTree(src, dest string) error {
 	})
 }
 
-// buildDir is the machine's one CARGO_BUILD_BUILD_DIR: Cargo's intermediate files for every repository and
-// workspace, so a unit compiled once is not compiled again for the next (Revision 3, RR-02). Cargo decides what is
-// fresh; each workspace keeps its own outputs in its own CARGO_TARGET_DIR.
+// RR-02 shares Cargo intermediates across workspaces. Final targets stay private.
 func buildDir() string { return sharedPath("cargo-build") }
 
 // unfinishedFile is there once a step has not passed or a runner has stopped since the build folder was looked at:
@@ -166,8 +165,7 @@ func gotoolUsable() string {
 	return ""
 }
 
-// goReady says why a Go workspace's tests may not run, or "": the machine's go must be the pinned toolchain, asked
-// within the time the request has left, and never once it has none. Go QA needs no stand-in (G20).
+// Check the exact Go toolchain before direct QA or an executable build, within the request deadline.
 func goReady(ws *Workspace, cwd string, env Env, left float64) string {
 	if left <= 0 {
 		return "workspace " + ws.ID + ": the request's deadline has passed"
@@ -217,12 +215,9 @@ func takeLane(lane *OsLock, job M) string {
 
 func identitiesFile() string { return sharedPath("local-identities.json") }
 
-// localIdentities holds the shared build folder to cargo#12516 and #17312: Cargo names the units of a package that
-// is not from a registry or git by its name, its version and its path from the workspace's root, so two different
-// sources with all three alike would take each other's units. Each identity is recorded with the folder it is built
-// from; a second folder is refused while the first is still there. When the first is gone (renamed, retired), that
-// package's units are removed from the build folder before the new one is recorded. Run inside the compile lane.
-// left is what remains of the request's time (G16): no probe is given more (reviewer 7655098027).
+// Cargo identifies a local unit by package, version and workspace-relative path (cargo#12516, #17312).
+// Refuse a second live source and remove retired units before reassigning their identity.
+// Call under the compile lane with the original time budget.
 func localIdentities(env Env, roots []string, left func() float64) string {
 	known := readJSON(identitiesFile())
 	if known == nil {
@@ -542,7 +537,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	base := p("builds", rkey)
 	src := filepath.Join(base, "src")
 	target := outputsDir(rkey, wsID)
-	if ws.Kind != "node" {
+	if ws.Kind != "node" && ws.Kind != "go" {
 		pin, why := pinSharedBuild(job)
 		if why != "" {
 			return refuse(why)
@@ -585,6 +580,15 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
+	if ws.Kind == "go" {
+		env = env.with("GOENV", "off", "GOWORK", "off", "GOPROXY", "off", "CGO_ENABLED", "0")
+		if why := gotoolUsable(); why != "" {
+			return refuse(why)
+		}
+		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
+			return refuse(why)
+		}
+	}
 	wrapper := standinPath()
 	if ws.Kind == "node" && (wrapper == "" || !isDir(nativeDir())) {
 		return refuse("node capability needs the compiler stand-ins installed: hidden Rust or native compilation must be refused")
@@ -660,6 +664,10 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			return
 		}
 		defer lane.release()
+		if ws.Kind == "go" {
+			report = append(report, runSteps(job, built, false, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
+			return
+		}
 		clearUnfinished()
 		if why := localIdentities(env.with("GATE_LANE", "setup"), cargoRoots(repo, sha, src, ws.Dir), func() float64 { return capFor(job, ws) }); why != "" {
 			report = append(report, M{"name": "identity", "status": "fail", "reason": "local-identity", "tail": why})
@@ -725,12 +733,8 @@ func capFor(job M, ws *Workspace) float64 {
 	return max(limit, 0)
 }
 
-// stageInputs copies a workspace's inputs into <cwd>/.gate-inputs/<workspace>/<rel>, read-only, each checked against
-// the SHA-256 stored when its producer passed, with .gate-inputs/manifest.json (rightkit.gate-inputs/1, agreed
-// with RightKit 13 December); no path reaches the steps any other way. While a job of a producer for this commit is
-// queued or running it waits, within the request's time, reading the queue only; then it resolves the inputs once.
-// An input not passed and stored, or not what was stored, fails the job before it is planned. The folder must be
-// the gate's: not in the commit, and no link or junction. Gives the staged inputs, or why not.
+// After observing the producer queue, stage verified, passed SHA-256 inputs read-only with the
+// rightkit.gate-inputs/1 manifest. Refuse committed staging paths, links and junctions.
 func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) ([]inputRef, string) {
 	if left() <= 0 { // never staged after the request's time is over (G16, reviewer O24)
 		return nil, "inputs: the request's deadline has passed: nothing was staged"
@@ -880,6 +884,17 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if bound != nil { // written with the step's root, before anything it starts may compile
 				bound["target"], bound["build_dir"] = target, buildDir()
 			}
+			var argv []string
+			if ws.Kind == "go" {
+				dest := filepath.Join(target, step.Outputs[0])
+				if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
+					entry["status"], entry["reason"], failed = "fail", err.Error(), true
+					report = append(report, entry)
+					continue
+				}
+				argv = []string{"go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", dest, "."}
+				entry["argv"] = argv
+			}
 			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), func(pid int) {
 				if bound != nil {
 					bound["root"], bound["root_started"] = pid, strconv.FormatInt(started(pid), 10)
@@ -888,7 +903,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				if notePid != nil {
 					notePid(pid)
 				}
-			})
+			}, argv...)
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
 			problem := ""
@@ -922,6 +937,11 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				tail := logTail(logPath)
 				if !regexp.MustCompile(`(?m)^(?:#|ℹ) pass [1-9][0-9]*\s*$`).MatchString(tail) || !regexp.MustCompile(`(?m)^(?:#|ℹ) skipped 0\s*$`).MatchString(tail) || !regexp.MustCompile(`(?m)^(?:#|ℹ) todo 0\s*$`).MatchString(tail) {
 					ok, problem = false, "required Node tests skipped, absent or missing their summary: "+tail
+				}
+			}
+			if ok && ws.Kind == "go" {
+				if _, err := buildinfo.ReadFile(filepath.Join(target, step.Outputs[0])); err != nil {
+					ok, problem = false, "missing Go executable: "+err.Error()
 				}
 			}
 			if ok {
@@ -1002,15 +1022,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 
 // -- the runner: one process per job ------------------------------------------
 
-// outcomeOf sorts a job result into the kinds Legion's failure rules tell
-// apart, so nothing downstream has to guess from an exit code:
-//
-//	pass            every step passed or had a stored pass
-//	code-failure    a Class B, build or package step failed
-//	refused         the broker's door turned the job away; nothing ran
-//	cancelled       taken out of the queue before it started
-//	infrastructure  the gate, a setup step or the machine failed, not the code;
-//	                an unexpected rebuild is one of these
+// Map terminal results to Legion's pass, code-failure, refused, cancelled and infrastructure outcomes.
 func outcomeOf(result M) string {
 	switch str(result, "status") {
 	case "pass", "refused", "cancelled":
@@ -1162,11 +1174,7 @@ func runJob(jobID string) int {
 // Each job owns its workspace through the test stage.
 func held(job M) string { return str(job, "repo_key") + "\x00" + str(job, "workspace") }
 
-// stepGroup is the process group a dead runner's step left, if it is still
-// there and still the gate's own: recorded on this boot of the machine, and
-// led, while its leader lives, by the process that started then. A number
-// is given out again, after a restart and within one, and a group ended by
-// number alone could be anyone's.
+// Only recover a group on this boot when the leader is gone or its recorded start still matches.
 func stepGroup(state M) int {
 	pid, _ := num(state, "step_pid")
 	ours := func() bool { at := leaderStart(int(pid)); return at == "" || at == str(state, "leader_start") }

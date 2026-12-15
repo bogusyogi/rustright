@@ -109,9 +109,9 @@
     "total_record_rows": 292,
     "record_count_warning": "292 documentary rows are not 292 distinct bugs. The 77 annex records overlap the 215 numbered observations; semantic links do not assert one-to-one deduplication.",
     "groups": 53,
-    "cases": 674,
-    "positive_cases": 346,
-    "negative_cases": 328,
+    "cases": 677,
+    "positive_cases": 347,
+    "negative_cases": 330,
     "native_execution_claim": "This catalogue specifies tests. It contains no passing native runtime result. Bind an actual independently reviewed assertion and import exact-run evidence before claiming coverage or qualification.",
     "negative_test_semantics": "The test itself passes when the gate takes the specified safe response. Invalid requests normally must be refused; invalid cached state may instead require correct recomputation. Wrong-cause errors, missing prerequisites and zero selected tests never prove the intended negative case.",
     "journey_policy": "Use ten coverage families with dependent phases sharing warm fixtures. Reuse candidate executables and immutable caches across independent journeys. Fresh homes/hosts only where the behavior requires them; fault injection is reserved for otherwise unreproducible native boundaries.",
@@ -168,7 +168,7 @@
       },
       {
         "path": "history/run_go.py",
-        "cases": 97
+        "cases": 98
       },
       {
         "path": "upstream/run_upstream.py",
@@ -184,21 +184,21 @@
       },
       {
         "path": "consumers/registry.py",
-        "cases": 63
+        "cases": 65
       },
       {
         "path": "consumers/generation.py",
         "cases": 8
       }
     ],
-    "all_control_count": 674,
-    "executable_checkpoint_count": 668,
+    "all_control_count": 677,
+    "executable_checkpoint_count": 673,
     "historical_contract_design_count": 186,
     "implementation_counts": {
-      "unbound": 6,
-      "implemented": 668
+      "unbound": 4,
+      "implemented": 673
     },
-    "composite_count": 180,
+    "composite_count": 182,
     "checkpoint": {
       "commit": "a4a541cb6ad6933f99694b53c261d0cf9693dc51",
       "catalogue_sha256": "b41e81bcf624ed88ecefcb67f5e4851582b02b2d2cddb163af6b73cc4abd5788"
@@ -1334,10 +1334,13 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
         "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
         "RK-CAPABILITIES-P",
-        "RK-CAPABILITIES-N"
+        "RK-CAPABILITIES-N",
+        "RK-GO-PRODUCT-P",
+        "RK-GO-PRODUCT-N"
       ]
     },
     {
@@ -37145,9 +37148,12 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
         "RK-CAPABILITIES-P",
-        "RK-CAPABILITIES-N"
+        "RK-CAPABILITIES-N",
+        "RK-GO-PRODUCT-P",
+        "RK-GO-PRODUCT-N"
       ],
       "explicit_variant_case_ids": [
         "V-go-only-build-store-P",
@@ -37350,9 +37356,12 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
         "RK-CAPABILITIES-P",
-        "RK-CAPABILITIES-N"
+        "RK-CAPABILITIES-N",
+        "RK-GO-PRODUCT-P",
+        "RK-GO-PRODUCT-N"
       ]
     },
     {
@@ -41712,9 +41721,12 @@
         "TARGET-PLAN-discover-node-N",
         "HIST-parser-upgrade-P",
         "HIST-parser-upgrade-N",
+        "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
         "RK-CAPABILITIES-P",
-        "RK-CAPABILITIES-N"
+        "RK-CAPABILITIES-N",
+        "RK-GO-PRODUCT-P",
+        "RK-GO-PRODUCT-N"
       ],
       "explicit_variant_case_ids": [
         "V-go-only-build-store-P",
@@ -41915,9 +41927,12 @@
         "TARGET-PLAN-discover-node-N",
         "HIST-parser-upgrade-P",
         "HIST-parser-upgrade-N",
+        "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
         "RK-CAPABILITIES-P",
-        "RK-CAPABILITIES-N"
+        "RK-CAPABILITIES-N",
+        "RK-GO-PRODUCT-P",
+        "RK-GO-PRODUCT-N"
       ]
     },
     {
@@ -46999,6 +47014,7 @@
         "HIST-go-fail-N",
         "HIST-native-type-error-P",
         "HIST-native-type-error-N",
+        "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "RK-ROOT-SUITES-P",
         "RK-OUTPUT-FREE-FAIL-N",
         "RK-OUTPUT-FREE-REPAIR-P",
@@ -47009,7 +47025,9 @@
         "RK-STALE-OUTCOME-N",
         "RK-RELEASE-ORDER-P",
         "RK-RELEASE-CYCLE-N",
-        "RK-RELEASE-QA-REQUIRED-N"
+        "RK-RELEASE-QA-REQUIRED-N",
+        "RK-GO-PRODUCT-P",
+        "RK-GO-PRODUCT-N"
       ],
       "explicit_variant_case_ids": [
         "V-go-only-build-store-P",
@@ -47278,6 +47296,7 @@
         "HIST-go-fail-N",
         "HIST-native-type-error-P",
         "HIST-native-type-error-N",
+        "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "RK-ROOT-SUITES-P",
         "RK-OUTPUT-FREE-FAIL-N",
         "RK-OUTPUT-FREE-REPAIR-P",
@@ -47288,7 +47307,9 @@
         "RK-STALE-OUTCOME-N",
         "RK-RELEASE-ORDER-P",
         "RK-RELEASE-CYCLE-N",
-        "RK-RELEASE-QA-REQUIRED-N"
+        "RK-RELEASE-QA-REQUIRED-N",
+        "RK-GO-PRODUCT-P",
+        "RK-GO-PRODUCT-N"
       ]
     },
     {
@@ -68922,10 +68943,13 @@
         "L201"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-GO-PRODUCT-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -68957,6 +68981,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-GO-PRODUCT-P"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -68983,10 +69010,13 @@
         "L201"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-GO-PRODUCT-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69018,6 +69048,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-GO-PRODUCT-N"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -82790,6 +82823,41 @@
       "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
     },
     {
+      "id": "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
+      "group_id": "B03",
+      "record_ids": [
+        "L159",
+        "L178",
+        "L201"
+      ],
+      "polarity": "negative",
+      "title": "TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestGoOnlyBuildRequiresStoredExecutableAndDirectQA from ssot_go_product_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestGoOnlyBuildRequiresStoredExecutableAndDirectQA"
+        ],
+        "test_source": "qualification-gate/src/e2e/ssot_go_product_test.go"
+      },
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
       "id": "GO-TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft",
       "group_id": "F04",
       "record_ids": [
@@ -90882,6 +90950,76 @@
       "evidence_status": "not_run",
       "registry_source": "consumers/registry.py",
       "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "RK-GO-PRODUCT-P",
+      "title": "Build a Go executable, store and run its exact bytes, and observe its separate named QA",
+      "action": "Build a Go executable, store and run its exact bytes, and observe its separate named QA",
+      "expected": "Build a Go executable, store and run its exact bytes, and observe its separate named QA",
+      "group_id": "B03",
+      "polarity": "positive",
+      "record_ids": [
+        "L159",
+        "L178",
+        "L201"
+      ],
+      "setup": "Generate and check a Go-only declaration with the real pinned RightKit CLI and no cargo on PATH.",
+      "execution_kind": "native-journey",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Named JSON test result, exact argv, independently hashed stored file and fresh executable output.",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/go_product.py",
+        "function": "journey_go_product",
+        "test_ids": [
+          "RK-GO-PRODUCT-P"
+        ]
+      },
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-GO-PRODUCT-N",
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "RK-GO-PRODUCT-N",
+      "title": "Delete only the stored executable. Require refusal despite passing QA, then repair without changing source",
+      "action": "Delete only the stored executable. Require refusal despite passing QA, then repair without changing source",
+      "expected": "Delete only the stored executable. Require refusal despite passing QA, then repair without changing source",
+      "group_id": "B03",
+      "polarity": "negative",
+      "record_ids": [
+        "L159",
+        "L178",
+        "L201"
+      ],
+      "setup": "Generate and check a Go-only declaration with the real pinned RightKit CLI and no cargo on PATH.",
+      "execution_kind": "native-journey",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Named JSON test result, exact argv, independently hashed stored file and fresh executable output.",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/go_product.py",
+        "function": "journey_go_product",
+        "test_ids": [
+          "RK-GO-PRODUCT-N"
+        ]
+      },
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-GO-PRODUCT-P",
       "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
     },
     {

@@ -13,9 +13,9 @@
     "annex_documentary_records": 77,
     "total_record_rows": 292,
     "groups": 53,
-    "cases": 674,
-    "positive_cases": 346,
-    "negative_cases": 328,
+    "cases": 677,
+    "positive_cases": 347,
+    "negative_cases": 330,
     "numbered_disposition_counts": {
       "Outside": 54,
       "Revised": 27,
@@ -30,9 +30,9 @@
       "superseded_mechanism": 2
     },
     "implementation_counts": {
-      "unbound": 6,
-      "implemented": 668
+      "unbound": 4,
+      "implemented": 673
     },
-    "composite_count": 180
+    "composite_count": 182
   }
 }

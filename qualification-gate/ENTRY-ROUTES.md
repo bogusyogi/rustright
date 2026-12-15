@@ -19,6 +19,35 @@ The gate's own source check is exposed as `gate selfcheck [src]`: formatting and
 
 `gate paths --json` is a read-only operational query, not a fifth product route. It reports the account-wide compiler directory, compile lock, local identity registry and package-use directory together with this gate home's private cache, stored artifacts and build outputs. Integrations use those returned paths; `GATE_HOME` cannot select another compiler directory. Jobs hold an OS usage pin through tests so another gate home's trim cannot remove active shared units after the compile lane is released.
 
+## Optional Go product
+
+A Go-only application can declare one executable in the existing build stage.
+This example runs QA directly and builds the main package in `app`.
+
+```json
+{
+  "id": "app",
+  "kind": "go",
+  "dir": "app",
+  "toolchain": "go1.27.5",
+  "reads": ["app"],
+  "build": [{"cmd": "go build .", "outputs": ["hello{exe}"]}],
+  "tests": ["go test -count=1 -v ."]
+}
+```
+
+The gate takes the compile lane only for the optional product. It passes the
+owned output path to Go directly, uses a read-only module graph and disables
+network lookup, cgo and VCS stamping. The result includes the actual arguments.
+This initial form keys the product on the committed tree so local module
+replacements and embedded files cannot escape the key. It accepts a single
+plain executable name, appending `.exe` on Windows for `{exe}`. A library
+archive is refused. Staged host inputs remain available to QA-only workspaces.
+
+`gate stored --to compile` needs both the intact executable and successful
+direct QA for this commit. A QA-only workspace omits the build declaration
+and continues to run after Class A without a product job or any Cargo step.
+
 ## Direct Go QA and native tools
 
 G20 remains independent of the product compile lane. QA keeps the Rust/native stand-ins in PATH and forces the Rust wrappers, while a separate `go-native` capability permits only C/C++ compiler calls made by the owned Go command or its immediate cgo/link tools. QA declarations refuse `-vettool`, `-exec` and `-toolexec`: a caller-supplied analyzer named `cgo` or `link` cannot claim the toolchain helper exception. The real Go executable is started directly, while the PATH alias refuses arbitrary compiling Go children, including `go tool compile`. It permits neither the Rust `compile` operation nor native build tools such as CMake, and the test binary cannot reuse it for an arbitrary native build. Compiler refusal still vetoes the QA step if its child exit was ignored. Every public request provisions matching guards before any repository command, including fresh resident preflight. Provisioning copies/links the prebuilt gate without a Rust prerequisite; a provisioning failure refuses with installation guidance.
