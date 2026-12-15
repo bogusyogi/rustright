@@ -33,6 +33,7 @@ def bindings(catalogue):
     pair('B01', 'RK-PACK-P RK-ENTRY-P RK-INSTALL-P', 'RK-ENGINE-PIN-N')
     pair('B02', 'RK-GENERATE-P RK-GENERATE-STABLE-P RK-ROOT-STEPS-P RK-ROOT-SUITES-P RK-WORKFLOW-P RK-WORKFLOW-STABLE-P SEAM-04-valid-verifier',
          'RK-GENERATE-MISSING-TEST-N SEAM-05-missing-desktop SEAM-06-missing-rke2e SEAM-07-same-count-substitution')
+    pair('B04', 'HIST-parser-upgrade-P', 'HIST-parser-upgrade-N')
     pair('B05', '@L170 @L31 RUN-B05-P TRANSPORT-local-ci-P TRANSPORT-cold-ci-only-P', '@L6 RUN-D01-N')
     pair('B06', 'HIST-native-hidden-P', 'HIST-native-hidden-N')
     pair('B07', '@L200', '@L200')
@@ -104,6 +105,8 @@ def bindings(catalogue):
     pair('trim-cancellation', 'UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once', '@L203')
     pair('installer-preflight-refusal', 'RK-TOOLCHAIN-PREFLIGHT-N', 'RK-TOOLCHAIN-PREFLIGHT-N RK-TOOLCHAIN-P')
     pair('native-missing-command', '@L192', '@L192')
+    pair('D08','HIST-trim-pin-P','HIST-trim-pin-N')
+    pair('admission-after-observation-error','HIST-observation-P','HIST-observation-N')
     return result
 
 

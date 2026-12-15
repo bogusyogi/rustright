@@ -193,6 +193,11 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 1d8f442e9db05cf57bf74524bd79d9217efefbaa
+          path: previous-parser
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           repository: bogusyogi/rightkit
           ref: a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6
           path: rightkit
@@ -244,7 +249,7 @@ jobs:
           (cd qualification-gate/src && go build -trimpath -o "../../../gate$ext" . && go build -trimpath -o "../../../gate-standard$ext" ./standard)
           python acceptance/ssot/tools/run_acceptance.py --gate "../gate$ext" --standard "../gate-standard$ext" \
             --candidate-commit "$EXPECTED_SHA" --go "$(go env GOROOT)/bin/go$ext" --native \
-            --rightkit ../pair --rightkit-commit "$(git -C ../pair rev-parse HEAD)" --out ../coordinated
+            --previous-source ../previous-parser --rightkit ../pair --rightkit-commit "$(git -C ../pair rev-parse HEAD)" --out ../coordinated
       - name: Check and retain only the referenced evidence
         if: ${{ always() }}
         run: |

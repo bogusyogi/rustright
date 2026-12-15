@@ -33,6 +33,7 @@ def main():
     parser.add_argument("--standard", help="Built gate-standard from the same candidate")
     parser.add_argument("--candidate-commit", required=True)
     parser.add_argument("--go", help="Actual Go compiler path, not the unrelated GNU Go board game")
+    parser.add_argument("--previous-source", type=Path, help="Clean legacy parser checkout at the revision in history/upgrade.py")
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--rightkit", type=Path, help="Exact RightKit checkout with its pinned dependencies")
     parser.add_argument("--rightkit-commit", help="Expected consumer Git SHA, defaults to the audited baseline")
@@ -100,6 +101,8 @@ def main():
                 commands[lane] += ["--go", str(real_go)]
         if args.native and lane != "evidence":
             commands[lane].append("--native")
+    if args.previous_source:
+        commands["history"] += ["--previous-source", str(args.previous_source.resolve(strict=True))]
     commands["upstream"] += ["--source", str(pack.parents[1]), "--timeout", str(max(1, args.timeout - 60))]
     if standard:
         commands["consumers"] += ["--standard", str(standard)]

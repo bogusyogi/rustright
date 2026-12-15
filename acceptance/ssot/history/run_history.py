@@ -13,6 +13,9 @@ from harness import Run,Rig,Blocked,require,quoted,sha256,utcnow
 from packlib import suite_digest
 
 SPECS=[
+('observation','F01','observation_journey','One failed process observation retains the live owner and permits a genuine successor after recovery',['LR10-4','LR17A-3']),
+('trim-pin','D08','trim_journey','Keep a live checkout under its shared OS usage pin while trimming eligible idle files and resuming a waiting successor',['L195','L203']),
+('parser-upgrade','B04','upgrade_journey','A newer valid Go declaration qualifies in isolation despite an older parser refusal, and a malformed declaration cannot replace the installed pin',['L1','L178','L99']),
 ('timeline','J02','time_journey','Reconcile monotonic spans including two overlapping checks, an occupied lane and real QA',['L112','L140','LR2-4']),
 ('native-tool-bytes','D03','native_journey','Changing the executable without changing the version at the same path invalidates the native step',['L152','L160']),
 ('host-access','A08','host_journey','Prove scoped file access and denial under the same host identity',['L14','L32']),
@@ -234,9 +237,21 @@ def time_journey(run):
  from extra import timeline
  timeline(run,H)
 
-JOURNEYS=[time_journey,host_journey,progress_journey,cgo_journey,setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
+def upgrade_journey(run):
+ from upgrade import upgrade
+ upgrade(run,H)
+
+def trim_journey(run):
+ from retention import trim
+ trim(run,H)
+
+def observation_journey(run):
+ from observation import observe
+ observe(run,H)
+
+JOURNEYS=[observation_journey,trim_journey,upgrade_journey,time_journey,host_journey,progress_journey,cgo_journey,setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--gate',required=True);p.add_argument('--candidate-commit',required=True);p.add_argument('--go');p.add_argument('--native',action='store_true');p.add_argument('--out',required=True);p.add_argument('--parallel',type=int,default=3);p.add_argument('--suite-digest');args=p.parse_args();run=HistoryRun(args)
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--gate',required=True);p.add_argument('--candidate-commit',required=True);p.add_argument('--go');p.add_argument('--previous-source');p.add_argument('--native',action='store_true');p.add_argument('--out',required=True);p.add_argument('--parallel',type=int,default=3);p.add_argument('--suite-digest');args=p.parse_args();run=HistoryRun(args)
  def invoke(f):
   try:f(run)
   except Exception as e:

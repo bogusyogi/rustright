@@ -109,9 +109,9 @@
     "total_record_rows": 292,
     "record_count_warning": "292 documentary rows are not 292 distinct bugs. The 77 annex records overlap the 215 numbered observations; semantic links do not assert one-to-one deduplication.",
     "groups": 53,
-    "cases": 648,
-    "positive_cases": 333,
-    "negative_cases": 315,
+    "cases": 654,
+    "positive_cases": 336,
+    "negative_cases": 318,
     "native_execution_claim": "This catalogue specifies tests. It contains no passing native runtime result. Bind an actual independently reviewed assertion and import exact-run evidence before claiming coverage or qualification.",
     "negative_test_semantics": "The test itself passes when the gate takes the specified safe response. Invalid requests normally must be refused; invalid cached state may instead require correct recomputation. Wrong-cause errors, missing prerequisites and zero selected tests never prove the intended negative case.",
     "journey_policy": "Use ten coverage families with dependent phases sharing warm fixtures. Reuse candidate executables and immutable caches across independent journeys. Fresh homes/hosts only where the behavior requires them; fault injection is reserved for otherwise unreproducible native boundaries.",
@@ -164,7 +164,7 @@
       },
       {
         "path": "history/run_history.py",
-        "cases": 62
+        "cases": 68
       },
       {
         "path": "history/run_go.py",
@@ -187,14 +187,19 @@
         "cases": 8
       }
     ],
-    "all_control_count": 648,
-    "executable_checkpoint_count": 616,
+    "all_control_count": 654,
+    "executable_checkpoint_count": 628,
     "historical_contract_design_count": 186,
     "implementation_counts": {
-      "unbound": 32,
-      "implemented": 616
+      "unbound": 26,
+      "implemented": 628
     },
-    "composite_count": 154,
+    "composite_count": 160,
+    "checkpoint": {
+      "commit": "a4a541cb6ad6933f99694b53c261d0cf9693dc51",
+      "catalogue_sha256": "b41e81bcf624ed88ecefcb67f5e4851582b02b2d2cddb163af6b73cc4abd5788"
+    },
+    "as_of_date": "2026-12-15",
     "delivery_note": "Source traceability, written assertions, runtime observations and full qualification are separate. Passing a narrow checkpoint never certifies its entire parent group."
   },
   "families": [
@@ -1383,7 +1388,11 @@
         "additional_assertions": []
       },
       "coverage_status": "designed_unbound",
-      "qualification_status": "not_run"
+      "qualification_status": "not_run",
+      "executable_variant_case_ids": [
+        "HIST-parser-upgrade-P",
+        "HIST-parser-upgrade-N"
+      ]
     },
     {
       "id": "B05",
@@ -2958,6 +2967,8 @@
       "executable_variant_case_ids": [
         "RUN-D08-P-broker",
         "RUN-D08-N-broker",
+        "HIST-trim-pin-P",
+        "HIST-trim-pin-N",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once"
       ]
     },
@@ -3439,6 +3450,8 @@
       "executable_variant_case_ids": [
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "HIST-observation-P",
+        "HIST-observation-N",
         "GO-TestCorruptHeartbeatWithLiveOwner",
         "GO-TestAnnexLR104AFailedProcessListingDoesNotStrandARecoveredLane",
         "GO-TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays"
@@ -5223,7 +5236,9 @@
         "G-B04-P",
         "G-B04-N",
         "G-I04-P",
-        "G-I04-N"
+        "G-I04-N",
+        "HIST-parser-upgrade-P",
+        "HIST-parser-upgrade-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -5404,7 +5419,11 @@
         "ambiguity_or_correction": "",
         "named_in_neon_grouped_table": false,
         "neon_correction": null
-      }
+      },
+      "related_executable_case_ids": [
+        "HIST-parser-upgrade-P",
+        "HIST-parser-upgrade-N"
+      ]
     },
     {
       "id": "L2",
@@ -24169,7 +24188,9 @@
       ],
       "case_ids": [
         "G-B04-P",
-        "G-B04-N"
+        "G-B04-N",
+        "HIST-parser-upgrade-P",
+        "HIST-parser-upgrade-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -24301,7 +24322,11 @@
         "ambiguity_or_correction": "",
         "named_in_neon_grouped_table": false,
         "neon_correction": null
-      }
+      },
+      "related_executable_case_ids": [
+        "HIST-parser-upgrade-P",
+        "HIST-parser-upgrade-N"
+      ]
     },
     {
       "id": "L100",
@@ -41531,6 +41556,8 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "HIST-parser-upgrade-P",
+        "HIST-parser-upgrade-N",
         "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
       ],
       "explicit_variant_case_ids": [
@@ -41730,6 +41757,8 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "HIST-parser-upgrade-P",
+        "HIST-parser-upgrade-N",
         "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
       ]
     },
@@ -45470,6 +45499,8 @@
         "V-trim-cancellation-N",
         "RUN-D08-P-broker",
         "RUN-D08-N-broker",
+        "HIST-trim-pin-P",
+        "HIST-trim-pin-N",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once"
       ],
       "explicit_variant_case_ids": [
@@ -45615,6 +45646,8 @@
       "related_executable_case_ids": [
         "RUN-D08-P-broker",
         "RUN-D08-N-broker",
+        "HIST-trim-pin-P",
+        "HIST-trim-pin-N",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once"
       ]
     },
@@ -47351,6 +47384,8 @@
         "RUN-F03-P",
         "RUN-D08-P-broker",
         "RUN-D08-N-broker",
+        "HIST-trim-pin-P",
+        "HIST-trim-pin-N",
         "GO-TestL203CancelWhileWaitingForTrimReleasesTheWaiterAndTheNextRequestRuns",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -47553,6 +47588,8 @@
         "RUN-F03-P",
         "RUN-D08-P-broker",
         "RUN-D08-N-broker",
+        "HIST-trim-pin-P",
+        "HIST-trim-pin-N",
         "GO-TestL203CancelWhileWaitingForTrimReleasesTheWaiterAndTheNextRequestRuns",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -51941,6 +51978,8 @@
         "RUN-F03-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "HIST-observation-P",
+        "HIST-observation-N",
         "GO-TestAnnexLR104AFailedProcessListingDoesNotStrandARecoveredLane",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -52025,6 +52064,8 @@
         "RUN-F03-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "HIST-observation-P",
+        "HIST-observation-N",
         "GO-TestAnnexLR104AFailedProcessListingDoesNotStrandARecoveredLane",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -53529,6 +53570,8 @@
         "RUN-F03-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "HIST-observation-P",
+        "HIST-observation-N",
         "UP-TestCommittedSourceAndClassA--dirty-working-copy-is-not-input",
         "UP-TestCommittedSourceAndClassA--partial-correction",
         "UP-TestCommittedSourceAndClassA--reject-before-work",
@@ -53618,6 +53661,8 @@
         "RUN-F03-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "HIST-observation-P",
+        "HIST-observation-N",
         "UP-TestCommittedSourceAndClassA--dirty-working-copy-is-not-input",
         "UP-TestCommittedSourceAndClassA--partial-correction",
         "UP-TestCommittedSourceAndClassA--reject-before-work",
@@ -58681,7 +58726,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": false,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A01-N",
@@ -58762,7 +58808,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": false,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A02-P",
@@ -58850,7 +58897,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "EVID-A02-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A02-N",
@@ -58938,7 +58986,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "EVID-A02-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A03-P",
@@ -59012,7 +59061,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "EVID-A03-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A03-N",
@@ -59086,7 +59136,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "EVID-A03-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A04-P",
@@ -59160,7 +59211,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "EVID-A04-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A04-N",
@@ -59234,7 +59286,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "EVID-A04-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A05-P",
@@ -59327,7 +59380,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "EVID-A05-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A05-N",
@@ -59420,7 +59474,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "EVID-A05-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A06-P",
@@ -59516,7 +59571,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "EVID-A06-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A06-N",
@@ -59612,7 +59668,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "EVID-A06-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A07-P",
@@ -59674,7 +59731,8 @@
       },
       "required_for_current_delivery": true,
       "qualification_limit": "An engine/native capability fixture does not qualify application packaging, installation, signing or product behavior.",
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A07-N",
@@ -59736,7 +59794,8 @@
       },
       "required_for_current_delivery": true,
       "qualification_limit": "An engine/native capability fixture does not qualify application packaging, installation, signing or product behavior.",
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A08-P",
@@ -59806,7 +59865,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-host-access-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-A08-N",
@@ -59876,7 +59936,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-host-access-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B01-P",
@@ -59958,7 +60019,8 @@
         "RK-PACK-P",
         "RK-ENTRY-P",
         "RK-INSTALL-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B01-N",
@@ -60036,7 +60098,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-ENGINE-PIN-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B02-P",
@@ -60117,7 +60180,8 @@
         "RK-WORKFLOW-P",
         "RK-WORKFLOW-STABLE-P",
         "SEAM-04-valid-verifier"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B02-N",
@@ -60192,7 +60256,8 @@
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
         "SEAM-07-same-count-substitution"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B03-P",
@@ -60255,7 +60320,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B03-N",
@@ -60318,7 +60384,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B04-P",
@@ -60344,10 +60411,13 @@
         "L99"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-parser-upgrade-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -60378,7 +60448,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-parser-upgrade-P"
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B04-N",
@@ -60404,10 +60478,13 @@
         "L99"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-parser-upgrade-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -60438,7 +60515,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-parser-upgrade-N"
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B05-P",
@@ -60517,7 +60598,8 @@
         "RUN-B05-P",
         "TRANSPORT-local-ci-P",
         "TRANSPORT-cold-ci-only-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B05-N",
@@ -60590,7 +60672,8 @@
       "assertion_ids": [
         "GO-TestL6L82L103AnInvalidRequestIsRefusedBeforeAnyWorkAndAValidOneIsNotWidened",
         "RUN-D01-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B06-P",
@@ -60663,7 +60746,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-native-hidden-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B06-N",
@@ -60736,7 +60820,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-native-hidden-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B07-P",
@@ -60800,7 +60885,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestL200AMemberAddedWithoutRefreshingTheLockIsARedPreflightUntilTheLockIsRefreshed"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-B07-N",
@@ -60864,7 +60950,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL200AMemberAddedWithoutRefreshingTheLockIsARedPreflightUntilTheLockIsRefreshed"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C01-P",
@@ -60935,7 +61022,8 @@
       "assertion_ids": [
         "RUN-C01-P",
         "GO-TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C01-N",
@@ -61004,7 +61092,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RUN-C01-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C02-P",
@@ -61086,7 +61175,8 @@
       "assertion_ids": [
         "RUN-C02-P",
         "HIST-missing-command-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C02-N",
@@ -61168,7 +61258,8 @@
       "assertion_ids": [
         "HIST-missing-command-N",
         "GO-TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C03-P",
@@ -61237,7 +61328,8 @@
       "assertion_ids": [
         "GO-TestL181DiagnosticTextIsAcceptedAndARealOutputLookupIsRefusedEvenOnAMixedLine",
         "GO-TestL183TheReviewedBuildScriptIsAcceptedByItsExactBytesAndOneByteMoreIsRefused"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C03-N",
@@ -61306,7 +61398,8 @@
       "assertion_ids": [
         "GO-TestL181DiagnosticTextIsAcceptedAndARealOutputLookupIsRefusedEvenOnAMixedLine",
         "GO-TestL183TheReviewedBuildScriptIsAcceptedByItsExactBytesAndOneByteMoreIsRefused"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C04-P",
@@ -61380,7 +61473,8 @@
         "HIST-native-embedded-P",
         "HIST-native-embedded-N",
         "GO-TestL157ARemovedDiscoveredDependencyIsNamedAsAMissingReadAndTheCompleteReadsAreMet"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C04-N",
@@ -61450,7 +61544,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL157ARemovedDiscoveredDependencyIsNamedAsAMissingReadAndTheCompleteReadsAreMet"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C05-P",
@@ -61515,7 +61610,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-TOOLCHAIN-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C05-N",
@@ -61580,7 +61676,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-TOOLCHAIN-INTERRUPT-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C06-P",
@@ -61655,7 +61752,8 @@
         "GO-TestL127ASetupOutputAboveTheWorkspaceIsKeptAndOneOutsideTheRepositoryIsRefused",
         "HIST-setup-output-P",
         "HIST-setup-tracked-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C06-N",
@@ -61728,7 +61826,8 @@
       "assertion_ids": [
         "HIST-setup-output-N",
         "HIST-setup-stamp-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C07-P",
@@ -61805,7 +61904,8 @@
         "GO-TestL101ReleaseOnlyToolsAreNotNeededByPreflightOrCompile",
         "GO-TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns",
         "GO-TestL42APackageAfterACachedCompileStillGetsItsTargetAndNamesItsDigest"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-C07-N",
@@ -61880,7 +61980,8 @@
       "assertion_ids": [
         "GO-TestL101ReleaseOnlyToolsAreNotNeededByPreflightOrCompile",
         "GO-TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D01-P",
@@ -61958,7 +62059,8 @@
       "assertion_ids": [
         "RUN-D01-P",
         "HIST-queue-source-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D01-N",
@@ -62034,7 +62136,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-queue-source-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D02-P",
@@ -62115,7 +62218,8 @@
       "assertion_ids": [
         "RUN-D02-P",
         "GO-TestL130MovingTheGateToAnotherInstallationPathRerunsNothing"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D02-N",
@@ -62194,7 +62298,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL26ChangingOnlyTheLauncherAndEphemeralVariablesKeepsCompiledWorkWarm"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D03-P",
@@ -62269,7 +62374,8 @@
         "HIST-native-mixed-P",
         "HIST-native-tool-bytes-P",
         "GO-TestL160ALinkerChangedInTheMachinesCargoConfigurationVoidsAWarmResultButTheGatesOwnBlockDoesNot"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D03-N",
@@ -62342,7 +62448,8 @@
       "assertion_ids": [
         "GO-TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest",
         "HIST-native-tool-bytes-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D04-P",
@@ -62418,7 +62525,8 @@
         "GO-TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns",
         "HIST-native-embedded-N",
         "UP-TestNativeCargo--frontend"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D04-N",
@@ -62492,7 +62600,8 @@
       "assertion_ids": [
         "HIST-producer-seal-N",
         "RUN-D02-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D05-P",
@@ -62569,7 +62678,8 @@
         "HIST-native-shared-P",
         "HIST-native-shared-N",
         "UP-TestNativeCargo--reuse"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D05-N",
@@ -62642,7 +62752,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-native-variant-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D06-P",
@@ -62707,7 +62818,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D06-N",
@@ -62772,7 +62884,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D07-P",
@@ -62841,7 +62954,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D07-N",
@@ -62910,7 +63024,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestGitObserverDetectsPerFileLookup"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D08-P",
@@ -62938,10 +63053,13 @@
         "S12.4-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-trim-pin-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -62972,7 +63090,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-trim-pin-P"
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-D08-N",
@@ -63000,10 +63122,13 @@
         "S12.4-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-trim-pin-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -63034,7 +63159,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-trim-pin-N"
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E01-P",
@@ -63109,7 +63238,8 @@
         "GO-TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime",
         "GO-TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane",
         "RUN-E03-P-go-lock"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E01-N",
@@ -63182,7 +63312,8 @@
       "assertion_ids": [
         "GO-TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime",
         "RUN-E01-N-broker"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E02-P",
@@ -63252,7 +63383,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestL75L122ASecondCommitQueuesBehindARunningJobAndRunsOnceAfterItWhateverIsCheckedMeanwhile"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E02-N",
@@ -63324,7 +63456,8 @@
       "assertion_ids": [
         "HIST-queue-three-N",
         "GO-TestL75L122ASecondCommitQueuesBehindARunningJobAndRunsOnceAfterItWhateverIsCheckedMeanwhile"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E03-P",
@@ -63396,7 +63529,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "UP-TestRecoveryCancellationQueueProgressAndRestart--tests_release_compile_lane_and_receive_budgeted_threads"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E03-N",
@@ -63468,7 +63602,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-native-hidden-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E04-P",
@@ -63541,7 +63676,8 @@
       "assertion_ids": [
         "HIST-parallel-checks-P",
         "HIST-timeline-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E04-N",
@@ -63612,7 +63748,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL123AnInvalidOrExcessiveCoreShareNeverExceedsTheHostLimit"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E05-P",
@@ -63689,7 +63826,8 @@
       "assertion_ids": [
         "GO-TestL177ARequestsSetupAndQueueTimeCountAgainstItsOneHorizon",
         "RUN-E05-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-E05-N",
@@ -63766,7 +63904,8 @@
       "assertion_ids": [
         "GO-TestL96AJobQueuedBehindAHeldJobIsNotStoppedByTheWaitButEndsAtItsOwnDeadline",
         "RUN-E05-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F01-P",
@@ -63840,7 +63979,8 @@
       "assertion_ids": [
         "GO-TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays",
         "RUN-F01-P-broker"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F01-N",
@@ -63912,7 +64052,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestCorruptHeartbeatWithLiveOwner"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F02-P",
@@ -63986,7 +64127,8 @@
         "GO-TestL179AnAcceptedJobIDIsNeverUnknownThroughEveryHandoff",
         "GO-TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader",
         "RUN-F02-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F02-N",
@@ -64054,7 +64196,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F03-P",
@@ -64132,7 +64275,8 @@
       "assertion_ids": [
         "GO-TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F03-N",
@@ -64208,7 +64352,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F04-P",
@@ -64271,7 +64416,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-F04-N",
@@ -64334,7 +64480,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-G01-P",
@@ -64413,7 +64560,8 @@
         "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor",
         "HIST-native-doctest-P",
         "HIST-native-lint-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-G01-N",
@@ -64486,7 +64634,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-G02-P",
@@ -64563,7 +64712,8 @@
         "HIST-go-skip-P",
         "HIST-native-doctest-P",
         "RK-OUTPUT-FREE-REPAIR-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-G02-N",
@@ -64636,7 +64786,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-go-zero-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-G03-P",
@@ -64704,7 +64855,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestStandInOnePassLintsWhileItCompiles"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-G03-N",
@@ -64774,7 +64926,8 @@
       "assertion_ids": [
         "GO-TestStandInOnePassLintsWhileItCompiles",
         "HIST-native-lint-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H01-P",
@@ -64856,7 +65009,8 @@
         "RK-STORED-P",
         "RK-ADMIT-P",
         "RK-PUBLICATION-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H01-N",
@@ -64928,7 +65082,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-PREFLIGHT-STORED-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H02-P",
@@ -65014,7 +65169,8 @@
         "RK-STORED-P",
         "RK-ADMIT-P",
         "RK-PUBLICATION-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H02-N",
@@ -65092,7 +65248,8 @@
       "assertion_ids": [
         "RK-OUTPUT-FREE-FAIL-N",
         "RUN-H02-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H03-P",
@@ -65173,7 +65330,8 @@
         "RK-STORED-P",
         "RK-ADMIT-P",
         "RK-PUBLICATION-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H03-N",
@@ -65246,7 +65404,8 @@
       "assertion_ids": [
         "RK-ARCHIVE-TAMPER-N",
         "HIST-producer-seal-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H04-P",
@@ -65323,7 +65482,8 @@
         "RK-STORED-P",
         "RK-ADMIT-P",
         "RK-PUBLICATION-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H04-N",
@@ -65392,7 +65552,8 @@
       "assertion_ids": [
         "RK-DUPLICATE-N",
         "GO-TestL204BlankDuplicateAndUnknownStoredSelectorsExitTwoAfterAGreenPreflight"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H05-P",
@@ -65479,7 +65640,8 @@
         "RK-RELEASE-ORDER-P",
         "TARGET-RELEASE-missing-outcome-P",
         "TARGET-RELEASE-unsupported-provider-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-H05-N",
@@ -65564,7 +65726,8 @@
       "assertion_ids": [
         "RK-RELEASE-QA-REQUIRED-N",
         "TARGET-RELEASE-missing-outcome-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I01-P",
@@ -65642,7 +65805,8 @@
         "TRANSPORT-local-ci-P",
         "TRANSPORT-cold-ci-only-P",
         "RK-WORKFLOW-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I01-N",
@@ -65714,7 +65878,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-WORKFLOW-TRIGGER-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I02-P",
@@ -65777,7 +65942,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I02-N",
@@ -65840,7 +66006,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I03-P",
@@ -65903,7 +66070,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I03-N",
@@ -65966,7 +66134,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I04-P",
@@ -66051,7 +66220,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-I04-N",
@@ -66136,7 +66306,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-J01-P",
@@ -66216,7 +66387,8 @@
       "assertion_ids": [
         "HIST-progress-live-P",
         "HIST-terminal-cause-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-J01-N",
@@ -66294,7 +66466,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-terminal-cause-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-J02-P",
@@ -66377,7 +66550,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-timeline-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "G-J02-N",
@@ -66460,7 +66634,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-timeline-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-git-modes-P",
@@ -66522,7 +66697,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestAnnexLR103ACommittedModeChangeAloneVoidsTheStepsThatReadTheFile"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-git-modes-N",
@@ -66584,7 +66760,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestAnnexLR103ACommittedModeChangeAloneVoidsTheStepsThatReadTheFile"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-admission-after-observation-error-P",
@@ -66609,10 +66786,13 @@
         "LR17A-3"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-observation-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66643,7 +66823,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-observation-P"
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-admission-after-observation-error-N",
@@ -66668,10 +66852,13 @@
         "LR17A-3"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-observation-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66702,7 +66889,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-observation-N"
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-outcome-identity-swap-P",
@@ -66767,7 +66958,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-IDENTITY-SET-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-outcome-identity-swap-N",
@@ -66832,7 +67024,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-IDENTITY-SET-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-legitimate-cache-miss-P",
@@ -66898,7 +67091,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-native-embedded-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-legitimate-cache-miss-N",
@@ -66966,7 +67160,8 @@
       "assertion_ids": [
         "GO-TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself",
         "HIST-native-embedded-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-packaged-helper-cleanup-P",
@@ -67031,7 +67226,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-HELPER-CLEANUP-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-packaged-helper-cleanup-N",
@@ -67096,7 +67292,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-HELPER-CLEANUP-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-preflight-no-compiler-P",
@@ -67164,7 +67361,8 @@
       "assertion_ids": [
         "RUN-C01-P",
         "RK-PREFLIGHT-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-preflight-no-compiler-N",
@@ -67230,7 +67428,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RUN-C07-N-hidden-go"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-preflight-all-static-errors-P",
@@ -67296,7 +67495,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RUN-C02-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-preflight-all-static-errors-N",
@@ -67364,7 +67564,8 @@
       "assertion_ids": [
         "RUN-C02-N",
         "GO-TestL105EveryStaticFailureOfAKindIsNamedInOneAnswerBeforeAnyCompile"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-only-cold-P",
@@ -67431,7 +67632,8 @@
       "assertion_ids": [
         "TRANSPORT-cold-ci-only-P",
         "TRANSPORT-local-cold-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-only-cold-N",
@@ -67496,7 +67698,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "TRANSPORT-local-cold-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-only-warm-P",
@@ -67563,7 +67766,8 @@
       "assertion_ids": [
         "TRANSPORT-warm-ci-only-P",
         "TRANSPORT-local-warm-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-only-warm-N",
@@ -67628,7 +67832,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "TRANSPORT-local-warm-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-only-busy-lane-P",
@@ -67694,7 +67899,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "TRANSPORT-busy-lane-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-only-busy-lane-N",
@@ -67760,7 +67966,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "TRANSPORT-busy-lane-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-local-failure-P",
@@ -67825,7 +68032,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "TRANSPORT-local-ci-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-ci-local-failure-N",
@@ -67890,7 +68098,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "TRANSPORT-local-ci-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-private-ci-refusal-P",
@@ -67955,7 +68164,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "TRANSPORT-private-local-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-private-ci-refusal-N",
@@ -68024,7 +68234,8 @@
         "TRANSPORT-private-local-N",
         "TRANSPORT-public-guard-N",
         "TRANSPORT-warm-ci-only-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-frontend-only-rust-unchanged-P",
@@ -68090,7 +68301,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-native-mixed-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-frontend-only-rust-unchanged-N",
@@ -68158,7 +68370,8 @@
       "assertion_ids": [
         "HIST-native-mixed-N",
         "UP-TestNativeCargo--frontend"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-embedded-frontend-rust-changes-P",
@@ -68223,7 +68436,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-native-embedded-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-embedded-frontend-rust-changes-N",
@@ -68288,7 +68502,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-native-embedded-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-go-only-build-store-P",
@@ -68348,7 +68563,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-go-only-build-store-N",
@@ -68408,7 +68624,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-go-only-test-failure-P",
@@ -68473,7 +68690,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-go-fail-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-go-only-test-failure-N",
@@ -68538,7 +68756,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-go-fail-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-same-size-tamper-P",
@@ -68606,7 +68825,8 @@
       "assertion_ids": [
         "RK-ADMIT-P",
         "HIST-producer-seal-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-same-size-tamper-N",
@@ -68674,7 +68894,8 @@
       "assertion_ids": [
         "RK-ARCHIVE-TAMPER-N",
         "HIST-producer-seal-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-selector-unknown-P",
@@ -68740,7 +68961,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-STORED-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-selector-unknown-N",
@@ -68808,7 +69030,8 @@
       "assertion_ids": [
         "RK-UNKNOWN-N",
         "RUN-H04-N-unknown"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-selector-blank-P",
@@ -68873,7 +69096,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-STORED-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-selector-blank-N",
@@ -68940,7 +69164,8 @@
       "assertion_ids": [
         "RK-BLANK-N",
         "RUN-H04-N-blank"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-cancelled-output-free-P",
@@ -69007,7 +69232,8 @@
       "assertion_ids": [
         "RK-PUBLICATION-P",
         "RK-RESUMED-OUTCOME-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-cancelled-output-free-N",
@@ -69072,7 +69298,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-CANCELLED-OUTCOME-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-missing-output-free-P",
@@ -69137,7 +69364,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-PUBLICATION-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-missing-output-free-N",
@@ -69202,7 +69430,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-MISSING-OUTCOME-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-skipped-output-free-P",
@@ -69269,7 +69498,8 @@
       "assertion_ids": [
         "RK-OUTPUT-FREE-REPAIR-P",
         "HIST-go-skip-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-skipped-output-free-N",
@@ -69336,7 +69566,8 @@
       "assertion_ids": [
         "RK-OUTPUT-FREE-SKIP-N",
         "HIST-go-skip-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-pending-output-free-P",
@@ -69403,7 +69634,8 @@
       "assertion_ids": [
         "RK-PUBLICATION-P",
         "RK-RESUMED-OUTCOME-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-pending-output-free-N",
@@ -69468,7 +69700,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-PENDING-OUTCOME-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-stale-output-free-P",
@@ -69533,7 +69766,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-PUBLICATION-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-stale-output-free-N",
@@ -69598,7 +69832,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-STALE-OUTCOME-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-packaging-installed-publication-P",
@@ -69667,7 +69902,8 @@
       "assertion_ids": [
         "RK-RELEASE-ORDER-P",
         "TARGET-RELEASE-missing-outcome-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-packaging-installed-publication-N",
@@ -69734,7 +69970,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-RELEASE-CYCLE-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-private-provider-handoff-P",
@@ -69798,7 +70035,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "TARGET-RELEASE-unsupported-provider-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-private-provider-handoff-N",
@@ -69862,7 +70100,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "TARGET-RELEASE-unsupported-provider-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-progress-before-terminal-P",
@@ -69927,7 +70166,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-progress-live-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-progress-before-terminal-N",
@@ -69992,7 +70232,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-progress-live-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-formatted-compile-error-P",
@@ -70058,7 +70299,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-native-type-error-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-formatted-compile-error-N",
@@ -70124,7 +70366,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-native-type-error-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-owner-release-before-success-P",
@@ -70188,7 +70431,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-owner-release-before-success-N",
@@ -70252,7 +70496,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-queue-created-before-id-P",
@@ -70317,7 +70562,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestL179AnAcceptedJobIDIsNeverUnknownThroughEveryHandoff"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-queue-created-before-id-N",
@@ -70382,7 +70628,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestQueueObserverDetectsMissingPersistence"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-pid-and-boot-reuse-P",
@@ -70449,7 +70696,8 @@
       "assertion_ids": [
         "GO-TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob",
         "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-pid-and-boot-reuse-N",
@@ -70514,7 +70762,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-trim-cancellation-P",
@@ -70579,7 +70828,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-trim-cancellation-N",
@@ -70644,7 +70894,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL203CancelWhileWaitingForTrimReleasesTheWaiterAndTheNextRequestRuns"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-windows-long-response-file-P",
@@ -70706,7 +70957,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-windows-long-response-file-N",
@@ -70768,7 +71020,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-windows-console-P",
@@ -70824,7 +71077,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-windows-console-N",
@@ -70880,7 +71134,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-installer-preflight-refusal-P",
@@ -70945,7 +71200,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-TOOLCHAIN-PREFLIGHT-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-installer-preflight-refusal-N",
@@ -71012,7 +71268,8 @@
       "assertion_ids": [
         "RK-TOOLCHAIN-PREFLIGHT-N",
         "RK-TOOLCHAIN-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-repo-build-no-deploy-P",
@@ -71068,7 +71325,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-repo-build-no-deploy-N",
@@ -71124,7 +71382,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-native-missing-command-P",
@@ -71189,7 +71448,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "GO-TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-native-missing-command-N",
@@ -71254,7 +71514,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "GO-TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-required-database-journey-P",
@@ -71311,7 +71572,8 @@
       },
       "required_for_current_delivery": false,
       "delivery_status": "deferred_reference_or_explicit_product_selection",
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-required-database-journey-N",
@@ -71368,7 +71630,8 @@
       },
       "required_for_current_delivery": false,
       "delivery_status": "deferred_reference_or_explicit_product_selection",
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-discovery-active-under-probes-P",
@@ -71424,7 +71687,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-discovery-active-under-probes-N",
@@ -71480,7 +71744,8 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-go-cgo-native-containment-P",
@@ -71545,7 +71810,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-cgo-child-P"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "V-go-cgo-native-containment-N",
@@ -71610,7 +71876,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-cgo-child-N"
-      ]
+      ],
+      "checkpoint_status": "unbound"
     },
     {
       "id": "POL-P1-P",
@@ -71647,7 +71914,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P1-N"
+      "paired_case_id": "POL-P1-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P1-N",
@@ -71684,7 +71952,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P1-P"
+      "paired_case_id": "POL-P1-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P2-P",
@@ -71725,7 +71994,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P2-N"
+      "paired_case_id": "POL-P2-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P2-N",
@@ -71766,7 +72036,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P2-P"
+      "paired_case_id": "POL-P2-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P3-P",
@@ -71803,7 +72074,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P3-N"
+      "paired_case_id": "POL-P3-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P3-N",
@@ -71840,7 +72112,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P3-P"
+      "paired_case_id": "POL-P3-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P4-P",
@@ -71877,7 +72150,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P4-N"
+      "paired_case_id": "POL-P4-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P4-N",
@@ -71914,7 +72188,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P4-P"
+      "paired_case_id": "POL-P4-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P5-P",
@@ -71951,7 +72226,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P5-N"
+      "paired_case_id": "POL-P5-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P5-N",
@@ -71988,7 +72264,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P5-P"
+      "paired_case_id": "POL-P5-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P6-P",
@@ -72029,7 +72306,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P6-N"
+      "paired_case_id": "POL-P6-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-P6-N",
@@ -72070,7 +72348,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-P6-P"
+      "paired_case_id": "POL-P6-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-R1-P",
@@ -72104,7 +72383,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-R1-N"
+      "paired_case_id": "POL-R1-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-R1-N",
@@ -72138,7 +72418,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-R1-P"
+      "paired_case_id": "POL-R1-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-R3-P",
@@ -72180,7 +72461,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-R3-N"
+      "paired_case_id": "POL-R3-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-R3-N",
@@ -72222,7 +72504,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-R3-P"
+      "paired_case_id": "POL-R3-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-W1-P",
@@ -72265,7 +72548,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-W1-N"
+      "paired_case_id": "POL-W1-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-W1-N",
@@ -72308,7 +72592,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-W1-P"
+      "paired_case_id": "POL-W1-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-B1-P",
@@ -72357,7 +72642,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-B1-N"
+      "paired_case_id": "POL-B1-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-B1-N",
@@ -72406,7 +72692,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-B1-P"
+      "paired_case_id": "POL-B1-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-B2-P",
@@ -72446,7 +72733,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-B2-N"
+      "paired_case_id": "POL-B2-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-B2-N",
@@ -72486,7 +72774,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-B2-P"
+      "paired_case_id": "POL-B2-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-C1-P",
@@ -72528,7 +72817,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-C1-N"
+      "paired_case_id": "POL-C1-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-C1-N",
@@ -72570,7 +72860,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-C1-P"
+      "paired_case_id": "POL-C1-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-C2-P",
@@ -72613,7 +72904,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-C2-N"
+      "paired_case_id": "POL-C2-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-C2-N",
@@ -72656,7 +72948,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-C2-P"
+      "paired_case_id": "POL-C2-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S1-P",
@@ -72696,7 +72989,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S1-N"
+      "paired_case_id": "POL-S1-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S1-N",
@@ -72736,7 +73030,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S1-P"
+      "paired_case_id": "POL-S1-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S2-P",
@@ -72777,7 +73072,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S2-N"
+      "paired_case_id": "POL-S2-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S2-N",
@@ -72818,7 +73114,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S2-P"
+      "paired_case_id": "POL-S2-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S3-P",
@@ -72858,7 +73155,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S3-N"
+      "paired_case_id": "POL-S3-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S3-N",
@@ -72898,7 +73196,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S3-P"
+      "paired_case_id": "POL-S3-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S4-P",
@@ -72939,7 +73238,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S4-N"
+      "paired_case_id": "POL-S4-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S4-N",
@@ -72980,7 +73280,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S4-P"
+      "paired_case_id": "POL-S4-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S5-P",
@@ -73023,7 +73324,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S5-N"
+      "paired_case_id": "POL-S5-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S5-N",
@@ -73066,7 +73368,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S5-P"
+      "paired_case_id": "POL-S5-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S6-P",
@@ -73107,7 +73410,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S6-N"
+      "paired_case_id": "POL-S6-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S6-N",
@@ -73148,7 +73452,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S6-P"
+      "paired_case_id": "POL-S6-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S7-P",
@@ -73186,7 +73491,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S7-N"
+      "paired_case_id": "POL-S7-N",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "POL-S7-N",
@@ -73224,7 +73530,8 @@
       ],
       "registry_source": "controls/policy_journey.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "POL-S7-P"
+      "paired_case_id": "POL-S7-P",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-B05-N",
@@ -73271,7 +73578,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-B05-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-B05-P",
@@ -73318,7 +73626,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-B05-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-C01-N",
@@ -73363,7 +73672,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-C01-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-C01-P",
@@ -73408,7 +73718,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-C01-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-C02-N",
@@ -73464,7 +73775,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-C02-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-C02-P",
@@ -73520,7 +73832,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-C02-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-C07-N-hidden-go",
@@ -73567,7 +73880,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-C07-P-hidden-go",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-C07-P-hidden-go",
@@ -73613,7 +73927,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D01-N",
@@ -73665,7 +73980,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D01-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D01-P",
@@ -73717,7 +74033,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D01-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D02-N",
@@ -73772,7 +74089,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D02-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D02-P",
@@ -73827,7 +74145,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D02-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D04-N",
@@ -73875,7 +74194,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D04-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D04-N-native",
@@ -73923,7 +74243,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D04-P-native",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D04-P",
@@ -73971,7 +74292,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D04-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D04-P-native",
@@ -74018,7 +74340,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E03-N-go-lock",
@@ -74064,7 +74387,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-E03-P-go-lock",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E03-P-go-lock",
@@ -74109,7 +74433,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E05-N",
@@ -74160,7 +74485,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-E05-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E05-P",
@@ -74211,7 +74537,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-E05-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F02-N",
@@ -74257,7 +74584,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-F02-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F02-P",
@@ -74303,7 +74631,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-F02-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F03-N",
@@ -74355,7 +74684,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-F03-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F03-P",
@@ -74407,7 +74737,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-F03-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F04-N",
@@ -74452,7 +74783,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-F04-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F04-P",
@@ -74497,7 +74829,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-F04-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-G02-N",
@@ -74544,7 +74877,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-G02-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-G02-P",
@@ -74591,7 +74925,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-G02-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H01-N",
@@ -74639,7 +74974,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H01-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H01-P",
@@ -74687,7 +75023,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H01-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H02-N",
@@ -74739,7 +75076,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H02-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H02-N-skipped-go",
@@ -74789,7 +75127,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H02-P-skipped-go",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H02-P",
@@ -74841,7 +75180,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H02-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H02-P-skipped-go",
@@ -74890,7 +75230,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H03-N",
@@ -74937,7 +75278,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H03-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H03-P",
@@ -74984,7 +75326,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H03-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H04-N",
@@ -75027,7 +75370,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H04-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H04-N-blank",
@@ -75070,7 +75414,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H04-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H04-N-unknown",
@@ -75113,7 +75458,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H04-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-H04-P",
@@ -75156,7 +75502,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-H04-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-J01-N",
@@ -75210,7 +75557,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-J01-P",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-J01-P",
@@ -75264,7 +75612,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-J01-N",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D08-P-broker",
@@ -75307,7 +75656,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E01-P-broker",
@@ -75353,7 +75703,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F01-P-broker",
@@ -75400,7 +75751,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-F01-N-broker",
@@ -75448,7 +75800,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-F01-P-broker",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E01-N-broker",
@@ -75495,7 +75848,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-E01-P-broker",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-D08-N-broker",
@@ -75539,7 +75893,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-D08-P-broker",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E02-P-broker",
@@ -75584,7 +75939,8 @@
       "evidence_status": "not_run",
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "RUN-E02-N-broker",
@@ -75630,7 +75986,8 @@
       "registry_source": "suite/registry.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "RUN-E02-P-broker",
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-discover-cargo-P",
@@ -75669,7 +76026,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-discover-cargo-N",
@@ -75708,7 +76066,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-discover-go-P",
@@ -75747,7 +76106,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-discover-go-N",
@@ -75786,7 +76146,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-discover-node-P",
@@ -75825,7 +76186,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-discover-node-N",
@@ -75864,7 +76226,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-cycle-P",
@@ -75901,7 +76264,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-cycle-N",
@@ -75938,7 +76302,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-dangling-prerequisite-P",
@@ -75974,7 +76339,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-dangling-prerequisite-N",
@@ -76010,7 +76376,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-output-collision-P",
@@ -76047,7 +76414,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-output-collision-N",
@@ -76084,7 +76452,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-build-deploy-effect-P",
@@ -76118,7 +76487,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-build-deploy-effect-N",
@@ -76152,7 +76522,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-missing-required-outcome-P",
@@ -76189,7 +76560,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-missing-required-outcome-N",
@@ -76226,7 +76598,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-unknown-input-P",
@@ -76263,7 +76636,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-unknown-input-N",
@@ -76300,7 +76674,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-escaping-output-P",
@@ -76337,7 +76712,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-escaping-output-N",
@@ -76374,7 +76750,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-wrong-source-P",
@@ -76411,7 +76788,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-wrong-source-N",
@@ -76448,7 +76826,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-foreign-private-target-P",
@@ -76485,7 +76864,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-foreign-private-target-N",
@@ -76522,7 +76902,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-missing-standard-P",
@@ -76559,7 +76940,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-PLAN-missing-standard-N",
@@ -76596,7 +76978,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-deterministic-P",
@@ -76632,7 +77015,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-deterministic-N",
@@ -76668,7 +77052,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-exact-engine-pin-P",
@@ -76705,7 +77090,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-exact-engine-pin-N",
@@ -76742,7 +77128,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-dispatch-only-P",
@@ -76779,7 +77166,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-dispatch-only-N",
@@ -76816,7 +77204,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-read-permissions-P",
@@ -76850,7 +77239,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-read-permissions-N",
@@ -76884,7 +77274,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-source-binding-P",
@@ -76921,7 +77312,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-source-binding-N",
@@ -76958,7 +77350,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-app-check-preserved-P",
@@ -76994,7 +77387,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-WORKFLOW-app-check-preserved-N",
@@ -77030,7 +77424,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-output-free-failure-P",
@@ -77067,7 +77462,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-output-free-failure-N",
@@ -77104,7 +77500,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-missing-outcome-P",
@@ -77140,7 +77537,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-missing-outcome-N",
@@ -77176,7 +77574,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-cancelled-outcome-P",
@@ -77213,7 +77612,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-cancelled-outcome-N",
@@ -77250,7 +77650,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-pending-outcome-P",
@@ -77287,7 +77688,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-pending-outcome-N",
@@ -77324,7 +77726,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-skipped-outcome-P",
@@ -77361,7 +77764,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-skipped-outcome-N",
@@ -77398,7 +77802,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-identity-swap-P",
@@ -77434,7 +77839,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-identity-swap-N",
@@ -77470,7 +77876,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-same-size-tamper-P",
@@ -77507,7 +77914,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-same-size-tamper-N",
@@ -77544,7 +77952,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-unsupported-provider-P",
@@ -77580,7 +77989,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TARGET-RELEASE-unsupported-provider-N",
@@ -77616,7 +78026,8 @@
       "runtime_qualification": false,
       "registry_source": "target/run_target.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-local-cold-P",
@@ -77931,7 +78342,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-cold-ci-only-N",
@@ -77966,7 +78378,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-warm-ci-only-P",
@@ -78001,7 +78414,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-warm-ci-only-N",
@@ -78036,7 +78450,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-local-ci-P",
@@ -78071,7 +78486,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-local-ci-N",
@@ -78106,7 +78522,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-public-guard-P",
@@ -78141,7 +78558,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-public-guard-N",
@@ -78176,7 +78594,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-source-binding-P",
@@ -78211,7 +78630,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-source-binding-N",
@@ -78246,7 +78666,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-duplicate-request-P",
@@ -78280,7 +78701,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-duplicate-request-N",
@@ -78314,7 +78736,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-run-attempt-P",
@@ -78349,7 +78772,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-run-attempt-N",
@@ -78384,7 +78808,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-whole-repository-P",
@@ -78419,7 +78844,8 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
     },
     {
       "id": "TRANSPORT-whole-repository-N",
@@ -78454,7 +78880,220 @@
       "evidence_status": "not_run",
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
-      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
+      "checkpoint_status": "implemented"
+    },
+    {
+      "id": "HIST-observation-P",
+      "group_id": "F01",
+      "polarity": "positive",
+      "title": "One failed process observation retains the live owner and permits a genuine successor after recovery — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run observation_journey observation positive through actual current gate CLI.",
+      "expected": "One failed process observation retains the live owner and permits a genuine successor after recovery",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "LR10-4",
+        "LR17A-3"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "observation_journey",
+        "test_ids": [
+          "HIST-observation-P"
+        ]
+      },
+      "paired_case_id": "HIST-observation-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-observation-N",
+      "group_id": "F01",
+      "polarity": "negative",
+      "title": "One failed process observation retains the live owner and permits a genuine successor after recovery — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run observation_journey observation negative through actual current gate CLI.",
+      "expected": "One failed process observation retains the live owner and permits a genuine successor after recovery",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "LR10-4",
+        "LR17A-3"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "observation_journey",
+        "test_ids": [
+          "HIST-observation-N"
+        ]
+      },
+      "paired_case_id": "HIST-observation-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-trim-pin-P",
+      "group_id": "D08",
+      "polarity": "positive",
+      "title": "Keep a live checkout under its shared OS usage pin while trimming eligible idle files and resuming a waiting successor — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run trim_journey trim-pin positive through actual current gate CLI.",
+      "expected": "Keep a live checkout under its shared OS usage pin while trimming eligible idle files and resuming a waiting successor",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L195",
+        "L203"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "trim_journey",
+        "test_ids": [
+          "HIST-trim-pin-P"
+        ]
+      },
+      "paired_case_id": "HIST-trim-pin-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-trim-pin-N",
+      "group_id": "D08",
+      "polarity": "negative",
+      "title": "Keep a live checkout under its shared OS usage pin while trimming eligible idle files and resuming a waiting successor — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run trim_journey trim-pin negative through actual current gate CLI.",
+      "expected": "Keep a live checkout under its shared OS usage pin while trimming eligible idle files and resuming a waiting successor",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L195",
+        "L203"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "trim_journey",
+        "test_ids": [
+          "HIST-trim-pin-N"
+        ]
+      },
+      "paired_case_id": "HIST-trim-pin-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-parser-upgrade-P",
+      "group_id": "B04",
+      "polarity": "positive",
+      "title": "A newer valid Go declaration qualifies in isolation despite an older parser refusal, and a malformed declaration cannot replace the installed pin — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run upgrade_journey parser-upgrade positive through actual current gate CLI.",
+      "expected": "A newer valid Go declaration qualifies in isolation despite an older parser refusal, and a malformed declaration cannot replace the installed pin",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L1",
+        "L178",
+        "L99"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "upgrade_journey",
+        "test_ids": [
+          "HIST-parser-upgrade-P"
+        ]
+      },
+      "paired_case_id": "HIST-parser-upgrade-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T10",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-parser-upgrade-N",
+      "group_id": "B04",
+      "polarity": "negative",
+      "title": "A newer valid Go declaration qualifies in isolation despite an older parser refusal, and a malformed declaration cannot replace the installed pin — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run upgrade_journey parser-upgrade negative through actual current gate CLI.",
+      "expected": "A newer valid Go declaration qualifies in isolation despite an older parser refusal, and a malformed declaration cannot replace the installed pin",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L1",
+        "L178",
+        "L99"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "upgrade_journey",
+        "test_ids": [
+          "HIST-parser-upgrade-N"
+        ]
+      },
+      "paired_case_id": "HIST-parser-upgrade-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T10",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
     },
     {
       "id": "HIST-timeline-P",
@@ -89097,7 +89736,8 @@
       ],
       "evidence_status": "not_run",
       "registry_source": "consumers/generation.py",
-      "related_records_are_not_full_coverage": true
+      "related_records_are_not_full_coverage": true,
+      "checkpoint_status": "partial"
     },
     {
       "id": "SEAM-02-generate",
@@ -89136,7 +89776,8 @@
       ],
       "evidence_status": "not_run",
       "registry_source": "consumers/generation.py",
-      "related_records_are_not_full_coverage": true
+      "related_records_are_not_full_coverage": true,
+      "checkpoint_status": "partial"
     },
     {
       "id": "SEAM-03-complete-plan",
@@ -89175,7 +89816,8 @@
       ],
       "evidence_status": "not_run",
       "registry_source": "consumers/generation.py",
-      "related_records_are_not_full_coverage": true
+      "related_records_are_not_full_coverage": true,
+      "checkpoint_status": "partial"
     },
     {
       "id": "SEAM-04-valid-verifier",
@@ -89214,7 +89856,8 @@
       ],
       "evidence_status": "not_run",
       "registry_source": "consumers/generation.py",
-      "related_records_are_not_full_coverage": true
+      "related_records_are_not_full_coverage": true,
+      "checkpoint_status": "partial"
     },
     {
       "id": "SEAM-05-missing-desktop",
@@ -89257,7 +89900,8 @@
       "evidence_status": "not_run",
       "registry_source": "consumers/generation.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "SEAM-04-valid-verifier"
+      "paired_case_id": "SEAM-04-valid-verifier",
+      "checkpoint_status": "partial"
     },
     {
       "id": "SEAM-06-missing-rke2e",
@@ -89300,7 +89944,8 @@
       "evidence_status": "not_run",
       "registry_source": "consumers/generation.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "SEAM-04-valid-verifier"
+      "paired_case_id": "SEAM-04-valid-verifier",
+      "checkpoint_status": "partial"
     },
     {
       "id": "SEAM-07-same-count-substitution",
@@ -89343,7 +89988,8 @@
       "evidence_status": "not_run",
       "registry_source": "consumers/generation.py",
       "related_records_are_not_full_coverage": true,
-      "paired_case_id": "SEAM-04-valid-verifier"
+      "paired_case_id": "SEAM-04-valid-verifier",
+      "checkpoint_status": "partial"
     },
     {
       "id": "RK-PUBLISH-ROUTE-P",

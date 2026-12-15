@@ -29,6 +29,14 @@ def main():
     (root / "history/go_sources.json").write_text(json.dumps(source_hashes(), indent=2) + "\n", encoding="utf-8")
     from bindings import bind
     bind(catalogue)
+    checkpoint = json.loads((root / "catalogue/checkpoint.json").read_text(encoding="utf-8"))
+    if set(checkpoint["cases"]) - {c["id"] for c in catalogue["cases"]}:
+        raise ValueError("An original checkpoint control was lost")
+    for case in catalogue["cases"]:
+        if case["id"] in checkpoint["cases"]:
+            case["checkpoint_status"] = checkpoint["cases"][case["id"]]
+    catalogue["metadata"]["checkpoint"] = {k: v for k, v in checkpoint.items() if k != "cases"}
+    catalogue["metadata"]["as_of_date"] = catalogue["metadata"]["review_date"]
     catalogue["metadata"]["delivery_note"] = "Source traceability, written assertions, runtime observations and full qualification are separate. Passing a narrow checkpoint never certifies its entire parent group."
     catalogue["metadata"]["all_control_count"] = len(catalogue["cases"])
     verification = root / "catalogue/catalogue-verification.json"
