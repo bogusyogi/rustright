@@ -103,6 +103,83 @@ func TestAfterABuildStepFailsInTheMiddleOfItsCompileTheNextJobsTestsStillRun(t *
 	rebuiltAndTested(t, b, b.commit("another note"), record)
 }
 
+// A workspace setup step that does not pass ends its job before the build step, and says, as a failed build step
+// does, that a Cargo may have stopped unfinished. The next job's tests still run.
+func TestAfterASetupStepFailsTheNextJobsTestsStillRun(t *testing.T) {
+	b, cfg := twoCrates(t, true)
+	ok := filepath.Join(t.TempDir(), "ok")
+	if err := os.WriteFile(ok, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainWorkspace(cfg)["setup"] = []map[string]any{{"cmd": stepCmd("needs", ok), "reads": []string{"app/notes.txt"}}}
+	mainWorkspace(cfg)["b"] = []any{"cargo test --workspace --locked --release --no-run"}
+	mainWorkspace(cfg)["build"] = []any{}
+	mainWorkspace(cfg)["tests"] = []any{"cargo test --workspace --locked --release --lib --bins --tests"}
+	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two());\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(core_lib::two(), 2);\n}\n")
+	b.write("app/notes.txt", "one\n")
+	first := committed(b, cfg, "a program with a test of its library")
+	b.startServices()
+	if result := runTo(t, b, "b", first); result["status"] != "pass" || stepNamed(result, "test:1")["status"] != "pass" {
+		t.Fatalf("the first build and its tests: %v", result)
+	}
+	record := coreLibRecord(t, b)
+
+	if err := os.Remove(ok); err != nil {
+		t.Fatal(err)
+	}
+	b.write("app/notes.txt", "two\n")
+	if result := runTo(t, b, "b", b.commit("a note changed, no source")); result["status"] == "pass" {
+		t.Fatalf("a setup step that does not pass: %v", result)
+	}
+	emptyRecord(t, record)
+	if err := os.WriteFile(ok, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.write("app/notes.txt", "three\n")
+	rebuiltAndTested(t, b, b.commit("another note"), record)
+}
+
+// A runner killed while a job's tests run is settled by the next runner, which says that a Cargo may have stopped
+// unfinished. The next job's tests still run.
+func TestAfterARunnerIsKilledWhileItsTestsRunTheNextJobsTestsStillRun(t *testing.T) {
+	b, cfg := twoCrates(t, true)
+	hold := filepath.Join(t.TempDir(), "hold")
+	mainWorkspace(cfg)["b"] = []any{"cargo test --workspace --locked --release --no-run"}
+	mainWorkspace(cfg)["build"] = []any{}
+	mainWorkspace(cfg)["tests"] = []any{stepCmd("hold", hold) + " && cargo test --workspace --locked --release --lib --bins --tests"}
+	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two());\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(core_lib::two(), 2);\n}\n")
+	b.write("app/notes.txt", "one\n")
+	first := committed(b, cfg, "a program with a test of its library")
+	b.write("app/notes.txt", "two\n")
+	second := b.commit("a note changed, no source")
+	b.startServices()
+	if result := runTo(t, b, "b", first); result["status"] != "pass" || stepNamed(result, "test:1")["status"] != "pass" {
+		t.Fatalf("the first build and its tests: %v", result)
+	}
+	record := coreLibRecord(t, b)
+
+	if err := os.WriteFile(hold, []byte("held\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, reply := b.runJSON("b", "--commit", second)
+	jobs := jobIDs(reply)
+	if reply["status"] != "queued" || len(jobs) != 1 {
+		t.Fatalf("the second commit: %v", reply)
+	}
+	marker := laneState(t, b, "testing", jobs[0])
+	kill(t, marker["runner_pid"])
+	if res := resultOf(t, b, jobs[0]); res["status"] != "interrupted" {
+		t.Fatalf("a job whose runner was killed while its tests ran: %v", res)
+	}
+	gone(t, marker["step_pid"], "the tests the killed runner had started")
+	emptyRecord(t, record)
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	b.write("app/notes.txt", "three\n")
+	rebuiltAndTested(t, b, b.commit("another note"), record)
+}
+
 // coreLibRecord is the library's record in Cargo's working folder: the unit whose output is the library itself.
 func coreLibRecord(t *testing.T, b *envBox) string {
 	t.Helper()

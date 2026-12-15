@@ -5796,5 +5796,37 @@
    "TestAfterABuildStepFailsInTheMiddleOfItsCompileTheNextJobsTestsStillRun"
   ],
   "expect": "the tests had to compile what the build step left stale"
+ },
+ {
+  "name": "a-failed-setup-step-leaves-no-note-of-unfinished-units",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tif failed = !ok; failed {\n\t\t\tnoteUnfinished()\n\t\t} else {",
+    "new": "\t\tif failed = !ok; failed {\n\t\t} else {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAfterASetupStepFailsTheNextJobsTestsStillRun"
+  ],
+  "expect": "the tests had to compile what the build step left stale",
+  "why": "a job whose workspace setup step failed does not say that Cargo may have been stopped unfinished"
+ },
+ {
+  "name": "a-runner-killed-during-tests-leaves-no-note-of-unfinished-units",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\tendGroup(pid)\n\t\t\t\t}\n\t\t\t\tnoteUnfinished()\n\t\t\t\tif !finishJob(marker,",
+    "new": "\t\t\t\t\tendGroup(pid)\n\t\t\t\t}\n\t\t\t\tif !finishJob(marker,"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAfterARunnerIsKilledWhileItsTestsRunTheNextJobsTestsStillRun"
+  ],
+  "expect": "the tests had to compile what the build step left stale",
+  "why": "a job whose runner stopped while its tests ran does not say that Cargo may have been stopped unfinished"
  }
 ]
