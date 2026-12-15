@@ -11,10 +11,10 @@ The [runbook](ssot/README.md) covers local execution, the Linux loop, evidence c
 | Behavior groups | 53 |
 | IDs preserved from the checkpoint | 353 |
 | Original controls with executable coverage | 349 |
-| Added checks | 332 |
-| Total entries | 685 |
+| Added checks | 334 |
+| Total entries | 687 |
 
-The 681 executable entries include 499 direct checks and 182 controls derived from named assertions in the same run. Derived controls reuse their underlying evidence. Two documentary and two deferred entries remain visible and cannot pass from binary execution. Linux requires 670 entries. Eleven additional entries require desktop hosts. The [scope matrix](ssot/Right-Suite-Delivery-Matrix.csv) distinguishes the 14 named repositories from the wider historical inventory. Product discovery and fixture runs cannot certify installed applications.
+The 683 executable entries include 501 direct checks and 182 controls derived from named assertions in the same run. Derived controls reuse their underlying evidence. Two documentary and two deferred entries remain visible and cannot pass from binary execution. Linux requires 672 entries. Eleven additional entries require desktop hosts. The [scope matrix](ssot/Right-Suite-Delivery-Matrix.csv) distinguishes the 14 named repositories from the wider historical inventory. Product discovery and fixture runs cannot certify installed applications.
 
 The [coordinator](ssot/tools/run_acceptance.py) combines runtime, policy, transport, target, Go regression, historical, frozen upstream, RightKit, hosted and evidence checks. The [qualification workflow](../.github/workflows/consolidated-gate-qualification.yml) also runs the testkit, Go tests, lab and mutation checks. A successful Linux loop confers no desktop release approval.
 

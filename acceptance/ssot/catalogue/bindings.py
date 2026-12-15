@@ -40,7 +40,7 @@ def bindings(catalogue):
     pair('B06', 'HIST-native-hidden-P', 'HIST-native-hidden-N')
     pair('B07', '@L200', '@L200')
     pair('C01', 'RUN-C01-P @L36', 'RUN-C01-N')
-    pair('C02', 'RUN-C02-P HIST-missing-command-P', 'HIST-missing-command-N @L192')
+    pair('C02', 'RUN-C02-P HIST-missing-command-P', 'HIST-missing-command-N @L192 @L155A')
     pair('C03', '@L181 @L183', '@L181 @L183')
     pair('C04', 'HIST-native-embedded-P HIST-native-embedded-N @L157', '@L157')
     pair('C05', 'RK-TOOLCHAIN-P', 'RK-TOOLCHAIN-INTERRUPT-N')
@@ -131,6 +131,8 @@ def bind(catalogue):
                                       function='evaluate', test_ids=leaves,
                                       binding_scope='All explicitly listed assertions in one coordinated run.')
         case['assertion_ids'] = leaves
+        if cid in ('G-C02-P','G-C02-N'):
+            case['host_assertion_ids'] = {'linux':['GO-TestL155DeclaredLibraryIsCheckedBeforeCargoAndOnReuse']}
         if cid in ('G-H05-P','G-H05-N'):
             installed = ['RK-INSTALLED-P'] + (['RK-INSTALLED-N'] if cid.endswith('-N') else [])
             case['host_assertion_ids'] = {host: installed for host in ('windows', 'macos')}

@@ -46,6 +46,22 @@ class LinuxLoop(unittest.TestCase):
             intervals = [map(int, j["seeds"].split("-")) for j in group if j["part"] == "lab"]
             self.assertEqual([i for a,b in intervals for i in range(a,b+1)], list(range(1,13)))
 
+    def test_every_linux_shard_requires_and_preserves_observed_go_passes(self):
+        steps = self.jobs["qualify"]["steps"]
+        step = next(s for s in steps if "./selfcheck e2e-part" in s.get("run", ""))
+        self.assertEqual(step["if"], "${{ matrix.part == 'tests' }}")
+        script = step["run"]
+        self.assertIn("set -euo pipefail", script)
+        self.assertIn('if [[ "$RUNNER_OS" = Linux ]]', script)
+        self.assertIn('go test -json -count=1', script)
+        self.assertIn('-run "$pattern" ./e2e > "$RUNNER_TEMP/e2e.jsonl"', script)
+        self.assertIn('./selfcheck verify-e2e-part "$part" < "$RUNNER_TEMP/e2e.jsonl"', script)
+        upload = next(s for s in steps if s.get("with", {}).get("path") == "${{ runner.temp }}/e2e.jsonl")
+        self.assertIn("runner.os == 'Linux'", upload["if"])
+        self.assertIn("matrix.part == 'tests'", upload["if"])
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertEqual(upload["with"]["name"], "linux-e2e-${{ strategy.job-index }}-${{ github.run_attempt }}")
+
     def test_linux_evidence_cannot_promote_a_release(self):
         self.assertEqual(alternatives(self.jobs["ssot"]["strategy"]["matrix"]["os"]),
                          [["ubuntu-latest"], ["ubuntu-latest", "windows-latest", "macos-latest"]])

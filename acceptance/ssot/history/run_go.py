@@ -37,7 +37,11 @@ def case_definitions():
     for key, names, path in inspect_sources(reviewed):
         for name in names:
             spec = reviewed[name]
-            platforms = ['linux', 'macos'] if key.endswith('_unix') else ['linux', 'macos', 'windows']
+            platforms = ['linux', 'macos', 'windows']
+            if key.endswith('_unix'):
+                platforms = ['linux', 'macos']
+            elif key.endswith('_linux'):
+                platforms = ['linux']
             cases.append(dict(id='GO-' + name, group_id=spec['group'], record_ids=spec['records'],
                               polarity=spec['polarity'], title=name,
                               execution_kind='go-regression', platforms=platforms,

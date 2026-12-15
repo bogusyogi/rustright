@@ -15,7 +15,7 @@ B05,One invocation contract,8,9,9,9,No,,2,not_run 9
 B06,No alternative build route,10,26,26,26,No,,6,not_run 26
 B07,Language-specific lock proof,1,6,6,6,No,,2,not_run 6
 C01,Pinned standard before app code,6,25,25,25,No,,4,not_run 25
-C02,All static failures on first request,17,13,13,13,No,,6,not_run 13
+C02,All static failures on first request,17,15,15,15,No,,6,not_run 15
 C03,Precise rule exceptions,4,14,14,14,No,,2,not_run 14
 C04,Declare real reads and writes,7,19,19,19,No,,4,not_run 19
 C05,One pin installer,2,9,9,9,No,,4,not_run 9

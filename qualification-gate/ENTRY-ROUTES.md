@@ -51,3 +51,11 @@ and continues to run after Class A without a product job or any Cargo step.
 ## Direct Go QA and native tools
 
 G20 remains independent of the product compile lane. QA keeps the Rust/native stand-ins in PATH and forces the Rust wrappers, while a separate `go-native` capability permits only C/C++ compiler calls made by the owned Go command or its immediate cgo/link tools. QA declarations refuse `-vettool`, `-exec` and `-toolexec`: a caller-supplied analyzer named `cgo` or `link` cannot claim the toolchain helper exception. The real Go executable is started directly, while the PATH alias refuses arbitrary compiling Go children, including `go tool compile`. It permits neither the Rust `compile` operation nor native build tools such as CMake, and the test binary cannot reuse it for an arbitrary native build. Compiler refusal still vetoes the QA step if its child exit was ignored. Every public request provisions matching guards before any repository command, including fresh resident preflight. Provisioning copies/links the prebuilt gate without a Rust prerequisite; a provisioning failure refuses with installation guidance.
+
+## Native system libraries
+
+Declare a host dependency that has pkg-config metadata using the existing fingerprint list. For example, `"fingerprints": ["pkg-config --modversion zlib"]` makes the version part of the context for that repository. Include any custom `PKG_CONFIG_PATH` or `PKG_CONFIG_LIBDIR` in the committed `env` list. The gate queries the dependency before scheduling a job or reusing a warm pass. A failed probe names the command and stops the request.
+
+The gate cannot infer every library an arbitrary build script might request. When a Cargo build script first reports the standard missing-system-library diagnostic during compilation, the job still fails. The result classifies the missing library as infrastructure. The same text quoted in a compiler diagnostic leaves a source failure classified as a code failure.
+
+The L155 Linux regression uses the host's zlib metadata in a temporary directory. It withdraws the metadata on the same commit, checks refusal on both cold and warm requests and restores it without changing the installed system.

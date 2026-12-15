@@ -132,7 +132,24 @@ jobs:
         run: |
           set -euo pipefail
           cd qualification-gate/src
-          go test -count=1 -timeout 45m -run "$(go run -buildvcs=false ./selfcheck e2e-part ${{ matrix.of }})" ./e2e
+          part='${{ matrix.of }}'
+          pattern=$(go run -buildvcs=false ./selfcheck e2e-part "$part")
+          if [[ "$RUNNER_OS" = Linux ]]; then
+            go test -json -count=1 -timeout 45m -run "$pattern" ./e2e > "$RUNNER_TEMP/e2e.jsonl" || {
+              tail -n 100 "$RUNNER_TEMP/e2e.jsonl"
+              exit 1
+            }
+            go run -buildvcs=false ./selfcheck verify-e2e-part "$part" < "$RUNNER_TEMP/e2e.jsonl"
+          else
+            go test -count=1 -timeout 45m -run "$pattern" ./e2e
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ always() && runner.os == 'Linux' && matrix.part == 'tests' }}
+        with:
+          name: linux-e2e-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e.jsonl
+          if-no-files-found: error
+          retention-days: 14
       # Random repositories and random events, each done by plain Cargo and by
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)

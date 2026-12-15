@@ -238,6 +238,20 @@
       "L154"
     ]
   },
+  "TestL155AMissingHostLibraryIsTheMachinesFailureAndNotTheSourcesOutcome": {
+    "group": "C02",
+    "polarity": "negative",
+    "records": [
+      "L155"
+    ]
+  },
+  "TestL155DeclaredLibraryIsCheckedBeforeCargoAndOnReuse": {
+    "group": "C02",
+    "polarity": "positive",
+    "records": [
+      "L155"
+    ]
+  },
   "TestL157ARemovedDiscoveredDependencyIsNamedAsAMissingReadAndTheCompleteReadsAreMet": {
     "group": "C04",
     "polarity": "negative",

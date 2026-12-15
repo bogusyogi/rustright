@@ -5931,5 +5931,53 @@
   ],
   "expect": "the unreadable live job was hidden from admission",
   "why": "A failure to read a live marker must not admit a second owner."
+ },
+ {
+  "name": "l155-missing-library-is-code",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tif strings.HasPrefix(str(step, \"name\"), \"setup:\") || missingHostLibrary(step) {",
+    "new": "\t\t\t\tif strings.HasPrefix(str(step, \"name\"), \"setup:\") {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL155AMissingHostLibraryIsTheMachinesFailureAndNotTheSourcesOutcome"
+  ],
+  "expect": "a missing host library is reported",
+  "why": "A failed pkg-config build script blames the source for a missing system library."
+ },
+ {
+  "name": "l155-matches-source-quotation",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "if !ok {\n\t\treturn false\n\t}\n\t_, stderr, ok := strings.Cut(failure,",
+    "new": "if !ok {\n\t\treturn strings.Contains(str(step, \"tail\"), \"The system library\")\n\t}\n\t_, stderr, ok := strings.Cut(failure,"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL155AMissingHostLibraryIsTheMachinesFailureAndNotTheSourcesOutcome"
+  ],
+  "expect": "a source failure quoting",
+  "why": "The compiler quoting a missing-library error acquires the wrong outcome."
+ },
+ {
+  "name": "l155-ignores-library-fingerprint",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\t\tif !strings.HasPrefix(pair[1], \"0:\") {",
+    "new": "\t\t\tif !strings.HasPrefix(pair[1], \"0:\") && !strings.HasPrefix(pair[0], \"pkg-config \") {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL155DeclaredLibraryIsCheckedBeforeCargoAndOnReuse"
+  ],
+  "expect": "absent zlib must refuse",
+  "why": "Cargo starts or reuses work despite a failed declared native library probe."
  }
 ]

@@ -1,11 +1,3 @@
-//go:build openfailure
-
-// This file holds a test that FAILS at this commit, on purpose: the failure it replays still happens, and what the
-// gate should do instead has not been decided. It is compiled and run only with `-tags openfailure`
-// (go test -tags openfailure -run '^TestL155' ./e2e), so the ordinary suite stays usable, and the failure tracker
-// lists the row as failing until the behaviour is decided and built. It is not a quarantined test: it has never
-// passed, and nothing reads its absence from an ordinary run as a pass.
-
 package e2e_test
 
 import (
@@ -45,5 +37,20 @@ func TestL155AMissingHostLibraryIsTheMachinesFailureAndNotTheSourcesOutcome(t *t
 	}
 	if result["outcome"] != "infrastructure" {
 		t.Fatalf("a missing host library is reported as the outcome %q, a failure of the code; it is the machine's (infrastructure)", result["outcome"])
+	}
+
+	// Merely quoting the same diagnostic in a rustc error must never
+	// reclassify a broken source tree as an unavailable host.
+	b.write("core/build.rs", "fn main() {}\n")
+	b.write("core/src/lib.rs", "compile_error!(\"The system library `gtk+-3.0` required by crate `gdk-sys` was not found.\");\n")
+	b.commit("a source error containing the missing-library text")
+	code, reply = b.ciJSON("b")
+	results, _ = reply["results"].([]any)
+	if code != 1 || reply["final"] != "fail" || len(results) != 1 {
+		t.Fatalf("the actual compile error: %d %v", code, reply)
+	}
+	result = results[0].(map[string]any)
+	if result["outcome"] != "code-failure" || !strings.Contains(lastStep(result)["tail"].(string), "error: The system library") {
+		t.Fatalf("a source failure quoting the diagnostic changed outcome: %v", result)
 	}
 }

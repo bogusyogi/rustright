@@ -45,6 +45,8 @@ def main():
                         help="Require the Linux-only hosted job and its live child, without a release qualification")
     parser.add_argument("--hosted-run", help="Existing GitHub RightKit qualification run ID for the exact paired commit")
     parser.add_argument("--hosted-attempt", help="Exact attempt of the RightKit run to verify, read only")
+    parser.add_argument("--hosted-artifact-dir", type=Path,
+                        help="Read original <artifact-name>.zip files locally and verify against live GitHub metadata")
     parser.add_argument("--target-binding", help="Local diagnostic override for target operations. Excluded from qualification.")
     parser.add_argument("--out", required=True, help="A new directory; never reuses or overwrites a previous run")
     parser.add_argument("--parallel", type=int, choices=range(1,9), default=2)
@@ -56,6 +58,8 @@ def main():
         parser.error("Application QA requires --native, --rightkit and --standard")
     if bool(args.hosted_run) != bool(args.hosted_attempt):
         parser.error("--hosted-run and --hosted-attempt must be supplied together")
+    if args.hosted_artifact_dir and not (args.hosted_run and args.hosted_artifact_dir.is_dir()):
+        parser.error("--hosted-artifact-dir requires a directory and the exact hosted run and attempt")
     # Keep the optional report-read credential out of all candidate programs.
     report_token = os.environ.pop("SSOT_REPORT_TOKEN", None)
     pack = Path(__file__).resolve().parents[1]
@@ -136,6 +140,8 @@ def main():
         if sys.platform != "linux":
             parser.error("--linux-loop requires a Linux host")
         commands["hosted"].append("--linux-loop")
+    if args.hosted_artifact_dir:
+        commands["hosted"] += ["--hosted-artifact-dir", str(args.hosted_artifact_dir.resolve())]
     if args.hosted_run:
         commands["hosted"] += ["--hosted-run", args.hosted_run, "--hosted-attempt", args.hosted_attempt]
     env = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")

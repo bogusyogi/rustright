@@ -19,7 +19,7 @@ The audit reads the original `SSOT.md` at `e7e87f35dd75f991b495caa1420407f3c96ee
 
 ## Prepare the Linux candidate
 
-Use Git, GitHub CLI, Go 1.27.5, Rustup with Rust 1.100.1, rustfmt and clippy, GCC, CMake, Node 26.15.0 and pnpm 12.29.0. Keep at least 5 GiB free throughout compilation. Use a disposable Linux environment with its own build cache. Set `BASE` to a clean RightKit checkout at `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6` and `PREVIOUS` to a RustRight checkout at `1d8f442e9db05cf57bf74524bd79d9217efefbaa`.
+Use Git, GitHub CLI, Go 1.27.5, Rustup with Rust 1.100.1, rustfmt and clippy, GCC, CMake, pkg-config, zlib development files, Node 26.15.0 and pnpm 12.29.0. Keep at least 5 GiB free throughout compilation. Use a disposable Linux environment with its own build cache. Set `BASE` to a clean RightKit checkout at `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6` and `PREVIOUS` to a RustRight checkout at `1d8f442e9db05cf57bf74524bd79d9217efefbaa`.
 
 ```bash
 export PYTHONDONTWRITEBYTECODE=1
@@ -46,7 +46,7 @@ The paired source applies the [companion changes](consumers/companion/) in sorte
 
 The supported hosted path uses the exact engine commit, an isolated RightKit candidate ref containing `pair` and the canonical new fixture ref and commit from `fixture.json`. The fixture must be on the repository named in that file. Keep both refs fixed throughout the run. With those refs available, dispatch `r22-qualification-proof.yml` on the candidate with `admission_commit=$pair`, `ci_only_fixture` set to the fixture commit and **`linux_acceptance=true`**. The stored archive pair is consumed by the Linux launcher. It makes two bound requests and must reuse one dispatched child with three separate Ubuntu cache jobs.
 
-After that run succeeds, dispatch [Consolidated Gate qualification](../../.github/workflows/consolidated-gate-qualification.yml) on the exact RustRight branch. Pass `expected_sha=$sha`, `expected_tree=$tree`, a unique `request_id`, **`linux_loop=true`**, `rightkit_run` and `rightkit_attempt`. Without the Linux flags, the workflows select the release path. The Linux path runs all three E2E partitions, all twelve lab seeds, six mutation partitions and the coordinator. The final job requires all of them and rechecks the exported evidence. No publish step is part of this loop.
+After that run succeeds, dispatch [Consolidated Gate qualification](../../.github/workflows/consolidated-gate-qualification.yml) on the exact RustRight branch. Pass `expected_sha=$sha`, `expected_tree=$tree`, a unique `request_id`, **`linux_loop=true`**, `rightkit_run` and `rightkit_attempt`. Without the Linux flags, the workflows select the release path. The Linux path runs all three E2E partitions, all twelve lab seeds, six mutation partitions and the coordinator. Each Linux E2E partition requires a terminal pass for every scheduled top-level Go test and rejects skips. The workflow retains the Go event streams with the partition number. The final job requires all of them and rechecks the exported evidence. No publish step is part of this loop.
 
 For a local replay, set `RUN` and `ATTEMPT` to that successful RightKit run and attempt. Use authenticated `gh` read access. CI may provide `SSOT_REPORT_TOKEN` to the coordinator for cross-repository artifact reads. Only its hosted evidence reader receives that credential.
 
@@ -56,6 +56,8 @@ python3 tools/run_acceptance.py --candidate-commit "$sha" \
   --native --previous-source "$PREVIOUS" --rightkit "$OUT/pair" --rightkit-commit "$pair" \
   --linux-loop --hosted-run "$RUN" --hosted-attempt "$ATTEMPT" --out "$OUT/coordinated"
 ```
+
+If the GitHub API works but redirected downloads fail, supply `--hosted-artifact-dir DIR` as well. Put the untouched parent package, native and child ZIPs in that folder as `<artifact-name>.zip`. The directory replaces only the transfer of ZIP bytes. The verifier still reads the live run and artifact inventory, rejects expired entries and compares the length and SHA-256 of each original download before extracting it.
 
 To diagnose offline, omit the two hosted identifiers. Missing hosted proof blocks six direct controls and their six dependants. The coordinator exits 0 on a host pass, 1 on failure and 2 for incomplete evidence or an invalid suite. It preserves failed commands and records the reason for each unresolved case. Independent rebuilds must match both binaries. The hosted verifier checks GitHub metadata, original artifact digests, native receipts, actual child jobs and deliberate mutations of those observations.
 

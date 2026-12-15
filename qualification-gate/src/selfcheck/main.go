@@ -246,13 +246,21 @@ func main() {
 		}
 		return
 	}
-	if os.Args[1] == "e2e-part" && len(os.Args) == 3 { // go test -run "$(go run ./selfcheck e2e-part 2/3)" ./e2e
+	if (os.Args[1] == "e2e-part" || os.Args[1] == "verify-e2e-part") && len(os.Args) == 3 { // go test -run "$(go run ./selfcheck e2e-part 2/3)" ./e2e
 		var k, n int
 		_, _ = fmt.Sscanf(os.Args[2], "%d/%d", &k, &n)
 		parts, err := e2eParts(src, max(n, 1))
-		if _, bad := part(os.Args[2], 0); bad != nil || err != nil {
+		if _, bad := part(os.Args[2], 0); bad != nil || err != nil || k < 1 {
 			fmt.Fprintln(os.Stderr, "selfcheck:", bad, err)
 			os.Exit(2)
+		}
+		if os.Args[1] == "verify-e2e-part" {
+			if err := verifyE2EPart(os.Stdin, parts[k-1]); err != nil {
+				fmt.Fprintln(os.Stderr, "selfcheck:", err)
+				os.Exit(1)
+			}
+			fmt.Printf("E2E partition %d/%d verified %d top-level passes without skips\n", k, n, len(parts[k-1]))
+			return
 		}
 		fmt.Println("^(" + strings.Join(parts[k-1], "|") + ")$")
 		return
@@ -261,7 +269,7 @@ func main() {
 		os.Exit(e2eLocal(src, os.Args[2:]))
 	}
 	if os.Args[1] != "mutations" {
-		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [--part k/n] [name...] | e2e-part k/n | e2e-local [--parts n] [--limit 20m] [--out dir]]")
+		fmt.Fprintln(os.Stderr, "usage: go run ./selfcheck [mutations [--part k/n] [name...] | e2e-part k/n | verify-e2e-part k/n | e2e-local [--parts n] [--limit 20m] [--out dir]]")
 		os.Exit(2)
 	}
 	only, known, bad, spec := map[string]bool{}, map[string]bool{}, 0, ""

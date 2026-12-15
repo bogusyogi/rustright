@@ -121,7 +121,7 @@ def extract(source, destination):
                     shutil.copyfileobj(src, dst)
 
 
-def artifact(run, head, name, out):
+def artifact(run, head, name, out, artifact_dir=None):
     items = [row for row in list_all("actions/runs/" + ident(run) + "/artifacts", "artifacts")
              if row["name"] == name and not row["expired"]]
     check(len(items) == 1, "Expected one original artifact " + name)
@@ -129,7 +129,19 @@ def artifact(run, head, name, out):
     check(item["workflow_run"]["head_sha"] == head and str(item["workflow_run"]["id"]) == run,
           "Artifact was made by a different run")
     path = out / (name + ".zip")
-    fetch("actions/artifacts/" + ident(item["id"]) + "/zip", path)
+    endpoint = "actions/artifacts/" + ident(item["id"]) + "/zip"
+    if artifact_dir is None:
+        fetch(endpoint, path)
+    else:
+        # A connector can deliver original ZIP bytes on machines where the
+        # signed object-store redirect is unreachable. GitHub still decides
+        # which artifact belongs to this successful run, its length and hash.
+        source = artifact_dir / path.name
+        if not source.is_file() or source.is_symlink():
+            raise Unavailable("Need the original GitHub artifact " + path.name)
+        check(source.stat().st_size == item["size_in_bytes"], "GitHub artifact length differs")
+        with source.open("rb") as src, path.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
     check("sha256:" + digest(path) == item["digest"] and path.stat().st_size == item["size_in_bytes"],
           "GitHub artifact hash or length differs")
     extract(path, out / name)
@@ -156,14 +168,14 @@ def verify(args):
         parent = github_run(run, attempt, args.rightkit_commit, JOBS)
         prefix = "qualified-gate-"
     name = prefix + args.rightkit_commit + "-" + attempt
-    joined = artifact(run, args.rightkit_commit, name, args.out)
+    joined = artifact(run, args.rightkit_commit, name, args.out, args.hosted_artifact_dir)
     root = args.out / name
     options = dict(dir=str(root), commit=args.rightkit_commit, tree=tree, engine=args.candidate_commit,
                    repository=REPOSITORY, runId=run, runAttempt=attempt)
     extra = {}
     validator_file = "check.mjs"
     if args.linux_loop:
-        native = artifact(run, args.rightkit_commit, "native-Linux-" + attempt, args.out)
+        native = artifact(run, args.rightkit_commit, "native-Linux-" + attempt, args.out, args.hosted_artifact_dir)
         native_dir = args.out / native["name"]
         extra = {"profile":"linux-loop", "native":native}
         validator_file = "check_linux.mjs"
@@ -199,7 +211,7 @@ def verify(args):
         matching = [str(r["id"]) for r in list_all(title, "workflow_runs") if request in r["display_title"].split()]
         check(matching == [child_id], "Missing or duplicate dispatch for a single bound request")
         child_name = "gate-ci-only-child-" + child_id + "-1"
-        child_artifact = artifact(child_id, sha, child_name, args.out)
+        child_artifact = artifact(child_id, sha, child_name, args.out, args.hosted_artifact_dir)
         actual = args.out / child_name / "report.json"
         check(child_artifact["id"] == child["artifact_id"] and digest(actual) == child["report_sha256"],
               "Child proof bytes differ from the published native evidence")
@@ -222,6 +234,8 @@ def main():
         parser.add_argument("--" + name, type=lambda s: Path(s).resolve(), required=name in ("gate", "out"))
     for name in ("candidate-commit", "rightkit-commit", "hosted-run", "hosted-attempt"):
         parser.add_argument("--" + name, required=name == "candidate-commit")
+    parser.add_argument("--hosted-artifact-dir", type=Path,
+                        help="Original <artifact-name>.zip files. Still requires live GitHub verification")
     parser.add_argument("--linux-loop", action="store_true",
                         help="Verify the isolated Linux acceptance job and its independent cache child")
     args = parser.parse_args()

@@ -1,6 +1,8 @@
 """Tests of the GitHub report verifier only. No fixture is host evidence."""
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 import unittest
 from unittest.mock import patch
 
@@ -38,6 +40,43 @@ class LinuxReceipt(unittest.TestCase):
         self.verify(self.jobs)
         with self.assertRaisesRegex(ValueError, "Required hosted job"):
             self.verify([self.jobs[0], dict(self.jobs[1], run_attempt=1), self.jobs[2]])
+
+    def test_original_zip_still_requires_the_live_id_head_size_and_digest(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            original = root / "original"
+            original.mkdir()
+            source = original / "proof.zip"
+            with ZipFile(source, "w") as archive:
+                archive.writestr("log.txt", "observed")
+            row = dict(name="proof", id=91, workflow_run=dict(id=71, head_sha=self.commit),
+                       expired=False, digest="sha256:" + hosted.digest(source),
+                       size_in_bytes=source.stat().st_size)
+
+            def read(rows, label):
+                out = root / label
+                out.mkdir()
+                with patch.object(hosted, "list_all", return_value=rows) as inventory, \
+                        patch.object(hosted, "fetch", side_effect=AssertionError("unexpected transfer")):
+                    result = hosted.artifact("71", self.commit, "proof", out, original)
+                inventory.assert_called_once_with("actions/runs/71/artifacts", "artifacts")
+                self.assertEqual((out / "proof/log.txt").read_text(), "observed")
+                return result
+
+            self.assertEqual(read([row], "valid")["id"], "91")
+            for i, rows in enumerate(([], [row, row], [dict(row, expired=True)],
+                                      [dict(row, workflow_run=dict(id=72, head_sha=self.commit))],
+                                      [dict(row, workflow_run=dict(id=71, head_sha="b"*40))],
+                                      [dict(row, size_in_bytes=1)], [dict(row, id=0)])):
+                with self.subTest(index=i), self.assertRaises(ValueError):
+                    read(rows, str(i))
+            source.write_bytes(source.read_bytes().replace(b"observed", b"tampered"))
+            with self.assertRaisesRegex(ValueError, "hash"):
+                read([row], "changed")
+            self.assertFalse((root / "changed/proof").exists())
+            source.unlink()
+            with self.assertRaises(hosted.Unavailable):
+                read([row], "missing")
 
     def test_linux_identity_cannot_count_as_a_release(self):
         report = dict(scope="coordinated-acceptance", manifest_complete=True,
