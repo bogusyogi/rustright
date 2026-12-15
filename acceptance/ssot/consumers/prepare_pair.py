@@ -30,8 +30,17 @@ def git(root, *args, **env):
 def prepare(base, dest, tgz=None):
     candidate = git(PATCHES, "rev-parse", "HEAD")
     if dest.exists() or git(base, "rev-parse", "HEAD") != PIN:
-        raise ValueError("Expected the audited base and a new worktree path")
-    git(base, "worktree", "add", "--quiet", "--detach", str(dest), PIN)
+        raise ValueError("Expected the audited base and a new clone path")
+    # RightKit resolves the installed TOML parser relative to the source
+    # object directory. A linked worktree would reach into the base checkout.
+    dest.mkdir()
+    git(dest, "init", "--quiet")
+    git(dest, "config", "core.autocrlf", "false")
+    if os.name == "nt":
+        git(dest, "config", "core.longpaths", "true")
+    git(dest, "fetch", "--quiet", "--no-tags", "--depth=1", str(base), PIN)
+    git(dest, "remote", "add", "origin", "https://github.com/bogusyogi/rightkit.git")
+    git(dest, "checkout", "--quiet", "--detach", PIN)
     for patch in sorted(PATCHES.glob("*.patch")):
         git(dest, "apply", "--index", str(patch))
     for name in PINS:
@@ -47,7 +56,9 @@ def prepare(base, dest, tgz=None):
         env[f"GIT_{role}_NAME"] = "RustRight qualification"
         env[f"GIT_{role}_EMAIL"] = "acceptance@invalid.example"
         env[f"GIT_{role}_DATE"] = git(PATCHES, "show", "-s", "--format=%cI", candidate)
-    git(dest, "commit", "-qm", "Bind RightKit qualification to RustRight " + candidate, **env)
+    git(dest, "commit", "-qm", "Bind RightKit qualification to RustRight " + candidate + " (#2382)",
+        "-m", "Exercise real generated plans and require installed QA on the exact package bytes.",
+        "-m", "Contract: docs/GATE-CONTRACT.md#GC-A27", **env)
     if not tgz:
         tgz = dest.parent / (dest.name + "-smol-toml-1.9.1.tgz")
         with urllib.request.urlopen("https://registry.npmjs.org/smol-toml/-/smol-toml-1.9.1.tgz", timeout=60) as r:

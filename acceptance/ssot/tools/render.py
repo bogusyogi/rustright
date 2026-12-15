@@ -60,6 +60,9 @@ def render(out, report_path=None):
     candidate = report.get('candidate', {}).get('commit', '')
     host = '/'.join(report.get('platform', {}).get(k, '') for k in ('os', 'arch')) if report else ''
     suite = suite_digest(ROOT)
+    profile = report.get('candidate', {}).get('distribution', {}).get('profile', '')
+    linux_pass = profile == 'linux-loop' and report.get('status') == 'pass' and host.startswith('linux/')
+    label = 'Linux loop passed · release unqualified' if linux_pass else 'Unqualified'
     def status(c):
         return rows.get(c['id'], {}).get('status', 'not_run')
 
@@ -79,7 +82,7 @@ def render(out, report_path=None):
             Behavior_Groups=join(record['group_ids']), Positive_Test_IDs=join(c['id'] for c in pos),
             Positive_Implementation=join(describe(c) for c in pos), Negative_Test_IDs=join(c['id'] for c in neg),
             Negative_Implementation=join(describe(c) for c in neg),
-            Latest_Qualification='Unqualified' + (' · ' + host + ' · ' + counts(status(c) for c in related) if report else ' · no run embedded'),
+            Latest_Qualification=label + (' · ' + host + ' · ' + counts(status(c) for c in related) if report else ' · no run embedded'),
             Remaining_Proof=join([record.get('historical_closure_note'), *remaining]) or 'See platform and application qualification requirements',
             Source_Commit=src['commit'], Source_URL=src['url'], Candidate_Commit=candidate, Suite_SHA256=suite,
             Positive_Observations=counts(status(c) for c in pos),Negative_Observations=counts(status(c) for c in neg)))

@@ -86,6 +86,9 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
         if (not report.get("synthetic_component_input_only") and
                 (report["candidate"].get("custom_target_binding") is not False or not report["candidate"].get("target_binding_sha256"))):
             errors.append("QUALIFICATION: expected the sealed target command bindings for " + platform)
+        distribution = report.get("candidate", {}).get("distribution", {})
+        if distribution.get("profile") == "linux-loop" and set(platforms) != {"linux/x86_64"}:
+            errors.append("QUALIFICATION: a Linux loop cannot supply release or desktop qualification")
         if report.get("candidate", {}).get("source_binding_verified") is not True:
             errors.append("QUALIFICATION: source-to-binary provenance has not been independently established for " + platform)
         if report.get("candidate", {}).get("distribution_consumption_verified") is not True:
@@ -122,7 +125,10 @@ def main():
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     p.add_argument("--results", action="append", default=[], help="Coordinator results.json or exported evidence ZIP. Repeat for each host.")
     p.add_argument("--check-evidence", action="store_true")
-    p.add_argument("--qualify", action="store_true")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--qualify", action="store_true")
+    mode.add_argument("--exercise-verifier", action="store_true",
+                      help="Exercise the decision logic with synthetic inputs only. Never issue a platform pass.")
     p.add_argument("--candidate-commit")
     p.add_argument("--platform", action="append", help="Required OS/arch; defaults to the three shipped distributions")
     p.add_argument("--seal", action="store_true", help="Explicitly seal a reviewed changed suite; not done automatically by any test runner")
@@ -154,14 +160,20 @@ def main():
     structural = "fail" if errors else "pass"
     requested = args.platform or SHIPPED_PLATFORMS
     all_hosts = set(SHIPPED_PLATFORMS).issubset(requested)
-    if args.qualify:
+    if args.qualify or args.exercise_verifier:
         errors += qualification_errors(catalogue, reports, args.candidate_commit, requested)
-        if all_hosts and not args.check_evidence:
-            errors.append("QUALIFICATION: full verification requires --check-evidence")
-        if all_hosts and any(r.get("synthetic_component_input_only") for r in reports):
-            errors.append("QUALIFICATION: synthetic reports cannot qualify shipped platforms")
+    if args.exercise_verifier and (not reports or not all(r.get("synthetic_component_input_only") is True for r in reports)):
+        errors.append("FIXTURE: verifier exercise requires only synthetic component input")
+    if args.qualify:
+        if set(requested) - set(SHIPPED_PLATFORMS):
+            errors.append("QUALIFICATION: unknown host requested")
+        if not args.check_evidence:
+            errors.append("QUALIFICATION: platform verification requires --check-evidence")
+        if any(r.get("synthetic_component_input_only") for r in reports):
+            errors.append("QUALIFICATION: synthetic reports cannot qualify a platform")
     result = {"structural_status": structural, "full_qualification": bool(args.qualify and all_hosts and not errors),
               "requested_platforms_passed": bool(args.qualify and not errors),
+              "fixture_accepted": bool(args.exercise_verifier and not errors),
               "suite_digest": expected, "source_records": len(catalogue["records"]), "behavior_groups": len(catalogue["groups"]),
               "case_count": len(catalogue["cases"]), "implemented_cases": sum(c.get("implementation", {}).get("status") == "implemented" for c in catalogue["cases"]),
               "report_count": len(reports), "error_count": len(errors), "errors": errors,

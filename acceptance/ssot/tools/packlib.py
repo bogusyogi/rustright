@@ -184,9 +184,14 @@ def artifact_identity(candidate):
 
 
 def distribution_identity(proof):
-    return dict(run=proof["parent"]["run"], attempt=proof["parent"]["attempt"],
-                archive_sha256=proof["validation"]["archive_sha256"], artifact_sha256=proof["artifact"]["sha256"],
-                binaries=proof["binaries"])
+    identity = dict(run=proof["parent"]["run"], attempt=proof["parent"]["attempt"],
+                    archive_sha256=proof["validation"]["archive_sha256"], artifact_sha256=proof["artifact"]["sha256"],
+                    binaries=proof["binaries"])
+    if proof.get("profile") == "linux-loop":
+        identity.update(profile="linux-loop", consumer_sha256=proof["native"]["sha256"],
+                        child_run=proof["children"]["linux"]["run"],
+                        child_sha256=proof["children"]["linux"]["artifact"]["sha256"])
+    return identity
 
 
 def installed_errors(candidate, by_id, host):
@@ -285,7 +290,12 @@ def identity_errors(report, root, by_id):
         identity = candidate["distribution"]
         host = normalize_platform(report["platform"]).split("/")[0]
         pairs = identity["binaries"]
-        required = {"linux", "windows", "macos"}
+        loop = identity.get("profile") == "linux-loop"
+        required = {"linux"} if loop else {"linux", "windows", "macos"}
+        if loop and (host != "linux" or not sha(identity["consumer_sha256"]) or not sha(identity["child_sha256"])
+                     or not re.fullmatch("[1-9][0-9]*", identity["child_run"])
+                     or identity["run"] == identity["child_run"] or len(identity["archive_sha256"]) != 2):
+            errors.append("DISTRIBUTION: expected a Linux parent and an independent Linux cache child")
         if (set(pairs) != required or any(len(v)!=2 or not all(map(sha,v)) for v in pairs.values())
                 or pairs[host] != [artifacts["gate"], artifacts["standard"]]
                 or not re.fullmatch("[0-9a-f]{40}", candidate["rightkit_commit"])
@@ -303,7 +313,20 @@ def identity_errors(report, root, by_id):
                     proof["parent"]["head"] != candidate["rightkit_commit"] or
                     distribution_identity(proof) != identity):
                 errors.append("DISTRIBUTION: evidence differs from the original hosted receipt")
-            for item in [proof["artifact"], *(proof["children"][h]["artifact"] for h in ("windows","macos"))]:
+            selected = ("linux",) if loop else ("windows", "macos")
+            if set(proof["children"]) != set(selected):
+                errors.append("DISTRIBUTION: unexpected set of hosted dispatch children")
+            extra = [proof["native"]] if loop else []
+            if loop:
+                parent, child = proof["parent"], proof["children"]["linux"]
+                if (set(parent["jobs"]) != {"candidate-admission", "packaged-launcher (ubuntu-24.04)", "qualified"}
+                        or set(child["jobs"]) != {"cache-a", "cache-b", "cache-c"} or child["dispatch_count"] != 1
+                        or proof["validation"].get("profile") != "linux-loop"
+                        or proof["validation"]["binaries"] != pairs["linux"]
+                        or proof["validation"]["identical_payload"] is not True
+                        or proof["validation"]["verified"] is not True):
+                    errors.append("DISTRIBUTION: missing Linux package, dispatch, cache or repack observations")
+            for item in [proof["artifact"], *extra, *(proof["children"][h]["artifact"] for h in selected)]:
                 name = "hosted/" + item["name"] + ".zip"
                 if hashes.get(name) != item["sha256"]:
                     errors.append("DISTRIBUTION: hosted artifact missing or changed " + name)

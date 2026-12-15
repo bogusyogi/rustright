@@ -1,15 +1,21 @@
-# SSOT regression suite — work in progress
+# SSOT regression acceptance
 
-This branch preserves the recovered seven-week source catalogue, executable test additions and tracker. It is a development checkpoint, **not a claim of complete regression coverage or native qualification**.
+Open the [standalone tracker](SSOT-Failure-to-E2E-Tracker.html) or the [source matrix](Error-to-E2E-Test-Matrix.csv). The [control register](ssot/Control-Status.csv) gives the source, function, prerequisites and applicability of every assertion. The version tracked by Git contains the definitions. Import a matching `results.json` or generate an annotated copy from a verified evidence export.
 
-- Gate source baseline: `f2d28684787499ff03d26f75350e968aca9c5c74`.
-- RightKit consumer baseline: `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6`.
-- `ssot/history/`: restored independent process and actual Rust compiler regression journeys.
-- `ssot/upstream/`: frozen executable acceptance journeys retained independently of the gate implementation.
-- `ssot/catalogue/`: original source links, relevance corrections and evidence-verifier tests.
-- `ssot/consumers/`: real RightKit consumer bindings under active completion.
-- `original-source/`: preserved 215 numbered and 77 overlapping annex records.
+The [runbook](ssot/README.md) covers local execution, the Linux loop, evidence checks and the separate release decision. See [results](ssot/RESULTS.md) for how to identify the run for a commit.
 
-The runner integration, final catalogue regeneration, refreshed tracker and coordinated results are still being completed. Earlier development observations are not supplied here as current qualification. The generated HTML and CSV in this first checkpoint are explicitly the previous snapshot; the subsequent commit will regenerate them from all registered executable assertions.
+| Inventory | Count |
+|---|---:|
+| Numbered archive observations L0 through L214 | 215 |
+| Annex records, with overlap | 77 |
+| Behavior groups | 53 |
+| IDs preserved from the checkpoint | 353 |
+| Original controls with executable coverage | 349 |
+| Added checks | 332 |
+| Total entries | 685 |
 
-No engine production implementation has been changed by this acceptance checkpoint. All further acceptance changes are committed on this branch.
+The 681 executable entries include 499 direct checks and 182 controls derived from named assertions in the same run. Derived controls reuse their underlying evidence. Two documentary and two deferred entries remain visible and cannot pass from binary execution. Linux requires 670 entries. Eleven additional entries require desktop hosts. The [scope matrix](ssot/Right-Suite-Delivery-Matrix.csv) distinguishes the 14 named repositories from the wider historical inventory. Product discovery and fixture runs cannot certify installed applications.
+
+The [coordinator](ssot/tools/run_acceptance.py) combines runtime, policy, transport, target, Go regression, historical, frozen upstream, RightKit, hosted and evidence checks. The [qualification workflow](../.github/workflows/consolidated-gate-qualification.yml) also runs the testkit, Go tests, lab and mutation checks. A successful Linux loop confers no desktop release approval.
+
+The [archived inputs](original-source/) and [checkpoint catalogue](ssot/catalogue/checkpoint.json) remain available for review. The engine and the deterministic RightKit companion are both part of the test identity. Running an older release against these definitions can reveal failures.

@@ -116,10 +116,10 @@ def journey_installed(r):
     relative = config.relative_to(source).as_posix()
     product.update(config=relative, config_sha256=digest(config))
     env = dict(r.env, GITHUB_ACTIONS="", RK_GATE="")
-    def invoke(args, timeout=180):
+    def invoke(args, timeout=180, *, program="node"):
         # Record digests and the specific structured observations below. Avoid
         # publishing raw app logs, credentials, or local account information.
-        argv = list(map(str, ["node", *args]))
+        argv = list(map(str, [program, *args]))
         t = time.monotonic()
         p = subprocess.run(argv, cwd=source, env=env, capture_output=True, timeout=timeout,
                            creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
@@ -128,13 +128,24 @@ def journey_installed(r):
         check(p.returncode == 0, "Production application operation failed: " + " ".join(argv[:3]))
         return p
 
-    gate = invoke([release / "bin/rightkit-gate.mjs","--repo",source,"--commit",sha,"--to","package","--json"], 3600)
-    built = json.loads(gate.stdout)
-    door = built["door"]
+    # The public launcher has four routes. First resolve the managed engine
+    # and admit the source through that entry. The package stage belongs to
+    # the engine, whose committed steps call right-release package.
+    baseline = invoke([release / "bin/rightkit-gate.mjs", "--repo", source, "--commit", sha,
+                       "--to", "preflight", "--json"], 600)
+    admitted = json.loads(baseline.stdout)
+    door = admitted["door"]
+    managed = Path(door["engine_path"]).resolve(strict=True)
     check(door["schema"] == "rightkit.gate-result/1" and door["engine_commit"] == r.commit
-          and door["engine_sha256"] == digest(r.gate) and door["stage"] == "package" and
-          door["exit_code"] == 0 and door["status"] == "pass" and built["commit"] == sha and
-          built.get("final", "pass") == "pass", "Application was not packaged by the selected engine")
+          and door["engine_sha256"] == digest(managed) == digest(r.gate) and door["stage"] == "preflight"
+          and door["exit_code"] == 0 and door["status"] == admitted["final"] == "pass"
+          and admitted["commit"] == sha and admitted["tree"] == product["tree"],
+          "Application preflight did not admit this exact engine and source tree")
+    gate = invoke(["ci", source, "--commit", sha, "--to", "package", "--json"], 3600, program=managed)
+    built = json.loads(gate.stdout)
+    check(built["commit"] == sha and built["tree"] == product["tree"] and built["to"] == "package"
+          and built["final"] == built["class_a"]["status"] == "pass" and digest(managed) == door["engine_sha256"],
+          "Application package stage did not complete on the admitted engine")
     native = "windows" if platform == "win" else "mac"
     manifests = list((state / "sealed").glob("*/" + native + "/release-manifest.json"))
     check(len(manifests) == 1, "Package must create exactly one new sealed native release")

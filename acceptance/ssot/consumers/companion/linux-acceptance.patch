@@ -1,0 +1,209 @@
+diff --git a/.github/workflows/r22-qualification-proof.yml b/.github/workflows/r22-qualification-proof.yml
+index ea8a6001f7a60ec7e76a3598ae0508fd1f6c6a10..0b342b8a2082deed0adae17ac42ff2b99d8cd335 100644
+--- a/.github/workflows/r22-qualification-proof.yml
++++ b/.github/workflows/r22-qualification-proof.yml
+@@ -3,6 +3,10 @@ run-name: Gate qualification ${{ inputs.admission_commit }}
+ on:
+   workflow_dispatch:
+     inputs:
++      linux_acceptance:
++        description: Run the Linux regression loop without issuing a release qualification
++        type: boolean
++        default: false
+       admission_commit:
+         description: Full RightKit SHA at the selected ref
+         type: string
+@@ -14,7 +18,7 @@ on:
+ permissions:
+   contents: read
+ concurrency:
+-  group: gate-qualification
++  group: ${{ inputs.linux_acceptance && format('ssot-linux-{0}', github.sha) || 'gate-qualification' }}
+   cancel-in-progress: false
+ jobs:
+   # Exercise the candidate against this repository's committed gate.json before changing any installed pin.
+@@ -131,11 +135,12 @@ jobs:
+     strategy:
+       fail-fast: false
+       matrix:
+-        host: [windows-2025, macos-latest]
++        host: ${{ fromJSON(inputs.linux_acceptance && '["ubuntu-24.04"]' || '["windows-2025","macos-latest"]') }}
+     defaults:
+       run:
+         shell: bash
+     env:
++      LINUX_ACCEPTANCE: ${{ inputs.linux_acceptance }}
+       CGO_ENABLED: '1'
+       CC: gcc
+       RR_RIGHTKIT_SOURCE_ROOT: ${{ github.workspace }}/rightkit
+@@ -231,7 +236,7 @@ jobs:
+           done
+
+   qualified:
+-    if: always()
++    if: always() && !inputs.linux_acceptance
+     needs: [candidate-admission, packaged-launcher]
+     runs-on: ubuntu-24.04
+     timeout-minutes: 5
+diff --git a/scripts/ci/gate-live-ci-only.mjs b/scripts/ci/gate-live-ci-only.mjs
+index 51294da5f7cc7e1242f71c8356f91eca84cccf47..de676e20c3ce16bf863e4b669e29c534f13f54f9 100644
+--- a/scripts/ci/gate-live-ci-only.mjs
++++ b/scripts/ci/gate-live-ci-only.mjs
+@@ -277,7 +277,8 @@ export async function verifyLiveFixtureRevision(fixtureCommit, engine, env = pro
+
+ export async function liveCIOnly({ pkg, env, engine, archiveSha256, fixtureCommit, probe, go, output }) {
+   assert.equal(env.GITHUB_ACTIONS, "true", "live acceptance requires the actual hosted environment");
+-  assert.ok(["win32", "darwin"].includes(process.platform));
++  assert.ok(["win32", "darwin"].includes(process.platform)
++    || (process.platform === "linux" && env.LINUX_ACCEPTANCE === "true" && env.GITHUB_JOB === "packaged-launcher"));
+   assert.equal(env.GITHUB_REPOSITORY, REPOSITORY);
+   assert.ok(Boolean(env.GH_TOKEN) !== Boolean(env.GITHUB_TOKEN), "provide one dispatch credential only to this step");
+   for (const value of [fixtureCommit, engine, env.GITHUB_SHA]) assert.match(value, sha);
+diff --git a/scripts/ci/gate-native-journey.mjs b/scripts/ci/gate-native-journey.mjs
+index 9c4387b30026bfd8f70d6f6970fd35933cc037bd..fd7fc3b58362c67adbbf1f76249401ce96d3531f 100644
+--- a/scripts/ci/gate-native-journey.mjs
++++ b/scripts/ci/gate-native-journey.mjs
+@@ -320,7 +320,15 @@ export async function nativeJourney({ pkg, env, run, engine, probe }) {
+   assert.match(validManifest, /strip = "symbols"/);
+   write("Cargo.toml", validManifest.replace('strip = "symbols"', 'strip = "none"'));
+   const generatedBad = commit("Break the generated plan's required standard field");
+-  run(["--to", "compile"], 1, /standard|P1/, repo, generatedBad, isolated.env);
++  const refusal = run(["--to", "compile"], 2, /not-admitted: the standard check did not pass/, repo, generatedBad, isolated.env);
++  assert.equal(refusal.status, "refused");
++  assert.equal(refusal.commit, generatedBad);
++  assert.deepEqual(refusal.jobs, []);
++  assert.equal(refusal.admission.checks.length, 1);
++  const [broken] = refusal.admission.checks;
++  assert.equal(broken.id, "standard");
++  assert.equal(broken.status, "fail");
++  assert.match(broken.tail, /P1 Cargo\.toml.*strip = "symbols"/);
+   assert.deepEqual(jobs(), afterGenerated, "broken generated standard reached a native job");
+   write("Cargo.toml", validManifest);
+   const generatedRepair = commit("Repair the standard field without changing the generated plan");
+diff --git a/scripts/ci/gate-native-result.test.mjs b/scripts/ci/gate-native-result.test.mjs
+index bd8398b34d0c41dfe156e0ee42d4dff12dec8e78..2a94ade855187a789a7ac618a7f8fec0b7da9bc2 100644
+--- a/scripts/ci/gate-native-result.test.mjs
++++ b/scripts/ci/gate-native-result.test.mjs
+@@ -56,7 +56,7 @@ test("one manual candidate path requires both reports before emitting qualified
+   assert.ok(jobs["candidate-admission"].steps.some(step => step.run === "node --test scripts/ci/hosted/gate-harness-cleanup.test.mjs"));
+   const verdict = jobs.qualified;
+   assert.deepEqual(verdict.needs, ["candidate-admission", "packaged-launcher"]);
+-  assert.equal(verdict.if, "always()");
++  assert.equal(verdict.if, "always() && !inputs.linux_acceptance");
+   assert.equal(verdict.env.RUSTRIGHT, jobs["candidate-admission"].env.RUSTRIGHT);
+   assert.equal(verdict.env.EXPECTED_DIGEST, jobs["packaged-launcher"].env.EXPECTED_DIGEST);
+   const [guard] = verdict.steps;
+diff --git a/scripts/ci/gate-qualification.mjs b/scripts/ci/gate-qualification.mjs
+index 0016d388f09b50db3111bbbfae141d8377f704f6..b0d6a448f39a43c92a6f1a64f20c147d8fc100a9 100644
+--- a/scripts/ci/gate-qualification.mjs
++++ b/scripts/ci/gate-qualification.mjs
+@@ -40,7 +40,7 @@ function validateGeneratedPlan(proof, host) {
+   `${host}: generated plan did not use the isolated locked parser`);
+ }
+
+-function validateNativeTransitions(journey, { host, engine, gateSha256, summary }) {
++export function validateNativeTransitions(journey, { host, engine, gateSha256, summary }) {
+   const upgrade = journey?.upgrade, generated = journey?.generated;
+   const refused = (ok, why) => requireThat(ok, `${host}: ${why}`);
+   refused(upgrade?.previous_source === "reconstructed-qualified-source" && upgrade.promotion_executed === false,
+@@ -125,7 +125,7 @@ function validateNativeTransitions(journey, { host, engine, gateSha256, summary
+ export function validateJourneySummary(summary, { engine, host, archiveSha256, manifest, manifestSha256 }) {
+   requireThat(summary?.schema === "rustright.testkit.result/1" && summary.status === "passed" && summary.full_qualification === true && summary.exit_code === 0, `${host}: complete journey qualification did not pass`);
+   requireThat(summary.candidate_sha === engine && summary.candidate_dirty === false, `${host}: wrong or dirty engine candidate`);
+-  requireThat(summary.os === (host === "macos" ? "darwin" : "windows"), `${host}: wrong native platform`);
++  requireThat(["linux", "macos", "windows"].includes(host) && summary.os === (host === "macos" ? "darwin" : host), `${host}: wrong native platform`);
+   requireThat(same(summary.selected_lanes, ["process", "native"]) && (summary.excluded_lanes ?? []).length === 0, `${host}: a required journey lane was excluded`);
+   requireThat(summary.manifest_sha256 === manifestSha256, `${host}: journey inventory differs`);
+   requireThat(Array.isArray(summary.problems) && summary.problems.length === 0, `${host}: journey problems remain`);
+@@ -202,7 +202,7 @@ export function validateHostedCacheProof(proof, child) {
+ /** These records are produced only after the actual bound GitHub child finishes and its archive is read. */
+ export function validateLiveCIOnly(report, { host, commit, tree, engine, engineSha256, archiveSha256, runId, runAttempt, repository, childReportFile }) {
+   requireThat(report?.schema === "rightkit.gate-live-ci-only/1" && report.ok === true, `${host}: live CI-only proof is missing`);
+-  requireThat(report.platform === (host === "windows" ? "win32" : "darwin"), `${host}: live route used another host`);
++  requireThat(["linux", "macos", "windows"].includes(host) && report.platform === (host === "windows" ? "win32" : host === "macos" ? "darwin" : host), `${host}: live route used another host`);
+   const parent = report.parent, workflow = ".github/workflows/r22-qualification-proof.yml";
+   requireThat(parent?.repository === repository && parent.workflow === workflow && parent.commit === commit && parent.tree === tree
+     && String(parent.run) === String(runId) && String(parent.attempt) === String(runAttempt), `${host}: live route belongs to another parent`);
+diff --git a/scripts/ci/gate-qualification.test.mjs b/scripts/ci/gate-qualification.test.mjs
+index 8d70dc1085421f0073464fc541f0895784ae38e9..db0a4bcce402c43db598864ba59cd1643bedf114 100644
+--- a/scripts/ci/gate-qualification.test.mjs
++++ b/scripts/ci/gate-qualification.test.mjs
+@@ -143,7 +143,10 @@ test("one candidate workflow joins both native consumers before exposing a quali
+   const doc = parseYaml(fs.readFileSync(file, "utf8"));
+   assert.equal(doc.name, "Qualify the gate package on Windows and macOS");
+   assert.deepEqual(Object.keys(doc.jobs).sort(), ["candidate-admission", "packaged-launcher", "qualified"]);
+-  assert.deepEqual(doc.jobs["packaged-launcher"].strategy.matrix.host, ["windows-2025", "macos-latest"]);
++  assert.equal(String(doc.on.workflow_dispatch.inputs.linux_acceptance.default), "false");
++  assert.equal(doc.jobs["packaged-launcher"].strategy.matrix.host,
++    "${{ fromJSON(inputs.linux_acceptance && '[\"ubuntu-24.04\"]' || '[\"windows-2025\",\"macos-latest\"]') }}");
++  assert.equal(doc.jobs.qualified.if, "always() && !inputs.linux_acceptance");
+   assert.equal(String(doc.jobs["packaged-launcher"].strategy["fail-fast"]), "false");
+   assert.equal(String(doc.on.workflow_dispatch.inputs.ci_only_fixture.required), "true");
+   const native = doc.jobs["packaged-launcher"];
+diff --git a/scripts/ci/qualify-gate-package.mjs b/scripts/ci/qualify-gate-package.mjs
+index 59bd58f378cb27e07df4f815df7df07f1c97f78c..8f0e77e34ab1c00019576050df7a65d61e7ef85a 100644
+--- a/scripts/ci/qualify-gate-package.mjs
++++ b/scripts/ci/qualify-gate-package.mjs
+@@ -105,12 +105,26 @@ async function exerciseGenerator(generatorDir, evidence) {
+     const fixture = path.join(evidence, "generated", name);
+     fs.mkdirSync(fixture, { recursive: true });
+     write(path.join(fixture, "package.json"), { name: `gate-${name}`, devDependencies: { "@rightkit/release": version } });
+-    for (const rendered of renderLanes(manifest, fixture)) {
++    const workflows = renderLanes(manifest, fixture);
++    assert.deepEqual(workflows.map(row => row.lane).sort(), [...manifest.lanes].sort());
++    for (const rendered of workflows) {
+       assert.match(rendered.content, /workflow_dispatch:/);
+       assert.doesNotMatch(rendered.content, /^  (?:push|pull_request|schedule):/m);
+       assert.ok(rendered.content.includes(engine), "generated workflow lost the exact engine pin");
+-      assert.match(rendered.content, /expected_sha/);
+-      assert.match(rendered.content, /expected_tree/);
++      if (rendered.lane === "release-candidate") {
++        // Release dispatches take one immutable source_revision. CI dispatches
++        // independently check the expected commit and tree from the gate.
++        assert.match(rendered.content, /^      source_revision:\n(?:        .+\n)*?        required: true$/m);
++        assert.ok(rendered.content.includes('[[ "${{ inputs.source_revision }}" =~ ^[a-f0-9]{40}$ ]]'));
++        assert.ok(rendered.content.includes('ref: ${{ inputs.source_revision }}'));
++        assert.ok(rendered.content.includes('ref: ${{ needs.admission.outputs.source_revision }}'));
++        assert.ok(rendered.content.includes('if [[ "${{ inputs.publish }}" == "true" ]]; then [[ "${{ inputs.signed_qualification }}" == "true" ]]; fi'));
++      } else {
++        assert.equal(rendered.lane, "ci");
++        for (const input of ["expected_sha", "expected_tree", "request_id"]) {
++          assert.ok(rendered.content.includes("${{ inputs." + input + " }}"), "missing " + input);
++        }
++      }
+       assert.match(rendered.content, /floor\.json/);
+       assert.match(rendered.content, /rightkit-gate/);
+       fs.writeFileSync(path.join(fixture, path.basename(rendered.filename)), rendered.content);
+@@ -120,11 +134,20 @@ async function exerciseGenerator(generatorDir, evidence) {
+   return { executed, floor: GATE_FLOOR_SCRIPT };
+ }
+
++// Linux regression evidence is ineligible for the native release join.
++function consumerHost() {
++  if (process.env.LINUX_ACCEPTANCE === "true") {
++    assert.equal(process.platform, "linux");
++    return "linux";
++  }
++  assert.ok(["win32", "darwin"].includes(process.platform), "release qualification requires a native desktop");
++  return process.platform === "win32" ? "windows" : "macos";
++}
++
+ async function consume() {
+   const manifest = readCandidate();
+   assert.equal(manifest.units[0].sha256, process.env.EXPECTED_DIGEST);
+-  const host = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : null;
+-  assert.ok(host, "consumer must execute on Windows or macOS");
++  const host = consumerHost();
+   const evidence = path.join(temp, "gate-proof");
+   fs.mkdirSync(evidence, { recursive: true });
+   const consumed = path.join(temp, "gate-consumed"), unpacked = new Map(), scans = new Map();
+@@ -210,8 +233,7 @@ async function consume() {
+ async function live() {
+   const manifest = readCandidate();
+   assert.equal(manifest.units[0].sha256, process.env.EXPECTED_DIGEST);
+-  const host = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : null;
+-  assert.ok(host, "live parent must execute on Windows or macOS");
++  const host = consumerHost();
+   const evidence = path.join(temp, "gate-proof");
+   const summary = read(path.join(evidence, "summary.json"));
+   validateJourneySummary(summary, { engine, host, archiveSha256: manifest.units[0].sha256,

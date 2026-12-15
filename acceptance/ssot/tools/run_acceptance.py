@@ -41,6 +41,8 @@ def main():
     parser.add_argument("--product-config", help="Path to the release configuration relative to the product root")
     parser.add_argument("--rightkit", type=Path, help="Exact RightKit checkout with its pinned dependencies")
     parser.add_argument("--rightkit-commit", help="Expected consumer Git SHA, defaults to the audited baseline")
+    parser.add_argument("--linux-loop", action="store_true",
+                        help="Require the Linux-only hosted job and its live child, without a release qualification")
     parser.add_argument("--hosted-run", help="Existing GitHub RightKit qualification run ID for the exact paired commit")
     parser.add_argument("--hosted-attempt", help="Exact attempt of the RightKit run to verify, read only")
     parser.add_argument("--target-binding", help="Local diagnostic override for target operations. Excluded from qualification.")
@@ -87,8 +89,7 @@ def main():
     if transport.is_file():
         commands["transport"] = [sys.executable,str(transport),*common,"--out",str(out/"transport")]
         if real_go: commands["transport"] += ["--go",str(real_go)]
-    # The target test is executable before a production binding exists: it
-    # reports BLOCKED at the missing boundary, never a fabricated gate pass.
+    # A custom binding is diagnostic only. The default uses the verified standard.
     target = pack/"target/run_target.py"
     if target.is_file():
         commands["target"] = [sys.executable,str(target),*common,"--out",str(out/"target")]
@@ -131,6 +132,10 @@ def main():
             commands["consumers"] += ["--product-config", args.product_config]
     if args.interactive_windows:
         commands["consumers"].append("--interactive-windows")
+    if args.linux_loop:
+        if sys.platform != "linux":
+            parser.error("--linux-loop requires a Linux host")
+        commands["hosted"].append("--linux-loop")
     if args.hosted_run:
         commands["hosted"] += ["--hosted-run", args.hosted_run, "--hosted-attempt", args.hosted_attempt]
     env = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
@@ -242,7 +247,7 @@ def main():
               "platform":{"os":platform.system().lower(),"arch":platform.machine()},"suite_digest":suite_id,
               "started_at":started,"finished_at":now(),"duration_seconds":round(time.monotonic()-timer,3),"status":status,"full_qualification":False,
               "results":rows,"counts":counts,"current_required_counts":required_counts,"reference_only_count":reference_count,"commands":execution,"runner_errors":runner_errors,
-              "coverage_note":"Every catalogue case is accounted for. This is not full qualification: required unimplemented, unrun, blocked or failed controls remain visible."}
+              "coverage_note":"Every catalogue case is accounted for. The host result covers only its required controls. Release qualification requires separate verification of all shipped hosts."}
     report["interactive"] = any(r.get("interactive_host_witness") is True and r["status"] == "pass" for r in rows)
     paths = {p for row in rows for p in row.get("evidence", [])}
     paths.update(x["origin_report"] for x in rows if x.get("origin_report"))

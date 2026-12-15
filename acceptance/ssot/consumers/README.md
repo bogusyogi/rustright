@@ -4,7 +4,7 @@ The coordinator runs `run_consumers.py` against the supplied clean RightKit chec
 
 ## RightKit #2382 required suites
 
-The checked-in `required-suites.binding.json` uses the production `packages/release/cli/right-release.mjs steps --qualification-plan` and its `--verify` option. Use the RightKit companion correction on top of the pinned candidate and commit the result, or select a clean RightKit revision containing that implementation. The original `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6` reports both missing stages and exits 2 at generation. This is a failed generator check with five dependent checks blocked. Applying the correction changes the candidate identity. Record the new full SHA for every run.
+The checked-in `required-suites.binding.json` uses the production `packages/release/cli/right-release.mjs steps --qualification-plan` and its `--verify` option. Use [prepare_pair.py](prepare_pair.py) at a clean engine commit as described in the [runbook](../README.md). The original `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6` reports both missing stages and exits 2 at generation. This is a failed generator check with five dependent checks blocked. Applying the correction changes the candidate identity. Record the new full SHA for every run.
 
 The seven SEAM checks require one compile-only Cargo row and a separate installed-QA binding for each of these identities.
 
@@ -31,7 +31,7 @@ The coordinated seam run adds `RK-PUBLISH-ROUTE-P`. It requires the companion ch
 (
   cd "$RIGHTKIT" &&
   pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
-    --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/onboarding...
+    --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --filter @rightkit/onboarding...
 )
 python3 consumers/run_consumers.py --only seam --native \
   --gate "$GATE" --standard "$STANDARD" --candidate-commit "$(git rev-parse HEAD)" \
@@ -43,20 +43,8 @@ Use a fresh `OUT` and the gate and standard built for this RustRight commit. The
 
 Windows and macOS run the six affected release tests directly. Every host must report this RightKit commit and tree, both installed-QA stage IDs and a standalone refusal. Missing assertions, skips, cancellations and failed tests invalidate the result. Neither this control nor the standalone seven supply evidence of installed application QA.
 
-## All 53 behavior groups
+## Group coverage and release admission
 
-`replay_all_groups.py` is a reusable genuine-process black-box E2E driver. `group-bindings.example.json` contains the SSOT's exact independently reviewed positive/negative requirements for every one of the 53 groups. Real fixture and gate command bindings are intentionally absent. The driver will not certify a case on command exit alone: it needs a valid positive product observation and the specific negative reason; it checks optional forbidden-work witnesses. It creates an isolated fixture per group, rather than recompiling the gate per row.
+The coordinator executes all registered RK checks through [run_consumers.py](run_consumers.py). [The group bindings](../catalogue/bindings.py) combine their observations with specific runtime, history, Go, target, hosted and upstream checks. Each negative derived control requires its positive baseline. The historical example in `group-bindings.example.json` belongs to a standalone diagnostic driver. It contributes no results to the coordinator.
 
-```
-python consumers/replay_all_groups.py \
-  --gate /verified/path/to/gate \
-  --candidate-commit FULL_40_CHAR_SHA \
-  --binding /reviewed/group-bindings.json \
-  --out /new/group-replay-result
-```
-
-It records all 53 group outcomes and refuses a full pass while any applicable group is unbound. A group passing one scenario is not yet proof that every historical variant mapped to it has been exercised; the separate variant IDs and required platforms must still be verified. Documentary controls cannot be certified by a binary.
-
-## What is already executable
-
-The existing `suite/`, `controls/policy_journey.py`, `target/` and `transport/` are preserved, not replaced. They cover 160 narrowly scoped current checks, including actual Go QA, reuse, cancellation, standard checker and remote-route negative transport evidence. `controls/ssot_tripwires.py` adds 19 executable checks that the mapping and qualification verifier cannot silently lose cases. Those 19 do **not** count as RustRight engine or application tests.
+The [paired changes](companion/) require a successful installed-QA record bound to the required product and package. Missing, stale, mismatched or unsuccessful required evidence blocks publication. Linux exercises the release policy, stored admissions and disposable test packages. Native installed-product cases require their own host, exact source and installer evidence. The Linux hosted profile skips the release join and uses a candidate-specific concurrency group.

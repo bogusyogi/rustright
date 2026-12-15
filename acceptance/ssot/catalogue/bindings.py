@@ -70,8 +70,8 @@ def bindings(catalogue):
     pair('H02', admission, 'RK-OUTPUT-FREE-FAIL-N RUN-H02-N')
     pair('H03', admission, 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N')
     pair('H04', admission, 'RK-DUPLICATE-N @L204')
-    pair('H05', 'RK-RELEASE-ORDER-P TARGET-RELEASE-missing-outcome-P TARGET-RELEASE-unsupported-provider-P',
-         'RK-RELEASE-QA-REQUIRED-N TARGET-RELEASE-missing-outcome-N')
+    pair('H05', 'RK-RELEASE-ORDER-P RK-RECEIPT-P TARGET-RELEASE-missing-outcome-P TARGET-RELEASE-unsupported-provider-P',
+         'RK-RELEASE-QA-REQUIRED-N RK-RECEIPT-N TARGET-RELEASE-missing-outcome-N')
     pair('packaging-installed-publication','RK-RELEASE-ORDER-P TARGET-RELEASE-missing-outcome-P', 'RK-RELEASE-CYCLE-N')
     pair('I01', '@L170 TRANSPORT-local-ci-P TRANSPORT-cold-ci-only-P RK-WORKFLOW-P', 'RK-WORKFLOW-TRIGGER-N')
     pair('I02', 'HOSTED-I02-P', 'HOSTED-I02-N')
@@ -131,6 +131,9 @@ def bind(catalogue):
                                       function='evaluate', test_ids=leaves,
                                       binding_scope='All explicitly listed assertions in one coordinated run.')
         case['assertion_ids'] = leaves
+        if cid in ('G-H05-P','G-H05-N'):
+            installed = ['RK-INSTALLED-P'] + (['RK-INSTALLED-N'] if cid.endswith('-N') else [])
+            case['host_assertion_ids'] = {host: installed for host in ('windows', 'macos')}
         if cid.startswith('V-admission-after-observation-error-'):
             extra = ['HIST-observation-P'] + (['HIST-observation-N'] if cid.endswith('-N') else [])
             case['host_assertion_ids'] = {host: extra for host in ('linux', 'macos')}

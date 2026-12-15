@@ -1,5 +1,5 @@
 diff --git a/scripts/ci/ci-gate-start.test.mjs b/scripts/ci/ci-gate-start.test.mjs
-index e226ba31bcc3914c77d447d85c878525b4ab5abb..40f6654f5bf4c218ba6e60ee2636eddaf0a9c674 100644
+index e226ba31bcc3914c77d447d85c878525b4ab5abb..aecde2d324b8275586075c7e1cbb4aa9de247c77 100644
 --- a/scripts/ci/ci-gate-start.test.mjs
 +++ b/scripts/ci/ci-gate-start.test.mjs
 @@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ index e226ba31bcc3914c77d447d85c878525b4ab5abb..40f6654f5bf4c218ba6e60ee2636edda
  import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 
  const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-@@ -421,21 +422,44 @@ test("the summary job checks out every file its verdict imports (run 48827660232
+@@ -421,29 +422,52 @@ test("the summary job checks out every file its verdict imports (run 48827660232
  test("both hosted door proofs check out the launcher's gate and pin its matching standard", () => {
    const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/r22-qualification-proof.yml"), "utf8"));
    assert.deepEqual(Object.keys(workflow.jobs).sort(), ["candidate-admission", "packaged-launcher", "qualified"]);
@@ -60,8 +60,9 @@ index e226ba31bcc3914c77d447d85c878525b4ab5abb..40f6654f5bf4c218ba6e60ee2636edda
 +    assert.ok(consumer.includes('execFileSync(process.execPath, ["--input-type=commonjs", "-e", generated.floor]'));
    }
    const final = workflow.jobs.qualified;
-   assert.equal(final.if, "always()");
-@@ -443,7 +467,7 @@ test("both hosted door proofs check out the launcher's gate and pin its matching
+-  assert.equal(final.if, "always()");
++  assert.equal(final.if, "always() && !inputs.linux_acceptance");
+   assert.deepEqual(final.needs, ["candidate-admission", "packaged-launcher"]);
    assert.deepEqual(final.steps[0].env, { PRODUCER: "${{ needs.candidate-admission.result }}", NATIVE: "${{ needs.packaged-launcher.result }}" });
    assert.ok(final.steps[0].run.includes('test "$PRODUCER" = success'));
    assert.ok(final.steps[0].run.includes('test "$NATIVE" = success'));
@@ -70,7 +71,7 @@ index e226ba31bcc3914c77d447d85c878525b4ab5abb..40f6654f5bf4c218ba6e60ee2636edda
  });
 
  test("candidate admission builds from the exact RustRight revision reported by the gate", () => {
-@@ -454,7 +478,7 @@ test("candidate admission builds from the exact RustRight revision reported by t
+@@ -454,12 +478,14 @@ test("candidate admission builds from the exact RustRight revision reported by t
    assert.equal(pin, GATE_COMMIT);
    const build = admission.steps.find((s) => s.run?.includes("go build"));
    assert.ok(build.run.includes('test "$(git rev-parse HEAD)" = "$RUSTRIGHT"'));
@@ -79,7 +80,15 @@ index e226ba31bcc3914c77d447d85c878525b4ab5abb..40f6654f5bf4c218ba6e60ee2636edda
    const consumer = workflow.jobs["packaged-launcher"];
    assert.equal(consumer.env.RUSTRIGHT, pin);
    assert.equal(consumer.needs, "candidate-admission");
-@@ -476,8 +500,13 @@ test("GC-T25: no workflow starts on a push or pull request and every gate build
+   assert.equal(consumer.env.EXPECTED_DIGEST, "${{ needs.candidate-admission.outputs.digest }}");
+-  assert.deepEqual(consumer.strategy.matrix.host, ["windows-2025", "macos-latest"]);
++  assert.equal(consumer.strategy.matrix.host, "${{ fromJSON(inputs.linux_acceptance && '[\"ubuntu-24.04\"]' || '[\"windows-2025\",\"macos-latest\"]') }}");
++  assert.equal(consumer.env.LINUX_ACCEPTANCE, "${{ inputs.linux_acceptance }}");
++  assert.equal(workflow.on.workflow_dispatch.inputs.linux_acceptance.default, "false");
+   assert.ok(admission.steps.some((s) => s.id === "package" && s.run.includes("qualify-gate-package.mjs produce")));
+   assert.ok(consumer.steps.some((s) => s.run?.includes("qualify-gate-package.mjs consume")));
+   const upload = admission.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
+@@ -476,8 +502,13 @@ test("GC-T25: no workflow starts on a push or pull request and every gate build
      const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
      for (const key of ["push", "pull_request", "pull_request_target"]) assert.ok(!triggers.includes(key), `${name}: no ${key} trigger`);
      if (name === "chrome-pins.yml") assert.deepEqual(triggers, ["workflow_dispatch"]);

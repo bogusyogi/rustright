@@ -66853,6 +66853,7 @@
         "function": "evaluate",
         "test_ids": [
           "RK-RELEASE-ORDER-P",
+          "RK-RECEIPT-P",
           "TARGET-RELEASE-missing-outcome-P",
           "TARGET-RELEASE-unsupported-provider-P"
         ],
@@ -66890,9 +66891,18 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-RELEASE-ORDER-P",
+        "RK-RECEIPT-P",
         "TARGET-RELEASE-missing-outcome-P",
         "TARGET-RELEASE-unsupported-provider-P"
       ],
+      "host_assertion_ids": {
+        "windows": [
+          "RK-INSTALLED-P"
+        ],
+        "macos": [
+          "RK-INSTALLED-P"
+        ]
+      },
       "checkpoint_status": "unbound"
     },
     {
@@ -66941,6 +66951,7 @@
         "function": "evaluate",
         "test_ids": [
           "RK-RELEASE-QA-REQUIRED-N",
+          "RK-RECEIPT-N",
           "TARGET-RELEASE-missing-outcome-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
@@ -66977,8 +66988,19 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-RELEASE-QA-REQUIRED-N",
+        "RK-RECEIPT-N",
         "TARGET-RELEASE-missing-outcome-N"
       ],
+      "host_assertion_ids": {
+        "windows": [
+          "RK-INSTALLED-P",
+          "RK-INSTALLED-N"
+        ],
+        "macos": [
+          "RK-INSTALLED-P",
+          "RK-INSTALLED-N"
+        ]
+      },
       "checkpoint_status": "unbound"
     },
     {
@@ -89691,12 +89713,12 @@
     {
       "id": "HOSTED-I02-N",
       "polarity": "negative",
-      "title": "Offer the successful sibling run instead of the requested child without dispatching again",
+      "title": "Offer another successful GitHub run instead of the requested child without dispatching again",
       "group_id": "I02",
       "execution_kind": "hosted-qualification",
-      "action": "Offer the successful sibling run instead of the requested child without dispatching again",
+      "action": "Offer another successful GitHub run instead of the requested child without dispatching again",
       "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
-      "expected": "Offer the successful sibling run instead of the requested child without dispatching again",
+      "expected": "Offer another successful GitHub run instead of the requested child without dispatching again",
       "platforms": [
         "linux",
         "macos",
@@ -89729,12 +89751,12 @@
     {
       "id": "HOSTED-I04-P",
       "polarity": "positive",
-      "title": "Verify the exact stored launcher, generator, three gate and checker pairs, and native receipts",
+      "title": "Verify the stored launcher, generator, native gate and checker bytes and receipts for the selected hosts",
       "group_id": "I04",
       "execution_kind": "hosted-qualification",
-      "action": "Verify the exact stored launcher, generator, three gate and checker pairs, and native receipts",
+      "action": "Verify the stored launcher, generator, native gate and checker bytes and receipts for the selected hosts",
       "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
-      "expected": "Verify the exact stored launcher, generator, three gate and checker pairs, and native receipts",
+      "expected": "Verify the stored launcher, generator, native gate and checker bytes and receipts for the selected hosts",
       "platforms": [
         "linux",
         "macos",
@@ -89789,12 +89811,12 @@
     {
       "id": "HOSTED-I04-N",
       "polarity": "negative",
-      "title": "Recompress the identical package payload and require production promotion to reject the new hash",
+      "title": "Recompress the same package payload and require the production archive verifier to reject its new hash",
       "group_id": "I04",
       "execution_kind": "hosted-qualification",
-      "action": "Recompress the identical package payload and require production promotion to reject the new hash",
+      "action": "Recompress the same package payload and require the production archive verifier to reject its new hash",
       "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
-      "expected": "Recompress the identical package payload and require production promotion to reject the new hash",
+      "expected": "Recompress the same package payload and require the production archive verifier to reject its new hash",
       "platforms": [
         "linux",
         "macos",

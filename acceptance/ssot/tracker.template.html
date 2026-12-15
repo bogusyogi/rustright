@@ -162,6 +162,7 @@ function validateRun(r){
   const hosts=cases.filter(c=>c.id.startsWith('HOSTED-'));
   if(r.candidate.distribution_consumption_verified!==hosts.every(c=>rows.get(c.id).status==='pass'))return{ok:false,reason:'Hosted proof differs from the claim.'};
   if(r.candidate.distribution_consumption_verified){
+   if(r.candidate.distribution?.profile==='linux-loop'&&host!=='linux')return{ok:false,reason:'Linux evidence belongs to a Linux report.'};
    const pair=r.candidate.distribution?.binaries?.[host];
    if(pair?.[0]!==r.candidate.artifacts.gate||pair?.[1]!==r.candidate.artifacts.standard)return{ok:false,reason:'Different hosted binary pair.'}
   }
@@ -227,7 +228,8 @@ function renderStats(){
  $('globalNotice').textContent=message;
  $('globalNotice').style.overflowWrap='anywhere';
  $('globalNotice').classList.toggle('error',Boolean(states.fail));
- $('qualificationNotice').textContent=states.fail?'Qualification failed':'Qualification incomplete';
+ const linux=match&&run.candidate?.distribution?.profile==='linux-loop'&&run.scope==='coordinated-acceptance';
+ $('qualificationNotice').textContent=linux&&run.status==='pass'?'Linux loop passed · Release qualification incomplete':states.fail?'Qualification failed':'Qualification incomplete';
  $('proofAction').hidden=!(states.fail||states.blocked);
  $('proofAction').textContent=states.fail?'Review failed controls':'Review blocked controls';
  $('proofAction').onclick=()=>{$('controlSearch').value='';$('cohort').value='all';$('controlStatus').value=states.fail?'fail':'blocked';renderRegister();setTab('controls');$('registerCount').scrollIntoView({block:'center'})};

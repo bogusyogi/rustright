@@ -1,116 +1,79 @@
-# RustRight acceptance tests and SSOT tracker
+# Run the SSOT acceptance suite
 
-**Open `SSOT-Acceptance-Tracker.html` to inspect the failures, their positive and negative controls, executable code bindings, and actual run evidence.** Open `RESULTS.md` for the exact delivered results and remaining gaps. The complete uploaded source audit is retained beside this `pack` directory in `source-audit/`.
+Use a clean Git checkout. The [offline tracker](../SSOT-Failure-to-E2E-Tracker.html) and [control register](Control-Status.csv) relate each original ID to the code and evidence that decide it. A negative control passes only when the intended defect is observed or refused for the expected reason. A setup failure, skipped test or missing witness cannot substitute for that observation.
 
-This is a tests-first delivery. It does not rewrite the production gate, publish a package, install anything on the Dell/Mac, or claim that every historical requirement is implemented or qualified. The current candidate is deliberately allowed to fail a newly written regression. A test that detects a defect is working; changing that test to accept the defect would erase the protection.
+## Check the inventory
 
-## Delivery scope
+Run these commands from `acceptance/ssot` with Python 3.12 and PyYAML 6.0.3. Keep the outputs outside the source checkout. Set `OUT` to a fresh absolute directory and `ARCHIVE` to a RustRight Archive checkout that contains both historical objects.
 
-**14 named Right Suite repositories; Cargo, Go and Node now.** Pulse, CodeRight and HeardRight come first. See `DELIVERY-SCOPE.md` and `Right-Suite-Delivery-Matrix.csv`. The original 53-repository inventory is reference data. Its old 30-repository Phase A and five deferred generic adapters are not release prerequisites. Moving the gate responsibilities out of RightKit stays current; the broader RightKit language migration comes after the scoped gate/app delivery.
-
-## Positive, negative and mutation tests
-
-| Kind | What changes | Correct operation result | Correct test result |
-|---|---|---|---|
-| Positive | A valid request and all required inputs/outcomes | Accept, execute and produce the expected observable result | PASS |
-| Negative: invalid request | One source identity, selector, policy rule, output or required outcome is invalid | Refuse for the specified reason, with no forbidden work | PASS |
-| Negative: damaged cache | A reusable artifact is corrupted or missing | Refuse stale admission and, on an execution request, recompute the necessary work safely | PASS |
-| Broken implementation | A gate rule is intentionally removed or weakened | The acceptance assertion detects the defect | The affected test FAILS; the mutation experiment succeeds |
-
-An unrelated error is not a passing negative control. If the fixture cannot establish its valid baseline, the negative is BLOCKED. A missing compiler, failed login, malformed setup or early preflight error cannot stand in for the intended assertion.
-
-## What the tracker shows
-
-- All **215 numbered observations, L0–L214**, with their original text, source revision, historical disposition and current requirement.
-- All **77 LR/S annex records**, individually mapped. They overlap the numbered observations and are not counted as 77 additional distinct defects.
-- **53 behavior groups** with complete paired contract designs and explicit variants for easy-to-miss historical failures.
-- Actual executable checkpoints as separate `RUN-*`, `POL-*`, `TARGET-*` and transport IDs. A narrow passing checkpoint does not certify every behavior in its parent group.
-- The **14-repository current scope** by default, with a reference-only toggle for the original 53-repository inventory. Native workspace boundaries and source findings remain visible; old adoption labels do not expand the current release requirement.
-- A selected candidate/platform/run. Reports from different candidates or runs are not silently combined into green coverage.
-- Notes, owner and next action, saved in the browser; Export/Import progress preserves them. Manual notes cannot mark tests passed.
-
-The page works offline and has no third-party scripts or network dependencies. Use **Import run JSON** for the coordinator's `results.json`. The HTML checks identity and report structure, but cannot authenticate the author or re-execute tests. Keep the raw evidence and use the command-line verifier when checking artifact files.
-
-Historical `Unresolved` stays visible even after a later prevention test passes. An unexplained old failure is not retroactively explained by a green new candidate. Outside-runtime agent/owner/host obligations remain visible without fabricated gate passes.
-
-## Run the suite
-
-Prerequisites are Python 3.10+, Git, and the actual built candidate executables. Supply the actual Go compiler for real Go QA and the CI-transport observer. Native Rust tests require the real compatible Cargo/rustc/rustdoc already installed; this suite does not install them. The target workflow tests need PyYAML only when those operations are bound; see `target/requirements.txt`.
-
-From this `pack` directory:
-
-```sh
-python3 tools/verify_pack.py
-python3 tools/run_acceptance.py \
-  --gate /absolute/path/to/gate \
-  --standard /absolute/path/to/gate-standard \
-  --go /absolute/path/to/go \
-  --candidate-commit FULL_40_CHARACTER_SOURCE_COMMIT \
-  --out /absolute/path/to/new-results \
-  --parallel 2
+```bash
+mkdir -p "$OUT"
+python3 tools/audit_archive.py "$ARCHIVE"
+python3 tools/verify_pack.py --json
+python3 -m unittest discover -s ../../.github/scripts
+python3 -m unittest discover -s controls
+python3 controls/ssot_tripwires.py --out "$OUT/tripwires.json"
 ```
 
-On Windows use `py -3` and Windows executable paths. Add `--native` when the real Rust prerequisites are available. Add `--target-binding /path/to/reviewed-binding.json` only when the consolidated gate exposes the plan/workflow/admission operations described in `target/README.md`. The template binding is explicitly unbound and cannot manufacture a pass.
+The audit reads the original `SSOT.md` at `e7e87f35dd75f991b495caa1420407f3c96ee189` and the annex at `e305605fa8f4ddea050c3a5edf605187e13e426a`. It checks the supplied source files, the historical excerpts and the episode inventory. These checks protect traceability. They supply no gate or application passes.
 
-The output directory must be new. Existing runs and shared caches are retained. Every command is invoked with an argument array, not through a shell. The gate and standard are supplied once; they are not rebuilt per test. A single small transport observer is prepared once for its journey.
+## Prepare the Linux candidate
 
-The coordinator returns `1` for a failed assertion and `2` for incomplete capability/coverage. Either must block a claim of full qualification. A sub-run that passes only its selected scope is not full acceptance. `results.json` includes a terminal entry for every catalogue case, including designed/unimplemented controls and blocked capabilities.
+Use Git, GitHub CLI, Go 1.27.5, Rustup with Rust 1.100.1, rustfmt and clippy, GCC, CMake, Node 26.15.0 and pnpm 12.29.0. Keep at least 5 GiB free throughout compilation. Use a disposable Linux environment with its own build cache. Set `BASE` to a clean RightKit checkout at `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6` and `PREVIOUS` to a RustRight checkout at `1d8f442e9db05cf57bf74524bd79d9217efefbaa`.
 
-Verify the report and all referenced evidence files:
-
-```sh
-python3 tools/verify_pack.py \
-  --results /absolute/path/to/new-results/results.json \
-  --check-evidence --json
+```bash
+export PYTHONDONTWRITEBYTECODE=1
+sha=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
+(
+  cd ../../qualification-gate/src
+  go build -trimpath -buildvcs=false -ldflags "-X main.commit=$sha" -o "$OUT/gate" .
+  go build -trimpath -buildvcs=false -ldflags "-X main.commit=$sha" -o "$OUT/gate-standard" ./standard
+)
+python3 consumers/prepare_pair.py "$BASE" "$OUT/pair" > "$OUT/pair.json"
+(
+  cd "$OUT/pair"
+  pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
+    --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --filter @rightkit/onboarding...
+)
+pair=$(git -C "$OUT/pair" rev-parse HEAD)
+python3 consumers/prepare_fixture.py "$OUT/pair" "$OUT/fixture" > "$OUT/fixture.json"
 ```
 
-This command checks the report's integrity and inventory. A structural PASS does **not** mean that its test results passed. For the full release decision use `--qualify`, the exact `--candidate-commit`, and all required platform reports. It refuses unimplemented, missing, failed or blocked cases, mismatched distributions, unsupported source binding and unexercised distributed artifacts.
+The paired source applies the [companion changes](consumers/companion/) in sorted order and binds every engine pin to `sha`. It leaves `BASE` untouched. The fixture generator checks every Git blob in the canonical CI-only child. Both tools work locally. A new engine commit requires a new pair and fixture, even if only the acceptance code changed.
 
-## Journey design and efficiency
+## Exercise the Linux loop
 
-Use end-to-end journeys here too. The subject is a stateful execution system, so the meaningful transitions are cold request → warm reuse → relevant edit → unrelated edit → refusal → repair, plus competing requests and interruption. The expected products and witness ledgers come from the fixture, independently of the gate's planner.
+The supported hosted path uses the exact engine commit, an isolated RightKit candidate ref containing `pair` and the canonical new fixture ref and commit from `fixture.json`. The fixture must be on the repository named in that file. Keep both refs fixed throughout the run. With those refs available, dispatch `r22-qualification-proof.yml` on the candidate with `admission_commit=$pair`, `ci_only_fixture` set to the fixture commit and **`linux_acceptance=true`**. The stored archive pair is consumed by the Linux launcher. It makes two bound requests and must reuse one dispatched child with three separate Ubuntu cache jobs.
 
-The engine journeys share immutable executables and the Go compiler cache. Each owns its mutable repository/state; sequential phases reuse that warm state. Independent journeys run in parallel within the configured bound. Fresh state is reserved for a distinct isolation or native boundary, not allocated to every assertion.
+After that run succeeds, dispatch [Consolidated Gate qualification](../../.github/workflows/consolidated-gate-qualification.yml) on the exact RustRight branch. Pass `expected_sha=$sha`, `expected_tree=$tree`, a unique `request_id`, **`linux_loop=true`**, `rightkit_run` and `rightkit_attempt`. Without the Linux flags, the workflows select the release path. The Linux path runs all three E2E partitions, all twelve lab seeds, six mutation partitions and the coordinator. The final job requires all of them and rechecks the exported evidence. No publish step is part of this loop.
 
-The narrow policy journey executes the actual standard CLI against one warm tracked repository. Each mutation changes one rule, requires exactly that rule to reject it, then repairs the repository. Focused verifier controls are retained because the tracker itself must reject stale/missing/weakened evidence. They have a separate evidence schema and never count as gate runtime passes.
+For a local replay, set `RUN` and `ATTEMPT` to that successful RightKit run and attempt. Use authenticated `gh` read access. CI may provide `SSOT_REPORT_TOKEN` to the coordinator for cross-repository artifact reads. Only its hosted evidence reader receives that credential.
 
-There is no recurring gate-versus-Cargo speed race, no blanket cache clearing, no fixture product build hidden inside every test, and no claim that a process-selection probe establishes zero actual Rust compiler invocations. Timing in the delivered results is the measured scope only; it excludes unexecuted native/hosted work.
-
-## The code boundaries
-
-| Directory | Purpose |
-|---|---|
-| `suite/` | Real current gate CLI journeys: entry, reuse, required outcomes, actual Go QA, recovery/queue/trim, and native Cargo when available |
-| `controls/` | Real standard CLI single-rule journey and necessary evidence-verifier sensitivity checks |
-| `transport/` | Real gate and Go QA with controlled external GitHub transport; protocol/zero-local-work proof only, never live hosted success |
-| `target/` | Executable assertions for the single consolidated entry's plan, workflow generation and packaging/QA/publication contract; explicit operation bindings required |
-| `catalogue/` | Immutable source records, semantic crosswalk, complete contracts and executable bindings |
-| `tools/` | Coordinator, identity/inventory checks, catalogue composition and HTML builder |
-| `evidence/` | Actual reports, command output, fixture witnesses, build provenance and mutation sensitivity evidence |
-
-The target binding is a test-side adapter for command spelling and response paths. It must invoke the actual gate and downstream consumer; it must not implement a second planner, fabricate success or derive expected values from the gate's own result. Static plan discovery does not prove native product execution. A controlled GitHub response does not prove a hosted run. A tiny dry-run package does not qualify a DMG or Windows installer.
-
-## Keep the requirement history intact
-
-`manifest-lock.json` binds the source inventory, case inventory and executable suite. Deleting a required case or changing source without a reviewed new suite identity fails structural verification. The guard detects accidental or unreviewed drift; it is not a claim that a privileged author cannot change both code and policy.
-
-To intentionally add a new regression or implement an existing control:
-
-1. Preserve the original observation and add the precise independent positive/negative assertion to the appropriate warm journey.
-2. Register the executable checkpoint with its file/function, expected reason and exact scope.
-3. Run `python3 tools/refresh_catalogue.py` to compose the source catalogue and executable registries. Inspect the change.
-4. Run `python3 tools/verify_pack.py --seal` to create the new reviewed suite identity.
-5. Run the actual suite and rebuild the HTML with that report. Old results remain tied to the old suite digest.
-
-Rebuild the standalone HTML from this directory:
-
-```sh
-python3 tools/build_tracker.py \
-  --catalogue catalogue/requirements.json \
-  --apps ../source-audit/Repository-Build-Matrix.json \
-  --suite-digest THE_DIGEST_REPORTED_BY_VERIFY_PACK \
-  --results /absolute/path/to/new-results/results.json \
-  --out SSOT-Acceptance-Tracker.html
+```bash
+python3 tools/run_acceptance.py --candidate-commit "$sha" \
+  --gate "$OUT/gate" --standard "$OUT/gate-standard" --go "$(go env GOROOT)/bin/go" \
+  --native --previous-source "$PREVIOUS" --rightkit "$OUT/pair" --rightkit-commit "$pair" \
+  --linux-loop --hosted-run "$RUN" --hosted-attempt "$ATTEMPT" --out "$OUT/coordinated"
 ```
 
-Do not automatically delete legacy assertions because a new journey has the same name. Retire them only after the corresponding observable positive and negative coverage is established. The tracker keeps requirements independent of whichever gate implementation happens to be under test.
+To diagnose offline, omit the two hosted identifiers. Missing hosted proof blocks six direct controls and their six dependants. The coordinator exits 0 on a host pass, 1 on failure and 2 for incomplete evidence or an invalid suite. It preserves failed commands and records the reason for each unresolved case. Independent rebuilds must match both binaries. The hosted verifier checks GitHub metadata, original artifact digests, native receipts, actual child jobs and deliberate mutations of those observations.
+
+## Check and inspect results
+
+```bash
+python3 tools/export_evidence.py "$OUT/coordinated" "$OUT/ssot-evidence.zip"
+python3 tools/verify_pack.py --json --qualify --check-evidence \
+  --platform linux/x86_64 --candidate-commit "$sha" --results "$OUT/ssot-evidence.zip"
+python3 tools/render.py --results "$OUT/coordinated/results.json" --out "$OUT/tracker"
+```
+
+Require `requested_platforms_passed=true` for the Linux evidence. The complete workflow must also succeed. The tracker displays reported outcomes and source links. Only the verifier reads the referenced evidence bytes. An exported ZIP contains the report, subordinate reports, original witnesses and their hashes. Never combine green rows across runs.
+
+Release qualification has a separate decision. It needs the release profile, the same pair, independent Linux, Windows and macOS reports, interactive witnesses and installed-product proof where required. Use `--qualify --check-evidence` without a platform override and supply each report with `--results`. The Linux profile is rejected by that join. The optional `--disposable-product` path permits actual installation only on an explicitly selected disposable product host.
+
+## Maintain the mapping
+
+[Bindings](catalogue/bindings.py) name the exact assertions for each previously unbound automated control, including extra requirements on specific hosts. Each derived result carries its underlying witness paths. The seven #2382 checks and all 36 initial RK entries have direct bindings. The [consumer runbook](consumers/README.md) and [target contract](target/README.md) describe their inputs.
+
+After reviewing a source change, run `python3 tools/refresh_catalogue.py`, inspect the resulting inventory, run `python3 tools/verify_pack.py --seal --json`, and regenerate the checked-in views with `python3 tools/render.py`. Repeat the integrity checks and run the candidate from a clean commit. An earlier report remains valid only for its original source and suite digest.

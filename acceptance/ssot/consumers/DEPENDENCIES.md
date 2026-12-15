@@ -1,13 +1,5 @@
-# Real consumer dependencies
+# RightKit prerequisites
 
-The consumer suite loads production RightKit source at the requested exact
-candidate. It does not replace `spawn`, gate replies or archive readers.
+Follow the [preparation steps](../README.md) from a clean RustRight commit. The source loader requires Node 26.15.0 and the locked pnpm 12.29.0 dependency closure for shared, release, CI and onboarding packages. The pairing tool verifies the SHA-512 of smol-toml 1.9.1 before extracting it into the disposable checkout. Supply an already downloaded package using `--tgz` for a local replay.
 
-The generated plan reader requires the package's actual `smol-toml` dependency.
-The runner downloads version 1.9.1 from its npm registry tarball, verifies the
-registry SHA-512 integrity, retains the metadata and archive, and extracts it
-only under the disposable test package and ignored source `node_modules`.
-
-The executable gate and standard must be supplied with `--gate` and `--standard`.
-Native Rust toolchain controls require actual Rustup on PATH and Cargo 1.100.1.
-No test interprets a missing native environment as a passing regression.
+The gate and the standard must be built from the same revision. Native compiler controls require a working Rustup toolchain with Cargo 1.100.1, clippy and rustfmt, Go 1.27.5, a C compiler, CMake and Git. The packaged tests exercise the executable and archive readers directly. A missing tool or unsupported host cannot produce a passing observation.

@@ -1,28 +1,16 @@
-# Target acceptance: the work moving out of RightKit
+# Target acceptance
 
-This directory contains **three executable black-box journey functions with 54 positive/negative checkpoints**. They cover the consolidated gate's typed plan, workflow generator and release admission. These assertions are deliberately separate from the existing gate's working command surface. The proposed architecture specifies those responsibilities but does not yet fix their command-line grammar or complete JSON schema.
+The [coordinator](../tools/run_acceptance.py) builds a command file from [commands.py](commands.py) for the verified candidate. The target suite covers 54 plan, generated workflow and release checkpoints plus a native caller pair. The supported adapters are Cargo, Go and Node for the [14 selected repositories](../Right-Suite-Delivery-Matrix.csv).
 
-**Current delivery scope is Cargo, Go and Node for the 14 named Right Suite repositories:** HeardRight, CodeRight, Pulse, GenRight, PostRight, MailRight, ViewRight, CutRight, ScrapeRight, RightPass, PlayRight, Ember, SwiftRight and Legion. Swift, Gradle, CMake, Python and custom adapters are deferred; they add no required discovery checkpoints, native roots or blocking prerequisites to this delivery. A product's inclusion does not imply that every one of its deferred platform adapters must qualify now.
-
-**An unbound operation is BLOCKED, not passed.** The supplied binding file is a template, and the runner refuses to treat it as a production binding. Missing capabilities remain visible in the tracker. Implementing an assertion is different from implementing the feature it tests.
+The checker implements `plan`, `verify-plan`, `generate-workflow`, `verify-workflow` and `check-outcomes`. The native caller uses real tools and the release driver exercises the matched gate and [RightKit admission path](release.md). The example JSON only describes the adapter format.
 
 ## Run
 
-```sh
-python target/run_target.py --gate /absolute/path/to/candidate-gate --out evidence/target-unbound
-```
+Follow the [runbook](../README.md) to generate the binding. To isolate the target lane on the same machine and with the same dependencies, use the following command from `acceptance/ssot`.
 
-That command measures the real candidate's SHA-256 and records the target checkpoints as blocked because no actual target-operation binding was supplied. It exits nonzero.
-
-Once the corresponding public operations exist, bind them explicitly:
-
-```sh
-python -m pip install -r target/requirements.txt
-python target/run_target.py \
-  --gate /absolute/path/to/candidate-gate \
-  --engine-sha REAL_40_CHARACTER_COMMIT \
-  --binding /absolute/path/to/reviewed-binding.json \
-  --out evidence/target-candidate
+```bash
+python3 target/run_target.py --gate "$OUT/gate" --candidate-commit "$(git rev-parse HEAD)" \
+  --native --binding "$OUT/coordinated/target-binding.json" --out "$OUT/target-repeat"
 ```
 
 Use a new output directory for each run. No existing evidence is overwritten. No commands are sent through a shell. The timeout defaults to 60 seconds per command and is capped at 300 seconds. This runner starts no hosted dispatch and performs no real upload. A release driver must honor `send: false` and the `GATE_ACCEPTANCE_NO_SEND=1` environment.
@@ -104,7 +92,7 @@ The tests compare two generated files byte for byte, parse the actual YAML, then
 
 ## Release scenario driver contract
 
-The architecture's release API is not concretely specified yet. Therefore this pack supplies the **executable oracle and scenario contract**, not a fake gate that accepts invented stored replies. `release_scenario` must be bound to a driver that invokes the actual gate entry and actual downstream dry-run consumer. The driver executes the tiny real fixture commands under owned state, then returns their original evidence. The runner hashes actual artifact bytes and retained gate command logs.
+The `release_scenario` operation invokes [release.py](release.py) with the actual gate entry and downstream dry-run consumer. The driver executes the tiny real fixture commands under owned state, then returns their original evidence. The runner hashes actual artifact bytes and retained gate command logs.
 
 The scenario JSON declares `schema: rustright.release-acceptance-scenario/1`, the exact selected source, `send: false`, required outcome IDs and known expected product/package bytes. The valid scenario performs:
 
@@ -150,5 +138,3 @@ Each command log has the real `argv`, `exit_code`, `stdout` and `stderr`. Artifa
 ## Evidence output
 
 `results.json` uses `rustright.acceptance-results/1`, measures the candidate executable, source/test-suite digest, binding digest and actual host, and lists each checkpoint separately. `full_qualification` is always false: these three journeys cover only this stated contract scope. The main pack merges these case definitions into the SSOT catalogue; a passing narrow assertion never turns an entire behavior group green.
-
-No reference implementation or fake passing gate is bundled. The test code can be syntax-checked and its missing-binding behavior verified here; real feature results are produced only once the candidate exposes and runs the corresponding operations.

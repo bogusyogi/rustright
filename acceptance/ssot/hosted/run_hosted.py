@@ -24,9 +24,9 @@ SPECS = {
     "D06": ("Observe the three paired hosted cache phases and real compiled and fresh units",
             "Change B to a retired cache path, keeping the real saved key and the other phase reports"),
     "I02": ("Verify the parent, both bound hosted requests, their single dispatches and required concluded jobs",
-            "Offer the successful sibling run instead of the requested child without dispatching again"),
-    "I04": ("Verify the exact stored launcher, generator, three gate and checker pairs, and native receipts",
-            "Recompress the identical package payload and require production promotion to reject the new hash"),
+            "Offer another successful GitHub run instead of the requested child without dispatching again"),
+    "I04": ("Verify the stored launcher, generator, native gate and checker bytes and receipts for the selected hosts",
+            "Recompress the same package payload and require the production archive verifier to reject its new hash"),
 }
 
 
@@ -83,7 +83,7 @@ def list_all(endpoint, field):
     raise ValueError("Refusing an unbounded or truncated GitHub response")
 
 
-def github_run(run, attempt, sha, jobs):
+def github_run(run, attempt, sha, jobs, skipped=()):
     check(re.fullmatch("[0-9a-f]{40}", sha), "Invalid expected commit")
     path = "actions/runs/" + ident(run) + "/attempts/" + ident(attempt)
     info = fetch(path)
@@ -95,9 +95,10 @@ def github_run(run, attempt, sha, jobs):
     check(info["status"] == "completed" and info["conclusion"] == "success",
           "The bound attempt did not complete successfully")
     observed = list_all(path + "/jobs", "jobs")
-    check(len(observed) == len(jobs) and {j["name"] for j in observed} == set(jobs)
+    expected = {**dict.fromkeys(jobs, "success"), **dict.fromkeys(skipped, "skipped")}
+    check(len(observed) == len(expected) and {j["name"] for j in observed} == set(expected)
           and all(str(j["run_id"]) == run and str(j["run_attempt"]) == attempt
-                  and j["head_sha"] == sha and j["status"] == "completed" and j["conclusion"] == "success"
+                  and j["head_sha"] == sha and j["status"] == "completed" and j["conclusion"] == expected[j["name"]]
                   for j in observed), "Required hosted job missing, duplicated, skipped, failed or mismatched")
     return dict(run=run, attempt=attempt, head=sha, workflow=WORKFLOW, repository=REPOSITORY,
                 url=info["html_url"], jobs={j["name"]: str(j["id"]) for j in observed})
@@ -146,29 +147,50 @@ def verify(args):
     check(git("rev-parse", "HEAD") == args.rightkit_commit and not git("status", "--porcelain"),
           "Wrong or dirty RightKit checkout")
     tree = git("rev-parse", "HEAD^{tree}")
-    parent = github_run(run, attempt, args.rightkit_commit, JOBS)
-    name = "qualified-gate-" + args.rightkit_commit + "-" + attempt
+    if args.linux_loop:
+        check(sys.platform == "linux", "Linux-only evidence requires a native Linux host")
+        parent = github_run(run, attempt, args.rightkit_commit,
+                            {"candidate-admission", "packaged-launcher (ubuntu-24.04)"}, skipped={"qualified"})
+        prefix = "gate-package-"
+    else:
+        parent = github_run(run, attempt, args.rightkit_commit, JOBS)
+        prefix = "qualified-gate-"
+    name = prefix + args.rightkit_commit + "-" + attempt
     joined = artifact(run, args.rightkit_commit, name, args.out)
     root = args.out / name
     options = dict(dir=str(root), commit=args.rightkit_commit, tree=tree, engine=args.candidate_commit,
                    repository=REPOSITORY, runId=run, runAttempt=attempt)
+    extra = {}
+    validator_file = "check.mjs"
+    if args.linux_loop:
+        native = artifact(run, args.rightkit_commit, "native-Linux-" + attempt, args.out)
+        native_dir = args.out / native["name"]
+        extra = {"profile":"linux-loop", "native":native}
+        validator_file = "check_linux.mjs"
+        options.update(nativeDir=str(native_dir), inventory=digest(ROOT.parents[1]/"testkit/manifest.json"))
     input_path = args.out / "expected.json"
     input_path.write_text(json.dumps(options, indent=2), encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if key.upper() in {
         "PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC"}}
-    validator = subprocess.run(["node", str(Path(__file__).with_name("check.mjs")), str(args.rightkit), str(input_path)],
+    validator = subprocess.run(["node", str(Path(__file__).with_name(validator_file)), str(args.rightkit), str(input_path)],
                                cwd=args.out, env=env, capture_output=True, encoding="utf-8", timeout=90)
     (args.out / "verifier.log").write_text(validator.stdout + validator.stderr, encoding="utf-8")
     check(not validator.returncode, "Production qualification verifier or negative control failed. See verifier.log")
     checks = json.loads(validator.stdout)
     check(checks["verified"] and checks["identical_payload"], "No verified native promotion result")
-    summary = read_json(root / "qualification.json")
-    check(digest(ROOT.parents[1]/"testkit/manifest.json") == summary["testkit_manifest_sha256"],
-          "Native testkit inventory differs from the engine candidate")
+    if args.linux_loop:
+        check(checks["profile"] == "linux-loop", "Wrong Linux verification profile")
+        binaries = {"linux": checks["binaries"]}
+        reports = {"linux": native_dir}
+    else:
+        summary = read_json(root / "qualification.json")
+        check(digest(ROOT.parents[1]/"testkit/manifest.json") == summary["testkit_manifest_sha256"],
+              "Native testkit inventory differs from the engine candidate")
+        binaries = {host: [row["gate_sha256"], row["standard_sha256"]] for host, row in summary["hosts"].items()}
+        reports = {h:root / "proofs" / h for h in ("windows", "macos")}
     children = {}
-    binaries = {host: [row["gate_sha256"], row["standard_sha256"]] for host, row in summary["hosts"].items()}
-    for host in ("windows", "macos"):
-        dispatch = read_json(root / "proofs" / host / "dispatch.json")
+    for host, folder in reports.items():
+        dispatch = read_json(folder / "dispatch.json")
         child = dispatch["child"]
         child_id, sha = ident(child["run_id"]), child["head_sha"]
         request = dispatch["requests"][0]["request_id"]
@@ -191,7 +213,7 @@ def verify(args):
     current = {"darwin": "macos"}.get(sys.platform, platform.system().lower())
     check(binaries[current] == [digest(args.gate), digest(args.standard)],
           "Local gate and standard differ from the exact native pair qualifying the archives")
-    return dict(parent=parent, artifact=joined, children=children, binaries=binaries, validation=checks)
+    return dict(parent=parent, artifact=joined, children=children, binaries=binaries, validation=checks, **extra)
 
 
 def main():
@@ -200,6 +222,8 @@ def main():
         parser.add_argument("--" + name, type=lambda s: Path(s).resolve(), required=name in ("gate", "out"))
     for name in ("candidate-commit", "rightkit-commit", "hosted-run", "hosted-attempt"):
         parser.add_argument("--" + name, required=name == "candidate-commit")
+    parser.add_argument("--linux-loop", action="store_true",
+                        help="Verify the isolated Linux acceptance job and its independent cache child")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     started = datetime.now(timezone.utc).isoformat()

@@ -43,13 +43,14 @@ def run_journey(args):
         if c['id'] not in selected:c['implementation']={'status':'unbound','binding_scope':'Excluded only from synthetic verifier-component fixture; delivered inventory unchanged'}
         if c['id']==selected[1]:c.update(expected_refusal='PIN_MISMATCH',requires_valid_baseline=True)
     dump(catpath,cat);serial=0;rows=[]
-    def invoke(label,paths=(),seal=False):
+    def invoke(label,paths=(),seal=False,real=False):
         nonlocal serial
         serial+=1;argv=[sys.executable,str(fixture/'tools/verify_pack.py'),'--root',str(fixture),'--json']
         if seal:argv+=['--seal']
         else:
             for p in paths:argv+=['--results',str(p)]
-            argv+=['--qualify','--candidate-commit','b'*40,'--platform','linux/x86_64']
+            argv+=['--qualify' if real else '--exercise-verifier','--candidate-commit','b'*40,'--platform','linux/x86_64']
+            if real: argv+=['--check-evidence']
         p=subprocess.run(argv,cwd=fixture,capture_output=True,text=True,timeout=35)
         try:v=json.loads(p.stdout)
         except ValueError:v={}
@@ -77,11 +78,18 @@ def run_journey(args):
     for g in OBLIGATIONS:
         dump(catpath,cat)
         code,answer,baseline=invoke(g+'-valid',[goodfile])
-        valid=code==0 and answer.get('requested_platforms_passed') is True and answer.get('full_qualification') is False
+        valid=(code==0 and answer.get('fixture_accepted') is True and answer.get('requested_platforms_passed') is False
+               and answer.get('full_qualification') is False)
         add(g,'positive',valid,'Actual verifier accepted the isolated complete synthetic control' if valid else 'Valid baseline was refused: '+json.dumps(answer),[baseline,'synthetic-valid-input.json'])
         if not valid:
             add(g,'negative',False,'The valid baseline did not pass, so this fault cannot establish intended refusal',[baseline],status='blocked');continue
         logs=[baseline];good_fault=True;observations=[]
+        if g=='A05':
+            code,answer,log=invoke('synthetic-platform-claim',[goodfile],real=True)
+            logs.append(log)
+            good_fault=(code!=0 and answer.get('requested_platforms_passed') is False and
+                        'QUALIFICATION: synthetic reports cannot qualify a platform' in answer.get('errors',[]))
+            observations.append('Synthetic report refused for a real platform' if good_fault else 'Synthetic claim leaked')
         def bad(label,mutate,tokens,extra_good=False):
             nonlocal good_fault
             v=copy.deepcopy(good);mutate(v);p=out/(g+'-'+label+'.json');dump(p,v)
