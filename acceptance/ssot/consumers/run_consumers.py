@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from packlib import digest, suite_digest, SCHEMA
 
-PIN = '3a48840693eaca413e674cc7c02f2b248411ca57'
+PIN = 'c64a3b45589ecc4b84e6dfe3e988e3d31de62202'
 MODULES = {'source': __name__, 'desktop': 'desktop', 'installed': 'installed', 'receipts': 'receipt_checks', 'go_product': 'go_product', 'capabilities': 'capabilities', 'generation': 'generation', 'real_steps': 'generation',
            'seam': 'generation', 'order': 'order', 'packaged_app': 'packaged_app', 'packaged': 'packaged', 'workflow': 'workflow',
            'verifier': 'workflow', 'toolchain': 'workflow'}

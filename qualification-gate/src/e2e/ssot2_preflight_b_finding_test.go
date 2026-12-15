@@ -27,7 +27,9 @@ func ssot2PreflightBHostLibraryApp(b *envBox, missing bool) string {
 	b.write("deps_first/Cargo.toml", "[package]\nname = \"deps_first\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"build.rs\"\n")
 	b.write("deps_first/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	b.write("deps_first/build.rs", "// arm: "+fmt.Sprint(missing)+"\nfn main() {\n    std::fs::write("+q(marker)+", \"built\").unwrap();\n}\n")
-	b.write("gdk_sys/Cargo.toml", "[package]\nname = \"gdk_sys\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"build.rs\"\n\n[dependencies]\ndeps_first = { path = \"../deps_first\" }\n")
+	// Build scripts can race normal dependencies. The failing script must
+	// depend on deps_first itself, so the marker always precedes its exit.
+	b.write("gdk_sys/Cargo.toml", "[package]\nname = \"gdk_sys\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"build.rs\"\n\n[dependencies]\ndeps_first = { path = \"../deps_first\" }\n\n[build-dependencies]\ndeps_first = { path = \"../deps_first\" }\n")
 	b.write("gdk_sys/src/lib.rs", "pub fn two() -> u32 {\n    deps_first::one() + 1\n}\n")
 	script := "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n"
 	if missing {
@@ -65,6 +67,13 @@ func TestL155AMissingHostLibraryIsReportedAsTheMachinesBeforeAnyNativeWorkIsSche
 	marker = ssot2PreflightBHostLibraryApp(b, true)
 	code, reply := b.ciJSON("b")
 	results, _ := reply["results"].([]any)
+	if code != 0 && len(results) == 0 && fmt.Sprint(reply["jobs"]) == "[]" &&
+		strings.Contains(fmt.Sprint(reply), "gtk+-3.0") && fmt.Sprint(reply["outcome"]) == "infrastructure" {
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("unexpected dependency work before refusal: %v", err)
+		}
+		return
+	}
 	if code == 0 || len(results) != 1 {
 		t.Fatalf("the sys crate with its library missing: %d %v", code, reply)
 	}

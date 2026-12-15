@@ -61,7 +61,7 @@
   "e2e/ssot2_native_b_windows_test.go": "ab20ae368213de379658978da1698c1f3a20ed2784d0abec7e13195966f4fe9f",
   "e2e/ssot2_preflight_a_finding_test.go": "69c0559a99692f6777c907c0ad934f78e85cabda4a5fcf284adc0488663b56a4",
   "e2e/ssot2_preflight_a_test.go": "63d2052b2d71487e76c3d303db2213e1d66755fe1c13c663703d3e5b09509520",
-  "e2e/ssot2_preflight_b_finding_test.go": "16c22f95cf6c44b2c76482c729b8551660a9fe48b3590050b20772025445af91",
+  "e2e/ssot2_preflight_b_finding_test.go": "ea22d007911c9b0ebe8a8a8fb43beac7d0c91749f9c92dd0665ed9333fb81b52",
   "e2e/ssot2_preflight_b_test.go": "d72f2ecebefc2e2c4e5b1a3731dab48222387e082c01e8e72a2d1684288aabe3",
   "e2e/ssot2_preflight_b_unix_test.go": "8e8e865a82f4acf0b6f07cc961fa3b614d2c094eba358dffcfd591a0cf297dc8",
   "e2e/ssot2_release_finding_test.go": "edc1a999e7b01e00a66210f02e0831193557c37910256cd1ccd7cd68cf32d420",
