@@ -24,6 +24,18 @@ def main():
   src=Path(os.environ['CARGO_BUILD_BUILD_DIR'])/args[0];dest=Path(os.environ['GATE_TARGET_DIR'])/args[1];dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(src.read_bytes());dest.chmod(0o755);emit('product',label,path=str(dest))
  elif op=='hidden-rust':
   p=subprocess.run(['rustc','--edition','2021',args[0],'-o',args[1]],text=True,capture_output=True);emit('compiler-child',label,code=p.returncode,stdout=p.stdout,stderr=p.stderr)
+ elif op=='drop-terminal-reason':
+  # Forward the actual gate stream and exit, suppressing only the producer diagnostic.
+  with Path(args[0]).open('wb') as raw:
+   with subprocess.Popen(args[1:],stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as child:
+    for line in child.stdout:
+     raw.write(line)
+     if line.strip()==b'fixture-producer-failed: broken':continue
+     sys.stdout.buffer.write(line)
+     sys.stdout.flush()
+    code=child.wait()
+    emit('launcher-exit',label,code=code,pid_child=child.pid)
+    return code
  elif op=='go-build':
   dest=Path(os.environ['GATE_TARGET_DIR'])/args[0];dest.parent.mkdir(parents=True,exist_ok=True)
   p=subprocess.run([args[1],'build','-o',str(dest),'.']);emit('product',label,path=str(dest));return p.returncode

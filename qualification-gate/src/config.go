@@ -846,9 +846,7 @@ func machineCargo() string {
 	return either(len(parts) == 0, "", digestOf(parts))
 }
 
-// Resolve the installation root from the environment rustup will actually
-// receive. A missing leaf is resolved through its nearest existing parent,
-// so two symlink spellings cannot create two locks for one installation.
+// Resolve rustup paths through existing parents so aliases share a lock even before installation.
 func rustupLocation(env []string) (string, error) {
 	values := Env{}
 	for _, kv := range env {
@@ -1067,9 +1065,7 @@ func cargoCommand(cmd string) string {
 	return ""
 }
 
-// resolveConfig is the step list in force for that repository and commit, and where it came from: the commit's own
-// gate.json (Rev 5: each repository owns its committed list; nothing on the machine overrides it), held to this
-// machine's standard check, with every declared tool command answering.
+// Rev 5. Apply the local floor to the commit’s own gate.json and verify tool availability.
 func resolveConfig(repo, sha string) (*Config, string, error) {
 	text, ok := readCommitFile(repo, sha, configFile)
 	if !ok {
@@ -1092,9 +1088,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	return cfg, "commit: " + configFile, nil
 }
 
-// cargoOverrides refuses a commit whose Cargo configuration chooses Cargo's folders, job count or toolchain: the
-// gate alone derives them (owner, 12 December: apps never declare or choose the build folder; Revision 3 §3). It
-// reads every committed .cargo/config(.toml), before anything is scheduled; Class A is not where this is caught.
+// Reject committed .cargo/config(.toml) overrides of folders, jobs or toolchains before planning (Revision 3 `3).
 func cargoOverrides(repo, sha string) error {
 	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha)
 	if err != nil {
@@ -1309,9 +1303,7 @@ func goCommand(args []string) string {
 	return ""
 }
 
-// cargoKeys is every key a Cargo configuration sets, each as its whole dotted name, however TOML writes it: in
-// a [table], as a dotted key ("build.target-dir"), quoted, spaced around its dots, or inside an inline table
-// (build = { target-dir = "x" }, env = { CARGO_HOME = "x" }), to any depth (reviewer O24, 13 December).
+// O24. Flatten TOML keys across tables, inline tables, quoting, dotted names and whitespace at any depth.
 func cargoKeys(text string) []string {
 	name := func(raw string) string {
 		var parts []string

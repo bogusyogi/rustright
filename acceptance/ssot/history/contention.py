@@ -265,7 +265,7 @@ class Experiment:
     def lease(self):
         with self.active(('left','right','go')):
             self.start('left')
-            first, holder, _ = self.building('left')
+            first, holder, marker = self.building('left')
             if self.negative:
                 self.contends(holder)
             self.start('go')
@@ -278,13 +278,18 @@ class Experiment:
             if self.negative:
                 require(self.processes['right'].poll() is None, 'Waiting request exited during unrelated Go QA')
             self.record('Go completed while first held',owner=holder,lock=locks(self.lock))
+            self.record('first build release requested', pid=first, owner=holder)
             (self.root/'release-left').touch()
             if not self.negative:
                 self.finish('left')
                 self.start('right')
             second, successor, _ = self.building('right')
-            require(first != second and holder != successor and not Path('/proc',str(first),'exe').exists(),
-                    'Second build overlapped with the first')
+            completed = marker.with_name('build-continues')
+            require(first != second and holder != successor and not Path('/proc',str(first),'exe').exists()
+                    and completed.read_text() == 'ok' and owner(self.lock) == successor,
+                    'Second build overlapped with the first or had no verifiable takeover')
+            self.record('second holds lock after first build script exited', previous_pid=first, pid=second,
+                        previous_owner=holder, owner=successor, lock=locks(self.lock), marker=completed.read_text())
             (self.root/'release-right').touch()
             if self.negative:
                 self.finish('left')

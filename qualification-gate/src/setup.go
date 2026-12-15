@@ -57,9 +57,7 @@ func untracked(cwd string) map[string]bool {
 	return found
 }
 
-// setupIntact is true when every setup step passed for these inputs and
-// every output it declared is still there and still what it left. A key
-// that matches is not proof that the files are there.
+// Reusing setup requires passed input keys and all declared outputs still intact.
 func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string, ctx Context) bool {
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	for n, step := range steps {
@@ -102,7 +100,7 @@ func setupKeys(repo, sha string, steps []Step, ownerID string, ctx Context) ([]s
 
 // setupRun returns (report, ok). It stops at the first failing step.
 func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, logDir string,
-	capS func() float64, ownerID string, ctx Context, onStart func(int), verifyCopy func() string) ([]M, bool) {
+	capS func() float64, ownerID string, ctx Context, onStart registerStep, verifyCopy func() string) ([]M, bool) {
 	report := []M{}
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	reads, _ := setupKeys(repo, sha, steps, ownerID, Context{})

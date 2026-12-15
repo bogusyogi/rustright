@@ -13,6 +13,35 @@ import (
 	"time"
 )
 
+func TestStepCannotStartBeforeItsOwnerIsRecorded(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		path := t.TempDir() + "/started"
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s' "$$" > "$1"`, "step", path)
+		tree := ownTree(cmd)
+		refusal := fmt.Errorf("cannot persist running marker")
+		owner := 0
+		err := tree.start(cmd, func(pid int) error {
+			owner = pid
+			if !allow {
+				return refusal
+			}
+			return nil
+		})
+		if err == nil {
+			err = cmd.Wait()
+		}
+		tree.close()
+		got, readErr := os.ReadFile(path)
+		if !allow {
+			if err != refusal || owner <= 1 || !os.IsNotExist(readErr) {
+				t.Fatalf("workload released without a recorded owner: pid=%d, result=%v, output=%q", owner, err, got)
+			}
+		} else if err != nil || owner <= 1 || string(got) != strconv.Itoa(owner) {
+			t.Fatalf("recorded owner %d differs from the step %q: %v", owner, got, err)
+		}
+	}
+}
+
 // The table macOS answers from: one ps for every process, read once. It names
 // this process's parent as the system does. Run on Linux too, where ps is the
 // same command.

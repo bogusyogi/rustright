@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -89,8 +90,13 @@ func TestTwice(t *testing.T) {if Twice(2) != 4 { t.Fatal("twice failed") }}
             reply = compile_at(r, sha)
             r.pass_reply(reply)
             require([s['status'] for s in reply.value['go_qa']] == ['pass', 'pass'], 'Vet and test did not both pass')
-            log = Path(reply.value['go_qa'][1]['log']).read_text()
-            require('"Test":"TestTwice"' in log and '"Action":"pass"' in log, 'Missing application test')
+            log = Path(reply.value['go_qa'][1]['log'])
+            events = [json.loads(line) for line in log.read_text().splitlines() if line.startswith('{')]
+            actions = [(e.get('Test'), e['Action']) for e in events
+                       if e.get('Package') == 'local.test/example' and e['Action'] != 'output']
+            require(actions == [(None, 'start'), ('TestTwice', 'run'), ('TestTwice', 'pass'), (None, 'pass')],
+                    'Expected one completed application test and its package pass')
+            retain(r, log)
             stored = stored_at(r, sha, 'app')
             require(stored.code == 0, 'Valid application not admitted')
             entry, = stored.value['workspaces']['app']['stored']
@@ -159,6 +165,7 @@ def node_outcomes(run, H):
                 result, = [c for c in answer.value['class_a']['checks'] if c['id'] == 'required-qa']
             else:
                 result, = answer.value['results'][0]['steps']
+            retain(r, Path(result['log']))
             log = Path(result['log']).read_text(encoding='utf-8')
             if reason is None:
                 r.pass_reply(answer)
@@ -172,6 +179,9 @@ def node_outcomes(run, H):
                         'Stored accepted a missing or incomplete Node suite')
                 if site == 'check':
                     require(not answer.value['jobs'], 'Failed preflight admitted work')
+                if name == 'unreached':
+                    require(re.fullmatch(r'v\d+\.\d+\.\d+(?:[-+][^\s]+)?', log.splitlines()[1]) and
+                            log.splitlines()[2:] == [marker], 'Expected only the Node version and refusal')
                 if command == chain:
                     require('independent' in log and 'pass 1' in log, 'Second suite did not pass after the first')
             return dict(site=site, change=name, commit=sha, command=command, ci=answer.code, stored=decision.code)
@@ -192,12 +202,10 @@ def node_outcomes(run, H):
                         ('masked', chain, "test.skip('required',()=>{});", 'skipped 1'),
                         ('empty', direct, '// No registered tests', 'tests '),
                         ('todo', direct, "test.todo('required');", 'todo 1'),
-                        ('unreached', 'node --version || ' + direct, valid, 'v'),
+                        ('unreached', 'node --version || ' + direct, valid, '\nv'),
                     ]:
                         rows.append(exercise(site, name, cmd, body, cause))
                     rows.append(exercise(site, 'repaired', chain, valid + ' // repaired'))
-
-
 
 
 def staged_repair(run, H):

@@ -165,25 +165,36 @@ func ownTree(c *exec.Cmd) *procTree {
 }
 
 // Assign the still-suspended step to its job before any child can start.
-func (t *procTree) adopt(c *exec.Cmd) bool {
+func (t *procTree) start(c *exec.Cmd, register registerStep) error {
+	if err := c.Start(); err != nil {
+		return err
+	}
 	// PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME
 	h, err := syscall.OpenProcess(0x0100|0x0001|0x0800, false, uint32(c.Process.Pid))
 	if err == nil {
 		ok, _, _ := assignJob.Call(t.job, uintptr(h))
 		status := uintptr(1)
-		if ok != 0 {
+		if ok != 0 && register != nil {
+			err = register(c.Process.Pid)
+		}
+		if ok != 0 && err == nil {
 			status, _, _ = resumeProc.Call(uintptr(h))
 		}
 		_ = syscall.CloseHandle(h)
 		if status == 0 {
-			return true
+			return nil
 		}
 	}
 	k := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(c.Process.Pid))
 	quiet(k)
 	_ = k.Run()
 	t.close()
-	return false
+	_ = c.Process.Kill()
+	_ = c.Wait()
+	if err != nil {
+		return err
+	}
+	return errors.New("the gate could not own this command's process tree")
 }
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { _, _, _ = terminateJob.Call(t.job, 1) }
@@ -206,6 +217,7 @@ func ownershipMode() string {
 }
 
 // The kernel cleans up after a killed runner.
+func leaderGone(pid int) bool    { return false }
 func groupAlive(pid int) bool    { return false }
 func endGroup(pid int)           {}
 func bootID() string             { return "" } // nothing is ended by number here

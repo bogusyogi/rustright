@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"time"
 )
 
@@ -163,10 +162,7 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 				args = slices.Insert(args, 2, "-json")
 			}
 			args[0] = realTool("go") // never start the PATH guard as the direct-QA root
-			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env.with("GATE_LEASE", leaseName), log, left(), func(pid int) {
-				lease["root"], lease["root_started"] = pid, strconv.FormatInt(started(pid), 10)
-				_ = writeJSON(p("leases", leaseName), lease)
-			}, args...)
+			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env.with("GATE_LEASE", leaseName), log, left(), bindStep(leaseName, lease, nil), args...)
 			endLease(leaseName)
 			if code == 0 && args[1] == "test" && !testsCompleted(log) {
 				code = 1

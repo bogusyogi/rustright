@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -59,13 +60,28 @@ func TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherE
 		gone(t, state["runner_pid"], "the runner")
 		_ = syscall.Kill(-int(state["step_pid"].(float64)), syscall.SIGKILL)
 		gone(t, state["step_pid"], "the real step")
-		started, _ := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(stranger)).Output()
 		state["runner_pid"], state["step_pid"] = float64(stranger), float64(stranger)
 		switch variant {
 		case "restart": // recorded on this boot, but led by a process that started at another time
 			state["leader_start"] = "Thu Jan  1 00:00:00 1970"
 		case "boot": // led by the very process that started then, but recorded on another boot of the machine
-			state["leader_start"], state["boot"] = strings.TrimSpace(string(started)), "a-boot-before-this-one"
+			// Make the boot the only mismatch. Linux identifies the live leader
+			// by its kernel start tick, independently of the displayed wall time.
+			pid := strconv.Itoa(stranger)
+			started, err := exec.Command("ps", "-o", "lstart=", "-p", pid).Output()
+			if err != nil || len(started) == 0 {
+				t.Fatalf("cannot observe the fixture leader: %v", err)
+			}
+			identity := strings.TrimSpace(string(started))
+			if runtime.GOOS == "linux" {
+				raw, err := os.ReadFile("/proc/" + pid + "/stat")
+				tail := strings.LastIndex(string(raw), ") ")
+				if err != nil || tail < 0 || len(strings.Fields(string(raw[tail+2:]))) < 20 {
+					t.Fatalf("cannot observe the fixture start ticks: %q, %v", raw, err)
+				}
+				identity = "ticks:" + strings.Fields(string(raw[tail+2:]))[19] + "|" + identity
+			}
+			state["leader_start"], state["boot"] = identity, "a-boot-before-this-one"
 		}
 		raw, _ := json.Marshal(state)
 		if err := os.WriteFile(filepath.Join(b.home, "state", "running", job+".json"), raw, 0o644); err != nil {

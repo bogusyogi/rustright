@@ -120,13 +120,36 @@ def progress(run, H):
                     and 'fixture-producer-failed: broken' in Path(failed['log']).read_text(),
                     'Failed step, status, reason or log evidence inconsistent')
             r.current_evidence.extend(str(f.relative_to(run.root)) for f in (record, Path(failed['log'])))
-        with r.case('terminal-cause','negative'):
-            changed = final.replace('fixture-producer-failed: broken','')
-            require(diagnose(changed) == 'producer reason missing after failing step',
-                    'Observer did not reject a missing terminal reason')
-            file = r.root/'missing-reason.log'
-            file.write_text(changed)
-            r.current_evidence.extend(str(p.relative_to(run.root)) for p in [file, trace_path])
+        with r.case('terminal-cause','negative') as detail:
+            r.write('input.txt', 'FAIL under diagnostic-dropping launcher')
+            sha = r.commit('real failing command under a lossy launcher')
+            raw, public = r.root/'launcher-input.log', r.root/'missing-reason.log'
+            release.touch()
+            argv = [sys.executable, str(Path(__file__).with_name('fixture.py')), 'drop-terminal-reason',
+                    'launcher', str(raw), str(run.gate), 'ci', str(r.repo), '--commit', sha,
+                    '--to', 'compile', '--timeout', '40']
+            before = r.count('broken')
+            with public.open('wb') as sink:
+                launcher = subprocess.run(argv, stdout=sink, stderr=subprocess.PIPE, env=r.env, cwd=r.repo, timeout=50)
+            actual, changed = [p.read_text(errors='replace') for p in (raw, public)]
+            exits = r.events('launcher','launcher-exit')
+            require(len(exits) == 1 and exits[0]['code'] == launcher.returncode == 1 and not launcher.stderr and
+                    r.count('broken') == before + 1 and not diagnose(actual), 'No single real producer failure')
+            lines = actual.splitlines()
+            kept = [line for line in lines if line.strip() != 'fixture-producer-failed: broken']
+            require(len(kept) == len(lines) - 1 and changed.splitlines() == kept and
+                    diagnose(changed) == 'producer reason missing after failing step',
+                    'Missing reason was accepted or other diagnostics were lost')
+            job = re.search(r'queued: job (\S+)', actual)[1]
+            record = r.home / 'jobs' / job / 'result.json'
+            result = json.loads(record.read_bytes())
+            failed, = [s for s in result['steps'] if s['status'] == 'fail']
+            require(result['commit'] == sha and result['job'] == job and result['status'] == 'fail' and
+                    failed['name'] == 'b:2' and failed['exit'] == 23 and failed['log'] in changed and
+                    'fixture-producer-failed: broken' in failed['tail'], 'Launcher lost the original job identity')
+            detail.update(commit=sha, job=job, gate_exit=exits[0]['code'], launcher_exit=launcher.returncode,
+                          diagnostic=diagnose(changed))
+            r.current_evidence.extend(str(p.relative_to(run.root)) for p in [raw, public, record, Path(failed['log'])])
     finally:
         release.touch()
         r.close()

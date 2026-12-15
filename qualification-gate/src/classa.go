@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -122,9 +121,7 @@ type planItem struct {
 	todo   []string
 }
 
-// Per-file passes: for each path, the versions (blob ids) that have passed
-// under this slot. Several are kept, so a job queued for one commit is not
-// refused because another commit was checked in the meantime.
+// Keep several passing blobs per path so a later check cannot displace the result of a queued commit.
 type fileRecord struct {
 	Passed map[string][]string `json:"passed"`
 }
@@ -167,9 +164,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One question to git for every whole check together, and one listing
-	// per distinct `reads` for the per-file checks. A git process per check
-	// is slow on a large step list, and slower on a busy machine.
+	// Batch whole checks in a single Git query and list each distinct per-file reads set once.
 	var union []string
 	seenPath := map[string]bool{}
 	for _, check := range cfg.Checks {
@@ -462,10 +457,7 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 			_ = writeJSON(p("leases", lease), held)
 			defer endLease(lease)
 			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
-			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), func(pid int) {
-				held["root"], held["root_started"] = pid, strconv.FormatInt(started(pid), 10)
-				_ = writeJSON(p("leases", lease), held)
-			})
+			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), bindStep(lease, held, nil))
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}
@@ -586,9 +578,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		if moved := copyIdentity(sha, src); moved != "" {
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
-		// A check must leave the files it checks as they are. If one did
-		// not, put the files back and fail every check that ran beside it:
-		// each runs once (G2), so none is run again to find which.
+		// G2. Restore modified inputs and fail the concurrent batch. Checking again would run a check twice.
 		edited := map[string][]string{}
 		if changed := differs(); len(changed) > 0 {
 			if setOf(changed)["<unverifiable checkout>"] {

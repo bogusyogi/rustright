@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -112,9 +115,7 @@ func unfinishedFile() string { return sharedPath("cargo-unfinished") }
 
 func noteUnfinished() { _ = writeBytes(unfinishedFile(), nil) }
 
-// A stopped Cargo can leave an empty unit record and stale dependent outputs.
-// Drop those units under the compile lease before the next build so Cargo rebuilds
-// dependents here instead of attempting compilation in the test lane.
+// After interruption, drop stale units under the compile lease so Cargo rebuilds dependents before testing.
 func clearUnfinished() {
 	if !exists(unfinishedFile()) {
 		return
@@ -143,9 +144,7 @@ func clearUnfinished() {
 	}
 }
 
-// goEnv is Go's counterpart of the folders and share the gate gives Cargo (Adrian, 12 December: tests and QA in
-// Go): one build cache and one module cache for the machine, generated, never chosen by the app; at most jobs
-// packages compiled and tests run at once; the toolchain installed, never one a go.mod asks Go to fetch.
+// Use shared Go caches, limit parallelism and require the installed toolchain (owner, 12 December).
 func goEnv(jobs string) []string {
 	// A missing door must fail closed when a child tries to compile, including an opaque check script.
 	// Direct Go QA deliberately uses its own environment without -toolexec after preflight has passed.
@@ -215,9 +214,7 @@ func takeLane(lane *OsLock, job M) string {
 
 func identitiesFile() string { return sharedPath("local-identities.json") }
 
-// Cargo identifies a local unit by package, version and workspace-relative path (cargo#12516, #17312).
-// Refuse a second live source and remove retired units before reassigning their identity.
-// Call under the compile lane with the original time budget.
+// Under the compile lock and deadline, reject duplicate live Cargo identities and retire old ones (cargo#12516, #17312).
 func localIdentities(env Env, roots []string, left func() float64) string {
 	known := readJSON(identitiesFile())
 	if known == nil {
@@ -481,7 +478,7 @@ func markWorkspaceUsed(job M, base, target string) string {
 
 // execute runs one job. giveBack returns the broker to the next job; it is
 // called before the job's tests run.
-func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
+func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	repo, sha := str(job, "repo"), str(job, "commit")
 	wsID, to := str(job, "workspace"), str(job, "to")
 	if repo == "" || sha == "" || wsID == "" || to == "" || stageIndex(to) < 1 {
@@ -544,9 +541,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 		}
 		defer pin.release()
 	}
-	// gate trim removes build folders nobody has used for weeks, under its lock, after seeing no job. A job
-	// that was started just after it looked waits here until it is done, and marks its own folder as used:
-	// trim does not take a folder away under a build (the review of 9c854ca, 1.4).
+	// Take the trim lock before marking the folder in use, including jobs started during trim (9c854ca, 1.4).
 	if why := markWorkspaceUsed(job, base, target); why != "" {
 		return refuse(why)
 	}
@@ -677,9 +672,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	}()
 	close(stopSample)
 	if stats := <-sampleStats; stats != nil {
-		for k, v := range stats {
-			budget[k] = v
-		}
+		maps.Copy(budget, stats)
 		// What this workspace's job added to the memory in use: the most seen is what the broker plans with.
 		if grew, ok := num(stats, "grew_mb"); ok {
 			if before, known := num(readJSON(memoryFile(rkey, wsID)), "grew_mb"); !known || grew > before {
@@ -692,27 +685,18 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 	}
 	// The broker's part is over. Tests run without the lease and without
 	// the broker: a test step that tries to compile is refused.
-	anyTest := false
-	for _, step := range tests {
-		anyTest = anyTest || step.Run
-	}
-	if anyTest && !failed {
+	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
 		id := str(job, "id")
 		marker := M{"id": id, "repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to, "started": now(), "runner_pid": os.Getpid()}
-		// Only once the tests are on record: giving the job's place back without that record would leave it in
-		// no lane while its tests run, and another job could then take the workspace (the review of 9c854ca, 1.7,
-		// asked for the place back either way; a machine that cannot write the record keeps the place instead).
+		// Retain the compile lane if the test lane cannot record this job (9c854ca, 1.7).
 		if writeJSON(testingPath(id), marker) == nil {
+			notePid = recordStep(testingPath(id), marker)
 			giveBack()
 		}
-		// Tests run beside other jobs' compiles and hold no place (G11). Their threads are held to the budget, not
-		// every core, so the machine's share is not exceeded by one test run (D41; the audit of 11 December, R1).
+		// G11, D41. Tests share the thread budget and have no compile lease.
 		testEnv := env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 		delete(testEnv, "GATE_LEASE")
-		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, func(pid int) {
-			marker["step_pid"], marker["boot"], marker["leader_start"] = pid, bootID(), leaderStart(pid)
-			_ = writeJSON(testingPath(id), marker)
-		})...)
+		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, notePid)...)
 	} else {
 		report = append(report, runSteps(job, tests, failed, cwd, env, jobDir, ws, sha, target, base, src, nil)...)
 	}
@@ -815,7 +799,7 @@ func jobPending(rkey, wsID, sha string) bool {
 }
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
-	ws *Workspace, sha, target, base, src string, notePid func(int)) []M {
+	ws *Workspace, sha, target, base, src string, notePid registerStep) []M {
 	report := []M{}
 	var listed M // the build folder as the step just before left it, when that step listed it (O4)
 	for n, step := range steps {
@@ -855,9 +839,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			remove(cachePath(step.Key))
-			// What is there before the step, not its products: as the step before left it, when it listed the folder
-			// after it ran; nothing of the gate's between two steps writes there (O4, 11 December: the folder was
-			// listed twice between every two steps, hashing large bundles each time).
+			// O4. The gate leaves the target untouched between steps so the previous listing is the next baseline.
 			before := previous
 			if before == nil {
 				before, _ = fileEvidence(target, false)
@@ -895,15 +877,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				argv = []string{"go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", dest, "."}
 				entry["argv"] = argv
 			}
-			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), func(pid int) {
-				if bound != nil {
-					bound["root"], bound["root_started"] = pid, strconv.FormatInt(started(pid), 10)
-					_ = writeJSON(p("leases", lease), bound)
-				}
-				if notePid != nil {
-					notePid(pid)
-				}
-			}, argv...)
+			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), bindStep(lease, bound, notePid), argv...)
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
 			problem := ""
@@ -1144,12 +1118,7 @@ func runJob(jobID string) int {
 			lock.release()
 		}
 	}
-	notePid := func(pid int) {
-		if !given {
-			state["step_pid"], state["boot"], state["leader_start"] = pid, bootID(), leaderStart(pid)
-			_ = writeJSON(runningFile(jobID), state)
-		}
-	}
+	notePid := recordStep(runningFile(jobID), state)
 	var result M
 	func() {
 		// a broken job must not leave the lock stuck
@@ -1176,11 +1145,27 @@ func runJob(jobID string) int {
 // Each job owns its workspace through the test stage.
 func held(job M) string { return str(job, "repo_key") + "\x00" + str(job, "workspace") }
 
+func recordStep(path string, state M) registerStep {
+	return func(pid int) error {
+		boot, start := bootID(), leaderStart(pid)
+		if runtime.GOOS == "linux" && (boot == "" || !strings.HasPrefix(start, "ticks:")) {
+			return fmt.Errorf("cannot establish step identity for %d", pid)
+		}
+		state["step_pid"], state["boot"], state["leader_start"] = pid, boot, start
+		return writeJSON(path, state)
+	}
+}
+
 // Only recover a group on this boot when the leader is gone or its recorded start still matches.
 func stepGroup(state M) int {
 	pid, _ := num(state, "step_pid")
-	ours := func() bool { at := leaderStart(int(pid)); return at == "" || at == str(state, "leader_start") }
-	return either(pid > 0 && str(state, "boot") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)
+	ours := func() bool {
+		at := leaderStart(int(pid))
+		current, _, _ := strings.Cut(at, "|")
+		recorded, _, _ := strings.Cut(str(state, "leader_start"), "|")
+		return recorded != "" && (current == recorded || at == "" && leaderGone(int(pid)))
+	}
+	return either(pid > 1 && str(state, "boot") != "" && str(state, "boot") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)
 }
 
 // testsRunning settles test runs whose runner died, and returns what the tests still running hold: their
@@ -1289,9 +1274,7 @@ func dispatchJob(path string) {
 		}
 		return
 	}
-	// The pass goes on while the runner starts (O2, 11 December: each start held the broker for as long as the
-	// runner took to come up, and every job behind it waited). One that never comes up is failed here, within the
-	// 20 seconds settle leaves a runner to start.
+	// O2. Continue dispatching while the runner starts and fail it within the 20 seconds allowed by settle.
 	go func() {
 		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
 			if isFile(resultPath) || runnerUp(jobID) {

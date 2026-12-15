@@ -77,7 +77,7 @@ def bindings(catalogue):
     pair('I02', 'HOSTED-I02-P', 'HOSTED-I02-N')
     pair('I03', 'RK-ARGV-P RK-PUBLISH-ROUTE-P SEAM-03-complete-plan', 'RK-ARGV-N SEAM-07-same-count-substitution')
     pair('I04', 'HOSTED-I04-P RK-INSTALL-P', 'HOSTED-I04-N')
-    pair('J01', 'HIST-progress-live-P HIST-terminal-cause-P', 'HIST-terminal-cause-N')
+    pair('J01', 'HIST-progress-live-P HIST-terminal-cause-P @L202', 'HIST-terminal-cause-N @L202')
     pair('J02', 'HIST-timeline-P', 'HIST-timeline-N')
     pair('packaged-helper-cleanup','RK-HELPER-CLEANUP-P','RK-HELPER-CLEANUP-N')
     pair('windows-long-response-file', '@L149', '@L149')

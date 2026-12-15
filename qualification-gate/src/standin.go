@@ -63,9 +63,7 @@ func liveLease(op string) (M, string) {
 	return lease, ""
 }
 
-// cmdAuthorize is `gate authorize --operation compile|sign`, asked by a
-// process inside a running step. It answers with the job, workspace,
-// commit and stage it is bound to, or refuses.
+// Report the job, workspace, commit and stage only to a step authorised for the requested operation.
 func cmdAuthorize(args []string) int {
 	a, err := parseArgs(args, []string{"operation"}, nil)
 	if err != nil || len(a.pos) != 0 || a.one("operation", "") == "" {
@@ -133,9 +131,7 @@ func standinMain(args []string) int {
 		fmt.Fprintln(os.Stderr, "gate-rustc: this program is run by Cargo, not by hand")
 		return 2
 	}
-	// Cargo can invoke us as rustdoc, which may invoke us as rustc for a doctest.
-	// Check expanded response files and enforce the same policy on unnamed tools (G9).
-	// Preserve the original arguments when invoking the actual compiler.
+	// G9. Apply policy to expanded rustdoc and rustc arguments, including doctests. Forward original arguments.
 	line := expanded(args)
 	tool, unnamed := unnamedCall(args)
 	if crate, compile := compileAsked(line); compile {
@@ -154,9 +150,7 @@ func standinMain(args []string) int {
 	return passThrough("gate-rustc:", args[0], args[1:])
 }
 
-// unnamedCall says whether a call names no program first, and which one it is for. A first word that is an
-// option names none; nor does a response file, `@path`, which is how Cargo hands over a long line (on Windows,
-// pulse's rustdoc lines: the Dell, 11 December), so its contents decide. A program is never named inside one.
+// An option or @response file implies an unnamed tool. Inspect the expanded arguments for its identity.
 func unnamedCall(args []string) (tool string, unnamed bool) {
 	if line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[0], "@")) {
 		return unnamedTool(line), true
@@ -164,9 +158,7 @@ func unnamedCall(args []string) (tool string, unnamed bool) {
 	return "", false
 }
 
-// unnamedTool is the program a command line that names none is for. A
-// doctest's source reaches its compiler on standard input, written "-";
-// Cargo never gives rustdoc its input that way.
+// Only rustc takes doctest input from stdin ("-"). Cargo never feeds rustdoc this way.
 func unnamedTool(args []string) string {
 	for _, a := range args {
 		if a == "-" {
@@ -230,9 +222,7 @@ func standinPath() string { return either(isFile(standinInstalled()), standinIns
 
 var guardInstallMu sync.Mutex
 
-// Provision the same prebuilt engine's compiler doors before any repository command can run. A fresh
-// resident home must not silently grant native compilation because PATH contains no stand-ins yet.
-// This only copies/links this executable; it never probes or installs a workload toolchain.
+// Install stand-ins from this binary before any workload, including in a fresh home. No toolchain is probed.
 func ensureCompilerGuards() error {
 	guardInstallMu.Lock()
 	defer guardInstallMu.Unlock()
@@ -385,6 +375,20 @@ func setLease(name string, job M, step planStep) M {
 	lease := M{"job": str(job, "id"), "workspace": str(job, "workspace"), "commit": str(job, "commit"), "stage": step.Class, "ops": ops}
 	_ = writeJSON(p("leases", name), lease)
 	return lease
+}
+
+// Publish the lease before the lane marker. A failure of either prevents execution.
+func bindStep(name string, lease M, note registerStep) registerStep {
+	if lease == nil {
+		return note
+	}
+	return func(pid int) error {
+		lease["root"], lease["root_started"] = pid, strconv.FormatInt(started(pid), 10)
+		if err := writeJSON(p("leases", name), lease); err != nil || note == nil {
+			return err
+		}
+		return note(pid)
+	}
 }
 
 // dropLeases removes the leases of one job whose runner has died.

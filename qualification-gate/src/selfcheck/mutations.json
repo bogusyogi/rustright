@@ -97,10 +97,6 @@
    {
     "old": "\t\tif writeJSON(testingPath(id), marker) == nil {",
     "new": "\t\tif false && writeJSON(testingPath(id), marker) == nil {"
-   },
-   {
-    "old": "\t\t\t_ = writeJSON(testingPath(id), marker)",
-    "new": "\t\t\t_ = marker"
    }
   ],
   "where": "e2e",
@@ -2390,7 +2386,7 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
+    "old": "\treturn either(pid > 1 && str(state, \"boot\") != \"\" && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
     "new": "\treturn either(pid > 0 && groupAlive(int(pid)) && ours(), int(pid), 0)"
    }
   ],
@@ -2406,7 +2402,7 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
+    "old": "\treturn either(pid > 1 && str(state, \"boot\") != \"\" && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
     "new": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && (ours() || true), int(pid), 0)"
    }
   ],
@@ -4035,8 +4031,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\tours := func() bool { at := leaderStart(int(pid)); return at == \"\" || at == str(state, \"leader_start\") }",
-    "new": "\tours := func() bool { at := leaderStart(int(pid)); return at != \"\" && at == str(state, \"leader_start\") }"
+    "old": "\t\treturn recorded != \"\" && (current == recorded || at == \"\" && leaderGone(int(pid)))",
+    "new": "\t\treturn at != \"\" && !strings.HasSuffix(at, \"|\") && current == recorded"
    }
   ],
   "where": "e2e",
@@ -5143,8 +5139,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\tours := func() bool { at := leaderStart(int(pid)); return at == \"\" || at == str(state, \"leader_start\") }",
-    "new": "\tours := func() bool { return true }"
+    "old": "\t\treturn recorded != \"\" && (current == recorded || at == \"\" && leaderGone(int(pid)))",
+    "new": "\t\treturn current == recorded || current != recorded"
    }
   ],
   "where": "e2e",
@@ -5159,7 +5155,7 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
+    "old": "\treturn either(pid > 1 && str(state, \"boot\") != \"\" && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
     "new": "\treturn either(pid > 0 && groupAlive(int(pid)) && ours(), int(pid), 0)"
    }
   ],
@@ -5435,7 +5431,7 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\treturn either(pid > 0 && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
+    "old": "\treturn either(pid > 1 && str(state, \"boot\") != \"\" && str(state, \"boot\") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)",
     "new": "\treturn either(pid > 0 && groupAlive(int(pid)) && ours(), int(pid), 0)"
    }
   ],
@@ -5451,8 +5447,8 @@
   "file": "broker.go",
   "changes": [
    {
-    "old": "\tours := func() bool { at := leaderStart(int(pid)); return at == \"\" || at == str(state, \"leader_start\") }",
-    "new": "\tours := func() bool { return true }"
+    "old": "\t\treturn recorded != \"\" && (current == recorded || at == \"\" && leaderGone(int(pid)))",
+    "new": "\t\treturn current == recorded || current != recorded"
    }
   ],
   "where": "e2e",
@@ -6039,5 +6035,37 @@
    "TestGoQARequiresRunnableTests"
   ],
   "expect": "empty Go QA accepted"
+ },
+ {
+  "name": "unrecorded-step-released",
+  "file": "proc_unix.go",
+  "changes": [
+   {
+    "old": "\tif err = register(c.Process.Pid); err == nil {",
+    "new": "\tif err = register(c.Process.Pid); true {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestStepCannotStartBeforeItsOwnerIsRecorded"
+  ],
+  "expect": "workload released without a recorded owner",
+  "why": "A failed ownership write must leave the workload unstarted."
+ },
+ {
+  "name": "cli-drops-terminal-reason",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\t\tfor _, text := range lastN(splitLines(str(step, \"tail\")), 12) {",
+    "new": "\t\t\tlines := lastN(splitLines(str(step, \"tail\")), 12)\n\t\t\tfor _, text := range lines[:max(0, len(lines)-1)] {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
+  ],
+  "expect": "CLI lost the terminal reason while preserving failure",
+  "why": "J01. Drop the final step diagnostic in the actual CLI while retaining the failing exit, status, log path and JSON."
  }
 ]

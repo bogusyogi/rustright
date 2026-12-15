@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,9 +11,7 @@ import (
 	"time"
 )
 
-// What a step gets from whoever started the gate: where programs and the user's folders are, and
-// nothing else. A shell, a login service and a CI runner differ beyond that, and a build must not.
-// A variable a build needs is named under "env" in the step list; its value is then part of every key.
+// Keep tool and user paths across shells, services and CI. Other inputs must be declared in env and enter the key.
 var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR TMP TEMP " +
 	"CARGO_HOME RUSTUP_HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_RUNTIME_DIR SSH_AUTH_SOCK " +
 	"HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR " +
@@ -29,28 +28,18 @@ var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
 
-// diagnosticTail retains the last bytes of a subprocess's diagnostic stream.
-// Installer progress may be long; failure still needs the underlying error.
+// Keep the last diagnostics even after a long install log.
 type diagnosticTail struct{ bytes []byte }
 
 func (b *diagnosticTail) Write(p []byte) (int, error) {
 	const limit = 16 * 1024
-	n := len(p)
-	if len(p) >= limit {
-		b.bytes = append(b.bytes[:0], p[len(p)-limit:]...)
-	} else {
-		if excess := len(b.bytes) + len(p) - limit; excess > 0 {
-			b.bytes = b.bytes[excess:]
-		}
-		b.bytes = append(b.bytes, p...)
-	}
-	return n, nil
+	b.bytes = lastN(append(b.bytes, lastN(p, limit)...), limit)
+	return len(p), nil
 }
 
 func (b *diagnosticTail) String() string { return strings.TrimSpace(string(b.bytes)) }
 
-// stepEnv is what a step is given of this process's environment: the
-// machine's own variables and the ones the step list declares.
+// stepEnv filters the environment to machine paths and declared inputs.
 func stepEnv(declared []string) Env {
 	keep := setOf(nil)
 	for _, name := range declared {
@@ -82,9 +71,7 @@ func stepEnv(declared []string) Env {
 
 func (e Env) with(pairs ...string) Env {
 	out := make(Env, len(e)+len(pairs)/2)
-	for k, v := range e {
-		out[k] = v
-	}
+	maps.Copy(out, e)
 	for i := 0; i+1 < len(pairs); i += 2 {
 		out[pairs[i]] = pairs[i+1]
 	}
@@ -136,9 +123,11 @@ var endOnStop bool
 
 func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
 
-// direct runs cmd's words without a shell, so that the process started is
-// the program named (a step that signs; see words).
-func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart func(pid int), args ...string) (int, float64, bool) {
+// Persist the step owner and any compiler authority before executing workload code.
+type registerStep func(pid int) error
+
+// For a signing step, execute the named program directly to bind its PID.
+func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart registerStep, args ...string) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
@@ -170,18 +159,10 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	c.Env = guarded.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
-	if err := c.Start(); err != nil {
+	if err := tree.start(c, onStart); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		tree.close()
 		return 127, since(), false
-	}
-	if !tree.adopt(c) {
-		_ = c.Wait()
-		fmt.Fprintln(out, "stopped at once: the gate could not own this command's process tree")
-		return 127, since(), false
-	}
-	if onStart != nil {
-		onStart(c.Process.Pid)
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
@@ -206,8 +187,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 			}
 		}
 	}
-	// The command has exited, hit the cap or been cancelled. End what is
-	// left of its tree.
+	// End any remaining children on completion, cancellation or timeout.
 	tree.endAll(c, finished)
 	if !finished {
 		select {
@@ -246,11 +226,7 @@ func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	c.Stdout = &out
 	tree := ownTree(c)
 	defer tree.close()
-	if err := c.Start(); err != nil {
-		return 0, "", false
-	}
-	if !tree.adopt(c) {
-		_ = c.Wait()
+	if err := tree.start(c, nil); err != nil {
 		return 0, "", false
 	}
 	done := make(chan error, 1)

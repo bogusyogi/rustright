@@ -67862,7 +67862,8 @@
         "function": "evaluate",
         "test_ids": [
           "HIST-progress-live-P",
-          "HIST-terminal-cause-P"
+          "HIST-terminal-cause-P",
+          "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -67898,7 +67899,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-progress-live-P",
-        "HIST-terminal-cause-P"
+        "HIST-terminal-cause-P",
+        "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
       ],
       "checkpoint_status": "unbound"
     },
@@ -67942,7 +67944,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "HIST-terminal-cause-N"
+          "HIST-terminal-cause-N",
+          "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -67977,7 +67980,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
-        "HIST-terminal-cause-N"
+        "HIST-terminal-cause-N",
+        "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
       ],
       "checkpoint_status": "unbound"
     },
@@ -81061,10 +81065,10 @@
       "id": "HIST-observation-P",
       "group_id": "F01",
       "polarity": "positive",
-      "title": "One failed process observation retains the live owner and permits a genuine successor after recovery — positive",
+      "title": "Retain the live owner after a failed observation and verify atomic step handoff and retry on Linux — positive",
       "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
       "action": "Run observation_journey observation positive through actual current gate CLI.",
-      "expected": "One failed process observation retains the live owner and permits a genuine successor after recovery",
+      "expected": "Retain the live owner after a failed observation and verify atomic step handoff and retry on Linux",
       "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
       "record_ids": [
         "LR10-4",
@@ -81095,10 +81099,10 @@
       "id": "HIST-observation-N",
       "group_id": "F01",
       "polarity": "negative",
-      "title": "One failed process observation retains the live owner and permits a genuine successor after recovery — negative",
+      "title": "Retain the live owner after a failed observation and verify atomic step handoff and retry on Linux — negative",
       "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
       "action": "Run observation_journey observation negative through actual current gate CLI.",
-      "expected": "One failed process observation retains the live owner and permits a genuine successor after recovery",
+      "expected": "Retain the live owner after a failed observation and verify atomic step handoff and retry on Linux",
       "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
       "record_ids": [
         "LR10-4",
@@ -81551,10 +81555,10 @@
       "id": "HIST-terminal-cause-P",
       "group_id": "J01",
       "polarity": "positive",
-      "title": "The failed public command retains the specific failing producer reason — positive",
+      "title": "Retain the exact producer failure and detect a live launcher dropping only its terminal reason — positive",
       "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
       "action": "Run progress_journey terminal-cause positive through actual current gate CLI.",
-      "expected": "The failed public command retains the specific failing producer reason",
+      "expected": "Retain the exact producer failure and detect a live launcher dropping only its terminal reason",
       "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
       "record_ids": [
         "L213"
@@ -81585,10 +81589,10 @@
       "id": "HIST-terminal-cause-N",
       "group_id": "J01",
       "polarity": "negative",
-      "title": "The failed public command retains the specific failing producer reason — negative",
+      "title": "Retain the exact producer failure and detect a live launcher dropping only its terminal reason — negative",
       "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
       "action": "Run progress_journey terminal-cause negative through actual current gate CLI.",
-      "expected": "The failed public command retains the specific failing producer reason",
+      "expected": "Retain the exact producer failure and detect a live launcher dropping only its terminal reason",
       "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
       "record_ids": [
         "L213"

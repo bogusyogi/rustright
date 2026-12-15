@@ -339,6 +339,9 @@ func TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput(t
 		}
 		// what a person reads
 		hcode, text, errOut := b.gate("ci", b.repo, "--to", "b", "--workspace", "ws1")
+		if hcode == 1 && !strings.Contains(text, "forced failure") {
+			t.Fatalf("round %d: CLI lost the terminal reason while preserving failure: %s%s", round, text, errOut)
+		}
 		if hcode != 1 || !strings.Contains(text, "fail     b:1") || !strings.Contains(text, "workspace ws1") ||
 			!strings.Contains(text, "log: ") || !strings.Contains(text, "01-b-1.log") || !strings.Contains(text, "output line 099") || strings.Contains(text, "output line 050") {
 			t.Fatalf("round %d: what a person reads: %d\n%s%s", round, hcode, text, errOut)
