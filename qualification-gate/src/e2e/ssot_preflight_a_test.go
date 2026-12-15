@@ -198,8 +198,13 @@ func TestL6L82L103AnInvalidRequestIsRefusedBeforeAnyWorkAndAValidOneIsNotWidened
 	}
 	ssotPreflightANothingRan(t, b, "an invalid scope")
 
-	// Good arm: the same commit by name, with a workspace named twice, runs that workspace once and no other.
+	// G-H04 requires a duplicate selector to fail before work on both public routes.
 	code, reply := b.runJSON("b", "--commit", good, "--workspace", "ws1", "--workspace", "ws1")
+	if code != 2 || reply["error"] != "duplicate workspace selector" {
+		t.Fatalf("expected duplicate selector refusal: %d %v", code, reply)
+	}
+	ssotPreflightANothingRan(t, b, "a duplicate selector")
+	code, reply = b.runJSON("b", "--commit", good, "--workspace", "ws1")
 	jobs, _ := reply["jobs"].([]any)
 	if code != 0 || reply["status"] != "queued" || reply["commit"] != good || len(jobs) != 1 || jobs[0].(map[string]any)["workspace"] != "ws1" {
 		t.Fatalf("a valid request by name: %d %v", code, reply)

@@ -8,6 +8,7 @@ from pathlib import Path
 
 def extract(source):
     raw=source.read_bytes();lines=raw.decode().splitlines();section=None;table=None;headers=None;rows=[];serial={}
+    if hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest() != "f2ec4d0cbdc241b3a6b636e9695702cb74f10cb1":raise ValueError("Expected the reviewed e7e87f35 SSOT blob")
     for n,line in enumerate(lines,1):
         match=re.match(r'^### (5\.[35]) ',line)
         if match:section=match[1];table=None;headers=None
@@ -29,7 +30,7 @@ def extract(source):
         rows.append({'id':rid,'namespace':'historical-run-episode','section':section,'table':int(table),'source_line':n,'original_text':line,'cells':cells,'headers':headers,'group_ids':groups,
           'group_mapping_status':'semantic triage only; explicit regression equivalence remains required','overlaps_numbered_inventory':True,'unique_bug_claim':False,
           'historical_cause_status':'not established by this table transcription','source_url':'https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L'+str(n),
-          'provenance_limit':'Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution.'})
+          'provenance_limit':'Exact SSOT blob verified before extracting rows. This is historical evidence only.'})
     return {'schema':'rustright.historical-run-episodes/1','source_local_sha256':hashlib.sha256(raw).hexdigest(),'source_local_bytes':len(raw),'inventory_boundary':'Exact rows from archive sections5.3 and5.5 tables1 and2; overlapping incidents, not an exhaustive count of distinct bugs or every unnumbered narrative.','counts_by_table':serial,'episodes':rows}
 
 def main():

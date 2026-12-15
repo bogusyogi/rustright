@@ -25,7 +25,7 @@ def source_files(root):
         if folder.exists():
             paths.extend(p for p in folder.rglob("*") if p.is_file()
                          and "__pycache__" not in p.parts
-                         and p.suffix in {".py", ".json", ".go", ".mod", ".sum", ".toml", ".yaml", ".yml", ".mjs", ".js", ".cjs", ".rs", ".sh", ".ps1", ".cmd", ".c", ".h"})
+                         and p.suffix in {".py", ".json", ".go", ".mod", ".sum", ".toml", ".yaml", ".yml", ".mjs", ".js", ".cjs", ".rs", ".sh", ".ps1", ".cmd", ".c", ".h", ".patch"})
     if (root / "tracker.template.html").is_file():
         paths.append(root / "tracker.template.html")
     return sorted(paths, key=lambda p: p.relative_to(root).as_posix())
@@ -186,6 +186,31 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
                     if not file.is_file():
                         errors.append("EVIDENCE: missing " + path)
                 except ValueError as exc:
+                    errors.append("EVIDENCE: " + str(exc))
+    if report.get("scope") == "coordinated-acceptance":
+        hashes = report.get("evidence_sha256", {})
+        by_id = {r["case_id"]: r for r in rows}
+        for row in rows:
+            cid = row["case_id"]
+            case = by_case.get(cid, {})
+            if row["status"] == "pass" and case.get("assertion_ids"):
+                leaves = list(case["assertion_ids"])
+                if case["polarity"] == "negative":
+                    baseline = by_case[case["paired_case_id"]]
+                    leaves = list(dict.fromkeys(baseline.get("assertion_ids", []) + leaves))
+                if any(by_id.get(i, {}).get("status") != "pass" for i in leaves):
+                    errors.append("PROOF: non-passing prerequisite for " + cid)
+                paths = {p for i in leaves for p in by_id.get(i, {}).get("evidence", [])}
+                if paths != set(row.get("evidence", [])):
+                    errors.append("PROOF: composite evidence mismatch for " + cid)
+            if evidence_root and set(row.get("evidence", [])) - hashes.keys():
+                errors.append("EVIDENCE: missing file digest for " + cid)
+        if evidence_root:
+            for path, expected in hashes.items():
+                try:
+                    if digest(safe_relative(evidence_root, path)) != expected:
+                        errors.append("EVIDENCE: bytes changed for " + path)
+                except (OSError, ValueError) as exc:
                     errors.append("EVIDENCE: " + str(exc))
     return errors
 

@@ -1,27 +1,27 @@
-# Actual consumer E2E regression extensions
+# RightKit consumer regressions
 
-These are additional executable test drivers. They are **not** stand-in gate implementations. Passing their own syntax checks, or supplying an `unbound` example, does not qualify the gate.
+The coordinator runs `run_consumers.py` against the supplied clean RightKit checkout. It compares the full commit before invoking the release CLI. The original application fixture is a committed Cargo and Tauri project. Tests call `right-release sync` and `sync --check`, remove one test or setup output, commit a missing lock, and compare the repaired declaration byte for byte.
 
-## RightKit #2382: required suites
+## RightKit #2382 required suites
 
-`required_suites_journey.py` tests the exact real-generator/consumer seam that failed on 14 December. The positive case must produce a complete step list that includes both:
+The checked-in `required-suites.binding.json` uses the production `packages/release/cli/right-release.mjs steps --qualification-plan` and its `--verify` option. Use the RightKit companion correction on top of the pinned candidate and commit the result, or select a clean RightKit revision containing that implementation. The original `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6` reports both missing stages and exits 2 at generation. This is a failed generator check with five dependent checks blocked. Applying the correction changes the candidate identity. Record the new full SHA for every run.
+
+The seven SEAM checks require one compile-only Cargo row and a separate installed-QA binding for each of these identities.
 
 - `test:rust:desktop-app-template/qa-e2e:rightapp-qa-e2e`
 - `test:rust:e2e-app:rke2e-engine`
 
-Then it removes each required stage separately, requires the **real verifier** to refuse naming the missing ID, and substitutes a same-count unrelated stage to ensure stage count alone cannot pass. An unrelated failure is not a valid negative catch. The program writes its process logs and a terminal JSON report.
+The driver verifies the committed journeys manifest hashes and release-critical journeys on Windows and macOS. It requires a positive verifier response bound to the exact plan bytes, then removes one stage at a time and makes a same-count substitution. Each negative must exit 2 and name exactly the omitted suite. The standalone driver and coordinated runner call the same implementation.
 
-A reviewed binding is needed because this archive does not contain the production `rightkit` checkout or a verified generator/verifier command. Copy `required-suites.binding.example.json`, replace the placeholder argv **with the actual current public command**, and set `status` to `bound`. Do not create a fake generator to satisfy it.
+Run from `acceptance/ssot` with `RIGHTKIT` set to the clean checkout and `OUT` to a new directory outside it. Install the dependencies in [DEPENDENCIES.md](DEPENDENCIES.md) first.
 
-```
-python consumers/required_suites_journey.py \
-  --repo /real/rightkit/checkout \
-  --candidate-sha a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6 \
-  --binding /reviewed/required-suites.binding.json \
-  --out /new/required-suites-result
+```sh
+python3 consumers/required_suites_journey.py \
+  --repo "$RIGHTKIT" --candidate-sha "$(git -C "$RIGHTKIT" rev-parse HEAD)" \
+  --out "$OUT"
 ```
 
-Exit `0` means all seven controls passed. Exit `1` means a failed assertion. Exit `2` means a required binding is missing: **BLOCKED**.
+The driver exits 0 after all seven controls pass, 1 for a failed assertion and 2 for a blocked run. It retains process logs, plan bytes, the three mutated inputs and `results.json`. Planning verifies declarations only. Gate execution, the trusted documentation check, installation of sealed bytes and native QA each require their own evidence.
 
 ## All 53 behavior groups
 

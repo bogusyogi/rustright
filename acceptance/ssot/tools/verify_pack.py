@@ -7,6 +7,7 @@ Use --qualify to require actual complete evidence for every mandatory case.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -52,8 +53,12 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
     source digests and structural validation prevent accidental stale mixing.
     """
     errors = []
-    if not candidate_commit or len(candidate_commit) != 40:
+    if not re.fullmatch("[0-9a-f]{40}", candidate_commit or ""):
         return ["QUALIFICATION: --candidate-commit must be an exact source commit"]
+    pairs = {r["candidate"].get("rightkit_commit") for r in reports
+             if r.get("candidate", {}).get("commit")==candidate_commit and r.get("scope")=="coordinated-acceptance"}
+    if len(pairs)>1:
+        errors.append("QUALIFICATION: incompatible RightKit commits")
     for platform in platforms:
         os_name = platform.split("/")[0]
         selected = [r for r in reports if r.get("candidate", {}).get("commit") == candidate_commit and normalize_platform(r.get("platform", {})) == platform]
@@ -64,7 +69,7 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
         if not selected:
             errors.append("QUALIFICATION: no complete coordinator report for " + platform)
             continue
-        identities = {r.get("candidate", {}).get("artifact_set_sha256") or json.dumps(r["candidate"], sort_keys=True) for r in selected}
+        identities = {json.dumps(r["candidate"], sort_keys=True) for r in selected}
         if len(identities) != 1:
             errors.append("QUALIFICATION: incompatible distribution/standard/tool identities for " + platform)
             continue
@@ -76,6 +81,11 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
             errors.append("QUALIFICATION: source-to-binary provenance has not been independently established for " + platform)
         if report.get("candidate", {}).get("distribution_consumption_verified") is not True:
             errors.append("QUALIFICATION: exact distributed archives have not been exercised on " + platform)
+        if any(c["id"].startswith("RK-") and c.get("required_for_current_delivery", True) for c in catalogue["cases"]):
+            if not re.fullmatch("[0-9a-f]{40}", report["candidate"].get("rightkit_commit") or ""):
+                errors.append("QUALIFICATION: missing paired RightKit SHA for " + platform)
+        if report.get("runner_errors"):
+            errors.append("QUALIFICATION: unresolved runner errors for " + platform)
         if report.get("status") != "pass":
             errors.append("QUALIFICATION: latest complete report is " + str(report.get("status")) + " on " + platform)
         terminal = {row["case_id"]: row for row in report["results"]}

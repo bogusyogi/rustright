@@ -12,11 +12,13 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import os
 import platform
 import subprocess
 import sys
 import time
 
+from provenance import verify_build
 from packlib import digest, read_json, result_errors, suite_digest
 from verify_pack import lock_errors, catalogue_errors, implementation_errors
 
@@ -32,10 +34,12 @@ def main():
     parser.add_argument("--candidate-commit", required=True)
     parser.add_argument("--go", help="Actual Go compiler path, not the unrelated GNU Go board game")
     parser.add_argument("--native", action="store_true")
+    parser.add_argument("--rightkit", type=Path, help="Exact RightKit checkout with its pinned dependencies")
+    parser.add_argument("--rightkit-commit", help="Expected consumer Git SHA, defaults to the audited baseline")
     parser.add_argument("--target-binding", help="Explicit argv bindings for the future consolidated entry/plan/admission protocol")
     parser.add_argument("--out", required=True, help="A new directory; never reuses or overwrites a previous run")
     parser.add_argument("--parallel", type=int, choices=range(1,9), default=2)
-    parser.add_argument("--timeout", type=int, default=600, help="Bounded wall deadline per journey process in seconds")
+    parser.add_argument("--timeout", type=int, default=3000, help="Bounded wall deadline per journey process in seconds")
     args = parser.parse_args()
     pack = Path(__file__).resolve().parents[1]
     catalogue = read_json(pack / "catalogue/requirements.json")
@@ -52,9 +56,10 @@ def main():
     artifacts = {"gate": digest(gate)}
     if standard: artifacts["standard"] = digest(standard)
     if real_go: artifacts["go_toolchain"] = digest(real_go)
-    artifact_set = hashlib.sha256(json.dumps({"commit":args.candidate_commit, "artifacts":artifacts},sort_keys=True,separators=(",", ":")).encode()).hexdigest()
-    candidate = {"commit":args.candidate_commit, "binary_sha256":artifacts["gate"], "artifact_set_sha256":artifact_set,
-                 "artifacts":artifacts, "source_binding":"Caller-supplied source revision; measured executable identities. See evidence/candidate-build.json for this delivered local build."}
+    candidate = {"commit":args.candidate_commit, "binary_sha256":artifacts["gate"],
+                 "artifacts":artifacts, "source_binding":"Go VCS metadata and independent clean rebuild. See candidate-build.json.",
+                 "source_binding_verified":verify_build(pack, out, args.candidate_commit, gate, standard, real_go),
+                 "distribution_consumption_verified":False}
     started = now()
     timer = time.monotonic()
     common = ["--gate", str(gate), "--candidate-commit", args.candidate_commit]
@@ -73,11 +78,30 @@ def main():
     if target.is_file():
         commands["target"] = [sys.executable,str(target),*common,"--out",str(out/"target")]
         if args.target_binding: commands["target"] += ["--binding", str(Path(args.target_binding).resolve(strict=True))]
+    for lane, runner in (("go_ssot", "history/run_go.py"), ("history", "history/run_history.py"), ("upstream", "upstream/run_upstream.py"),
+                         ("consumers", "consumers/run_consumers.py"), ("evidence", "catalogue/evidence_cli.py")):
+        commands[lane] = [sys.executable, str(pack / runner), *common, "--out", str(out / lane)]
+        if lane in ("history", "upstream", "go_ssot"):
+            commands[lane] += ["--parallel", str(args.parallel)]
+            if real_go:
+                commands[lane] += ["--go", str(real_go)]
+        if args.native and lane != "evidence":
+            commands[lane].append("--native")
+    commands["upstream"] += ["--source", str(pack.parents[1]), "--timeout", str(max(1, args.timeout - 60))]
+    if standard:
+        commands["consumers"] += ["--standard", str(standard)]
+    if args.rightkit:
+        commands["consumers"] += ["--rightkit", str(args.rightkit.resolve())]
+    if args.rightkit_commit:
+        commands["consumers"] += ["--rightkit-commit", args.rightkit_commit]
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+    if real_go:
+        env["PATH"] = str(real_go.parent) + os.pathsep + env.get("PATH", "")
     execution = []
     def invoke(name, argv):
         at = time.monotonic()
         try:
-            proc = subprocess.run(argv,cwd=pack,capture_output=True,text=True,timeout=args.timeout)
+            proc = subprocess.run(argv,cwd=pack,env=env,capture_output=True,encoding="utf-8",errors="replace",timeout=args.timeout)
             rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
         except subprocess.TimeoutExpired as exc:
             rc = 124
@@ -94,15 +118,32 @@ def main():
         for future in as_completed(futures): execution.append(future.result())
     if "transport" in commands: execution.append(invoke("transport",commands["transport"]))
     if "target" in commands: execution.append(invoke("target",commands["target"]))
+    for name in ("history", "upstream", "consumers", "evidence", "go_ssot"):
+        execution.append(invoke(name, commands[name]))
     results = {}
     runner_errors = []
+    if not candidate["source_binding_verified"]:
+        runner_errors.append("Gate and standard must reproduce from the clean candidate revision")
     for command in execution:
         name = command["name"]
         path = out/name/"results.json"
         if not path.is_file():
             runner_errors.append(name+" produced no report; see "+name+".stderr.log")
             continue
-        report = read_json(path)
+        try:
+            report = read_json(path)
+        except (OSError, ValueError) as exc:
+            runner_errors.append(f"{name}: unreadable report {exc}")
+            continue
+        if command["exit_code"] not in (0, 1, 2) or report.get("runner_errors"):
+            runner_errors.append(f"{name} did not complete cleanly. See {name}/results.json")
+        if report.get("candidate", {}).get("commit") != args.candidate_commit:
+            runner_errors.append(name + " reported a different source commit")
+            continue
+        if name == "consumers":
+            candidate["rightkit_commit"] = report["candidate"].get("rightkit_commit")
+        if command["exit_code"] and all(r.get("status") == "pass" for r in report.get("results", [])):
+            runner_errors.append(name + " exited nonzero without a non-passing result")
         validation = result_errors(report,catalogue,suite_id,path.parent)
         if report.get("candidate",{}).get("binary_sha256") != artifacts["gate"]:
             validation.append("Candidate executable differs from coordinator")
@@ -119,6 +160,9 @@ def main():
             row["origin_run_id"] = report["run_id"]
             row["origin_report"] = name+"/results.json"
             results[cid] = row
+    sys.path.insert(0, str(pack / "catalogue"))
+    from bindings import evaluate
+    evaluate(catalogue, results)
     for case in catalogue["cases"]:
         if case["id"] in results: continue
         implemented = case.get("implementation",{}).get("status") == "implemented"
@@ -130,10 +174,15 @@ def main():
     if suite_digest(pack) != suite_id: runner_errors.append("Suite source changed during execution")
     for name,path in (("gate",gate),("standard",standard),("go_toolchain",real_go)):
         if path and digest(path) != artifacts[name]: runner_errors.append(name+" executable changed during execution")
+    artifact_set = hashlib.sha256(json.dumps(candidate, sort_keys=True, separators=(",",":")).encode()).hexdigest()
+    candidate["artifact_set_sha256"] = artifact_set
     rows = sorted(results.values(),key=lambda row:row["case_id"])
     counts = {status:sum(r["status"]==status for r in rows) for status in ("pass","fail","blocked","not_run")}
+    from verify_pack import normalize_platform
+    host = normalize_platform({"os":platform.system(), "arch":platform.machine()}).split("/")[0]
     required_ids = {c["id"] for c in catalogue["cases"]
-                    if c.get("required_for_current_delivery") is not False and c.get("execution_kind") != "documentary"}
+                    if c.get("required_for_current_delivery") is not False and c.get("execution_kind") != "documentary"
+                    and (not c.get("platforms") or host in [p.replace("darwin","macos").replace("windows-interactive","windows") for p in c["platforms"]])}
     required_rows = [r for r in rows if r["case_id"] in required_ids]
     required_counts = {state:sum(r["status"]==state for r in required_rows) for state in ("pass","fail","blocked","not_run")}
     status = "fail" if required_counts["fail"] or runner_errors else "incomplete" if required_counts["blocked"] or required_counts["not_run"] else "pass"
@@ -143,6 +192,12 @@ def main():
               "started_at":started,"finished_at":now(),"duration_seconds":round(time.monotonic()-timer,3),"status":status,"full_qualification":False,
               "results":rows,"counts":counts,"current_required_counts":required_counts,"reference_only_count":len(rows)-len(required_rows),"commands":execution,"runner_errors":runner_errors,
               "coverage_note":"Every catalogue case is accounted for. This is not full qualification: required unimplemented, unrun, blocked or failed controls remain visible."}
+    paths = {p for row in rows for p in row.get("evidence", [])}
+    paths.update(x["origin_report"] for x in rows if x.get("origin_report"))
+    paths.update(command[key] for command in execution for key in ("stdout","stderr"))
+    if (out/"candidate-build.json").is_file():
+        paths.add("candidate-build.json")
+    report["evidence_sha256"] = {rel:digest(out/rel) for rel in sorted(paths)}
     (out/"results.json").write_text(json.dumps(report,indent=2)+"\n")
     (out/"summary.txt").write_text(status.upper()+"\n"+json.dumps(counts)+"\n"+"\n".join(runner_errors)+"\n")
     print(json.dumps({"status":status,"counts":counts,"duration_seconds":report["duration_seconds"],"report":str(out/"results.json"),"runner_errors":runner_errors},indent=2))

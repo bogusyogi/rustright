@@ -1,0 +1,129 @@
+"""Reviewed control-to-assertion relationships. Never infer them from group IDs."""
+from collections import Counter
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from compose_registry import derive_composite
+
+
+def bindings(catalogue):
+    result = {}
+    ids = {c['id'] for c in catalogue['cases']}
+
+    def resolve(key):
+        if not key.startswith('@'):
+            if key not in ids:
+                raise ValueError('Absent leaf ' + key)
+            return key
+        matches = [i for i in ids if i.startswith('GO-Test' + key[1:]) and not i[len('GO-Test' + key[1:]):][:1].isdigit()]
+        if len(matches) != 1:
+            raise ValueError(f'Ambiguous Go assertion {key}: {matches}')
+        return matches[0]
+
+    def pair(key, positive, negative):
+        stem = ('G-' if len(key) == 3 else 'V-') + key
+        for suffix, leaves in (('-P', positive), ('-N', negative)):
+            if leaves:
+                result[stem + suffix] = [resolve(i) for i in leaves.split()]
+
+    for group in ('A02','A03','A04','A05','A06'):
+        pair(group, f'EVID-{group}-P', f'EVID-{group}-N')
+    pair('B01', 'RK-PACK-P RK-ENTRY-P RK-INSTALL-P', 'RK-ENGINE-PIN-N')
+    pair('B02', 'RK-GENERATE-P RK-GENERATE-STABLE-P RK-ROOT-STEPS-P RK-ROOT-SUITES-P RK-WORKFLOW-P RK-WORKFLOW-STABLE-P SEAM-04-valid-verifier',
+         'RK-GENERATE-MISSING-TEST-N SEAM-05-missing-desktop SEAM-06-missing-rke2e SEAM-07-same-count-substitution')
+    pair('B05', '@L170 @L31 RUN-B05-P TRANSPORT-local-ci-P TRANSPORT-cold-ci-only-P', '@L6 RUN-D01-N')
+    pair('B06', 'HIST-native-hidden-P', 'HIST-native-hidden-N')
+    pair('B07', '@L200', '@L200')
+    pair('C01', 'RUN-C01-P @L36', 'RUN-C01-N')
+    pair('C02', 'RUN-C02-P HIST-missing-command-P', 'HIST-missing-command-N @L192')
+    pair('C03', '@L181 @L183', '@L181 @L183')
+    pair('C04', 'HIST-native-embedded-P HIST-native-embedded-N @L157', '@L157')
+    pair('C05', 'RK-TOOLCHAIN-P', 'RK-TOOLCHAIN-INTERRUPT-N')
+    pair('C06', '@L127 HIST-setup-output-P HIST-setup-tracked-P', 'HIST-setup-output-N HIST-setup-stamp-N')
+    pair('C07', '@L101 @L192 @L42', '@L101 @L192')
+    pair('D01', 'RUN-D01-P HIST-queue-source-P', 'HIST-queue-source-N')
+    pair('D02', 'RUN-D02-P @L130', '@L26')
+    pair('D03', 'HIST-native-mixed-P @L160', '@L152')
+    pair('D04', '@L67 HIST-native-embedded-N UP-TestNativeCargo--frontend', 'HIST-producer-seal-N RUN-D02-N')
+    pair('D05', 'HIST-native-shared-P HIST-native-shared-N UP-TestNativeCargo--reuse', 'HIST-native-variant-N')
+    pair('D07', '@L25', None)
+    pair('E01', '@L24 @L74 RUN-E03-P-go-lock', '@L24 RUN-E01-N-broker')
+    pair('E02', None, 'HIST-queue-three-N @L75')
+    pair('E03', 'UP-TestRecoveryCancellationQueueProgressAndRestart--tests_release_compile_lane_and_receive_budgeted_threads', 'HIST-native-hidden-N')
+    pair('E04', None, '@L123')
+    pair('E05', '@L177 RUN-E05-P', '@L96 RUN-E05-N')
+    pair('F01', '@L20 RUN-F01-P-broker', None)
+    pair('F02', '@L179 @L114 RUN-F02-P', '@L114')
+    pair('F03', '@L98 UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses',
+         'UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves')
+    pair('G01', '@L31 @L149 HIST-native-doctest-P HIST-native-lint-P', '@L149')
+    pair('G02', 'HIST-go-skip-P HIST-native-doctest-P RK-OUTPUT-FREE-REPAIR-P', 'HIST-go-zero-N')
+    admission = 'RK-BUILD-P RK-WARM-P RK-COLD-STORED-P RK-STORED-P RK-ADMIT-P RK-PUBLICATION-P'
+    pair('H01', admission, 'RK-PREFLIGHT-STORED-N')
+    pair('H02', admission, 'RK-OUTPUT-FREE-FAIL-N RUN-H02-N')
+    pair('H03', admission, 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N')
+    pair('H04', admission, 'RK-DUPLICATE-N @L204')
+    pair('I01', '@L170 TRANSPORT-local-ci-P TRANSPORT-cold-ci-only-P RK-WORKFLOW-P', 'RK-WORKFLOW-TRIGGER-N')
+    pair('git-modes', '@AnnexLR103', '@AnnexLR103')
+    pair('outcome-identity-swap', 'RK-IDENTITY-SET-P', 'RK-IDENTITY-SET-N')
+    pair('legitimate-cache-miss', 'HIST-native-embedded-N', '@L94 HIST-native-embedded-N')
+    pair('preflight-no-compiler', 'RUN-C01-P RK-PREFLIGHT-P', 'RUN-C07-N-hidden-go')
+    pair('preflight-all-static-errors', 'RUN-C02-P', 'RUN-C02-N @L105')
+    pair('ci-only-cold', 'TRANSPORT-cold-ci-only-P', None)
+    pair('ci-only-warm', 'TRANSPORT-warm-ci-only-P', None)
+    pair('ci-local-failure', 'TRANSPORT-local-ci-P', 'TRANSPORT-local-ci-N')
+    pair('private-ci-refusal', None, 'TRANSPORT-public-guard-N TRANSPORT-warm-ci-only-N')
+    pair('frontend-only-rust-unchanged', 'HIST-native-mixed-P', 'HIST-native-mixed-N UP-TestNativeCargo--frontend')
+    pair('embedded-frontend-rust-changes', 'HIST-native-embedded-P', 'HIST-native-embedded-N')
+    pair('go-only-test-failure', 'HIST-go-fail-P', 'HIST-go-fail-N')
+    pair('same-size-tamper', 'RK-ADMIT-P HIST-producer-seal-P', 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N')
+    for name in ('unknown', 'blank'):
+        pair('selector-' + name, 'RK-STORED-P', 'RK-' + name.upper() + '-N RUN-H04-N-' + name)
+    for name in ('missing','pending','cancelled','stale'):
+        pos = 'RK-PUBLICATION-P' + (' RK-RESUMED-OUTCOME-P' if name in ('pending','cancelled') else '')
+        pair(name + '-output-free', pos, 'RK-' + name.upper() + '-OUTCOME-N')
+    pair('skipped-output-free', 'RK-OUTPUT-FREE-REPAIR-P HIST-go-skip-P', 'RK-OUTPUT-FREE-SKIP-N HIST-go-skip-N')
+    pair('formatted-compile-error', 'HIST-native-type-error-P', 'HIST-native-type-error-N')
+    pair('queue-created-before-id', '@L179', None)
+    pair('trim-cancellation', 'UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once', '@L203')
+    pair('installer-preflight-refusal', 'RK-TOOLCHAIN-PREFLIGHT-N', 'RK-TOOLCHAIN-PREFLIGHT-N RK-TOOLCHAIN-P')
+    pair('native-missing-command', '@L192', '@L192')
+    return result
+
+
+def bind(catalogue):
+    by_id = {c['id']: c for c in catalogue['cases']}
+    for cid, leaves in bindings(catalogue).items():
+        case = by_id[cid]
+        if cid == 'G-F02-N':
+            case['platforms'] = ['windows']
+        case['implementation'] = dict(status='implemented', file='catalogue/bindings.py',
+                                      function='evaluate', test_ids=leaves,
+                                      binding_scope='All explicitly listed assertions in one coordinated run.')
+        case['assertion_ids'] = leaves
+    counts = Counter(c['implementation']['status'] for c in by_id.values())
+    catalogue['metadata'].update(executable_checkpoint_count=counts['implemented'],
+                                 implementation_counts=dict(counts),
+                                 composite_count=sum('assertion_ids' in c for c in by_id.values()))
+
+
+def evaluate(catalogue, results):
+    """Use original runner evidence, never other derived results or past runs."""
+    raw = list(results.values())
+    for case in catalogue['cases']:
+        if not case.get('assertion_ids'):
+            continue
+        cid = case['id']
+        if cid in results:
+            raise ValueError('Runner supplied a derived control: ' + cid)
+        needed = list(case['assertion_ids'])
+        baseline = case.get('paired_case_id') if case['polarity'] == 'negative' else None
+        if baseline:
+            positive = next(c for c in catalogue['cases'] if c['id'] == baseline)
+            needed = list(dict.fromkeys(positive.get('assertion_ids', []) + needed))
+        verdict = derive_composite(needed, raw)
+        results[cid] = dict(case_id=cid, polarity=case['polarity'], group_id=case['group_id'],
+                            scope='derived-control', gate_mocked=False,
+                            observed={k: v for k, v in verdict.items() if k != 'evidence'},
+                            evidence=verdict['evidence'], status=verdict['status'])

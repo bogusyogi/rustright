@@ -546,10 +546,14 @@ func TestL170EachPublicRouteDoesItsOwnWorkAndASelectorThatCannotMatchIsRefused(t
 			t.Fatalf("%v: %d\n%s%s", bad.args, code, out, errOut)
 		}
 	}
-	// The same names, valid twice, are one request for that workspace: it runs once.
+	// A single valid selector still runs exactly once after the refused duplicate.
 	code, reply := b.ciJSON("b", "--workspace", "main", "--workspace", "main")
+	if code != 2 || reply["error"] != "duplicate workspace selector" || len(b.ledgerEvents("")) != ran {
+		t.Fatalf("duplicate selector started work or failed for the wrong reason: %d %v", code, reply)
+	}
+	code, reply = b.ciJSON("b", "--workspace", "main")
 	if jobs, _ := reply["jobs"].([]any); code != 0 || reply["final"] != "pass" || len(jobs) != 1 {
-		t.Fatalf("a workspace named twice: %d %v", code, reply)
+		t.Fatalf("one workspace: %d %v", code, reply)
 	}
 }
 

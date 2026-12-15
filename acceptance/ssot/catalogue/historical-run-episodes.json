@@ -1,7 +1,7 @@
 {
   "schema": "rustright.historical-run-episodes/1",
-  "source_local_sha256": "7fe1dc9918a3a7c716635027babde4cd1b9df8b509bcb7782074a42773e10fd3",
-  "source_local_bytes": 5690880,
+  "source_local_sha256": "0b8af971c54ef9bbfe4ac68d106262deb9f1148b5e502dd32fca9f21bc772c6d",
+  "source_local_bytes": 5862662,
   "inventory_boundary": "Exact rows from archive sections5.3 and5.5 tables1 and2; overlapping incidents, not an exhaustive count of distinct bugs or every unnumbered narrative.",
   "counts_by_table": {
     "5.3-T1": 76,
@@ -44,7 +44,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9211",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-002",
@@ -79,7 +79,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9212",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-003",
@@ -115,7 +115,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9213",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-004",
@@ -150,7 +150,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9214",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-005",
@@ -185,7 +185,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9215",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-006",
@@ -220,7 +220,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9216",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-007",
@@ -255,7 +255,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9217",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-008",
@@ -290,7 +290,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9218",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-009",
@@ -325,7 +325,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9219",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-010",
@@ -360,7 +360,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9220",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-011",
@@ -396,7 +396,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9221",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-012",
@@ -431,7 +431,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9222",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-013",
@@ -467,7 +467,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9223",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-014",
@@ -502,7 +502,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9224",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-015",
@@ -537,7 +537,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9225",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-016",
@@ -572,7 +572,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9226",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-017",
@@ -607,7 +607,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9227",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-018",
@@ -643,7 +643,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9228",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-019",
@@ -678,7 +678,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9229",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-020",
@@ -713,7 +713,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9230",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-021",
@@ -748,7 +748,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9231",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-022",
@@ -784,7 +784,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9232",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-023",
@@ -819,7 +819,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9233",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-024",
@@ -854,7 +854,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9234",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-025",
@@ -889,7 +889,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9235",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-026",
@@ -924,7 +924,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9236",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-027",
@@ -961,7 +961,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9237",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-028",
@@ -997,7 +997,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9238",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-029",
@@ -1032,7 +1032,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9239",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-030",
@@ -1067,7 +1067,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9240",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-031",
@@ -1103,7 +1103,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9241",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-032",
@@ -1138,7 +1138,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9242",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-033",
@@ -1173,7 +1173,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9243",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-034",
@@ -1208,7 +1208,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9244",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-035",
@@ -1243,7 +1243,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9245",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-036",
@@ -1278,7 +1278,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9246",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-037",
@@ -1313,7 +1313,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9247",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-038",
@@ -1348,7 +1348,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9248",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-039",
@@ -1383,7 +1383,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9249",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-040",
@@ -1418,7 +1418,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9250",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-041",
@@ -1453,7 +1453,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9251",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-042",
@@ -1488,7 +1488,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9252",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-043",
@@ -1523,7 +1523,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9253",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-044",
@@ -1558,7 +1558,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9254",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-045",
@@ -1593,7 +1593,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9255",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-046",
@@ -1631,7 +1631,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9256",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-047",
@@ -1668,7 +1668,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9257",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-048",
@@ -1703,7 +1703,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9258",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-049",
@@ -1738,7 +1738,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9259",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-050",
@@ -1774,7 +1774,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9260",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-051",
@@ -1809,7 +1809,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9261",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-052",
@@ -1844,7 +1844,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9262",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-053",
@@ -1879,7 +1879,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9263",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-054",
@@ -1915,7 +1915,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9264",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-055",
@@ -1950,7 +1950,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9265",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-056",
@@ -1986,7 +1986,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9266",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-057",
@@ -2021,7 +2021,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9267",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-058",
@@ -2058,7 +2058,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9268",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-059",
@@ -2093,7 +2093,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9269",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-060",
@@ -2128,7 +2128,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9270",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-061",
@@ -2163,7 +2163,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9271",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-062",
@@ -2200,7 +2200,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9272",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-063",
@@ -2235,7 +2235,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9273",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-064",
@@ -2270,7 +2270,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9274",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-065",
@@ -2305,7 +2305,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9275",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-066",
@@ -2340,7 +2340,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9276",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-067",
@@ -2375,7 +2375,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9277",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-068",
@@ -2410,7 +2410,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9278",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-069",
@@ -2445,7 +2445,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9279",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-070",
@@ -2481,7 +2481,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9280",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-071",
@@ -2516,7 +2516,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9281",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-072",
@@ -2551,7 +2551,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9282",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-073",
@@ -2586,7 +2586,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9283",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-074",
@@ -2621,7 +2621,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9284",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-075",
@@ -2656,7 +2656,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9285",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T1-076",
@@ -2692,7 +2692,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9286",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-001",
@@ -2725,7 +2725,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9294",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-002",
@@ -2758,7 +2758,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9295",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-003",
@@ -2791,7 +2791,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9296",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-004",
@@ -2824,7 +2824,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9297",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-005",
@@ -2857,7 +2857,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9298",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-006",
@@ -2891,7 +2891,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9299",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-007",
@@ -2924,7 +2924,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9300",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-008",
@@ -2959,7 +2959,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9301",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-009",
@@ -2992,7 +2992,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9302",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-010",
@@ -3025,7 +3025,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9303",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-011",
@@ -3058,7 +3058,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9304",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-012",
@@ -3091,7 +3091,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9305",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-013",
@@ -3124,7 +3124,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9306",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-014",
@@ -3157,7 +3157,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9307",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-015",
@@ -3190,7 +3190,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9308",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-016",
@@ -3223,7 +3223,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9309",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-017",
@@ -3256,7 +3256,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9310",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-018",
@@ -3289,7 +3289,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9311",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-019",
@@ -3323,7 +3323,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9312",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-020",
@@ -3357,7 +3357,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9313",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-021",
@@ -3390,7 +3390,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9314",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-022",
@@ -3423,7 +3423,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9315",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-023",
@@ -3456,7 +3456,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9316",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-024",
@@ -3489,7 +3489,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9317",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-025",
@@ -3522,7 +3522,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9318",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-026",
@@ -3555,7 +3555,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9319",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_3-T2-027",
@@ -3588,7 +3588,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9320",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-001",
@@ -3623,7 +3623,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9351",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-002",
@@ -3658,7 +3658,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9352",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-003",
@@ -3693,7 +3693,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9353",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-004",
@@ -3728,7 +3728,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9354",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-005",
@@ -3763,7 +3763,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9355",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-006",
@@ -3798,7 +3798,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9356",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-007",
@@ -3833,7 +3833,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9357",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-008",
@@ -3868,7 +3868,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9358",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-009",
@@ -3903,7 +3903,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9359",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-010",
@@ -3938,7 +3938,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9360",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-011",
@@ -3976,7 +3976,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9361",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-012",
@@ -4014,7 +4014,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9362",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-013",
@@ -4052,7 +4052,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9363",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-014",
@@ -4088,7 +4088,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9364",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-015",
@@ -4125,7 +4125,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9365",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-016",
@@ -4161,7 +4161,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9366",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-017",
@@ -4197,7 +4197,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9367",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-018",
@@ -4232,7 +4232,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9368",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-019",
@@ -4267,7 +4267,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9369",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-020",
@@ -4302,7 +4302,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9370",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-021",
@@ -4338,7 +4338,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9371",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-022",
@@ -4373,7 +4373,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9372",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-023",
@@ -4411,7 +4411,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9373",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-024",
@@ -4447,7 +4447,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9374",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-025",
@@ -4482,7 +4482,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9375",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-026",
@@ -4517,7 +4517,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9376",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-027",
@@ -4553,7 +4553,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9377",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-028",
@@ -4589,7 +4589,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9378",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-029",
@@ -4624,7 +4624,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9379",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-030",
@@ -4660,7 +4660,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9380",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-031",
@@ -4695,7 +4695,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9381",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-032",
@@ -4731,7 +4731,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9382",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-033",
@@ -4768,7 +4768,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9383",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-034",
@@ -4807,7 +4807,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9384",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-035",
@@ -4845,7 +4845,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9385",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-036",
@@ -4880,7 +4880,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9386",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-037",
@@ -4916,7 +4916,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9387",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-038",
@@ -4951,7 +4951,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9388",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-039",
@@ -4986,7 +4986,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9389",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-040",
@@ -5021,7 +5021,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9390",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-041",
@@ -5057,7 +5057,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9391",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-042",
@@ -5094,7 +5094,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9392",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-043",
@@ -5129,7 +5129,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9393",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-044",
@@ -5164,7 +5164,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9394",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-045",
@@ -5200,7 +5200,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9395",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-046",
@@ -5237,7 +5237,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9396",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-047",
@@ -5273,7 +5273,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9397",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-048",
@@ -5310,7 +5310,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9398",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-049",
@@ -5345,7 +5345,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9399",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-050",
@@ -5380,7 +5380,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9400",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-051",
@@ -5415,7 +5415,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9401",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-052",
@@ -5450,7 +5450,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9402",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-053",
@@ -5485,7 +5485,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9403",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-054",
@@ -5520,7 +5520,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9404",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-055",
@@ -5555,7 +5555,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9405",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-056",
@@ -5593,7 +5593,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9406",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-057",
@@ -5630,7 +5630,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9407",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-058",
@@ -5665,7 +5665,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9408",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-059",
@@ -5701,7 +5701,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9409",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-060",
@@ -5736,7 +5736,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9410",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-061",
@@ -5772,7 +5772,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9411",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-062",
@@ -5808,7 +5808,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9412",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-063",
@@ -5843,7 +5843,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9413",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-064",
@@ -5878,7 +5878,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9414",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-065",
@@ -5913,7 +5913,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9415",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-066",
@@ -5948,7 +5948,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9416",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-067",
@@ -5985,7 +5985,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9417",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-068",
@@ -6020,7 +6020,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9418",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-069",
@@ -6055,7 +6055,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9419",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-070",
@@ -6090,7 +6090,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9420",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-071",
@@ -6125,7 +6125,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9421",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-072",
@@ -6160,7 +6160,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9422",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-073",
@@ -6196,7 +6196,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9423",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-074",
@@ -6231,7 +6231,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9424",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-075",
@@ -6266,7 +6266,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9425",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-076",
@@ -6301,7 +6301,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9426",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-077",
@@ -6336,7 +6336,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9427",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-078",
@@ -6372,7 +6372,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9428",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-079",
@@ -6409,7 +6409,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9429",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-080",
@@ -6445,7 +6445,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9430",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-081",
@@ -6480,7 +6480,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9431",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-082",
@@ -6517,7 +6517,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9432",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-083",
@@ -6553,7 +6553,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9433",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-084",
@@ -6588,7 +6588,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9434",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-085",
@@ -6625,7 +6625,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9435",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-086",
@@ -6660,7 +6660,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9436",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-087",
@@ -6695,7 +6695,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9437",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-088",
@@ -6730,7 +6730,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9438",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-089",
@@ -6766,7 +6766,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9439",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-090",
@@ -6803,7 +6803,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9440",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-091",
@@ -6840,7 +6840,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9441",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-092",
@@ -6878,7 +6878,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9442",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-093",
@@ -6913,7 +6913,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9443",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-094",
@@ -6948,7 +6948,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9444",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-095",
@@ -6983,7 +6983,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9445",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-096",
@@ -7018,7 +7018,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9446",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-097",
@@ -7053,7 +7053,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9447",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-098",
@@ -7088,7 +7088,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9448",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-099",
@@ -7123,7 +7123,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9449",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-100",
@@ -7158,7 +7158,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9450",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-101",
@@ -7193,7 +7193,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9451",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-102",
@@ -7228,7 +7228,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9452",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-103",
@@ -7263,7 +7263,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9453",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-104",
@@ -7298,7 +7298,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9454",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-105",
@@ -7335,7 +7335,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9455",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-106",
@@ -7370,7 +7370,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9456",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-107",
@@ -7405,7 +7405,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9457",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-108",
@@ -7440,7 +7440,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9458",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-109",
@@ -7477,7 +7477,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9459",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T1-110",
@@ -7513,7 +7513,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9460",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-001",
@@ -7547,7 +7547,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9472",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-002",
@@ -7580,7 +7580,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9473",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-003",
@@ -7616,7 +7616,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9474",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-004",
@@ -7649,7 +7649,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9475",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-005",
@@ -7684,7 +7684,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9476",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-006",
@@ -7717,7 +7717,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9477",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-007",
@@ -7751,7 +7751,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9478",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-008",
@@ -7785,7 +7785,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9479",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-009",
@@ -7818,7 +7818,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9480",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-010",
@@ -7851,7 +7851,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9481",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-011",
@@ -7884,7 +7884,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9482",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-012",
@@ -7917,7 +7917,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9483",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-013",
@@ -7950,7 +7950,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9484",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-014",
@@ -7985,7 +7985,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9485",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     },
     {
       "id": "EP-5_5-T2-015",
@@ -8018,7 +8018,7 @@
       "unique_bug_claim": false,
       "historical_cause_status": "not established by this table transcription",
       "source_url": "https://github.com/bogusyogi/rustright-archive/blob/e7e87f35dd75f991b495caa1420407f3c96ee189/docs/audits/loop-2026-11-10/SSOT.md#L9486",
-      "provenance_limit": "Source lines are from the available older local archive export; the exact e7e87 remote row has not been reread in this execution."
+      "provenance_limit": "Exact SSOT blob verified before extracting rows. This is historical evidence only."
     }
   ]
 }

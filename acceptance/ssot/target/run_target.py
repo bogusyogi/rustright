@@ -317,7 +317,7 @@ class Runner:
         counts={s:sum(r['status']==s for r in self.results) for s in ('pass','fail','blocked','not_run')}
         report={'schema':SCHEMA,'run_id':self.run_id,'started_at':self.start,'finished_at':now(),
             'suite_digest':suite_digest(ROOT),'candidate':{'binary_sha256':digest(self.args.gate),
-                'binary_path':str(Path(self.args.gate).resolve()),'source_commit':self.args.engine_sha or None},
+                'binary_path':str(Path(self.args.gate).resolve()),'commit':self.args.engine_sha or None},
             'platform':{'os':{'Darwin':'macos','Windows':'windows'}.get(platform.system(),platform.system().lower()),'arch':platform.machine()},
             'binding_sha256':digest(self.args.binding) if self.args.binding else None,
             'counts':counts,'full_qualification':False,'scope':'Target plan/workflow/release contract only; native producer execution and live hosted behavior require separate witnesses.',
