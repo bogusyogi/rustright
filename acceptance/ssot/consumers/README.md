@@ -11,7 +11,7 @@ The seven SEAM checks require one compile-only Cargo row and a separate installe
 - `test:rust:desktop-app-template/qa-e2e:rightapp-qa-e2e`
 - `test:rust:e2e-app:rke2e-engine`
 
-The driver verifies the committed journeys manifest hashes and release-critical journeys on Windows and macOS. It requires a positive verifier response bound to the exact plan bytes, then removes one stage at a time and makes a same-count substitution. Each negative must exit 2 and name exactly the omitted suite. The standalone driver and coordinated runner call the same implementation.
+On any supported host, the driver verifies the committed manifest hashes and the release-critical journeys declared for Windows and macOS. It requires a positive verifier response bound to the exact plan bytes, then removes one stage at a time and makes a same-count substitution. Each negative must exit 2 and name exactly the omitted suite. The standalone driver and coordinated runner call the same implementation.
 
 Run from `acceptance/ssot` with `RIGHTKIT` set to the clean checkout and `OUT` to a new directory outside it. Install the dependencies in [DEPENDENCIES.md](DEPENDENCIES.md) first.
 

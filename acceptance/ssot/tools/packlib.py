@@ -82,6 +82,13 @@ def catalogue_errors(catalogue):
             errors.append("SOURCE: " + rid + " lost original text or provenance")
         if not record.get("disposition"):
             errors.append("DISPOSITION: " + rid + " has no disposition")
+        if record.get("gate_runtime_obligation") is False and record.get("coverage_status") != "not_runtime_scoped":
+            errors.append("SCOPE: non-runtime record has a runtime binding status " + rid)
+        direct = set(record.get("related_executable_case_ids", []))
+        if record.get("gate_runtime_obligation") and not direct:
+            errors.append("LINK: runtime record lacks a direct assertion " + rid)
+        if direct - set(record.get("case_ids", [])) or any(by_case.get(i, {}).get("assertion_ids") for i in direct):
+            errors.append("LINK: invalid direct assertion for " + rid)
         if set(record.get("group_ids", [])) - group_ids:
             errors.append("LINK: " + rid + " names an absent group")
         if set(record.get("case_ids", [])) - case_ids:
@@ -114,8 +121,19 @@ def catalogue_errors(catalogue):
                 base = by_case.get(case.get("paired_case_id"), {})
                 if base.get("polarity") != "positive" or not base.get("assertion_ids"):
                     errors.append("BINDING: missing valid baseline for " + cid)
+            # Check each selected platform independently. A Unix-only check can
+            # supplement a portable test, but cannot be its only Windows witness.
+            for host in ("linux", "macos", "windows"):
+                if not applies(case, host):
+                    continue
+                required = leaves + case.get("host_assertion_ids", {}).get(host, [])
+                if case.get("polarity") == "negative":
+                    required += base.get("assertion_ids", []) + base.get("host_assertion_ids", {}).get(host, [])
+                for leaf in required:
+                    if not applies(by_case.get(leaf, {}), host):
+                        errors.append("HOST: " + cid + " requires unavailable " + leaf + " on " + host)
             for host, extra in case.get("host_assertion_ids", {}).items():
-                if host not in ("windows","macos","linux") or not extra:
+                if host not in ("windows","macos","linux") or not applies(case, host) or not extra:
                     errors.append("BINDING: invalid host prerequisite for " + cid)
                 leaves.extend(extra)
             for leaf in leaves:

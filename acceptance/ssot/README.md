@@ -76,6 +76,6 @@ Release qualification has a separate decision. It needs the release profile, the
 
 ## Maintain the mapping
 
-[Bindings](catalogue/bindings.py) name the exact assertions for each previously unbound automated control, including extra requirements on specific hosts. Each derived result carries its underlying witness paths. The seven #2382 checks and all 36 initial RK entries have direct bindings. The [consumer runbook](consumers/README.md) and [target contract](target/README.md) describe their inputs.
+[Bindings](catalogue/bindings.py) name the exact assertions for each previously unbound automated control, including extra requirements on specific hosts. The verifier checks that all required direct assertions can run on each declared host. Each derived result carries its underlying witness paths. The seven #2382 checks and all 36 initial RK entries have direct bindings. The [consumer runbook](consumers/README.md) and [target contract](target/README.md) describe their inputs.
 
 After reviewing a source change, run `python3 tools/refresh_catalogue.py`, inspect the resulting inventory, run `python3 tools/verify_pack.py --seal --json`, and regenerate the checked-in views with `python3 tools/render.py`. Repeat the integrity checks and run the candidate from a clean commit. An earlier report remains valid only for its original source and suite digest.

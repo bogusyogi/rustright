@@ -84,7 +84,7 @@ def bindings(catalogue):
     pair('progress-before-terminal', 'HIST-progress-live-P', 'HIST-progress-live-N')
     pair('go-cgo-native-containment', 'HIST-cgo-child-P', 'HIST-cgo-child-N')
     pair('owner-release-before-success', '@LetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo', '@LetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo')
-    pair('pid-and-boot-reuse', '@L98 @RecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns', '@L38L117')
+    pair('pid-and-boot-reuse', '@L98 @RecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns', '@RecoveredJobIgnoresUnrelatedLiveProcessNamedInOldRecord')
     pair('private-provider-handoff', 'TARGET-RELEASE-unsupported-provider-P', 'TARGET-RELEASE-unsupported-provider-N')
     pair('git-modes', '@AnnexLR103', '@AnnexLR103')
     pair('outcome-identity-swap', 'RK-IDENTITY-SET-P', 'RK-IDENTITY-SET-N')
@@ -131,6 +131,9 @@ def bind(catalogue):
                                       function='evaluate', test_ids=leaves,
                                       binding_scope='All explicitly listed assertions in one coordinated run.')
         case['assertion_ids'] = leaves
+        if cid == 'V-pid-and-boot-reuse-N':
+            unix = 'GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor'
+            case['host_assertion_ids'] = {host: [unix] for host in ('linux', 'macos')}
         if cid in ('G-C02-P','G-C02-N'):
             case['host_assertion_ids'] = {'linux':['GO-TestL155DeclaredLibraryIsCheckedBeforeCargoAndOnReuse']}
         if cid in ('G-H05-P','G-H05-N'):

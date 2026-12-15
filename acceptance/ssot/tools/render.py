@@ -77,7 +77,9 @@ def render(out, report_path=None):
         remaining = [c['id'] for c in related if c.get('required_for_current_delivery',True) and status(c) != 'pass']
         matrix.append(dict(
             SSOT_ID=record['id'], Historical_Failure=record['title'], Disposition=record['disposition'],
-            Execution_Scope='Gate runtime' if record.get('gate_runtime_obligation') else 'Documentary or outside gate runtime',
+            Execution_Scope=('Gate runtime' if record.get('gate_runtime_obligation') else
+                             {'evidence':'Evidence verification', 'superseded_mechanism':'Retired mechanism'}
+                             .get(record['disposition'], 'Documentary or outside gate runtime')),
             Requirement=record['required_behavior'], Journey_Families=join(sorted({c['family_id'] for c in related})),
             Behavior_Groups=join(record['group_ids']), Positive_Test_IDs=join(c['id'] for c in pos),
             Positive_Implementation=join(describe(c) for c in pos), Negative_Test_IDs=join(c['id'] for c in neg),

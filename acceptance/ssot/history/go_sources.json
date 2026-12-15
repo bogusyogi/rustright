@@ -48,7 +48,7 @@
   "e2e/ssot_host_library_linux_test.go": "cb1a6cf37d0f46f7dd8f47fa43975190852adc3e398d71c3b79179c32ed21831",
   "e2e/ssot_host_library_test.go": "7284e1c0a6c6a3dff5516a2e599289284b554784a1dc7234a37ff5ff0dfa3afc",
   "e2e/ssot_l151_harness_test.go": "78a52a61f2b5cfdda44a95899caf9139dd7e3007d16616d3e44b3ee27571751b",
-  "e2e/ssot_lifecycle_test.go": "8bcd7c8a724832f8a27f323f2a38d3398c3d616d7f56f71ef2f8bf273159c8e3",
+  "e2e/ssot_lifecycle_test.go": "02e90ff3ad53960d35c0ca61ffec0ad4a0c1908dad0e7ff25b35baf69dd08b6d",
   "e2e/ssot_lifecycle_unix_test.go": "ef8d3d1ce4a191417402d95399de2370bfaf53acb02a7115420b6b0ed8990cc0",
   "e2e/ssot_native_a_test.go": "617dd0860a3ed1286c93458bfd4437d84e04ebef92481f0ff3f8f43f6cd4f1f6",
   "e2e/ssot_native_b_test.go": "908a140e7d098355035d1a101d28f8aa3986d81dec843b68d3f9437331ca09d0",

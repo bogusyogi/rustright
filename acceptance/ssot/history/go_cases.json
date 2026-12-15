@@ -710,6 +710,15 @@
       "L179"
     ]
   },
+  "TestRecoveredJobIgnoresUnrelatedLiveProcessNamedInOldRecord": {
+    "group": "F03",
+    "polarity": "negative",
+    "records": [
+      "L38",
+      "L117",
+      "L148"
+    ]
+  },
   "TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns": {
     "group": "F03",
     "polarity": "positive",

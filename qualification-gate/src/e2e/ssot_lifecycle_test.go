@@ -91,6 +91,59 @@ func ssotLifecycleHeld(t *testing.T) (b *envBox, job string, release func()) {
 	return b, job, func() { _ = os.Remove(hold) }
 }
 
+// L38/L117/L148. Recover an interrupted real job with a stale process number.
+// All processes, including the unrelated bystander, are private to this test.
+// The live bystander must keep running while the next workspace makes progress.
+func TestRecoveredJobIgnoresUnrelatedLiveProcessNamedInOldRecord(t *testing.T) {
+	b, job, release := ssotLifecycleHeld(t)
+	state := laneState(t, b, "running", job)
+	broker := b.procs[len(b.procs)-1]
+	if err := broker.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = broker.Wait()
+	b.procs = b.procs[:len(b.procs)-1]
+	kill(t, state["runner_pid"])
+	gone(t, state["runner_pid"], "interrupted runner")
+	release()
+	gone(t, state["step_pid"], "original step")
+
+	hold := b.held(filepath.Join(b.tmp, "independent"))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	child := exec.CommandContext(ctx, testStepBin, "hold", hold)
+	apart(child)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = os.Remove(hold)
+		if err := child.Wait(); err != nil {
+			t.Errorf("independent process did not exit normally: %v", err)
+		}
+	}()
+	pid := child.Process.Pid
+	state["runner_pid"], state["step_pid"] = pid, pid
+	state["boot"], state["leader_start"] = "another boot", "another start time"
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(b.home, "state", "running", job+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.startService("broker")
+	result := resultOf(t, b, job)
+	if result["status"] != "interrupted" || result["outcome"] != "infrastructure" ||
+		result["reason"] != "the runner stopped while this job was running" || !pidAlive(pid) {
+		t.Fatalf("recovery followed an unrelated process in the stale record: %v", result)
+	}
+	_, next := b.runJSON("b", "--workspace", "other")
+	if code, results := b.waitJobs(next); code != 0 || len(results) != 1 || results[0]["status"] != "pass" || !pidAlive(pid) {
+		t.Fatalf("an unrelated live process prevented independent progress: %d %v", code, results)
+	}
+}
+
 func TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays(t *testing.T) {
 	// 1 December: a broker busy with a job was read as silent (its status probe waited on it), and a run was refused
 	// for it. A service is up while it holds its lock, however old the heartbeat it wrote at its start; one that

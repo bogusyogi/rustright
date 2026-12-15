@@ -366,7 +366,7 @@ for e in ANNEX['entries']:
                     "original_text":e['row_text_verbatim'],"provenance":{"source_url":e['ssot_source_url'],"source_csv_url":e['source_csv_url'],"source_commit":e['source_commit'],"source_line":e['ssot_source_line'],"original_source_url":e['original_source_url']},
                     "disposition":disp,"group_ids":gids,"case_ids":ids,
                     "explicit_variant_case_ids":[c['id'] for c in cases if e['id'] in c['record_ids']],
-                    "coverage_status":"not_runtime_scoped" if disp=='documentary' else "designed_unbound",
+                    "coverage_status":"designed_unbound" if disp in ('runtime','revised') else "not_runtime_scoped",
                     "gate_runtime_obligation":disp in ('runtime','revised'),"review_note":note,
                     "overlaps_numbered_inventory":True,"unique_incident_count_claim":False,
                     "historical_status_is_not_current_evidence":True,"source_record":e})

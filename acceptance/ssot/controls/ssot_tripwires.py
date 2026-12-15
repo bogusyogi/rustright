@@ -117,6 +117,16 @@ def run():
     mutant('MAP-022-missing-host-prerequisite',lambda d:case(d,'G-F04-P').update(
         host_assertion_ids={'windows':['nonexistent-desktop-witness']}),'BINDING:')
     mutant('MAP-023-no-negative-baseline',lambda d:case(d,'G-A07-N').pop('paired_case_id'),'BINDING:')
+    def stale_scope(data):
+        next(r for r in data['records'] if r['id']=='LR16.3-b2')['coverage_status']='designed_unbound'
+    def lose_direct(data):
+        next(r for r in data['records'] if r['id']=='L169')['related_executable_case_ids']=[]
+    def impossible_host(data):
+        control=case(data,'V-pid-and-boot-reuse-N')
+        control['host_assertion_ids']['windows']=list(control['host_assertion_ids']['linux'])
+    mutant('MAP-024-non-runtime-binding-label',stale_scope,'SCOPE:')
+    mutant('MAP-025-no-direct-assertion',lose_direct,'LINK:')
+    mutant('MAP-026-inapplicable-host-prerequisite',impossible_host,'HOST:')
     return rows
 
 

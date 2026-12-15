@@ -10,7 +10,7 @@ def extra_cases():
              "Refuse missing, failed, stale and package-mismatched installed QA before publication"]
     return [dict(id=cid, polarity=pol, group_id="A07", execution_kind="evidence-validator",
                  runtime_qualification=False, synthetic_inputs=True, title=title, action=title, expected=title,
-                 record_ids=["L29", "L104", "L146"], platforms=["windows", "macos", "linux"],
+                 record_ids=["L29", "L104", "L146", "L169"], platforms=["windows", "macos", "linux"],
                  setup="Use RightKit's signed desktop receipt fixtures and a throwaway Git checkout.",
                  paired_case_id=ids[1-i], oracle="Require every named TAP assertion, zero skipped and a clean exit.",
                  qualification_limit="Admission component only. No application installed or publisher contacted.",
