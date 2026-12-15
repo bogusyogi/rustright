@@ -406,8 +406,10 @@ func TestL167EachStandardRuleSaysItsOwnFindingsForItsOwnFaultAndNothingElse(t *t
 		{"no Cargo.lock committed", withoutFile("Cargo.lock"),
 			[]string{"R1 workspace main: no Cargo.lock committed in its folder"}},
 	}...)
-	for _, f := range faults {
-		code, said := ssot2NativeBStandardRun(t, checker, filepath.Join(tmp, "fault-"+fmt.Sprint(len(f.name))+f.name[:3]), f.files)
+	for i, f := range faults {
+		// A folder per fault, named by its place in the list: a name built from the fault's words can end in a space,
+		// which Windows refuses as a folder name.
+		code, said := ssot2NativeBStandardRun(t, checker, filepath.Join(tmp, fmt.Sprintf("fault-%02d", i)), f.files)
 		want := append(append([]string{}, f.want...), fmt.Sprintf("app standard: %d rule(s) broken", len(f.want)))
 		if code != 1 || strings.Join(said, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("%s: exit %d\nsaid:\n%s\nwant:\n%s", f.name, code, strings.Join(said, "\n"), strings.Join(want, "\n"))
