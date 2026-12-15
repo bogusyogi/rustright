@@ -14,6 +14,7 @@ from packlib import suite_digest
 
 SPECS=[
 ('owned-child','F04','children_journey','Native success, failure and cancellation release only owned descendants, including an alternate shell, while an independent data owner remains live',['L50','L51','L52','L55','L59']),
+('owner-record','F01','owner_record_journey','An unreadable process record cannot hide a live owner or admit a duplicate and a genuine successor still completes',['LR10-4','LR17A-3']),
 ('observation','F01','observation_journey','One failed process observation retains the live owner and permits a genuine successor after recovery',['LR10-4','LR17A-3']),
 ('trim-pin','D08','trim_journey','Keep a live checkout under its shared OS usage pin while trimming eligible idle files and resuming a waiting successor',['L195','L203']),
 ('parser-upgrade','B04','upgrade_journey','A newer valid Go declaration qualifies in isolation despite an older parser refusal, and a malformed declaration cannot replace the installed pin',['L1','L178','L99']),
@@ -56,6 +57,7 @@ def case_definitions():
   for suffix,pol in [('P','positive'),('N','negative')]:
    cid='HIST-'+key+'-'+suffix
    rows.append({'id':cid,'group_id':group,'polarity':pol,'title':title+' — '+pol,'setup':'One warm reusable repository/home per journey; exact committed inputs and independent process ledger.','action':'Run '+func+' '+key+' '+pol+' through actual current gate CLI.','expected':title,'oracle':'Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.','record_ids':records,'platforms':['windows','macos','linux'],'execution_kind':'native-journey' if key.startswith('native-') else 'engine-process-journey','scope':'native-compiler' if key.startswith('native-') else 'real-engine-process','implementation':{'status':'implemented','file':'history/run_history.py','function':func,'test_ids':[cid]},'paired_case_id':'HIST-'+key+('-N' if suffix=='P' else '-P'),'qualification_limit':'Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.'})
+   if key=='observation':rows[-1]['platforms']=['macos','linux']
  return rows
 DEFS={x['id']:x for x in case_definitions()}
 
@@ -246,7 +248,16 @@ def trim_journey(run):
  from retention import trim
  trim(run,H)
 
+def owner_record_journey(run):
+ from owner_record import observe_inventory
+ observe_inventory(run,H)
+
 def observation_journey(run):
+ if os.name=='nt':
+  for suffix in ('P','N'):
+   c=DEFS['HIST-observation-'+suffix]
+   run.add(c['id'],c['group_id'],c['polarity'],'not_run',c['expected'],'Windows uses Job Objects. The Unix ps probe does not apply.',[],c['scope'])
+  return
  from observation import observe
  observe(run,H)
 
@@ -254,7 +265,7 @@ def children_journey(run):
  from native_children import observe
  observe(run,H)
 
-JOURNEYS=[children_journey,observation_journey,trim_journey,upgrade_journey,time_journey,host_journey,progress_journey,cgo_journey,setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
+JOURNEYS=[children_journey,observation_journey,owner_record_journey,trim_journey,upgrade_journey,time_journey,host_journey,progress_journey,cgo_journey,setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--gate',required=True);p.add_argument('--candidate-commit',required=True);p.add_argument('--go');p.add_argument('--previous-source');p.add_argument('--native',action='store_true');p.add_argument('--out',required=True);p.add_argument('--parallel',type=int,default=3);p.add_argument('--suite-digest');args=p.parse_args();run=HistoryRun(args)
  def invoke(f):

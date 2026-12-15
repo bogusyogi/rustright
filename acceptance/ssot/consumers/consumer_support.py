@@ -51,7 +51,8 @@ class Journey:
         if cid in self.rows:
             raise ValueError('Repeated consumer result ' + cid)
         self.record(dict(case_id=cid, status=status, observed=observed))
-        self.rows[cid] = dict(case_id=cid, status=status, observed=str(observed),
+        self.rows[cid] = dict(case_id=cid, status=status,
+                              observed=observed if case.get("execution_kind") == "installed-application" else str(observed),
                               group_id=case['group_id'], polarity=case['polarity'],
                               gate_mocked=False, evidence=self.logs.copy())
 

@@ -70,7 +70,7 @@ class Product:
                         GATE_CORE_SHARE="0.25", PATH=str(self.shadow)+os.pathsep+r.env["PATH"],
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         GOENV="off", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off", GOFLAGS="-p=2")
-        if name != "mixed":
+        if name not in ("mixed", "packaged-app"):
             # No Cargo is visible in either pure capability control.
             self.env["PATH"] = os.pathsep.join(d for d in r.env["PATH"].split(os.pathsep)
                                                if not (Path(d)/EXE).is_file())
@@ -98,7 +98,7 @@ class Product:
         self.commit_id = self.git("rev-parse", "HEAD")
 
     def sync(self, check=False, refused=False):
-        entry = self.r.root / "packages/release/cli/right-release.mjs"
+        entry = getattr(self, "package", self.r.root / "packages/release") / "cli/right-release.mjs"
         argv = ["node", entry, "sync", "--repo", self.repo, "--json"] + (["--check"] if check else [])
         return json.loads(self.call(argv, (1,) if refused else (0,)).stdout)
 

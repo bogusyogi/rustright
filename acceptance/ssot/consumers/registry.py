@@ -44,7 +44,9 @@ def case_definitions():
     from capabilities import extra_cases as capability_cases
     from desktop import extra_cases as desktop_cases
     from installed import extra_cases as installed_cases
+    from receipt_checks import extra_cases as receipt_cases
     from go_product import extra_cases as go_product_cases
+    from packaged_app import extra_cases as packed_app_cases
     from packaged import extra_cases
     from order import extra_cases as order_cases
     return [dict(id=cid,group_id=gid,polarity=pol,title=title,
@@ -59,4 +61,4 @@ def case_definitions():
         execution_kind='evidence-validator' if fn=='journey_verifier' else 'consumer-journey',
         runtime_qualification=fn!='journey_verifier', platforms=['windows','macos','linux'],
         record_ids=RECORDS[gid],qualification_limit='This exact assertion only. Synthetic verifier-input controls never establish native or application qualification.')
-        for cid,gid,pol,title,fn in SPECS] + extra_cases() + order_cases() + capability_cases() + desktop_cases() + installed_cases() + go_product_cases()
+        for cid,gid,pol,title,fn in SPECS] + extra_cases() + order_cases() + capability_cases() + desktop_cases() + installed_cases() + go_product_cases() + packed_app_cases() + receipt_cases()

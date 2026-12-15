@@ -5,6 +5,10 @@ A successful structural verification is NOT a passing gate acceptance run.
 Use --qualify to require actual complete evidence for every mandatory case.
 """
 import argparse
+from contextlib import nullcontext
+from zipfile import BadZipFile
+
+from export_evidence import evidence_directory
 import hashlib
 import json
 import re
@@ -56,6 +60,11 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
                      and r.get("scope") == "coordinated-acceptance"}
     if len(distributions) > 1:
         errors.append("QUALIFICATION: native reports refer to different hosted attempts or archive bytes")
+    products = {json.dumps(r["candidate"]["product"], sort_keys=True) for r in reports
+                if r.get("candidate", {}).get("commit") == candidate_commit and "product" in r["candidate"]
+                and r.get("scope") == "coordinated-acceptance"}
+    if len(products) > 1:
+        errors.append("QUALIFICATION: native installations use different applications, commits, trees or release configurations")
     for platform in platforms:
         os_name = platform.split("/")[0]
         selected = [r for r in reports if r.get("candidate", {}).get("commit") == candidate_commit and normalize_platform(r.get("platform", {})) == platform]
@@ -111,7 +120,7 @@ SHIPPED_PLATFORMS = ["windows/x86_64", "macos/arm64", "linux/x86_64"]
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
-    p.add_argument("--results", action="append", default=[])
+    p.add_argument("--results", action="append", default=[], help="Coordinator results.json or exported evidence ZIP. Repeat for each host.")
     p.add_argument("--check-evidence", action="store_true")
     p.add_argument("--qualify", action="store_true")
     p.add_argument("--candidate-commit")
@@ -130,14 +139,17 @@ def main():
     expected = suite_digest(root)
     for name in args.results:
         try:
-            path = Path(name).resolve()
-            report = read_json(path)
-            errors.extend(str(path) + ": " + error for error in result_errors(report, catalogue, expected, path.parent if args.check_evidence else None))
+            source = Path(name).resolve()
+            zipped = source.suffix.lower() == ".zip"
+            with evidence_directory(source) if zipped else nullcontext(source) as path:
+                report = read_json(path)
+                errors.extend(str(source) + ": " + error for error in result_errors(
+                    report, catalogue, expected, path.parent if args.check_evidence or zipped else None))
             if isinstance(report,dict) and isinstance(report.get("candidate"), dict) and isinstance(report.get("platform"), dict) and isinstance(report.get("results"),list) and all(isinstance(r,dict) and isinstance(r.get("case_id"),str) for r in report["results"]):
                 reports.append(report)
             else:
                 errors.append("REPORT: malformed result envelope")
-        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+        except (ValueError, OSError, TypeError, KeyError, AttributeError, BadZipFile, NotImplementedError) as exc:
             errors.append("REPORT: " + str(exc))
     structural = "fail" if errors else "pass"
     requested = args.platform or SHIPPED_PLATFORMS

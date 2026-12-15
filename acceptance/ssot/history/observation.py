@@ -14,10 +14,10 @@ def observe(run, H):
     ready, release, failure = [r.root / name for name in ("ready", "release", "failed-pid")]
     try:
         ps = shutil.which("ps")
-        if os.name == "nt" or not ps:
+        if not ps:
             for pol in ("positive", "negative"):
                 with r.case("observation", pol):
-                    raise Blocked("No Unix ps in the Windows job-object path. Host-specific evidence required.")
+                    raise Blocked("The Unix process start observation requires ps.")
             return
         tools = r.root / "tools"
         tools.mkdir()

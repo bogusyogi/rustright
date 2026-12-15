@@ -52,7 +52,7 @@ def run_controls():
     deferred = {"id":"REFERENCE-P", "polarity":"positive", "implementation":{"status":"unbound"}, "required_for_current_delivery":False}
     scoped_catalogue["cases"].append(deferred)
     scoped_report = copy.deepcopy(valid)
-    scoped_report.update(scope="coordinated-acceptance", manifest_complete=True, status="pass")
+    scoped_report.update(scope="coordinated-acceptance", manifest_complete=True, status="pass", synthetic_component_input_only=True)
     scoped_report["candidate"].update(source_binding_verified=True, distribution_consumption_verified=True)
     scoped_report["results"].append({"case_id":"REFERENCE-P", "polarity":"positive", "status":"not_run"})
     errors = qualification_errors(scoped_catalogue, [scoped_report], "b"*40, ["linux/x86_64"])

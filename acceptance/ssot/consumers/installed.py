@@ -21,7 +21,7 @@ def extra_cases():
     pairs = [("positive", "Package the selected application and run its real installed QA and all required journeys"),
              ("negative", "Withdraw only the installed QA receipt and require publication admission to refuse that precise release")]
     return [dict(id=cid, polarity=pol, group_id="A07", execution_kind="installed-application",
-                 title=title, action=title, expected=title, platforms=["windows","macos","linux"],
+                 title=title, action=title, expected=title, platforms=["windows","macos"],
                  record_ids=["L29","L104","L146","LR17B-2"], paired_case_id=IDS[1-i],
                  setup="Disposable native application host with trusted app source, matching managed gate, signing and approved QA runner.",
                  oracle="Public RightKit package command, SHA-256 of the sealed installer, native installation event, authenticated receipt and production publication decision.",
@@ -45,7 +45,8 @@ def selected(source, expected=None):
         products = {row["repository"].lower():row for row in csv.DictReader(f)}
     check(match and match[1].lower() in products, "Application origin is outside the audited selection")
     product = products[match[1].lower()]
-    check(product["delivery_order"] in {"primary","remaining_named_scope"}, "Deferred application is not required")
+    check(product["delivery_order"] in {"primary","remaining_named_scope"} and product["repository"] != "Orthic-Labs/legion",
+          "Select a required desktop application rather than an optional or deferred project")
     sha = expected or product["source_commit"]
     check(re.fullmatch("[a-f0-9]{40}", sha) and git("rev-parse","HEAD") == sha and not git("status","--porcelain"),
           "Product checkout must be clean and at its exact selected commit")
@@ -61,7 +62,8 @@ def validate_receipt(receipt, product, identity, platform, files):
     check({a["name"]:a["sha256"] for a in receipt["artifacts"]} == files and len(receipt["artifacts"]) == len(files)
           and files[identity["installer"]] == identity["sha256"], "Installed QA did not receive the sealed installer")
     journey = receipt["journeys"]
-    check(journey["hostOs"] == journey["selectionPlatform"] == native and journey["verdict"] == "passed"
+    check(journey["tree"] == product["tree"] and journey["hostOs"] == journey["selectionPlatform"] == native
+          and journey["verdict"] == "passed" and re.fullmatch("[0-9a-f]{64}", journey["manifest"]["sha256"])
           and journey["validator"]["accepted"] is True and journey["validator"]["exitCode"] == 0
           and journey["validator"]["runnerSha256"] == receipt["runner"]["sha256"]
           and journey["runId"] and re.fullmatch("[0-9a-f]{64}", journey["receiptSha256"]),
@@ -79,19 +81,22 @@ def validate_receipt(receipt, product, identity, platform, files):
           run["timingsMs"]["install" if platform == "win" else "mount"] is not None,
           "No native install or mount during QA")
     return dict(digest=receipt["digest"], required=sorted(required), journeys=journey["receiptSha256"],
+                manifest=journey["manifest"], tree=journey["tree"], platform=native,
                 run=journey["runId"], runner=receipt["runner"]["sha256"], execution=run,
                 checks=[row["id"] for row in receipt["required"]])
 
 
 def journey_installed(r):
+    platform = {"darwin":"mac","win32":"win"}.get(sys.platform)
+    if not platform:
+        for cid in IDS:
+            r.finish(cid, "not_run", "RightKit installs sealed NSIS or DMG artifacts on Windows and macOS only.")
+        return
     if not r.product:
         raise Blocked("No selected disposable application checkout. Engine fixtures cannot prove installed QA.")
     source = r.product
     product = selected(source, r.product_commit)
     r.record(product)
-    platform = {"darwin":"mac","win32":"win"}.get(sys.platform)
-    if not platform:
-        raise Blocked("The supported desktop installers require a real Windows or macOS host")
     if not r.native:
         raise Blocked("Native mode required for real product acceptance")
     if platform == "win" and os.environ.get("RIGHT_RELEASE_QA_ALLOW_INSTALL") != "1":
@@ -109,6 +114,7 @@ def journey_installed(r):
     cli = release / "cli/right-release.mjs"
     sha = product["commit"]
     relative = config.relative_to(source).as_posix()
+    product.update(config=relative, config_sha256=digest(config))
     env = dict(r.env, GITHUB_ACTIONS="", RK_GATE="")
     def invoke(args, timeout=180):
         # Record digests and the specific structured observations below. Avoid
@@ -161,8 +167,11 @@ def journey_installed(r):
     original = admit("good")
     def current(row):
         return {k:v for k,v in row.items() if k!="decision"} == identity and digest(seal) == identity["seal"]
-    check(current(original) and original["decision"].get("status") == "passed" and
-          original["decision"]["receiptDigest"] == outcome["digest"] and selected(source,sha) == product,
+    def passed(row):
+        return (current(row) and row["decision"].get("status") == "passed"
+                and row["decision"].get("receiptDigest") == outcome["digest"]
+                and bool(row["decision"].get("checkedAt")))
+    check(passed(original) and dict(selected(source,sha), config=relative, config_sha256=digest(config)) == product,
           "Installed QA did not satisfy production publication admission")
     r.check(IDS[0], True, dict(application=product, engine=r.commit, binary=digest(r.gate), rightkit=r.pin,
                               identity=identity, installation=action, receipt=outcome, receipt_file_sha256=saved))
@@ -177,6 +186,8 @@ def journey_installed(r):
             raise RuntimeError("Unexpected replacement QA receipt. Original retained at " + str(parked))
         parked.rename(receipt_path)
     restored = admit("restored")
+    # Every real admission writes a new checkedAt timestamp.
+    recovered = passed(restored) and digest(receipt_path) == saved
     r.check(IDS[1], current(missing) and missing["decision"].get("code") == "QA_ADMISSION_REFUSED"
-            and missing["decision"].get("status") == "refused" and restored == original and digest(receipt_path) == saved,
-            dict(application=product, identity=identity, decision=missing["decision"], restored=restored==original))
+            and missing["decision"].get("status") == "refused" and recovered,
+            dict(application=product, identity=identity, decision=missing["decision"], restored=recovered))

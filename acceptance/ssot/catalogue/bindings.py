@@ -29,7 +29,7 @@ def bindings(catalogue):
 
     for group in ('A02','A03','A04','A05','A06'):
         pair(group, f'EVID-{group}-P', f'EVID-{group}-N')
-    pair('A07','RK-INSTALLED-P','RK-INSTALLED-N')
+    pair('A07','RK-FIXTURE-P','RK-FIXTURE-N')
     pair('A08', 'HIST-host-access-P', 'HIST-host-access-N')
     pair('B01', 'RK-PACK-P RK-ENTRY-P RK-INSTALL-P', 'RK-ENGINE-PIN-N')
     pair('B02', 'RK-GENERATE-P RK-GENERATE-STABLE-P RK-ROOT-STEPS-P RK-ROOT-SUITES-P RK-WORKFLOW-P RK-WORKFLOW-STABLE-P SEAM-04-valid-verifier TARGET-WORKFLOW-app-check-preserved-P TARGET-NATIVE-caller-P',
@@ -115,7 +115,7 @@ def bindings(catalogue):
     pair('installer-preflight-refusal', 'RK-TOOLCHAIN-PREFLIGHT-N', 'RK-TOOLCHAIN-PREFLIGHT-N RK-TOOLCHAIN-P')
     pair('native-missing-command', '@L192', '@L192')
     pair('D08','HIST-trim-pin-P','HIST-trim-pin-N')
-    pair('admission-after-observation-error','HIST-observation-P','HIST-observation-N')
+    pair('admission-after-observation-error','HIST-owner-record-P','HIST-owner-record-N')
     pair('F04','HIST-owned-child-P','HIST-owned-child-N')
     pair('windows-console','RK-CONSOLE-P','RK-CONSOLE-N')
     return result
@@ -131,8 +131,32 @@ def bind(catalogue):
                                       function='evaluate', test_ids=leaves,
                                       binding_scope='All explicitly listed assertions in one coordinated run.')
         case['assertion_ids'] = leaves
+        if cid.startswith('V-admission-after-observation-error-'):
+            extra = ['HIST-observation-P'] + (['HIST-observation-N'] if cid.endswith('-N') else [])
+            case['host_assertion_ids'] = {host: extra for host in ('linux', 'macos')}
         if cid in ('G-F04-P','G-F04-N'):
             case['host_assertion_ids'] = {'windows':['RK-CONSOLE-P'] + (['RK-CONSOLE-N'] if cid.endswith('-N') else [])}
+    records = {row['id']: row for row in catalogue['records']}
+    for case in by_id.values():
+        for rid in case['record_ids']:
+            record = records[rid]
+            if case['id'] not in record['case_ids']:
+                record['case_ids'].append(case['id'])
+            if case['id'].startswith('V-') and case['id'] not in record['explicit_variant_case_ids']:
+                record['explicit_variant_case_ids'].append(case['id'])
+    for record in records.values():
+        relevant = [by_id[i] for i in record['case_ids'] if by_id[i].get('required_for_current_delivery') is not False]
+        if record['gate_runtime_obligation']:
+            record['coverage_status'] = ('deferred' if not relevant else
+                                         'bound' if all(c['implementation']['status']=='implemented' for c in relevant)
+                                         else 'incomplete')
+    for group in catalogue['groups']:
+        attached = [c for c in by_id.values() if c['group_id'] == group['id']]
+        required = [c for c in attached if c.get('required_for_current_delivery') is not False]
+        group['coverage_status'] = ('documentary' if not required else
+                                   'bound' if all(c['implementation']['status']=='implemented' for c in required)
+                                   else 'incomplete')
+        group['required_controls'] = [c['id'] for c in required]
     counts = Counter(c['implementation']['status'] for c in by_id.values())
     catalogue['metadata'].update(executable_checkpoint_count=counts['implemented'],
                                  implementation_counts=dict(counts),
@@ -164,7 +188,7 @@ def evaluate(catalogue, results, host):
                             scope='derived-control', gate_mocked=False,
                             observed={k: v for k, v in verdict.items() if k != 'evidence'},
                             evidence=verdict['evidence'], status=verdict['status'])
-        if host == 'windows' and ('windows-interactive' in case['platforms'] or 'host_assertion_ids' in case):
+        if host == 'windows' and ('windows-interactive' in case['platforms'] or any(i.startswith('RK-CONSOLE-') for i in needed)):
             witnesses = [i for i in needed if i.startswith('RK-CONSOLE-')]
             results[cid]['interactive_host_witness'] = bool(witnesses) and all(
                 results.get(i,{}).get('interactive_host_witness') is True for i in witnesses)

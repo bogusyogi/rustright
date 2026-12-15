@@ -4,6 +4,7 @@ These checks protect the evidence system. They are not gate qualification.
 """
 from pathlib import Path, PureWindowsPath
 import ast
+import csv
 import hashlib
 import json
 import re
@@ -26,8 +27,9 @@ def source_files(root):
             paths.extend(p for p in folder.rglob("*") if p.is_file()
                          and "__pycache__" not in p.parts
                          and p.suffix in {".py", ".json", ".go", ".mod", ".sum", ".toml", ".yaml", ".yml", ".mjs", ".js", ".cjs", ".rs", ".sh", ".ps1", ".cmd", ".c", ".h", ".patch"})
-    if (root / "Right-Suite-Delivery-Matrix.csv").is_file():
-        paths.append(root / "Right-Suite-Delivery-Matrix.csv")
+    for name in ("Right-Suite-Delivery-Matrix.csv", "apps-baseline.json", "target/requirements.txt"):
+        if (root / name).is_file():
+            paths.append(root / name)
     if (root / "tracker.template.html").is_file():
         paths.append(root / "tracker.template.html")
     return sorted(paths, key=lambda p: p.relative_to(root).as_posix())
@@ -73,6 +75,7 @@ def catalogue_errors(catalogue):
     if len(groups) != 53:
         errors.append("INVENTORY: expected 53 reviewed behavior groups")
     by_case = {c.get("id"): c for c in cases}
+    by_record = {r.get("id"): r for r in records}
     for record in records:
         rid = str(record.get("id"))
         if not record.get("original_text") or not record.get("provenance"):
@@ -83,6 +86,9 @@ def catalogue_errors(catalogue):
             errors.append("LINK: " + rid + " names an absent group")
         if set(record.get("case_ids", [])) - case_ids:
             errors.append("LINK: " + rid + " names an absent test case")
+        for test_id in record.get("case_ids", []):
+            if test_id in by_case and rid not in by_case[test_id].get("record_ids", []):
+                errors.append("LINK: test " + test_id + " omits source " + rid)
         if not record.get("case_ids") and not record.get("review_note"):
             errors.append("LINK: " + rid + " has no tests or explained exclusion")
     for group in groups:
@@ -96,6 +102,26 @@ def catalogue_errors(catalogue):
         cid = str(case.get("id"))
         if case.get("group_id") not in group_ids:
             errors.append("LINK: " + cid + " has an absent group")
+        for rid in case.get("record_ids", []):
+            if cid not in by_record.get(rid, {}).get("case_ids", []):
+                errors.append("LINK: source " + rid + " omits test " + cid)
+        if case.get("assertion_ids") is not None and case.get("implementation", {}).get("status") == "implemented":
+            leaves = list(case["assertion_ids"])
+            if (not leaves or len(set(leaves)) != len(leaves)
+                    or case["implementation"].get("test_ids") != leaves):
+                errors.append("BINDING: invalid assertion inventory for " + cid)
+            if case.get("polarity") == "negative":
+                base = by_case.get(case.get("paired_case_id"), {})
+                if base.get("polarity") != "positive" or not base.get("assertion_ids"):
+                    errors.append("BINDING: missing valid baseline for " + cid)
+            for host, extra in case.get("host_assertion_ids", {}).items():
+                if host not in ("windows","macos","linux") or not extra:
+                    errors.append("BINDING: invalid host prerequisite for " + cid)
+                leaves.extend(extra)
+            for leaf in leaves:
+                value = by_case.get(leaf, {})
+                if value.get("assertion_ids") or value.get("implementation", {}).get("status") != "implemented":
+                    errors.append("BINDING: " + cid + " needs an implemented direct assertion for " + leaf)
         for key in ("title", "action", "expected", "oracle"):
             if not case.get(key):
                 errors.append("ASSERTION: " + cid + " lacks " + key)
@@ -163,6 +189,45 @@ def distribution_identity(proof):
                 binaries=proof["binaries"])
 
 
+def installed_errors(candidate, by_id, host):
+    """Bind native admission and refusal to one installer and application revision."""
+    positive = by_id.get("RK-INSTALLED-P", {})
+    negative = by_id.get("RK-INSTALLED-N", {})
+    if positive.get("status") != "pass":
+        if negative.get("status") == "pass" or "product" in candidate:
+            return ["APPLICATION: missing valid installation baseline"]
+        return []
+    try:
+        app = candidate["product"]
+        with (Path(__file__).resolve().parents[1] / "Right-Suite-Delivery-Matrix.csv").open(encoding="utf-8-sig") as f:
+            names = {row["repository"] for row in csv.DictReader(f) if row["repository"] != "Orthic-Labs/legion"}
+        info = positive["observed"]
+        identity, receipt = info["identity"], info["receipt"]
+        action = {"windows":"installed-qa-installed", "macos":"installed-qa-mounted"}[host]
+        hashes = [app["config_sha256"], identity["seal"], identity["sha256"], info["receipt_file_sha256"],
+                  receipt["runner"], receipt["journeys"], receipt["manifest"]["sha256"]]
+        if (positive.get("origin_report") != "consumers/results.json" or
+                app["repository"] not in names or not app["config"] or app != info["application"]
+                or any(not re.fullmatch("[0-9a-f]{40}", app[k]) for k in ("commit","tree"))
+                or not all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
+                or not receipt["required"] or not receipt["checks"] or not receipt["run"]
+                or not receipt["execution"]["runnerPids"] or not identity["installer"]
+                or not identity["release"] or receipt["tree"] != app["tree"] or receipt["platform"] != host
+                or info["installation"] != action or identity["commit"] != app["commit"]
+                or info["binary"] != candidate["binary_sha256"] or info["engine"] != candidate["commit"]
+                or info["rightkit"] != candidate["rightkit_commit"]):
+            return ["APPLICATION: installed QA and the selected source, engine, platform or package differ"]
+        if negative.get("status") == "pass":
+            fault = negative["observed"]
+            if (fault["application"] != app or fault["identity"] != identity or fault["restored"] is not True
+                    or fault["decision"]["code"] != "QA_ADMISSION_REFUSED" or fault["decision"]["status"] != "refused"
+                    or negative.get("origin_report") != "consumers/results.json"):
+                return ["APPLICATION: missing receipt refusal does not match the admitted package"]
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        return ["APPLICATION: invalid product evidence " + str(exc)]
+    return []
+
+
 def identity_errors(report, root, by_id):
     """Check the actual build records and joined receipts, including the native pair."""
     errors = []
@@ -188,6 +253,7 @@ def identity_errors(report, root, by_id):
                     errors.append("IDENTITY: independent rebuild differs")
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 errors.append("IDENTITY: unreadable rebuild " + str(exc))
+    errors.extend(installed_errors(candidate, by_id, normalize_platform(report["platform"]).split("/")[0]))
     targets = [row for cid,row in by_id.items() if cid.startswith("TARGET-") and row.get("status") == "pass"]
     if targets and candidate.get("custom_target_binding") is not True:
         expected = candidate.get("target_binding_sha256")
@@ -299,7 +365,8 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
                 errors.append("PROOF: unimplemented or partial case claims a pass: " + cid)
             if not row.get("observed") or not row.get("evidence"):
                 errors.append("PROOF: no observation or evidence for " + cid)
-            if row.get("gate_mocked") is True:
+            if (row.get("gate_mocked") is True or (report.get("scope") == "coordinated-acceptance"
+                    and not report.get("synthetic_component_input_only") and row.get("gate_mocked") is not False)):
                 errors.append("PROOF: gate mock cannot establish runtime acceptance: " + cid)
             if case.get("requires_valid_baseline") is True and row.get("baseline_passed") is not True:
                 errors.append("ORACLE: passing negative lacks its valid baseline: " + cid)
@@ -371,6 +438,7 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
                                     normalize_platform(original["platform"]) != normalize_platform(platform) or
                                     original.get("synthetic_component_input_only") is True or
                                     ("standard_sha256" in source and source["standard_sha256"] != candidate["artifacts"].get("standard")) or
+                                    (origin == "consumers/results.json" and source.get("product") != candidate.get("product")) or
                                     ("rightkit_commit" in source and source["rightkit_commit"] != candidate.get("rightkit_commit"))):
                                 errors.append("IDENTITY: runner evidence mismatch in " + origin)
                             unique = {r["case_id"]:r for r in original["results"]}

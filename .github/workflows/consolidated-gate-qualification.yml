@@ -233,6 +233,7 @@ jobs:
           git config --global user.email acceptance@invalid.example
           python -m pip install PyYAML==6.0.3
           pnpm --version
+          python -m unittest discover -s .github/scripts
           python acceptance/ssot/tools/verify_pack.py --json
           python acceptance/ssot/controls/ssot_tripwires.py --out ../tripwires.json
           python acceptance/ssot/consumers/prepare_pair.py ../rightkit ../pair > ../pair.json
@@ -244,7 +245,7 @@ jobs:
             --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/onboarding...
       - name: Run the complete acceptance coordinator on the matched pair
         env:
-          SSOT_REPORT_TOKEN: ${{ github.token }}
+          SSOT_REPORT_TOKEN: ${{ secrets.RIGHTKIT_REPORT_TOKEN || github.token }}
           RIGHTKIT_RUN: ${{ vars.RIGHTKIT_QUALIFICATION_RUN }}
           RIGHTKIT_ATTEMPT: ${{ vars.RIGHTKIT_QUALIFICATION_ATTEMPT }}
         run: |
@@ -276,5 +277,48 @@ jobs:
             pair.json
             coordinated/summary.txt
             coordinated/results.json
+          if-no-files-found: error
+          retention-days: 14
+  acceptance:
+    name: Join the three native SSOT reports
+    needs: [qualify, mutation, ssot]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ssot-*-latest-${{ github.run_attempt }}
+          path: native-evidence
+      - name: Require matching evidence for the exact checkout on every shipped host
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+          ENGINE: ${{ needs.qualify.result }}
+          MUTATIONS: ${{ needs.mutation.result }}
+          NATIVE: ${{ needs.ssot.result }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          args=()
+          for label in ubuntu-latest windows-latest macos-latest; do
+            args+=(--results "native-evidence/ssot-$label-$ATTEMPT/ssot-evidence.zip")
+          done
+          python acceptance/ssot/tools/verify_pack.py --json --qualify --check-evidence \
+            --candidate-commit "$EXPECTED_SHA" "${args[@]}" | tee qualification.json
+          test "$ENGINE/$MUTATIONS/$NATIVE" = success/success/success
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ always() }}
+        with:
+          name: acceptance-join-${{ github.run_attempt }}
+          path: qualification.json
           if-no-files-found: error
           retention-days: 14

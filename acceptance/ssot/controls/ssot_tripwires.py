@@ -107,6 +107,16 @@ def run():
         ensure(sum('no run for' in x for x in e)==3,'Unrun platforms were counted qualified')
         return 'Each required host needs its own exact-candidate report'
     check('MAP-019-cross-platform-proof-required',no_cross_platform_green)
+    def case(data, cid):
+        return next(item for item in data['cases'] if item['id']==cid)
+    def cut_source_link(data):
+        row=next(item for item in data['records'] if item['id']=='L29')
+        row['case_ids'].remove('V-packaging-installed-publication-N')
+    mutant('MAP-020-one-way-source-link',cut_source_link,'LINK:')
+    mutant('MAP-021-recursive-proof',lambda d:case(d,'G-A07-P').update(assertion_ids=['G-A07-P']),'BINDING:')
+    mutant('MAP-022-missing-host-prerequisite',lambda d:case(d,'G-F04-P').update(
+        host_assertion_ids={'windows':['nonexistent-desktop-witness']}),'BINDING:')
+    mutant('MAP-023-no-negative-baseline',lambda d:case(d,'G-A07-N').pop('paired_case_id'),'BINDING:')
     return rows
 
 

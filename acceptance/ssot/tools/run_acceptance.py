@@ -48,6 +48,10 @@ def main():
     parser.add_argument("--parallel", type=int, choices=range(1,9), default=2)
     parser.add_argument("--timeout", type=int, default=3000, help="Bounded wall deadline per journey process in seconds")
     args = parser.parse_args()
+    if (args.product_commit or args.product_config) and not args.disposable_product:
+        parser.error("Product selection needs --disposable-product")
+    if args.disposable_product and not (args.native and args.rightkit and args.standard):
+        parser.error("Application QA requires --native, --rightkit and --standard")
     if bool(args.hosted_run) != bool(args.hosted_attempt):
         parser.error("--hosted-run and --hosted-attempt must be supplied together")
     # Keep the optional report-read credential out of all candidate programs.
@@ -184,6 +188,8 @@ def main():
             continue
         if name == "consumers":
             candidate["rightkit_commit"] = report["candidate"].get("rightkit_commit")
+            if "product" in report["candidate"]:
+                candidate["product"] = report["candidate"]["product"]
         if command["exit_code"] and all(r.get("status") == "pass" for r in report.get("results", [])):
             runner_errors.append(name + " exited nonzero without a non-passing result")
         validation = result_errors(report,catalogue,suite_id,path.parent)

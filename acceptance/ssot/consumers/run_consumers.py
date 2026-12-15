@@ -17,8 +17,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from packlib import digest, suite_digest, SCHEMA
 
 PIN = 'a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6'
-MODULES = {'source': __name__, 'desktop': 'desktop', 'installed': 'installed', 'go_product': 'go_product', 'capabilities': 'capabilities', 'generation': 'generation', 'real_steps': 'generation',
-           'seam': 'generation', 'order': 'order', 'packaged': 'packaged', 'workflow': 'workflow',
+MODULES = {'source': __name__, 'desktop': 'desktop', 'installed': 'installed', 'receipts': 'receipt_checks', 'go_product': 'go_product', 'capabilities': 'capabilities', 'generation': 'generation', 'real_steps': 'generation',
+           'seam': 'generation', 'order': 'order', 'packaged_app': 'packaged_app', 'packaged': 'packaged', 'workflow': 'workflow',
            'verifier': 'workflow', 'toolchain': 'workflow'}
 
 
@@ -90,6 +90,9 @@ def main():
                                  rightkit_commit=a.rightkit_commit),
                   started_at=started.isoformat(), finished_at=datetime.now(timezone.utc).isoformat(),
                   results=list(rows.values()), status=result, counts=counts, runner_errors=errors)
+    installed = rows.get("RK-INSTALLED-P", {})
+    if installed.get("status") == "pass":
+        report["candidate"]["product"] = installed["observed"]["application"]
     (a.out / 'results.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(dict(counts=counts, errors=errors)))
     return {'pass': 0, 'fail': 1, 'blocked': 2}[result]

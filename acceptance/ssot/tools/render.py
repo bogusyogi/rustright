@@ -99,7 +99,11 @@ def render(out, report_path=None):
         audit.append(dict(control=c['id'],group=c['group_id'],family=c['family_id'],polarity=c['polarity'],title=c['title'],
                           original_binding=c.get('checkpoint_status','added'),binding=imp['status'],
                           source=imp.get('file',''),function=imp.get('function',''),source_test=imp.get('test_source',''),
-                          derived_from=join(c.get('assertion_ids',[])),execution_kind=c['execution_kind'],
+                          derived_from=join(c.get('assertion_ids',[])),
+                          also_requires=join(cases[c['paired_case_id']].get('assertion_ids',[])) if
+                              c.get('assertion_ids') and c['polarity']=='negative' and c.get('paired_case_id') else '',
+                          platform_prerequisites=json.dumps(c.get('host_assertion_ids',{}),sort_keys=True),
+                          execution_kind=c['execution_kind'],
                           required=c.get('required_for_current_delivery',True),platforms=join(c['platforms']),
                           records=join(c['record_ids']),candidate=candidate,host=host,status=status(c),
                           observation=(observed if isinstance(observed,str) else json.dumps(observed,ensure_ascii=False))[:2400],

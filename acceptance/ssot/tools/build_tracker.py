@@ -8,11 +8,44 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 
 def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def bound_sources(pack, catalogue):
+    """Inline the audited test sources so a downloaded tracker works on its own."""
+    from packlib import safe_relative
+    hashes = read_json(pack / "history/go_sources.json")
+    files, tests = {}, {}
+    def include(name, location, expected=None):
+        raw = location.read_bytes()
+        measured = hashlib.sha256(raw).hexdigest()
+        if expected is not None and measured != expected:
+            raise ValueError("Changed Go source for tracker: " + name)
+        files[name] = {"sha256": measured, "text": raw.decode("utf-8")}
+    for test in sorted((pack / "upstream/testkit").glob("*_test.go")):
+        name = test.relative_to(pack).as_posix()
+        include(name, test)
+        for symbol in re.findall(r"^func (Test\w+)\(", files[name]["text"], re.M):
+            tests[symbol] = name
+    prefix = "qualification-gate/src/"
+    for case in catalogue["cases"]:
+        impl = case.get("implementation", {})
+        if impl.get("status") != "implemented":
+            continue
+        name = impl["file"]
+        if name not in files:
+            include(name, safe_relative(pack, name))
+        src = impl.get("test_source", "")
+        if src.startswith(prefix) and src not in files:
+            file = safe_relative(pack.parents[1], src)
+            if file.is_file():
+                include(src, file, hashes[src[len(prefix):]])
+    return {"files": files, "tests": tests}
 
 
 def main() -> int:
@@ -43,6 +76,7 @@ def main() -> int:
         raise SystemExit("suite digest must be a 64-character SHA256 hex string")
     payload = {
         "catalogue": catalogue,
+        "source_view": bound_sources(Path(__file__).resolve().parents[1], catalogue),
         "runs": [read_json(path) for path in args.results],
         "coverage_review": read_json(Path(__file__).resolve().parents[1] / "coverage-audit/design-bindings.json") if (Path(__file__).resolve().parents[1] / "coverage-audit/design-bindings.json").is_file() else {},
         "apps": read_json(args.apps) if args.apps else {"rows": []},
