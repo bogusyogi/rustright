@@ -25,3 +25,9 @@ Of the 292 archive rows, 198 describe a gate runtime obligation. Each links to a
 The [coordinator](ssot/tools/run_acceptance.py) combines runtime, policy, transport, target, Go regression, historical, frozen upstream, RightKit, hosted and evidence checks. The [qualification workflow](../.github/workflows/consolidated-gate-qualification.yml) also runs the testkit, Go tests, lab and mutation checks. A successful Linux loop confers no desktop release approval.
 
 The [archived inputs](original-source/) and [checkpoint catalogue](ssot/catalogue/checkpoint.json) remain available for review. The engine and the deterministic RightKit companion are both part of the test identity. Running an older release against these definitions can reveal failures.
+
+## Combined branch
+
+The Linux workflow also runs [the combined findings check](run-findings.mjs). It compares the two sets of 292 IDs, preserves both scope classifications, and runs the Go `openfailure` tests, RightKit finding files and L154 managed sync. Its artifact contains `records.csv`, `results.json` and Go events. A failing, missing or skipped probe leaves this check red. A row without a finding probe has no new verdict from this check. Neither the catalogue nor the historical tracker alone establishes closure.
+
+After [preparing the pair](ssot/README.md#prepare-the-linux-candidate), run `node acceptance/run-findings.mjs "$OUT/pair" "$OUT" "$OUT/findings"` from the engine root. Run the ordinary gate E2Es from `qualification-gate/src` with `go test -json -count=1 -timeout=45m ./e2e`. The two commands use different build tags. The Go shards include files applicable to their host. Fetch the real `tauri-build` dependency as in the qualification workflow before an offline Linux run.

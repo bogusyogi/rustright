@@ -6067,5 +6067,1069 @@
   ],
   "expect": "CLI lost the terminal reason while preserving failure",
   "why": "J01. Drop the final step diagnostic in the actual CLI while retaining the failing exit, status, log path and JSON."
+ },
+ {
+  "name": "ssot2-diagnostics-l196-git-asked-per-declared-file",
+  "file": "commit.go",
+  "changes": [
+   {
+    "old": "\t\t} else if entry, ok := entries[name]; ok {\n\t\t\tresult[i][1] = either(entry[0] == \"blob\", entry[2]+\":\"+entry[1], entry[1])",
+    "new": "\t\t} else if entry, ok := entries[name]; ok && func() bool { _, e := gitLine(repo, \"rev-parse\", sha+\":\"+name); return e == nil }() {\n\t\t\tresult[i][1] = either(entry[0] == \"blob\", entry[2]+\":\"+entry[1], entry[1])"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL196GitProcessStartsPerRequestDoNotGrowWithDeclaredInputsOrRepeats"
+  ],
+  "expect": "a git start asked about one declared file",
+  "why": "the gate asks git about each declared file in a process of its own again, as 38 Windows edits launched 2,933 git processes (L196)."
+ },
+ {
+  "name": "ssot2-diagnostics-l202-timeout-not-recorded",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tentry[\"timed_out\"] = timedOut",
+    "new": "\t\t\t\tentry[\"timed_out\"] = timedOut && false"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL202L213AStepEndedByItsTimeIsReportedWithItsWorkspaceStepAndLastOutput"
+  ],
+  "expect": "lost its workspace, name or the fact that its time ended it",
+  "why": "a step ended by its time is reported as an ordinary failure, with no sign that the time ended it (L202, L213)."
+ },
+ {
+  "name": "ssot2-diagnostics-l213-interrupted-reason-discarded",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\treason := \"the runner stopped while this job was running\"\n\t\t\tif pid := stepGroup(state); pid > 0 {\n\t\t\t\tendGroup(pid)\n\t\t\t\treason += \"; what it left running was ended\"\n\t\t\t}",
+    "new": "\t\t\treason := \"\"\n\t\t\tif pid := stepGroup(state); pid > 0 {\n\t\t\t\tendGroup(pid)\n\t\t\t}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL202L213AnInterruptedJobKeepsItsTerminalReasonAndWorkspaceAfterGreenPreflight"
+  ],
+  "expect": "lost its terminal reason, workspace or commit",
+  "why": "an interrupted job's terminal reason is discarded, so the launcher can say only that it did not pass (L202, L213)."
+ },
+ {
+  "name": "ssot2-diagnostics-l81-gate-folders-numbered-like-sccache",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "func buildDir() string { return sharedPath(\"cargo-build\") }",
+    "new": "func buildDir() string { return filepath.Join(sharedPath(\"cargo-build\"), \"g\", \"018\") }"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL81ACallersSccacheFoldersAreNotTouchedByTheGateAndTheGatesOwnAreNotNumberedGenerations"
+  ],
+  "expect": "holds numbered generation folders like sccache's",
+  "why": "the gate's own cache folders are numbered g/018 like sccache's, so one cache's folders are read as the other's (L81)."
+ },
+ {
+  "name": "ssot2-diagnostics-l212-key-ignores-the-commits-files",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\tinputs := ids[strings.Join(reads, \"\\x00\")]\n\t\t\tk := cacheKey(",
+    "new": "\t\t\tinputs := [][2]string(nil)\n\t\t\tk := cacheKey("
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL212AFailedNativeCompileKeepsItsBoundedDiagnosticsAndALaterGreenCommitDoesNotClearIt"
+  ],
+  "expect": "not one job | a later green commit cleared or explained the failed one",
+  "why": "a step's key no longer depends on the commit's files, so another commit's green run answers for a commit that fails (L212)."
+ },
+ {
+  "name": "ssot2-b-lock-no-deps-accepted",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\t\tif cargoMeta.MatchString(cmd) && (strings.ContainsAny(cmd, \"&|;\\r\\n\") || strings.Contains(cmd, \"--no-deps\") || !frozen) {",
+    "new": "\t\t\tif cargoMeta.MatchString(cmd) && (strings.ContainsAny(cmd, \"&|;\\r\\n\") || !frozen) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL200TwelveLockChecksThatSkipResolutionAreRefusedAndTheResolvingOnesRun"
+  ],
+  "expect": "the standard said 0",
+  "why": "A lock check that runs cargo metadata --no-deps (metadata without dependency resolution) is admitted again (L200)."
+ },
+ {
+  "name": "ssot2-b-setup-no-reads-keys-on-nothing",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tif raw == nil {\n\t\treturn []string{\".\"}\n\t}\n\tlist, ok := raw.([]any)",
+    "new": "\tif raw == nil {\n\t\treturn []string{}\n\t}\n\tlist, ok := raw.([]any)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL138ASetupStepWithNoDeclaredReadsRunsAgainOnAnyChangeAndOneWithReadsDoesNot"
+  ],
+  "expect": "no reads means the whole repository",
+  "why": "A setup step that omits its reads is no longer read as the whole repository, so an omission lets a stale setup stand (L138)."
+ },
+ {
+  "name": "ssot2-b-step-reads-ignored",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\treadsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }",
+    "new": "\treadsOf := func(s Step) []string { return ws.Reads }"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL138AFrontendEditAndARustEditInvalidateExactlyWhatDeclaresThem"
+  ],
+  "expect": "after a frontend edit",
+  "why": "A step's own reads are ignored, so a frontend edit reruns the independent Cargo compile (L138)."
+ },
+ {
+  "name": "ssot2-b-interrupted-install-taken-as-done",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tif code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second))); !ok || code != 0 {",
+    "new": "\tif code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second))); false && (!ok || code != 0) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL193AnInterruptedInstallationIsRecoveredByExactlyOneInstallerUnderTheLock"
+  ],
+  "expect": "an interrupted installation was taken as done",
+  "why": "A toolchain installation that was killed part way is recorded as installed, so the machine is left without its toolchain and nothing installs it again (L193)."
+ },
+ {
+  "name": "ssot2-b-installer-does-not-recheck-under-the-lock",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tdefer lock.release()\n\tif installed() {\n\t\treturn nil\n\t}\n\tvar allowed []string",
+    "new": "\tdefer lock.release()\n\tvar allowed []string"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL193AnInterruptedInstallationIsRecoveredByExactlyOneInstallerUnderTheLock"
+  ],
+  "expect": "rustup was asked to install",
+  "why": "Two consumers that waited for the lock each install the toolchain in turn instead of the second finding it done (L193)."
+ },
+ {
+  "name": "ssot2-b-script-run-profile-not-held",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tif parts[0] == \"release\" || (len(parts) > 1 && parts[1] == \"release\") {",
+    "new": "\tif true || parts[0] == \"release\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL175ANodeWrappedCargoIsAdmittedAndHeldToTheReleaseProfileEvenWhenTheScriptSwallowsTheRefusal"
+  ],
+  "expect": "the dev profile through the script was not refused",
+  "why": "A Cargo run from a Node script can build the dev profile because the compiler stand-in no longer holds it to the release rule (L175)."
+ },
+ {
+  "name": "ssot2-native-a-l59-step-log-keeps-no-tool-output",
+  "file": "run.go",
+  "changes": [
+   {
+    "old": "\tc.Stdout, c.Stderr = out, out\n\ttree := ownTree(c)",
+    "new": "\tc.Stdout, c.Stderr = nil, nil\n\ttree := ownTree(c)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL59TheHostBuildsForItsOwnTargetWithItsOwnToolVersionsAndSaysSo"
+  ],
+  "expect": "the step's rustc is not the host's",
+  "why": "A step's log keeps only the command line and none of what the host's tools said, so the tool versions and the process evidence of a native run are gone (L59)."
+ },
+ {
+  "name": "status-reads-every-past-result",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\tfor _, id := range lastN(namesIn(p(\"jobs\"), \"\"), 5) {",
+    "new": "\tfor _, id := range lastN(namesIn(p(\"jobs\"), \"\"), 1000000) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL20L100AStatusAndANewRequestNeverReadThePastResultsOfAGateWithAThousandOfThem"
+  ],
+  "expect": "gate status --json did not answer",
+  "why": "gate status reads every past job result, as the broker read every receipt (L20, L100): a busy gate is then not observable"
+ },
+ {
+  "name": "state-replacement-exposes-an-empty-record",
+  "file": "util.go",
+  "changes": [
+   {
+    "old": "\terr := settled(func() error { return replaceFile(tmp, path) })",
+    "new": "\tif strings.Contains(filepath.ToSlash(path), \"/state/running/\") {\n\t\t_ = os.WriteFile(path, nil, 0o644)\n\t\ttime.Sleep(40 * time.Millisecond)\n\t}\n\terr := settled(func() error { return replaceFile(tmp, path) })"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL214TheGatesOwnReadersOverlapTheRunnersReplacementOfItsRecordWithoutARefusedWriteOrAnUnknownJob"
+  ],
+  "expect": "read as unknown or unreadable while the runner replaced its record",
+  "why": "a record is replaced by emptying it first, so a reader that overlaps the replacement reads a live job as unreadable (L114, L214)"
+ },
+ {
+  "name": "waiter-for-trim-ignores-cancel",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tif cancelAsked() || endOnStop && stopping.Load() {",
+    "new": "\t\tif endOnStop && stopping.Load() {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL203ARealTrimRunningWhileARequestWaitsIsStoppedByCancelAndTheNextRequestRuns"
+  ],
+  "expect": "was not released by cancel",
+  "why": "a job waiting for a lock that gate trim holds is not released by cancel, so it stays blocked until trim ends (L203)"
+ },
+ {
+  "name": "go-only-module-demands-a-class-b-step",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif len(b) == 0 && item[\"kind\"] != \"go\" && item[\"kind\"] != \"node\" {",
+    "new": "\t\tif len(b) == 0 && item[\"kind\"] != \"node\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInstalledGateIsLeftIntact"
+  ],
+  "expect": "the candidate on a Go-only module",
+  "why": "L1/L99/L178: the candidate's own parser demands a Class B step of a Go-only module, as the installed parser that blocked its own replacement did"
+ },
+ {
+  "name": "native-stand-ins-of-two-homes-start-each-other-e2e",
+  "file": "native.go",
+  "changes": [
+   {
+    "old": "\t\t\tif st, err := os.Stat(candidate); err == nil && !st.IsDir() && (me == nil || !os.SameFile(me, st)) && !isFile(standins) {",
+    "new": "\t\t\tif st, err := os.Stat(candidate); err == nil && !st.IsDir() && (me == nil || !os.SameFile(me, st)) && (true || !isFile(standins)) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL147TwoHomesStandInsReachTheSelectedRealToolExactlyOnceAndNeverEachOther"
+  ],
+  "expect": "cmake --version through",
+  "why": "a home's native stand-in takes another home's stand-in for the real tool, so two homes on one PATH start each other without end"
+ },
+ {
+  "name": "standin-does-not-read-a-response-file-e2e",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t\tif name, ok := strings.CutPrefix(a, \"@\"); ok && isFile(name) {",
+    "new": "\t\tif name, ok := strings.CutPrefix(a, \"@\"); ok && isFile(name) && false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL153AnOffPolicyArgumentInsideAResponseFileIsRefusedWithItsOwnReason"
+  ],
+  "expect": "a response file that writes outside the gate's folders",
+  "why": "the stand-in passes on a response file without reading it, so what the file holds escapes the step list's rules"
+ },
+ {
+  "name": "standin-runs-a-response-file-as-a-program-e2e",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tif line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], \"-\") || strings.HasPrefix(args[0], \"@\")) {",
+    "new": "\tif line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], \"-\")) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL153ARustdocLineLongerThanTheOSTakesReachesTheRealRustdocAsAResponseFileWithEveryArgument"
+  ],
+  "expect": "the doctest that exists only with the whole long line",
+  "why": "a rustdoc line past the OS limit arrives as @argfile and the stand-in runs it as a program, as on the Dell"
+ },
+ {
+  "name": "workspace-reads-outside-its-folder-ignored-e2e",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\treadsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }",
+    "new": "\treadsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, []string{cleanOrDot(ws.Dir)}) }"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL157ADependencyAmongTheReadsInvalidatesOnlyTheWorkspaceThatReadsIt"
+  ],
+  "expect": "a change in libs/shared must run only the workspace that reads it again",
+  "why": "a path dependency declared in a workspace's reads is left out of its key, so a change to it invalidates nothing"
+ },
+ {
+  "name": "workspace-reads-everything-e2e",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\treadsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }",
+    "new": "\treadsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, []string{\".\"}) }"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL157ADependencyAmongTheReadsInvalidatesOnlyTheWorkspaceThatReadsIt"
+  ],
+  "expect": "a change in libs/shared must run only the workspace that reads it again",
+  "why": "every workspace is keyed on the whole repository, so a change to one dependency invalidates unrelated work"
+ },
+ {
+  "name": "setup-product-trusted-by-size-and-time-e2e",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\tif value = fileDigest(path); value == \"\" {",
+    "new": "\t\t\tif value = fmt.Sprint(info.Size()); value == \"\" {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL164AProductOfASetupWithNoOutputsChangedInContentKeepingItsMarkerRunsTheSetupAndItsStepsAgain"
+  ],
+  "expect": "a product changed in content, its marker kept",
+  "why": "a setup product with no declared outputs is known by its size, so a same-size change of content is taken as the product that was made"
+ },
+ {
+  "name": "standard-lets-a-build-script-download-e2e",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\tif fetches.MatchString(text) {",
+    "new": "\t\t\t\t\tif false && fetches.MatchString(text) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL162ABuildScriptThatDownloadsOrWritesIntoTheSourceBreaksRuleB2Alone"
+  ],
+  "expect": "a build script that runs curl",
+  "why": "the standard stops naming a build script that downloads"
+ },
+ {
+  "name": "standard-lets-a-build-script-write-into-the-source-e2e",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\tif writesFiles.MatchString(text) && !strings.Contains(text, \"OUT_DIR\") {",
+    "new": "\t\t\t\t\tif false && writesFiles.MatchString(text) && !strings.Contains(text, \"OUT_DIR\") {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL162ABuildScriptThatDownloadsOrWritesIntoTheSourceBreaksRuleB2Alone"
+  ],
+  "expect": "a build script that writes into the source",
+  "why": "the standard stops naming a build script that writes into the source"
+ },
+ {
+  "name": "a-later-step-rewriting-an-output-keeps-the-earlier-record-e2e",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\t\t\t\t\tdelete(last, other.Name)",
+    "new": "\t\t\t\t\t\t\t\t_ = other"
+   },
+   {
+    "old": "\t\t\t\t\t\tdelete(last, was) // a file another step made, rewritten here: that step's build is gone",
+    "new": "\t\t\t\t\t\t_ = was // a file another step made, rewritten here: that step's build is gone"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord"
+  ],
+  "expect": "the same request again",
+  "why": "a later step rewrites an earlier step's recorded product (same size, other content) and the earlier step's record stays, so the build is reused over the other step's file"
+ },
+ {
+  "name": "trim-leaves-an-idle-repositorys-sync-record-e2e",
+  "file": "trim.go",
+  "changes": [
+   {
+    "old": "\t\t\tfor _, part := range []string{\"src\", \"index\", \"setup\", \"audit\", \"sync.json\"} {",
+    "new": "\t\t\tfor _, part := range []string{\"src\", \"index\", \"setup\", \"audit\"} {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL195ACheckoutAndItsControlFilesGoOnlyWhenTheRepositoryIsIdleAndStayWhileItsOutputExpires"
+  ],
+  "expect": "trim left sync.json of a repository idle for a month",
+  "why": "the trim of an idle repository leaves its control file behind"
+ },
+ {
+  "name": "trim-takes-a-recently-used-checkout-e2e",
+  "file": "trim.go",
+  "changes": [
+   {
+    "old": "\t\tif src := filepath.Join(repo, \"src\"); len(in(filepath.Join(repo, \"out\"))) == 0 && exists(src) && older(repo) && older(src) {",
+    "new": "\t\tif src := filepath.Join(repo, \"src\"); len(in(filepath.Join(repo, \"out\"))) == 0 && exists(src) && older(repo) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL195ACheckoutAndItsControlFilesGoOnlyWhenTheRepositoryIsIdleAndStayWhileItsOutputExpires"
+  ],
+  "expect": "a recently used checkout lost",
+  "why": "expiry of a repository's outputs evicts the live shared checkout that was just used"
+ },
+ {
+  "name": "toolchain-install-lock-is-each-homes-own-e2e",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tlock := &OsLock{path: filepath.Join(root, \".rustright-install.lock\")}",
+    "new": "\tlock := &OsLock{path: filepath.Join(home(), \".rustright-install.lock\")}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL150AnInstallationCutShortIsRecoveredOnceUnderTheLockAndNoStepInstallsOne"
+  ],
+  "expect": "while the first install was under way rustup was allowed to install",
+  "why": "two homes of one machine each take their own install lock, so two checks install the same pin at once"
+ },
+ {
+  "name": "a-running-step-is-not-held-to-the-requests-deadline-e2e",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tlimit = min(limit, d-now())",
+    "new": "\t\tlimit = min(limit, d-now()+3600)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL177ARunningStepIsEndedAtTheRequestsHorizonAndNothingIsLeftBehind"
+  ],
+  "expect": "never had a result",
+  "why": "a step is allowed to run past the request's one horizon"
+ },
+ {
+  "name": "a-job-is-removed-from-the-queue-before-it-is-running-e2e",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tif writeJSON(runningFile(jobID), state) != nil {\n\t\treturn false\n\t} else if !remove(path) {\n\t\tremove(runningFile(jobID))\n\t\treturn false\n\t}\n\treturn true",
+    "new": "\tif !remove(path) {\n\t\treturn false\n\t} else if writeJSON(runningFile(jobID), state) != nil {\n\t\treturn false\n\t}\n\treturn true"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL179AJobWhoseHandoffCannotBeCompletedIsStillQueuedAndNeverUnknown"
+  ],
+  "expect": "the accepted job was reported",
+  "why": "a job leaves the queue before its running record exists, so an accepted ID is for a moment (or for good, when the write fails) in no lane"
+ },
+ {
+  "name": "annexb-lr19n1-version-query-is-a-compile",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\treturn crate, !probe || (crate != \"\" && crate != \"___\")",
+    "new": "\t_ = probe\n\treturn crate, true"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N1AVersionQueryIsNeverAWorkloadAndTakesNoLane"
+  ],
+  "expect": "the compiler stand-in asked",
+  "why": "a compiler version question outside a lease is refused as a compile, the probe's version query taking the workload path again"
+ },
+ {
+  "name": "annexb-lr19n1-callers-label-in-the-cache-key",
+  "file": "cache.go",
+  "changes": [
+   {
+    "old": "import (\n\t\"sort\"\n\t\"strings\"\n)",
+    "new": "import (\n\t\"os\"\n\t\"sort\"\n\t\"strings\"\n)"
+   },
+   {
+    "old": "\t\tID     string      `json:\"id\"`\n\t\tCmd    string      `json:\"cmd\"`\n\t\tInputs [][2]string `json:\"inputs\"`\n\t\tExtra  any         `json:\"extra\"`\n\t}{schema, kind, ident, cmd,",
+    "new": "\t\tID     string      `json:\"id\"`\n\t\tCmd    string      `json:\"cmd\"`\n\t\tInputs [][2]string `json:\"inputs\"`\n\t\tExtra  any         `json:\"extra\"`\n\t}{schema, kind, ident + os.Getenv(\"GATE_BROKER_LABEL\"), cmd,"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N1TheCallersLabelAndTheRequestIdAreNoPartOfAnyKey"
+  ],
+  "expect": "was not answered entirely from the store",
+  "why": "a unique broker correlation label enters every row's cache key, so a changed label misses every stored pass"
+ },
+ {
+  "name": "annexb-lr19n2-absent-row-does-not-say-why",
+  "file": "cache.go",
+  "changes": [
+   {
+    "old": "\treturn \"no pass stored for these inputs\"\n}",
+    "new": "\treturn \"\"\n}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N2OneAbsentResultNamesItsRowAndOnlyThatRowRuns"
+  ],
+  "expect": "the row that ran does not name itself and why",
+  "why": "a row whose stored result is absent runs again without saying which row it is or why"
+ },
+ {
+  "name": "annexb-lr19n2-audit-compares-counts-not-names",
+  "file": "audit.go",
+  "changes": [
+   {
+    "old": "\tprefix := either(wsDir != \"\" && wsDir != \".\", wsDir+\"/\", \"\")\n\tnames := map[string]bool{}",
+    "new": "\tif len(seen.compiled) == len(dirtyFolders) {\n\t\treturn []M{}\n\t}\n\tprefix := either(wsDir != \"\" && wsDir != \".\", wsDir+\"/\", \"\")\n\tnames := map[string]bool{}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N2AnEqualCountOfRecompiledCratesWithTheWrongIdentityIsNamed"
+  ],
+  "expect": "equal count, wrong identity",
+  "why": "the rebuild audit judges the recompiled group by its size, so a different crate recompiled in place of the accounted one is not seen"
+ },
+ {
+  "name": "annexb-lr19n6-leaf-edit-rewrites-every-file",
+  "file": "commit.go",
+  "changes": [
+   {
+    "old": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)",
+    "new": "\trewritten, known = copyDiffers(repo, sha, dest, indexFile, false)\n\tif known && filepath.Base(indexFile) == \"index\" && strings.TrimSpace(readText(filepath.Join(dest, \".git\", \"HEAD\"))) != sha {\n\t\tif err := os.Remove(indexFile); err != nil {\n\t\t\treturn nil, false, err\n\t\t}\n\t\tknown = false\n\t}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N6ALeafEditRecompilesTheLeafAndNoUnrelatedCrate"
+  ],
+  "expect": "the leaf edited: compiled",
+  "why": "every file of the build copy is rewritten for a one-file edit, so unrelated crates are in the recompiled group"
+ },
+ {
+  "name": "annexb-lr19n4-competing-gate-service-not-refused",
+  "file": "service.go",
+  "changes": [
+   {
+    "old": "\tif !acquireSoon(lock) {\n\t\teprint(\"The gate service is already running on this machine.\")",
+    "new": "\tif !acquireSoon(lock) && false {\n\t\teprint(\"The gate service is already running on this machine.\")"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N4ACompetingGateIsRefusedAndTheLiveOwnerKeepsItsJob"
+  ],
+  "expect": "a competing gate serve was not refused",
+  "why": "a second gate service starts beside the live owner instead of being refused"
+ },
+ {
+  "name": "annexb-lr19n4-failed-steps-descendants-left-running",
+  "file": "run.go",
+  "changes": [
+   {
+    "old": "\t// End any remaining children on completion, cancellation or timeout.\n\ttree.endAll(c, finished)\n\tif !finished {",
+    "new": "\t// End any remaining children on completion, cancellation or timeout.\n\tif c.ProcessState == nil || c.ProcessState.ExitCode() == 0 {\n\t\ttree.endAll(c, finished)\n\t}\n\tif !finished {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N4AFailedJobWithADescendantKeepsItsFailureAfterTheDescendantEndsAndARetry"
+  ],
+  "expect": "of the failed step was left running",
+  "why": "what a failing step started is not ended, so the tree's end is a late event after the failure was recorded"
+ },
+ {
+  "name": "annexb-lr19n4-subfolder-taken-for-the-repository",
+  "file": "commit.go",
+  "changes": [
+   {
+    "old": "\treturn filepath.Abs(filepath.FromSlash(out))\n}\n\nfunc headOf",
+    "new": "\t_ = out\n\treturn filepath.Abs(path)\n}\n\nfunc headOf"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR19N4ARequestFromAFolderInsideTheRepositoryMeansTheRepository"
+  ],
+  "expect": "a folder inside the repository was taken for another repository",
+  "why": "a request made from a folder inside the repository names that folder as the repository, so it is a different repository from the broker's"
+ },
+ {
+  "name": "r2-l131-same-identity-other-path-allowed",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tif exists(was) {\n\t\t\treturn false, fmt.Sprintf(\"local-identity: %s is built from %s and from %s;",
+    "new": "\t\tif false && exists(was) {\n\t\t\treturn false, fmt.Sprintf(\"local-identity: %s is built from %s and from %s;"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL131AReleaseProfileVerificationOfTheUnpackedPackageCompilesOnlyItsOwnUnit"
+  ],
+  "expect": "the verification of the same package identity from another path",
+  "why": "a second compile of the same package identity from another source path (a release-profile verification of the unpacked package) is allowed again and compiles the package a second time"
+ },
+ {
+  "name": "r2-l95-stored-pass-never-reused",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\tpassed := cacheGet(k)",
+    "new": "\t\t\tpassed := false && cacheGet(k)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL95UnchangedInputsAreReusedByARealCargoBuild"
+  ],
+  "expect": "was not answered from what is stored",
+  "why": "a stored step pass is never reused, so an unchanged commit builds again"
+ },
+ {
+  "name": "r2-l95-inputs-not-in-the-key",
+  "file": "cache.go",
+  "changes": [
+   {
+    "old": "\t}{schema, kind, ident, cmd, sortedPairs(inputs), extra})",
+    "new": "\t}{schema, kind, ident, cmd, nil, extra})"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL95AChangedInputInvalidatesExactlyWhatItReachesInARealCargoBuild"
+  ],
+  "expect": "the edit to core_lib compiled",
+  "why": "a changed input no longer changes the key, so a stale pass answers an edited crate"
+ },
+ {
+  "name": "r2-l67-a-job-compiles-what-another-job-compiled",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\"GATE_HOME\", home(), \"CARGO_TERM_COLOR\", \"never\").with(goEnv(jobs)...)",
+    "new": "\t\t\"GATE_HOME\", home(), \"CARGO_TERM_COLOR\", \"never\", \"RUSTFLAGS\", \"--cfg job_\"+wsID).with(goEnv(jobs)...)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL67ThirtyTwoOneCrateJobsOfARepositoryAllFinishInsideTheirTimeAndCompileEachUnitOnce"
+  ],
+  "expect": "the shared crate must be compiled once",
+  "why": "every job of a repository compiles the units it shares with the others again (each has its own compiler flags), so thirty-two jobs do thirty-two compiles of the shared crate"
+ },
+ {
+  "name": "r2-l67-queue-time-not-accounted",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\tif now()-started+waiting+seconds > stepTimeoutS {",
+    "new": "\t\tif false && now()-started+waiting+seconds > stepTimeoutS {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL67AThirtyTwoJobRequestThatCannotFitTheHourIsRefusedWholeAndOneThatFitsRuns"
+  ],
+  "expect": "thirty-two jobs of 120 s each",
+  "why": "a request of jobs that cannot finish inside the hour is queued whole and its jobs are cut by the deadline later instead of being refused when asked"
+ },
+ {
+  "name": "r2-l94-old-key-scheme-still-answers",
+  "file": "cache.go",
+  "changes": [
+   {
+    "old": "\tif kind == \"check\" || kind == \"files\" || kind == \"blueprint\" || kind == \"setup\" || kind == \"test\" {",
+    "new": "\tif false && (kind == \"check\" || kind == \"files\" || kind == \"blueprint\" || kind == \"setup\" || kind == \"test\") {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL94AStoreMadeUnderAnyEarlierKeySchemeIsASafeMissForChecksAndStepsAlike"
+  ],
+  "expect": "the old store was trusted where its keys do not match",
+  "why": "the checks keep the previous key scheme, so a store written under it still answers them: an old pass is trusted where the meaning of a stored pass changed"
+ },
+ {
+  "name": "r2-l71-generated-plans-compile-their-own-copy",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\"GATE_HOME\", home(), \"CARGO_TERM_COLOR\", \"never\").with(goEnv(jobs)...)",
+    "new": "\t\t\"GATE_HOME\", home(), \"CARGO_TERM_COLOR\", \"never\", \"RUSTFLAGS\", \"-C metadata=job_\"+wsID).with(goEnv(jobs)...)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL71TheGeneratedPlansOfAnAppAndOfPackagesCompileTheCrateTheyShareOnce"
+  ],
+  "expect": "compiled by the generated plans of an app",
+  "why": "each plan of an app or a package compiles the units it shares with the others again, as the app runs did when only the unit lists were batched"
+ },
+ {
+  "name": "native-b2-l149-cargo-made-file-run-as-program",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\tif line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], \"-\") || strings.HasPrefix(args[0], \"@\")) {",
+    "new": "\tif line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], \"-\")) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL149ARealCargoResponseFileIsReadAndHeldToTheRules"
+  ],
+  "expect": "documentation by way of Cargo's response file: 1 fail",
+  "why": "Cargo's own response file for a long rustdoc line is taken for a program name again (the Dell, 11 December), so documentation that needs rustdoc fails."
+ },
+ {
+  "name": "native-b2-l149-cargo-made-file-unread-for-the-rules",
+  "file": "standin.go",
+  "changes": [
+   {
+    "old": "\t\tif name, ok := strings.CutPrefix(a, \"@\"); ok && isFile(name) {",
+    "new": "\t\tif name, ok := strings.CutPrefix(a, \"@\"); ok && isFile(name) && false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL149ARealCargoResponseFileIsReadAndHeldToTheRules"
+  ],
+  "expect": "a profile the gate never builds: 1 fail",
+  "why": "What Cargo's response file holds is not read, so a compile it names is passed on unjudged."
+ },
+ {
+  "name": "native-b2-l167-a-path-dependency-is-said-twice",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tvisit(target) // and the crate is then held to the reads as every crate is",
+    "new": "\t\t\t\tvisit(target) // and the crate is then held to the reads as every crate is\n\t\t\t\tif !coveredBy(target, reads) {\n\t\t\t\t\tsay(\"S1\", \"workspace %s: %s/Cargo.toml reads %s, and the workspace's 'reads' do not name it\", ws.ID, crate, target)\n\t\t\t\t}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL167EachStandardRuleSaysItsOwnFindingsForItsOwnFaultAndNothingElse"
+  ],
+  "expect": "a path dependency the workspace's reads do not name: exit 1",
+  "why": "Two standard findings say the same fault (the path dependency outside the reads), so removing either one would leave the other failing the test: the overlap of 11 December (6c5350f)."
+ },
+ {
+  "name": "ssot2-ci-hosted-cache-paths-name-the-retired-unit-folder",
+  "file": "shared.go",
+  "changes": [
+   {
+    "old": "\t\t\"home\": home(), \"build_dir\": buildDir(), \"shared_root\": sharedPath(),",
+    "new": "\t\t\"home\": home(), \"build_dir\": p(\"cargo-build-retired\"), \"shared_root\": sharedPath(),"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL133L135L136L142L189CacheSavedOnOneRunnerIsReusedByCompilerStartsOnTheNext"
+  ],
+  "expect": "after restoring A",
+  "why": "The cache paths name a retired layout, so the snapshot one runner saves brings bytes but not the shared compiled units and the next runner compiles the registry crate again (L133, L135, L136, L142, L189)."
+ },
+ {
+  "name": "ssot2-ci-go-cache-private-to-each-runner",
+  "file": "goqa.go",
+  "changes": [
+   {
+    "old": "\t\t\tbase[key] = value\n",
+    "new": "\t\t\tbase[key] = filepath.Join(src, \".private-\"+key)\n"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL144GoCacheSavedByItsOwnPathIsReusedByTheNextRunnersGoWork"
+  ],
+  "expect": "did not use the cache it was given",
+  "why": "Go QA gets a build cache of its own that is removed with the request, so no Go cache can be saved on one runner and reused on the next (L144)."
+ },
+ {
+  "name": "ssot2-a-list-without-standard-check-is-admitted",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\tif std == nil {\n\t\treturn &ConfigError{[]string{`the step list has no standard check:",
+    "new": "\tif std == nil {\n\t\tcfg.Checks = append([]Check{{ID: \"standard\", Standard: true}}, cfg.Checks...)\n\t\tstd = &cfg.Checks[0]\n\t}\n\tif false {\n\t\treturn &ConfigError{[]string{`the step list has no standard check:"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL6AWrongFlagAndAStaleGeneratedStepListAreEachRefusedBeforeAnyWork"
+  ],
+  "expect": "a generated list that lost its standard check, asked --to",
+  "why": "a stale generated step list that lost its standard check is admitted and runs instead of being refused at the door"
+ },
+ {
+  "name": "ssot2-l24-broker-starts-a-job-beside-a-running-one",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tif len(running) > 0 || busy[\"\"] != \"\" {\n\t\treturn \"\"",
+    "new": "\tif busy[\"\"] != \"\" {\n\t\treturn \"\""
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL24TheCommandsOfOneWorkspaceAskedForAtOnceNeverRunSideBySide"
+  ],
+  "expect": "of one workspace ran at the same time",
+  "why": "L24: the broker sends a second command of a workspace while the first is still running, and the two compile side by side on one output folder."
+ },
+ {
+  "name": "ssot2-l119-bundle-link-compared-as-a-file",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\tif link, err := os.Readlink(path); err == nil { // as fileEvidence read it: Cargo links folders it makes\n\t\t\t\tif \"link to \"+link == stamp {",
+    "new": "\t\t\tif link, err := os.Readlink(path); false && err == nil { // as fileEvidence read it: Cargo links folders it makes\n\t\t\t\tif \"link to \"+link == stamp {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild"
+  ],
+  "expect": "the same request again ran something",
+  "why": "L119: the debug bundle link Cargo makes beside the binaries (.dSYM on macOS) is read back as a file, so an identical repeat finds the target changed and runs the build again."
+ },
+ {
+  "name": "ssot2-l139-tauri-build-from-a-test-compiles-in-the-test-lane",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tdelete(testEnv, \"GATE_LEASE\")",
+    "new": "\t\t_ = testEnv"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL139ARustTestThatRunsTheTauriBuildIsRefusedOutsideTheCompileLane"
+  ],
+  "expect": "was not refused in the test lane",
+  "why": "L139: a Rust test that runs the Tauri build is given the compile lane's lease, so the app is rebuilt outside the compile lane."
+ },
+ {
+  "name": "ssot2-l128-each-app-gets-an-intermediate-folder-of-its-own",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "func buildDir() string { return sharedPath(\"cargo-build\") }",
+    "new": "func buildDir() string { return p(\"cargo-build\") }"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL128TwoAppsOnOneMachineShareOneIntermediateFolderAndTheSecondReusesTheCommonCrate"
+  ],
+  "expect": "the intermediate folder is counted more than once",
+  "why": "L128: every app (gate home) gets an intermediate folder of its own, so the crates they have in common are compiled once for each."
+ },
+ {
+  "name": "ssot2-l134-a-changed-root-profile-is-not-refused",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\t\t} else if len(own) > 0 {\n\t\t\t\tsay(\"P1\"",
+    "new": "\t\t\t} else if false && len(own) > 0 {\n\t\t\t\tsay(\"P1\""
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL134OnlyAProfileInACargoRootCountsAndTheStandardRefusesItByName"
+  ],
+  "expect": "a profile changed in the Cargo root",
+  "why": "L134: a release profile that differs from the intended one in a Cargo root is let through the pinned standard."
+ },
+ {
+  "name": "ssot2-l137-a-workspace-may-read-the-whole-repository",
+  "file": "standard/main.go",
+  "changes": [
+   {
+    "old": "\t\tif !namesWhatItReads(ws.Reads) {\n\t\t\tsay(\"S1\", \"workspace %s",
+    "new": "\t\tif false && !namesWhatItReads(ws.Reads) {\n\t\t\tsay(\"S1\", \"workspace %s"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL137EveryWorkspaceReadingTheWholeRepositoryIsRefusedAndNarrowReadsKeepTheOthersWork"
+  ],
+  "expect": "every workspace reading the whole repository",
+  "why": "L137: workspaces that declare the whole repository as their read pass the standard, so an unrelated edit invalidates all their work."
+ },
+ {
+  "name": "ssot2-l115-queue-file-removed-before-the-running-file-is-written",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tif writeJSON(runningFile(jobID), state) != nil {\n\t\treturn false\n\t} else if !remove(path) {\n\t\tremove(runningFile(jobID))\n\t\treturn false\n\t}\n\treturn true",
+    "new": "\tif !remove(path) {\n\t\treturn false\n\t} else if writeJSON(runningFile(jobID), state) != nil {\n\t\treturn false\n\t}\n\treturn true"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL115AQueuedJobStaysQueuedWhileItsRunningFileCannotBeWritten"
+  ],
+  "expect": "the job id returned at the request does not read as queued",
+  "why": "L115: a job is taken out of the queue before the file that says it is running is written, so a failed write leaves a started job with no durable location record."
+ },
+ {
+  "name": "ssot2-l115-started-job-in-no-lane-reads-unknown",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\tif state[\"status\"] == \"unknown\" && isDir(p(\"jobs\", jobID)) {",
+    "new": "\tif false && state[\"status\"] == \"unknown\" && isDir(p(\"jobs\", jobID)) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL115AStartedJobInNoLaneIsReadAsRunningNeverUnknown"
+  ],
+  "expect": "a started job that is in no lane and has no result yet reads",
+  "why": "L115: a started job that no lane file locates is reported unknown."
+ },
+ {
+  "name": "ssot2-l53-result-names-the-commit-head-is-at-when-the-job-ends",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\tfor _, f := range []string{\"repo\", \"commit\", \"workspace\", \"to\"} {\n\t\tresult[f] = job[f]\n\t}",
+    "new": "\tfor _, f := range []string{\"repo\", \"commit\", \"workspace\", \"to\"} {\n\t\tresult[f] = job[f]\n\t}\n\tif head, err := resolveRev(str(job, \"repo\"), \"HEAD\"); err == nil {\n\t\tresult[\"commit\"] = head\n\t}"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL53ACheckoutThatMovesDuringARunIsNotAdmittedAsTheCommitAsked"
+  ],
+  "expect": "the job for the commit asked, with HEAD moved",
+  "why": "L53: the result is filed under the commit the developer's checkout is at when the job ends, not the commit that was asked for, so a checkout moved during the run is admitted as the commit asked."
+ },
+ {
+  "name": "annex-a-mode-compared-backwards",
+  "file": "commit.go",
+  "changes": [
+   {
+    "old": "\t\t(runtime.GOOS != \"windows\" && (info.Mode()&0o111 != 0) != (entry[2] == \"100755\")) {",
+    "new": "\t\t(runtime.GOOS != \"windows\" && (info.Mode()&0o111 != 0) == (entry[2] == \"100755\")) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR103AWorkingFileWhoseModeDiffersFromTheCommittedModeIsNotAnEditOfTheCommit"
+  ],
+  "expect": "a step that rewrites a file with the bytes the commit has",
+  "why": "LR10-3: the gate takes a file whose mode agrees with the commit as a different tree, so a rewrite of the same bytes is named an edit of the commit (the Windows 'wrong tree' report, here made on a host that sees modes)."
+ },
+ {
+  "name": "annex-a-mode-not-compared",
+  "file": "commit.go",
+  "changes": [
+   {
+    "old": "\t\t(runtime.GOOS != \"windows\" && (info.Mode()&0o111 != 0) != (entry[2] == \"100755\")) {",
+    "new": "\t\t(runtime.GOOS == \"never\" && (info.Mode()&0o111 != 0) != (entry[2] == \"100755\")) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR103AStepThatOnlyDropsTheExecutableBitEditsTheCommitOnAHostThatSeesModes"
+  ],
+  "expect": "a step that changed the commit",
+  "why": "LR10-3: the committed mode is not part of what the gate compares, so a step that only drops the executable bit is not an edit of the commit."
+ },
+ {
+  "name": "annex-a-identity-not-checked",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\tif str(pong, \"gate_commit\") != gateCommit() || str(pong, \"version\") != version {",
+    "new": "\t\tif false {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR104LR17A3AfterARunnerIsKilledHealthAdmissionARealJobAndTheTrustedIdentityAreSeparateAnswers"
+  ],
+  "expect": "identity: another build of the gate was not refused",
+  "why": "LR10-4/LR17A-3: a healthy service with open admission is taken as the trusted gate, so a request from another build of the gate is scheduled."
+ },
+ {
+  "name": "annex-a-status-reads-the-lock-file-not-the-lock",
+  "file": "cli.go",
+  "changes": [
+   {
+    "old": "\t\tprintJSON(M{\"gate\": alive(\"gate\"), \"broker\": alive(\"broker\"), \"running\": running, \"queued\": queued, \"recent\": recent,",
+    "new": "\t\tprintJSON(M{\"gate\": alive(\"gate\"), \"broker\": exists(p(\"state\", \"broker.lock\")), \"running\": running, \"queued\": queued, \"recent\": recent,"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR17A3ABrokerRestartedWithWorkQueuedReadsDownThenUpAndALaterRequestForAnAbsentCommitDoesNotCloseAdmission"
+  ],
+  "expect": "a killed broker: gate=",
+  "why": "LR17A-3: after the broker is killed status still reads it as up (health healthy while nothing takes the queue)."
+ },
+ {
+  "name": "annex-a-standard-lets-an-unstaged-helper-through",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\t\t} else if !cleared(b) || !cleared(build) || !packaged {",
+    "new": "\t\t} else if false && (!cleared(b) || !cleared(build) || !packaged) {"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR105ACrateThatBundlesAHelperIsLintedAndBuiltForTheHostOnlyAndTheGateRefusesWhatWouldNeedAHelperPerTarget"
+  ],
+  "expect": "was not refused by the standard",
+  "why": "LR10-5: a crate that bundles a helper no step before packaging has is compiled as it is, and the build needs a helper per target triple."
+ },
+ {
+  "name": "annex-a-path-dependency-read-only-inline",
+  "file": "standard/inputs.go",
+  "changes": [
+   {
+    "old": "\tpathValue    = regexp.MustCompile(`\\bpath\\s*=\\s*\"([^\"]+)\"`)",
+    "new": "\tpathValue    = regexp.MustCompile(`\\{\\s*path\\s*=\\s*\"([^\"]+)\"`)"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAnnexLR17A6EverySpellingOfAPathDependencyOutsideTheReadsIsNamedByTheStandard"
+  ],
+  "expect": "spelling(s) of a path dependency the standard does not hold to the reads",
+  "why": "LR17A-6: the reader meets a path dependency spelled in a table of its own (or dotted) and misses it, as the hand-written readers did."
  }
 ]

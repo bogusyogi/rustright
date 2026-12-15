@@ -11,12 +11,14 @@ import urllib.request
 
 from run_consumers import PIN
 
-PATCHES = Path(__file__).resolve().parent / "companion"
-OLD_GATE = "f2d28684787499ff03d26f75350e968aca9c5c74"
+SOURCE = Path(__file__).resolve().parent
+OLD_GATE = "a618e09c3965c090cbc5c98fc36eb9dd88008eae"
 SMOL = "j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ=="
 PINS = (
     ".github/workflows/r22-qualification-proof.yml",
     "infrastructure/rightkit-cli/internal/policy/policy.json",
+    "infrastructure/rightkit-cli/testdata/apps/configs/rust-library/.github/workflows/gate.yml",
+    "infrastructure/rightkit-cli/testdata/apps/tauri-multi/.github/workflows/gate.yml",
     "packages/ci/manifest.mjs",
     "packages/release/gate/gate-pin.mjs",
 )
@@ -28,7 +30,7 @@ def git(root, *args, **env):
 
 
 def prepare(base, dest, tgz=None):
-    candidate = git(PATCHES, "rev-parse", "HEAD")
+    candidate = git(SOURCE, "rev-parse", "HEAD")
     if dest.exists() or git(base, "rev-parse", "HEAD") != PIN:
         raise ValueError("Expected the audited base and a new clone path")
     # RightKit resolves the installed TOML parser relative to the source
@@ -41,8 +43,6 @@ def prepare(base, dest, tgz=None):
     git(dest, "fetch", "--quiet", "--no-tags", "--depth=1", str(base), PIN)
     git(dest, "remote", "add", "origin", "https://github.com/bogusyogi/rightkit.git")
     git(dest, "checkout", "--quiet", "--detach", PIN)
-    for patch in sorted(PATCHES.glob("*.patch")):
-        git(dest, "apply", "--index", str(patch))
     for name in PINS:
         path = dest / name
         data = path.read_bytes()
@@ -55,7 +55,7 @@ def prepare(base, dest, tgz=None):
     for role in ("AUTHOR", "COMMITTER"):
         env[f"GIT_{role}_NAME"] = "RustRight qualification"
         env[f"GIT_{role}_EMAIL"] = "acceptance@invalid.example"
-        env[f"GIT_{role}_DATE"] = git(PATCHES, "show", "-s", "--format=%cI", candidate)
+        env[f"GIT_{role}_DATE"] = git(SOURCE, "show", "-s", "--format=%cI", candidate)
     git(dest, "commit", "-qm", "Bind RightKit qualification to RustRight " + candidate + " (#2382)",
         "-m", "Exercise real generated plans and require installed QA on the exact package bytes.",
         "-m", "Contract: docs/GATE-CONTRACT.md#GC-A27", **env)

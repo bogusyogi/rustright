@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"gate/internal/sourcecheck"
+	"go/build"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,31 @@ func e2eParts(src string, n int) ([][]string, error) {
 // (a'), from the measured run of 3db7eb3a: 326 s and 160 s, under contention, of 2382 s in all).
 var e2eHeavy = []string{"TestSampleQualifiesColdThenTheSameAgainThenSixEdits", "TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce"}
 
-var declaredTests = sourcecheck.DeclaredTests
+// Match the host and build tags used by the ordinary go test command.
+// The separate openfailure run inventories the opt-in findings.
+func declaredTests(pattern string) (map[string]bool, error) {
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, err
+	}
+	tests := map[string]bool{}
+	for _, file := range files {
+		ok, err := build.Default.MatchFile(filepath.Dir(file), filepath.Base(file))
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			names, err := sourcecheck.DeclaredTests(file)
+			if err != nil {
+				return nil, err
+			}
+			for name := range names {
+				tests[name] = true
+			}
+		}
+	}
+	return tests, nil
+}
 
 // e2eDeal deals the tests, but those left out, into n parts by weight.
 func e2eDeal(src string, n int, leave map[string]bool) ([][]string, error) {

@@ -124,9 +124,18 @@ jobs:
           ' "$RUNNER_TEMP"/journeys/run-*/summary.json
       - name: The gate's unit tests (native, the same packages gate.json's build step tests)
         if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard ./internal/...
+        run: cd qualification-gate/src && go test -v -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard ./internal/...
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
+      # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
+      # fetches it first (15 December 2026: macOS had never fetched it, and the test stopped at `cargo generate-lockfile`).
+      - name: Fetch the registry crate the real Tauri test builds offline
+        if: ${{ matrix.part == 'tests' && runner.os != 'Windows' }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
+          printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
+          cargo fetch --manifest-path "$d/Cargo.toml"
       - name: This machine's part of the end-to-end tests, with real Cargo
         if: ${{ matrix.part == 'tests' }}
         run: |
@@ -141,7 +150,7 @@ jobs:
             }
             go run -buildvcs=false ./selfcheck verify-e2e-part "$part" < "$RUNNER_TEMP/e2e.jsonl"
           else
-            go test -count=1 -timeout 45m -run "$pattern" ./e2e
+            go test -v -count=1 -timeout 45m -run "$pattern" ./e2e
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ always() && runner.os == 'Linux' && matrix.part == 'tests' }}
@@ -235,7 +244,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: bogusyogi/rightkit
-          ref: a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6
+          ref: 3a48840693eaca413e674cc7c02f2b248411ca57
           path: rightkit
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -279,7 +288,7 @@ jobs:
         working-directory: pair
         run: |
           pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
-            --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --filter @rightkit/onboarding...
+            --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --filter @rightkit/onboarding... --filter @rightkit/lint...
       - name: Run the complete acceptance coordinator on the matched pair
         env:
           SSOT_REPORT_TOKEN: ${{ secrets.RIGHTKIT_REPORT_TOKEN || github.token }}
@@ -319,6 +328,16 @@ jobs:
             pair.json
             coordinated/summary.txt
             coordinated/results.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run Linux SSOT findings and compare all 292 records
+        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
+        run: node acceptance/run-findings.mjs ../pair .. ../findings
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
+        with:
+          name: ssot-findings-${{ github.run_attempt }}
+          path: findings/
           if-no-files-found: error
           retention-days: 14
   acceptance:

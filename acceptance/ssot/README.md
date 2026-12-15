@@ -19,7 +19,7 @@ The audit reads the original `SSOT.md` at `e7e87f35dd75f991b495caa1420407f3c96ee
 
 ## Prepare the Linux candidate
 
-Use Git, GitHub CLI, Go 1.27.5, Rustup with Rust 1.100.1, rustfmt and clippy, GCC, CMake, pkg-config, zlib development files, Node 26.15.0 and pnpm 12.29.0. Keep at least 5 GiB free throughout compilation. Use a disposable Linux environment with its own build cache. Set `BASE` to a clean RightKit checkout at `a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6` and `PREVIOUS` to a RustRight checkout at `1d8f442e9db05cf57bf74524bd79d9217efefbaa`.
+Use Git, GitHub CLI, Go 1.27.5, Rustup with Rust 1.100.1, rustfmt and clippy, GCC, CMake, pkg-config, zlib development files, Node 26.15.0 and pnpm 12.29.0. Keep at least 5 GiB free throughout compilation. Use a disposable Linux environment with its own build cache. Set `BASE` to a clean RightKit checkout at `3a48840693eaca413e674cc7c02f2b248411ca57` and `PREVIOUS` to a RustRight checkout at `1d8f442e9db05cf57bf74524bd79d9217efefbaa`.
 
 ```bash
 export PYTHONDONTWRITEBYTECODE=1
@@ -34,13 +34,13 @@ python3 consumers/prepare_pair.py "$BASE" "$OUT/pair" > "$OUT/pair.json"
 (
   cd "$OUT/pair"
   pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
-    --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --filter @rightkit/onboarding...
+    --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --filter @rightkit/onboarding... --filter @rightkit/lint...
 )
 pair=$(git -C "$OUT/pair" rev-parse HEAD)
 python3 consumers/prepare_fixture.py "$OUT/pair" "$OUT/fixture" > "$OUT/fixture.json"
 ```
 
-The paired source applies the [companion changes](consumers/companion/) in sorted order and binds every engine pin to `sha`. It leaves `BASE` untouched. The fixture generator checks every Git blob in the canonical CI-only child. Both tools work locally. A new engine commit requires a new pair and fixture, even if only the acceptance code changed.
+The merged RightKit base already includes the [historical companion changes](consumers/companion/). The pairing tool binds all six engine pins to `sha`. It leaves `BASE` untouched. The fixture generator checks every Git blob in the canonical CI-only child. Both tools work locally. A new engine commit requires a new pair and fixture, even if only the acceptance code changed.
 
 ## Exercise the Linux loop
 
