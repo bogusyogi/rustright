@@ -181,7 +181,13 @@ func TestTheProgramSaysMetAndEndsWithNothingWhenRunInTheApp(t *testing.T) {
 func TestACommitWithNoStepListIsNamed(t *testing.T) {
 	a := newApp(t)
 	a.remove("gate.json")
-	a.expect("[S0]", "no gate.json")
+	// OD-03: a Rust repository with committed Cargo.toml + Cargo.lock needs no gate.json;
+	// S0 applies only when neither gate.json, .gate.toml, nor discoverable native manifests exist.
+	a.expect("[]", "no gate.json with native Cargo manifests")
+	for _, lock := range []string{"app/Cargo.lock", "tools/Cargo.lock", "desk/src-tauri/Cargo.lock"} {
+		a.remove(lock)
+	}
+	a.expect("[S0]", "no gate.json and no discoverable native manifests")
 }
 
 func TestTheFloorEntryIsNotHeldToReads(t *testing.T) {

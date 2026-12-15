@@ -1,0 +1,522 @@
+package discover
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// kv is a repository as alternating file names and contents.
+func kv(pairs ...string) map[string]string {
+	files := map[string]string{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		files[pairs[i]] = pairs[i+1]
+	}
+	return files
+}
+
+func repo(files map[string]string) (map[string]bool, func(string) string) {
+	set := map[string]bool{}
+	for name := range files {
+		set[name] = true
+	}
+	return set, func(rel string) string { return files[rel] }
+}
+
+// run discovers a repository and decodes the step list it made.
+func run(t *testing.T, files map[string]string) (doc map[string]any, source string, found bool) {
+	t.Helper()
+	set, read := repo(files)
+	plan, source, found, err := Discover(set, read)
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if found {
+		if err := json.Unmarshal([]byte(plan), &doc); err != nil {
+			t.Fatalf("the plan is not JSON: %v\n%s", err, plan)
+		}
+	}
+	return doc, source, found
+}
+
+func strs(v any) []string {
+	var out []string
+	list, _ := v.([]any)
+	for _, item := range list {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		} else if m, ok := item.(map[string]any); ok {
+			out = append(out, m["cmd"].(string))
+		}
+	}
+	return out
+}
+
+func workspace(t *testing.T, doc map[string]any, id string) map[string]any {
+	t.Helper()
+	for _, w := range doc["workspaces"].([]any) {
+		if m := w.(map[string]any); m["id"] == id {
+			return m
+		}
+	}
+	t.Fatalf("no workspace %q in %v", id, doc["workspaces"])
+	return nil
+}
+
+func checkIDs(doc map[string]any) (ids []string) {
+	for _, c := range doc["checks"].([]any) {
+		ids = append(ids, c.(map[string]any)["id"].(string))
+	}
+	return ids
+}
+
+func checkOf(t *testing.T, doc map[string]any, id string) map[string]any {
+	t.Helper()
+	for _, c := range doc["checks"].([]any) {
+		if m := c.(map[string]any); m["id"] == id {
+			return m
+		}
+	}
+	t.Fatalf("no check %q in %v", id, checkIDs(doc))
+	return nil
+}
+
+func wantIn(t *testing.T, what string, list []string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !slices.Contains(list, w) {
+			t.Errorf("%s lacks %q: %v", what, w, list)
+		}
+	}
+}
+
+func wantOut(t *testing.T, what string, list []string, not ...string) {
+	t.Helper()
+	for _, n := range not {
+		if slices.Contains(list, n) {
+			t.Errorf("%s holds %q: %v", what, n, list)
+		}
+	}
+}
+
+const pkg = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n"
+
+func rustRepo() map[string]string {
+	return kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\n",
+		"Cargo.lock", "# lock\n",
+		"rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n",
+		"core/Cargo.toml", pkg,
+		"core/src/lib.rs", "pub fn f() {}\n",
+		"app/Cargo.toml", pkg+"[dependencies]\ncore = { path = \"../core\" }\n",
+		"app/src/main.rs", "fn main() {}\n",
+		"docs/readme.md", "docs\n")
+}
+
+func TestPureRustWorkspaceNeedsNoGateJSON(t *testing.T) {
+	doc, source, found := run(t, rustRepo())
+	if !found || source != "native-manifests" {
+		t.Fatalf("found=%v source=%q", found, source)
+	}
+	ws := workspace(t, doc, "root")
+	reads := strs(ws["reads"])
+	wantIn(t, "reads", reads, "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app", "core")
+	wantOut(t, "reads", reads, ".", "", "docs")
+	if got := strs(ws["b"]); len(got) != 2 || !strings.Contains(got[0], "clippy") || !strings.Contains(got[1], "--no-run") {
+		t.Errorf("b = %v", got)
+	}
+	if got := strs(ws["build"]); len(got) != 1 || got[0] != "cargo build --workspace --locked --release" {
+		t.Errorf("build = %v", got)
+	}
+	if got := strs(ws["tests"]); len(got) != 1 || !strings.Contains(got[0], "--no-fail-fast") {
+		t.Errorf("tests = %v", got)
+	}
+	if ids := checkIDs(doc); !slices.Equal(ids, []string{"standard", "fmt-root", "lock-root"}) {
+		t.Errorf("checks = %v", ids)
+	}
+	if c := checkOf(t, doc, "standard"); c["standard"] != true || len(c) != 2 {
+		t.Errorf("the standard check is %v", c)
+	}
+	fmtReads, lockReads := strs(checkOf(t, doc, "fmt-root")["reads"]), strs(checkOf(t, doc, "lock-root")["reads"])
+	wantIn(t, "fmt reads", fmtReads, "app", "core", "rust-toolchain.toml")
+	wantOut(t, "fmt reads", fmtReads, "docs", ".")
+	wantIn(t, "lock reads", lockReads, "Cargo.toml", "Cargo.lock", "app/Cargo.toml", "core/Cargo.toml", "rust-toolchain.toml")
+	if cmd := checkOf(t, doc, "lock-root")["cmd"]; cmd != "cargo metadata --locked --offline --format-version 1" {
+		t.Errorf("lock cmd = %v", cmd)
+	}
+}
+
+func TestDeterministic(t *testing.T) {
+	set, read := repo(rustRepo())
+	first, _, _, _ := Discover(set, read)
+	for i := 0; i < 20; i++ {
+		if again, _, _, _ := Discover(set, read); again != first {
+			t.Fatal("two runs on the same files differ")
+		}
+	}
+}
+
+func TestTauriFrontendBelowSrcTauri(t *testing.T) {
+	doc, _, found := run(t, kv(
+		"hub/package.json", `{"scripts":{"build":"vite build"}}`,
+		"hub/pnpm-lock.yaml", "lock\n",
+		"hub/index.html", "<p>\n",
+		"hub/src/main.ts", "\n",
+		"hub/README.md", "\n",
+		"hub/qa/steps.ts", "\n",
+		"hub/src-tauri/Cargo.toml", pkg,
+		"hub/src-tauri/Cargo.lock", "\n",
+		"hub/src-tauri/src/main.rs", "fn main() {}\n",
+		"hub/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"},"bundle":{"resources":["res/*"]}}`,
+		"hub/src-tauri/res/a.txt", "\n"))
+	if !found {
+		t.Fatal("not found")
+	}
+	ws := workspace(t, doc, "hub")
+	if ws["dir"] != "hub/src-tauri" {
+		t.Fatalf("dir = %v", ws["dir"])
+	}
+	setup := ws["setup"].([]any)
+	install, build := setup[0].(map[string]any), setup[1].(map[string]any)
+	if install["cmd"] != "pnpm --dir .. install --frozen-lockfile" || !slices.Equal(strs(install["outputs"]), []string{"../node_modules"}) ||
+		!slices.Equal(strs(install["reads"]), []string{"hub/package.json", "hub/pnpm-lock.yaml"}) {
+		t.Errorf("install = %v", install)
+	}
+	if build["cmd"] != "pnpm --dir .. run build" || !slices.Equal(strs(build["outputs"]), []string{"../dist"}) {
+		t.Errorf("build = %v", build)
+	}
+	frontend := strs(build["reads"])
+	wantIn(t, "frontend reads", frontend, "hub/package.json", "hub/pnpm-lock.yaml", "hub/index.html", "hub/src")
+	wantOut(t, "frontend reads", frontend, "hub/src-tauri", "hub/qa", "hub/README.md")
+	wantIn(t, "reads", strs(ws["reads"]), "hub/src-tauri")
+}
+
+func TestTauriFrontendAtTheWorkspace(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"tauri-app-next/Cargo.toml", "[workspace]\nmembers = [\"src-tauri\"]\n",
+		"tauri-app-next/Cargo.lock", "\n",
+		"tauri-app-next/package.json", `{"scripts":{}}`,
+		"tauri-app-next/pnpm-lock.yaml", "\n",
+		"tauri-app-next/index.html", "\n",
+		"tauri-app-next/vite.config.ts", "\n",
+		"tauri-app-next/src/App.tsx", "\n",
+		"tauri-app-next/src-tauri/Cargo.toml", pkg,
+		"tauri-app-next/src-tauri/src/main.rs", "fn main() {}\n",
+		"tauri-app-next/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
+		"tauri-app-next/qa-e2e/Cargo.toml", pkg,
+		"tauri-app-next/qa-e2e/Cargo.lock", "\n",
+		"tauri-app-next/qa-e2e/src/main.rs", "fn main() {}\n"))
+	ws := workspace(t, doc, "tauri-app-next")
+	setup := ws["setup"].([]any)
+	install, build := setup[0].(map[string]any), setup[1].(map[string]any)
+	if install["cmd"] != "pnpm install --frozen-lockfile" || !slices.Equal(strs(install["outputs"]), []string{"node_modules"}) {
+		t.Errorf("install = %v", install)
+	}
+	if build["cmd"] != "pnpm exec vite build" || !slices.Equal(strs(build["outputs"]), []string{"dist"}) {
+		t.Errorf("build = %v", build)
+	}
+	wantIn(t, "frontend reads", strs(build["reads"]), "tauri-app-next/index.html", "tauri-app-next/src", "tauri-app-next/vite.config.ts")
+	wantOut(t, "frontend reads", strs(build["reads"]), "tauri-app-next/src-tauri", "tauri-app-next/qa-e2e")
+	harness := workspace(t, doc, "tauri-app-next-qa-e2e")
+	if tests, has := harness["tests"].([]any); !has || len(tests) != 0 {
+		t.Errorf("a compile-only harness has tests: [] (%v)", harness["tests"])
+	}
+}
+
+func TestCommittedFrontendNeedsNoSetup(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"src-tauri/Cargo.toml", pkg,
+		"src-tauri/Cargo.lock", "\n",
+		"src-tauri/src/main.rs", "\n",
+		"src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
+		"package.json", "{}",
+		"pnpm-lock.yaml", "\n",
+		"dist/index.html", "\n"))
+	ws := workspace(t, doc, "src-tauri")
+	if ws["setup"] != nil {
+		t.Errorf("setup = %v", ws["setup"])
+	}
+	wantIn(t, "reads", strs(ws["reads"]), "dist", "src-tauri")
+}
+
+func TestPathDependenciesIncludesAndBuildScripts(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"app\"]\n",
+		"Cargo.lock", "\n",
+		"app/Cargo.toml", pkg+"[dependencies]\nutil = { path = \"../shared/util\" } # comment with \"quotes\"\n",
+		"app/build.rs", "fn main() { println!(\"cargo:rerun-if-changed=../proto/api.proto\"); println!(\"cargo::rerun-if-changed=.git/HEAD\"); println!(\"cargo:rerun-if-changed=gone.txt\"); }\n",
+		"app/src/main.rs", "const B: &str = include_str!(\"../../assets/banner.txt\");\n",
+		"shared/util/Cargo.toml", pkg,
+		"shared/util/src/lib.rs", "pub fn u() {}\n",
+		"shared/other/Cargo.toml", pkg,
+		"assets/banner.txt", "hi\n",
+		"proto/api.proto", "x\n"))
+	ws := workspace(t, doc, "root")
+	reads := strs(ws["reads"])
+	wantIn(t, "reads", reads, "app", "shared/util", "assets/banner.txt", "proto/api.proto")
+	wantOut(t, "reads", reads, "shared", "shared/other", ".git/HEAD", "app/gone.txt", "gone.txt")
+	wantIn(t, "lock reads", strs(checkOf(t, doc, "lock-root")["reads"]), "app/Cargo.toml", "shared/util/Cargo.toml")
+}
+
+func TestRootPackageReadsItsFilesNotTheWholeRepository(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", pkg,
+		"Cargo.lock", "\n",
+		"src/main.rs", "fn main() {}\n",
+		"build.rs", "fn main() {}\n",
+		"tests/a.rs", "\n",
+		"README.md", "\n",
+		"docs/a.md", "\n"))
+	reads := strs(workspace(t, doc, "root")["reads"])
+	wantIn(t, "reads", reads, "Cargo.toml", "Cargo.lock", "src", "build.rs", "tests")
+	wantOut(t, "reads", reads, ".", "", "docs", "README.md")
+}
+
+func TestGateTOMLOverrides(t *testing.T) {
+	doc, source, found := run(t, kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"core\"]\n",
+		"Cargo.lock", "\n",
+		"core/Cargo.toml", pkg,
+		"core/src/lib.rs", "\n",
+		"tools/Cargo.toml", pkg,
+		"tools/Cargo.lock", "\n",
+		"svc/go.mod", "module svc\n\ngo 1.25.3\n",
+		"svc/main_test.go", "package main\n",
+		"assets/a.txt", "\n",
+		"docs/x.md", "\n",
+		"scripts/docs.sh", "\n",
+		".gate.toml", `# repository exceptions
+env = ["SENTRY_DSN"]            # read by a build script
+fingerprints = [
+  "rustc --version",
+]
+exclude = ["tools"]
+include_go = false
+
+[ci]
+workflow = "ci.yml"
+ref = 'main'
+
+[[check]]
+id = "docs"
+cmd = "sh scripts/docs.sh"
+reads = ["docs", "scripts"]
+
+[workspace.root]
+one_pass = true
+timeout_s = 1800
+systems = ["macos", "linux"]
+extra_reads = ["assets"]
+extra_tests = [{ cmd = "cargo test --doc --locked --release", reads = ["core"], systems = ["linux"] }]
+`))
+	if !found || source != ".gate.toml" {
+		t.Fatalf("found=%v source=%q", found, source)
+	}
+	if got := strs(doc["env"]); !slices.Equal(got, []string{"SENTRY_DSN"}) {
+		t.Errorf("env = %v", got)
+	}
+	if got := strs(doc["fingerprints"]); !slices.Equal(got, []string{"rustc --version"}) {
+		t.Errorf("fingerprints = %v", got)
+	}
+	if ci := doc["ci"].(map[string]any); ci["workflow"] != "ci.yml" || ci["ref"] != "main" {
+		t.Errorf("ci = %v", ci)
+	}
+	if ids := checkIDs(doc); !slices.Equal(ids, []string{"standard", "fmt-root", "lock-root", "docs"}) {
+		t.Errorf("checks = %v", ids)
+	}
+	if n := len(doc["workspaces"].([]any)); n != 1 {
+		t.Errorf("%d workspaces: tools is excluded and Go is off", n)
+	}
+	ws := workspace(t, doc, "root")
+	if got := strs(ws["b"]); len(got) != 1 || !strings.Contains(got[0], "--no-run") || ws["one_pass"] != true || ws["timeout_s"] != float64(1800) {
+		t.Errorf("one_pass: b = %v ws = %v", got, ws)
+	}
+	if !slices.Equal(strs(ws["systems"]), []string{"macos", "linux"}) || !slices.Equal(strs(checkOf(t, doc, "fmt-root")["systems"]), []string{"macos", "linux"}) {
+		t.Errorf("systems = %v", ws["systems"])
+	}
+	wantIn(t, "reads", strs(ws["reads"]), "assets", "core")
+	if got := strs(ws["tests"]); len(got) != 2 || !strings.Contains(got[1], "--doc") {
+		t.Errorf("tests = %v", got)
+	}
+}
+
+func TestGateTOMLReplacesAStageAndDefinesWorkspaces(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", pkg,
+		"Cargo.lock", "\n",
+		"src/main.rs", "\n",
+		"win/Cargo.toml", pkg,
+		"win/src/main.rs", "\n",
+		"web/package.json", "{}",
+		".gate.toml", `
+[workspace.root]
+tests = []
+
+[workspace."windows"]
+dir = "win"
+systems = ["windows"]
+no_auto_setup = true
+
+[[workspace.web.tests]]
+cmd = "pnpm test"
+reads = ["web"]
+
+[workspace.web]
+dir = "web"
+kind = "node"
+`))
+	if tests, has := workspace(t, doc, "root")["tests"].([]any); !has || len(tests) != 0 {
+		t.Errorf("tests = [] was not honoured: %v", workspace(t, doc, "root")["tests"])
+	}
+	win := workspace(t, doc, "windows")
+	if win["dir"] != "win" || !slices.Equal(strs(win["systems"]), []string{"windows"}) || len(strs(win["b"])) != 2 {
+		t.Errorf("windows = %v", win)
+	}
+	web := workspace(t, doc, "web")
+	if web["kind"] != "node" || !slices.Equal(strs(web["tests"]), []string{"pnpm test"}) || !slices.Equal(strs(web["reads"]), []string{"web"}) {
+		t.Errorf("web = %v", web)
+	}
+}
+
+func TestForbiddenEnvIsRefused(t *testing.T) {
+	for _, name := range []string{"CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR", "GATE_TARGET_DIR", "GATE_BUILD_DIR", "RUSTC_WRAPPER", "SCCACHE_DIR"} {
+		set, read := repo(kv("Cargo.toml", pkg, "Cargo.lock", "\n", ".gate.toml", "env = [\""+name+"\"]\n"))
+		if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("env %s: err = %v", name, err)
+		}
+	}
+}
+
+func TestBadGateTOMLIsRefused(t *testing.T) {
+	for _, bad := range [][2]string{
+		{"bogus = 1\n", `unknown key "bogus"`},
+		{"[workspace.root]\nspeed = 1\n", `unknown key "speed"`},
+		{"[ci]\nworkflow = \"a.yml\"\nx = 1", `unknown key "x"`},
+		{"[[check]]\nid = \"standard\"\ncmd = \"x\"\n", "gate's own"},
+		{"[[check]]\nid = \"a\"\ncmd = \"x\"\nfoo = 1\n", `unknown key "foo"`},
+		{"include_go = \"yes\"\n", "true or false"},
+		{"env = [1]\n", "strings"},
+		{"[workspace.ghost]\none_pass = true\n", "matches no discovered workspace"},
+		{"[workspace.root]\nextra_reads = [\"nowhere\"]\n", "does not have"},
+		{"env = [\"A\"\n", "line"},
+	} {
+		set, read := repo(kv("Cargo.toml", pkg, "Cargo.lock", "\n", ".gate.toml", bad[0]))
+		if _, _, found, err := Discover(set, read); err == nil || found || !strings.Contains(err.Error(), bad[1]) {
+			t.Errorf("%q: found=%v err=%v, want %q", bad[0], found, err, bad[1])
+		}
+	}
+}
+
+func TestLegacyGateJSONAndToyRepositoriesAreNotFound(t *testing.T) {
+	legacy := kv("gate.json", "{}", "Cargo.toml", pkg, "Cargo.lock", "\n")
+	set, read := repo(legacy)
+	if _, _, found, err := Discover(set, read); found || err != nil {
+		t.Errorf("legacy gate.json: found=%v err=%v", found, err)
+	}
+	legacy[".gate.toml"] = "env = []\n"
+	set, read = repo(legacy)
+	if _, source, found, err := Discover(set, read); !found || err != nil || source != ".gate.toml" {
+		t.Errorf("gate.json with .gate.toml: found=%v err=%v source=%q", found, err, source)
+	}
+	for name, files := range map[string]map[string]string{
+		"empty":        {},
+		"docs only":    kv("README.md", "x\n"),
+		"no lock file": kv("Cargo.toml", pkg, "src/main.rs", "\n"),
+		"go, no tests": kv("go.mod", "module x\n\ngo 1.25.3\n", "main.go", "package main\n"),
+		"ignored":      kv("vendor/x/Cargo.toml", pkg, "vendor/x/Cargo.lock", "\n", "target/Cargo.toml", pkg, "target/Cargo.lock", "\n"),
+		"not a root":   kv("Cargo.toml", "# nothing\n", "Cargo.lock", "\n"),
+	} {
+		set, read := repo(files)
+		if _, _, found, err := Discover(set, read); found || err != nil {
+			t.Errorf("%s: found=%v err=%v", name, found, err)
+		}
+	}
+}
+
+func TestGoWorkspaces(t *testing.T) {
+	doc, _, found := run(t, kv(
+		"qa/go.mod", "module qa\n\ngo 1.25.3\n",
+		"qa/a_test.go", "package qa\n",
+		"qa/a.go", "package qa\n",
+		"two/go.mod", "module two\n\ngo 1.25\n",
+		"two/a_test.go", "package two\n",
+		"pinned/go.mod", "module p\n\ngo 1.25\n",
+		"pinned/a_test.go", "package p\n",
+		".gate.toml", "[workspace.pinned]\ntoolchain = \"go1.25.7\"\n"))
+	if !found {
+		t.Fatal("not found")
+	}
+	qa := workspace(t, doc, "qa")
+	if qa["kind"] != "go" || qa["toolchain"] != "go1.25.3" || !slices.Equal(strs(qa["reads"]), []string{"qa"}) ||
+		!slices.Equal(strs(qa["tests"]), []string{"go vet ./...", "go test -count=1 ./..."}) {
+		t.Errorf("qa = %v", qa)
+	}
+	if workspace(t, doc, "pinned")["toolchain"] != "go1.25.7" {
+		t.Errorf("pinned = %v", workspace(t, doc, "pinned"))
+	}
+	if n := len(doc["workspaces"].([]any)); n != 2 {
+		t.Errorf("%d workspaces: a two-part go version names no exact toolchain", n)
+	}
+}
+
+func TestCargoMetadataTable(t *testing.T) {
+	doc, source, found := run(t, kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"a\"]\n\n[workspace.metadata.gate]\nenv = [\"FOO\"]\n\n[workspace.metadata.gate.workspace.root]\none_pass = true\n\n[profile.release]\nstrip = \"symbols\"\n",
+		"Cargo.lock", "\n",
+		"a/Cargo.toml", pkg))
+	if !found || source != "native-manifests" || !slices.Equal(strs(doc["env"]), []string{"FOO"}) || workspace(t, doc, "root")["one_pass"] != true {
+		t.Errorf("found=%v source=%q doc=%v", found, source, doc)
+	}
+}
+
+func TestIdsAreValidAndUnique(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", pkg,
+		"Cargo.lock", "\n",
+		"go.mod", "module r\n\ngo 1.25.3\n",
+		"a_test.go", "package r\n",
+		"my app/Cargo.toml", pkg,
+		"my app/Cargo.lock", "\n"))
+	seen := map[string]bool{}
+	for _, w := range doc["workspaces"].([]any) {
+		id := w.(map[string]any)["id"].(string)
+		if !idPattern.MatchString(id) || seen[id] {
+			t.Errorf("id %q is invalid or repeated", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("ids = %v", seen)
+	}
+}
+
+func TestTOMLReader(t *testing.T) {
+	got, err := parseTOML("# c\na = \"x # not a comment\"\nb = 'lit\\eral'\nc = true\nd = -1_000\ne = [\n  \"p\", # one\n  \"q\",\n]\nf = { x = 1, y = [\"z\"] }\n\n[t.\"u.v\"]\nk = 1\n\n[[t.\"u.v\".list]]\nn = 1\n[[t.\"u.v\".list]]\nn = 2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(got)
+	want := `{"a":"x # not a comment","b":"lit\\eral","c":true,"d":-1000,"e":["p","q"],"f":{"x":1,"y":["z"]},"t":{"u.v":{"k":1,"list":[{"n":1},{"n":2}]}}}`
+	if string(out) != want {
+		t.Errorf("got  %s\nwant %s", out, want)
+	}
+	for _, bad := range []string{"a = \n", "a = 1\na = 2\n", "[t]\n[t]\n", "a = \"\"\"x\"\"\"\n", "a = 1 2\n", "a = [1 2]\n", "= 1\n", "a = nope\n"} {
+		if _, err := parseTOML(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+func TestNoToolIsStarted(t *testing.T) {
+	for _, name := range []string{"discover.go", "cargo.go", "gateconf.go", "toml.go"} {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if src := string(raw); strings.Contains(src, "os/exec") || strings.Contains(src, "exec.Command") {
+			t.Errorf("%s starts a process: discovery only reads the text it is given", name)
+		}
+	}
+}

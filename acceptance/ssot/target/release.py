@@ -509,7 +509,11 @@ class Scenario:
             require(test["exit"] == 1 and observed, "Failure unrelated to the intended QA assertion")
             status = "failed"
         else:
-            require(test["exit"] == 0 and re.search(r"\bskipped\s+1\b", log, re.I) and not observed,
+            gate_refused_skip = (
+                test["exit"] == 1
+                and "required Node tests skipped, missing, empty or incomplete (command exit 0)" in log
+            )
+            require((test["exit"] == 0 or gate_refused_skip) and re.search(r"\bskipped\s+1\b", log, re.I) and not observed,
                     "Skipped QA was not observed in real Node test output")
             status = "skipped"
         self.outcomes.append(self.outcome(PACKAGE, test, status))

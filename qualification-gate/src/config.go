@@ -1070,11 +1070,22 @@ func cargoCommand(cmd string) string {
 
 // Rev 5. Apply the local floor to the commit’s own gate.json and verify tool availability.
 func resolveConfig(repo, sha string) (*Config, string, error) {
-	text, ok := readCommitFile(repo, sha, configFile)
+	text, label, ok := "", configFile, false
+	// OD-03: a commit with .gate.toml, or with no gate.json, takes its step list from its native manifests. A commit
+	// with gate.json and no .gate.toml runs that gate.json as it always did.
+	if files, blobs, err := commitFiles(repo, sha); err == nil && (files[".gate.toml"] || !files[configFile]) {
+		plan, source, found, err := discoverPlan(repo, files, blobs)
+		if err != nil {
+			return nil, "", &ConfigError{[]string{err.Error()}} // a bad .gate.toml is a bad step list, as a bad gate.json is
+		}
+		text, label, ok = plan, source, found
+	} else {
+		text, ok = readCommitFile(repo, sha, configFile)
+	}
 	if !ok {
 		return nil, "", fmt.Errorf("no %s in the commit", configFile)
 	}
-	cfg, err := parseConfig(text, configFile)
+	cfg, err := parseConfig(text, label)
 	if err == nil {
 		err = applyFloor(cfg)
 	}
@@ -1088,7 +1099,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		return nil, "", err
 	}
 	cfg.repo, cfg.sha, cfg.deadline = repo, sha, now()+stepTimeoutS
-	return cfg, "commit: " + configFile, nil
+	return cfg, "commit: " + label, nil
 }
 
 // Reject committed .cargo/config(.toml) overrides of folders, jobs or toolchains before planning (Revision 3 `3).

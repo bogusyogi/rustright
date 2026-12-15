@@ -1,6 +1,6 @@
 {
   "schema": "rustright.acceptance-lock/1",
-  "suite_digest": "0b40f6c13687ea7a54a261453dc9e9668dcc2e6afb46c33e153281a4b17460b9",
+  "suite_digest": "ab6a4775d557e3e51339ee3c01f368ae7cac84f16927fba18dd382f51d21b3e9",
   "files": {
     "Right-Suite-Delivery-Matrix.csv": "824aa95795b4fd328cfc3e342dd120ec5e268c7e143b27efe48392e4310806e3",
     "apps-baseline.json": "d50df5a0f5b26f44325f6383ab53a8a30754faf5ff513d1bbbaf767146036add",
@@ -54,7 +54,7 @@
     "history/extra.py": "d1a887a195d3434a6cb9ce6979fe011c1100c98f03bc8b63307a090be59d8f08",
     "history/fixture.py": "cfcaf9f39f8a5d16a49ed80e347a0d06c51bc6155fe91659212fddef4787611e",
     "history/go_cases.json": "e0e1ca7c60708cefe6b61fe47332b90353f5fe9a31d036844afa4f888e30823b",
-    "history/go_sources.json": "f8a551109c4d0f912097d5324391ab7eeafddb4be88518b3283b15f49e6971b9",
+    "history/go_sources.json": "780cc2c9a851214b44fece7f58d4a6de865df4520b9b32533028511e50cd55d8",
     "history/native.py": "b9195fee15ef839418adc42eff8d3b3331ddb884d4241a01a63d5722c0484a75",
     "history/native_children.py": "8173056f0f1b0c0c99af2b20a0c529430c90f7ffde3342e42a7bd1f9f2cfcc69",
     "history/observation.py": "ee2ad94accec25b19eb1982cfb41f775617cdab3cf44528adbd03310aea130d8",
@@ -78,7 +78,7 @@
     "target/contract-binding.example.json": "b62d11220bcd52f04cb108d5e0cf83e99a8cbe2515e11dd587ca8da53e335f2d",
     "target/native_plan.py": "98aca3aae41af8e10b0514e9662ef71437f53f1484b63827529ebe132fb6cfb5",
     "target/prepare_plan.py": "aff749416d9fb904af72e55c4294b73e551e635be64a79ea1083ece3b2c1595c",
-    "target/release.py": "2e2a2d5137365dcef9cd94f60827b72599f499f0cfa346b2ea5d6af996e33236",
+    "target/release.py": "a3570df719a2005bb354917d6bd0302a3709f9a44944ef85372e0009fa807e6b",
     "target/release_consumer.mjs": "5270135f05cad013a40e77adaa510174eab07555f8222bc13067742ae210bf44",
     "target/release_fixture.cjs": "3419a37194816f4ab0fd8c57e2c278a727040f92f7fa3258c64c2849e9e78773",
     "target/release_observe.mjs": "d46a9c0ba128b426c051e4f65201f60cc240ec7c585ee6b27f3eff24087ad45b",

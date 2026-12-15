@@ -4,6 +4,7 @@ package main
 // The checker reads Git blobs and its own identity. It never starts an app tool.
 import (
 	"gate/internal/command"
+	"gate/internal/discover"
 
 	"bytes"
 	"crypto/sha256"
@@ -204,7 +205,12 @@ func (src sourceFiles) nativeRoot(adapter, root string) bool {
 // Resolve the union of the manifest, tracked workspace reads and step reads.
 // A declared directory expands in the chosen tree, never in the working copy.
 func (src sourceFiles) closure(ws nativeWorkspace, steps []nativeStep) ([]string, *finding) {
-	inputs := map[string]bool{manifestFor(ws.Kind, ws.Dir): true, "gate.json": true}
+	inputs := map[string]bool{manifestFor(ws.Kind, ws.Dir): true}
+	for _, declaration := range []string{"gate.json", ".gate.toml"} {
+		if src.blobs[declaration] != "" {
+			inputs[declaration] = true
+		}
+	}
 	requested := slices.Clone(ws.Reads)
 	if ws.Reads == nil || ws.Kind == "go" && len(ws.Build) > 0 {
 		requested = append(requested, ".")
@@ -392,7 +398,22 @@ func (src sourceFiles) discover(pin standardPin) (compilePlan, *finding) {
 			src.blobs[name] = f[2]
 		}
 	}
-	if err := json.Unmarshal([]byte(src.read("gate.json")), &cfg); err != nil {
+	declared := src.read("gate.json")
+	if src.blobs[".gate.toml"] != "" || src.blobs["gate.json"] == "" { // OD-03: the step list the gate makes from the manifests
+		files := make(map[string]bool, len(src.blobs))
+		for name := range src.blobs {
+			files[name] = true
+		}
+		plan, _, found, err := discover.Discover(files, src.read)
+		if err != nil {
+			return p, issue("INVALID_CONFIG", err.Error())
+		}
+		if !found {
+			return p, issue("INVALID_CONFIG", "no gate.json, .gate.toml or native manifest in the commit")
+		}
+		declared = plan
+	}
+	if err := json.Unmarshal([]byte(declared), &cfg); err != nil {
 		return p, issue("INVALID_CONFIG", err.Error())
 	}
 	standards := 0

@@ -12,6 +12,8 @@
 package main
 
 import (
+	"gate/internal/discover"
+
 	"encoding/json"
 	"fmt"
 	"os"
@@ -219,19 +221,30 @@ func check(repo string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files in %s: %v", repo, err)
 	}
-	if !files["gate.json"] {
-		return []string{"S0 no gate.json in the commit"}, nil
-	}
 	read := func(rel string) string {
 		raw, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
 		return string(raw)
 	}
+	// OD-03: with .gate.toml, or with no gate.json, the step list is what the gate itself makes from the manifests.
+	name, text := "gate.json", ""
+	if !files["gate.json"] || files[".gate.toml"] {
+		plan, source, found, err := discover.Discover(files, read)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return []string{"S0 no gate.json in the commit"}, nil
+		}
+		name, text = source, plan
+	} else {
+		text = read("gate.json")
+	}
 	var steps stepList
 	var whole any
-	if err := json.Unmarshal([]byte(read("gate.json")), &steps); err != nil {
-		return nil, fmt.Errorf("gate.json: %v", err)
+	if err := json.Unmarshal([]byte(text), &steps); err != nil {
+		return nil, fmt.Errorf("%s: %v", name, err)
 	}
-	_ = json.Unmarshal([]byte(read("gate.json")), &whole)
+	_ = json.Unmarshal([]byte(text), &whole)
 	var broken []string
 	said := map[string]bool{}
 	say := func(rule, format string, args ...any) {

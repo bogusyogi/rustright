@@ -161,7 +161,7 @@ FINDINGS: tuple[Finding, ...] = (
       "A workflow whose chain of job limits passes sixty minutes is refused before anything runs.",
       r"workflow whose critical path is 80 minutes was started"),
     F("L71", "TestL71PerCratePlansWithRealGateStandardCompileSharedCrateOnce",
-      "ssot_l71_openfailure_test.go", "plan",
+      "l71_openfailure_test.go", "plan",
       "Per-crate plans with the real gate-standard are admitted and compile the shared crate once.",
       r"L71 real gate-standard refused valid per-crate plan|compiled by the per-crate plans"),
 )
