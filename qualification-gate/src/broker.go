@@ -107,6 +107,42 @@ func copyTree(src, dest string) error {
 // fresh; each workspace keeps its own outputs in its own CARGO_TARGET_DIR.
 func buildDir() string { return sharedPath("cargo-build") }
 
+// unfinishedFile is there once a step has not passed or a runner has stopped since the build folder was looked at:
+// Cargo may have been stopped there before it recorded what it compiled (the lab, 15 December 2026).
+func unfinishedFile() string { return sharedPath("cargo-unfinished") }
+
+func noteUnfinished() { _ = writeBytes(unfinishedFile(), nil) }
+
+// clearUnfinished takes out of the build folder the units a stopped Cargo left unfinished. Cargo empties a unit's
+// record before it compiles the unit and writes it once the compile has ended. The next Cargo compiles a unit whose
+// record is empty again, but judges what is built from it by the unit's files as they were, which can be older than
+// theirs: those are then compiled only by the Cargo after it, for a job's tests the test step, where compiling is
+// refused. A unit taken out is missing, and Cargo compiles it and all that is built from it at once. Run in the
+// compile lane, before a job's first compile.
+func clearUnfinished() {
+	if !exists(unfinishedFile()) || !remove(unfinishedFile()) {
+		return
+	}
+	units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*", "*", "fingerprint"))
+	more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*", "*", "fingerprint"))
+	for _, records := range append(units, more...) {
+		entries, _ := os.ReadDir(records)
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || strings.HasPrefix(name, "dep-") || strings.HasPrefix(name, "output-") || strings.HasSuffix(name, ".json") || name == "invoked.timestamp" {
+				continue
+			}
+			if info, err := e.Info(); err == nil && info.Size() == 0 {
+				if err := os.RemoveAll(filepath.Dir(records)); err != nil {
+					noteUnfinished() // looked at again before the next compile
+					logLine("broker", "could not take out the unfinished unit "+filepath.Dir(records)+": "+err.Error())
+				}
+				break
+			}
+		}
+	}
+}
+
 // goEnv is Go's counterpart of the folders and share the gate gives Cargo (Adrian, 12 December: tests and QA in
 // Go): one build cache and one module cache for the machine, generated, never chosen by the app; at most jobs
 // packages compiled and tests run at once; the toolchain installed, never one a go.mod asks Go to fetch.
@@ -570,8 +606,9 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 				noteSeconds("setup", stepIdent(str(job, "repo_key"), wsID, str(entry, "name")), s)
 			}
 		}
-		failed = !ok
-		if ok {
+		if failed = !ok; failed {
+			noteUnfinished()
+		} else {
 			if problem := setupCopyProblem(repo, sha, src, filepath.Join(base, "index")); problem != "" {
 				report = append(report, M{"name": "setup:verify", "status": "fail", "reason": "edited-the-commit", "tail": problem})
 				failed = true
@@ -619,6 +656,7 @@ func execute(job M, jobDir string, notePid func(int), giveBack func()) M {
 			return
 		}
 		defer lane.release()
+		clearUnfinished()
 		if why := localIdentities(env.with("GATE_LANE", "setup"), cargoRoots(repo, sha, src, ws.Dir), func() float64 { return capFor(job, ws) }); why != "" {
 			report = append(report, M{"name": "identity", "status": "fail", "reason": "local-identity", "tail": why})
 			failed = true
@@ -932,6 +970,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "pass"
 			} else {
 				failed = true
+				noteUnfinished()
 				noteSeconds(step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), seconds) // G16: a failed or ended run counts
 				entry["status"] = "fail"
 				entry["exit"] = code
@@ -1155,6 +1194,7 @@ func testsRunning() map[string]string {
 				if pid := stepGroup(marker); pid > 0 {
 					endGroup(pid)
 				}
+				noteUnfinished()
 				if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
 					busy[held(marker)], busy[str(marker, "repo_key")] = "yes", str(marker, "commit")
 					return
@@ -1336,6 +1376,7 @@ func settle() []M {
 				endGroup(pid)
 				reason += "; what it left running was ended"
 			}
+			noteUnfinished()
 			if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
 				remove(runningFile(jobID))
 			} else {

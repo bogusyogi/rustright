@@ -5749,5 +5749,37 @@
   ],
   "expect": "a fallback to a local output",
   "why": "a lookup beside a target variable is hidden (L181)"
+ },
+ {
+  "name": "a-stopped-cargos-unfinished-units-are-kept",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\tdefer lane.release()\n\t\tclearUnfinished()\n",
+    "new": "\t\tdefer lane.release()\n"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAfterARunnerIsKilledInTheMiddleOfABuildTheNextJobsTestsStillRun"
+  ],
+  "expect": "the tests had to compile what the build step left stale",
+  "why": "the units a stopped Cargo left unfinished stay in the build folder, so the next Cargo rebuilds them without what is built from them (the lab, 15 December)"
+ },
+ {
+  "name": "a-killed-runner-leaves-no-note-of-unfinished-units",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\treason += \"; what it left running was ended\"\n\t\t\t}\n\t\t\tnoteUnfinished()\n",
+    "new": "\t\t\t\treason += \"; what it left running was ended\"\n\t\t\t}\n"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAfterARunnerIsKilledInTheMiddleOfABuildTheNextJobsTestsStillRun"
+  ],
+  "expect": "the tests had to compile what the build step left stale",
+  "why": "a job whose runner stopped does not say that Cargo may have been stopped unfinished"
  }
 ]

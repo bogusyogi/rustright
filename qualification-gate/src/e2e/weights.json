@@ -251,5 +251,6 @@
  "TestL157ARemovedDiscoveredDependencyIsNamedAsAMissingReadAndTheCompleteReadsAreMet": 0.5,
  "TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked": 0.4,
  "TestL162ASidecarAVariableAndAHardcodedTargetEachBreakTheirOwnRule": 0.6,
- "TestL181DiagnosticTextIsAcceptedAndARealOutputLookupIsRefusedEvenOnAMixedLine": 0.5
+ "TestL181DiagnosticTextIsAcceptedAndARealOutputLookupIsRefusedEvenOnAMixedLine": 0.5,
+ "TestAfterARunnerIsKilledInTheMiddleOfABuildTheNextJobsTestsStillRun": 2.2
 }
