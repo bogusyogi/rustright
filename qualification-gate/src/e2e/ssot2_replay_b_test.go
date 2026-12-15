@@ -557,6 +557,16 @@ func TestL177ARunningStepIsEndedAtTheRequestsHorizonAndNothingIsLeftBehind(t *te
 		t.Fatalf("a step running at the end of the request's horizon was not ended by it (want fail, exit 124): job %v, step %v", res["status"], cut)
 	}
 	waitFor(t, "the cut step's process to be gone", func() bool { return pid == 0 || !pidAlive(int(pid)) })
+	// The runner writes the result first, then takes the job out of its lanes and lets go of the job's lock: what is left
+	// behind is read once it has let go (15 December 2026, Windows: the running lane was read between the two, while the
+	// runner's removal of the record was still being retried).
+	waitFor(t, "the cut job's runner to let go of it", func() bool {
+		release, ok := holdLock(filepath.Join(b.home, "jobs", lateJob[0], "run.lock"))
+		if ok {
+			release()
+		}
+		return ok
+	})
 	nothingLeft(t, b, lateJob[0])
 	// Cleanup finished: the lane is free, and the next request is served and passes.
 	if ran2, reply := ssotReplayBAskWorkspace(t, b, "next"); !ran2 {

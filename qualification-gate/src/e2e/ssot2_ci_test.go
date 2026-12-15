@@ -240,8 +240,11 @@ func ssot2CiRunnerPhase(t *testing.T, phase int, root, stageIn, stageOut string)
 		}
 	case 2:
 		restore()
-		// Two equivalent requests: this commit is the one runner 1 built, and what runner 1 compiled for the registry is reused.
-		expect("the same commit as runner 1 after restoring A", build("equivalent request"), "[one]")
+		// Two equivalent requests: this commit is the one runner 1 built, and what runner 1 built is reused whole: nothing is
+		// compiled, the registry crate nor the workspace crate. (Until 15 December 2026 this arm wanted the workspace crate
+		// compiled: the copy standing for the cache service made every file 0755, which voided the restored build on Linux
+		// and macOS; Windows, where Go reports no such mode, compiled nothing. With the archive's modes kept, every host does.)
+		expect("the same commit as runner 1 after restoring A", build("equivalent request"), "[]")
 		ssot2CiEdit(b, 1)
 		expect("a commit that needs one more registry crate", build("produces B"), "[one vend_c]")
 		report.SavedBytes = ssotCiSave(t, layout, ssotCiCacheFields, stageOut)

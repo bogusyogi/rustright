@@ -110,6 +110,15 @@ jobs:
       # that can skip printed nothing, and the failure tracker could only read it as not run).
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
+      # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
+      # fetches it first (15 December 2026: macOS had never fetched it, and the test stopped at `cargo generate-lockfile`).
+      - name: Fetch the registry crate the real Tauri test builds offline
+        if: ${{ matrix.part == 'tests' && runner.os != 'Windows' }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
+          printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
+          cargo fetch --manifest-path "$d/Cargo.toml"
       - name: This machine's part of the end-to-end tests, with real Cargo
         if: ${{ matrix.part == 'tests' }}
         run: |

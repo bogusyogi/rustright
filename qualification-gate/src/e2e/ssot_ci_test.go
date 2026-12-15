@@ -96,14 +96,19 @@ func ssotCiSave(t *testing.T, layout map[string]string, fields []string, snapsho
 	return bytes
 }
 
-// ssotCiWrite writes a copied file and keeps its modification time, as the cache's archive does: Cargo decides what is
-// fresh by comparing those times.
+// ssotCiWrite writes a copied file and keeps its mode and modification time, as the cache's archive does: Cargo decides
+// what is fresh by comparing those times, and the gate's record of what a step built holds both (15 December 2026: a copy
+// that made every file 0755 voided the restored build on Linux and macOS, and not on Windows, where Go reports no such
+// mode, so the same commit asked again on a fresh runner was compiled on two hosts and reused on the third).
 func ssotCiWrite(d fs.DirEntry, target string, raw []byte) error {
-	if err := os.WriteFile(target, raw, 0o755); err != nil {
-		return err
-	}
 	info, err := d.Info()
 	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(target, raw, info.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Chmod(target, info.Mode().Perm()); err != nil { // the mode WriteFile gives is narrowed by the umask
 		return err
 	}
 	return os.Chtimes(target, info.ModTime(), info.ModTime())

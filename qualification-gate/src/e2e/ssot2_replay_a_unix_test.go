@@ -7,6 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,8 +47,17 @@ func TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild(t *testing.T)
 	if to, err := os.Readlink(filepath.Join(release, "app.dSYM")); err != nil || !exists(filepath.Join(release, to)) {
 		t.Fatalf("no bundle link beside the binaries (%q, %v): the control did not happen", to, err)
 	}
-	if dwp, _ := filepath.Glob(filepath.Join(release, "*.dwp")); len(dwp) == 0 {
-		t.Fatal("Cargo split no debug info out of the binaries")
+	// Split debug info is a .dwp beside the binaries on Linux; on macOS it is the .dSYM bundle Cargo makes in deps
+	// (15 December 2026: macOS was held to the Linux file and read as Cargo splitting nothing). The helper's own bundle
+	// is not Cargo's.
+	split := filepath.Join(release, "*.dwp")
+	if runtime.GOOS == "darwin" {
+		split = filepath.Join(release, "deps", "*.dSYM")
+	}
+	made, _ := filepath.Glob(split)
+	made = slices.DeleteFunc(made, func(path string) bool { return strings.HasSuffix(path, "-0123456789abcdef.dSYM") })
+	if len(made) == 0 {
+		t.Fatalf("Cargo split no debug info out of the binaries (no %s)", split)
 	}
 	s.answeredFromStore(t)
 	s.nothingNoted(t)

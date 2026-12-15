@@ -97,7 +97,13 @@ func ssot2NativeAQualifyFixture(t *testing.T, journeys []ssot2NativeAJourney) (i
 	t.Helper()
 	bin := ssot2NativeAQualifierBinary(t)
 	b := newBox(t)
-	repo := filepath.Join(b.tmp, "fixture")
+	// The fixture by its real path: on macOS the temporary folder is under /var, a link to /private/var, and Go names a
+	// module's files by the real path, which testkit then reads as outside a candidate named by the link (15 December 2026).
+	tmp, err := filepath.EvalSymlinks(b.tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(tmp, "fixture")
 	put := func(rel, text string) {
 		path := filepath.Join(repo, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
