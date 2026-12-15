@@ -5834,8 +5834,8 @@
   "file": "commit.go",
   "changes": [
    {
-    "old": "\t_, _ = gitRun(dest, env, \"\", \"update-index\", \"-q\", \"--refresh\") // a restored copy (a hosted cache) has new inodes\n",
-    "new": ""
+    "old": "\tif !refresh { // a copy restored from a hosted cache has new inodes and change times",
+    "new": "\tif false { // a copy restored from a hosted cache has new inodes and change times"
    }
   ],
   "where": "unit",

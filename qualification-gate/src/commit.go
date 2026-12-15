@@ -276,10 +276,8 @@ func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
 
 // copyDiffers lists the tracked files of a gate-owned copy that differ from
 // the commit. known is false when there is no index to compare with yet.
-//
-// With refresh, a file whose timestamp moved but whose content did not is
-// left out. Without it such a file is listed, which is right before a move:
-// git is about to rewrite it.
+// A file whose timestamp moved and whose content did not is left out: with refresh its content is compared
+// here; right before a move git refreshes it first, so that the move does not rewrite it (a restored cache).
 func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []string, known bool) {
 	if !exists(indexFile) {
 		return nil, false
@@ -288,7 +286,9 @@ func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []strin
 	if err != nil {
 		return nil, false
 	}
-	_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh") // a restored copy (a hosted cache) has new inodes
+	if !refresh { // a copy restored from a hosted cache has new inodes and change times
+		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
+	}
 	out, err := gitRun(dest, env, "", "diff-index", "--name-only", "-z", sha)
 	if err != nil {
 		return nil, false
