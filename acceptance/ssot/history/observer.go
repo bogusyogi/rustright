@@ -1,0 +1,4 @@
+// Actual executable observer: delegates every invocation and preserves exit code.
+package main
+import("encoding/json";"os";"os/exec";"time")
+func main(){p,_:=os.Executable();raw,e:=os.ReadFile(p+".json");if e!=nil{panic(e)};var c struct{Program string `json:"program"`;Ledger string `json:"ledger"`};if e=json.Unmarshal(raw,&c);e!=nil{panic(e)};r:=map[string]any{"program":c.Program,"args":os.Args[1:],"start_ns":time.Now().UnixNano(),"pid":os.Getpid()};cmd:=exec.Command(c.Program,os.Args[1:]...);cmd.Stdin=os.Stdin;cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr;e=cmd.Run();code:=0;if e!=nil{if x,ok:=e.(*exec.ExitError);ok{code=x.ExitCode()}else{code=127}};r["code"]=code;r["end_ns"]=time.Now().UnixNano();b,_:=json.Marshal(r);f,e:=os.OpenFile(c.Ledger,os.O_CREATE|os.O_WRONLY|os.O_APPEND,0600);if e!=nil{panic(e)};_,e=f.Write(append(b,'\n'));if e!=nil{panic(e)};f.Close();os.Exit(code)}

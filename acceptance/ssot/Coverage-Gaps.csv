@@ -1,0 +1,54 @@
+group_id,title,source_records,designed_controls,implemented_checkpoints,current_required_implemented,fully_qualified
+A01,Decisions stay settled,26,2,0,0,No
+A02,One definition per requirement,25,2,0,0,No
+A03,Changing code cannot erase its test,11,2,0,0,No
+A04,One fault per negative control,11,2,0,0,No
+A05,Evidence before claims,30,2,0,0,No
+A06,Finish the requested scope,33,2,0,0,No
+A07,Qualify without a named product,4,2,0,0,No
+A08,Host facts have a scope,7,2,0,0,No
+B01,One managed entry,15,2,2,2,No
+B02,Generate and compare the whole plan,6,4,8,8,No
+B03,Route by capability,6,4,6,6,No
+B04,Upgrade without circular admission,3,2,0,0,No
+B05,One invocation contract,8,2,4,4,No
+B06,No alternative build route,10,6,8,8,No
+B07,Language-specific lock proof,1,2,2,2,No
+C01,Pinned standard before app code,6,4,4,4,No
+C02,All static failures on first request,17,6,2,2,No
+C03,Precise rule exceptions,4,2,8,8,No
+C04,Declare real reads and writes,7,4,8,8,No
+C05,One pin installer,2,4,0,0,No
+C06,Setup owns its products,8,2,6,6,No
+C07,Stage-specific policy,10,2,2,2,No
+D01,One commit per request,13,4,4,4,No
+D02,Stable reuse across repeats,16,4,4,4,No
+D03,Tool identity is an input,8,2,8,8,No
+D04,Minimal invalidation,9,4,4,4,No
+D05,Compatible units compiled once,10,2,0,0,No
+D06,Save and restore the real cache,8,2,0,0,No
+D07,Bound repeated helper work,6,2,0,0,No
+D08,Trim only what is idle,5,4,2,2,No
+E01,One compile owner per host,8,2,2,2,No
+E02,Queue later work exactly once,7,2,2,2,No
+E03,Tests release compile capacity,9,2,2,2,No
+E04,Parallel checks within measured limits,8,2,0,0,No
+E05,Deadline spans the full request,12,2,2,2,No
+F01,A busy service is still alive,9,4,2,2,No
+F02,A job ID always resolves,7,6,2,2,No
+F03,Crash-safe ownership,13,6,2,2,No
+F04,Host containment,6,4,2,2,No
+G01,Real tool invocation shapes,10,4,0,0,No
+G02,Tests must actually run,10,6,6,6,No
+G03,Lint equivalence before merging passes,5,2,2,2,No
+H01,Real producer and consumer agree,9,2,4,4,No
+H02,Only successful required steps count,13,14,16,16,No
+H03,Bind outputs to the producer,8,4,4,4,No
+H04,Selectors cannot widen scope,4,6,4,4,No
+H05,Admission before publication,20,6,2,2,No
+I01,Explicit CI only,9,12,14,14,No
+I02,Dispatch is not success,6,2,8,8,No
+I03,Plan equals execution,6,2,0,0,No
+I04,Promote only identical tested bytes,28,2,0,0,No
+J01,Diagnose the first failing step,15,6,2,2,No
+J02,Separate waiting from work,20,2,0,0,No

@@ -1,0 +1,136 @@
+{
+  "schema": "rustright.testkit.manifest/1",
+  "journeys": [
+    {
+      "name": "TestCommittedSourceAndClassA",
+      "lane": "process",
+      "contract": "Committed source identity, changed-input selection and Class A admission.",
+      "phases": [
+        "dirty-working-copy-is-not-input",
+        "execute-and-verify-artifacts",
+        "failing-fingerprint-probe-fails-closed",
+        "observed-helper-work-large-cold",
+        "observed-helper-work-large-edit",
+        "observed-helper-work-large-warm",
+        "observed-helper-work-small-cold",
+        "observed-helper-work-small-edit",
+        "observed-helper-work-small-warm",
+        "partial-correction",
+        "reject-before-work",
+        "restart-with-new-gate-version",
+        "step-list-over-sixty-minutes-refused-before-work",
+        "warm-and-unrelated-commit"
+      ]
+    },
+    {
+      "name": "TestGoQAIndependentAfterClassA",
+      "lane": "process",
+      "contract": "Real Go QA starts after Class A and reports direct test outcomes.",
+      "phases": [
+        "class-a-failure-prevents-go",
+        "go-failure-has-real-failure-status-and-readable-log",
+        "go-finishes-without-the-occupied-build-lane",
+        "go-timeout-remains-timeout"
+      ]
+    },
+    {
+      "name": "TestGoQAProducerIntegrity",
+      "lane": "process",
+      "contract": "Go consumers receive the declared producer output only after verified production.",
+      "phases": [
+        "one-shot/corrupted-producer-output-is-repaired-before-consumption",
+        "one-shot/deleted-producer-output-is-repaired-before-consumption",
+        "resident/corrupted-producer-output-is-repaired-before-consumption",
+        "resident/deleted-producer-output-is-repaired-before-consumption",
+        "one-shot",
+        "resident"
+      ]
+    },
+    {
+      "name": "TestRecoveryFailureRepairAndStatusContract",
+      "lane": "process",
+      "contract": "Failure/repair/reuse, four public routes, exact CI dispatch binding and no preflight/local compiler escape. GitHub transport is controlled; a hosted conclusion is separate evidence.",
+      "phases": [
+        "ci_only_dispatches_without_local_build_or_go_qa",
+        "ci_only_reuses_its_bound_dispatch",
+        "ci_runs_local_work_before_dispatch",
+        "compile_runs_local_work_without_dispatch",
+        "declared_go_compilation_has_a_real_authorized_positive",
+        "failed_admission_never_queues_a_build",
+        "preflight_admits_without_local_compilation",
+        "preflight_refuses_hidden_go_compilation_even_if_the_child_error_is_swallowed",
+        "repair_only_the_test_then_reuse_everything",
+        "test_failure_is_one_terminal_answer_and_is_not_cached",
+        "usage_errors_do_no_work"
+      ]
+    },
+    {
+      "name": "TestRecoveryCancellationQueueProgressAndRestart",
+      "lane": "process",
+      "contract": "Cancellation, queue progress, process cleanup and restart.",
+      "phases": [
+        "cancel_ends_descendants_and_the_next_request_progresses",
+        "cancelled_work_is_not_a_cached_pass",
+        "held_step_owns_lane_and_wait_timeout_does_not_cancel",
+        "job_waits_while_trim_holds_the_build_folders_then_runs_once",
+        "killed_runner_is_interrupted_its_child_ends_and_queue_moves",
+        "never_timed_first_refuses_a_later_arrival",
+        "observed_interval_union_preserves_unattributed_time",
+        "service_restart_keeps_successful_results_without_reexecution",
+        "tests_release_compile_lane_and_receive_budgeted_threads",
+        "timed_first_refuses_never_timed_later_arrival"
+      ]
+    },
+    {
+      "name": "TestEnforcementFloorAdmissionAndTamper",
+      "lane": "process",
+      "contract": "Empty-home refusal, explicit floor admission and tamper rejection.",
+      "phases": [
+        "changed_pinned_policy_refuses_even_with_warm_results",
+        "changed_pinned_policy_restored_without_rebuilding",
+        "changed_pinned_program_refuses_even_with_warm_results",
+        "changed_pinned_program_restored_without_rebuilding",
+        "classa_verdict_edited_after_queue_refuses_the_job",
+        "empty_machine_refuses_before_checks_or_steps",
+        "floor_changed_after_queue_refuses_with_step_list_changed",
+        "foreign_queue_record_is_refused_and_runs_nothing",
+        "forged_command_runs_only_the_committed_steps",
+        "pinned_program_and_policy_admit_once_then_reuse",
+        "removed_floor_refuses_even_with_warm_results",
+        "removed_floor_restored_without_rebuilding"
+      ]
+    },
+    {
+      "name": "TestEnforcementLeaseAuthority",
+      "lane": "process",
+      "contract": "External processes cannot claim another request's compile authority.",
+      "phases": [
+        "build_cannot_sign_and_expired_lease_cannot_be_reused",
+        "copied_live_lease_cannot_escape_its_process_tree",
+        "no_lease_cannot_authorize_or_forward",
+        "real_child_gets_its_own_compile_authority"
+      ]
+    },
+    {
+      "name": "TestMixedStepSelectionAndArtifactReuse",
+      "lane": "process",
+      "contract": "Frontend and Rust-declared step selection, composed package bytes and stored digests.",
+      "phases": []
+    },
+    {
+      "name": "TestMixedWorkspaceSetupInvalidation",
+      "lane": "process",
+      "contract": "Explicit witness of current workspace setup invalidation behavior.",
+      "phases": []
+    },
+    {
+      "name": "TestNativeCargo",
+      "lane": "native",
+      "contract": "Real Node/Rust/Go products, Node-wrapped Cargo admission, frontend invalidation, undeclared test/compiler refusal, exact compilation counts and shared dependency reuse; same bodies optionally traverse the actual packaged RightKit launcher.",
+      "phases": [
+        "frontend",
+        "reuse"
+      ]
+    }
+  ]
+}

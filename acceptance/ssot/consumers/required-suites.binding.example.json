@@ -1,0 +1,8 @@
+{
+  "schema": "rustright.consumer-seam-binding/1",
+  "status": "unbound",
+  "comment": "Bind ONLY to real implemented generator/verifier CLI. The sample is deliberately not executable and cannot be counted green.",
+  "generate": ["/REAL/EXISTING/GENERATOR", "--repo", "{repo}", "--commit", "{commit}", "--output", "{plan}"],
+  "verify": ["/REAL/EXISTING/VERIFIER", "--repo", "{repo}", "--plan", "{plan}"],
+  "stage_ids_path": ["stages"]
+}

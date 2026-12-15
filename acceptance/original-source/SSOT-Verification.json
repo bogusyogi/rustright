@@ -1,0 +1,68 @@
+{
+  "schema": "owned-build-audit.ssot-verification/1",
+  "row_count": 215,
+  "unique_ids": 215,
+  "first_id": "L0",
+  "last_id": "L214",
+  "missing_ids": [],
+  "duplicate_ids": [],
+  "archive_row_count": 215,
+  "old_rows_verbatim_verified_against_exact_ref": 113,
+  "fresh_archive_blob_sha": "f2ec4d0cbdc241b3a6b636e9695702cb74f10cb1",
+  "historical_disposition_counts": {
+    "Outside": 54,
+    "Revised": 27,
+    "Active": 119,
+    "Unresolved": 15
+  },
+  "recommended_disposition_counts": {
+    "Outside": 54,
+    "Revised": 27,
+    "Active": 119,
+    "Unresolved": 15
+  },
+  "historical_evidence_counts": {
+    "Active": {
+      "Partial": 67,
+      "Source": 14,
+      "Replay": 38
+    },
+    "Revised": {
+      "Partial": 22,
+      "Replay": 3,
+      "Source": 2
+    },
+    "Unresolved": {
+      "Gap": 8,
+      "Partial": 6,
+      "Source": 1
+    },
+    "Outside": {
+      "Excluded": 54
+    }
+  },
+  "invariant_groups": 53,
+  "proposed_design_families": 10,
+  "neon_grouped_rows": 13,
+  "neon_named_ids": 20,
+  "current_native_qualified_rows": 0,
+  "all_rows_preserve_historical_status": true,
+  "source_anchor_presence_not_behavioral_verification": true,
+  "current_unique_historical_anchors_checked": 153,
+  "current_unique_historical_anchors_missing": [],
+  "all_source_supplements_found": true,
+  "artifacts": {
+    "full-ssot-matrix.json": {
+      "bytes": 2193710,
+      "sha256": "e7a21650a66bc5fe1730de6fdc62b195775cfef7a5558d10ceec959f9d4f3310"
+    },
+    "full-ssot-matrix.csv": {
+      "bytes": 906447,
+      "sha256": "c784a818fd6ae34b87a9e181565650053b4454ca238101973d441a1557092d14"
+    },
+    "full-ssot-matrix.md": {
+      "bytes": 288022,
+      "sha256": "082bd64d15a3d9f90775bab02158c8cddbc2c5caa701c42037bb21c0bd75acf0"
+    }
+  }
+}
