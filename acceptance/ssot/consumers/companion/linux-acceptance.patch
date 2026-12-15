@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/r22-qualification-proof.yml b/.github/workflows/r22-qualification-proof.yml
-index ea8a6001f7a60ec7e76a3598ae0508fd1f6c6a10..0b342b8a2082deed0adae17ac42ff2b99d8cd335 100644
+index ea8a6001f7a60ec7e76a3598ae0508fd1f6c6a10..282c85696319cf8fa4bdeeacc9b20fbd1f235424 100644
 --- a/.github/workflows/r22-qualification-proof.yml
 +++ b/.github/workflows/r22-qualification-proof.yml
 @@ -3,6 +3,10 @@ run-name: Gate qualification ${{ inputs.admission_commit }}
@@ -36,7 +36,22 @@ index ea8a6001f7a60ec7e76a3598ae0508fd1f6c6a10..0b342b8a2082deed0adae17ac42ff2b9
        CGO_ENABLED: '1'
        CC: gcc
        RR_RIGHTKIT_SOURCE_ROOT: ${{ github.workspace }}/rightkit
-@@ -231,7 +236,7 @@ jobs:
+@@ -215,6 +220,14 @@ jobs:
+         env:
+           GH_TOKEN: ${{ github.token }}
+         run: node scripts/ci/qualify-gate-package.mjs live
++      - name: Retain native journey evidence with its Linux hard links
++        if: inputs.linux_acceptance && success()
++        run: |
++          set -euo pipefail
++          cd "$RUNNER_TEMP/gate-proof"
++          tar -czf journeys.tgz journeys
++          tar -dzf journeys.tgz
++          mv journeys "$RUNNER_TEMP/uncompressed-journeys"
+       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+         if: always()
+         with:
+@@ -231,7 +244,7 @@ jobs:
            done
 
    qualified:
@@ -46,10 +61,31 @@ index ea8a6001f7a60ec7e76a3598ae0508fd1f6c6a10..0b342b8a2082deed0adae17ac42ff2b9
      runs-on: ubuntu-24.04
      timeout-minutes: 5
 diff --git a/scripts/ci/gate-live-ci-only.mjs b/scripts/ci/gate-live-ci-only.mjs
-index 51294da5f7cc7e1242f71c8356f91eca84cccf47..de676e20c3ce16bf863e4b669e29c534f13f54f9 100644
+index 51294da5f7cc7e1242f71c8356f91eca84cccf47..230da2bc09643893eab5ed2bee1024ca339182ac 100644
 --- a/scripts/ci/gate-live-ci-only.mjs
 +++ b/scripts/ci/gate-live-ci-only.mjs
-@@ -277,7 +277,8 @@ export async function verifyLiveFixtureRevision(fixtureCommit, engine, env = pro
+@@ -49,6 +49,20 @@ function list(route, field, env) {
+ }
+ function git(repo, ...args) { return command("git", args, { cwd: repo }).trim(); }
+ function cleanWorkflow(value) { return String(value ?? "").split("@")[0]; }
++// GitHub returns the expanded run-name as both name and display_title
++// on newer API versions. Match the workflow resource and the exact title.
++export function matchesLiveRun(row, workflowId, head, title, status) {
++  return Number.isSafeInteger(workflowId) && workflowId > 0 && row.workflow_id === workflowId
++    && cleanWorkflow(row.path) === LIVE_WORKFLOW && row.event === "workflow_dispatch"
++    && row.repository?.full_name === REPOSITORY && row.head_repository?.full_name === REPOSITORY
++    && row.head_sha === head && row.display_title === title && row.status === status;
++}
++function liveWorkflowId(env) {
++  const workflow = api("repos/" + REPOSITORY + "/actions/workflows/" + path.posix.basename(LIVE_WORKFLOW), env);
++  assert.equal(workflow.path, LIVE_WORKFLOW);
++  assert.ok(Number.isSafeInteger(workflow.id) && workflow.id > 0);
++  return workflow.id;
++}
+ function reference(ref) {
+   assert.match(ref, /^[A-Za-z0-9][A-Za-z0-9._/-]*$/);
+   assert.ok(!ref.includes("..") && !ref.endsWith("/") && !ref.endsWith(".lock"));
+@@ -277,7 +291,8 @@ export async function verifyLiveFixtureRevision(fixtureCommit, engine, env = pro
 
  export async function liveCIOnly({ pkg, env, engine, archiveSha256, fixtureCommit, probe, go, output }) {
    assert.equal(env.GITHUB_ACTIONS, "true", "live acceptance requires the actual hosted environment");
@@ -59,6 +95,30 @@ index 51294da5f7cc7e1242f71c8356f91eca84cccf47..de676e20c3ce16bf863e4b669e29c534
    assert.equal(env.GITHUB_REPOSITORY, REPOSITORY);
    assert.ok(Boolean(env.GH_TOKEN) !== Boolean(env.GITHUB_TOKEN), "provide one dispatch credential only to this step");
    for (const value of [fixtureCommit, engine, env.GITHUB_SHA]) assert.match(value, sha);
+@@ -386,7 +401,8 @@ export async function liveCIOnly({ pkg, env, engine, archiveSha256, fixtureCommi
+       "local work or a leaked dispatch credential reached the fixture");
+     const childRun = api(`repos/${REPOSITORY}/actions/runs/${first.workflow_run_id}`, env);
+     assert.equal(String(childRun.id), first.workflow_run_id); assert.equal(String(childRun.run_attempt), "1");
+-    assert.equal(childRun.name, LIVE_CHILD_NAME); assert.equal(cleanWorkflow(childRun.path), LIVE_WORKFLOW);
++    assert.ok(matchesLiveRun(childRun, liveWorkflowId(env), fixtureCommit, LIVE_CHILD_NAME + " " + first.request_id,
++      "completed"), "child run workflow, revision or request differs");
+     assert.equal(childRun.head_sha, fixtureCommit); assert.equal(childRun.event, "workflow_dispatch");
+     assert.equal(childRun.status, "completed"); assert.equal(childRun.conclusion, "success");
+     const matching = list(`repos/${REPOSITORY}/actions/workflows/${path.posix.basename(LIVE_WORKFLOW)}/runs?head_sha=${fixtureCommit}&event=workflow_dispatch&per_page=100`, "workflow_runs", env)
+@@ -473,10 +489,10 @@ export async function prepareLiveChild(fixture, env = process.env) {
+   const binding = JSON.parse(boundCommit.message);
+   assert.deepEqual(binding, { schema: "rightkit.gate-start/1", repo: REPOSITORY, workflow: LIVE_WORKFLOW,
+     ref: env.GITHUB_REF, sha: commit, tree, request_id: env.REQUEST_ID, run: { id: Number(env.GITHUB_RUN_ID), attempt: 1 } });
+-  const parentName = /^name:\s*(.+)$/m.exec(fs.readFileSync(path.join(sourceRoot, LIVE_WORKFLOW), "utf8"))?.[1];
+-  assert.ok(parentName && parentName !== LIVE_CHILD_NAME);
++  const workflowId = liveWorkflowId(env);
++  const title = "Gate qualification " + info.rightkit_commit;
+   const parents = list(`repos/${REPOSITORY}/actions/workflows/${path.posix.basename(LIVE_WORKFLOW)}/runs?head_sha=${info.rightkit_commit}&event=workflow_dispatch&status=in_progress&per_page=100`, "workflow_runs", env)
+-    .filter((run) => run.name === parentName && cleanWorkflow(run.path) === LIVE_WORKFLOW && run.head_sha === info.rightkit_commit && run.status === "in_progress");
++    .filter((run) => matchesLiveRun(run, workflowId, info.rightkit_commit, title, "in_progress"));
+   assert.equal(parents.length, 1, "live fixture must have exactly one authentic active candidate parent");
+   const [parentRun] = parents;
+   const run = String(parentRun.id), attempt = String(parentRun.run_attempt);
 diff --git a/scripts/ci/gate-native-journey.mjs b/scripts/ci/gate-native-journey.mjs
 index 9c4387b30026bfd8f70d6f6970fd35933cc037bd..fd7fc3b58362c67adbbf1f76249401ce96d3531f 100644
 --- a/scripts/ci/gate-native-journey.mjs
@@ -81,10 +141,32 @@ index 9c4387b30026bfd8f70d6f6970fd35933cc037bd..fd7fc3b58362c67adbbf1f76249401ce
    write("Cargo.toml", validManifest);
    const generatedRepair = commit("Repair the standard field without changing the generated plan");
 diff --git a/scripts/ci/gate-native-result.test.mjs b/scripts/ci/gate-native-result.test.mjs
-index bd8398b34d0c41dfe156e0ee42d4dff12dec8e78..2a94ade855187a789a7ac618a7f8fec0b7da9bc2 100644
+index bd8398b34d0c41dfe156e0ee42d4dff12dec8e78..e506f38ccce5a3b2658f0e89a035a414ea51eeb8 100644
 --- a/scripts/ci/gate-native-result.test.mjs
 +++ b/scripts/ci/gate-native-result.test.mjs
-@@ -56,7 +56,7 @@ test("one manual candidate path requires both reports before emitting qualified
+@@ -3,6 +3,21 @@ import fs from "node:fs";
+ import test from "node:test";
+ import { parseYaml } from "./workflow-yaml.mjs";
+ import { candidateIdentity, qualification } from "./gate-native-result.mjs";
++import { LIVE_CHILD_NAME, LIVE_WORKFLOW, matchesLiveRun } from "./gate-live-ci-only.mjs";
++
++test("live GitHub identity binds the workflow, source and expanded title for both API name formats", () => {
++  const head = "e".repeat(40), repo = { full_name: "bogusyogi/rightkit" };
++  for (const [title, status] of [["Gate qualification " + head, "in_progress"], [LIVE_CHILD_NAME + " abc-1", "completed"]]) {
++    const row = { workflow_id: 73, event: "workflow_dispatch", path: LIVE_WORKFLOW, head_sha: head, display_title: title,
++      name: title, status, repository: repo, head_repository: repo };
++    const check = value => matchesLiveRun(value, 73, head, title, status);
++    assert.ok(check(row));
++    assert.ok(check({ ...row, name: "static workflow name" }));
++    for (const change of [{ workflow_id: 74 }, { path: "other.yml" }, { event: "push" }, { head_sha: "f".repeat(40) },
++      { status: "queued" }, { repository: null }, { head_repository: { full_name: "other/rightkit" } },
++      { display_title: title + "0" }, { display_title: undefined }]) assert.equal(check({ ...row, ...change }), false);
++  }
++});
+
+ // Data integrity tests only. The gate and Cargo actually run in the native jobs.
+ const archive = { unit: "@rightkit/release", version: "1.2.3", workspace: "release-package", rel: "rightkit-release.tgz",
+@@ -56,7 +71,7 @@ test("one manual candidate path requires both reports before emitting qualified
    assert.ok(jobs["candidate-admission"].steps.some(step => step.run === "node --test scripts/ci/hosted/gate-harness-cleanup.test.mjs"));
    const verdict = jobs.qualified;
    assert.deepEqual(verdict.needs, ["candidate-admission", "packaged-launcher"]);

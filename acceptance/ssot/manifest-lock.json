@@ -1,6 +1,6 @@
 {
   "schema": "rustright.acceptance-lock/1",
-  "suite_digest": "0e1e3412daa90b5a083d77b38d7544d4020e3ecc1ee726cbc88ed592420023af",
+  "suite_digest": "cfada95500e4dc9f4b80bf618bc0a8401d4cd32da2b92ae7706089071aa898f8",
   "files": {
     "Right-Suite-Delivery-Matrix.csv": "824aa95795b4fd328cfc3e342dd120ec5e268c7e143b27efe48392e4310806e3",
     "apps-baseline.json": "d50df5a0f5b26f44325f6383ab53a8a30754faf5ff513d1bbbaf767146036add",
@@ -16,7 +16,7 @@
     "catalogue/requirements.json": "2adb8fcb47cd7ab2824b949016db65196c78e7aeec419e3a56f5e26e57e2340c",
     "consumers/bridge.mjs": "bcc37cbea17892c3ff2f90f9199b0120a5ea9813ba2ed67f44475f3fa138f3f4",
     "consumers/capabilities.py": "cdefdad30b2d800d76dc5350507ae68487974c614464dcf0c79decc6181c3760",
-    "consumers/companion/linux-acceptance.patch": "1890ab6407c2b577cade720fcd635dc6730a3339392afc5261d0d81dd587b523",
+    "consumers/companion/linux-acceptance.patch": "4b7db5d014d9ef34eb5526ebb5a9a827f507a1f31e7fa25e0690cc443f9195fc",
     "consumers/companion/plan.patch": "dc76e45c6344f6210eef15b8ed5507c74ee4cd68ba804b3ff579f16b9e1ad2a4",
     "consumers/companion/publish-pins.patch": "eac8a29f2422c682a92804d6b974e65f0b0d7665ced73c6fb782659ca7f0ea80",
     "consumers/companion/publish-route.patch": "179c8ddffed3ef33d5421ebac3c9a6e42b011a8034a9d423af1bbea62cd88201",
