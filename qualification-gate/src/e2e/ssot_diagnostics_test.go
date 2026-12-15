@@ -231,6 +231,12 @@ func TestL111AnUnreadableRecordIsNamedByJobAndPhaseAndALiveOneIsNotTakenForStale
 		t.Fatal("the live job's record was set aside as damaged")
 	}
 
+	code, duplicate := b.runJSON("b", "--workspace", "ws1")
+	busy, _ := duplicate["busy"].([]any)
+	if code != 2 || duplicate["status"] != "busy" || len(busy) != 1 || busy[0].(map[string]any)["job"] != live || len(jobIDs(duplicate)) != 0 {
+		t.Fatalf("the unreadable live job was hidden from admission: %d %v", code, duplicate)
+	}
+
 	// And the job it belongs to goes on to its end.
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)

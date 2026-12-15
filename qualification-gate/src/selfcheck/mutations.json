@@ -5915,5 +5915,21 @@
   ],
   "expect": "a Go archive was admitted",
   "why": "A successful package archive is not an executable."
+ },
+ {
+  "name": "unreadable-live-owner-hidden",
+  "file": "pipeline.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tjob = readJSON(p(\"jobs\", id, \"job.json\"))",
+    "new": "\t\t\t\tcontinue"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL111AnUnreadableRecordIsNamedByJobAndPhaseAndALiveOneIsNotTakenForStale"
+  ],
+  "expect": "the unreadable live job was hidden from admission",
+  "why": "A failure to read a live marker must not admit a second owner."
  }
 ]

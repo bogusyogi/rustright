@@ -256,8 +256,7 @@ func outputSums(root string) M {
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
 
-// inputRef is one input of a workspace for a commit: the producer's step key and, once that step's outputs are
-// stored intact, the input's SHA-256 as stored ("" before).
+// inputRef binds a producer step to its stored output digest, empty until verified.
 type inputRef struct {
 	Workspace string `json:"workspace"`
 	Rel       string `json:"rel"`
@@ -265,8 +264,7 @@ type inputRef struct {
 	Sha256    string `json:"sha256"`
 }
 
-// inputRefs resolves a workspace's inputs for a commit through each producer's own plan (Gate boss, 13 December:
-// bound to the producer's key and its verified raw SHA-256).
+// Resolve each input through its producer's plan for this commit.
 func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error) {
 	var refs []inputRef
 	plans := map[string][]planStep{} // one plan per producer, however many of its outputs are inputs
@@ -303,9 +301,7 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 	return refs, nil
 }
 
-// stored is what the gate keeps of a step's declared outputs: the folder, and each file's SHA-256 as recorded when
-// the step passed (E2, 11 December: right-release publishes only these bytes, and a workspace answered from the
-// store named neither). Nil when the step declares no outputs or none are kept.
+// stored identifies every verified product and digest, or returns nil for a step without kept files.
 func stored(step planStep) M {
 	sums := readJSON(sumsFile(step.Key))
 	if len(step.Outputs) == 0 || len(sums) == 0 {
@@ -339,29 +335,37 @@ func outputsStored(k string, outputs []string) bool {
 	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k))) && used(p("artifacts", k), sumsFile(k))
 }
 
-// holder is the same request, same commit, already waiting or running. Another
-// commit is not held: it queues behind the first (DECISIONS.md G12).
+// Follow job transitions in order. An unreadable marker is not a vacancy.
+// The broker saves the original job before claiming its queue entry.
 func holder(rkey, wsID, to, sha string) M {
 	same := func(job M) bool {
 		return job != nil && str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "to") == to && str(job, "commit") == sha
 	}
-	for _, running := range runningJobs() {
-		if same(running) {
-			return M{"workspace": wsID, "job": str(running, "id"), "state": "running", "commit": running["commit"]}
+	for _, lane := range []struct{ state, folder string }{{"queued", p("queue")}, {"running", p("state", "running")}, {"testing", p("state", "testing")}} {
+		ids, err := scanDir(lane.folder)
+		if err != nil {
+			return M{"state": lane.state, "workspace": wsID, "reason": err.Error()}
 		}
-	}
-	for _, lane := range []struct{ state, folder string }{{"testing", p("state", "testing")}, {"queued", p("queue")}} {
-		for _, id := range namesIn(lane.folder, ".json") {
-			if job := readJSON(filepath.Join(lane.folder, id+".json")); same(job) {
-				return M{"workspace": wsID, "job": id, "state": lane.state, "commit": job["commit"]}
+		for _, id := range ids {
+			valid := func(job M) bool {
+				return id != "" && str(job, "id") == id && str(job, "repo_key") != "" && str(job, "workspace") != "" && str(job, "to") != "" && str(job, "commit") != ""
+			}
+			job := readJSON(filepath.Join(lane.folder, id+".json"))
+			if !valid(job) {
+				job = readJSON(p("jobs", id, "job.json"))
+				if !valid(job) {
+					return M{"workspace": wsID, "job": id, "state": lane.state, "reason": "cannot verify the active job identity"}
+				}
+			}
+			if same(job) {
+				return M{"workspace": wsID, "job": id, "state": lane.state, "commit": sha}
 			}
 		}
 	}
 	return nil
 }
 
-// enqueue hands one workspace to the broker. The job carries the id of the
-// step list it was checked under.
+// Each enqueued job carries the digest of the step list it passed.
 func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, estimate float64, neverTimed bool) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
@@ -370,10 +374,8 @@ func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, e
 	return either(err == nil, id, ""), err
 }
 
-// estimate is what a request's steps still to run are expected to take (G16, RR-04), setup included: each step's
-// longest time on record, failed and ended runs counted; for a step never timed, the longest of its stage in the
-// repository's other workspaces, then on the machine. Steps with none of these are named, and bounded by the
-// request's deadline alone (an empty home must be able to make its first record).
+// G16 uses each step's longest observed time, falling back to its stage locally and then machine-wide.
+// Unknown steps are bounded only by the request deadline.
 func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, []string) {
 	total, unknown := 0.0, []string{}
 	guess := func(class, wsID, name string) {
@@ -414,11 +416,7 @@ func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, [
 	return total, unknown
 }
 
-// queuedSeconds is what the jobs already queued or running are estimated at: one compile runs at a time, so a new
-// request waits behind them (G16, RR-04).
-//
-// A job of work never timed on this machine counts at all the time its request has left, not at an estimate it
-// has none of (G16, Gate boss, 12 December): what is behind it waits for its deadline. jobs is how many there are.
+// G16 counts queued and running work. Untimed jobs reserve their full remaining deadlines.
 func queuedSeconds() (total float64, jobs, untimed int) {
 	count := func(job M) {
 		s, _ := num(job, "estimate")
@@ -436,10 +434,7 @@ func queuedSeconds() (total float64, jobs, untimed int) {
 	return total, jobs, untimed
 }
 
-// standardAdmission runs the standard check alone, as the floor pins it, on a copy of the exact commit with no
-// setup, fingerprint or environment of the app's: the pinned programs' digests are read on every request, cached
-// or not, and a pass is reused only for the same tree and pins (planChecks keys it so), so the full Class A after
-// it finds it stored rather than running it twice. why is the refusal, empty when admitted.
+// standardPins checks the local floor on every request, including cache hits.
 func standardPins(cfg *Config) (*Check, string) {
 	var std *Check
 	for i := range cfg.Checks {
@@ -475,10 +470,7 @@ func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadl
 	return "", adm, nil
 }
 
-// writeVerdict stores the Class A result for a commit, in the shape Legion
-// reads as R0, and a copy at a path keyed by its digest: written once, never
-// rewritten, and kept by gate trim while a receipt names it. Returns the
-// digest, which the jobs admitted on it carry to their receipts.
+// Keep the Class A verdict in Legion R0 format and by digest for as long as any receipt names it.
 func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	scans := make([]VerdictScan, 0)
 	for _, c := range classA["checks"].([]M) {
@@ -504,12 +496,7 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	return digest, writeBytes(p("verdicts", rkey, sha+".json"), raw)
 }
 
-// pipelineRun is one request: check the commit, then queue what still has
-// to compile.
-//
-// The run is of a commit: HEAD of the repository, or the one named. The
-// working tree is never read, so uncommitted changes are simply not part
-// of it.
+// Check the selected commit or HEAD and queue only the remaining work.
 func pipelineRun(path, to string, only []string, rev string) M {
 	var qa pendingQA
 	reply := planRequest(path, to, only, rev, &qa, false)
@@ -717,6 +704,12 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 			time.Sleep(20 * time.Millisecond)
 		}
 		release = sync.OnceFunc(admission.release)
+		for _, item := range todo {
+			if held := holder(rkey, item.ws, to, sha); held != nil {
+				out["status"], out["busy"] = "busy", []M{held}
+				return out
+			}
+		}
 		seconds, unknown := estimate(rkey, cfg, plans)
 		waiting, ahead, untimedAhead := queuedSeconds()
 		out["estimate"] = M{"seconds": round3(seconds), "queued_ahead": round3(waiting), "spent": round3(now() - started),
