@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -90,6 +91,10 @@ func observeNativeTool(args []string) int {
 	return 0
 }
 
+// Rustup 1.28 names each component it fetches and installs; Rustup 1.29 says only
+// how many it is downloading.
+var rustupMilestone = regexp.MustCompile(`syncing channel updates|(downloading|installing) (component\b|\d+ components?\b)`)
+
 // Retain only bounded, nonsecret installer progress. All bytes still reach
 // the real command's stderr; arbitrary diagnostics are not copied to a ledger.
 type rustupProgress struct {
@@ -113,7 +118,7 @@ func (p *rustupProgress) Write(raw []byte) (int, error) {
 func (p *rustupProgress) flush() {
 	line := strings.TrimSpace(string(p.line))
 	p.line = p.line[:0]
-	if p.count >= 32 || !(strings.Contains(line, "syncing channel updates") || strings.Contains(line, "downloading component") || strings.Contains(line, "installing component")) {
+	if p.count >= 32 || !rustupMilestone.MatchString(line) {
 		return
 	}
 	fields := p.fields()

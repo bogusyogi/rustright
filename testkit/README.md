@@ -87,6 +87,7 @@ The machine-readable allowlist is `manifest.json`. Adding or renaming a top-leve
 | `TestMixedWorkspaceSetupInvalidation` | process | Diagnose broad setup invalidation, then prove the configuration correction in the same fixture. |
 | `TestNativeCargo/frontend` | native | Use real Cargo artifact events and actual executables to distinguish independent frontend changes, Rust source changes, and frontend data embedded by Rust. |
 | `TestNativeCargo/reuse` | native | Use real Cargo to verify reuse of an identical shared dependency across independent workspaces. |
+| `TestNativeCargo/rustup-progress` | native | The Rustup observer records installer progress as Rustup 1.28 and 1.29 word it, passes every byte through, and keeps other installer output out of its ledger. |
 
 Process probes show which commands ran and which bytes they produced. They do not substitute for native compiler evidence. The workspace-setup witness describes an existing invalidation limitation; passing that witness does not mean arbitrary frontend setup configurations avoid Rust work.
 

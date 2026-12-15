@@ -35,6 +35,7 @@ func TestNativeCargo(t *testing.T) {
 	}{
 		{"frontend", nativeFrontendRustInvalidation},
 		{"reuse", nativeCrossWorkspaceReuse},
+		{"rustup-progress", nativeRustupProgress},
 	} {
 		scenario := scenario
 		t.Run(scenario.name, func(t *testing.T) {
