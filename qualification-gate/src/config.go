@@ -3,6 +3,8 @@
 package main
 
 import (
+	"gate/internal/command"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +31,8 @@ var (
 	stages  = []string{"check", "b", "build", "package"}
 	classes = []string{"b", "build", "package", "test"}
 )
+
+var words = command.Words
 
 func stageIndex(name string) int { return slices.Index(stages, name) }
 
@@ -115,9 +119,7 @@ type Config struct {
 	said         map[string]string // what each tool answered in this request, by command, folder and environment
 }
 
-// CI is the repository's workflow_dispatch workflow. `--to ci` requires local Class A, build and tests;
-// `--to ci-only` requires local Class A and leaves all build and test work to that workflow.
-// Each repository names its own in its committed gate.json; nothing on the machine names it.
+// CI names the committed workflow and ref used by ci and ci-only.
 type CI struct {
 	Workflow string `json:"workflow"`
 	Ref      string `json:"ref"`
@@ -518,17 +520,14 @@ func parseConfig(text, name string) (*Config, error) {
 			}
 			ws.Build[0].Reads = []string{"."} // go:embed and local module replacements can read outside the package
 		}
-		if kind == "go" && len(ws.Tests) == 0 {
-			problems = append(problems, where+": a Go workspace needs at least one test on this system")
+		if kind == "go" && !slices.ContainsFunc(ws.Tests, func(step Step) bool { return command.GoQA(step.Cmd) == "test" }) {
+			problems = append(problems, where+": a Go workspace needs at least one test on this system (go test, not vet alone)")
 		}
 		if kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
 			problems = append(problems, where+": a Node workspace needs at least one declared build, package or test step")
 		}
 		for _, step := range ws.Tests { // Direct Go QA includes vet, which may compile on a cold cache.
-			if w := words(step.Cmd); kind == "go" && (len(w) < 2 || w[0] != "go" || (w[1] != "test" && w[1] != "vet") || slices.ContainsFunc(w, func(a string) bool {
-				flag, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
-				return strings.HasPrefix(a, "-") && (flag == "c" || flag == "o" || flag == "exec" || flag == "toolexec" || flag == "vettool")
-			})) {
+			if kind == "go" && command.GoQA(step.Cmd) == "" {
 				problems = append(problems, fmt.Sprintf("%s: a Go workspace's QA is plain go test or go vet, no -c, -o, -exec, -toolexec or -vettool: %q", where, step.Cmd))
 			}
 		}
@@ -613,10 +612,7 @@ type Context struct {
 	Go           []string    `json:"go,omitempty"`    // a Go workspace: the go it runs, and Go's door (gate-gotool) by content
 }
 
-// fingerprint is what a command such as `rustc --version` prints, run in
-// folder where with env, as a step there would run it. Asked once a request
-// (the caller holds ctxMu), so a tool changed between two requests is seen by
-// the second: the service lives for days (rustright#15, the B11 review).
+// Memoize tool answers per request under ctxMu. Long-lived services must see replacements (B11).
 func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	guarded := Env{}
 	for _, kv := range env {
@@ -827,11 +823,8 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 	}
 }
 
-// machineCargo is what the machine's own Cargo configuration says, for every step's key: a linker or flags set
-// there change what is compiled (the Dell, 11 December: turning lld-link on kept old results; the tests then found
-// everything stale, tried to compile and were refused). Cargo reads the file in its home and one in every folder
-// above the one it runs in, here the gate's home and its parents. The gate's own block (`gate standin block`) is
-// left out: it changes nothing that is compiled.
+// Linkers and flags in Cargo home and ancestor configs affect every step key.
+// Exclude the gate's own stand-in block, which leaves compiled bytes unchanged.
 func machineCargo() string {
 	var files []string
 	cargoHome := filepath.Dir(cargoConfig())
@@ -890,11 +883,8 @@ func rustupLocation(env []string) (string, error) {
 	}
 }
 
-// installPinned makes sure the toolchain a commit pins, with the components and targets its file names, is on
-// the machine, once for each file and machine. Steps run with RUSTUP_AUTO_INSTALL=0 (stepEnv): two Class A checks
-// under a pin not yet installed each had rustup download it at once, and one failed ("could not rename
-// downloaded file": HeardRight, 11 December). Here rustup is asked once, under one lock for the machine, as a step
-// would ask it, and the answer is kept.
+// Install each pinned toolchain once under the machine lock. Concurrent rustup downloads race
+// on rename, so steps run with automatic installation disabled (HeardRight, 11 December).
 func installPinned(where string, env []string, deadline float64) error {
 	root, err := rustupLocation(env)
 	if err != nil {
@@ -1188,11 +1178,8 @@ func goDirectives(mod, verb string) [][]string {
 	return out
 }
 
-// goLocalOnly says why a Go workspace's modules are not what the gate builds from, or "". A replacement by a path is
-// a folder of the same commit holding a go.mod, never one outside it. With a go.sum the modules it requires are
-// verified by it; without one, every module the workspace needs, its replacements' own included, must be such a
-// folder of the commit (Gate boss, 13 December: RightKit's journeys-go needs only qa/go, which needs nothing), for
-// Go has nothing to check anything else by. Nothing is resolved.
+// Replacements must be modules in this commit. Without go.sum, the entire dependency
+// graph must resolve locally, including transitive dependencies of replacements.
 func goLocalOnly(repo, sha, dir, mod string) string {
 	for _, line := range strings.Split(mod, "\n") { // a quoted, spaced or backslashed path: never read one way only
 		code, _, _ := strings.Cut(line, "//")
@@ -1383,18 +1370,18 @@ func cargoKeys(text string) []string {
 // floorKey marks the standard check among the ids seen; no id has a NUL.
 const floorKey = "\x00standard"
 
-// applyFloor holds a step list to this machine's standard check (Rev 5, F3): <GATE_HOME>/floor.json,
-// {"cmd": [words], "sha256": [digests]}, pins the shared Class A check every list must run, the words it runs
-// with, and the SHA-256 of its first programs, which must be absolute paths. A list that leaves it out is refused
-// before anything runs; the list cannot change its command, flags or scope. With no floor.json, nothing is
-// required, and gate doctor says so.
-func applyFloor(cfg *Config) error {
-	var std *Check
+func (cfg *Config) standardCheck() (std *Check) {
 	for i := range cfg.Checks {
 		if cfg.Checks[i].Standard {
 			std = &cfg.Checks[i]
 		}
 	}
+	return std
+}
+
+// Rev 5, F3. Only the local floor can supply the mandatory check and its pinned files.
+func applyFloor(cfg *Config) error {
+	std := cfg.standardCheck()
 	raw, err := os.ReadFile(p("floor.json"))
 	if os.IsNotExist(err) { // fail closed (mandate §6): with no floor pinned, nothing is admitted, marker or not
 		return &ConfigError{[]string{"this machine pins no standard check in " + p("floor.json") + ": nothing is admitted until the gate is installed with its floor"}}

@@ -50,7 +50,7 @@
   "e2e/ssot_l151_harness_test.go": "78a52a61f2b5cfdda44a95899caf9139dd7e3007d16616d3e44b3ee27571751b",
   "e2e/ssot_lifecycle_test.go": "02e90ff3ad53960d35c0ca61ffec0ad4a0c1908dad0e7ff25b35baf69dd08b6d",
   "e2e/ssot_lifecycle_unix_test.go": "ef8d3d1ce4a191417402d95399de2370bfaf53acb02a7115420b6b0ed8990cc0",
-  "e2e/ssot_native_a_test.go": "617dd0860a3ed1286c93458bfd4437d84e04ebef92481f0ff3f8f43f6cd4f1f6",
+  "e2e/ssot_native_a_test.go": "9387024ba2dba8d6c5690e2250ae2d0bb2ed6014a2738bbad30dab056d270211",
   "e2e/ssot_native_b_test.go": "908a140e7d098355035d1a101d28f8aa3986d81dec843b68d3f9437331ca09d0",
   "e2e/ssot_native_b_unix_test.go": "86615e64ea3c1f1e5b466b9d2e76d8253e488a56d9d0cadfd06c9dba9f770f6d",
   "e2e/ssot_preflight_a_test.go": "623a4cc9eb9966f59371a7ee5d5a394c05cbc2c99969f7028ea81f0842de1d0a",

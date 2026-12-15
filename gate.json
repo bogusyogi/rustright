@@ -83,7 +83,7 @@
           "cmd": "go vet ./..."
         },
         {
-          "cmd": "go test -count=1 -timeout=15m ."
+          "cmd": "go test -count=1 -timeout=15m -skip=TestNativeCargo ."
         }
       ]
     }

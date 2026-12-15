@@ -933,12 +933,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				problem = "this step left the commit: " + moved +
 					".\nIt was put back. What it built is not a build of the commit, so no pass was stored."
 			}
-			if w := words(step.Cmd); ok && step.Class == "test" && len(w) >= 2 && w[0] == "node" && w[1] == "--test" {
-				tail := logTail(logPath)
-				if !regexp.MustCompile(`(?m)^(?:#|ℹ) pass [1-9][0-9]*\s*$`).MatchString(tail) || !regexp.MustCompile(`(?m)^(?:#|ℹ) skipped 0\s*$`).MatchString(tail) || !regexp.MustCompile(`(?m)^(?:#|ℹ) todo 0\s*$`).MatchString(tail) {
-					ok, problem = false, "required Node tests skipped, absent or missing their summary: "+tail
-				}
-			}
 			if ok && ws.Kind == "go" {
 				if _, err := buildinfo.ReadFile(filepath.Join(target, step.Outputs[0])); err != nil {
 					ok, problem = false, "missing Go executable: "+err.Error()
@@ -1232,9 +1226,8 @@ func testsRunning() map[string]string {
 	return busy
 }
 
-// nextJob is the oldest queued job the machine's one compile lane can take (RR-03): none while a job of this gate
-// is running, and none whose workspace's tests are running or whose repository's copy is held at another commit by
-// tests. A job held that way does not hold up the jobs behind it.
+// RR-03. Select the oldest eligible job. Skip workspaces or conflicting checkouts
+// held by tests without blocking jobs behind them.
 func nextJob(running []M) string {
 	busy := testsRunning()
 	if len(running) > 0 || busy[""] != "" {
@@ -1257,9 +1250,7 @@ func runnerUp(id string) bool {
 	return state != nil && truthy(state["runner_started"])
 }
 
-// claim moves a queued job to running. It is false when the job is no longer
-// queued (cancelled meanwhile), and then nothing of it says it runs. A job
-// is never without a file that says where it is.
+// Move from queued to running without leaving a gap or reviving a cancelled job.
 func claim(path, jobID string, state M) bool {
 	if writeJSON(runningFile(jobID), state) != nil {
 		return false
@@ -1320,10 +1311,8 @@ func dispatchJob(path string) {
 	}()
 }
 
-// setAside recovers from a lane's record that cannot be read (the Dell review, 1.8). Unread, it keeps every
-// workspace waiting, since it could hold any of them. The caller holds the job's lock, so no runner has it; once
-// the record is a minute old (not one being replaced this instant) it is moved to state/damaged, and the job,
-// if it had no result, ends as interrupted. The log says so.
+// Dell review 1.8. Under the job lock, quarantine unreadable records older than
+// a minute and mark unfinished jobs interrupted so they stop blocking every workspace.
 func setAside(path, id, lane string) bool {
 	info, err := os.Stat(path)
 	if err == nil && time.Since(info.ModTime()) < time.Minute {
@@ -1422,9 +1411,7 @@ func expireQueued() {
 	}
 }
 
-// roomFor: may the queued job start? It compiles alone (RR-03), but tests may run beside it: what it was seen to
-// need (memoryNeed) must then fit in the memory free, with a fifth of the memory left above that (B2). A job with
-// nothing beside it runs.
+// RR-03/B2. A lone build may start. Beside tests, keep 20% free after the predicted peak.
 func roomFor(q string) bool {
 	total, free, ok := memoryNow()
 	testing, _ := scanLane("testing")

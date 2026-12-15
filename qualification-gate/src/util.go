@@ -20,8 +20,7 @@ import (
 	"time"
 )
 
-// M is a JSON object. Replies, job files and results are kept as plain
-// objects so they are written exactly as they are read.
+// Requests, jobs and replies share the same JSON object representation.
 type M = map[string]any
 
 var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
@@ -67,9 +66,7 @@ func randomHex(n int) string {
 
 var lastStamp atomic.Int64
 
-// newID is sortable by creation time and unique enough for one machine. The
-// clock on Windows stands still for up to a few milliseconds, so two ids
-// made one after the other get stamps that differ all the same.
+// Keep sequential IDs ordered even on coarse Windows clocks.
 func newID() string {
 	stamp := time.Now().UnixNano()
 	if last := lastStamp.Load(); stamp <= last {
@@ -85,30 +82,6 @@ func either[T any](holds bool, yes, no T) T {
 		return yes
 	}
 	return no
-}
-
-// words splits a command run without a shell: words apart by spaces, a
-// word with spaces in "double quotes". Nil for anything a shell would read
-// differently, so that what runs is what the step list says.
-func words(cmd string) []string {
-	if strings.ContainsAny(cmd, "|&;<>()$`%^!*?'\n\r\t") || strings.Count(cmd, `"`)%2 != 0 {
-		return nil
-	}
-	var out []string
-	parts := strings.Split(cmd, `"`)
-	for i, part := range parts {
-		if i%2 == 1 {
-			out = append(out, part)
-		} else if i > 0 && part != "" && part[0] != ' ' || i < len(parts)-1 && part != "" && part[len(part)-1] != ' ' {
-			return nil // a quote inside a word
-		} else {
-			out = append(out, strings.Fields(part)...)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func readJSONInto(path string, v any) bool {
@@ -171,9 +144,7 @@ func writeBytes(path string, raw []byte) error {
 	return err
 }
 
-// settled reads or changes a file, trying for a second: Windows refuses to
-// replace or remove a file while another process has it open to read, and to
-// open one at the instant it is replaced. A missing file is not waited for.
+// Retry transient sharing failures on Windows for one second. Missing files return immediately.
 func settled(change func() error) (err error) {
 	for attempt := 0; attempt < 20; attempt++ {
 		if err = change(); err == nil || os.IsNotExist(err) {
@@ -257,11 +228,8 @@ func logTail(path string) string {
 
 // -- the machine budget -------------------------------------------------------
 
-// cloud is true on GitHub Actions and Linux (Dell is Windows, Mac is macOS).
-// Owner ruling (10 Dec 2026): 80% cap applies purely to Dell and Mac, not cloud.
-// cloud: a machine the gate may use every core of (the 80% is for the Dell and the Mac): a GitHub-hosted runner,
-// or Linux that is not Windows' WSL (WSL on the Dell is the Dell). GITHUB_ACTIONS alone is not enough: a
-// self-hosted runner on the Dell or the Mac sets it too (the audit of 11 December, R5).
+// D41/R5. Only hosted Actions and native Linux may use every core.
+// Self-hosted runners and WSL on the Dell remain capped at 80%.
 func cloud() bool {
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
 		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -306,9 +274,7 @@ func unknownNeed() float64 {
 	return 0.25
 }
 
-// diskShort says why a job may not start for want of disk, or "" (the Dell review, 1.6). A build that fills the
-// disk fails half way and can leave Cargo's folder damaged; seeding a new build folder copies every registry crate.
-// The floor is 5 GB, or GATE_DISK_FLOOR_MB.
+// Reserve 5 GB by default to protect Cargo from partial writes (Dell review 1.6).
 func diskShort() string {
 	floor := 5120.0
 	if v, err := strconv.ParseFloat(os.Getenv("GATE_DISK_FLOOR_MB"), 64); err == nil && v >= 0 {

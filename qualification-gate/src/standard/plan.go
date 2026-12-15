@@ -3,6 +3,8 @@ package main
 // Compile plans describe a committed gate.json for the current native system.
 // The checker reads Git blobs and its own identity. It never starts an app tool.
 import (
+	"gate/internal/command"
+
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
@@ -275,6 +277,11 @@ func (src sourceFiles) entries(ws nativeWorkspace) ([]planNode, *finding) {
 	if err != nil {
 		return nil, err
 	}
+	if ws.Kind == "go" {
+		if problem := goTestOutcome(tests); problem != nil {
+			return nil, problem
+		}
+	}
 	if len(tests) == 0 {
 		return nil, issue("MISSING_REQUIRED_OUTCOME", ws.ID)
 	}
@@ -539,4 +546,22 @@ func readPlan(filename string, expected compilePlan) *finding {
 		return issue("INVALID_PLAN", "expected one complete plan")
 	}
 	return checkPlan(p, expected)
+}
+
+// The parser and the standard must refuse the same unsupported Go declarations.
+func goTestOutcome(tests []nativeStep) *finding {
+	hasTest := false
+	for _, step := range tests {
+		switch command.GoQA(step.Cmd) {
+		case "test":
+			hasTest = true
+		case "vet":
+		default:
+			return issue("INVALID_STEP", "Go QA requires plain go test or go vet")
+		}
+	}
+	if !hasTest {
+		return issue("MISSING_REQUIRED_OUTCOME", "at least one go test must apply on this system")
+	}
+	return nil
 }

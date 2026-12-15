@@ -599,8 +599,8 @@ func TestAWorkflowIsStartedOnlyWithNativeLimitsAndItsBoundIsKnown(t *testing.T) 
 func TestGoQAIsPlainGoTestRunDirectlyAfterClassA(t *testing.T) {
 	for ws, ok := range map[string]bool{
 		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet ./...", "go test ./..."]}`:               true,
-		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet -vettool=./link ./..."]}`:                false,
-		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet -vettool ./cgo ./..."]}`:                 false,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet -vettool=./link ./...", "go test ."]}`:   false,
+		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go vet -vettool ./cgo ./...", "go test ."]}`:    false,
 		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": [{"cmd": "go test -count=1 ./a"}]}`:               true,
 		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "b": ["go vet ./..."], "tests": ["go test ./..."]}`:        false,
 		`{"id": "q", "dir": "qa", "kind": "go", "toolchain": "go1.27.5", "tests": ["go test -c -o x.test ./a"]}`:                    false,
@@ -684,7 +684,7 @@ func TestGoQARequiresRunnableTests(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		other = "linux"
 	}
-	for _, tests := range []string{"", `, "tests":[]`, `, "tests":[{"cmd":"go test .","systems":["` + other + `"]}]`} {
+	for _, tests := range []string{"", `, "tests":[]`, `, "tests":["go vet ./..."]`, `, "tests":["go vet ./...",{"cmd":"go test .","systems":["` + other + `"]}]`, `, "tests":[{"cmd":"go test .","systems":["` + other + `"]}]`} {
 		if _, err := parseConfig(`{"checks":[`+standardCheck+`],"workspaces":[{"id":"qa","dir":"qa","kind":"go","toolchain":"go1.27.5"`+tests+`}]}`, "gate.json"); err == nil || !strings.Contains(err.Error(), "at least one test on this system") {
 			t.Errorf("empty Go QA accepted: %s %v", tests, err)
 		}

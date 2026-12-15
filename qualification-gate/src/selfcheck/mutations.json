@@ -1652,8 +1652,8 @@
   "file": "native.go",
   "changes": [
    {
-    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\"}",
-    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"go\"}"
+    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\", \"rustc\", \"node\"}",
+    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"go\", \"rustc\", \"node\"}"
    }
   ],
   "where": "e2e",
@@ -3857,7 +3857,7 @@
   "file": "config.go",
   "changes": [
    {
-    "old": "\t\tif kind == \"go\" && len(ws.Tests) == 0 {",
+    "old": "\t\tif kind == \"go\" && !slices.ContainsFunc(ws.Tests, func(step Step) bool { return command.GoQA(step.Cmd) == \"test\" }) {",
     "new": "\t\tif false {"
    }
   ],
@@ -3948,11 +3948,11 @@
  },
  {
   "name": "go-qa-accepts-custom-vettool",
-  "file": "config.go",
+  "file": "internal/command/command.go",
   "changes": [
    {
-    "old": "\t\t\t\treturn strings.HasPrefix(a, \"-\") && (flag == \"c\" || flag == \"o\" || flag == \"exec\" || flag == \"toolexec\" || flag == \"vettool\")",
-    "new": "\t\t\t\treturn strings.HasPrefix(a, \"-\") && (flag == \"c\" || flag == \"o\" || flag == \"exec\" || flag == \"toolexec\")"
+    "old": "\t\tcase \"c\", \"o\", \"exec\", \"toolexec\", \"vettool\":",
+    "new": "\t\tcase \"c\", \"o\", \"exec\", \"toolexec\":"
    }
   ],
   "where": "unit",
@@ -3967,8 +3967,8 @@
   "file": "native.go",
   "changes": [
    {
-    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\"}",
-    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\"}"
+    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\", \"rustc\", \"node\"}",
+    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"rustc\", \"node\"}"
    }
   ],
   "where": "e2e",
@@ -5979,5 +5979,65 @@
   ],
   "expect": "absent zlib must refuse",
   "why": "Cargo starts or reuses work despite a failed declared native library probe."
+ },
+ {
+  "name": "node-later-pass",
+  "file": "node.go",
+  "changes": [
+   {
+    "old": "\t\tif readText(filepath.Join(dir, file.Name())) != \"pass\" {",
+    "new": "\t\tif readText(filepath.Join(dir, file.Name())) == \"broken\" {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestNodeRequiresEveryInvocationToComplete"
+  ],
+  "expect": "a later pass masked"
+ },
+ {
+  "name": "node-borrowed-receipt",
+  "file": "node.go",
+  "changes": [
+   {
+    "old": "\tif err != nil && !os.IsNotExist(err) || len(receipts) < len(declaredNodeTests.FindAllStringIndex(cmd, -1)) {",
+    "new": "\tif err != nil && !os.IsNotExist(err) || len(receipts) == 0 && len(receipts) < len(declaredNodeTests.FindAllStringIndex(cmd, -1)) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestNodeRequiresEveryInvocationToComplete"
+  ],
+  "expect": "one receipt cannot"
+ },
+ {
+  "name": "rustc-unguarded",
+  "file": "native.go",
+  "changes": [
+   {
+    "old": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\", \"rustc\", \"node\"}",
+    "new": "var nativeTools = []string{\"xcodebuild\", \"gradle\", \"cmake\", \"cc\", \"c++\", \"gcc\", \"g++\", \"clang\", \"clang++\", \"cl\", \"msbuild\", \"swift\", \"swiftc\", \"go\", \"node\"}"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestNativeStandInsOfTwoHomesDoNotCallEachOther"
+  ],
+  "expect": "missing required PATH guard for rustc"
+ },
+ {
+  "name": "vet-only-qa",
+  "file": "config.go",
+  "changes": [
+   {
+    "old": "\t\tif kind == \"go\" && !slices.ContainsFunc(ws.Tests, func(step Step) bool { return command.GoQA(step.Cmd) == \"test\" }) {",
+    "new": "\t\tif kind == \"go\" && !slices.ContainsFunc(ws.Tests, func(step Step) bool { return command.GoQA(step.Cmd) != \"\" }) {"
+   }
+  ],
+  "where": "unit",
+  "tests": [
+   "TestGoQARequiresRunnableTests"
+  ],
+  "expect": "empty Go QA accepted"
  }
 ]

@@ -158,6 +158,7 @@ type stepList struct {
 	} `json:"checks"`
 	Workspaces []struct {
 		ID      string            `json:"id"`
+		Systems []string          `json:"systems"`
 		Kind    string            `json:"kind"`
 		OnePass bool              `json:"one_pass"`
 		Dir     string            `json:"dir"`
@@ -248,6 +249,15 @@ func check(repo string) ([]string, error) {
 	type command struct{ kind, cmd string }
 	commands := map[string][]command{} // each workspace's compile, package and test commands, in order
 	for _, ws := range steps.Workspaces {
+		if ws.Kind == "go" && appliesTo(ws.Systems) {
+			tests, bad := workspaceSteps(testsOf(ws.Tests))
+			if bad == nil {
+				bad = goTestOutcome(tests)
+			}
+			if bad != nil {
+				say("S5", "workspace %s: %s", ws.ID, bad.Detail)
+			}
+		}
 		if !namesWhatItReads(ws.Reads) {
 			say("S1", "workspace %s: 'reads' must name what it reads, and not the whole repository", ws.ID)
 		}

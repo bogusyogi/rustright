@@ -259,11 +259,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	return out, nil
 }
 
-// classAPassed is true when every Class A check is satisfied for that
-// commit. The runner asks this at the broker's door; it never runs a check
-// itself.
-// blueprintPlan is the key of the Blueprint row: the content of every file
-// it must cover, the tool itself, and the step list's context.
+// The Blueprint key covers its inputs, tool and step context.
 type blueprintItem struct {
 	key    string
 	paths  []string

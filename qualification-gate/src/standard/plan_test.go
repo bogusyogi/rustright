@@ -77,6 +77,9 @@ func TestPlanRejectsSourceFaults(t *testing.T) {
 		{`"tests":["node qa.cjs"]`, `"tests":[]`, "MISSING_REQUIRED_OUTCOME"},
 		{`"cmd":"npm run build"`, `"cmd":"npm publish"`, "EFFECT_NOT_ALLOWED"},
 		{`"go1.27.5"`, `"latest"`, "INVALID_STEP"},
+		{`"go test ."`, `"go vet ./..."`, "MISSING_REQUIRED_OUTCOME"},
+		{`"go test ."`, `"go vet .", {"cmd":"go test .","systems":["elsewhere"]}`, "MISSING_REQUIRED_OUTCOME"},
+		{`"go test ."`, `"go test -c ."`, "INVALID_STEP"},
 	} {
 		a.write("gate.json", strings.Replace(string(original), x.from, x.to, 1))
 		if _, problem := committedPlan(t, a).discover(p.Standard); problem == nil || problem.Code != x.code {

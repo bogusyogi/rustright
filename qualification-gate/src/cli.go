@@ -1,5 +1,4 @@
-// The thin `gate` command. It passes requests to the gate service and
-// prints the answer. It runs no check and starts no build itself.
+// The gate client delegates to the resident service. In one-shot CI mode it drives the broker itself.
 package main
 
 import (
@@ -705,20 +704,23 @@ func cmdCI(args []string) int {
 		}
 		return code
 	}
+	dispatchCI := func() int {
+		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
+		reply["dispatch"] = disp
+		sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
+		if disp.Status != "dispatched" {
+			reply["status"] = disp.Status
+			return final(exitFailed, disp.Status)
+		}
+		return final(exitOK, "dispatched")
+	}
 	if !a.flag["json"] {
 		printRun(reply)
 	}
 	switch str(reply, "status") {
 	case "pass":
 		if wantCI {
-			disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
-			reply["dispatch"] = disp
-			sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
-			if disp.Status != "dispatched" {
-				reply["status"] = disp.Status
-				return final(exitFailed, disp.Status)
-			}
-			return final(exitOK, "dispatched") // CI started: its hosted conclusion is not a pass here
+			return dispatchCI()
 		}
 		return final(exitOK, "pass")
 	case "refused":
@@ -790,14 +792,7 @@ func cmdCI(args []string) int {
 		return final(exitTimeout, "timeout")
 	}
 	if worst == exitOK && wantCI {
-		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
-		reply["dispatch"] = disp
-		sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
-		if disp.Status != "dispatched" {
-			reply["status"] = disp.Status
-			return final(exitFailed, disp.Status)
-		}
-		return final(exitOK, "dispatched")
+		return dispatchCI()
 	}
 	return final(worst, either(worst == exitOK, "pass", "fail"))
 }

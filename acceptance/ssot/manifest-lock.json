@@ -1,6 +1,6 @@
 {
   "schema": "rustright.acceptance-lock/1",
-  "suite_digest": "f5088088327d01ea29a7bbba2d37c0837cf1d590c08ea7c22b9e45e30bbda07a",
+  "suite_digest": "10c205799f51fa57c6e4dd7788efe21be3e1e3fd1d96a0263e2a3d1f78383b5f",
   "files": {
     "Right-Suite-Delivery-Matrix.csv": "824aa95795b4fd328cfc3e342dd120ec5e268c7e143b27efe48392e4310806e3",
     "apps-baseline.json": "d50df5a0f5b26f44325f6383ab53a8a30754faf5ff513d1bbbaf767146036add",
@@ -32,7 +32,7 @@
     "consumers/installed_admission.mjs": "6723e481597ca19aeda8d975f85e52e0ad3a38470e7d90cc855581c64e14fa98",
     "consumers/order.py": "1c9ae2c5e69b4953fc93824b533f14a4b7ed459418ed5d2aaaa00191cc71f35d",
     "consumers/package_producer.py": "02429083a19de33badd177cf80b2fcea84a64ebb23f11c66443cec58746a8908",
-    "consumers/packaged.py": "c6ef5eb6c5e456a78c89c282dc05776f73c47ffea6e502abea86e67becf65b2a",
+    "consumers/packaged.py": "3e67ee14ed4813a24cb5b59d8cc466a7838ce1ba3c1e926997d75f214b4b5606",
     "consumers/packaged_app.py": "da20047041668058951392654efac4267541421cf1a87608d003ac310dafaf47",
     "consumers/prepare_fixture.py": "da45a16a86a60385f1afcecc3f2cb8a0f331f5939f8f511e59dba0da79172005",
     "consumers/prepare_pair.py": "3dba5b3f09d134bb91c2ddf8ca0945e995dbb39f287602c812ff68bb8474089e",
@@ -53,7 +53,7 @@
     "history/extra.py": "cd26ee7773d0254999cc2a682b5e82b6451a00c7ddc3331b75355f4df5e1be2e",
     "history/fixture.py": "e8e4bac06dc6172a680c6c99fd10916973647ed7904b7a2f4cbe2bfc13cea9a3",
     "history/go_cases.json": "ccf1132bcb9b2ff74619e17ff6c8e890b3378846d58d5b72de2f4102bcab19d8",
-    "history/go_sources.json": "554bf0e080c5555714c59c97d1b9b389659de06be7bf802ef91134d22d9ea415",
+    "history/go_sources.json": "c04d533665d4f01ad8727053435bf28dc623a4526046eec385b0488d76cf4db5",
     "history/native.py": "b9195fee15ef839418adc42eff8d3b3331ddb884d4241a01a63d5722c0484a75",
     "history/native_children.py": "8173056f0f1b0c0c99af2b20a0c529430c90f7ffde3342e42a7bd1f9f2cfcc69",
     "history/observation.py": "5b366f1e33a5a3f31920571639b86b82f9154284067b3252085f6b4a87b5e248",

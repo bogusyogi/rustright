@@ -112,8 +112,7 @@ func toplevel(path string) (string, error) {
 
 func headOf(repo string) (string, error) { return gitLine(repo, "rev-parse", "HEAD") }
 
-// resolveRev is the full id of the commit a name points at, fixed at
-// request time.
+// Freeze the requested revision at submission time.
 func resolveRev(repo, rev string) (string, error) {
 	return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 }
@@ -130,31 +129,15 @@ func commonDir(repo string) (string, error) {
 	return filepath.Abs(realPath(common))
 }
 
-// repoName is the folder name of the main checkout, used to find the
-// owner's step list. A linked worktree gives the same name as its main
-// repository.
-func repoName(repo string) (string, error) {
-	common, err := commonDir(repo)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Base(filepath.Dir(common)), nil
-}
-
 func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse", sha+"^{tree}") }
 
-// dirty lists tracked files that differ from HEAD, and untracked files git
-// does not ignore. The gate never reads them; this is only so it can say
-// how many changes are not part of the run.
+// Report tracked and unignored local changes without including them in the run.
 func dirty(repo string) ([]string, error) {
 	out, err := git(repo, "status", "--porcelain")
 	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }), err
 }
 
-// repoKey is sixteen hex characters naming this repository on this machine.
-//
-// Gate hashes the canonical common directory; Legion derives its own key
-// independently under C05.
+// Hash this machine’s canonical git common directory. Legion derives its own key (C05).
 func repoKey(repo string) (string, error) {
 	common, err := commonDir(repo)
 	if err != nil {
@@ -274,10 +257,8 @@ func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
 	return map[string]string{"GIT_DIR": gitDir, "GIT_WORK_TREE": dest, "GIT_INDEX_FILE": indexFile}, nil
 }
 
-// copyDiffers lists the tracked files of a gate-owned copy that differ from
-// the commit. known is false when there is no index to compare with yet.
-// A file whose timestamp moved and whose content did not is left out: with refresh its content is compared
-// here; right before a move git refreshes it first, so that the move does not rewrite it (a restored cache).
+// Compare tracked content with the commit. Ignore timestamp-only changes on restored copies
+// using refresh or Git’s own index refresh. Without an index, known is false.
 func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []string, known bool) {
 	if !exists(indexFile) {
 		return nil, false
@@ -381,11 +362,8 @@ func copyIdentity(sha, dest string) string {
 	return ""
 }
 
-// linkGit gives a gate-owned copy a small git folder of its own, so a build
-// script or tool that asks git about the commit gets an answer: HEAD is the
-// commit and nothing is changed. Objects are read from the developer's
-// repository; nothing is ever written there. (Gemini's gate works on a real
-// checkout for the same reason.)
+// Present a clean Git checkout at the selected commit to build scripts.
+// Its private Git directory borrows objects read-only from the caller.
 func linkGit(repo, sha, dest, indexFile string) {
 	common, err := commonDir(repo)
 	if err != nil {

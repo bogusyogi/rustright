@@ -6,10 +6,7 @@ import (
 	"strings"
 )
 
-// keySchema is bumped only if the meaning of a stored pass changes. It is
-// not the gate's version and does not move when the gate's code does.
-// 3: the first schema of the Go gate. Per-file checks now key on the other
-// files they read.
+// Schema 3 binds per-file checks to all inputs. Change the schema only when pass semantics change.
 const keySchema = 3
 
 // Extra is the part of a key that is not the command or the inputs.
@@ -31,7 +28,7 @@ func sortedPairs(inputs [][2]string) [][2]string {
 func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	schema := keySchema
 	if kind == "check" || kind == "files" || kind == "blueprint" || kind == "setup" || kind == "test" {
-		schema = 4
+		schema = 5 // Require per-invocation Node results and direct Rust compiler admission.
 	}
 	return digestOf(struct {
 		Schema int         `json:"schema"`

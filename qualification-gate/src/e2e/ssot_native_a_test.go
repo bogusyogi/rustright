@@ -25,7 +25,14 @@ func TestL57ARefusedClippyKeepsItsInvocationAndReason(t *testing.T) {
 	s.startServices()
 	code, result := s.attempt(t, "b")
 	step := stepNamed(result, "b:1")
-	log, _ := os.ReadFile(step["log"].(string))
+	logPath, ok := step["log"].(string)
+	if !ok {
+		t.Fatalf("missing supported clippy log (exit %d), result %v", code, result)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if code != 0 || result["status"] != "pass" || step["status"] != "pass" || !strings.HasPrefix(string(log), "$ "+supported+"\n") ||
 		cacheOf(t, result, "b:1")["compiled"].(float64) < 1 {
 		t.Fatalf("the supported clippy command: %d %v\n%s", code, step, log)
@@ -52,7 +59,14 @@ func TestL57ARefusedClippyKeepsItsInvocationAndReason(t *testing.T) {
 	s.recommit("clippy in a script")
 	code, result = s.attempt(t, "b")
 	step = stepNamed(result, "b:1")
-	log, _ = os.ReadFile(step["log"].(string))
+	logPath, ok = step["log"].(string)
+	if !ok {
+		t.Fatalf("missing refused clippy log (exit %d), result %v", code, result)
+	}
+	log, err = os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if code != 1 || step["status"] != "fail" || !strings.HasPrefix(string(log), "$ "+script+"\n") ||
 		!strings.Contains(string(log), "gate: refused: only the release profile is built, and this compile is in the 'debug' profile") ||
 		!strings.Contains(step["tail"].(string), "only the release profile is built") {

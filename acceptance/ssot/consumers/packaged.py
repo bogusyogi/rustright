@@ -599,7 +599,8 @@ class Fixture:
         if mode == "fail":
             observed = (started == ["test", "body"] and "mandatory release QA failed" in contents)
         else:
-            observed = (started == ["test"] and qa.get("exit") == 0
+            observed = (started == ["test"] and qa.get("exit") == 1
+                        and "required Node tests skipped, missing, empty or incomplete (command exit 0)" in contents
                         and re.search(r"\bskipped\s+1\b", contents, re.I))
         blocked = (self.identity(reply) and rc == 1 and reply.get("final") == "fail"
                    and qa.get("status") == "fail" and observed and same_product

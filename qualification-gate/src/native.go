@@ -1,8 +1,5 @@
-// Native build tools (RR-7). The gate binary, run under one of the names
-// below, stands in for that tool. `gate standin install` puts these names in
-// <home>/bin/native, and every step the gate starts has that folder first on
-// its PATH. Like the Rust stand-in, this catches mistakes and skipped steps;
-// it is not a wall: a program run by its full path is not seen.
+// RR-7. Steps find compiler guards and the Node reporter first on PATH in <home>/bin/native.
+// They catch accidental misuse. An absolute executable path bypasses PATH.
 package main
 
 import (
@@ -14,15 +11,13 @@ import (
 	"time"
 )
 
-var nativeTools = []string{"xcodebuild", "gradle", "cmake", "cc", "c++", "gcc", "g++", "clang", "clang++", "cl", "msbuild", "swift", "swiftc", "go"}
+var nativeTools = []string{"xcodebuild", "gradle", "cmake", "cc", "c++", "gcc", "g++", "clang", "clang++", "cl", "msbuild", "swift", "swiftc", "go", "rustc", "node"}
 
 func nativeDir() string { return p("bin", "native") }
 
 func isNativeTool(name string) bool { return slices.Contains(nativeTools, name) }
 
-// GOFLAGS=-toolexec does not intercept `go tool compile`. The existing PATH guard also stands in for
-// the Go driver so opaque scripts cannot use that route or override -toolexec during preflight.
-// Direct Go QA starts the real Go executable itself; its children receive no product compile authority.
+// Guard Go on PATH too. Direct go tool compile skips GOFLAGS=-toolexec.
 func goReadOnly(args []string) bool {
 	if len(args) >= 2 && args[0] == "-C" {
 		args = args[2:]
@@ -73,7 +68,14 @@ func nativeMain(name string, args []string) int {
 		fmt.Fprintf(os.Stderr, "gate: %s is not installed on this machine\n", name)
 		return 127
 	}
+	if name == "node" {
+		return nodeMain(real, args)
+	}
 	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ") || name == "go" && goReadOnly(args)
+	if name == "rustc" {
+		_, compile := compileAsked(expanded(args))
+		question = question || !compile
+	}
 	if !question {
 		if _, why := liveLease("compile"); why != "" && !goNativeCaller(name) {
 			recordRefusal(name + ": " + why)
@@ -107,8 +109,7 @@ func realTool(name string) string {
 	return ""
 }
 
-// installNative links (or copies) the installed stand-in under every native
-// tool's name.
+// Install every tool alias, copying if hard links are unavailable.
 func installNative() error {
 	if err := os.MkdirAll(nativeDir(), 0o755); err != nil {
 		return err

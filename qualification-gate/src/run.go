@@ -154,6 +154,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		return 127, since(), false
 	}
 	defer remove(witness)
+	defer os.RemoveAll(witness + ".node")
 	c := shellCommand(cmd)
 	if len(args) > 0 {
 		c = exec.Command(args[0], args[1:]...)
@@ -232,13 +233,14 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		fmt.Fprintln(out, why)
 		return 1, since(), false
 	}
+	if lane := env["GATE_LANE"]; code == 0 && (lane == "check" || lane == "test") && !nodeTestsCompleted(cmd, witness+".node") {
+		fmt.Fprintln(out, "gate: required Node tests skipped, missing, empty or incomplete (command exit 0)")
+		return 1, since(), false
+	}
 	return code, since(), false
 }
 
-// capture runs a short question to a tool, not a step: a version command, a
-// query to Blueprint. It is the one place such a question is cut off. It
-// answers with the exit code and what was printed; ok is false when the
-// question could not be started or took too long.
+// Bound a short tool query. The last result indicates whether it ran to completion.
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	var out strings.Builder
 	c.Stdout = &out

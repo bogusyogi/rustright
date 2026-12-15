@@ -181,10 +181,7 @@ func fileEvidence(root string, content bool) (M, error) {
 	return files, err
 }
 
-// fileStamp is what is recorded of a file a step wrote in the target: its
-// size, time, mode and content (G3). Cargo's copies of what is in deps, beside
-// deps and in examples, need only be there (rustright#5). An older gate's
-// record holds Cargo's working files by size, time and mode; it still reads.
+// Ignore profile copies, use stamps for Cargo internals and hash other target files.
 func fileStamp(path, rel string, info os.FileInfo) string {
 	if dir := filepath.Dir(path); cargoFolder(dir) || (filepath.Base(dir) == "examples" && cargoFolder(filepath.Dir(dir))) {
 		return "a copy Cargo makes"
@@ -318,10 +315,7 @@ func stored(step planStep) M {
 	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": files}
 }
 
-// outputsStored is true only when every declared output is there and every
-// stored file still has the content it was stored with. A stored output
-// that was changed, cut short or half removed is never served: the step
-// runs again.
+// Check all declared paths and the complete stored file digest map before allowing reuse.
 func outputsStored(k string, outputs []string) bool {
 	if len(outputs) == 0 {
 		return false
@@ -436,12 +430,7 @@ func queuedSeconds() (total float64, jobs, untimed int) {
 
 // standardPins checks the local floor on every request, including cache hits.
 func standardPins(cfg *Config) (*Check, string) {
-	var std *Check
-	for i := range cfg.Checks {
-		if cfg.Checks[i].Standard {
-			std = &cfg.Checks[i]
-		}
-	}
+	std := cfg.standardCheck()
 	if std == nil || len(std.Pins) == 0 {
 		return nil, "not-admitted: the step list carries no standard check pinned by this machine's floor"
 	}
@@ -494,14 +483,6 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 		}
 	}
 	return digest, writeBytes(p("verdicts", rkey, sha+".json"), raw)
-}
-
-// Check the selected commit or HEAD and queue only the remaining work.
-func pipelineRun(path, to string, only []string, rev string) M {
-	var qa pendingQA
-	reply := planRequest(path, to, only, rev, &qa, false)
-	qa.finish(reply)
-	return reply
 }
 
 func planRequest(path, to string, only []string, rev string, qa *pendingQA, dispatch bool) M {

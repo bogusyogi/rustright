@@ -23,6 +23,20 @@ class LinuxLoop(unittest.TestCase):
         cls.workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
         cls.jobs = cls.workflow["jobs"]
 
+    def test_managed_selection_and_required_native_run(self):
+        root = WORKFLOW.parents[2]
+        manifest = json.loads((root / "testkit/manifest.json").read_text())["journeys"]
+        config = json.loads((root / "gate.json").read_text())
+        workspace, = [w for w in config["workspaces"] if w["id"] == "gate-journeys"]
+        vet, process = [step["cmd"] for step in workspace["tests"]]
+        self.assertEqual(vet, "go vet ./...")
+        self.assertEqual(process, "go test -count=1 -timeout=15m -skip=TestNativeCargo .")
+        excluded = {j["name"] for j in manifest if re.search("TestNativeCargo", j["name"])}
+        self.assertEqual(excluded, {"TestNativeCargo"})
+        self.assertEqual(excluded, {j["name"] for j in manifest if j["lane"] != "process"})
+        executions = [s.get("run", "") for s in self.jobs["qualify"]["steps"]]
+        self.assertTrue(any("go run ./cmd/qualify -repo .. -lanes all " in cmd for cmd in executions))
+
     def test_dispatch_is_explicit(self):
         self.assertEqual(list(self.workflow["on"]), ["workflow_dispatch"])
         controls = self.workflow["on"]["workflow_dispatch"]["inputs"]

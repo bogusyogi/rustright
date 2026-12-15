@@ -8,7 +8,7 @@ Each journey owns one coherent lifecycle and reuses its state across named phase
 
 ## Running the journeys
 
-RightKit declares the gate-journeys Go workspace in gate.json. After admission and vet it runs the process journeys with plain Go tests on the admitted copy. The native journey requires explicit selection. Its parallel phases use separate repositories and ledgers. Their parent owns one gate service, broker, stand-in, Cargo home and intermediate directory. The broker schedules compiles under the account lock. Each workspace keeps its own outputs.
+RightKit declares the gate-journeys Go workspace in gate.json. After admission and vet it runs the process journeys with plain Go tests on the admitted copy. The managed process command excludes the single native journey, `TestNativeCargo`, during test selection. Every selected test must run and pass. Standalone qualification with `-lanes all` still requires that native journey and every process journey. Its parallel phases use separate repositories and ledgers. Their parent owns one gate service, broker, stand-in, Cargo home and intermediate directory. The broker schedules compiles under the account lock. Each workspace keeps its own outputs.
 
 The standalone runner records a terminal outcome for every selected journey and phase in manifest.json. Use it for qualification evidence. Historic tests remain available while unmapped obligations in [COVERAGE.md](COVERAGE.md) are migrated. [Go cache behavior](GO-QA-CACHE-FIX.md) and [mixed inputs](MIXED-LANGUAGE-REUSE.md) describe the source fixes. The original archive patches are historical references, already addressed in this checkout.
 

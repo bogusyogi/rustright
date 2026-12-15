@@ -31,12 +31,8 @@ func setupCopyProblem(repo, sha, src, index string) string {
 	return ""
 }
 
-// setupKeep is what setup left in a copy that a move to sha keeps: what
-// each step whose inputs sha leaves alone produced or declared, from the
-// copy's root. The rest goes, and the steps that made it run again. A step
-// that runs again for another reason (a declared variable, a toolchain) runs
-// over what it left, as it does when the commit is the same: a file it does
-// not rewrite keeps its time, and Cargo compiles nothing for it.
+// Keep generated and declared paths for steps whose inputs survive the move to sha.
+// Re-running setup for toolchain or environment changes then preserves untouched file stamps.
 func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string) (out []string) {
 	reads, err := setupKeys(repo, sha, steps, ownerID, Context{})
 	for n, step := range steps {

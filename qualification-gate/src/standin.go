@@ -36,10 +36,7 @@ func inTree(root int) bool {
 // sessionFirst: ask the session before walking up the tree. Only a test turns it off, to hold the walk.
 var sessionFirst = true
 
-// liveLease is the lease of the step running now, if the asker may use it
-// for this operation: the lease is live, the asker is inside the process
-// tree of the step it was given to, and that step may do this. A copied
-// lease name, or a lease from another step or job, is refused.
+// Bind each operation to a live lease and the process tree that received it.
 func liveLease(op string) (M, string) {
 	name := os.Getenv("GATE_LEASE")
 	lease := readJSON(p("leases", name))
@@ -85,17 +82,20 @@ func cmdAuthorize(args []string) int {
 	return exitOK
 }
 
-// compileAsked reads a compiler command line. Cargo passes the real
-// compiler first. Questions about the compiler (version, capabilities) are
-// not compiles; cargo's own capability probes use the crate name "___".
-// Anything else is a compile, whether or not it names a crate.
+// Cargo's version and capability probes use no crate name or "___".
+// Treat other invocations as compiles even if they omit the crate name.
 func compileAsked(args []string) (crate string, compile bool) {
 	probe := false
 	for i, a := range args {
 		if a == "--crate-name" && i+1 < len(args) {
 			crate = args[i+1]
 		}
-		if strings.HasPrefix(a, "--print") || a == "-vV" || a == "-V" || a == "--version" {
+		// These two --print requests still invoke the linker or build a library.
+		value := strings.TrimPrefix(a, "--print=")
+		if (value != a || i > 0 && args[i-1] == "--print") && (value == "link-args" || value == "native-static-libs") {
+			return crate, true
+		}
+		if a == "--print" || strings.HasPrefix(a, "--print=") || a == "-vV" || a == "-V" || a == "--version" {
 			probe = true
 		}
 	}
@@ -133,14 +133,9 @@ func standinMain(args []string) int {
 		fmt.Fprintln(os.Stderr, "gate-rustc: this program is run by Cargo, not by hand")
 		return 2
 	}
-	// Run as RUSTDOC, Cargo names no compiler first: rustdoc compiles
-	// doctests itself, so it is held to the lease too. rustdoc may in turn
-	// start this program as the compiler of a doctest, again naming none
-	// (the Dell, 11 December, Rust 1.100.1: `gate-rustc --edition=2021 ... -`
-	// was handed to rustdoc and failed): that one is rustc's. What a response
-	// file holds is read for every question; the words as given are passed on.
-	// A call that names no program is held to the same rules as one that does (G9, 11 December: it was passed on
-	// once leased, its profile and folder unread).
+	// Cargo can invoke us as rustdoc, which may invoke us as rustc for a doctest.
+	// Check expanded response files and enforce the same policy on unnamed tools (G9).
+	// Preserve the original arguments when invoking the actual compiler.
 	line := expanded(args)
 	tool, unnamed := unnamedCall(args)
 	if crate, compile := compileAsked(line); compile {
@@ -205,14 +200,11 @@ const (
 
 func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 
-// gotoolInstalled is Go's stand-in, the same program under another name, which Go runs before each of its tools
-// (-toolexec) as Cargo runs gate-rustc before rustc.
+// Go invokes this stand-in before each tool via -toolexec.
 func gotoolInstalled() string { return p("bin", "gate-gotool"+exeSuffix) }
 
-// gotoolMain is Go's one door (agreed with RightKit, 13 December): Go runs it as `gate-gotool <tool> <args>`. A
-// compiler/linker invocation needs a compile lease. Preflight runs already-built checkers, even on a cold Go
-// cache; it cannot quietly compile a checker or a product. Direct Go QA is separate and installs no -toolexec.
-// A tool's version question is always allowed. Like gate-rustc, this detects mistakes; it is not an OS wall.
+// RightKit, 13 December. Version queries are free but compiler and linker calls require a lease.
+// Preflight uses prebuilt checkers. Direct Go QA runs without -toolexec.
 func gotoolMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "gate-gotool: this program is run by Go (-toolexec), not by hand")
