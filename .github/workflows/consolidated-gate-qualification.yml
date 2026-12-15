@@ -105,7 +105,9 @@ jobs:
           ' "$RUNNER_TEMP"/journeys/run-*/summary.json
       - name: The gate's unit tests (native, the same packages gate.json's build step tests)
         if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard ./internal/...
+        run: cd qualification-gate/src && go test -v -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard ./internal/...
+      # -v prints a line per test, so each test's own result is on record per host (15 December 2026: without it a test
+      # that can skip printed nothing, and the failure tracker could only read it as not run).
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       - name: This machine's part of the end-to-end tests, with real Cargo
@@ -113,7 +115,7 @@ jobs:
         run: |
           set -euo pipefail
           cd qualification-gate/src
-          go test -count=1 -timeout 45m -run "$(go run -buildvcs=false ./selfcheck e2e-part ${{ matrix.of }})" ./e2e
+          go test -v -count=1 -timeout 45m -run "$(go run -buildvcs=false ./selfcheck e2e-part ${{ matrix.of }})" ./e2e
       # Random repositories and random events, each done by plain Cargo and by
       # the gate. Nothing is expected by hand; a seed that fails prints itself.
       - name: The gate held to plain Cargo on random repositories (lab)
