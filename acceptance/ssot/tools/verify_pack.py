@@ -74,6 +74,9 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
         # failures or missing cases, and never combine different standards.
         selected.sort(key=lambda r: r.get("finished_at", ""))
         report = selected[-1]
+        if (not report.get("synthetic_component_input_only") and
+                (report["candidate"].get("custom_target_binding") is not False or not report["candidate"].get("target_binding_sha256"))):
+            errors.append("QUALIFICATION: expected the sealed target command bindings for " + platform)
         if report.get("candidate", {}).get("source_binding_verified") is not True:
             errors.append("QUALIFICATION: source-to-binary provenance has not been independently established for " + platform)
         if report.get("candidate", {}).get("distribution_consumption_verified") is not True:

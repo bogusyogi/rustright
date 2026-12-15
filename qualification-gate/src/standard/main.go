@@ -514,6 +514,9 @@ func check(repo string) ([]string, error) {
 }
 
 func main() {
+	if len(os.Args) > 2 {
+		os.Exit(planCLI(os.Args[1:]))
+	}
 	repo := "."
 	if len(os.Args) > 1 {
 		repo = os.Args[1]

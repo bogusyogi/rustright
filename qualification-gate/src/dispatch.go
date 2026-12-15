@@ -245,6 +245,8 @@ func workflowBound(text string) (int, string) {
 		case m != nil:
 			job, listing, limit[m[1]] = m[1], false, -1
 		case job == "":
+		case strings.HasPrefix(code, "    uses: ") && code == "    uses: bogusyogi/rustright/.github/workflows/gate-reusable.yml@"+gateCommit() && regexp.MustCompile(`@[0-9a-f]{40}$`).MatchString(code):
+			limit[job] = 60 // Reusable jobs set timeout-minutes in the called workflow at this same revision.
 		case strings.HasPrefix(code, "    timeout-minutes:"):
 			limit[job] = 0
 			for _, n := range regexp.MustCompile(`\d+`).FindAllString(code, -1) {

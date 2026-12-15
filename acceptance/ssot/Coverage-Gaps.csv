@@ -8,7 +8,7 @@ A06,Finish the requested scope,33,4,4,4,No,,2,not_run 4
 A07,Real application release acceptance,4,4,4,4,No,,2,not_run 4
 A08,Host facts have a scope,7,4,4,4,No,,2,not_run 4
 B01,One managed entry,15,8,8,8,No,,2,not_run 8
-B02,Generate and compare the whole plan,6,29,29,29,No,,4,not_run 29
+B02,Generate and compare the whole plan,6,31,31,31,No,,4,not_run 31
 B03,Route by capability,6,17,17,17,No,,4,not_run 17
 B04,Upgrade without circular admission,3,4,4,4,No,,2,not_run 4
 B05,One invocation contract,8,9,9,9,No,,2,not_run 9

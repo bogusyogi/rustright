@@ -109,9 +109,9 @@
     "total_record_rows": 292,
     "record_count_warning": "292 documentary rows are not 292 distinct bugs. The 77 annex records overlap the 215 numbered observations; semantic links do not assert one-to-one deduplication.",
     "groups": 53,
-    "cases": 677,
-    "positive_cases": 347,
-    "negative_cases": 330,
+    "cases": 679,
+    "positive_cases": 348,
+    "negative_cases": 331,
     "native_execution_claim": "This catalogue specifies tests. It contains no passing native runtime result. Bind an actual independently reviewed assertion and import exact-run evidence before claiming coverage or qualification.",
     "negative_test_semantics": "The test itself passes when the gate takes the specified safe response. Invalid requests normally must be refused; invalid cached state may instead require correct recomputation. Wrong-cause errors, missing prerequisites and zero selected tests never prove the intended negative case.",
     "journey_policy": "Use ten coverage families with dependent phases sharing warm fixtures. Reuse candidate executables and immutable caches across independent journeys. Fresh homes/hosts only where the behavior requires them; fault injection is reserved for otherwise unreproducible native boundaries.",
@@ -156,7 +156,7 @@
       },
       {
         "path": "target/run_target.py",
-        "cases": 54
+        "cases": 56
       },
       {
         "path": "transport/run_transport.py",
@@ -191,12 +191,12 @@
         "cases": 8
       }
     ],
-    "all_control_count": 677,
-    "executable_checkpoint_count": 673,
+    "all_control_count": 679,
+    "executable_checkpoint_count": 675,
     "historical_contract_design_count": 186,
     "implementation_counts": {
       "unbound": 4,
-      "implemented": 673
+      "implemented": 675
     },
     "composite_count": 182,
     "checkpoint": {
@@ -1210,6 +1210,8 @@
         "TARGET-WORKFLOW-deterministic-N",
         "TARGET-WORKFLOW-app-check-preserved-P",
         "TARGET-WORKFLOW-app-check-preserved-N",
+        "TARGET-NATIVE-caller-P",
+        "TARGET-NATIVE-caller-N",
         "RK-GENERATE-P",
         "RK-GENERATE-STABLE-P",
         "RK-GENERATE-MISSING-TEST-N",
@@ -37148,6 +37150,8 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "TARGET-NATIVE-caller-P",
+        "TARGET-NATIVE-caller-N",
         "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
         "RK-CAPABILITIES-P",
@@ -37356,6 +37360,8 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "TARGET-NATIVE-caller-P",
+        "TARGET-NATIVE-caller-N",
         "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
         "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
         "RK-CAPABILITIES-P",
@@ -41719,6 +41725,8 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "TARGET-NATIVE-caller-P",
+        "TARGET-NATIVE-caller-N",
         "HIST-parser-upgrade-P",
         "HIST-parser-upgrade-N",
         "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
@@ -41925,6 +41933,8 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
+        "TARGET-NATIVE-caller-P",
+        "TARGET-NATIVE-caller-N",
         "HIST-parser-upgrade-P",
         "HIST-parser-upgrade-N",
         "GO-TestGoOnlyBuildRequiresStoredExecutableAndDirectQA",
@@ -48698,6 +48708,8 @@
         "TARGET-WORKFLOW-deterministic-N",
         "TARGET-WORKFLOW-app-check-preserved-P",
         "TARGET-WORKFLOW-app-check-preserved-N",
+        "TARGET-NATIVE-caller-P",
+        "TARGET-NATIVE-caller-N",
         "RK-GENERATE-P",
         "RK-GENERATE-STABLE-P",
         "RK-GENERATE-MISSING-TEST-N",
@@ -48888,6 +48900,8 @@
         "TARGET-WORKFLOW-deterministic-N",
         "TARGET-WORKFLOW-app-check-preserved-P",
         "TARGET-WORKFLOW-app-check-preserved-N",
+        "TARGET-NATIVE-caller-P",
+        "TARGET-NATIVE-caller-N",
         "RK-GENERATE-P",
         "RK-GENERATE-STABLE-P",
         "RK-GENERATE-MISSING-TEST-N",
@@ -60455,7 +60469,9 @@
           "RK-ROOT-SUITES-P",
           "RK-WORKFLOW-P",
           "RK-WORKFLOW-STABLE-P",
-          "SEAM-04-valid-verifier"
+          "SEAM-04-valid-verifier",
+          "TARGET-WORKFLOW-app-check-preserved-P",
+          "TARGET-NATIVE-caller-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -60496,7 +60512,9 @@
         "RK-ROOT-SUITES-P",
         "RK-WORKFLOW-P",
         "RK-WORKFLOW-STABLE-P",
-        "SEAM-04-valid-verifier"
+        "SEAM-04-valid-verifier",
+        "TARGET-WORKFLOW-app-check-preserved-P",
+        "TARGET-NATIVE-caller-P"
       ],
       "checkpoint_status": "unbound"
     },
@@ -60534,7 +60552,9 @@
           "RK-GENERATE-MISSING-TEST-N",
           "SEAM-05-missing-desktop",
           "SEAM-06-missing-rke2e",
-          "SEAM-07-same-count-substitution"
+          "SEAM-07-same-count-substitution",
+          "TARGET-WORKFLOW-app-check-preserved-N",
+          "TARGET-NATIVE-caller-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -60572,7 +60592,9 @@
         "RK-GENERATE-MISSING-TEST-N",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "TARGET-WORKFLOW-app-check-preserved-N",
+        "TARGET-NATIVE-caller-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -60608,7 +60630,10 @@
         "function": "evaluate",
         "test_ids": [
           "RK-CAPABILITIES-P",
-          "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
+          "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
+          "TARGET-PLAN-discover-cargo-P",
+          "TARGET-PLAN-discover-go-P",
+          "TARGET-PLAN-discover-node-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -60644,7 +60669,10 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-CAPABILITIES-P",
-        "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
+        "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
+        "TARGET-PLAN-discover-cargo-P",
+        "TARGET-PLAN-discover-go-P",
+        "TARGET-PLAN-discover-node-P"
       ],
       "checkpoint_status": "unbound"
     },
@@ -60679,7 +60707,10 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "RK-CAPABILITIES-N"
+          "RK-CAPABILITIES-N",
+          "TARGET-PLAN-discover-cargo-N",
+          "TARGET-PLAN-discover-go-N",
+          "TARGET-PLAN-discover-node-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -60714,7 +60745,10 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
-        "RK-CAPABILITIES-N"
+        "RK-CAPABILITIES-N",
+        "TARGET-PLAN-discover-cargo-N",
+        "TARGET-PLAN-discover-go-N",
+        "TARGET-PLAN-discover-node-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -77888,6 +77922,82 @@
       "related_records_are_not_full_coverage": true,
       "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group.",
       "checkpoint_status": "implemented"
+    },
+    {
+      "id": "TARGET-NATIVE-caller-P",
+      "group_id": "B02",
+      "family_id": "T8",
+      "polarity": "positive",
+      "title": "Commit the generated caller, build all three native workspaces and verify the tests and products — valid control",
+      "setup": "One committed fixture and accepted baseline are reused for this journey's dependent phases.",
+      "action": "Run the real configured gate operation against the valid independent fixture.",
+      "expected": "Observe the specifically asserted valid graph, workflow or final release result.",
+      "oracle": "Independently authored fixture roots/edges/outcomes plus actual generated files, subprocess outputs and artifact SHA-256s. See target/README.md for scope.",
+      "expected_refusal": null,
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "target-contract-journey",
+      "record_ids": [
+        "L159",
+        "L178",
+        "L207"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "target/run_target.py",
+        "function": "journey_native",
+        "test_ids": [
+          "TARGET-NATIVE-caller-P"
+        ],
+        "binding_scope": "Concrete partial assertion; does not qualify the entire parent group or native products."
+      },
+      "paired_case_id": "TARGET-NATIVE-caller-N",
+      "evidence_status": "not_run",
+      "runtime_qualification": false,
+      "registry_source": "target/run_target.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TARGET-NATIVE-caller-N",
+      "group_id": "B02",
+      "family_id": "T8",
+      "polarity": "negative",
+      "title": "Commit the generated caller, build all three native workspaces and verify the tests and products — single fault",
+      "setup": "One committed fixture and accepted baseline are reused for this journey's dependent phases.",
+      "action": "Remove just the Node outcome from the reusable job's actual input and rerun admission.",
+      "expected": "Nonzero refusal with the configured specific REQUIRED_ACTION_MISSING cause; unrelated errors do not pass.",
+      "oracle": "Independently authored fixture roots/edges/outcomes plus actual generated files, subprocess outputs and artifact SHA-256s. See target/README.md for scope.",
+      "expected_refusal": "REQUIRED_ACTION_MISSING",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "target-contract-journey",
+      "record_ids": [
+        "L159",
+        "L178",
+        "L207"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "target/run_target.py",
+        "function": "journey_native",
+        "test_ids": [
+          "TARGET-NATIVE-caller-N"
+        ],
+        "binding_scope": "Concrete partial assertion; does not qualify the entire parent group or native products."
+      },
+      "paired_case_id": "TARGET-NATIVE-caller-P",
+      "evidence_status": "not_run",
+      "runtime_qualification": false,
+      "registry_source": "target/run_target.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
     },
     {
       "id": "TARGET-RELEASE-output-free-failure-P",

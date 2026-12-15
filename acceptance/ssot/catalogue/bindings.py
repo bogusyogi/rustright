@@ -32,9 +32,9 @@ def bindings(catalogue):
     pair('A07','RK-INSTALLED-P','RK-INSTALLED-N')
     pair('A08', 'HIST-host-access-P', 'HIST-host-access-N')
     pair('B01', 'RK-PACK-P RK-ENTRY-P RK-INSTALL-P', 'RK-ENGINE-PIN-N')
-    pair('B02', 'RK-GENERATE-P RK-GENERATE-STABLE-P RK-ROOT-STEPS-P RK-ROOT-SUITES-P RK-WORKFLOW-P RK-WORKFLOW-STABLE-P SEAM-04-valid-verifier',
-         'RK-GENERATE-MISSING-TEST-N SEAM-05-missing-desktop SEAM-06-missing-rke2e SEAM-07-same-count-substitution')
-    pair('B03', 'RK-CAPABILITIES-P @L178', 'RK-CAPABILITIES-N')
+    pair('B02', 'RK-GENERATE-P RK-GENERATE-STABLE-P RK-ROOT-STEPS-P RK-ROOT-SUITES-P RK-WORKFLOW-P RK-WORKFLOW-STABLE-P SEAM-04-valid-verifier TARGET-WORKFLOW-app-check-preserved-P TARGET-NATIVE-caller-P',
+         'RK-GENERATE-MISSING-TEST-N SEAM-05-missing-desktop SEAM-06-missing-rke2e SEAM-07-same-count-substitution TARGET-WORKFLOW-app-check-preserved-N TARGET-NATIVE-caller-N')
+    pair('B03', 'RK-CAPABILITIES-P @L178 TARGET-PLAN-discover-cargo-P TARGET-PLAN-discover-go-P TARGET-PLAN-discover-node-P', 'RK-CAPABILITIES-N TARGET-PLAN-discover-cargo-N TARGET-PLAN-discover-go-N TARGET-PLAN-discover-node-N')
     pair('B04', 'HIST-parser-upgrade-P', 'HIST-parser-upgrade-N')
     pair('B05', '@L170 @L31 RUN-B05-P TRANSPORT-local-ci-P TRANSPORT-cold-ci-only-P', '@L6 RUN-D01-N')
     pair('B06', 'HIST-native-hidden-P', 'HIST-native-hidden-N')

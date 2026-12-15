@@ -1,0 +1,98 @@
+name: RustRight native compile
+on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+      expected_tree:
+        type: string
+        required: true
+      request_id:
+        type: string
+        required: true
+      engine_sha:
+        type: string
+        required: true
+      required_outcomes:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    # workflowBound recognizes only the exact same-revision call to this job.
+    timeout-minutes: 60
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      EXPECTED_TREE: ${{ inputs.expected_tree }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      ENGINE_SHA: ${{ inputs.engine_sha }}
+      REQUIRED_OUTCOMES: ${{ inputs.required_outcomes }}
+    steps:
+      - name: Check input identities
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_SHA" = "$EXPECTED_SHA" ]]
+          [[ "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ && "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rustright
+          ref: ${{ inputs.engine_sha }}
+          path: engine
+          persist-credentials: false
+      - name: Bind the original GitHub run to its gate-start ref
+        id: binding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C engine rev-parse HEAD)" = "$ENGINE_SHA"
+          python3 -I engine/.github/scripts/admit_dispatch.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          path: app
+          persist-credentials: false
+      - name: Require the requested source
+        run: |
+          set -euo pipefail
+          test "$(git -C app rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git -C app rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.1'
+          components: clippy, rustfmt
+      - name: Reconstruct the caller and run every declared compile outcome
+        env:
+          CALLER: ${{ steps.binding.outputs.caller }}
+        run: |
+          set -euo pipefail
+          export GATE_HOME="$RUNNER_TEMP/gate-home"
+          mkdir -p "$GATE_HOME"
+          gate="$RUNNER_TEMP/gate"
+          standard="$RUNNER_TEMP/gate-standard"
+          (
+            cd engine/qualification-gate/src
+            go build -trimpath -buildvcs=false -ldflags "-X main.commit=$ENGINE_SHA" -o "$gate" .
+            go build -trimpath -buildvcs=false -ldflags "-X main.commit=$ENGINE_SHA" -o "$standard" ./standard
+          )
+          jq -n --arg cmd "$standard" --arg sha "$(sha256sum "$standard" | cut -d' ' -f1)" \
+            '{cmd:[$cmd],sha256:[$sha]}' > "$GATE_HOME/floor.json"
+          jq -e --arg name "$CALLER" '.ci.workflow == $name' app/gate.json
+          "$standard" check-outcomes app "$EXPECTED_SHA" "$REQUIRED_OUTCOMES"
+          plan="$RUNNER_TEMP/plan.json"
+          "$standard" plan app "$EXPECTED_SHA" | jq -e '.plan' > "$plan"
+          "$standard" verify-workflow app "$EXPECTED_SHA" "$plan" "app/.github/workflows/$CALLER"
+          "$gate" standin install
+          "$gate" ci app --to compile --timeout 3000 --json
+          "$gate" stored app --to compile

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Black-box target-contract journeys for the consolidated public gate.
 
-The commands are deliberately supplied by an explicit binding file. This is
-not an implementation of the proposed gate and does not pretend its future
-plan/admission CLI already exists. No binding -> BLOCKED, never green.
+The coordinator binds gate-standard, the selected gate and the paired RightKit
+release adapter. Missing operations are blocked. No publication is requested.
 """
 from __future__ import annotations
 
@@ -78,6 +77,10 @@ def case_definitions():
     for name,gid,code,title,rids in WORKFLOW_RULES:
         specs.append(("WORKFLOW-"+name,gid,"T8","journey_workflow",title,
                       "Change only the named field in the actual generated workflow, then run the gate's workflow verification.",code,rids))
+    specs.append(("NATIVE-caller","B02","T8","journey_native",
+                  "Commit the generated caller, build all three native workspaces and verify the tests and products",
+                  "Remove just the Node outcome from the reusable job's actual input and rerun admission.",
+                  "REQUIRED_ACTION_MISSING",["L159","L178","L207"]))
     for name,gid,code,title,rids in RELEASE_RULES:
         specs.append(("RELEASE-"+name,gid,"T9","journey_release",title,
                       "Exercise the named fault through authentic producer/package/test execution or exact artifact tamper; never manufacture passing gate evidence.",code,rids))
@@ -201,6 +204,9 @@ class Runner:
         write_json(self.out/(stem+'.json'),log);self.commands.append(stem+'.json')
         try: payload=json.loads(p.stdout)
         except json.JSONDecodeError as exc: raise Failure('Configured real command did not return its bound JSON contract: '+str(exc))
+        for key in ('plan','workflow','scenario'):
+            if key in ctx and Path(ctx[key]).is_file():
+                self.commands.append(Path(ctx[key]).relative_to(self.out).as_posix())
         if expected_code:
             actual_code=self.binding.get('error_codes',{}).get(expected_code,expected_code)
             errors=payload.get('errors',[])
@@ -208,7 +214,7 @@ class Runner:
             require(isinstance(errors,list),'Expected an errors array from the actual refusal')
             codes=[e.get('code') for e in errors if isinstance(e,dict)]
             require(actual_code in codes,'Wrong-cause refusal: expected '+actual_code+', observed '+repr(codes))
-            require(payload.get('work_started',False) is False,'Invalid plan/workflow started downstream work')
+            require(payload.get('work_started') is False,'Invalid plan/workflow started downstream work')
         else:
             require(p.returncode==0,'Valid control refused: '+p.stderr.strip()+' '+p.stdout[:400])
             require(payload.get('ok',True) is not False,'Valid control has ok=false')
@@ -221,21 +227,24 @@ class Runner:
             require(bool(observation),'Assertion returned no observable result')
         except Blocked as exc:status='blocked';observation=str(exc)
         except (Failure,KeyError,TypeError,ValueError,OSError,subprocess.CalledProcessError) as exc:status='fail';observation=str(exc)
-        evidence=self.commands[before:]
+        evidence=list(dict.fromkeys(self.commands[before:]))
         if not evidence:
             note='assertions/'+cid+'.json';write_json(self.out/note,{'case_id':cid,'status':status,'observed':observation});evidence=[note]
         self.results.append({'case_id':cid,'polarity':meta['polarity'],'status':status,'observed':observation,
             'evidence':evidence,'duration_seconds':time.monotonic()-start,'gate_mocked':False,
             'scope':'target-contract','native_product_qualification':False})
 
-    def fixture_ready(self):
+    def fixture_ready(self, release=False):
         if self.binding is None: raise Blocked(self.binding_error)
-        if self.fixture is None:
-            self.fixture=create_fixture(self.out/'work'/'fixture');self.context.update(self.fixture)
+        separate=not release and 'prepare_plan_fixture' in self.binding.get('commands',{})
+        folder='plan' if separate else 'fixture'
+        prepare='prepare_plan_fixture' if separate else 'prepare_fixture'
+        if self.fixture is None or Path(self.fixture['repo']).name != folder:
+            self.fixture=create_fixture(self.out/'work'/folder);self.context.update(self.fixture)
             # Optional source-only syntax translation for a real gate's agreed
             # declaration grammar. It may not replace products/tests or results.
-            if 'prepare_fixture' in self.binding.get('commands',{}):
-                self.operation('prepare_fixture')
+            if prepare in self.binding.get('commands',{}):
+                self.operation(prepare)
                 p=subprocess.run(['git','status','--porcelain'],cwd=self.context['repo'],capture_output=True,text=True,timeout=10)
                 if p.stdout:
                     for argv in (['git','add','.'],['git','commit','-qm','Bind fixture declaration syntax']):
@@ -262,6 +271,12 @@ class Runner:
             require(plan.get('source',{}).get('commit')==self.context['commit'],'Plan commit differs from selected source')
             require(plan.get('source',{}).get('tree')==self.context['tree'],'Plan tree differs from selected source')
             require(plan.get('standard'),'Plan omits the mandatory pinned standard')
+            if 'prepare_plan_fixture' in self.binding['commands']:
+                checker=self.binding['commands']['discover'][0]
+                require(plan['standard']==dict(identity=digest(checker), revision=self.context['engine_sha']),
+                        "Checker identity does not match the selected standard and engine")
+                require('assets/embedded.txt' in node(plan,'product-cargo')['input_closure'],
+                        "Declared embedded input missing from Cargo closure")
             require(isinstance(plan.get('nodes'),list),'Plan nodes must be a list')
             ids=[n.get('id') for n in plan['nodes']]
             require(len(ids)==len(set(ids)),'Plan contains duplicate node IDs')
@@ -284,7 +299,7 @@ class Runner:
 
     def positive_plan(self,adapter=None):
         p=self.baseline_plan()
-        self.commands.extend([self.plan_log,self.plan_validation_log])
+        self.commands.extend([self.plan_log,self.plan_validation_log,'work/accepted-plan.json'])
         if adapter:
             prod=node(p,'product-'+adapter);test=node(p,'test-'+adapter)
             return {'adapter':adapter,'root':prod['root'],'manifest':MANIFESTS[adapter],
@@ -320,7 +335,7 @@ class Runner:
                 'binary_path':str(Path(self.args.gate).resolve()),'commit':self.args.engine_sha or None},
             'platform':{'os':{'Darwin':'macos','Windows':'windows'}.get(platform.system(),platform.system().lower()),'arch':platform.machine()},
             'binding_sha256':digest(self.args.binding) if self.args.binding else None,
-            'counts':counts,'full_qualification':False,'scope':'Target plan/workflow/release contract only; native producer execution and live hosted behavior require separate witnesses.',
+            'counts':counts,'full_qualification':False,'scope':'Local plan, workflow, optional native replay and release admission. Hosted dispatch and installed applications require separate evidence.',
             'results':self.results}
         write_json(self.out/'results.json',report)
         print(json.dumps({'results':str(self.out/'results.json'),'counts':counts,'full_qualification':False}))
@@ -429,7 +444,7 @@ def journey_workflow(r):
                 state['failure']=str(exc);raise
             _,l3=r.operation('verify_workflow',{'plan':str(r.plan_path),'workflow':str(first)})
             state.update(path=first,data=data,logs=[l1,l2,l3])
-        r.commands.extend(state['logs'])
+        r.commands.extend([*state['logs'],'work/accepted-plan.json','work/ci-first.yml','work/ci-second.yml'])
         return {'workflow_sha256':digest(state['path']),'actual_file':str(state['path'].relative_to(r.out)),
                 'source_commit':r.context['commit'],'engine_commit':r.context['engine_sha'],'all_required_outcomes_preserved':True}
     def negative(name,code):
@@ -456,6 +471,28 @@ def journey_workflow(r):
         r.result('TARGET-WORKFLOW-'+name+'-N',lambda n=name,c=code:negative(n,c))
 
 
+def journey_native(r):
+    from native_plan import exercise
+    state={}
+    def baseline():
+        if not r.args.native:
+            raise Blocked("Native generated caller replay requires --native")
+        if not (r.out/'work'/'ci-first.yml').is_file():
+            raise Blocked("No generated caller to execute")
+        state.update(exercise(r,require,digest,write_json,workflow_data))
+        return state
+    def dropped():
+        if not state:
+            raise Blocked("No passing caller to perturb")
+        names=list(state['required_outcomes'])
+        names.remove("test-node")
+        reply,_=r.operation('check_outcomes',dict(state['source'],outcomes=json.dumps(names)),
+                            expected_code='REQUIRED_ACTION_MISSING')
+        return dict(source=state['source'],selected=names,errors=reply['errors'])
+    r.result('TARGET-NATIVE-caller-P',baseline)
+    r.result('TARGET-NATIVE-caller-N',dropped)
+
+
 def journey_release(r):
     """Exercise authentic stored outcomes through a configured release driver.
 
@@ -465,7 +502,7 @@ def journey_release(r):
     """
     baseline_state={}
     def scenario(name,negative=False,code=None):
-        r.fixture_ready()
+        r.fixture_ready(release=True)
         request=r.out/'work'/('release-scenario-'+name+'.json')
         write_json(request,{'schema':'rustright.release-acceptance-scenario/1','scenario':name,
           'repo':r.context['repo'],'commit':r.context['commit'],'tree':r.context['tree'],
@@ -559,6 +596,7 @@ def journey_release(r):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--gate',required=True,help='Exact actual candidate executable whose bytes are measured')
+    ap.add_argument('--native',action='store_true',help='Replay the committed caller locally with the real compilers')
     ap.add_argument('--binding',help='Reviewed real command binding; omission reports BLOCKED')
     ap.add_argument('--engine-sha','--candidate-commit',dest='engine_sha',help='Exact selected engine source commit for workflow binding')
     ap.add_argument('--out',required=True,help='New owned evidence directory')
@@ -567,7 +605,7 @@ def main():
     out=Path(args.out)
     if out.exists() and any(out.iterdir()):ap.error('--out must be new or empty; existing evidence is never overwritten')
     r=Runner(args)
-    for journey in (journey_plan,journey_workflow,journey_release):journey(r)
+    for journey in (journey_plan,journey_workflow,journey_native,journey_release):journey(r)
     return r.finish()
 
 

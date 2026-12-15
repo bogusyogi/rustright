@@ -188,6 +188,25 @@ def identity_errors(report, root, by_id):
                     errors.append("IDENTITY: independent rebuild differs")
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 errors.append("IDENTITY: unreadable rebuild " + str(exc))
+    targets = [row for cid,row in by_id.items() if cid.startswith("TARGET-") and row.get("status") == "pass"]
+    if targets and candidate.get("custom_target_binding") is not True:
+        expected = candidate.get("target_binding_sha256")
+        if not sha(expected) or hashes.get("target-binding.json") != expected:
+            errors.append("IDENTITY: the selected target binding is missing or changed")
+        if root:
+            try:
+                binding = read_json(safe_relative(root, "target-binding.json"))
+                target = read_json(safe_relative(root, "target/results.json"))
+                if (target["binding_sha256"] != expected or binding["status"] != "bound" or
+                        any(row.get("origin_report") != "target/results.json" for row in targets)):
+                    errors.append("IDENTITY: target results refer to a different binding")
+                if any(row["case_id"].startswith("TARGET-PLAN-") for row in targets):
+                    plan = read_json(safe_relative(root, "target/work/accepted-plan.json"))
+                    if (plan["standard"] != {"identity": artifacts["standard"], "revision":candidate["commit"]}
+                            or "target/work/accepted-plan.json" not in hashes):
+                        errors.append("IDENTITY: plan did not use the selected checker and engine")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                errors.append("IDENTITY: unreadable target evidence " + str(exc))
     hosted = [row for cid,row in by_id.items() if cid.startswith("HOSTED-")]
     verified = candidate.get("distribution_consumption_verified") is True
     if verified != bool(hosted and all(r.get("status") == "pass" for r in hosted)):

@@ -2,9 +2,9 @@
 """Run the delivered acceptance pack and create one exact-candidate report.
 
 Engine, policy and target contract journeys share the supplied built executables.
-Independent engine journeys are parallelized within --parallel. No installation,
-deployment or hosted dispatch occurs unless an explicitly supplied target binding
-names such an operation. Full qualification is never inferred from a subset.
+The --native option permits local compilation. Only --disposable-product opts
+in to application installation. Existing hosted results are read on request.
+A custom target binding is diagnostic and cannot qualify a platform.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -43,7 +43,7 @@ def main():
     parser.add_argument("--rightkit-commit", help="Expected consumer Git SHA, defaults to the audited baseline")
     parser.add_argument("--hosted-run", help="Existing GitHub RightKit qualification run ID for the exact paired commit")
     parser.add_argument("--hosted-attempt", help="Exact attempt of the RightKit run to verify, read only")
-    parser.add_argument("--target-binding", help="Explicit argv bindings for the future consolidated entry/plan/admission protocol")
+    parser.add_argument("--target-binding", help="Local diagnostic override for target operations. Excluded from qualification.")
     parser.add_argument("--out", required=True, help="A new directory; never reuses or overwrites a previous run")
     parser.add_argument("--parallel", type=int, choices=range(1,9), default=2)
     parser.add_argument("--timeout", type=int, default=3000, help="Bounded wall deadline per journey process in seconds")
@@ -70,7 +70,7 @@ def main():
     candidate = {"commit":args.candidate_commit, "binary_sha256":artifacts["gate"],
                  "artifacts":artifacts, "source_binding":"Independent clean reconstruction of both executables. See candidate-build.json.",
                  "source_binding_verified":verify_build(pack, out, args.candidate_commit, gate, standard, real_go),
-                 "distribution_consumption_verified":False}
+                 "distribution_consumption_verified":False, "custom_target_binding":bool(args.target_binding)}
     started = now()
     timer = time.monotonic()
     common = ["--gate", str(gate), "--candidate-commit", args.candidate_commit]
@@ -88,20 +88,18 @@ def main():
     target = pack/"target/run_target.py"
     if target.is_file():
         commands["target"] = [sys.executable,str(target),*common,"--out",str(out/"target")]
+        if args.native:
+            commands["target"].append("--native")
         if args.target_binding:
             commands["target"] += ["--binding", str(Path(args.target_binding).resolve(strict=True))]
-        elif args.rightkit and args.rightkit_commit and standard:
-            driver = str(pack / "target" / "release.py")
+        elif standard:
+            sys.path.insert(0, str(pack / "target"))
+            from commands import binding as command_binding
             binding = out / "target-binding.json"
-            binding.write_text(json.dumps({
-                "schema": "rustright.target-binding/1", "status": "bound", "timeout_seconds": 180,
-                "commands": {
-                    "prepare_fixture": ["{python}", driver, "prepare", "--repo", "{repo}"],
-                    "release_scenario": ["{python}", driver, "run", "--scenario", "{scenario}",
-                                         "--standard", str(standard), "--rightkit", str(args.rightkit.resolve()),
-                                         "--rightkit-commit", args.rightkit_commit, "--candidate-commit", "{engine_sha}"]
-                }}, indent=2) + "\n", encoding="utf-8")
+            binding.write_text(json.dumps(command_binding(standard, args.rightkit, args.rightkit_commit),
+                                          indent=2) + "\n", encoding="utf-8")
             commands["target"] += ["--binding", str(binding)]
+            candidate["target_binding_sha256"] = digest(binding)
     for lane, runner in (("go_ssot", "history/run_go.py"), ("history", "history/run_history.py"), ("upstream", "upstream/run_upstream.py"),
                          ("consumers", "consumers/run_consumers.py"), ("hosted", "hosted/run_hosted.py"), ("evidence", "catalogue/evidence_cli.py")):
         commands[lane] = [sys.executable, str(pack / runner), *common, "--out", str(out / lane)]
@@ -181,6 +179,9 @@ def main():
         if normalize_platform(report.get("platform", {})) != normalize_platform({"os": platform.system(), "arch": platform.machine()}):
             runner_errors.append(name + " reported a different host")
             continue
+        if name == "target" and not args.target_binding and report.get("binding_sha256") != candidate.get("target_binding_sha256"):
+            runner_errors.append("Target command bindings changed during execution")
+            continue
         if name == "consumers":
             candidate["rightkit_commit"] = report["candidate"].get("rightkit_commit")
         if command["exit_code"] and all(r.get("status") == "pass" for r in report.get("results", [])):
@@ -218,6 +219,8 @@ def main():
         reason = ("Registered executable did not produce a terminal result" if implemented else
                   "Specified control has no complete executable binding yet; source anchors and related phases do not count as coverage")
         if case.get("execution_kind") == "documentary": reason = "Outside gate runtime: review the dated owner instruction and actual action; no binary test can certify it"
+        if case.get("required_for_current_delivery") is False and case.get("execution_kind") != "documentary":
+            reason = "Deferred by the current delivery scope. Kept for traceability and excluded from qualification."
         results[case["id"]] = {"case_id":case["id"],"group_id":case["group_id"],"polarity":case["polarity"],
                               "status":"blocked" if implemented else "not_run","reason":reason,"observed":reason,"evidence":[],"scope":case.get("execution_kind","unspecified"),"gate_mocked":False}
     if suite_digest(pack) != suite_id: runner_errors.append("Suite source changed during execution")
