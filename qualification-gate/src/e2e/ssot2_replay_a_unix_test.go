@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,17 +48,24 @@ func TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild(t *testing.T)
 	if to, err := os.Readlink(filepath.Join(release, "app.dSYM")); err != nil || !exists(filepath.Join(release, to)) {
 		t.Fatalf("no bundle link beside the binaries (%q, %v): the control did not happen", to, err)
 	}
-	// Split debug info is a .dwp beside the binaries on Linux; on macOS it is the .dSYM bundle Cargo makes in deps
-	// (15 December 2026: macOS was held to the Linux file and read as Cargo splitting nothing). The helper's own bundle
-	// is not Cargo's.
-	split := filepath.Join(release, "*.dwp")
+	// Split debug info is a .dwp beside the binaries on Linux. On macOS it is the .dSYM bundle rustc makes beside the
+	// binary in Cargo's build folder (the gate's shared build_dir: Cargo 1.100 keeps no deps in the target), whose link
+	// beside the binaries the helper has made again since (15 December 2026: macOS was held to the Linux file, then to a
+	// deps folder the target no longer has). The helper's own bundle is not Cargo's.
+	var made []string
 	if runtime.GOOS == "darwin" {
-		split = filepath.Join(release, "deps", "*.dSYM")
+		_ = filepath.WalkDir(ssotCiReported(s.envBox)["build_dir"], func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && strings.HasPrefix(d.Name(), "app-") && strings.HasSuffix(d.Name(), ".dSYM") {
+				made = append(made, path)
+				return filepath.SkipDir
+			}
+			return nil
+		})
+	} else {
+		made, _ = filepath.Glob(filepath.Join(release, "*.dwp"))
 	}
-	made, _ := filepath.Glob(split)
-	made = slices.DeleteFunc(made, func(path string) bool { return strings.HasSuffix(path, "-0123456789abcdef.dSYM") })
-	if len(made) == 0 {
-		t.Fatalf("Cargo split no debug info out of the binaries (no %s)", split)
+	if made = slices.DeleteFunc(made, func(path string) bool { return strings.HasSuffix(path, "-0123456789abcdef.dSYM") }); len(made) == 0 {
+		t.Fatal("Cargo split no debug info out of the binaries")
 	}
 	s.answeredFromStore(t)
 	s.nothingNoted(t)
