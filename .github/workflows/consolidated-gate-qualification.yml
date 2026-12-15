@@ -244,7 +244,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: bogusyogi/rightkit
-          ref: c64a3b45589ecc4b84e6dfe3e988e3d31de62202
+          ref: 5bace388f24aa1636ed1b4a05260d9969262ef83
           path: rightkit
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5

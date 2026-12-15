@@ -12,7 +12,7 @@ import urllib.request
 from run_consumers import PIN
 
 SOURCE = Path(__file__).resolve().parent
-OLD_GATE = "a618e09c3965c090cbc5c98fc36eb9dd88008eae"
+OLD_GATE = "a29ce6bd5e55f1f4ac2633b27d38afd79e62393a"
 SMOL = "j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ=="
 PINS = (
     ".github/workflows/r22-qualification-proof.yml",
@@ -21,6 +21,8 @@ PINS = (
     "infrastructure/rightkit-cli/testdata/apps/tauri-multi/.github/workflows/gate.yml",
     "packages/ci/manifest.mjs",
     "packages/release/gate/gate-pin.mjs",
+    "docs/gate-acceptance/README.md",
+    "docs/gate-acceptance/tracker.html",
 )
 
 
