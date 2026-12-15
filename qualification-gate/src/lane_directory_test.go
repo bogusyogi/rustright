@@ -6,6 +6,7 @@ import (
 )
 
 func TestBrokenLaneDirectoryDefersDispatch(t *testing.T) {
+	isolateAccountCache(t)
 	for _, lane := range []string{"running", "testing"} {
 		t.Run(lane, func(t *testing.T) {
 			t.Setenv("GATE_HOME", t.TempDir())
@@ -42,6 +43,7 @@ func TestBrokenLaneDirectoryDefersDispatch(t *testing.T) {
 }
 
 func TestBrokenQueueDirectoryDefersTrim(t *testing.T) {
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	queue := p("queue")

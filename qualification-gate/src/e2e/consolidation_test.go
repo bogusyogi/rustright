@@ -313,7 +313,7 @@ func TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder(t *testing.T) {
 	if minFloat(e0, e1) > maxFloat(s0, s1) {
 		t.Fatalf("the two jobs compiled at the same time: %v-%v and %v-%v", s0, e0, s1, e1)
 	}
-	if units, _ := filepath.Glob(filepath.Join(b.home, "cargo-build", "*", "*")); len(units) == 0 {
+	if units, _ := filepath.Glob(filepath.Join(b.buildDir(), "*", "*")); len(units) == 0 {
 		t.Fatal("nothing of Cargo's is in the machine's build folder")
 	}
 	for _, ws := range []string{"wa", "wb"} {

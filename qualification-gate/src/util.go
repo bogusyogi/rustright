@@ -164,7 +164,7 @@ func writeBytes(path string, raw []byte) error {
 	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
 		return err
 	}
-	err := settled(func() error { return os.Rename(tmp, path) })
+	err := settled(func() error { return replaceFile(tmp, path) })
 	if err != nil {
 		_ = os.Remove(tmp)
 	}

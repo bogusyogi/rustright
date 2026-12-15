@@ -106,6 +106,9 @@ func inputs(steps stepList, files map[string]bool, read func(string) string, say
 		declared[strings.ToUpper(name)] = true
 	}
 	for _, ws := range steps.Workspaces {
+		if ws.Kind == "node" || ws.Kind == "go" {
+			continue // these declarations cannot compile the incidental Cargo roots below their directory
+		}
 		dir := strings.Trim(path.Clean("/"+ws.Dir), "/")
 		var made []string // what the workspace's setup steps make, from the repository's root
 		var commands []string

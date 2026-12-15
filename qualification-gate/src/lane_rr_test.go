@@ -53,6 +53,7 @@ func TestTestsHoldTheirWorkspaceAndTheirRepositorysCopy(t *testing.T) {
 
 // RR-03: the lane is the machine's, not the gate home's: a gate with another GATE_HOME finds it taken.
 func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	first := laneLock()
 	if !first.acquire() {
@@ -77,6 +78,7 @@ func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
 // RR-02, cargo#12516: one local package identity, one source. The same folder is fine; another folder that still
 // exists is refused; when the first is gone, the package's units leave the build folder before the new one is kept.
 func TestALocalPackageIdentityHasOneSource(t *testing.T) {
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	one, two := t.TempDir(), t.TempDir()

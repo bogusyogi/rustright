@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"gate/internal/sourcecheck"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,6 +59,7 @@ compiles, one workspace at a time.
   gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           run one request to its end in this process, with its own GATE_HOME
   gate doctor [repo]      show the setup; with a repository, whether its steps can run here
+  gate paths [--json]     show engine-owned shared compiler and private output/cache paths
   gate stored [path] [--commit SHA] [--to package] [--workspace ID]
                           what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
   gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
@@ -66,6 +68,7 @@ compiles, one workspace at a time.
                           the compiler stand-in: install it, and refuse or allow
                           compiles outside the gate
   gate verdict-path [path]   print the Class A verdict path pattern for Legion
+  gate selfcheck [src]     check gate source without starting a compiler
   gate version
 
 Exit codes: 0 pass, 1 the code failed, 2 bad request, 3 the gate service is down, 4 timed out.`
@@ -965,7 +968,7 @@ func doctorRepo(path string) int {
 	}
 	fmt.Printf("%s at %s, steps from %s\n", repo, sha[:12], source)
 	code := exitOK
-	if err := cfg.checkContext(); err != nil {
+	if err := cfg.checkContext("package", nil); err != nil {
 		fmt.Printf("context: %v\n", err)
 		code = exitFailed
 	}
@@ -1085,6 +1088,11 @@ func cliMain(args []string) int {
 	switch args[0] {
 	case "run":
 		return cmdRun(rest)
+	case "selfcheck":
+		if len(rest) > 1 {
+			return exitUsage
+		}
+		return either(sourcecheck.Check(pathArg(rest), os.Stdout), exitOK, exitFailed)
 	case "status":
 		return cmdStatus(rest)
 	case "wait":
@@ -1099,6 +1107,8 @@ func cliMain(args []string) int {
 		return cmdCI(rest)
 	case "doctor":
 		return cmdDoctor(rest)
+	case "paths":
+		return cmdPaths(rest)
 	case "stored":
 		return cmdStored(rest)
 	case "trim":

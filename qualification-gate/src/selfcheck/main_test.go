@@ -25,7 +25,7 @@ func TestEveryMutationChangesTheSourceItNamesAndNamesItsTests(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", m.Name, err)
 		}
-		changed, err := m.apply(string(raw))
+		changed, err := m.Apply(string(raw))
 		if err != nil || changed == string(raw) {
 			t.Fatalf("%s does not change %s: %v", m.Name, m.File, err)
 		}
@@ -55,22 +55,22 @@ func TestEveryMutationChangesTheSourceItNamesAndNamesItsTests(t *testing.T) {
 
 func TestAChangeOfOneLineIsMadeToEveryLineThatIsExactlyThatLine(t *testing.T) {
 	m := change(t, `[{"old": "\ta := 1", "new": "\ta := 2"}]`)
-	got, err := m.apply("func f() {\n\ta := 1\n}\n\nfunc g() {\n\ta := 1\n\ta := 10\n}\n")
+	got, err := m.Apply("func f() {\n\ta := 1\n}\n\nfunc g() {\n\ta := 1\n\ta := 10\n}\n")
 	if err != nil || got != "func f() {\n\ta := 2\n}\n\nfunc g() {\n\ta := 2\n\ta := 10\n}\n" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if _, err := m.apply("func f() {\n\ta := 10\n}\n"); err == nil {
+	if _, err := m.Apply("func f() {\n\ta := 10\n}\n"); err == nil {
 		t.Fatal("a line that is only part of another was taken for it")
 	}
 }
 
 func TestAChangeOfSeveralLinesMustFindThemOnce(t *testing.T) {
 	m := change(t, `[{"old": "\tif x {\n\t\treturn\n\t}", "new": "\treturn"}]`)
-	if got, err := m.apply("func f() {\n\tif x {\n\t\treturn\n\t}\n}\n"); err != nil || got != "func f() {\n\treturn\n}\n" {
+	if got, err := m.Apply("func f() {\n\tif x {\n\t\treturn\n\t}\n}\n"); err != nil || got != "func f() {\n\treturn\n}\n" {
 		t.Fatalf("%q %v", got, err)
 	}
 	twice := "func f() {\n\tif x {\n\t\treturn\n\t}\n\tif x {\n\t\treturn\n\t}\n}\n"
-	if _, err := m.apply(twice); err == nil {
+	if _, err := m.Apply(twice); err == nil {
 		t.Fatal("lines that are there twice were changed")
 	}
 }

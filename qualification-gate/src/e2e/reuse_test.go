@@ -204,7 +204,11 @@ func threeCommits(t *testing.T, files map[string]string, standin bool, steps map
 		cargoIn(b, b.repo, "fmt", "--all")
 	}
 	committed(b, cfg, "reads the commit")
-	b.startServices()
+	if standin {
+		b.startServices()
+	} else {
+		b.startService("serve")
+	}
 	var last map[string]any
 	for n := 0; n < 3; n++ {
 		if n > 0 {
@@ -216,7 +220,21 @@ func threeCommits(t *testing.T, files map[string]string, standin bool, steps map
 		if reply["status"] != "queued" {
 			t.Fatalf("commit %d: %v", n, reply)
 		}
+		// Every request installs the gate's compiler guards, so a job runs without the stand-in only if it is taken
+		// away after the request was planned and before the broker takes the job.
+		var broker *exec.Cmd
+		if !standin {
+			if err := os.Remove(filepath.Join(b.home, "bin", "gate-rustc"+exeExt)); err != nil {
+				t.Fatalf("commit %d: the request installed no stand-in to take away: %v", n, err)
+			}
+			b.startService("broker")
+			broker = b.procs[len(b.procs)-1]
+		}
 		code, results := b.waitJobs(reply)
+		if broker != nil {
+			_ = broker.Process.Kill()
+			_, _ = broker.Process.Wait()
+		}
 		if code != 0 || results[0]["status"] != "pass" {
 			t.Fatalf("commit %d: %d %v", n, code, results)
 		}

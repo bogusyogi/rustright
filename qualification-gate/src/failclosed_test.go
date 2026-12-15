@@ -42,7 +42,7 @@ func TestGitFileModeChangesObjectIDsAndLsFiles(t *testing.T) {
 
 func TestFingerprintCheckFailsClosed(t *testing.T) {
 	cfg := &Config{Fingerprints: []string{"exit 7"}}
-	if err := cfg.checkContext(); err == nil || !strings.Contains(err.Error(), "fingerprint") {
+	if err := cfg.checkContext("build", nil); err == nil || !strings.Contains(err.Error(), "fingerprint") {
 		t.Fatalf("expected fingerprint failure error, got %v", err)
 	}
 }
@@ -93,6 +93,7 @@ func TestAToolUpdatedBetweenTwoRequestsIsSeenByTheSecond(t *testing.T) {
 // B11 review, finding 3: a declared fingerprint was checked only at the repository's root. A workspace whose
 // own rust-toolchain file pins another toolchain, under which the tool fails, had the failure put into its keys.
 func TestAFingerprintThatFailsForOneWorkspaceStopsTheRequest(t *testing.T) {
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
@@ -101,8 +102,8 @@ func TestAFingerprintThatFailsForOneWorkspaceStopsTheRequest(t *testing.T) {
 	sha := r.commit()
 	// The fingerprint runs in the gate's folder for the toolchain file in force: it fails only where one is.
 	probe := either(runtime.GOOS == "windows", "if exist rust-toolchain.toml exit 3", "test ! -f rust-toolchain.toml")
-	cfg := &Config{Fingerprints: []string{probe}, Workspaces: []Workspace{{ID: "app", Dir: "app"}}, repo: r.dir, sha: sha}
-	if err := cfg.checkContext(); err == nil || !strings.Contains(err.Error(), "app") {
+	cfg := &Config{Fingerprints: []string{probe}, Workspaces: []Workspace{{ID: "app", Dir: "app"}}, repo: r.dir, sha: sha, probeOnly: true}
+	if err := cfg.checkContext("build", nil); err == nil || !strings.Contains(err.Error(), "app") {
 		t.Fatalf("a fingerprint failing for the app workspace was let through: %v", err)
 	}
 }
@@ -111,6 +112,7 @@ func TestAFingerprintThatFailsForOneWorkspaceStopsTheRequest(t *testing.T) {
 // machine's default, under the commit's pin; and a repository whose key could not be made was keyed as no
 // repository at all. Both fail the request now.
 func TestAContextThatCannotBeMadeFailsTheRequest(t *testing.T) {
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
@@ -122,10 +124,10 @@ func TestAContextThatCannotBeMadeFailsTheRequest(t *testing.T) {
 	if err := os.WriteFile(where, []byte("a file where the folder goes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Config{repo: r.dir, sha: sha}).checkContext(); err == nil || !strings.Contains(err.Error(), "toolchain") {
+	if err := (&Config{repo: r.dir, sha: sha, Checks: []Check{{Dir: "."}}}).checkContext("check", nil); err == nil || !strings.Contains(err.Error(), "toolchain") {
 		t.Fatalf("a toolchain file that could not be copied was let through: %v", err)
 	}
-	if err := (&Config{repo: filepath.Join(t.TempDir(), "not-a-repository"), sha: sha}).checkContext(); err == nil {
+	if err := (&Config{repo: filepath.Join(t.TempDir(), "not-a-repository"), sha: sha, Checks: []Check{{Dir: "."}}}).checkContext("check", nil); err == nil {
 		t.Fatal("a repository with no key was let through")
 	}
 }
@@ -138,6 +140,7 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 		t.Skip("the stand-in rustc here is a shell script")
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("RUSTUP_HOME", t.TempDir())
 	ensureHome()
 	if got := stepEnv(nil)["RUSTUP_AUTO_INSTALL"]; got != "0" {
 		t.Fatalf("a step may download a toolchain: RUSTUP_AUTO_INSTALL=%q", got)
@@ -153,19 +156,32 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 	}
 	where := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	env := []string{"PATH=" + os.Getenv("PATH"), "RUSTUP_AUTO_INSTALL=0"}
+	env := []string{"PATH=" + os.Getenv("PATH"), "RUSTUP_AUTO_INSTALL=0", "RUSTUP_HOME=" + os.Getenv("RUSTUP_HOME")}
 	done := make(chan error, 2)
 	for i := 0; i < 2; i++ {
-		go func() { done <- installPinned(where, env) }()
+		go func() { done <- installPinned(where, env, now()+30) }()
 	}
 	if err := errors.Join(<-done, <-done); err != nil {
 		t.Fatal(err)
 	}
-	if err := installPinned(where, env); err != nil {
+	if err := installPinned(where, env, now()+30); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(calls); string(got) != "auto=allowed\n" {
 		t.Fatalf("rustup was asked to install %q", got)
+	}
+	const failure = "rustup-fixture: permission denied while renaming the downloaded component"
+	script = "#!/bin/sh\nprintf '%s\\n' '" + strings.Repeat("earlier download progress ", 2048) + failure + "' >&2\nexit 17\n"
+	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failed := t.TempDir()
+	err := installPinned(failed, env, now()+30)
+	if err == nil || !strings.Contains(err.Error(), failure) || !strings.Contains(err.Error(), "exited 17") || len(err.Error()) > 20*1024 {
+		t.Fatalf("the actual bounded installer stderr was lost: %v", err)
+	}
+	if exists(filepath.Join(failed, ".installed")) {
+		t.Fatal("a failed installer wrote a successful completion marker")
 	}
 }
 

@@ -244,7 +244,7 @@ func expected(base string, ws *Workspace, step planStep) expectation {
 	return expectation{Touched: touched}
 }
 
-func unitUseFile(name string) string { return p("state", "unit-use", digestOf([]string{name})+".json") }
+func unitUseFile(name string) string { return sharedPath("unit-use", digestOf([]string{name})+".json") }
 
 // noteUse records when Cargo last built or reused each package, by name, one small file per package: the evidence
 // gate trim goes by before it takes a package's units out of the machine's build folder (RR-02/03, Revision 3 §3).

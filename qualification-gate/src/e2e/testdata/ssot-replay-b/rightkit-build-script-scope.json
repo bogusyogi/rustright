@@ -1,0 +1,11 @@
+{
+  "$comment": "G35 (scripts/ci/build-script-scope.mjs): build scripts that run git, climb out of their crate or watch a path outside it, each reviewed. A record holds only for the sha256 it was reviewed at; the list only shrinks.",
+  "exceptions": [
+    {
+      "file": "crates/rightkit-context-runtime/build.rs",
+      "sha256": "b6818d60ab51c8fa3b96bd7edaaa0a3b0c4a59a04062cdb61a959f6de3494d71",
+      "kinds": ["git"],
+      "reason": "git runs only on the engine root the host names in RIGHTKIT_CONTEXT_ENGINE_ROOT (watched with rerun-if-env-changed); without it, as in a registry build or RightKit's own checkout, the script hashes only this crate's sources and watches nothing outside it. Checked: cargo check -p rightkit-context-runtime, then an empty commit, then cargo check again shows the crate Fresh (0.4 s), bogusyogi/rightkit#2184."
+    }
+  ]
+}

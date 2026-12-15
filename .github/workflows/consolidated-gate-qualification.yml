@@ -105,7 +105,7 @@ jobs:
           ' "$RUNNER_TEMP"/journeys/run-*/summary.json
       - name: The gate's unit tests (native, the same packages gate.json's build step tests)
         if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard
+        run: cd qualification-gate/src && go test -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard ./internal/...
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       - name: This machine's part of the end-to-end tests, with real Cargo

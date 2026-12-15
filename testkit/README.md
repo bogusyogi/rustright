@@ -1,8 +1,10 @@
 # RustRight E2E qualification kit
 
-This kit qualifies one RustRight candidate through ten explicit user journeys. Nine process journeys cover admission, direct Go QA, output reuse, enforcement, failure, cancellation, and recovery. Two parallel phases of one native journey use real Cargo and Rust executables to check Rust invalidation and cross-workspace reuse.
+This kit qualifies one RustRight candidate through ten explicit user journeys and 63 named phases. Nine process journeys cover admission, the four public routes, direct Go QA, output reuse, enforcement, failure, cancellation, and recovery. Two phases of one native journey use real Node, Cargo, Rust executables and Go QA to check selective invalidation, compiler authority and cross-workspace reuse. The same native bodies can traverse the actual packaged RightKit launcher; see [PACKAGED-ENTRY.md](PACKAGED-ENTRY.md).
 
-Each journey owns one coherent lifecycle and reuses its state across named phases. Independent process and native journeys may run concurrently, with a single package-level limit. Gate, alternate-version gate, and the independent probe are built once per source/toolchain/flags identity, outside individual fixtures. There are no benchmark loops, mutation sweeps, recurring Cargo speed comparisons, recursive self-qualification, or CI dispatches in this runner.
+Each journey owns one coherent lifecycle and reuses its state across named phases. Independent process and native journeys may run concurrently, with a single package-level limit. Gate, alternate-version gate, and the independent probe are built once per source/toolchain/flags identity, outside individual fixtures. There are no benchmark loops, mutation sweeps, recurring Cargo speed comparisons, recursive self-qualification, or real remote CI dispatches in this runner.
+
+[ACCEPTANCE-MAP.md](ACCEPTANCE-MAP.md) reconciles the 53 design groups and all 215 historical observations with actual source assertions, retained legacy/packaged checks and remaining evidence. The qualifier validates this mapping before building and binds its digest in the summary. Set `RR_RIGHTKIT_SOURCE_ROOT` to the paired RightKit checkout to verify its canonical design and source anchors too. A complete selected-manifest pass does not by itself establish historical-suite equivalence or publication eligibility.
 
 ## Running the journeys
 
@@ -45,6 +47,9 @@ go run ./cmd/qualify -repo .. -lanes all -parallel 4 -out ../qualification-resul
 | `-cache` | OS user cache / `rustright-testkit/binaries` | Persistent cache for the three shared executables. |
 | `-go` | Runner toolchain's `GOROOT/bin/go` | Explicit Go compiler executable, with PATH fallback only if that default is unavailable. |
 | `-gate` | Build the candidate | Optional prebuilt gate for development validation. Its binary hash is recorded, but its correspondence to checkout source is unverified, so the run cannot claim full qualification. |
+| `-rightkit-entry` | Direct engine requests | Actual unpacked `bin/rightkit-gate.mjs` used by the existing native journey; requires the native lane and `-rightkit-archive`. |
+| `-rightkit-archive` | None | Exact `.tgz` launcher archive. Every unpacked regular file is checked against it before and after the journeys. |
+| `-node` | PATH Node | Real Node executable for the packaged launcher. Its bytes are recorded with the archive and entry. |
 | `-timeout` | `15m` | Go test deadline and bound for each preparation command. The outer test command has one extra minute for final termination. |
 
 Exit code 0 means every selected requirement completed successfully. Read `status`, `scope`, `selected_lanes`, `excluded_lanes`, and `full_qualification` in the summary to distinguish partial validation from a complete declared-manifest run. Exit code 1 is a qualification failure; 2 is invalid invocation or failure to create the result directory.
@@ -82,6 +87,7 @@ The machine-readable allowlist is `manifest.json`. Adding or renaming a top-leve
 | `TestMixedWorkspaceSetupInvalidation` | process | Diagnose broad setup invalidation, then prove the configuration correction in the same fixture. |
 | `TestNativeCargo/frontend` | native | Use real Cargo artifact events and actual executables to distinguish independent frontend changes, Rust source changes, and frontend data embedded by Rust. |
 | `TestNativeCargo/reuse` | native | Use real Cargo to verify reuse of an identical shared dependency across independent workspaces. |
+| `TestNativeCargo/rustup-progress` | native | The Rustup observer records installer progress as Rustup 1.28 and 1.29 word it, passes every byte through, and keeps other installer output out of its ledger. |
 
 Process probes show which commands ran and which bytes they produced. They do not substitute for native compiler evidence. The workspace-setup witness describes an existing invalidation limitation; passing that witness does not mean arbitrary frontend setup configurations avoid Rust work.
 
@@ -96,6 +102,7 @@ The ten journeys are this kit's explicit scope. Passing them does not assert tha
 - `build-*.log`: one log for each actual build; a cache hit is recorded in the summary instead of rebuilding.
 - `tests.jsonl`: the unmodified `go test -json` event stream, including named phases and assertion output.
 - `tests.stderr.log`: Go test command stderr.
+- `observations/`: retained actual Git/fingerprint call ledgers, finite cold/warm/edit counts, and measured interval-union reports. These survive successful fixture cleanup; unobserved engine time remains explicit.
 - `fixtures/`: failing fixture repositories, gate state, independent probe events, service logs, and any recorded process ownership evidence retained for diagnosis. Successful fixtures normally remove only their own temporary directory after cleanup.
 
 Source and binary hashes bind the report to the working candidate actually used, including recorded dirty source inputs. A prebuilt `-gate` is always labeled unverified. The runner records the actual compiler binary, not just a requested version string. Source changes detected during qualification make the run fail rather than produce a misleading success.

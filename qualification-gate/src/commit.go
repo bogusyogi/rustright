@@ -276,10 +276,8 @@ func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
 
 // copyDiffers lists the tracked files of a gate-owned copy that differ from
 // the commit. known is false when there is no index to compare with yet.
-//
-// With refresh, a file whose timestamp moved but whose content did not is
-// left out. Without it such a file is listed, which is right before a move:
-// git is about to rewrite it.
+// A file whose timestamp moved and whose content did not is left out: with refresh its content is compared
+// here; right before a move git refreshes it first, so that the move does not rewrite it (a restored cache).
 func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []string, known bool) {
 	if !exists(indexFile) {
 		return nil, false
@@ -287,6 +285,9 @@ func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []strin
 	env, err := copyEnv(repo, dest, indexFile)
 	if err != nil {
 		return nil, false
+	}
+	if !refresh { // a copy restored from a hosted cache has new inodes and change times
+		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
 	}
 	out, err := gitRun(dest, env, "", "diff-index", "--name-only", "-z", sha)
 	if err != nil {
@@ -342,8 +343,8 @@ func sameAsCommitted(path string, entry [3]string) bool {
 //
 // The files come straight from the repository's own objects, with a private
 // index, so the working repository is not touched and nothing is cloned or
-// fetched. Only files that differ are rewritten, which leaves every other
-// file's timestamp alone and so keeps cargo's reuse working.
+// fetched. Only files whose content differs are rewritten (read-tree would rewrite a file whose
+// inode alone moved), which leaves every other file's time alone and keeps cargo's reuse working.
 //
 // A move to another commit also removes every file the commit does not have,
 // ignored ones included, except keep: the outputs setup declared, which
@@ -357,8 +358,7 @@ func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []str
 	if err != nil {
 		return nil, false, err
 	}
-	// What differs from the commit now is what is about to be rewritten:
-	// files that changed between commits, and files a tool changed.
+	// What differs from the commit now is about to be rewritten: what changed between commits, or a tool changed.
 	rewritten, known = copyDiffers(repo, sha, dest, indexFile, false)
 	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
 		return nil, false, err

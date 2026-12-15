@@ -14,11 +14,59 @@ import (
 	"time"
 )
 
-var nativeTools = []string{"xcodebuild", "gradle", "cmake", "clang", "clang++", "cl", "msbuild", "swift", "swiftc"}
+var nativeTools = []string{"xcodebuild", "gradle", "cmake", "cc", "c++", "gcc", "g++", "clang", "clang++", "cl", "msbuild", "swift", "swiftc", "go"}
 
 func nativeDir() string { return p("bin", "native") }
 
 func isNativeTool(name string) bool { return slices.Contains(nativeTools, name) }
+
+// GOFLAGS=-toolexec does not intercept `go tool compile`. The existing PATH guard also stands in for
+// the Go driver so opaque scripts cannot use that route or override -toolexec during preflight.
+// Direct Go QA starts the real Go executable itself; its children receive no product compile authority.
+func goReadOnly(args []string) bool {
+	if len(args) >= 2 && args[0] == "-C" {
+		args = args[2:]
+	} else if len(args) > 0 && strings.HasPrefix(args[0], "-C=") {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return true
+	}
+	switch args[0] {
+	case "help", "version":
+		return true
+	case "env":
+		return !slices.ContainsFunc(args[1:], func(a string) bool {
+			return a == "-w" || a == "-u" || strings.HasPrefix(a, "-w=") || strings.HasPrefix(a, "-u=")
+		})
+	case "tool":
+		return len(args) == 1 || len(args) == 3 && slices.Contains([]string{"compile", "asm", "cgo", "link", "vet"}, args[1]) && strings.HasPrefix(args[2], "-V")
+	}
+	return false
+}
+
+// Direct Go QA may compile its cgo dependencies without taking the Rust/native product lane. That permission
+// belongs only to the owned Go command and its cgo/link tools, not to the test program or arbitrary children.
+// It never grants the compile operation used by Cargo/rustc, CMake or other product build tools.
+// Go QA's command validator refuses -vettool/-exec/-toolexec: user-supplied direct children must never be
+// admitted here merely because their executable is named cgo or link.
+func goNativeCaller(name string) bool {
+	if !slices.Contains([]string{"cc", "c++", "gcc", "g++", "clang", "clang++"}, name) {
+		return false
+	}
+	lease, why := liveLease("go-native")
+	if why != "" {
+		return false
+	}
+	root, _ := num(lease, "root")
+	parent := os.Getppid()
+	if parent == int(root) {
+		return true
+	}
+	grandparent, tool := procOf(parent)
+	tool = strings.TrimSuffix(strings.ToLower(filepath.Base(tool)), ".exe")
+	return grandparent == int(root) && (tool == "cgo" || tool == "link")
+}
 
 // nativeMain runs the real tool only for a step that may compile, so never
 // outside the gate, in a Class A check, a setup or test step, or a step that
@@ -31,9 +79,9 @@ func nativeMain(name string, args []string) int {
 		fmt.Fprintf(os.Stderr, "gate: %s is not installed on this machine\n", name)
 		return 127
 	}
-	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ")
+	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ") || name == "go" && goReadOnly(args)
 	if !question {
-		if _, why := liveLease("compile"); why != "" {
+		if _, why := liveLease("compile"); why != "" && !goNativeCaller(name) {
 			recordRefusal(name + ": " + why)
 			cwd, _ := os.Getwd()
 			_ = os.MkdirAll(p("logs"), 0o755)

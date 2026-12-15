@@ -105,12 +105,15 @@ func TestCommittedSourceAndClassA(t *testing.T) {
 		return
 	}
 	Assert(t, GateAltPath() != "", "alternate gate binary is required for version-independent reuse proof")
-	r.Case("restart-with-new-gate-version", func(t *testing.T) {
+	if !r.Case("restart-with-new-gate-version", func(t *testing.T) {
 		r.StopServices()
 		r.Bin = GateAltPath()
 		r.StartServices()
 		code, reply := r.Run("b")
 		AssertPass(t, code, reply)
 		Assert(t, len(Rows(reply["jobs"])) == 0 && r.Count("build-a") == 1 && r.Count("build-b") == 1, "gate version changed input identity")
-	})
+	}) {
+		return
+	}
+	committedInvocationWork(t, r)
 }
