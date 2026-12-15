@@ -45,13 +45,17 @@ func TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild(t *testing.T)
 	s.startServices()
 	first := s.build(t)
 	release := filepath.Join(first["target"].(string), "release")
-	if to, err := os.Readlink(filepath.Join(release, "app.dSYM")); err != nil || !exists(filepath.Join(release, to)) {
+	to, err := os.Readlink(filepath.Join(release, "app.dSYM"))
+	if err == nil && !filepath.IsAbs(to) { // Cargo's own link, to the bundle in its build folder, is absolute
+		to = filepath.Join(release, to)
+	}
+	if err != nil || !exists(to) {
 		t.Fatalf("no bundle link beside the binaries (%q, %v): the control did not happen", to, err)
 	}
 	// Split debug info is a .dwp beside the binaries on Linux. On macOS it is the .dSYM bundle rustc makes beside the
 	// binary in Cargo's build folder (the gate's shared build_dir: Cargo 1.100 keeps no deps in the target), whose link
-	// beside the binaries the helper has made again since (15 December 2026: macOS was held to the Linux file, then to a
-	// deps folder the target no longer has). The helper's own bundle is not Cargo's.
+	// beside the binaries Cargo made and the helper has made again since, to the same bundle (15 December 2026: macOS was
+	// held to the Linux file, then to a deps folder the target no longer has). The helper's own bundle is not Cargo's.
 	var made []string
 	if runtime.GOOS == "darwin" {
 		_ = filepath.WalkDir(ssotCiReported(s.envBox)["build_dir"], func(path string, d fs.DirEntry, err error) error {
