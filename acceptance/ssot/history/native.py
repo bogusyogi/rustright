@@ -5,7 +5,7 @@ from harness import Blocked,require,quoted,sha256
 
 def native_journey(run,H):
  r=H(run,'actual-rust-compiler')
- keys=['native-shared','native-mixed','native-embedded','native-variant','native-type-error','native-doctest','native-hidden','native-lint']
+ keys=['native-tool-bytes','native-shared','native-mixed','native-embedded','native-variant','native-type-error','native-doctest','native-hidden','native-lint']
  try:
   missing=[x for x in ['cargo','rustc','rustdoc'] if not shutil.which(x)]
   reason='Native lane not selected' if not run.native else 'Missing actual tools: '+', '.join(missing) if missing else 'Go toolchain required to build transparent Rust compiler observer' if not run.go else ''
@@ -54,6 +54,29 @@ def native_journey(run,H):
    build();require(count('shared_leaf')==1,'Shared dependency compiled '+str(count('shared_leaf'))+' times');require(output('alpha')=='alpha-1' and output('beta')=='beta-1','Wrong real products');require(binaries['alpha'].parent!=binaries['beta'].parent,'Workspace finals unexpectedly shared')
   with r.case('native-shared','negative'):
    before=count();build();require(count()==before,'Warm request recompiled compatible units');require(binaries['alpha'].exists() and binaries['beta'].exists(),'Finals collided')
+  with r.case('native-tool-bytes','positive'):
+   old=sha256(proxy)
+   version=subprocess.check_output([proxy,'-vV'],env=r.env,timeout=15)
+   warm=build()
+   require(not warm.value['jobs'],'Unchanged executable was not warm')
+   before=r.root/'before-tool.json'
+   before.write_text(json.dumps(dict(proxy=str(proxy),sha256=old,version=version.decode())))
+   r.current_evidence.append(str(before.relative_to(run.root)))
+  with r.case('native-tool-bytes','negative'):
+   # Rebuild the transparent compiler entry in place with a different Go build ID.
+   # -vV still comes from the identical real compiler. Only executable bytes differ.
+   replacement=cmd[:2]+['-ldflags=-buildid=ssot-alternate-tool']+cmd[2:]
+   subprocess.run(replacement,check=True,capture_output=True,env=env,timeout=90)
+   new=sha256(proxy)
+   current=subprocess.check_output([proxy,'-vV'],env=r.env,timeout=15)
+   require(new!=old and current==version,'Could not isolate the compiler entry bytes')
+   after=r.root/'after-tool.json'
+   after.write_text(json.dumps(dict(proxy=str(proxy),sha256=new,version=current.decode())))
+   r.current_evidence.extend(str(path.relative_to(run.root)) for path in (before,after))
+   replay=build()
+   rebuilt={entry['workspace'] for entry in replay.value['results']}
+   require(rebuilt=={'alpha','beta'}, 'Same-path compiler replacement did not invalidate only native work: '+repr(rebuilt))
+   require(output('alpha')=='alpha-1' and output('beta')=='beta-1', 'Unexpected native product after replacement')
   with r.case('native-mixed','positive'):
    before=count();native={k:sha256(v) for k,v in binaries.items()};r.write('frontend/input.txt','frontend-two\n');r.commit('frontend-only edit');build();require(count()==before,'Frontend-only edit invoked actual rustc');require({k:sha256(v) for k,v in binaries.items()}==native,'Unchanged Rust bytes changed');require(r.count('web')==2,'Actual frontend did not rebuild')
   with r.case('native-mixed','negative'):
@@ -68,7 +91,13 @@ def native_journey(run,H):
    before=count('shared_leaf');workspaces[1]['b'][0]['cmd']='cargo build --release --locked --offline --features special --message-format=json';r.config([*workspaces,web]);r.commit('incompatible beta feature variant');build();require(count('shared_leaf')==before+1 and output('beta')=='beta-2','Incompatible feature reused wrong shared unit');require(output('alpha')=='alpha-1-embedded-two','Feature change changed other app final')
   with r.case('native-type-error','positive'):build();require(output('alpha')=='alpha-1-embedded-two','Healthy compiled product missing')
   with r.case('native-type-error','negative'):
-   good=(r.repo/'alpha/src/main.rs').read_text();r.write('alpha/src/main.rs','fn main() { let value: u32 = "deliberate error"; println!("{}", value); }\n');r.commit('real type error');ans=r.ci(timeout=180);logs='\n'.join(p.read_text(errors='replace') for p in r.home.rglob('*.log'));require(ans.code!=0 and ('E0308' in logs or 'mismatched types' in logs),'Failure did not reach intended actual Rust type error');require(r.stored('compile','--workspace','alpha').code!=0,'Prior native output admitted despite compiler failure');r.write('alpha/src/main.rs',good);r.commit('repair Rust');build()
+   good=(r.repo/'alpha/src/main.rs').read_text();r.write('alpha/src/main.rs','fn main() { let value: u32 = "deliberate error"; println!("{}", value); }\n');
+   if not shutil.which('rustfmt'):raise Blocked('The type-error fixture requires rustfmt')
+   for opts in ([],['--check']):
+    fmt=subprocess.run(['rustfmt','--edition','2021',*opts,'alpha/src/main.rs'],cwd=r.repo,capture_output=True,text=True)
+    require(fmt.returncode==0,'Type error must be correctly formatted: '+fmt.stderr)
+   formatted=r.root/'formatted-type-error.rs';shutil.copy2(r.repo/'alpha/src/main.rs',formatted);r.current_evidence.append(str(formatted.relative_to(run.root)))
+   r.commit('real type error');ans=r.ci(timeout=180);logs='\n'.join(p.read_text(errors='replace') for p in r.home.rglob('*.log'));require(ans.code!=0 and ('E0308' in logs or 'mismatched types' in logs),'Failure did not reach intended actual Rust type error');require(r.stored('compile','--workspace','alpha').code!=0,'Prior native output admitted despite compiler failure');r.write('alpha/src/main.rs',good);r.commit('repair Rust');build()
   # A separate actual library workspace supplies real rustdoc and example lints.
   docs={'id':'docs','dir':'common','kind':'cargo','reads':['common','rust-toolchain.toml'],'b':[{'cmd':'cargo test --release --locked --offline --doc'}]};r.config([docs]);r.commit('real doctest')
   with r.case('native-doctest','positive'):build('--workspace','docs')

@@ -15,18 +15,26 @@ SRC = ROOT.parents[1] / 'qualification-gate/src'
 sys.path.insert(0, str(ROOT / 'tools'))
 from packlib import SCHEMA, digest, suite_digest
 
-def inspect_sources():
-    for path in sorted((SRC / 'e2e').glob('ssot_*_test.go')):
-        key = path.name[5:-8]
+def source_hashes():
+    files = [SRC / 'go.mod', *(SRC / 'e2e').rglob('*.go')]
+    return {p.relative_to(SRC).as_posix(): digest(p) for p in sorted(files)}
+
+
+def inspect_sources(reviewed):
+    for path in sorted((SRC / 'e2e').glob('*_test.go')):
+        key = path.name[:-8]
         names = re.findall(r'^func (Test\w+)\(t \*testing.T\)', path.read_text(encoding='utf8'), re.M)
         names = [n for n in names if n != 'TestL151TheRunInside']
-        yield key, names, path
+        if not path.name.startswith('ssot_'):
+            names = [n for n in names if n in reviewed]
+        if names:
+            yield key, names, path
 
 
 def case_definitions():
     reviewed = json.loads(Path(__file__).with_name('go_cases.json').read_text(encoding='utf8'))
     cases = []
-    for key, names, path in inspect_sources():
+    for key, names, path in inspect_sources(reviewed):
         for name in names:
             spec = reviewed[name]
             platforms = ['linux', 'macos'] if key.endswith('_unix') else ['linux', 'macos', 'windows']
@@ -66,6 +74,11 @@ def run(a):
         return p
     reason = ''
     env = dict(os.environ, GOTOOLCHAIN='local', GOWORK='off', GOPROXY='off', GATE_E2E_BINS=str(out))
+    reviewed = json.loads((ROOT / 'history/go_sources.json').read_text(encoding='utf8'))
+    if reviewed != source_hashes():
+        raise ValueError('Go acceptance source or harness changed after review')
+    (out / 'source-check.json').write_text(json.dumps(reviewed, indent=2) + '\n', encoding='utf8')
+    logs.append('source-check.json')
     if not a.native or not a.go:
         reason = 'Select --native and provide Go for the real SSOT tests'
     else:
@@ -95,6 +108,8 @@ def run(a):
                 reason = 'Go test failed outside a named assertion'
             if digest(binary) != expected:
                 raise ValueError('Candidate changed')
+    if source_hashes() != reviewed:
+        raise ValueError('Go test sources changed during this run')
     rows = []
     for case in cases:
         name = case['id'][3:]

@@ -23,6 +23,26 @@ python3 consumers/required_suites_journey.py \
 
 The driver exits 0 after all seven controls pass, 1 for a failed assertion and 2 for a blocked run. It retains process logs, plan bytes, the three mutated inputs and `results.json`. Planning verifies declarations only. Gate execution, the trusted documentation check, installation of sealed bytes and native QA each require their own evidence.
 
+## Publish preflight
+
+The coordinated seam run adds `RK-PUBLISH-ROUTE-P`. It requires the companion changes to the root-plan checks and the R22 workflow pin assertions. On Linux, install Node 26.15.0, pnpm 12.29.0 and Rustup with the toolchain from RightKit's `rust-toolchain.toml`. Install the locked dependencies in that checkout, including the TypeScript dependency needed by the live file-read check.
+
+```sh
+(
+  cd "$RIGHTKIT" &&
+  pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
+    --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/onboarding...
+)
+python3 consumers/run_consumers.py --only seam --native \
+  --gate "$GATE" --standard "$STANDARD" --candidate-commit "$(git rev-parse HEAD)" \
+  --rightkit "$RIGHTKIT" --rightkit-commit "$(git -C "$RIGHTKIT" rev-parse HEAD)" \
+  --out "$OUT"
+```
+
+Use a fresh `OUT` and the gate and standard built for this RustRight commit. The Linux command runs the production `node scripts/ci/publish-preflight.mjs` entry, which checks workflow contracts, prepares Rust and runs three Node test suites. It performs no publication. A Linux child subreaper collects orphaned test processes in containers whose PID 1 leaves zombies behind. It preserves the lock tests and their process-group checks.
+
+Windows and macOS run the six affected release tests directly. Every host must report this RightKit commit and tree, both installed-QA stage IDs and a standalone refusal. Missing assertions, skips, cancellations and failed tests invalidate the result. Neither this control nor the standalone seven supply evidence of installed application QA.
+
 ## All 53 behavior groups
 
 `replay_all_groups.py` is a reusable genuine-process black-box E2E driver. `group-bindings.example.json` contains the SSOT's exact independently reviewed positive/negative requirements for every one of the 53 groups. Real fixture and gate command bindings are intentionally absent. The driver will not certify a case on command exit alone: it needs a valid positive product observation and the specific negative reason; it checks optional forbidden-work witnesses. It creates an isolated fixture per group, rather than recompiling the gate per row.

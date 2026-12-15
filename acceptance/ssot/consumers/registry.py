@@ -42,6 +42,7 @@ RECORDS={'B01':['L35','L205','L206'],'B02':['L146','L154','L190','L207'],'B07':[
 
 def case_definitions():
     from packaged import extra_cases
+    from order import extra_cases as order_cases
     return [dict(id=cid,group_id=gid,polarity=pol,title=title,
         setup='Real pinned RightKit source, one reused committed fixture and original packed launcher.',
         action=title+' through existing production operations; no mocked spawn or gate response.',
@@ -54,4 +55,4 @@ def case_definitions():
         execution_kind='evidence-validator' if fn=='journey_verifier' else 'consumer-journey',
         runtime_qualification=fn!='journey_verifier', platforms=['windows','macos','linux'],
         record_ids=RECORDS[gid],qualification_limit='This exact assertion only. Synthetic verifier-input controls never establish native or application qualification.')
-        for cid,gid,pol,title,fn in SPECS] + extra_cases()
+        for cid,gid,pol,title,fn in SPECS] + extra_cases() + order_cases()

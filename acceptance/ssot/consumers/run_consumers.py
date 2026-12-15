@@ -18,7 +18,7 @@ from packlib import digest, suite_digest, SCHEMA
 
 PIN = 'a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6'
 MODULES = {'source': __name__, 'generation': 'generation', 'real_steps': 'generation',
-           'seam': 'generation', 'packaged': 'packaged', 'workflow': 'workflow',
+           'seam': 'generation', 'order': 'order', 'packaged': 'packaged', 'workflow': 'workflow',
            'verifier': 'workflow', 'toolchain': 'workflow'}
 
 

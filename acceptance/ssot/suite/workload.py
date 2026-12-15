@@ -15,7 +15,8 @@ import time
 
 
 def emit(kind, label, **extra):
-    row = dict(kind=kind, label=label, time_ns=time.time_ns(), pid=os.getpid(),
+    row = dict(kind=kind, label=label, time_ns=time.time_ns(), mono_ns=time.monotonic_ns(),
+               pid=os.getpid(), ppid=os.getppid(),
                commit=os.getenv("GATE_COMMIT", ""),
                target=os.getenv("GATE_TARGET_DIR", ""),
                build=os.getenv("CARGO_BUILD_BUILD_DIR", ""),

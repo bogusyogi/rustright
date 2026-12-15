@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from consumer_support import Blocked, Journey
-from generation import BINDING, REQUIRED, case_definitions, journey_seam
+from generation import BINDING, REQUIRED, SEAMS, case_definitions, journey_seam
 
 
 def main():
@@ -28,7 +28,7 @@ def main():
     args.gate = args.standard = args.candidate_commit = None
     args.native = False
     args.rightkit_commit = args.candidate_sha
-    cases = {row["id"]: row for row in case_definitions()}
+    cases = {row["id"]: row for row in case_definitions() if row["id"] in SEAMS}
     rows = {}
     runner = Journey(args, "seam", cases, rows)
     runner.timeout = args.timeout

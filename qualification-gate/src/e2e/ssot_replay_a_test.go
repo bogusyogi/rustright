@@ -59,6 +59,9 @@ func TestL75L122ASecondCommitQueuesBehindARunningJobAndRunsOnceAfterItWhateverIs
 	if _, third := b.runJSON("check"); third["status"] != "pass" {
 		t.Fatalf("the third commit's check: %v", third)
 	}
+	if state := ssotLifecycleJob(t, b, bJob); state["status"] != "queued" {
+		t.Fatalf("reconnected to B after checking C: %v", state)
+	}
 	if res := jobResult(b, bJob); res != nil || !exists(filepath.Join(b.home, "queue", bJob+".json")) {
 		t.Fatalf("the second job did not wait in the queue while the first held the workspace: %v", res)
 	}

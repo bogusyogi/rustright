@@ -105,6 +105,9 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
     return errors
 
 
+SHIPPED_PLATFORMS = ["windows/x86_64", "macos/arm64", "linux/x86_64"]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
@@ -133,10 +136,17 @@ def main():
             reports.append(report)
         except (ValueError, OSError) as exc:
             errors.append("REPORT: " + str(exc))
+    structural = "fail" if errors else "pass"
+    requested = args.platform or SHIPPED_PLATFORMS
+    all_hosts = set(SHIPPED_PLATFORMS).issubset(requested)
     if args.qualify:
-        errors += qualification_errors(catalogue, reports, args.candidate_commit,
-                                       args.platform or ["windows/x86_64", "macos/arm64", "linux/x86_64"])
-    result = {"structural_status": "fail" if errors else "pass", "full_qualification": bool(args.qualify and not errors),
+        errors += qualification_errors(catalogue, reports, args.candidate_commit, requested)
+        if all_hosts and not args.check_evidence:
+            errors.append("QUALIFICATION: full verification requires --check-evidence")
+        if all_hosts and any(r.get("synthetic_component_input_only") for r in reports):
+            errors.append("QUALIFICATION: synthetic reports cannot qualify shipped platforms")
+    result = {"structural_status": structural, "full_qualification": bool(args.qualify and all_hosts and not errors),
+              "requested_platforms_passed": bool(args.qualify and not errors),
               "suite_digest": expected, "source_records": len(catalogue["records"]), "behavior_groups": len(catalogue["groups"]),
               "case_count": len(catalogue["cases"]), "implemented_cases": sum(c.get("implementation", {}).get("status") == "implemented" for c in catalogue["cases"]),
               "report_count": len(reports), "error_count": len(errors), "errors": errors,

@@ -13,6 +13,12 @@ from harness import Run,Rig,Blocked,require,quoted,sha256,utcnow
 from packlib import suite_digest
 
 SPECS=[
+('timeline','J02','time_journey','Reconcile monotonic spans including two overlapping checks, an occupied lane and real QA',['L112','L140','LR2-4']),
+('native-tool-bytes','D03','native_journey','Changing the executable without changing the version at the same path invalidates the native step',['L152','L160']),
+('host-access','A08','host_journey','Prove scoped file access and denial under the same host identity',['L14','L32']),
+('progress-live','J01','progress_journey','Observe public progress while an actual producer remains held, detect buffering',['L202']),
+('terminal-cause','J01','progress_journey','The failed public command retains the specific failing producer reason',['L213']),
+('cgo-child','B06','cgo_journey','Execute native Go QA and deny an indirect Rust compile from that same test',['L139']),
 ('setup-output','C06','setup_journey','Generated setup products survive warm reuse; deletion reruns actual setup',['L121','L127','L138','L164','L194']),
 ('setup-stamp','C06','setup_journey','A generated directory child changed at identical size and timestamp cannot be reused',['L127','L138','L165','L194']),
 ('setup-tracked','C06','setup_journey','Setup may generate products but may not modify committed source',['L121','L129','L164']),
@@ -212,7 +218,23 @@ def native_journey(run):
  spec=importlib.util.spec_from_file_location("history_native",Path(__file__).with_name("native.py"));module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
  return module.native_journey(run,H)
 
-JOURNEYS=[setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
+def host_journey(run):
+ from extra import host_access
+ host_access(run,H)
+
+def progress_journey(run):
+ from extra import progress
+ progress(run,H)
+
+def cgo_journey(run):
+ from extra import cgo
+ cgo(run,H)
+
+def time_journey(run):
+ from extra import timeline
+ timeline(run,H)
+
+JOURNEYS=[time_journey,host_journey,progress_journey,cgo_journey,setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--gate',required=True);p.add_argument('--candidate-commit',required=True);p.add_argument('--go');p.add_argument('--native',action='store_true');p.add_argument('--out',required=True);p.add_argument('--parallel',type=int,default=3);p.add_argument('--suite-digest');args=p.parse_args();run=HistoryRun(args)
  def invoke(f):

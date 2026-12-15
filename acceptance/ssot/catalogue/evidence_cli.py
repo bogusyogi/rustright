@@ -65,6 +65,10 @@ def run_journey(args):
         row={'case_id':cid,'group_id':g,'polarity':pol,'status':'pass','observed':'Synthetic component control, never gate execution','evidence':['synthetic-input.txt'],'scope':'evidence-validator'}
         if pol=='negative':row.update(baseline_passed=True,expected_refusal='PIN_MISMATCH',observed_refusal='PIN_MISMATCH')
         good['results'].append(row)
+    for c in cat['cases']:
+        if c['id'] not in selected:
+            good['results'].append(dict(case_id=c['id'],group_id=c['group_id'],polarity=c['polarity'],
+                                        status='not_run',evidence=[]))
     (out/'synthetic-input.txt').write_text('Synthetic evidence-admission test input. No native or gate runtime proof.\n')
     goodfile=out/'synthetic-valid-input.json';dump(goodfile,good)
     def add(g,pol,okay,obs,logs,status=None):
@@ -73,7 +77,7 @@ def run_journey(args):
     for g in OBLIGATIONS:
         dump(catpath,cat)
         code,answer,baseline=invoke(g+'-valid',[goodfile])
-        valid=code==0 and answer.get('full_qualification') is True
+        valid=code==0 and answer.get('requested_platforms_passed') is True and answer.get('full_qualification') is False
         add(g,'positive',valid,'Actual verifier accepted the isolated complete synthetic control' if valid else 'Valid baseline was refused: '+json.dumps(answer),[baseline,'synthetic-valid-input.json'])
         if not valid:
             add(g,'negative',False,'The valid baseline did not pass, so this fault cannot establish intended refusal',[baseline],status='blocked');continue
@@ -99,7 +103,7 @@ def run_journey(args):
             bad('wrong-host',lambda r:r['platform'].update(os='windows'),['no run for'])
             bad('wrong-suite',lambda r:r.update(suite_digest='d'*64),['suite digest mismatch'])
         elif g=='A06':
-            bad('missing-one',lambda r:r['results'].pop(),['RUN-C02-P','missing'])
+            bad('missing-one',lambda r:r['results'].pop(2),['RUN-C02-P','missing'])
             def three_failures(r):
                 r['results'][0]['status']='fail';r['results'][1]['status']='fail';r['results'][2]['status']='blocked';r['status']='fail'
             bad('all-errors-in-one-report',three_failures,['RUN-C01-P is fail','RUN-C01-N is fail','RUN-C02-P is blocked'])

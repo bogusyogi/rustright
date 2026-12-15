@@ -1,7 +1,7 @@
 name: Consolidated Gate qualification
 # Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
-# on Windows and macOS only: Linux is built and tested on the machine that asks, in the cloud. One Linux job checks
+# on Windows and macOS, with additional coordinated SSOT runs on all three native systems. One Linux job checks
 # the step list against the standard. The testkit runs source hygiene on each native host. Each job checks the commit and tree it was given, then tests and qualifies.
 #
 # The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
@@ -163,3 +163,103 @@ jobs:
       - name: Break each fix of this part in a copy of the source and expect its tests to fail
         working-directory: qualification-gate/src
         run: go run ./selfcheck mutations --part ${{ matrix.of }}
+
+  ssot:
+    name: SSOT acceptance on ${{ matrix.os }}
+    # Preserve the existing native runner pool for the sharded suite.
+    needs: qualify
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: engine
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Preserve exact source bytes on all systems
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rightkit
+          ref: a8547f5adf51b4a3dfbe0a454de8d2a4935ad4e6
+          path: rightkit
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.1'
+          components: clippy, rustfmt
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: '12.29.0'
+          package_json_file: rightkit/package.json
+          run_install: false
+      - name: Verify exact source, toolchain and sealed SSOT
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          git config --global core.autocrlf false
+          git config --global user.name 'Gate acceptance'
+          git config --global user.email acceptance@invalid.example
+          python -m pip install PyYAML==6.0.3
+          pnpm --version
+          python acceptance/ssot/tools/verify_pack.py --json
+          python acceptance/ssot/controls/ssot_tripwires.py --out ../tripwires.json
+          python acceptance/ssot/consumers/prepare_pair.py ../rightkit ../pair > ../pair.json
+      - name: Install the locked Linux publish-route dependency closure
+        if: runner.os == 'Linux'
+        working-directory: pair
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
+            --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/onboarding...
+      - name: Run the complete acceptance coordinator on the matched pair
+        run: |
+          set -euo pipefail
+          ext=""; if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
+          (cd qualification-gate/src && go build -trimpath -o "../../../gate$ext" . && go build -trimpath -o "../../../gate-standard$ext" ./standard)
+          python acceptance/ssot/tools/run_acceptance.py --gate "../gate$ext" --standard "../gate-standard$ext" \
+            --candidate-commit "$EXPECTED_SHA" --go "$(go env GOROOT)/bin/go$ext" --native \
+            --rightkit ../pair --rightkit-commit "$(git -C ../pair rev-parse HEAD)" --out ../coordinated
+      - name: Check and retain only the referenced evidence
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          python acceptance/ssot/tools/verify_pack.py --results ../coordinated/results.json --check-evidence --json
+          python acceptance/ssot/tools/export_evidence.py ../coordinated ../ssot-evidence.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ always() }}
+        with:
+          name: ssot-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |
+            ssot-evidence.zip
+            tripwires.json
+            pair.json
+            coordinated/summary.txt
+            coordinated/results.json
+          if-no-files-found: error
+          retention-days: 14

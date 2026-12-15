@@ -2,7 +2,7 @@
 
 These checks protect the evidence system. They are not gate qualification.
 """
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import ast
 import hashlib
 import json
@@ -39,7 +39,8 @@ def suite_digest(root):
 
 
 def safe_relative(root, name):
-    if not isinstance(name, str) or not name or Path(name).is_absolute():
+    if (not isinstance(name, str) or not name or Path(name).is_absolute() or
+            PureWindowsPath(name).drive or ".." in PureWindowsPath(name).parts):
         raise ValueError("PATH: expected a relative path")
     root = Path(root).resolve()
     p = (root / name).resolve()
@@ -149,7 +150,11 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
     by_case = {c["id"]: c for c in catalogue.get("cases", [])}
     seen = set()
     for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("case_id"), str):
+            return errors + ["RESULTS: every result needs a string case ID"]
         cid = row.get("case_id")
+        if not isinstance(row.get("evidence", []), list) or not all(isinstance(f, str) for f in row.get("evidence", [])):
+            return errors + ["EVIDENCE: expected a list of relative paths for " + cid]
         if cid in seen:
             errors.append("DUPLICATE: terminal result repeated for " + str(cid))
         seen.add(cid)
@@ -188,12 +193,19 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
                 except ValueError as exc:
                     errors.append("EVIDENCE: " + str(exc))
     if report.get("scope") == "coordinated-acceptance":
+        if report.get("manifest_complete") is not True or set(by_case) != seen:
+            errors.append("MANIFEST: missing or extra terminal rows: " + str(sorted(set(by_case) ^ seen)))
+        if "counts" in report and report["counts"] != {s: sum(r.get("status") == s for r in rows) for s in STATUSES}:
+            errors.append("COUNTS: summary differs from terminal rows")
         hashes = report.get("evidence_sha256", {})
+        if not isinstance(hashes, dict):
+            return errors + ["EVIDENCE: file hashes must be a mapping"]
+        origins = {}
         by_id = {r["case_id"]: r for r in rows}
         for row in rows:
             cid = row["case_id"]
             case = by_case.get(cid, {})
-            if row["status"] == "pass" and case.get("assertion_ids"):
+            if row.get("status") == "pass" and case.get("assertion_ids"):
                 leaves = list(case["assertion_ids"])
                 if case["polarity"] == "negative":
                     baseline = by_case[case["paired_case_id"]]
@@ -203,6 +215,29 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
                 paths = {p for i in leaves for p in by_id.get(i, {}).get("evidence", [])}
                 if paths != set(row.get("evidence", [])):
                     errors.append("PROOF: composite evidence mismatch for " + cid)
+            if evidence_root and row.get("status") == "pass" and not case.get("assertion_ids"):
+                origin = row.get("origin_report")
+                if not origin or origin not in hashes:
+                    errors.append("EVIDENCE: missing original runner report for " + cid)
+                else:
+                    try:
+                        if origin not in origins:
+                            original = read_json(safe_relative(evidence_root, origin))
+                            source = original.get("candidate", {})
+                            if (source.get("commit") != candidate.get("commit") or
+                                    source.get("binary_sha256") != candidate.get("binary_sha256") or
+                                    original.get("suite_digest") != expected_digest):
+                                errors.append("IDENTITY: runner evidence mismatch in " + origin)
+                            origins[origin] = (original.get("run_id"), {r["case_id"]: r for r in original["results"]})
+                        run_id, originals = origins[origin]
+                        original = originals.get(cid, {})
+                        files = [origin.split("/")[0] + "/" + f.replace(chr(92), "/") for f in original.get("evidence", [])]
+                        if (row.get("origin_run_id") != run_id or original.get("status") != "pass"
+                                or row.get("observed") != original.get("observed")
+                                or set(files) != set(row.get("evidence", []))):
+                            errors.append("EVIDENCE: original runner observation differs for " + cid)
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        errors.append("EVIDENCE: unreadable runner report for " + cid + ": " + str(exc))
             if evidence_root and set(row.get("evidence", [])) - hashes.keys():
                 errors.append("EVIDENCE: missing file digest for " + cid)
         if evidence_root:

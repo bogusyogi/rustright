@@ -162,7 +162,7 @@ func ssotCompileGitCalls(t *testing.T, log string, from int) [][]string {
 
 // ssotCompileGitWork is how many git processes a gate run starts for a project of n files each read by a per-file
 // check, cold, warm (the same commit again) and after one file is edited, and the calls that named one file.
-func ssotCompileGitWork(t *testing.T, n int) (counts map[string]int, perFile []string) {
+func ssotCompileGitWork(t *testing.T, n int, inject bool) (counts map[string]int, perFile []string) {
 	t.Helper()
 	b := newBox(t)
 	log := ssotCompileGitShim(t, b)
@@ -205,6 +205,11 @@ func ssotCompileGitWork(t *testing.T, n int) (counts map[string]int, perFile []s
 			}
 		}
 	}
+	if inject {
+		if err := os.WriteFile(log+".inject", []byte(b.repo), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	run("cold", true)
 	run("warm", false)
 	b.write("data/file-000.txt", "one committed input changed\n")
@@ -217,8 +222,8 @@ func ssotCompileGitWork(t *testing.T, n int) (counts map[string]int, perFile []s
 // ids, 23 s on a quiet machine and three minutes on a busy one. A run of the real gate over 4 and over 80 files
 // starts the same number of git processes, and none names one file.
 func TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads(t *testing.T) {
-	small, smallPerFile := ssotCompileGitWork(t, 4)
-	large, largePerFile := ssotCompileGitWork(t, 80)
+	small, smallPerFile := ssotCompileGitWork(t, 4, false)
+	large, largePerFile := ssotCompileGitWork(t, 80, false)
 	t.Logf("git processes per run, 4 files: %v; 80 files: %v", small, large)
 	for _, state := range []string{"cold", "warm", "edit"} {
 		if small[state] == 0 || large[state] == 0 {

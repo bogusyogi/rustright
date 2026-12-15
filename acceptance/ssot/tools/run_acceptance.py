@@ -20,7 +20,7 @@ import time
 
 from provenance import verify_build
 from packlib import digest, read_json, result_errors, suite_digest
-from verify_pack import lock_errors, catalogue_errors, implementation_errors
+from verify_pack import lock_errors, catalogue_errors, implementation_errors, normalize_platform
 
 
 def now():
@@ -77,7 +77,20 @@ def main():
     target = pack/"target/run_target.py"
     if target.is_file():
         commands["target"] = [sys.executable,str(target),*common,"--out",str(out/"target")]
-        if args.target_binding: commands["target"] += ["--binding", str(Path(args.target_binding).resolve(strict=True))]
+        if args.target_binding:
+            commands["target"] += ["--binding", str(Path(args.target_binding).resolve(strict=True))]
+        elif args.rightkit and args.rightkit_commit and standard:
+            driver = str(pack / "target" / "release.py")
+            binding = out / "target-binding.json"
+            binding.write_text(json.dumps({
+                "schema": "rustright.target-binding/1", "status": "bound", "timeout_seconds": 180,
+                "commands": {
+                    "prepare_fixture": ["{python}", driver, "prepare", "--repo", "{repo}"],
+                    "release_scenario": ["{python}", driver, "run", "--scenario", "{scenario}",
+                                         "--standard", str(standard), "--rightkit", str(args.rightkit.resolve()),
+                                         "--rightkit-commit", args.rightkit_commit, "--candidate-commit", "{engine_sha}"]
+                }}, indent=2) + "\n", encoding="utf-8")
+            commands["target"] += ["--binding", str(binding)]
     for lane, runner in (("go_ssot", "history/run_go.py"), ("history", "history/run_history.py"), ("upstream", "upstream/run_upstream.py"),
                          ("consumers", "consumers/run_consumers.py"), ("evidence", "catalogue/evidence_cli.py")):
         commands[lane] = [sys.executable, str(pack / runner), *common, "--out", str(out / lane)]
@@ -140,6 +153,9 @@ def main():
         if report.get("candidate", {}).get("commit") != args.candidate_commit:
             runner_errors.append(name + " reported a different source commit")
             continue
+        if normalize_platform(report.get("platform", {})) != normalize_platform({"os": platform.system(), "arch": platform.machine()}):
+            runner_errors.append(name + " reported a different host")
+            continue
         if name == "consumers":
             candidate["rightkit_commit"] = report["candidate"].get("rightkit_commit")
         if command["exit_code"] and all(r.get("status") == "pass" for r in report.get("results", [])):
@@ -156,13 +172,14 @@ def main():
             if cid in results:
                 runner_errors.append("Duplicate case supplied by independent runners: "+cid)
                 continue
-            row["evidence"] = [name+"/"+rel for rel in row.get("evidence",[])]
+            row["evidence"] = [name + "/" + Path(rel).as_posix() for rel in row.get("evidence", [])]
             row["origin_run_id"] = report["run_id"]
             row["origin_report"] = name+"/results.json"
             results[cid] = row
     sys.path.insert(0, str(pack / "catalogue"))
     from bindings import evaluate
-    evaluate(catalogue, results)
+    host = normalize_platform({"os": platform.system(), "arch": platform.machine()}).split("/")[0]
+    evaluate(catalogue, results, host)
     for case in catalogue["cases"]:
         if case["id"] in results: continue
         implemented = case.get("implementation",{}).get("status") == "implemented"
@@ -178,8 +195,6 @@ def main():
     candidate["artifact_set_sha256"] = artifact_set
     rows = sorted(results.values(),key=lambda row:row["case_id"])
     counts = {status:sum(r["status"]==status for r in rows) for status in ("pass","fail","blocked","not_run")}
-    from verify_pack import normalize_platform
-    host = normalize_platform({"os":platform.system(), "arch":platform.machine()}).split("/")[0]
     required_ids = {c["id"] for c in catalogue["cases"]
                     if c.get("required_for_current_delivery") is not False and c.get("execution_kind") != "documentary"
                     and (not c.get("platforms") or host in [p.replace("darwin","macos").replace("windows-interactive","windows") for p in c["platforms"]])}
@@ -195,6 +210,8 @@ def main():
     paths = {p for row in rows for p in row.get("evidence", [])}
     paths.update(x["origin_report"] for x in rows if x.get("origin_report"))
     paths.update(command[key] for command in execution for key in ("stdout","stderr"))
+    if (out / "target-binding.json").is_file():
+        paths.add("target-binding.json")
     if (out/"candidate-build.json").is_file():
         paths.add("candidate-build.json")
     report["evidence_sha256"] = {rel:digest(out/rel) for rel in sorted(paths)}

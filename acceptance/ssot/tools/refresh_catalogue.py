@@ -24,10 +24,19 @@ def main():
         "transport/run_transport.py", "history/run_history.py", "history/run_go.py", "upstream/run_upstream.py",
         "catalogue/evidence_cli.py", "consumers/registry.py", "consumers/generation.py",
     ])
+    sys.path.insert(0, str(root / "history"))
+    from run_go import source_hashes
+    (root / "history/go_sources.json").write_text(json.dumps(source_hashes(), indent=2) + "\n", encoding="utf-8")
     from bindings import bind
     bind(catalogue)
     catalogue["metadata"]["delivery_note"] = "Source traceability, written assertions, runtime observations and full qualification are separate. Passing a narrow checkpoint never certifies its entire parent group."
     catalogue["metadata"]["all_control_count"] = len(catalogue["cases"])
+    verification = root / "catalogue/catalogue-verification.json"
+    info = json.loads(verification.read_text(encoding="utf-8"))
+    info["checks"]["historical_controls_have_opposite_control"] = info["checks"].pop("all_cases_have_opposite_control")
+    info["counts"].update({key: catalogue["metadata"][key] for key in (
+        "cases", "positive_cases", "negative_cases", "implementation_counts", "composite_count")})
+    verification.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     path.write_text(json.dumps(catalogue, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print("Catalogue rebuilt. Inspect the change, then explicitly reseal using tools/verify_pack.py --seal.")
     return 0

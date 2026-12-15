@@ -653,6 +653,11 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	if why := refusalProblem(witness); why != "" {
 		value = "error:" + why
 	}
+	// An in-place replacement can report exactly the same rustc version.
+	if cmd.Args[0] == "rustc" && strings.HasPrefix(value, "0:") {
+		hash := fileDigest(cmd.Path)
+		value = either(hash == "", "error:cannot hash rustc", value+"\nsha256:"+hash)
+	}
 	if c.said == nil {
 		c.said = map[string]string{}
 	}
@@ -799,12 +804,8 @@ func (c *Config) checkGoPins() error {
 	return nil
 }
 
-// toolchainDir is a folder of the gate's own that holds the commit's rustup
-// toolchain file nearest to dir, looking from dir up to the root as rustup
-// does, and that file's text: a tool started there is the one a step in dir
-// is given. With no such file it is an empty folder and the machine's default.
-// The copy is written once (the folder is named by its content), and a copy that cannot be made is an error:
-// rustc asked elsewhere would answer for the machine's default toolchain under the commit's pin.
+// Copy the nearest committed rustup pin once into a content-addressed folder.
+// On copy failure, probing the default would silently key the wrong compiler.
 func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 	for d := dir; ; d = path.Dir(d) {
 		for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {

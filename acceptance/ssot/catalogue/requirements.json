@@ -109,9 +109,9 @@
     "total_record_rows": 292,
     "record_count_warning": "292 documentary rows are not 292 distinct bugs. The 77 annex records overlap the 215 numbered observations; semantic links do not assert one-to-one deduplication.",
     "groups": 53,
-    "cases": 613,
-    "positive_cases": 316,
-    "negative_cases": 297,
+    "cases": 648,
+    "positive_cases": 333,
+    "negative_cases": 315,
     "native_execution_claim": "This catalogue specifies tests. It contains no passing native runtime result. Bind an actual independently reviewed assertion and import exact-run evidence before claiming coverage or qualification.",
     "negative_test_semantics": "The test itself passes when the gate takes the specified safe response. Invalid requests normally must be refused; invalid cached state may instead require correct recomputation. Wrong-cause errors, missing prerequisites and zero selected tests never prove the intended negative case.",
     "journey_policy": "Use ten coverage families with dependent phases sharing warm fixtures. Reuse candidate executables and immutable caches across independent journeys. Fresh homes/hosts only where the behavior requires them; fault injection is reserved for otherwise unreproducible native boundaries.",
@@ -160,15 +160,15 @@
       },
       {
         "path": "transport/run_transport.py",
-        "cases": 16
+        "cases": 24
       },
       {
         "path": "history/run_history.py",
-        "cases": 50
+        "cases": 62
       },
       {
         "path": "history/run_go.py",
-        "cases": 88
+        "cases": 97
       },
       {
         "path": "upstream/run_upstream.py",
@@ -180,21 +180,21 @@
       },
       {
         "path": "consumers/registry.py",
-        "cases": 46
+        "cases": 51
       },
       {
         "path": "consumers/generation.py",
-        "cases": 7
+        "cases": 8
       }
     ],
-    "all_control_count": 613,
-    "executable_checkpoint_count": 545,
+    "all_control_count": 648,
+    "executable_checkpoint_count": 616,
     "historical_contract_design_count": 186,
     "implementation_counts": {
-      "unbound": 68,
-      "implemented": 545
+      "unbound": 32,
+      "implemented": 616
     },
-    "composite_count": 118,
+    "composite_count": 154,
     "delivery_note": "Source traceability, written assertions, runtime observations and full qualification are separate. Passing a narrow checkpoint never certifies its entire parent group."
   },
   "families": [
@@ -1017,7 +1017,11 @@
         "additional_assertions": []
       },
       "coverage_status": "designed_unbound",
-      "qualification_status": "not_run"
+      "qualification_status": "not_run",
+      "executable_variant_case_ids": [
+        "HIST-host-access-P",
+        "HIST-host-access-N"
+      ]
     },
     {
       "id": "B01",
@@ -1206,7 +1210,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ]
     },
     {
@@ -1571,6 +1576,8 @@
         "TARGET-PLAN-build-deploy-effect-N",
         "TARGET-PLAN-foreign-private-target-P",
         "TARGET-PLAN-foreign-private-target-N",
+        "HIST-cgo-child-P",
+        "HIST-cgo-child-N",
         "HIST-native-hidden-P",
         "HIST-native-hidden-N",
         "GO-TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess",
@@ -2503,6 +2510,8 @@
         "POL-S4-N",
         "POL-S6-P",
         "POL-S6-N",
+        "HIST-native-tool-bytes-P",
+        "HIST-native-tool-bytes-N",
         "HIST-fingerprint-P",
         "HIST-fingerprint-N",
         "HIST-fingerprint-failure-P",
@@ -2864,6 +2873,7 @@
       "coverage_status": "designed_unbound",
       "qualification_status": "not_run",
       "executable_variant_case_ids": [
+        "GO-TestGitObserverDetectsPerFileLookup",
         "GO-TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads",
         "UP-TestCommittedSourceAndClassA--observed-helper-work-large-cold",
         "UP-TestCommittedSourceAndClassA--observed-helper-work-large-edit",
@@ -3429,6 +3439,7 @@
       "executable_variant_case_ids": [
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "GO-TestCorruptHeartbeatWithLiveOwner",
         "GO-TestAnnexLR104AFailedProcessListingDoesNotStrandARecoveredLane",
         "GO-TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays"
       ]
@@ -3504,6 +3515,9 @@
       "executable_variant_case_ids": [
         "RUN-F02-N",
         "RUN-F02-P",
+        "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
+        "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo",
+        "GO-TestQueueObserverDetectsMissingPersistence",
         "GO-TestL111AnUnreadableRecordIsNamedByJobAndPhaseAndALiveOneIsNotTakenForStale",
         "GO-TestL116AResultThatCannotBeWrittenKeepsTheStateAndNoPassIsInvented",
         "GO-TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader",
@@ -3614,6 +3628,7 @@
         "RUN-F03-P",
         "HIST-go-repair-P",
         "HIST-go-repair-N",
+        "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns",
         "GO-TestL203CancelWhileWaitingForTrimReleasesTheWaiterAndTheNextRequestRuns",
         "GO-TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob",
         "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor",
@@ -3685,8 +3700,12 @@
       "executable_variant_case_ids": [
         "RUN-F04-N",
         "RUN-F04-P",
+        "GO-TestOwnershipDescendantKilledWhenStepEnds",
+        "GO-TestOwnershipKilledRunnerRecoveredAndNextJobRuns",
         "GO-TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft",
-        "GO-TestL172AParentsExitWhileTheirChildrenRemainLeavesNoLockHeldAndANewOwnerTakesOver"
+        "GO-TestL172AParentsExitWhileTheirChildrenRemainLeavesNoLockHeldAndANewOwnerTakesOver",
+        "RK-HELPER-CLEANUP-P",
+        "RK-HELPER-CLEANUP-N"
       ]
     },
     {
@@ -3932,7 +3951,8 @@
         "POL-S7-P",
         "POL-S7-N",
         "HIST-native-lint-P",
-        "HIST-native-lint-N"
+        "HIST-native-lint-N",
+        "GO-TestStandInOnePassLintsWhileItCompiles"
       ]
     },
     {
@@ -4400,7 +4420,10 @@
       "qualification_status": "not_run",
       "executable_variant_case_ids": [
         "TARGET-RELEASE-unsupported-provider-P",
-        "TARGET-RELEASE-unsupported-provider-N"
+        "TARGET-RELEASE-unsupported-provider-N",
+        "RK-RELEASE-ORDER-P",
+        "RK-RELEASE-CYCLE-N",
+        "RK-RELEASE-QA-REQUIRED-N"
       ]
     },
     {
@@ -4498,6 +4521,14 @@
         "TARGET-WORKFLOW-dispatch-only-N",
         "TARGET-WORKFLOW-read-permissions-P",
         "TARGET-WORKFLOW-read-permissions-N",
+        "TRANSPORT-local-cold-P",
+        "TRANSPORT-local-cold-N",
+        "TRANSPORT-local-warm-P",
+        "TRANSPORT-local-warm-N",
+        "TRANSPORT-private-local-P",
+        "TRANSPORT-private-local-N",
+        "TRANSPORT-busy-lane-P",
+        "TRANSPORT-busy-lane-N",
         "TRANSPORT-cold-ci-only-P",
         "TRANSPORT-cold-ci-only-N",
         "TRANSPORT-warm-ci-only-P",
@@ -4918,6 +4949,10 @@
       "executable_variant_case_ids": [
         "RUN-J01-N",
         "RUN-J01-P",
+        "HIST-progress-live-P",
+        "HIST-progress-live-N",
+        "HIST-terminal-cause-P",
+        "HIST-terminal-cause-N",
         "HIST-native-type-error-P",
         "HIST-native-type-error-N",
         "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
@@ -5015,6 +5050,8 @@
       "coverage_status": "designed_unbound",
       "qualification_status": "not_run",
       "executable_variant_case_ids": [
+        "HIST-timeline-P",
+        "HIST-timeline-N",
         "GO-TestL143TheRetainedLogAndSummarySeparateReusedUnitsFromCompilerRuns",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
       ]
@@ -7609,7 +7646,9 @@
       ],
       "case_ids": [
         "G-A08-P",
-        "G-A08-N"
+        "G-A08-N",
+        "HIST-host-access-P",
+        "HIST-host-access-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -7697,7 +7736,11 @@
         "ambiguity_or_correction": "",
         "named_in_neon_grouped_table": false,
         "neon_correction": null
-      }
+      },
+      "related_executable_case_ids": [
+        "HIST-host-access-P",
+        "HIST-host-access-N"
+      ]
     },
     {
       "id": "L15",
@@ -8486,6 +8529,7 @@
         "RUN-E05-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "GO-TestCorruptHeartbeatWithLiveOwner",
         "GO-TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays",
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel",
@@ -8662,6 +8706,7 @@
         "RUN-E05-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "GO-TestCorruptHeartbeatWithLiveOwner",
         "GO-TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays",
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel",
@@ -9523,6 +9568,7 @@
         "G-D07-N",
         "G-J02-P",
         "G-J02-N",
+        "GO-TestGitObserverDetectsPerFileLookup",
         "GO-TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads",
         "UP-TestCommittedSourceAndClassA--observed-helper-work-large-cold",
         "UP-TestCommittedSourceAndClassA--observed-helper-work-large-edit",
@@ -9686,6 +9732,7 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
+        "GO-TestGitObserverDetectsPerFileLookup",
         "GO-TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads",
         "UP-TestCommittedSourceAndClassA--observed-helper-work-large-cold",
         "UP-TestCommittedSourceAndClassA--observed-helper-work-large-edit",
@@ -9939,6 +9986,7 @@
         "G-J02-N",
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "GO-TestOwnershipDescendantKilledWhenStepEnds",
         "GO-TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
       ],
@@ -10102,6 +10150,7 @@
       "related_executable_case_ids": [
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "GO-TestOwnershipDescendantKilledWhenStepEnds",
         "GO-TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
       ]
@@ -11077,7 +11126,9 @@
       ],
       "case_ids": [
         "G-A08-P",
-        "G-A08-N"
+        "G-A08-N",
+        "HIST-host-access-P",
+        "HIST-host-access-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -11165,7 +11216,11 @@
         "ambiguity_or_correction": "",
         "named_in_neon_grouped_table": false,
         "neon_correction": null
-      }
+      },
+      "related_executable_case_ids": [
+        "HIST-host-access-P",
+        "HIST-host-access-N"
+      ]
     },
     {
       "id": "L33",
@@ -12253,6 +12308,7 @@
         "RUN-J01-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "GO-TestOwnershipKilledRunnerRecoveredAndNextJobRuns",
         "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor",
         "GO-TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess"
       ],
@@ -12446,6 +12502,7 @@
         "RUN-J01-P",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "GO-TestOwnershipKilledRunnerRecoveredAndNextJobRuns",
         "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor",
         "GO-TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess"
       ]
@@ -12925,7 +12982,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -13150,7 +13208,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ]
     },
     {
@@ -14018,7 +14077,10 @@
         "V-private-provider-handoff-P",
         "V-private-provider-handoff-N",
         "TARGET-RELEASE-unsupported-provider-P",
-        "TARGET-RELEASE-unsupported-provider-N"
+        "TARGET-RELEASE-unsupported-provider-N",
+        "RK-RELEASE-ORDER-P",
+        "RK-RELEASE-CYCLE-N",
+        "RK-RELEASE-QA-REQUIRED-N"
       ],
       "explicit_variant_case_ids": [
         "V-private-provider-handoff-P",
@@ -14149,7 +14211,10 @@
       },
       "related_executable_case_ids": [
         "TARGET-RELEASE-unsupported-provider-P",
-        "TARGET-RELEASE-unsupported-provider-N"
+        "TARGET-RELEASE-unsupported-provider-N",
+        "RK-RELEASE-ORDER-P",
+        "RK-RELEASE-CYCLE-N",
+        "RK-RELEASE-QA-REQUIRED-N"
       ]
     },
     {
@@ -14212,7 +14277,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ],
       "explicit_variant_case_ids": [
         "V-packaging-installed-publication-P",
@@ -14419,7 +14485,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ]
     },
     {
@@ -16063,7 +16130,8 @@
         "HIST-native-doctest-N",
         "HIST-native-lint-P",
         "HIST-native-lint-N",
-        "GO-TestL57ARefusedClippyKeepsItsInvocationAndReason"
+        "GO-TestL57ARefusedClippyKeepsItsInvocationAndReason",
+        "GO-TestStandInOnePassLintsWhileItCompiles"
       ],
       "explicit_variant_case_ids": [
         "V-formatted-compile-error-P",
@@ -16248,7 +16316,8 @@
         "HIST-native-doctest-N",
         "HIST-native-lint-P",
         "HIST-native-lint-N",
-        "GO-TestL57ARefusedClippyKeepsItsInvocationAndReason"
+        "GO-TestL57ARefusedClippyKeepsItsInvocationAndReason",
+        "GO-TestStandInOnePassLintsWhileItCompiles"
       ]
     },
     {
@@ -18533,6 +18602,7 @@
         "HIST-native-lint-P",
         "HIST-native-lint-N",
         "GO-TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns",
+        "GO-TestStandInOnePassLintsWhileItCompiles",
         "UP-TestNativeCargo--frontend",
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress"
@@ -18753,6 +18823,7 @@
         "HIST-native-lint-P",
         "HIST-native-lint-N",
         "GO-TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns",
+        "GO-TestStandInOnePassLintsWhileItCompiles",
         "UP-TestNativeCargo--frontend",
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress"
@@ -19061,6 +19132,8 @@
         "RUN-E03-P-go-lock",
         "RUN-E02-P-broker",
         "RUN-E02-N-broker",
+        "TRANSPORT-busy-lane-P",
+        "TRANSPORT-busy-lane-N",
         "HIST-queue-three-P",
         "HIST-queue-three-N",
         "GO-TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane",
@@ -19241,6 +19314,8 @@
         "RUN-E03-P-go-lock",
         "RUN-E02-P-broker",
         "RUN-E02-N-broker",
+        "TRANSPORT-busy-lane-P",
+        "TRANSPORT-busy-lane-N",
         "HIST-queue-three-P",
         "HIST-queue-three-N",
         "GO-TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane",
@@ -20041,6 +20116,8 @@
       "case_ids": [
         "G-A08-P",
         "G-A08-N",
+        "TRANSPORT-private-local-P",
+        "TRANSPORT-private-local-N",
         "TRANSPORT-public-guard-P",
         "TRANSPORT-public-guard-N"
       ],
@@ -20134,6 +20211,8 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
+        "TRANSPORT-private-local-P",
+        "TRANSPORT-private-local-N",
         "TRANSPORT-public-guard-P",
         "TRANSPORT-public-guard-N"
       ]
@@ -22020,7 +22099,8 @@
         "HIST-native-doctest-N",
         "HIST-native-lint-P",
         "HIST-native-lint-N",
-        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand"
+        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
+        "GO-TestStandInOnePassLintsWhileItCompiles"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -22223,7 +22303,8 @@
         "HIST-native-doctest-N",
         "HIST-native-lint-P",
         "HIST-native-lint-N",
-        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand"
+        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
+        "GO-TestStandInOnePassLintsWhileItCompiles"
       ]
     },
     {
@@ -23505,7 +23586,8 @@
         "HIST-native-doctest-N",
         "HIST-native-lint-P",
         "HIST-native-lint-N",
-        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand"
+        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
+        "GO-TestStandInOnePassLintsWhileItCompiles"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -23708,7 +23790,8 @@
         "HIST-native-doctest-N",
         "HIST-native-lint-P",
         "HIST-native-lint-N",
-        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand"
+        "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
+        "GO-TestStandInOnePassLintsWhileItCompiles"
       ]
     },
     {
@@ -23776,6 +23859,7 @@
         "HIST-pending-outcome-N",
         "HIST-cancelled-outcome-P",
         "HIST-cancelled-outcome-N",
+        "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns",
         "GO-TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob",
         "UP-TestRecoveryFailureRepairAndStatusContract--declared_go_compilation_has_a_real_authorized_positive",
         "UP-TestRecoveryFailureRepairAndStatusContract--failed_admission_never_queues_a_build",
@@ -24031,6 +24115,7 @@
         "HIST-pending-outcome-N",
         "HIST-cancelled-outcome-P",
         "HIST-cancelled-outcome-N",
+        "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns",
         "GO-TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob",
         "UP-TestRecoveryFailureRepairAndStatusContract--declared_go_compilation_has_a_real_authorized_positive",
         "UP-TestRecoveryFailureRepairAndStatusContract--failed_admission_never_queues_a_build",
@@ -24256,6 +24341,7 @@
         "G-F01-N",
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "GO-TestCorruptHeartbeatWithLiveOwner",
         "GO-TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays"
       ],
       "explicit_variant_case_ids": [],
@@ -24389,6 +24475,7 @@
       "related_executable_case_ids": [
         "RUN-F01-P-broker",
         "RUN-F01-N-broker",
+        "GO-TestCorruptHeartbeatWithLiveOwner",
         "GO-TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays"
       ]
     },
@@ -26462,6 +26549,10 @@
         "RUN-E01-N-broker",
         "RUN-E02-P-broker",
         "RUN-E02-N-broker",
+        "HIST-timeline-P",
+        "HIST-timeline-N",
+        "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
+        "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo",
         "GO-TestL112ManyCallsOnOneBuildFolderCompileOneAtATimeAndTheWaitIsAccounted",
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel"
@@ -26637,6 +26728,10 @@
         "RUN-E01-N-broker",
         "RUN-E02-P-broker",
         "RUN-E02-N-broker",
+        "HIST-timeline-P",
+        "HIST-timeline-N",
+        "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
+        "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo",
         "GO-TestL112ManyCallsOnOneBuildFolderCompileOneAtATimeAndTheWaitIsAccounted",
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel"
@@ -26943,6 +27038,8 @@
         "G-F02-N",
         "RUN-F02-N",
         "RUN-F02-P",
+        "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
+        "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo",
         "GO-TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader",
         "UP-TestRecoveryFailureRepairAndStatusContract--declared_go_compilation_has_a_real_authorized_positive",
         "UP-TestRecoveryFailureRepairAndStatusContract--failed_admission_never_queues_a_build",
@@ -27111,6 +27208,8 @@
       "related_executable_case_ids": [
         "RUN-F02-N",
         "RUN-F02-P",
+        "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
+        "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo",
         "GO-TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader",
         "UP-TestRecoveryFailureRepairAndStatusContract--declared_go_compilation_has_a_real_authorized_positive",
         "UP-TestRecoveryFailureRepairAndStatusContract--failed_admission_never_queues_a_build",
@@ -27594,6 +27693,8 @@
         "RUN-F03-P",
         "HIST-go-repair-P",
         "HIST-go-repair-N",
+        "GO-TestOwnershipKilledRunnerRecoveredAndNextJobRuns",
+        "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns",
         "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -27752,6 +27853,8 @@
         "RUN-F03-P",
         "HIST-go-repair-P",
         "HIST-go-repair-N",
+        "GO-TestOwnershipKilledRunnerRecoveredAndNextJobRuns",
+        "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns",
         "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -32308,6 +32411,8 @@
         "RUN-E03-P-go-lock",
         "RUN-G02-N",
         "RUN-G02-P",
+        "HIST-cgo-child-P",
+        "HIST-cgo-child-N",
         "HIST-native-hidden-P",
         "HIST-native-hidden-N",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
@@ -32592,6 +32697,8 @@
         "RUN-E03-P-go-lock",
         "RUN-G02-N",
         "RUN-G02-P",
+        "HIST-cgo-child-P",
+        "HIST-cgo-child-N",
         "HIST-native-hidden-P",
         "HIST-native-hidden-N",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
@@ -32648,6 +32755,8 @@
         "G-E04-N",
         "G-J02-P",
         "G-J02-N",
+        "HIST-timeline-P",
+        "HIST-timeline-N",
         "HIST-parallel-checks-P",
         "HIST-parallel-checks-N",
         "GO-TestL140AJobBesideRunningTestsWaitsWhenItsMemoryIsNotThere",
@@ -32806,6 +32915,8 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
+        "HIST-timeline-P",
+        "HIST-timeline-N",
         "HIST-parallel-checks-P",
         "HIST-parallel-checks-N",
         "GO-TestL140AJobBesideRunningTestsWaitsWhenItsMemoryIsNotThere",
@@ -33988,7 +34099,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -34200,7 +34312,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ]
     },
     {
@@ -35135,7 +35248,9 @@
         "RUN-D08-P-broker",
         "RUN-D08-N-broker",
         "GO-TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once",
+        "RK-HELPER-CLEANUP-P",
+        "RK-HELPER-CLEANUP-N"
       ],
       "explicit_variant_case_ids": [
         "V-packaged-helper-cleanup-P",
@@ -35281,7 +35396,9 @@
         "RUN-D08-P-broker",
         "RUN-D08-N-broker",
         "GO-TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once",
+        "RK-HELPER-CLEANUP-P",
+        "RK-HELPER-CLEANUP-N"
       ]
     },
     {
@@ -35330,6 +35447,8 @@
         "POL-S4-N",
         "POL-S6-P",
         "POL-S6-N",
+        "HIST-native-tool-bytes-P",
+        "HIST-native-tool-bytes-N",
         "HIST-fingerprint-failure-P",
         "HIST-fingerprint-failure-N",
         "GO-TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest",
@@ -35502,6 +35621,8 @@
         "POL-S4-N",
         "POL-S6-P",
         "POL-S6-N",
+        "HIST-native-tool-bytes-P",
+        "HIST-native-tool-bytes-N",
         "HIST-fingerprint-failure-P",
         "HIST-fingerprint-failure-N",
         "GO-TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest",
@@ -35795,7 +35916,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -36019,7 +36141,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ]
     },
     {
@@ -37111,6 +37234,8 @@
         "POL-S4-N",
         "POL-S6-P",
         "POL-S6-N",
+        "HIST-native-tool-bytes-P",
+        "HIST-native-tool-bytes-N",
         "HIST-fingerprint-P",
         "HIST-fingerprint-N",
         "HIST-fingerprint-failure-P",
@@ -37257,6 +37382,8 @@
         "POL-S4-N",
         "POL-S6-P",
         "POL-S6-N",
+        "HIST-native-tool-bytes-P",
+        "HIST-native-tool-bytes-N",
         "HIST-fingerprint-P",
         "HIST-fingerprint-N",
         "HIST-fingerprint-failure-P",
@@ -39841,6 +39968,7 @@
         "G-F03-N",
         "RUN-F03-N",
         "RUN-F03-P",
+        "GO-TestOwnershipDescendantKilledWhenStepEnds",
         "GO-TestL172AParentsExitWhileTheirChildrenRemainLeavesNoLockHeldAndANewOwnerTakesOver",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -39994,6 +40122,7 @@
       "related_executable_case_ids": [
         "RUN-F03-N",
         "RUN-F03-P",
+        "GO-TestOwnershipDescendantKilledWhenStepEnds",
         "GO-TestL172AParentsExitWhileTheirChildrenRemainLeavesNoLockHeldAndANewOwnerTakesOver",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--cancelled_work_is_not_a_cached_pass",
@@ -40240,6 +40369,12 @@
         "POL-C1-N",
         "TARGET-WORKFLOW-source-binding-P",
         "TARGET-WORKFLOW-source-binding-N",
+        "TRANSPORT-local-cold-P",
+        "TRANSPORT-local-cold-N",
+        "TRANSPORT-local-warm-P",
+        "TRANSPORT-local-warm-N",
+        "TRANSPORT-busy-lane-P",
+        "TRANSPORT-busy-lane-N",
         "TRANSPORT-cold-ci-only-P",
         "TRANSPORT-cold-ci-only-N",
         "TRANSPORT-warm-ci-only-P",
@@ -40502,6 +40637,12 @@
         "POL-C1-N",
         "TARGET-WORKFLOW-source-binding-P",
         "TARGET-WORKFLOW-source-binding-N",
+        "TRANSPORT-local-cold-P",
+        "TRANSPORT-local-cold-N",
+        "TRANSPORT-local-warm-P",
+        "TRANSPORT-local-warm-N",
+        "TRANSPORT-busy-lane-P",
+        "TRANSPORT-busy-lane-N",
         "TRANSPORT-cold-ci-only-P",
         "TRANSPORT-cold-ci-only-N",
         "TRANSPORT-warm-ci-only-P",
@@ -41636,6 +41777,7 @@
         "RUN-F02-P",
         "HIST-queue-source-P",
         "HIST-queue-source-N",
+        "GO-TestQueueObserverDetectsMissingPersistence",
         "GO-TestL179AnAcceptedJobIDIsNeverUnknownThroughEveryHandoff",
         "UP-TestRecoveryFailureRepairAndStatusContract--declared_go_compilation_has_a_real_authorized_positive",
         "UP-TestRecoveryFailureRepairAndStatusContract--failed_admission_never_queues_a_build",
@@ -41809,6 +41951,7 @@
         "RUN-F02-P",
         "HIST-queue-source-P",
         "HIST-queue-source-N",
+        "GO-TestQueueObserverDetectsMissingPersistence",
         "GO-TestL179AnAcceptedJobIDIsNeverUnknownThroughEveryHandoff",
         "UP-TestRecoveryFailureRepairAndStatusContract--declared_go_compilation_has_a_real_authorized_positive",
         "UP-TestRecoveryFailureRepairAndStatusContract--failed_admission_never_queues_a_build",
@@ -43540,7 +43683,10 @@
         "RK-STALE-OUTCOME-N",
         "RK-PENDING-OUTCOME-N",
         "RK-CANCELLED-OUTCOME-N",
-        "RK-RESUMED-OUTCOME-P"
+        "RK-RESUMED-OUTCOME-P",
+        "RK-RELEASE-ORDER-P",
+        "RK-RELEASE-CYCLE-N",
+        "RK-RELEASE-QA-REQUIRED-N"
       ],
       "explicit_variant_case_ids": [
         "V-outcome-identity-swap-P",
@@ -43789,7 +43935,10 @@
         "RK-STALE-OUTCOME-N",
         "RK-PENDING-OUTCOME-N",
         "RK-CANCELLED-OUTCOME-N",
-        "RK-RESUMED-OUTCOME-P"
+        "RK-RESUMED-OUTCOME-P",
+        "RK-RELEASE-ORDER-P",
+        "RK-RELEASE-CYCLE-N",
+        "RK-RELEASE-QA-REQUIRED-N"
       ]
     },
     {
@@ -44094,7 +44243,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -44377,7 +44527,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ]
     },
     {
@@ -45913,6 +46064,12 @@
         "POL-C1-N",
         "TARGET-WORKFLOW-dispatch-only-P",
         "TARGET-WORKFLOW-dispatch-only-N",
+        "TRANSPORT-local-cold-P",
+        "TRANSPORT-local-cold-N",
+        "TRANSPORT-local-warm-P",
+        "TRANSPORT-local-warm-N",
+        "TRANSPORT-private-local-P",
+        "TRANSPORT-private-local-N",
         "TRANSPORT-cold-ci-only-P",
         "TRANSPORT-cold-ci-only-N",
         "TRANSPORT-warm-ci-only-P",
@@ -46105,6 +46262,12 @@
         "POL-C1-N",
         "TARGET-WORKFLOW-dispatch-only-P",
         "TARGET-WORKFLOW-dispatch-only-N",
+        "TRANSPORT-local-cold-P",
+        "TRANSPORT-local-cold-N",
+        "TRANSPORT-local-warm-P",
+        "TRANSPORT-local-warm-N",
+        "TRANSPORT-private-local-P",
+        "TRANSPORT-private-local-N",
         "TRANSPORT-cold-ci-only-P",
         "TRANSPORT-cold-ci-only-N",
         "TRANSPORT-warm-ci-only-P",
@@ -46628,7 +46791,10 @@
         "RK-PUBLICATION-P",
         "RK-IDENTITY-SET-P",
         "RK-IDENTITY-SET-N",
-        "RK-STALE-OUTCOME-N"
+        "RK-STALE-OUTCOME-N",
+        "RK-RELEASE-ORDER-P",
+        "RK-RELEASE-CYCLE-N",
+        "RK-RELEASE-QA-REQUIRED-N"
       ],
       "explicit_variant_case_ids": [
         "V-go-only-build-store-P",
@@ -46904,7 +47070,10 @@
         "RK-PUBLICATION-P",
         "RK-IDENTITY-SET-P",
         "RK-IDENTITY-SET-N",
-        "RK-STALE-OUTCOME-N"
+        "RK-STALE-OUTCOME-N",
+        "RK-RELEASE-ORDER-P",
+        "RK-RELEASE-CYCLE-N",
+        "RK-RELEASE-QA-REQUIRED-N"
       ]
     },
     {
@@ -46949,6 +47118,8 @@
         "V-progress-before-terminal-N",
         "RUN-J01-N",
         "RUN-J01-P",
+        "HIST-progress-live-P",
+        "HIST-progress-live-N",
         "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
       ],
       "explicit_variant_case_ids": [
@@ -47128,6 +47299,8 @@
       "related_executable_case_ids": [
         "RUN-J01-N",
         "RUN-J01-P",
+        "HIST-progress-live-P",
+        "HIST-progress-live-N",
         "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
       ]
     },
@@ -48290,7 +48463,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -48479,7 +48653,8 @@
         "SEAM-04-valid-verifier",
         "SEAM-05-missing-desktop",
         "SEAM-06-missing-rke2e",
-        "SEAM-07-same-count-substitution"
+        "SEAM-07-same-count-substitution",
+        "RK-PUBLISH-ROUTE-P"
       ]
     },
     {
@@ -49690,6 +49865,8 @@
         "V-formatted-compile-error-N",
         "RUN-J01-N",
         "RUN-J01-P",
+        "HIST-terminal-cause-P",
+        "HIST-terminal-cause-N",
         "HIST-native-type-error-P",
         "HIST-native-type-error-N",
         "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
@@ -49867,6 +50044,8 @@
       "related_executable_case_ids": [
         "RUN-J01-N",
         "RUN-J01-P",
+        "HIST-terminal-cause-P",
+        "HIST-terminal-cause-N",
         "HIST-native-type-error-P",
         "HIST-native-type-error-N",
         "GO-TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput"
@@ -50418,6 +50597,8 @@
         "G-E04-N",
         "G-J02-P",
         "G-J02-N",
+        "HIST-timeline-P",
+        "HIST-timeline-N",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
       ],
       "explicit_variant_case_ids": [],
@@ -50488,6 +50669,8 @@
       "required_behavior": "Parallel checks within measured limits: Monotonic process spans, configured policy and actual admission/resource evidence.; Separate waiting from work: Independent interval-union calculation, wall clock, actual process ancestry and explicit uncovered interval.",
       "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved.",
       "related_executable_case_ids": [
+        "HIST-timeline-P",
+        "HIST-timeline-N",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
       ]
     },
@@ -58127,7 +58310,9 @@
         "UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--never_timed_first_refuses_a_later_arrival",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--service_restart_keeps_successful_results_without_reexecution",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival",
+        "RK-HELPER-CLEANUP-P",
+        "RK-HELPER-CLEANUP-N"
       ],
       "explicit_variant_case_ids": [
         "V-packaged-helper-cleanup-P",
@@ -58205,7 +58390,9 @@
         "UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--never_timed_first_refuses_a_later_arrival",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--service_restart_keeps_successful_results_without_reexecution",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival",
+        "RK-HELPER-CLEANUP-P",
+        "RK-HELPER-CLEANUP-N"
       ]
     },
     {
@@ -59579,10 +59766,13 @@
         "LR2-13"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-host-access-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -59613,7 +59803,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-host-access-P"
+      ]
     },
     {
       "id": "G-A08-N",
@@ -59643,10 +59836,13 @@
         "LR2-13"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-host-access-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -59677,7 +59873,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-host-access-N"
+      ]
     },
     {
       "id": "G-B01-P",
@@ -62031,6 +62230,7 @@
         "function": "evaluate",
         "test_ids": [
           "HIST-native-mixed-P",
+          "HIST-native-tool-bytes-P",
           "GO-TestL160ALinkerChangedInTheMachinesCargoConfigurationVoidsAWarmResultButTheGatesOwnBlockDoesNot"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
@@ -62067,6 +62267,7 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "HIST-native-mixed-P",
+        "HIST-native-tool-bytes-P",
         "GO-TestL160ALinkerChangedInTheMachinesCargoConfigurationVoidsAWarmResultButTheGatesOwnBlockDoesNot"
       ]
     },
@@ -62103,7 +62304,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "GO-TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest"
+          "GO-TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest",
+          "HIST-native-tool-bytes-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -62138,7 +62340,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
-        "GO-TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest"
+        "GO-TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest",
+        "HIST-native-tool-bytes-N"
       ]
     },
     {
@@ -62667,10 +62870,13 @@
         "LR17B-1"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestGitObserverDetectsPerFileLookup"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -62701,7 +62907,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "GO-TestGitObserverDetectsPerFileLookup"
+      ]
     },
     {
       "id": "G-D08-P",
@@ -63003,10 +63212,13 @@
         "L96"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestL75L122ASecondCommitQueuesBehindARunningJobAndRunsOnceAfterItWhateverIsCheckedMeanwhile"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -63037,7 +63249,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "GO-TestL75L122ASecondCommitQueuesBehindARunningJobAndRunsOnceAfterItWhateverIsCheckedMeanwhile"
+      ]
     },
     {
       "id": "G-E02-N",
@@ -63284,10 +63499,14 @@
         "LR2-4"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-parallel-checks-P",
+          "HIST-timeline-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -63318,7 +63537,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-parallel-checks-P",
+        "HIST-timeline-P"
+      ]
     },
     {
       "id": "G-E04-N",
@@ -63649,10 +63872,13 @@
         "LR19N-1"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestCorruptHeartbeatWithLiveOwner"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -63683,7 +63909,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "GO-TestCorruptHeartbeatWithLiveOwner"
+      ]
     },
     {
       "id": "G-F02-P",
@@ -64435,10 +64664,13 @@
         "L97"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestStandInOnePassLintsWhileItCompiles"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -64469,7 +64701,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "GO-TestStandInOnePassLintsWhileItCompiles"
+      ]
     },
     {
       "id": "G-G03-N",
@@ -64497,10 +64732,14 @@
         "L97"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestStandInOnePassLintsWhileItCompiles",
+          "HIST-native-lint-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -64531,7 +64770,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "GO-TestStandInOnePassLintsWhileItCompiles",
+        "HIST-native-lint-N"
+      ]
     },
     {
       "id": "G-H01-P",
@@ -65192,10 +65435,15 @@
         "S7.4-4"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-RELEASE-ORDER-P",
+          "TARGET-RELEASE-missing-outcome-P",
+          "TARGET-RELEASE-unsupported-provider-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -65226,7 +65474,12 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-RELEASE-ORDER-P",
+        "TARGET-RELEASE-missing-outcome-P",
+        "TARGET-RELEASE-unsupported-provider-P"
+      ]
     },
     {
       "id": "G-H05-N",
@@ -65269,10 +65522,14 @@
         "S7.4-4"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-RELEASE-QA-REQUIRED-N",
+          "TARGET-RELEASE-missing-outcome-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -65303,7 +65560,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-RELEASE-QA-REQUIRED-N",
+        "TARGET-RELEASE-missing-outcome-N"
+      ]
     },
     {
       "id": "G-I01-P",
@@ -65913,10 +66174,14 @@
         "S7.4-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-progress-live-P",
+          "HIST-terminal-cause-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -65947,7 +66212,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-progress-live-P",
+        "HIST-terminal-cause-P"
+      ]
     },
     {
       "id": "G-J01-N",
@@ -65985,10 +66254,13 @@
         "S7.4-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-terminal-cause-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66019,7 +66291,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-terminal-cause-N"
+      ]
     },
     {
       "id": "G-J02-P",
@@ -66062,10 +66337,13 @@
         "LR2-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-timeline-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66096,7 +66374,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-timeline-P"
+      ]
     },
     {
       "id": "G-J02-N",
@@ -66139,10 +66420,13 @@
         "LR2-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-timeline-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66173,7 +66457,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-timeline-N"
+      ]
     },
     {
       "id": "V-git-modes-P",
@@ -66704,10 +66991,13 @@
         "S12.4-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-HELPER-CLEANUP-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66738,7 +67028,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-HELPER-CLEANUP-P"
+      ]
     },
     {
       "id": "V-packaged-helper-cleanup-N",
@@ -66763,10 +67056,13 @@
         "S12.4-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-HELPER-CLEANUP-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66797,7 +67093,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-HELPER-CLEANUP-N"
+      ]
     },
     {
       "id": "V-preflight-no-compiler-P",
@@ -67094,7 +67393,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "TRANSPORT-cold-ci-only-P"
+          "TRANSPORT-cold-ci-only-P",
+          "TRANSPORT-local-cold-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -67129,7 +67429,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
       "assertion_ids": [
-        "TRANSPORT-cold-ci-only-P"
+        "TRANSPORT-cold-ci-only-P",
+        "TRANSPORT-local-cold-P"
       ]
     },
     {
@@ -67155,10 +67456,13 @@
         "L198"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "TRANSPORT-local-cold-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -67189,7 +67493,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "TRANSPORT-local-cold-N"
+      ]
     },
     {
       "id": "V-ci-only-warm-P",
@@ -67218,7 +67525,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "TRANSPORT-warm-ci-only-P"
+          "TRANSPORT-warm-ci-only-P",
+          "TRANSPORT-local-warm-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -67253,7 +67561,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
       "assertion_ids": [
-        "TRANSPORT-warm-ci-only-P"
+        "TRANSPORT-warm-ci-only-P",
+        "TRANSPORT-local-warm-P"
       ]
     },
     {
@@ -67279,10 +67588,13 @@
         "L198"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "TRANSPORT-local-warm-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -67313,7 +67625,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "TRANSPORT-local-warm-N"
+      ]
     },
     {
       "id": "V-ci-only-busy-lane-P",
@@ -67339,10 +67654,13 @@
         "L74"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "TRANSPORT-busy-lane-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -67373,7 +67691,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "TRANSPORT-busy-lane-P"
+      ]
     },
     {
       "id": "V-ci-only-busy-lane-N",
@@ -67399,10 +67720,13 @@
         "L74"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "TRANSPORT-busy-lane-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -67433,7 +67757,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "TRANSPORT-busy-lane-N"
+      ]
     },
     {
       "id": "V-ci-local-failure-P",
@@ -67588,10 +67915,13 @@
         "L80"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "TRANSPORT-private-local-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -67622,7 +67952,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "TRANSPORT-private-local-P"
+      ]
     },
     {
       "id": "V-private-ci-refusal-N",
@@ -67651,6 +67984,7 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
+          "TRANSPORT-private-local-N",
           "TRANSPORT-public-guard-N",
           "TRANSPORT-warm-ci-only-N"
         ],
@@ -67687,6 +68021,7 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
+        "TRANSPORT-private-local-N",
         "TRANSPORT-public-guard-N",
         "TRANSPORT-warm-ci-only-N"
       ]
@@ -69290,10 +69625,14 @@
         "S7.4-4"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-RELEASE-ORDER-P",
+          "TARGET-RELEASE-missing-outcome-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69324,7 +69663,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-RELEASE-ORDER-P",
+        "TARGET-RELEASE-missing-outcome-P"
+      ]
     },
     {
       "id": "V-packaging-installed-publication-N",
@@ -69351,10 +69694,13 @@
         "S7.4-4"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-RELEASE-CYCLE-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69385,7 +69731,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-RELEASE-CYCLE-N"
+      ]
     },
     {
       "id": "V-private-provider-handoff-P",
@@ -69409,10 +69758,13 @@
         "L46"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "TARGET-RELEASE-unsupported-provider-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69443,7 +69795,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "TARGET-RELEASE-unsupported-provider-P"
+      ]
     },
     {
       "id": "V-private-provider-handoff-N",
@@ -69467,10 +69822,13 @@
         "L46"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "TARGET-RELEASE-unsupported-provider-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69501,7 +69859,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "TARGET-RELEASE-unsupported-provider-N"
+      ]
     },
     {
       "id": "V-progress-before-terminal-P",
@@ -69526,10 +69887,13 @@
         "L213"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-progress-live-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69560,7 +69924,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-progress-live-P"
+      ]
     },
     {
       "id": "V-progress-before-terminal-N",
@@ -69585,10 +69952,13 @@
         "L213"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-progress-live-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69619,7 +69989,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-progress-live-N"
+      ]
     },
     {
       "id": "V-formatted-compile-error-P",
@@ -69775,10 +70148,13 @@
         "L113"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69809,7 +70185,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo"
+      ]
     },
     {
       "id": "V-owner-release-before-success-N",
@@ -69833,10 +70212,13 @@
         "L113"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69867,7 +70249,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo"
+      ]
     },
     {
       "id": "V-queue-created-before-id-P",
@@ -69957,10 +70342,13 @@
         "L179"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestQueueObserverDetectsMissingPersistence"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -69991,7 +70379,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "GO-TestQueueObserverDetectsMissingPersistence"
+      ]
     },
     {
       "id": "V-pid-and-boot-reuse-P",
@@ -70016,10 +70407,14 @@
         "L148"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob",
+          "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -70050,7 +70445,11 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "GO-TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob",
+        "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns"
+      ]
     },
     {
       "id": "V-pid-and-boot-reuse-N",
@@ -70075,10 +70474,13 @@
         "L148"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -70109,7 +70511,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor"
+      ]
     },
     {
       "id": "V-trim-cancellation-P",
@@ -70261,10 +70666,13 @@
         "L153"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -70295,7 +70703,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
+      ]
     },
     {
       "id": "V-windows-long-response-file-N",
@@ -70317,10 +70728,13 @@
         "L153"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -70351,7 +70765,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "GO-TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor"
+      ]
     },
     {
       "id": "V-windows-console-P",
@@ -71088,10 +71505,13 @@
         "L201"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-cgo-child-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -71122,7 +71542,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "valid_control"
+      "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HIST-cgo-child-P"
+      ]
     },
     {
       "id": "V-go-cgo-native-containment-N",
@@ -71147,10 +71570,13 @@
         "L201"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HIST-cgo-child-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -71181,7 +71607,10 @@
         "scope_note": "Apply this behavior to the selected delivery. Historical wider examples do not require every audited repository or a deferred generic adapter before release."
       },
       "required_for_current_delivery": true,
-      "fault_mode": "input_or_state_fault"
+      "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HIST-cgo-child-N"
+      ]
     },
     {
       "id": "POL-P1-P",
@@ -77190,6 +77619,286 @@
       "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
     },
     {
+      "id": "TRANSPORT-local-cold-P",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "positive",
+      "title": "Inject actual Go QA before dispatch on a cold request and catch it independently — valid control",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L174",
+        "L198"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-local-cold-P"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-local-cold-N",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TRANSPORT-local-cold-N",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "negative",
+      "title": "Inject actual Go QA before dispatch on a cold request and catch it independently — deliberate fault",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L174",
+        "L198"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-local-cold-N"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-local-cold-P",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TRANSPORT-local-warm-P",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "positive",
+      "title": "Inject actual Go QA before dispatch on a warm request and catch it independently — valid control",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L174",
+        "L198"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-local-warm-P"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-local-warm-N",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TRANSPORT-local-warm-N",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "negative",
+      "title": "Inject actual Go QA before dispatch on a warm request and catch it independently — deliberate fault",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L174",
+        "L198"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-local-warm-N"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-local-warm-P",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TRANSPORT-private-local-P",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "positive",
+      "title": "Private app runs locally and refuses hosted work before expensive steps — valid control",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L80",
+        "L198"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-private-local-P"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-private-local-N",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TRANSPORT-private-local-N",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "negative",
+      "title": "Private app runs locally and refuses hosted work before expensive steps — deliberate fault",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L80",
+        "L198"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-private-local-N"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-private-local-P",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TRANSPORT-busy-lane-P",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "positive",
+      "title": "An unrelated compile owner cannot delay ci-only; detect a waiting launcher — valid control",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L74",
+        "L174"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-busy-lane-P"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-busy-lane-N",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "TRANSPORT-busy-lane-N",
+      "group_id": "I01",
+      "family_id": "T8",
+      "polarity": "negative",
+      "title": "An unrelated compile owner cannot delay ci-only; detect a waiting launcher — deliberate fault",
+      "action": "Execute the actual candidate CLI with a real producer and real Go test; control only the external GitHub API response.",
+      "expected": "Observe the named route/dispatch behavior through independent local and transport ledgers. Never call a controlled dispatch a hosted pass.",
+      "oracle": "Actual process/file witnesses, Go invocation ledger, source Git IDs, emitted dispatch fields and create-only run/attempt binding.",
+      "setup": "One warm stateful route journey; compile observer once. No live GitHub mutation.",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "transport-contract",
+      "record_ids": [
+        "L74",
+        "L174"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "transport/run_transport.py",
+        "function": "journey_routes",
+        "test_ids": [
+          "TRANSPORT-busy-lane-N"
+        ],
+        "binding_scope": "Actual current gate route behavior with controlled external transport; no hosted conclusion."
+      },
+      "paired_case_id": "TRANSPORT-busy-lane-P",
+      "evidence_status": "not_run",
+      "registry_source": "transport/run_transport.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
       "id": "TRANSPORT-cold-ci-only-P",
       "group_id": "I01",
       "family_id": "T8",
@@ -77746,6 +78455,422 @@
       "registry_source": "transport/run_transport.py",
       "related_records_are_not_full_coverage": true,
       "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "HIST-timeline-P",
+      "group_id": "J02",
+      "polarity": "positive",
+      "title": "Reconcile monotonic spans including two overlapping checks, an occupied lane and real QA — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run time_journey timeline positive through actual current gate CLI.",
+      "expected": "Reconcile monotonic spans including two overlapping checks, an occupied lane and real QA",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L112",
+        "L140",
+        "LR2-4"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "time_journey",
+        "test_ids": [
+          "HIST-timeline-P"
+        ]
+      },
+      "paired_case_id": "HIST-timeline-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T5",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-timeline-N",
+      "group_id": "J02",
+      "polarity": "negative",
+      "title": "Reconcile monotonic spans including two overlapping checks, an occupied lane and real QA — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run time_journey timeline negative through actual current gate CLI.",
+      "expected": "Reconcile monotonic spans including two overlapping checks, an occupied lane and real QA",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L112",
+        "L140",
+        "LR2-4"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "time_journey",
+        "test_ids": [
+          "HIST-timeline-N"
+        ]
+      },
+      "paired_case_id": "HIST-timeline-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T5",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-native-tool-bytes-P",
+      "group_id": "D03",
+      "polarity": "positive",
+      "title": "Changing the executable without changing the version at the same path invalidates the native step — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run native_journey native-tool-bytes positive through actual current gate CLI.",
+      "expected": "Changing the executable without changing the version at the same path invalidates the native step",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L152",
+        "L160"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "native-journey",
+      "scope": "native-compiler",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "native_journey",
+        "test_ids": [
+          "HIST-native-tool-bytes-P"
+        ]
+      },
+      "paired_case_id": "HIST-native-tool-bytes-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T3",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-native-tool-bytes-N",
+      "group_id": "D03",
+      "polarity": "negative",
+      "title": "Changing the executable without changing the version at the same path invalidates the native step — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run native_journey native-tool-bytes negative through actual current gate CLI.",
+      "expected": "Changing the executable without changing the version at the same path invalidates the native step",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L152",
+        "L160"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "native-journey",
+      "scope": "native-compiler",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "native_journey",
+        "test_ids": [
+          "HIST-native-tool-bytes-N"
+        ]
+      },
+      "paired_case_id": "HIST-native-tool-bytes-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T3",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-host-access-P",
+      "group_id": "A08",
+      "polarity": "positive",
+      "title": "Prove scoped file access and denial under the same host identity — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run host_journey host-access positive through actual current gate CLI.",
+      "expected": "Prove scoped file access and denial under the same host identity",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L14",
+        "L32"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "host_journey",
+        "test_ids": [
+          "HIST-host-access-P"
+        ]
+      },
+      "paired_case_id": "HIST-host-access-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T10",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-host-access-N",
+      "group_id": "A08",
+      "polarity": "negative",
+      "title": "Prove scoped file access and denial under the same host identity — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run host_journey host-access negative through actual current gate CLI.",
+      "expected": "Prove scoped file access and denial under the same host identity",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L14",
+        "L32"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "host_journey",
+        "test_ids": [
+          "HIST-host-access-N"
+        ]
+      },
+      "paired_case_id": "HIST-host-access-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T10",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-progress-live-P",
+      "group_id": "J01",
+      "polarity": "positive",
+      "title": "Observe public progress while an actual producer remains held, detect buffering — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run progress_journey progress-live positive through actual current gate CLI.",
+      "expected": "Observe public progress while an actual producer remains held, detect buffering",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L202"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "progress_journey",
+        "test_ids": [
+          "HIST-progress-live-P"
+        ]
+      },
+      "paired_case_id": "HIST-progress-live-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T5",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-progress-live-N",
+      "group_id": "J01",
+      "polarity": "negative",
+      "title": "Observe public progress while an actual producer remains held, detect buffering — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run progress_journey progress-live negative through actual current gate CLI.",
+      "expected": "Observe public progress while an actual producer remains held, detect buffering",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L202"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "progress_journey",
+        "test_ids": [
+          "HIST-progress-live-N"
+        ]
+      },
+      "paired_case_id": "HIST-progress-live-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T5",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-terminal-cause-P",
+      "group_id": "J01",
+      "polarity": "positive",
+      "title": "The failed public command retains the specific failing producer reason — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run progress_journey terminal-cause positive through actual current gate CLI.",
+      "expected": "The failed public command retains the specific failing producer reason",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L213"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "progress_journey",
+        "test_ids": [
+          "HIST-terminal-cause-P"
+        ]
+      },
+      "paired_case_id": "HIST-terminal-cause-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T5",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-terminal-cause-N",
+      "group_id": "J01",
+      "polarity": "negative",
+      "title": "The failed public command retains the specific failing producer reason — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run progress_journey terminal-cause negative through actual current gate CLI.",
+      "expected": "The failed public command retains the specific failing producer reason",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L213"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "progress_journey",
+        "test_ids": [
+          "HIST-terminal-cause-N"
+        ]
+      },
+      "paired_case_id": "HIST-terminal-cause-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T5",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-cgo-child-P",
+      "group_id": "B06",
+      "polarity": "positive",
+      "title": "Execute native Go QA and deny an indirect Rust compile from that same test — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run cgo_journey cgo-child positive through actual current gate CLI.",
+      "expected": "Execute native Go QA and deny an indirect Rust compile from that same test",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L139"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "cgo_journey",
+        "test_ids": [
+          "HIST-cgo-child-P"
+        ]
+      },
+      "paired_case_id": "HIST-cgo-child-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T7",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-cgo-child-N",
+      "group_id": "B06",
+      "polarity": "negative",
+      "title": "Execute native Go QA and deny an indirect Rust compile from that same test — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run cgo_journey cgo-child negative through actual current gate CLI.",
+      "expected": "Execute native Go QA and deny an indirect Rust compile from that same test",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L139"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "cgo_journey",
+        "test_ids": [
+          "HIST-cgo-child-N"
+        ]
+      },
+      "paired_case_id": "HIST-cgo-child-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T7",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
     },
     {
       "id": "HIST-setup-output-P",
@@ -79584,6 +80709,276 @@
       "evidence_status": "not_run",
       "registry_source": "history/run_history.py",
       "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
+      "group_id": "F02",
+      "record_ids": [
+        "L112",
+        "L114"
+      ],
+      "polarity": "positive",
+      "title": "TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo from letgo_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo"
+        ],
+        "test_source": "qualification-gate/src/e2e/letgo_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo",
+      "group_id": "F02",
+      "record_ids": [
+        "L112",
+        "L114"
+      ],
+      "polarity": "negative",
+      "title": "TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo from letgo_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo"
+        ],
+        "test_source": "qualification-gate/src/e2e/letgo_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestOwnershipDescendantKilledWhenStepEnds",
+      "group_id": "F04",
+      "record_ids": [
+        "L27",
+        "L172"
+      ],
+      "polarity": "positive",
+      "title": "TestOwnershipDescendantKilledWhenStepEnds",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestOwnershipDescendantKilledWhenStepEnds from ownership_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestOwnershipDescendantKilledWhenStepEnds"
+        ],
+        "test_source": "qualification-gate/src/e2e/ownership_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestOwnershipKilledRunnerRecoveredAndNextJobRuns",
+      "group_id": "F04",
+      "record_ids": [
+        "L38",
+        "L117"
+      ],
+      "polarity": "negative",
+      "title": "TestOwnershipKilledRunnerRecoveredAndNextJobRuns",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestOwnershipKilledRunnerRecoveredAndNextJobRuns from ownership_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestOwnershipKilledRunnerRecoveredAndNextJobRuns"
+        ],
+        "test_source": "qualification-gate/src/e2e/ownership_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns",
+      "group_id": "F03",
+      "record_ids": [
+        "L98",
+        "L117"
+      ],
+      "polarity": "positive",
+      "title": "TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns from recovery_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns"
+        ],
+        "test_source": "qualification-gate/src/e2e/recovery_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestCorruptHeartbeatWithLiveOwner",
+      "group_id": "F01",
+      "record_ids": [
+        "L20",
+        "L100"
+      ],
+      "polarity": "negative",
+      "title": "TestCorruptHeartbeatWithLiveOwner",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestCorruptHeartbeatWithLiveOwner from ssot_acceptance_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestCorruptHeartbeatWithLiveOwner"
+        ],
+        "test_source": "qualification-gate/src/e2e/ssot_acceptance_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestQueueObserverDetectsMissingPersistence",
+      "group_id": "F02",
+      "record_ids": [
+        "L179"
+      ],
+      "polarity": "negative",
+      "title": "TestQueueObserverDetectsMissingPersistence",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestQueueObserverDetectsMissingPersistence from ssot_acceptance_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestQueueObserverDetectsMissingPersistence"
+        ],
+        "test_source": "qualification-gate/src/e2e/ssot_acceptance_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestGitObserverDetectsPerFileLookup",
+      "group_id": "D07",
+      "record_ids": [
+        "L25"
+      ],
+      "polarity": "negative",
+      "title": "TestGitObserverDetectsPerFileLookup",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestGitObserverDetectsPerFileLookup from ssot_acceptance_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestGitObserverDetectsPerFileLookup"
+        ],
+        "test_source": "qualification-gate/src/e2e/ssot_acceptance_test.go"
+      },
+      "family_id": "T3",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
     },
     {
       "id": "GO-TestAnnexLR103ACommittedModeChangeAloneVoidsTheStepsThatReadTheFile",
@@ -82495,6 +83890,42 @@
         "test_source": "qualification-gate/src/e2e/ssot_replay_b_unix_test.go"
       },
       "family_id": "T3",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestStandInOnePassLintsWhileItCompiles",
+      "group_id": "G03",
+      "record_ids": [
+        "L57",
+        "L71",
+        "L90",
+        "L97"
+      ],
+      "polarity": "positive",
+      "title": "TestStandInOnePassLintsWhileItCompiles",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestStandInOnePassLintsWhileItCompiles from standin_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestStandInOnePassLintsWhileItCompiles"
+        ],
+        "test_source": "qualification-gate/src/e2e/standin_test.go"
+      },
+      "family_id": "T7",
       "evidence_status": "not_run",
       "registry_source": "history/run_go.py",
       "related_records_are_not_full_coverage": true,
@@ -87129,6 +88560,74 @@
       "related_records_are_not_full_coverage": true
     },
     {
+      "id": "RK-HELPER-CLEANUP-P",
+      "group_id": "F04",
+      "record_ids": [
+        "L151",
+        "S12.4-8"
+      ],
+      "polarity": "positive",
+      "title": "Use the packaged local launcher, stop its actual services and replace the gate directory",
+      "action": "Use the packaged local launcher, stop its actual services and replace the gate directory",
+      "setup": "Use the real production tarball and one committed Node fixture with an independently counted producer.",
+      "expected": "Use the packaged local launcher, stop its actual services and replace the gate directory. Verify unchanged product bytes and no work during read-only admission.",
+      "oracle": "Exact test IDs, execution ledger, process outcomes, gate stored, public archive reader and publication guard.",
+      "execution_kind": "consumer-journey",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/packaged.py",
+        "function": "journey_packaged",
+        "test_ids": [
+          "RK-HELPER-CLEANUP-P"
+        ]
+      },
+      "qualification_limit": "One installed CLI package and local admission. No signed app, hosted run or publication.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-HELPER-CLEANUP-N"
+    },
+    {
+      "id": "RK-HELPER-CLEANUP-N",
+      "group_id": "F04",
+      "record_ids": [
+        "L151",
+        "S12.4-8"
+      ],
+      "polarity": "negative",
+      "title": "Identify living helpers before replacement, then replace only after exit",
+      "action": "Identify living helpers before replacement, then replace only after exit",
+      "setup": "Use the real production tarball and one committed Node fixture with an independently counted producer.",
+      "expected": "Identify living helpers before replacement, then replace only after exit. Verify unchanged product bytes and no work during read-only admission.",
+      "oracle": "Exact test IDs, execution ledger, process outcomes, gate stored, public archive reader and publication guard.",
+      "execution_kind": "consumer-journey",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/packaged.py",
+        "function": "journey_packaged",
+        "test_ids": [
+          "RK-HELPER-CLEANUP-N"
+        ]
+      },
+      "qualification_limit": "One installed CLI package and local admission. No signed app, hosted run or publication.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-HELPER-CLEANUP-P"
+    },
+    {
       "id": "RK-COLD-STORED-P",
       "group_id": "H01",
       "record_ids": [
@@ -87460,6 +88959,108 @@
       "related_records_are_not_full_coverage": true
     },
     {
+      "id": "RK-RELEASE-ORDER-P",
+      "group_id": "H05",
+      "family_id": "T9",
+      "record_ids": [
+        "L46",
+        "L188",
+        "L201"
+      ],
+      "polarity": "positive",
+      "title": "Check package, installed-QA and publication dependencies for both apps",
+      "action": "Check package, installed-QA and publication dependencies for both apps",
+      "expected": "The package is available before every required installed suite. Publication requires all suites.",
+      "setup": "Read the exact RightKit checkout with both desktop and engine QA suites.",
+      "oracle": "Independent prerequisite lists, the public steps verifier, and the exact plan digest and diagnostic.",
+      "execution_kind": "consumer-journey",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/order.py",
+        "function": "journey_order",
+        "test_ids": [
+          "RK-RELEASE-ORDER-P"
+        ]
+      },
+      "qualification_limit": "Plan validation only. The release journey separately executes packaging and installed QA.",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "RK-RELEASE-CYCLE-N",
+      "group_id": "H05",
+      "family_id": "T9",
+      "record_ids": [
+        "L46",
+        "L188",
+        "L201"
+      ],
+      "polarity": "negative",
+      "title": "Make packaging depend on the installed test that consumes the package",
+      "action": "Make packaging depend on the installed test that consumes the package",
+      "expected": "The verifier refuses the specific cycle and identifies the app, package and required suite.",
+      "setup": "Read the exact RightKit checkout with both desktop and engine QA suites.",
+      "oracle": "Independent prerequisite lists, the public steps verifier, and the exact plan digest and diagnostic.",
+      "execution_kind": "consumer-journey",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/order.py",
+        "function": "journey_order",
+        "test_ids": [
+          "RK-RELEASE-CYCLE-N"
+        ]
+      },
+      "qualification_limit": "Plan validation only. The release journey separately executes packaging and installed QA.",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "RK-RELEASE-QA-REQUIRED-N",
+      "group_id": "H05",
+      "family_id": "T9",
+      "record_ids": [
+        "L46",
+        "L188",
+        "L201"
+      ],
+      "polarity": "negative",
+      "title": "Remove the installed suite from publication prerequisites only",
+      "action": "Remove the installed suite from publication prerequisites only",
+      "expected": "The verifier rejects publication without its specific required installed suite.",
+      "setup": "Read the exact RightKit checkout with both desktop and engine QA suites.",
+      "oracle": "Independent prerequisite lists, the public steps verifier, and the exact plan digest and diagnostic.",
+      "execution_kind": "consumer-journey",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/order.py",
+        "function": "journey_order",
+        "test_ids": [
+          "RK-RELEASE-QA-REQUIRED-N"
+        ]
+      },
+      "qualification_limit": "Plan validation only. The release journey separately executes packaging and installed QA.",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
       "id": "SEAM-01-source",
       "group_id": "B02",
       "family_id": "T8",
@@ -87743,6 +89344,45 @@
       "registry_source": "consumers/generation.py",
       "related_records_are_not_full_coverage": true,
       "paired_case_id": "SEAM-04-valid-verifier"
+    },
+    {
+      "id": "RK-PUBLISH-ROUTE-P",
+      "group_id": "B02",
+      "family_id": "T8",
+      "polarity": "positive",
+      "title": "Publish-route checks consume the qualified step list for this commit",
+      "setup": "RightKit checkout, its frozen publish-route dependencies and Rust toolchain.",
+      "action": "Run publish-preflight on Linux and the affected npm gate assertions on Windows and macOS.",
+      "expected": "The root-plan checks execute with both required QA identities and refuse a standalone omission.",
+      "oracle": "Exact commit/tree in the child test evidence, named passing assertions, no skips, successful process exit.",
+      "execution_kind": "real-consumer",
+      "required_for_current_delivery": true,
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/generation.py",
+        "function": "journey_seam",
+        "test_ids": [
+          "RK-PUBLISH-ROUTE-P"
+        ]
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "qualified_platforms": [],
+      "qualification_limit": "The Linux publish contract and native gate check assertions do not upload packages.",
+      "record_ids": [
+        "L41",
+        "L47",
+        "L146",
+        "L154",
+        "L190",
+        "L207"
+      ],
+      "evidence_status": "not_run",
+      "registry_source": "consumers/generation.py",
+      "related_records_are_not_full_coverage": true
     }
   ],
   "supplemental_current_obligations": [

@@ -122,7 +122,7 @@ def mutate(repo, config, rule):
     elif rule == "P5": add("app/Cargo.toml", '\n[profile.dev]\nopt-level = 1\n')
     elif rule == "P6": write(repo, ".cargo/config.toml", '[build]\nrustflags = ["-C", "target-cpu=native"]\n')
     elif rule == "R1": config["checks"][2]["cmd"] += " --no-deps"
-    elif rule == "R3": write(repo, "scripts/release.sh", 'cp target/release/app dist/\n')
+    elif rule == "R3": write(repo, "scripts/release.sh", 'cp ' + Path('target', 'release', 'app').as_posix() + ' dist/\n')
     elif rule == "W1": config["env"] = ["RUSTC_WRAPPER"]
     elif rule == "B1": write(repo, "app/crates/core/build.rs", 'fn main() { println!("cargo:rerun-if-changed=../../../.git/HEAD"); }\n')
     elif rule == "B2": write(repo, "app/crates/core/build.rs", 'fn main() { std::fs::write("src/gen.rs", "").unwrap(); }\n')

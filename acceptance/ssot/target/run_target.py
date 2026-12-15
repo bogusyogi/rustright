@@ -495,6 +495,12 @@ def journey_release(r):
             require(obj.get('path') and obj.get('sha256'),label+' identity missing')
             path=Path(obj['path']).resolve();require(path.is_relative_to(r.out),label+' outside test ownership')
             require(path.is_file() and digest(path)==obj['sha256'],label+' bytes differ from reported current digest')
+            # Preserve each observation, including the same-size tamper, before the next
+            # scenario restores the package. Later file changes cannot erase that witness.
+            snapshot = r.out / 'commands' / f'{r.count:03d}-{label}.bin'
+            snapshot.write_bytes(path.read_bytes())
+            require(digest(snapshot) == obj['sha256'], 'Artifact changed while capturing evidence')
+            r.commands.append(snapshot.relative_to(r.out).as_posix())
         require(Path(product['path']).read_bytes()==b'gate-acceptance-product-v1\n','Producer did not create expected actual bytes')
         require(reply.get('compiler_starts_during_admission')==0,'Read-only admission started a compiler')
         events=reply.get('events',[]);names=[e.get('name') for e in events if isinstance(e,dict)]

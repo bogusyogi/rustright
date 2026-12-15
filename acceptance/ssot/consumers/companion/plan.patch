@@ -3,9 +3,9 @@ index 26275ba926760e176e5c2a6722b6970513ba3ba5..7b23734cef2854fdb272be2b2f39a93e
 --- a/packages/release/README.md
 +++ b/packages/release/README.md
 @@ -243,6 +243,19 @@ Adrian, 2026-10-26: the apps lost every build route on 2026-10-25 and build agai
- 
+
  `rightkit-gate check --rule-tier compile` is the only tier the door runs; `--rule-tier release` is refused (the Go gate runs one Class A for the commit, the compile tier) and the release tier runs inside RightKit's own preflight and the `right-release` commands above (`--tier patch|update` is the upload tier); `--list` names each rule's tier; `--only` is a view over the whole set. A rule is promoted to the compile tier by moving its id into `COMPILE_TIER_IDS` in RightKit, never per app and never through a baseline. RightKit's own preflight runs every rule.
- 
+
 +## Planning releases that require installed QA
 +
 +From a clean repository, write the plan outside the checkout. Choose `win32`, `darwin` or `linux` for the gate host.
@@ -20,7 +20,7 @@ index 26275ba926760e176e5c2a6722b6970513ba3ba5..7b23734cef2854fdb272be2b2f39a93e
 +The `trustedPreflight` checks run before the gate from a separately trusted checker checkout, with `{contentRoot}` set to the selected source. Use the existing gate for `gate` work. Each installed-QA stage names the committed app configuration and all release-critical journeys per native host. After building and sealing the release, use the target's argument list with `--release <sealed-id> --qualification-plan <file>` on that host. The QA command checks the supplied plan, host and config before installation and retains all existing release and receipt checks. Plain `steps` still refuses a standalone gate list that would lose mandatory work.
 +
  ## The gate on a host without the broker, and tests that reach it
- 
+
  The gate chooses its executor itself (`gate-executor.mjs` `resolveExecutor`), never the caller: the RustRight broker on a managed Mac or Dell (chosen by host identity, not by `rustright` on PATH), a refusal on a broker-managed machine whose broker cannot be reached, and direct `cargo` on every Linux host and any other host (a cloud session, a CI runner). `rightkit-linux-setup` (`linux-setup.mjs`: `readPins`, `setup`) provisions such a Linux host from the app's pins. Every host runs the same gates in the same order (app rules, class A, then the compile scans); an unmanaged host is never sent to a broker and nothing is deferred to one. Commit and push run no gate and no local hook check, and `install-hook` writes no git hook (below); when git's ref lines are nevertheless given on stdin (the form a pre-push hook receives), every ref is judged in any position (split on single ASCII spaces, so a Unicode space in a ref name cannot hide one), and a line that is not four fields is refused, never dropped, so the pushed commit is always compared with HEAD.
 diff --git a/packages/release/cli/right-release.mjs b/packages/release/cli/right-release.mjs
 index ecc2461ad111cfa42fb84b39eaed69da29e17706..2b4382ec02754c056d7dc9836d8070d21d1a47c6 100644
@@ -249,13 +249,13 @@ index 1c136fd54e37e106559ed7a7abe42fe81aa08fac..f70bf759b7069d8f969105ce822bb671
 +++ b/packages/release/release-qa-command.mjs
 @@ -250,7 +250,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps =
  }
- 
+
  function usage(code) {
 -  console.log("usage: right-release qa --stage installed --platform mac|win [--release <sealed-id>] [--config right-release.config.json]\n       (seals the QA receipt; admission is warn or refuse per app in qa-admission-policy.json; refused inside a QA run)\n       right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]\n       right-release qa policy show | set --repo <rightkit checkout> --app <app> --mode warn|refuse --set-by <name> [--stage installed]\n                             | approve-runner --repo <rightkit checkout> --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]\n       (policy writes name their checkout with --repo or --dir and are refused inside node_modules or a trusted-gates root)");
 +  console.log("usage: right-release qa --stage installed --platform mac|win [--release <sealed-id>] [--config right-release.config.json] [--qualification-plan <file>]\n       (seals the QA receipt; admission is warn or refuse per app in qa-admission-policy.json; refused inside a QA run)\n       right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]\n       right-release qa policy show | set --repo <rightkit checkout> --app <app> --mode warn|refuse --set-by <name> [--stage installed]\n                             | approve-runner --repo <rightkit checkout> --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]\n       (policy writes name their checkout with --repo or --dir and are refused inside node_modules or a trusted-gates root)");
    process.exit(code);
  }
- 
+
 @@ -288,6 +288,7 @@ export async function main(args) {
    if (args[0] === "audit") process.exit(auditMain(args.slice(1)));
    if (args[0] === "policy") process.exit(policyMain(args.slice(1), { program: "right-release qa policy" }));

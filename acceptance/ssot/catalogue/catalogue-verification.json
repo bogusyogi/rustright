@@ -5,17 +5,17 @@
     "all_numbered_ids_once": true,
     "all_annex_ids_once": true,
     "all_records_have_controls": true,
-    "all_cases_have_opposite_control": true,
-    "runtime_passes_claimed": 0
+    "runtime_passes_claimed": 0,
+    "historical_controls_have_opposite_control": true
   },
   "counts": {
     "numbered_observations": 215,
     "annex_documentary_records": 77,
     "total_record_rows": 292,
     "groups": 53,
-    "cases": 186,
-    "positive_cases": 93,
-    "negative_cases": 93,
+    "cases": 648,
+    "positive_cases": 333,
+    "negative_cases": 315,
     "numbered_disposition_counts": {
       "Outside": 54,
       "Revised": 27,
@@ -28,6 +28,11 @@
       "runtime": 20,
       "evidence": 5,
       "superseded_mechanism": 2
-    }
+    },
+    "implementation_counts": {
+      "unbound": 32,
+      "implemented": 616
+    },
+    "composite_count": 154
   }
 }

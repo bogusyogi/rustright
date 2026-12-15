@@ -29,6 +29,7 @@ def bindings(catalogue):
 
     for group in ('A02','A03','A04','A05','A06'):
         pair(group, f'EVID-{group}-P', f'EVID-{group}-N')
+    pair('A08', 'HIST-host-access-P', 'HIST-host-access-N')
     pair('B01', 'RK-PACK-P RK-ENTRY-P RK-INSTALL-P', 'RK-ENGINE-PIN-N')
     pair('B02', 'RK-GENERATE-P RK-GENERATE-STABLE-P RK-ROOT-STEPS-P RK-ROOT-SUITES-P RK-WORKFLOW-P RK-WORKFLOW-STABLE-P SEAM-04-valid-verifier',
          'RK-GENERATE-MISSING-TEST-N SEAM-05-missing-desktop SEAM-06-missing-rke2e SEAM-07-same-count-substitution')
@@ -44,36 +45,50 @@ def bindings(catalogue):
     pair('C07', '@L101 @L192 @L42', '@L101 @L192')
     pair('D01', 'RUN-D01-P HIST-queue-source-P', 'HIST-queue-source-N')
     pair('D02', 'RUN-D02-P @L130', '@L26')
-    pair('D03', 'HIST-native-mixed-P @L160', '@L152')
+    pair('D03', 'HIST-native-mixed-P HIST-native-tool-bytes-P @L160', '@L152 HIST-native-tool-bytes-N')
     pair('D04', '@L67 HIST-native-embedded-N UP-TestNativeCargo--frontend', 'HIST-producer-seal-N RUN-D02-N')
     pair('D05', 'HIST-native-shared-P HIST-native-shared-N UP-TestNativeCargo--reuse', 'HIST-native-variant-N')
-    pair('D07', '@L25', None)
+    pair('D07', '@L25', '@GitObserverDetectsPerFileLookup')
     pair('E01', '@L24 @L74 RUN-E03-P-go-lock', '@L24 RUN-E01-N-broker')
-    pair('E02', None, 'HIST-queue-three-N @L75')
+    pair('E02', '@L75', 'HIST-queue-three-N @L75')
     pair('E03', 'UP-TestRecoveryCancellationQueueProgressAndRestart--tests_release_compile_lane_and_receive_budgeted_threads', 'HIST-native-hidden-N')
-    pair('E04', None, '@L123')
+    pair('E04', 'HIST-parallel-checks-P HIST-timeline-P', '@L123')
     pair('E05', '@L177 RUN-E05-P', '@L96 RUN-E05-N')
-    pair('F01', '@L20 RUN-F01-P-broker', None)
+    pair('F01', '@L20 RUN-F01-P-broker', '@CorruptHeartbeatWithLiveOwner')
     pair('F02', '@L179 @L114 RUN-F02-P', '@L114')
     pair('F03', '@L98 UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses',
          'UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves')
     pair('G01', '@L31 @L149 HIST-native-doctest-P HIST-native-lint-P', '@L149')
     pair('G02', 'HIST-go-skip-P HIST-native-doctest-P RK-OUTPUT-FREE-REPAIR-P', 'HIST-go-zero-N')
+    pair('G03', '@StandInOnePassLintsWhileItCompiles', '@StandInOnePassLintsWhileItCompiles HIST-native-lint-N')
     admission = 'RK-BUILD-P RK-WARM-P RK-COLD-STORED-P RK-STORED-P RK-ADMIT-P RK-PUBLICATION-P'
     pair('H01', admission, 'RK-PREFLIGHT-STORED-N')
     pair('H02', admission, 'RK-OUTPUT-FREE-FAIL-N RUN-H02-N')
     pair('H03', admission, 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N')
     pair('H04', admission, 'RK-DUPLICATE-N @L204')
+    pair('H05', 'RK-RELEASE-ORDER-P TARGET-RELEASE-missing-outcome-P TARGET-RELEASE-unsupported-provider-P',
+         'RK-RELEASE-QA-REQUIRED-N TARGET-RELEASE-missing-outcome-N')
+    pair('packaging-installed-publication','RK-RELEASE-ORDER-P TARGET-RELEASE-missing-outcome-P', 'RK-RELEASE-CYCLE-N')
     pair('I01', '@L170 TRANSPORT-local-ci-P TRANSPORT-cold-ci-only-P RK-WORKFLOW-P', 'RK-WORKFLOW-TRIGGER-N')
+    pair('J01', 'HIST-progress-live-P HIST-terminal-cause-P', 'HIST-terminal-cause-N')
+    pair('J02', 'HIST-timeline-P', 'HIST-timeline-N')
+    pair('packaged-helper-cleanup','RK-HELPER-CLEANUP-P','RK-HELPER-CLEANUP-N')
+    pair('windows-long-response-file', '@L149', '@L149')
+    pair('progress-before-terminal', 'HIST-progress-live-P', 'HIST-progress-live-N')
+    pair('go-cgo-native-containment', 'HIST-cgo-child-P', 'HIST-cgo-child-N')
+    pair('owner-release-before-success', '@LetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo', '@LetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo')
+    pair('pid-and-boot-reuse', '@L98 @RecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns', '@L38L117')
+    pair('private-provider-handoff', 'TARGET-RELEASE-unsupported-provider-P', 'TARGET-RELEASE-unsupported-provider-N')
     pair('git-modes', '@AnnexLR103', '@AnnexLR103')
     pair('outcome-identity-swap', 'RK-IDENTITY-SET-P', 'RK-IDENTITY-SET-N')
     pair('legitimate-cache-miss', 'HIST-native-embedded-N', '@L94 HIST-native-embedded-N')
     pair('preflight-no-compiler', 'RUN-C01-P RK-PREFLIGHT-P', 'RUN-C07-N-hidden-go')
     pair('preflight-all-static-errors', 'RUN-C02-P', 'RUN-C02-N @L105')
-    pair('ci-only-cold', 'TRANSPORT-cold-ci-only-P', None)
-    pair('ci-only-warm', 'TRANSPORT-warm-ci-only-P', None)
+    pair('ci-only-cold', 'TRANSPORT-cold-ci-only-P TRANSPORT-local-cold-P', 'TRANSPORT-local-cold-N')
+    pair('ci-only-warm', 'TRANSPORT-warm-ci-only-P TRANSPORT-local-warm-P', 'TRANSPORT-local-warm-N')
+    pair('ci-only-busy-lane', 'TRANSPORT-busy-lane-P', 'TRANSPORT-busy-lane-N')
     pair('ci-local-failure', 'TRANSPORT-local-ci-P', 'TRANSPORT-local-ci-N')
-    pair('private-ci-refusal', None, 'TRANSPORT-public-guard-N TRANSPORT-warm-ci-only-N')
+    pair('private-ci-refusal', 'TRANSPORT-private-local-P', 'TRANSPORT-private-local-N TRANSPORT-public-guard-N TRANSPORT-warm-ci-only-N')
     pair('frontend-only-rust-unchanged', 'HIST-native-mixed-P', 'HIST-native-mixed-N UP-TestNativeCargo--frontend')
     pair('embedded-frontend-rust-changes', 'HIST-native-embedded-P', 'HIST-native-embedded-N')
     pair('go-only-test-failure', 'HIST-go-fail-P', 'HIST-go-fail-N')
@@ -85,7 +100,7 @@ def bindings(catalogue):
         pair(name + '-output-free', pos, 'RK-' + name.upper() + '-OUTCOME-N')
     pair('skipped-output-free', 'RK-OUTPUT-FREE-REPAIR-P HIST-go-skip-P', 'RK-OUTPUT-FREE-SKIP-N HIST-go-skip-N')
     pair('formatted-compile-error', 'HIST-native-type-error-P', 'HIST-native-type-error-N')
-    pair('queue-created-before-id', '@L179', None)
+    pair('queue-created-before-id', '@L179', '@QueueObserverDetectsMissingPersistence')
     pair('trim-cancellation', 'UP-TestRecoveryCancellationQueueProgressAndRestart--job_waits_while_trim_holds_the_build_folders_then_runs_once', '@L203')
     pair('installer-preflight-refusal', 'RK-TOOLCHAIN-PREFLIGHT-N', 'RK-TOOLCHAIN-PREFLIGHT-N RK-TOOLCHAIN-P')
     pair('native-missing-command', '@L192', '@L192')
@@ -108,7 +123,7 @@ def bind(catalogue):
                                  composite_count=sum('assertion_ids' in c for c in by_id.values()))
 
 
-def evaluate(catalogue, results):
+def evaluate(catalogue, results, host):
     """Use original runner evidence, never other derived results or past runs."""
     raw = list(results.values())
     for case in catalogue['cases']:
@@ -122,6 +137,11 @@ def evaluate(catalogue, results):
         if baseline:
             positive = next(c for c in catalogue['cases'] if c['id'] == baseline)
             needed = list(dict.fromkeys(positive.get('assertion_ids', []) + needed))
+        if case.get('platforms') and host not in [os_name.replace("windows-interactive", "windows") for os_name in case['platforms']]:
+            results[cid] = dict(case_id=cid, polarity=case['polarity'], group_id=case['group_id'],
+                                scope='derived-control', gate_mocked=False, status='not_run', evidence=[],
+                                observed='Requires the specified host: ' + ', '.join(case['platforms']))
+            continue
         verdict = derive_composite(needed, raw)
         results[cid] = dict(case_id=cid, polarity=case['polarity'], group_id=case['group_id'],
                             scope='derived-control', gate_mocked=False,

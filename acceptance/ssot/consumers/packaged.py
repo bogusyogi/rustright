@@ -27,6 +27,8 @@ console.log(JSON.stringify(await packCandidate({sha, version, outDir})));
 
 WS = "release-package"  # production publish-local-npm.mjs RELEASE_PACKAGE_WORKSPACE
 EXTRA = [
+    ("HELPER-CLEANUP-P", "F04", "Use the packaged local launcher, stop its actual services and replace the gate directory", ["L151", "S12.4-8"]),
+    ("HELPER-CLEANUP-N", "F04", "Identify living helpers before replacement, then replace only after exit", ["L151", "S12.4-8"]),
     ("COLD-STORED-P", "H01", "Read the cold compile alias and release bytes through real admission", ["L31", "L186"]),
     ("PUBLICATION-P", "H02", "Read the warm archive through the public npm publication guard", ["L188", "L201"]),
     ("INSTALL-P", "I04", "Deploy the stored tarball and exercise both installed CLIs offline", ["L205", "L206"]),
@@ -123,7 +125,7 @@ def pack_release(r):
     if (meta["name"] != "@rightkit/release" or meta["version"] != source["version"]
             or meta["bin"]["rightkit-gate"] != entry):
         raise RuntimeError("Packed public entry or package identity differs")
-    for rel in [entry, "gate/go-door.mjs", "gate/gate-pin.mjs", "gate-release-admission.mjs"]:
+    for rel in [entry, "gate/qualification-plan.mjs", "gate/scan-steps.mjs", "cli/right-release.mjs", "gate/go-door.mjs", "gate/gate-pin.mjs", "gate-release-admission.mjs"]:
         expected = _ok(r.run(["git", "rev-parse", f"{r.pin}:packages/release/{rel}"]))
         actual = _ok(r.run(["git", "hash-object", "--no-filters", root / rel]))
         if expected != actual:
@@ -250,7 +252,7 @@ class Fixture:
                 "--to", stage, "--json"]
         for name in workspaces:
             argv.extend(["--workspace", name])
-        env = {**self.env, "RK_GATE": str(gate or self.bin)}
+        env = {**self.env, "RK_GATE": str(gate or self.bin) if self.env.get("GITHUB_ACTIONS") == "true" else ""}
         if isolated:
             # A warm cache would hide forbidden work if a refusal were ignored.
             home = self.r.out / isolated
@@ -500,7 +502,7 @@ class Fixture:
                 status = self.local("status", "--json")
                 info = json.loads(status.stdout) if status.returncode == 0 else {}
                 if info.get("gate") and info.get("broker"):
-                    yield
+                    yield owned
                     return
                 time.sleep(.1)
             raise RuntimeError("The fixture gate service and broker did not become ready")
@@ -651,6 +653,71 @@ class Fixture:
         self.r.check("RK-ARCHIVE-REPAIR-P", _sha(candidate) == self.sha and self.admitted(repair),
                      repair["facts"])
 
+    def cleanup_control(self):
+        """Observe the binaries actually used by the packaged local entry."""
+        def replace(owners, label):
+            state = json.loads(_ok(self.local("status", "--json")))
+            live = [{"pid": process.pid, "program": str(process.args[0]), "operation": process.args[1]}
+                    for process, _ in owners if process.poll() is None]
+            self.r.record(dict(owned=live, status=state, candidate=str(self.bin), phase=label))
+            if live or state.get("gate") or state.get("broker"):
+                return live
+            original = self.bin.parent
+            parked = original.with_name("retired-" + label)
+            original.rename(parked)
+            original.mkdir()
+            shutil.copy2(self.r.gate, self.bin)
+            if _sha(self.bin) != self.gate_sha or _sha(parked / self.bin.name) != self.gate_sha:
+                raise RuntimeError("Replacement changed the measured gate binary")
+            return []
+
+        def request():
+            code, result = self.door("preflight", WS)
+            if code or not self.identity(result) or result["door"]["status"] != "pass":
+                raise RuntimeError("Packaged local preflight did not use the candidate services: " + str(result)[:800])
+
+        # Linux has no managed installation. Its packaged door is one-shot.
+        # Probe the same directory with real resident helpers separately on
+        # Linux. On native managed hosts the local door talks to the helpers.
+        previous, original = self.env.copy(), self.bin
+        managed = sys.platform in ("win32", "darwin")
+        if managed:
+            account = self.r.out / "disposable-user"
+            local = account / "Local"
+            self.env.update(GITHUB_ACTIONS="", RK_GATE="", HOME=str(account), USERPROFILE=str(account),
+                            LOCALAPPDATA=str(local))
+            parent = local if sys.platform == "win32" else account / "Library"
+            self.bin = parent / "RustRight" / "bin" / original.name
+            self.bin.parent.mkdir(parents=True)
+            shutil.copy2(original, self.bin)
+        before = self.events()
+        try:
+            if not managed:
+                request()
+            with self.services() as owners:
+                if managed:
+                    request()
+            idle = replace(owners, "idle")
+            self.r.check("RK-HELPER-CLEANUP-P", not idle and self.events() == before,
+                         dict(exited=[p.pid for p, _ in owners], current=_sha(self.bin), surviving=idle))
+            if idle:
+                self.r.block("RK-HELPER-CLEANUP-N", "Unable to retire the valid baseline")
+                return
+            if not managed:
+                request()
+            with self.services() as live:
+                if managed:
+                    request()
+                blocked = replace(live, "active")
+                same = {row["pid"] for row in blocked} == {p.pid for p, _ in live}
+                refused = bool(blocked) and same and all(Path(row["program"]) == self.bin for row in blocked)
+                refused = refused and not self.bin.parent.with_name("retired-active").exists()
+            recovered = replace(live, "recovered")
+            self.r.check("RK-HELPER-CLEANUP-N", refused and not recovered and self.events() == before,
+                         dict(refused_while_live=blocked, after_exit=recovered, current=_sha(self.bin)))
+        finally:
+            self.env, self.bin = previous, original
+
     def foreign(self):
         alternate = self.bin.with_name("other-gate" + self.bin.suffix)
         revision = _foreign_engine(self.r, alternate)
@@ -719,6 +786,7 @@ def journey_packaged(r):
     r.check("RK-PUBLICATION-P", accepted and f.guard(), dict(commit=f.commit, archive=f.sha))
     f.refused_selectors()
     if accepted:
+        f.cleanup_control()
         f.install(admission["facts"]["storedFile"])
         f.archive_mutation()
         original = f.outcome(steps[1])

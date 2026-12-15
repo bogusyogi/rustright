@@ -18,6 +18,10 @@ from harness import Rig,require,sha256,utcnow,Blocked
 from tools.packlib import suite_digest
 
 PAIRS=[
+ ('local-cold','I01','Inject actual Go QA before dispatch on a cold request and catch it independently',['L174','L198']),
+ ('local-warm','I01','Inject actual Go QA before dispatch on a warm request and catch it independently',['L174','L198']),
+ ('private-local','I01','Private app runs locally and refuses hosted work before expensive steps',['L80','L198']),
+ ('busy-lane','I01','An unrelated compile owner cannot delay ci-only; detect a waiting launcher',['L74','L174']),
  ('cold-ci-only','I01','Cold ci-only dispatches with zero local producers or Go QA; failed preflight refuses dispatch',['L174','L198']),
  ('warm-ci-only','I01','Warm ci-only still executes no local producers or Go QA; private route refuses before work',['L174','L198']),
  ('local-ci','I01','CI completes required local work before dispatch; failed Go QA prevents dispatch',['L161','L201']),
@@ -185,7 +189,83 @@ func TestActualRouteQA(t *testing.T){
    before=snapshot(r);remote=len(ghrows(r));ans=r.ci('ci-only');require(ans.code==1 and ans.value.get('status')=='class-a-failed','Wrong preflight failure boundary: '+ans.text)
    no_local(r,before,ans);require(len(ghrows(r))==remote,'Failed preflight contacted GitHub')
    r.write('policy.txt','PASS\n');r.commit('repair preflight');return 'Intended static failure refused ci-only before any local or remote work'
+  def local_fault(warm):
+   new_commit(r,'unexpected local work before '+('warm' if warm else 'cold')+' dispatch')
+   before=snapshot(r)
+   first=r.ci('compile','--workspace','qa',timeout=90)
+   r.pass_reply(first)
+   require(snapshot(r)[2]==before[2]+1, 'Injected Go QA did not execute once')
+   start=len(ghrows(r))
+   answer=r.ci('ci-only')
+   observed=assert_binding(r,answer,start)
+   try:
+    no_local(r,before,answer)
+   except AssertionError as fault:
+    require(str(fault).startswith('Route performed local producer/test/Go work:'),'Unrelated observer refusal')
+    return dict(observed,observer_refusal=str(fault))
+   raise AssertionError('Pre-dispatch work was invisible to the no-local-work observer')
+
+  def private_local():
+   mode(r,'private')
+   before=snapshot(r)
+   n=len(ghrows(r))
+   answer=r.ci('compile','--workspace','qa',timeout=90)
+   r.pass_reply(answer)
+   require(snapshot(r)[2]==before[2]+1 and len(ghrows(r))==n,'The private local route omitted QA or contacted the remote')
+   return 'The private fixture ran real local Go QA without a remote call'
+
+  def busy_lane(fault):
+   # Another process owns the same machine-wide OS lock. Hold it until
+   # the dispatch returns, or until an injected dependency has been observed.
+   import threading
+   new_commit(r, 'held compile lane '+str(fault))
+   lane=Path(r.call('paths','--json').value['compile_lane_lock'])
+   lane.parent.mkdir(parents=True,exist_ok=True)
+   child=subprocess.Popen([sys.executable,str(ROOT/'transport/lane.py'),str(lane)],stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,cwd=r.root)
+   try:
+    require(child.stdout.readline().strip()=='owned', 'Could not take the independent compile lock')
+    before=snapshot(r)
+    start=len(ghrows(r))
+    state={}
+    waiting=threading.Event()
+    done=threading.Event()
+    def request():
+     try:
+      if fault:
+       # This deliberate launcher regression blocks on the real lane.
+       late=subprocess.Popen([sys.executable,str(ROOT/'transport/lane.py'),str(lane),'wait'],
+                             stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,cwd=r.root)
+       require(late.stdout.readline().strip()=='contended','Injected lane wait did not encounter its owner')
+       waiting.set()
+       out,err=late.communicate(timeout=30)
+       require(late.returncode==0 and out.strip()=='released','Lane waiter failed: '+err)
+      state['answer']=r.ci('ci-only',timeout=30)
+     except Exception as exc:
+      state['failure']=exc
+     finally:
+      done.set()
+    worker=threading.Thread(target=request,daemon=True)
+    worker.start()
+    if fault:
+     require(waiting.wait(8),'Waiter never reached the real lock')
+     done.wait(.4)
+    else:
+     done.wait(26)
+    require(child.poll() is None,'Independent compile owner died early')
+    before_release=done.is_set() and any('/dispatches' in arg for row in ghrows(r)[start:] for arg in row['args'])
+   finally:
+    child.communicate(input='release\n',timeout=10)
+   worker.join(timeout=42)
+   require(done.is_set() and 'failure' not in state,'Dispatch did not finish after release: '+str(state))
+   no_local(r,before,state['answer'])
+   proof=assert_binding(r,state['answer'],start)
+   require(before_release == (not fault),'Wrong observation of progress while another process holds the compile lane')
+   return dict(proof,owner=child.pid,lane=str(lane),dispatch_while_held=before_release)
+
   run.case(r,'cold-ci-only','positive',cold_positive);run.case(r,'cold-ci-only','negative',preflight_negative)
+  run.case(r,'local-cold','positive',dispatch_positive)
+  run.case(r,'local-cold','negative',lambda:local_fault(False))
   def warm_positive():
    remote=len(ghrows(r));ans=r.ci('compile',timeout=90);r.pass_reply(ans)
    require(r.count('route-build')==1 and r.count('route-tests')==1 and len(rows(r.env['RR_QA_WITNESS']))>=1 and len(gowork(r))>0,'Compile did not exercise real producer and actual Go QA')
@@ -197,6 +277,12 @@ func TestActualRouteQA(t *testing.T){
    no_local(r,before,ans);require(len(mutation_calls(r))==remote,'Private route mutated remote transport');mode(r,'public')
    return 'Private '+route+' refused before producer/Go QA/remote mutation'
   run.case(r,'warm-ci-only','positive',warm_positive);run.case(r,'warm-ci-only','negative',lambda:private_negative('ci-only'))
+  run.case(r,'local-warm','positive',dispatch_positive)
+  run.case(r,'local-warm','negative',lambda:local_fault(True))
+  run.case(r,'private-local','positive',private_local)
+  run.case(r,'private-local','negative',lambda:private_negative('ci'))
+  run.case(r,'busy-lane','positive',lambda:busy_lane(False))
+  run.case(r,'busy-lane','negative',lambda:busy_lane(True))
   def local_ci_positive():
    r.write('app/input.txt','fresh local CI producer\n');r.commit('local work before CI');before=r.count('route-build');start=len(ghrows(r))
    ans=r.ci('ci',timeout=90);obs=assert_binding(r,ans,start);require(r.count('route-build')==before+1,'CI omitted genuinely changed local producer')

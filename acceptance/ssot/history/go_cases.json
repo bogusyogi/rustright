@@ -1,636 +1,708 @@
 {
   "TestAnnexLR103ACommittedModeChangeAloneVoidsTheStepsThatReadTheFile": {
     "group": "D01",
+    "polarity": "positive",
     "records": [
       "LR10-3"
-    ],
-    "polarity": "positive"
+    ]
   },
   "TestAnnexLR104AFailedProcessListingDoesNotStrandARecoveredLane": {
     "group": "F01",
+    "polarity": "negative",
     "records": [
       "LR10-4"
-    ],
-    "polarity": "negative"
+    ]
+  },
+  "TestCorruptHeartbeatWithLiveOwner": {
+    "group": "F01",
+    "polarity": "negative",
+    "records": [
+      "L20",
+      "L100"
+    ]
+  },
+  "TestGitObserverDetectsPerFileLookup": {
+    "group": "D07",
+    "polarity": "negative",
+    "records": [
+      "L25"
+    ]
+  },
+  "TestL101ReleaseOnlyToolsAreNotNeededByPreflightOrCompile": {
+    "group": "C07",
+    "polarity": "positive",
+    "records": [
+      "L101"
+    ]
+  },
+  "TestL102WhatIsForAnotherSystemIsNotPlannedNorRunHere": {
+    "group": "C07",
+    "polarity": "positive",
+    "records": [
+      "L102"
+    ]
+  },
+  "TestL105EveryStaticFailureOfAKindIsNamedInOneAnswerBeforeAnyCompile": {
+    "group": "C02",
+    "polarity": "negative",
+    "records": [
+      "L105"
+    ]
+  },
+  "TestL111AnUnreadableRecordIsNamedByJobAndPhaseAndALiveOneIsNotTakenForStale": {
+    "group": "F02",
+    "polarity": "negative",
+    "records": [
+      "L111"
+    ]
+  },
+  "TestL112ManyCallsOnOneBuildFolderCompileOneAtATimeAndTheWaitIsAccounted": {
+    "group": "E01",
+    "polarity": "positive",
+    "records": [
+      "L112"
+    ]
+  },
+  "TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader": {
+    "group": "F02",
+    "polarity": "positive",
+    "records": [
+      "L114",
+      "L214"
+    ]
+  },
+  "TestL115AJobWhoseResultCannotBeWrittenKeepsItsRunningFile": {
+    "group": "F02",
+    "polarity": "negative",
+    "records": [
+      "L115"
+    ]
+  },
+  "TestL116AResultThatCannotBeWrittenKeepsTheStateAndNoPassIsInvented": {
+    "group": "F02",
+    "polarity": "negative",
+    "records": [
+      "L116"
+    ]
+  },
+  "TestL11AnotherGateHomeAndACallersCacheFoldersDoNotMakeABuildCold": {
+    "group": "D02",
+    "polarity": "positive",
+    "records": [
+      "L11"
+    ]
+  },
+  "TestL121TheGatesCopyKeepsTheTagsAStepAsksGitFor": {
+    "group": "D01",
+    "polarity": "positive",
+    "records": [
+      "L121"
+    ]
+  },
+  "TestL123AnInvalidOrExcessiveCoreShareNeverExceedsTheHostLimit": {
+    "group": "E04",
+    "polarity": "negative",
+    "records": [
+      "L123"
+    ]
+  },
+  "TestL127ASetupOutputAboveTheWorkspaceIsKeptAndOneOutsideTheRepositoryIsRefused": {
+    "group": "C06",
+    "polarity": "positive",
+    "records": [
+      "L127"
+    ]
+  },
+  "TestL129AGenerateThenCompileStepFailsAtTheGeneratorWhenItWritesElsewhere": {
+    "group": "C04",
+    "polarity": "negative",
+    "records": [
+      "L129"
+    ]
+  },
+  "TestL130MovingTheGateToAnotherInstallationPathRerunsNothing": {
+    "group": "D02",
+    "polarity": "positive",
+    "records": [
+      "L130"
+    ]
+  },
+  "TestL131PackageVerificationDoesNotCompileAgainWhatTheBuildCompiled": {
+    "group": "D05",
+    "polarity": "positive",
+    "records": [
+      "L131"
+    ]
+  },
+  "TestL132TheReviewedCommitReadingBuildScriptIsHeldToItsReviewedBytes": {
+    "group": "C03",
+    "polarity": "positive",
+    "records": [
+      "L132"
+    ]
   },
   "TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits": {
     "group": "D06",
+    "polarity": "positive",
     "records": [
       "L133",
       "L135",
       "L136",
       "L142",
       "L189"
-    ],
-    "polarity": "positive"
-  },
-  "TestL144RepeatedGoWorkReusesGoCachesThatNoRustPathHolds": {
-    "group": "D02",
-    "records": [
-      "L144"
-    ],
-    "polarity": "positive"
-  },
-  "TestL141ABuiltGateNamesItsPinnedCommitInTheLineTheDoorReads": {
-    "group": "B01",
-    "records": [
-      "L141"
-    ],
-    "polarity": "positive"
-  },
-  "TestL11AnotherGateHomeAndACallersCacheFoldersDoNotMakeABuildCold": {
-    "group": "D02",
-    "records": [
-      "L11"
-    ],
-    "polarity": "positive"
-  },
-  "TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads": {
-    "group": "D07",
-    "records": [
-      "L25"
-    ],
-    "polarity": "positive"
-  },
-  "TestL26ChangingOnlyTheLauncherAndEphemeralVariablesKeepsCompiledWorkWarm": {
-    "group": "D02",
-    "records": [
-      "L26"
-    ],
-    "polarity": "positive"
-  },
-  "TestL132TheReviewedCommitReadingBuildScriptIsHeldToItsReviewedBytes": {
-    "group": "C03",
-    "records": [
-      "L132"
-    ],
-    "polarity": "positive"
-  },
-  "TestL129AGenerateThenCompileStepFailsAtTheGeneratorWhenItWritesElsewhere": {
-    "group": "C04",
-    "records": [
-      "L129"
-    ],
-    "polarity": "negative"
-  },
-  "TestL131PackageVerificationDoesNotCompileAgainWhatTheBuildCompiled": {
-    "group": "D05",
-    "records": [
-      "L131"
-    ],
-    "polarity": "positive"
-  },
-  "TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns": {
-    "group": "D05",
-    "records": [
-      "L67",
-      "L71"
-    ],
-    "polarity": "positive"
-  },
-  "TestL86QAReusesWhatDevCompiledAndItsTestsConsumeTheDeclaredBinary": {
-    "group": "D05",
-    "records": [
-      "L86"
-    ],
-    "polarity": "positive"
-  },
-  "TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself": {
-    "group": "D04",
-    "records": [
-      "L94"
-    ],
-    "polarity": "positive"
-  },
-  "TestL130MovingTheGateToAnotherInstallationPathRerunsNothing": {
-    "group": "D02",
-    "records": [
-      "L130"
-    ],
-    "polarity": "positive"
-  },
-  "TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner": {
-    "group": "E01",
-    "records": [
-      "L27"
-    ],
-    "polarity": "positive"
-  },
-  "TestL111AnUnreadableRecordIsNamedByJobAndPhaseAndALiveOneIsNotTakenForStale": {
-    "group": "F02",
-    "records": [
-      "L111"
-    ],
-    "polarity": "negative"
-  },
-  "TestL143TheRetainedLogAndSummarySeparateReusedUnitsFromCompilerRuns": {
-    "group": "J02",
-    "records": [
-      "L143"
-    ],
-    "polarity": "positive"
-  },
-  "TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput": {
-    "group": "J01",
-    "records": [
-      "L202",
-      "L213"
-    ],
-    "polarity": "negative"
-  },
-  "TestL81EachCacheEntryNamesItsRepositoryOwnerAndKeyBeforeAnInvalidationIsAttributed": {
-    "group": "D03",
-    "records": [
-      "L81"
-    ],
-    "polarity": "positive"
-  },
-  "TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft": {
-    "group": "F04",
-    "records": [
-      "L151"
-    ],
-    "polarity": "positive"
-  },
-  "TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays": {
-    "group": "F01",
-    "records": [
-      "L20",
-      "L100"
-    ],
-    "polarity": "positive"
-  },
-  "TestL123AnInvalidOrExcessiveCoreShareNeverExceedsTheHostLimit": {
-    "group": "E04",
-    "records": [
-      "L123"
-    ],
-    "polarity": "negative"
-  },
-  "TestL116AResultThatCannotBeWrittenKeepsTheStateAndNoPassIsInvented": {
-    "group": "F02",
-    "records": [
-      "L116"
-    ],
-    "polarity": "negative"
-  },
-  "TestL203CancelWhileWaitingForTrimReleasesTheWaiterAndTheNextRequestRuns": {
-    "group": "F03",
-    "records": [
-      "L203"
-    ],
-    "polarity": "negative"
-  },
-  "TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob": {
-    "group": "F03",
-    "records": [
-      "L98",
-      "L124"
-    ],
-    "polarity": "negative"
-  },
-  "TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane": {
-    "group": "E04",
-    "records": [
-      "L74"
-    ],
-    "polarity": "positive"
-  },
-  "TestL69TheQueueTakesEveryRequestWhileTheDeadlineHoldsAndRefusesOnlyWhenItCannot": {
-    "group": "E02",
-    "records": [
-      "L69"
-    ],
-    "polarity": "positive"
-  },
-  "TestL96AJobQueuedBehindAHeldJobIsNotStoppedByTheWaitButEndsAtItsOwnDeadline": {
-    "group": "E05",
-    "records": [
-      "L96"
-    ],
-    "polarity": "negative"
-  },
-  "TestL112ManyCallsOnOneBuildFolderCompileOneAtATimeAndTheWaitIsAccounted": {
-    "group": "E01",
-    "records": [
-      "L112"
-    ],
-    "polarity": "positive"
-  },
-  "TestL114L214AJobIsNeverUnknownWhileItsRecordIsReplacedUnderAnOpenReader": {
-    "group": "F02",
-    "records": [
-      "L114",
-      "L214"
-    ],
-    "polarity": "positive"
-  },
-  "TestL140AJobBesideRunningTestsWaitsWhenItsMemoryIsNotThere": {
-    "group": "E04",
-    "records": [
-      "L140"
-    ],
-    "polarity": "negative"
-  },
-  "TestL172AParentsExitWhileTheirChildrenRemainLeavesNoLockHeldAndANewOwnerTakesOver": {
-    "group": "F04",
-    "records": [
-      "L172"
-    ],
-    "polarity": "negative"
-  },
-  "TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor": {
-    "group": "F03",
-    "records": [
-      "L38",
-      "L117"
-    ],
-    "polarity": "negative"
-  },
-  "TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess": {
-    "group": "B06",
-    "records": [
-      "L38"
-    ],
-    "polarity": "negative"
-  },
-  "TestL57ARefusedClippyKeepsItsInvocationAndReason": {
-    "group": "G01",
-    "records": [
-      "L57"
-    ],
-    "polarity": "negative"
-  },
-  "TestL59L48TheHostRunsItsOwnStepsAndTestsAndLeavesOutAnotherSystems": {
-    "group": "G02",
-    "records": [
-      "L59",
-      "L48"
-    ],
-    "polarity": "positive"
-  },
-  "TestL31ANestedCargoWorkspaceIsBuiltFromItsFolderAndGuardedByItsRoot": {
-    "group": "G01",
-    "records": [
-      "L31"
-    ],
-    "polarity": "positive"
-  },
-  "TestL23TheJudgeCountsOnlyTheNamedFailureAsACatchAndNeverASetupFailure": {
-    "group": "A04",
-    "records": [
-      "L23"
-    ],
-    "polarity": "negative"
-  },
-  "TestL22TheGateStartsExactlyTheCargoCommandsTheStepListNamesEachOnce": {
-    "group": "G01",
-    "records": [
-      "L22"
-    ],
-    "polarity": "positive"
-  },
-  "TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor": {
-    "group": "G01",
-    "records": [
-      "L149"
-    ],
-    "polarity": "negative"
-  },
-  "TestL166AClassACompileRefusalIsToldApartFromAMissingProgram": {
-    "group": "C02",
-    "records": [
-      "L166"
-    ],
-    "polarity": "negative"
-  },
-  "TestL186TheRealStoredAnswerNamesBuildForACompileRequest": {
-    "group": "H01",
-    "records": [
-      "L186"
-    ],
-    "polarity": "positive"
-  },
-  "TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher": {
-    "group": "B06",
-    "records": [
-      "L171"
-    ],
-    "polarity": "positive"
-  },
-  "TestL167AMutationIsCaughtOnlyByItsOwnRule": {
-    "group": "A04",
-    "records": [
-      "L167"
-    ],
-    "polarity": "negative"
-  },
-  "TestL194APathBelowALinkNotMadeYetIsJudgedAsItIs": {
-    "group": "C04",
-    "records": [
-      "L194"
-    ],
-    "polarity": "negative"
-  },
-  "TestL7L91PreflightRunsOnceOutsideTheCompileLaneAndAFailureSubmitsNoBuild": {
-    "group": "C01",
-    "records": [
-      "L7",
-      "L91"
-    ],
-    "polarity": "positive"
-  },
-  "TestL6L82L103AnInvalidRequestIsRefusedBeforeAnyWorkAndAValidOneIsNotWidened": {
-    "group": "B05",
-    "records": [
-      "L6",
-      "L82",
-      "L103"
-    ],
-    "polarity": "negative"
-  },
-  "TestL82AFolderWithSpacesInItsNameIsReadUnchangedByChecksAndSteps": {
-    "group": "B05",
-    "records": [
-      "L82"
-    ],
-    "polarity": "positive"
-  },
-  "TestL33EveryReaderOfADeclaredInputReadsTheSelectedCommitsInput": {
-    "group": "D01",
-    "records": [
-      "L33"
-    ],
-    "polarity": "positive"
-  },
-  "TestL41ASigningHookThatBreaksPolicyIsRefusedWithTheWholeListBeforeAnyCompile": {
-    "group": "C07",
-    "records": [
-      "L41"
-    ],
-    "polarity": "negative"
-  },
-  "TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand": {
-    "group": "G02",
-    "records": [
-      "L90",
-      "L97"
-    ],
-    "polarity": "negative"
-  },
-  "TestL101ReleaseOnlyToolsAreNotNeededByPreflightOrCompile": {
-    "group": "C07",
-    "records": [
-      "L101"
-    ],
-    "polarity": "positive"
-  },
-  "TestL102WhatIsForAnotherSystemIsNotPlannedNorRunHere": {
-    "group": "C07",
-    "records": [
-      "L102"
-    ],
-    "polarity": "positive"
-  },
-  "TestL105EveryStaticFailureOfAKindIsNamedInOneAnswerBeforeAnyCompile": {
-    "group": "C02",
-    "records": [
-      "L105"
-    ],
-    "polarity": "negative"
+    ]
   },
   "TestL138ASetupStepWithNoDeclaredReadsOrOutputsIsNamedBeforeAnyWork": {
     "group": "C06",
+    "polarity": "negative",
     "records": [
       "L138"
-    ],
-    "polarity": "negative"
+    ]
+  },
+  "TestL140AJobBesideRunningTestsWaitsWhenItsMemoryIsNotThere": {
+    "group": "E04",
+    "polarity": "negative",
+    "records": [
+      "L140"
+    ]
+  },
+  "TestL141ABuiltGateNamesItsPinnedCommitInTheLineTheDoorReads": {
+    "group": "B01",
+    "polarity": "positive",
+    "records": [
+      "L141"
+    ]
+  },
+  "TestL143TheRetainedLogAndSummarySeparateReusedUnitsFromCompilerRuns": {
+    "group": "J02",
+    "polarity": "positive",
+    "records": [
+      "L143"
+    ]
+  },
+  "TestL144RepeatedGoWorkReusesGoCachesThatNoRustPathHolds": {
+    "group": "D02",
+    "polarity": "positive",
+    "records": [
+      "L144"
+    ]
+  },
+  "TestL148ADeadRunnersStepGroupIsEndedOnlyWhileItIsStillTheGatesOwn": {
+    "group": "F03",
+    "polarity": "negative",
+    "records": [
+      "L148"
+    ]
+  },
+  "TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor": {
+    "group": "G01",
+    "polarity": "negative",
+    "records": [
+      "L149"
+    ]
+  },
+  "TestL150AnAllowedMissingToolchainRequestedAtOnceIsInstalledOnceAndNoStepInstallsOne": {
+    "group": "C05",
+    "polarity": "positive",
+    "records": [
+      "L150"
+    ]
+  },
+  "TestL151ARunLeavesNoProgramsAndTheNextRunRemovesWhatADeadOneLeft": {
+    "group": "F04",
+    "polarity": "positive",
+    "records": [
+      "L151"
+    ]
+  },
+  "TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest": {
+    "group": "D03",
+    "polarity": "negative",
+    "records": [
+      "L152"
+    ]
   },
   "TestL154ThePinnedStandardSweepsTheGeneratedListOnceAndNamesEachDriftBeforeAppCode": {
     "group": "C01",
+    "polarity": "positive",
     "records": [
       "L154"
-    ],
-    "polarity": "positive"
+    ]
+  },
+  "TestL157ARemovedDiscoveredDependencyIsNamedAsAMissingReadAndTheCompleteReadsAreMet": {
+    "group": "C04",
+    "polarity": "negative",
+    "records": [
+      "L157"
+    ]
+  },
+  "TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked": {
+    "group": "B03",
+    "polarity": "positive",
+    "records": [
+      "L159"
+    ]
+  },
+  "TestL160ALinkerChangedInTheMachinesCargoConfigurationVoidsAWarmResultButTheGatesOwnBlockDoesNot": {
+    "group": "D03",
+    "polarity": "negative",
+    "records": [
+      "L160"
+    ]
   },
   "TestL161AWorkflowTheGateCannotStartIsRefusedByBothCIRoutesBeforeAnyWork": {
     "group": "I01",
+    "polarity": "negative",
     "records": [
       "L161"
-    ],
-    "polarity": "negative"
+    ]
   },
-  "TestL175EveryCommandOfAChainedOrWrappedCargoStepIsHeldToThePolicy": {
-    "group": "G01",
+  "TestL162ASidecarAVariableAndAHardcodedTargetEachBreakTheirOwnRule": {
+    "group": "C03",
+    "polarity": "negative",
     "records": [
-      "L175"
-    ],
-    "polarity": "negative"
+      "L162"
+    ]
   },
-  "TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes": {
-    "group": "C01",
+  "TestL165ACompileIntoAFolderNotMadeYetBelowAnAliasIsLetThroughInsideTheRootAndRefusedOutsideIt": {
+    "group": "C04",
+    "polarity": "negative",
     "records": [
-      "L180"
-    ],
-    "polarity": "positive"
+      "L165"
+    ]
   },
-  "TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns": {
+  "TestL166AClassACompileRefusalIsToldApartFromAMissingProgram": {
     "group": "C02",
+    "polarity": "negative",
     "records": [
-      "L192"
-    ],
-    "polarity": "negative"
+      "L166"
+    ]
   },
-  "TestL200AMemberAddedWithoutRefreshingTheLockIsARedPreflightUntilTheLockIsRefreshed": {
-    "group": "B07",
+  "TestL167AMutationIsCaughtOnlyByItsOwnRule": {
+    "group": "A04",
+    "polarity": "negative",
     "records": [
-      "L200"
-    ],
-    "polarity": "negative"
+      "L167"
+    ]
   },
   "TestL170EachPublicRouteDoesItsOwnWorkAndASelectorThatCannotMatchIsRefused": {
     "group": "B05",
+    "polarity": "positive",
     "records": [
       "L170"
-    ],
-    "polarity": "positive"
+    ]
   },
-  "TestL193TwoConsumersOfOneMissingToolchainPinHaveExactlyOneInstaller": {
-    "group": "C05",
+  "TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher": {
+    "group": "B06",
+    "polarity": "positive",
     "records": [
-      "L193"
-    ],
-    "polarity": "positive"
+      "L171"
+    ]
   },
-  "TestL42APackageAfterACachedCompileStillGetsItsTargetAndNamesItsDigest": {
-    "group": "H03",
+  "TestL172AParentsExitWhileTheirChildrenRemainLeavesNoLockHeldAndANewOwnerTakesOver": {
+    "group": "F04",
+    "polarity": "negative",
     "records": [
-      "L42"
-    ],
-    "polarity": "positive"
+      "L172"
+    ]
   },
-  "TestL188AFailingOutputFreeTestLeavesNoStoredPassBesideIntactArchiveBytes": {
-    "group": "H02",
+  "TestL175EveryCommandOfAChainedOrWrappedCargoStepIsHeldToThePolicy": {
+    "group": "G01",
+    "polarity": "negative",
     "records": [
-      "L188"
-    ],
-    "polarity": "negative"
+      "L175"
+    ]
   },
-  "TestL204BlankDuplicateAndUnknownStoredSelectorsExitTwoAfterAGreenPreflight": {
-    "group": "H04",
+  "TestL177ARequestsSetupAndQueueTimeCountAgainstItsOneHorizon": {
+    "group": "E05",
+    "polarity": "positive",
     "records": [
-      "L204"
-    ],
-    "polarity": "negative"
+      "L177"
+    ]
   },
   "TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused": {
     "group": "B03",
+    "polarity": "positive",
     "records": [
       "L178"
-    ],
-    "polarity": "positive"
+    ]
   },
-  "TestL75L122ASecondCommitQueuesBehindARunningJobAndRunsOnceAfterItWhateverIsCheckedMeanwhile": {
-    "group": "E02",
+  "TestL179AnAcceptedJobIDIsNeverUnknownThroughEveryHandoff": {
+    "group": "F02",
+    "polarity": "positive",
     "records": [
-      "L75",
-      "L122"
-    ],
-    "polarity": "positive"
+      "L179"
+    ]
+  },
+  "TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes": {
+    "group": "C01",
+    "polarity": "positive",
+    "records": [
+      "L180"
+    ]
+  },
+  "TestL181DiagnosticTextIsAcceptedAndARealOutputLookupIsRefusedEvenOnAMixedLine": {
+    "group": "C03",
+    "polarity": "negative",
+    "records": [
+      "L181"
+    ]
+  },
+  "TestL183TheReviewedBuildScriptIsAcceptedByItsExactBytesAndOneByteMoreIsRefused": {
+    "group": "C03",
+    "polarity": "positive",
+    "records": [
+      "L183"
+    ]
+  },
+  "TestL186TheRealStoredAnswerNamesBuildForACompileRequest": {
+    "group": "H01",
+    "polarity": "positive",
+    "records": [
+      "L186"
+    ]
+  },
+  "TestL188AFailingOutputFreeTestLeavesNoStoredPassBesideIntactArchiveBytes": {
+    "group": "H02",
+    "polarity": "negative",
+    "records": [
+      "L188"
+    ]
+  },
+  "TestL191AWorkflowIsStartedOnlyWithNativeJobLimitsAndItsCriticalPathIsRecordedWithNoSecondWatcher": {
+    "group": "I01",
+    "polarity": "positive",
+    "records": [
+      "L191"
+    ]
+  },
+  "TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns": {
+    "group": "C02",
+    "polarity": "negative",
+    "records": [
+      "L192"
+    ]
+  },
+  "TestL193TwoConsumersOfOneMissingToolchainPinHaveExactlyOneInstaller": {
+    "group": "C05",
+    "polarity": "positive",
+    "records": [
+      "L193"
+    ]
+  },
+  "TestL194APathBelowALinkNotMadeYetIsJudgedAsItIs": {
+    "group": "C04",
+    "polarity": "negative",
+    "records": [
+      "L194"
+    ]
+  },
+  "TestL200AMemberAddedWithoutRefreshingTheLockIsARedPreflightUntilTheLockIsRefreshed": {
+    "group": "B07",
+    "polarity": "negative",
+    "records": [
+      "L200"
+    ]
+  },
+  "TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput": {
+    "group": "J01",
+    "polarity": "negative",
+    "records": [
+      "L202",
+      "L213"
+    ]
+  },
+  "TestL203CancelWhileWaitingForTrimReleasesTheWaiterAndTheNextRequestRuns": {
+    "group": "F03",
+    "polarity": "negative",
+    "records": [
+      "L203"
+    ]
+  },
+  "TestL204BlankDuplicateAndUnknownStoredSelectorsExitTwoAfterAGreenPreflight": {
+    "group": "H04",
+    "polarity": "negative",
+    "records": [
+      "L204"
+    ]
+  },
+  "TestL20L100ABusyServiceIsUpWhateverItsHeartbeatSays": {
+    "group": "F01",
+    "polarity": "positive",
+    "records": [
+      "L20",
+      "L100"
+    ]
+  },
+  "TestL22TheGateStartsExactlyTheCargoCommandsTheStepListNamesEachOnce": {
+    "group": "G01",
+    "polarity": "positive",
+    "records": [
+      "L22"
+    ]
+  },
+  "TestL23TheJudgeCountsOnlyTheNamedFailureAsACatchAndNeverASetupFailure": {
+    "group": "A04",
+    "polarity": "negative",
+    "records": [
+      "L23"
+    ]
   },
   "TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime": {
     "group": "E01",
+    "polarity": "positive",
     "records": [
       "L24"
-    ],
-    "polarity": "positive"
+    ]
   },
-  "TestL121TheGatesCopyKeepsTheTagsAStepAsksGitFor": {
+  "TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads": {
+    "group": "D07",
+    "polarity": "positive",
+    "records": [
+      "L25"
+    ]
+  },
+  "TestL26ChangingOnlyTheLauncherAndEphemeralVariablesKeepsCompiledWorkWarm": {
+    "group": "D02",
+    "polarity": "positive",
+    "records": [
+      "L26"
+    ]
+  },
+  "TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner": {
+    "group": "E01",
+    "polarity": "positive",
+    "records": [
+      "L27"
+    ]
+  },
+  "TestL31ANestedCargoWorkspaceIsBuiltFromItsFolderAndGuardedByItsRoot": {
+    "group": "G01",
+    "polarity": "positive",
+    "records": [
+      "L31"
+    ]
+  },
+  "TestL33EveryReaderOfADeclaredInputReadsTheSelectedCommitsInput": {
     "group": "D01",
+    "polarity": "positive",
     "records": [
-      "L121"
-    ],
-    "polarity": "positive"
-  },
-  "TestL127ASetupOutputAboveTheWorkspaceIsKeptAndOneOutsideTheRepositoryIsRefused": {
-    "group": "C06",
-    "records": [
-      "L127"
-    ],
-    "polarity": "positive"
-  },
-  "TestL115AJobWhoseResultCannotBeWrittenKeepsItsRunningFile": {
-    "group": "F02",
-    "records": [
-      "L115"
-    ],
-    "polarity": "negative"
-  },
-  "TestL53ACheckoutThatMovesDuringARunIsNotAdmittedAsTheCommitAsked": {
-    "group": "D01",
-    "records": [
-      "L53"
-    ],
-    "polarity": "negative"
+      "L33"
+    ]
   },
   "TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids": {
     "group": "C01",
+    "polarity": "positive",
     "records": [
       "L36",
       "L134",
       "L137"
-    ],
-    "polarity": "positive"
+    ]
   },
-  "TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked": {
-    "group": "B03",
+  "TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess": {
+    "group": "B06",
+    "polarity": "negative",
     "records": [
-      "L159"
-    ],
-    "polarity": "positive"
+      "L38"
+    ]
   },
-  "TestL157ARemovedDiscoveredDependencyIsNamedAsAMissingReadAndTheCompleteReadsAreMet": {
-    "group": "C04",
+  "TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor": {
+    "group": "F03",
+    "polarity": "negative",
     "records": [
-      "L157"
-    ],
-    "polarity": "negative"
+      "L38",
+      "L117"
+    ]
   },
-  "TestL162ASidecarAVariableAndAHardcodedTargetEachBreakTheirOwnRule": {
-    "group": "C03",
+  "TestL41ASigningHookThatBreaksPolicyIsRefusedWithTheWholeListBeforeAnyCompile": {
+    "group": "C07",
+    "polarity": "negative",
     "records": [
-      "L162"
-    ],
-    "polarity": "negative"
+      "L41"
+    ]
   },
-  "TestL181DiagnosticTextIsAcceptedAndARealOutputLookupIsRefusedEvenOnAMixedLine": {
-    "group": "C03",
+  "TestL42APackageAfterACachedCompileStillGetsItsTargetAndNamesItsDigest": {
+    "group": "H03",
+    "polarity": "positive",
     "records": [
-      "L181"
-    ],
-    "polarity": "negative"
+      "L42"
+    ]
   },
-  "TestL150AnAllowedMissingToolchainRequestedAtOnceIsInstalledOnceAndNoStepInstallsOne": {
-    "group": "C05",
+  "TestL53ACheckoutThatMovesDuringARunIsNotAdmittedAsTheCommitAsked": {
+    "group": "D01",
+    "polarity": "negative",
     "records": [
-      "L150"
-    ],
-    "polarity": "positive"
+      "L53"
+    ]
   },
-  "TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest": {
+  "TestL57ARefusedClippyKeepsItsInvocationAndReason": {
+    "group": "G01",
+    "polarity": "negative",
+    "records": [
+      "L57"
+    ]
+  },
+  "TestL59L48TheHostRunsItsOwnStepsAndTestsAndLeavesOutAnotherSystems": {
+    "group": "G02",
+    "polarity": "positive",
+    "records": [
+      "L59",
+      "L48"
+    ]
+  },
+  "TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns": {
+    "group": "D05",
+    "polarity": "positive",
+    "records": [
+      "L67",
+      "L71"
+    ]
+  },
+  "TestL69TheQueueTakesEveryRequestWhileTheDeadlineHoldsAndRefusesOnlyWhenItCannot": {
+    "group": "E02",
+    "polarity": "positive",
+    "records": [
+      "L69"
+    ]
+  },
+  "TestL6L82L103AnInvalidRequestIsRefusedBeforeAnyWorkAndAValidOneIsNotWidened": {
+    "group": "B05",
+    "polarity": "negative",
+    "records": [
+      "L6",
+      "L82",
+      "L103"
+    ]
+  },
+  "TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane": {
+    "group": "E04",
+    "polarity": "positive",
+    "records": [
+      "L74"
+    ]
+  },
+  "TestL75L122ASecondCommitQueuesBehindARunningJobAndRunsOnceAfterItWhateverIsCheckedMeanwhile": {
+    "group": "E02",
+    "polarity": "positive",
+    "records": [
+      "L75",
+      "L122"
+    ]
+  },
+  "TestL7L91PreflightRunsOnceOutsideTheCompileLaneAndAFailureSubmitsNoBuild": {
+    "group": "C01",
+    "polarity": "positive",
+    "records": [
+      "L7",
+      "L91"
+    ]
+  },
+  "TestL81EachCacheEntryNamesItsRepositoryOwnerAndKeyBeforeAnInvalidationIsAttributed": {
     "group": "D03",
+    "polarity": "positive",
     "records": [
-      "L152"
-    ],
-    "polarity": "negative"
+      "L81"
+    ]
   },
-  "TestL160ALinkerChangedInTheMachinesCargoConfigurationVoidsAWarmResultButTheGatesOwnBlockDoesNot": {
-    "group": "D03",
+  "TestL82AFolderWithSpacesInItsNameIsReadUnchangedByChecksAndSteps": {
+    "group": "B05",
+    "polarity": "positive",
     "records": [
-      "L160"
-    ],
-    "polarity": "negative"
+      "L82"
+    ]
   },
-  "TestL177ARequestsSetupAndQueueTimeCountAgainstItsOneHorizon": {
+  "TestL86QAReusesWhatDevCompiledAndItsTestsConsumeTheDeclaredBinary": {
+    "group": "D05",
+    "polarity": "positive",
+    "records": [
+      "L86"
+    ]
+  },
+  "TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand": {
+    "group": "G02",
+    "polarity": "negative",
+    "records": [
+      "L90",
+      "L97"
+    ]
+  },
+  "TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself": {
+    "group": "D04",
+    "polarity": "positive",
+    "records": [
+      "L94"
+    ]
+  },
+  "TestL96AJobQueuedBehindAHeldJobIsNotStoppedByTheWaitButEndsAtItsOwnDeadline": {
     "group": "E05",
+    "polarity": "negative",
     "records": [
-      "L177"
-    ],
-    "polarity": "positive"
+      "L96"
+    ]
   },
-  "TestL179AnAcceptedJobIDIsNeverUnknownThroughEveryHandoff": {
+  "TestL98L124ACancelledRunLeavesOneDurableResultAndFreesTheLaneForTheNextJob": {
+    "group": "F03",
+    "polarity": "negative",
+    "records": [
+      "L98",
+      "L124"
+    ]
+  },
+  "TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo": {
     "group": "F02",
+    "polarity": "positive",
+    "records": [
+      "L112",
+      "L114"
+    ]
+  },
+  "TestLetGoGateWaitAnswersOnlyWhenTheRunnerHasLetGo": {
+    "group": "F02",
+    "polarity": "negative",
+    "records": [
+      "L112",
+      "L114"
+    ]
+  },
+  "TestOwnershipDescendantKilledWhenStepEnds": {
+    "group": "F04",
+    "polarity": "positive",
+    "records": [
+      "L27",
+      "L172"
+    ]
+  },
+  "TestOwnershipKilledRunnerRecoveredAndNextJobRuns": {
+    "group": "F04",
+    "polarity": "negative",
+    "records": [
+      "L38",
+      "L117"
+    ]
+  },
+  "TestQueueObserverDetectsMissingPersistence": {
+    "group": "F02",
+    "polarity": "negative",
     "records": [
       "L179"
-    ],
-    "polarity": "positive"
+    ]
   },
-  "TestL191AWorkflowIsStartedOnlyWithNativeJobLimitsAndItsCriticalPathIsRecordedWithNoSecondWatcher": {
-    "group": "I01",
-    "records": [
-      "L191"
-    ],
-    "polarity": "positive"
-  },
-  "TestL183TheReviewedBuildScriptIsAcceptedByItsExactBytesAndOneByteMoreIsRefused": {
-    "group": "C03",
-    "records": [
-      "L183"
-    ],
-    "polarity": "positive"
-  },
-  "TestL148ADeadRunnersStepGroupIsEndedOnlyWhileItIsStillTheGatesOwn": {
+  "TestRecoveryAKilledRunnerIsCleanedUpAndTheNextJobRuns": {
     "group": "F03",
+    "polarity": "positive",
     "records": [
-      "L148"
-    ],
-    "polarity": "negative"
+      "L98",
+      "L117"
+    ]
   },
-  "TestL165ACompileIntoAFolderNotMadeYetBelowAnAliasIsLetThroughInsideTheRootAndRefusedOutsideIt": {
-    "group": "C04",
+  "TestStandInOnePassLintsWhileItCompiles": {
+    "group": "G03",
+    "polarity": "positive",
     "records": [
-      "L165"
-    ],
-    "polarity": "negative"
+      "L57",
+      "L71",
+      "L90",
+      "L97"
+    ]
   }
 }

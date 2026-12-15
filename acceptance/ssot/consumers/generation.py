@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 # Commits are local to the disposable test repo. The real planner discovers
@@ -126,6 +127,7 @@ def journey_generation(r):
 
 
 BINDING = Path(__file__).with_name("required-suites.binding.json")
+PUBLISH_ROUTE = "RK-PUBLISH-ROUTE-P"
 REQUIRED = (
     "test:rust:desktop-app-template/qa-e2e:rightapp-qa-e2e",
     "test:rust:e2e-app:rke2e-engine",
@@ -170,7 +172,96 @@ def case_definitions():
             row.update(requires_valid_baseline=True, paired_positive="SEAM-04-valid-verifier",
                        expected_refusal=_refusal(MUTATIONS[cid]))
         rows.append(row)
+    rows.append(dict(
+        id=PUBLISH_ROUTE, group_id="B02", family_id="T8", polarity="positive",
+        title="Publish-route checks consume the qualified step list for this commit",
+        setup="RightKit checkout, its frozen publish-route dependencies and Rust toolchain.",
+        action="Run publish-preflight on Linux and the affected npm gate assertions on Windows and macOS.",
+        expected="The root-plan checks execute with both required QA identities and refuse a standalone omission.",
+        oracle="Exact commit/tree in the child test evidence, named passing assertions, no skips, successful process exit.",
+        execution_kind="real-consumer", required_for_current_delivery=True,
+        implementation=dict(status="implemented", file="consumers/generation.py", function="journey_seam",
+                            test_ids=[PUBLISH_ROUTE]),
+        platforms=["linux", "windows", "macos"], qualified_platforms=[],
+        qualification_limit="The Linux publish contract and native gate check assertions do not upload packages.",
+    ))
     return rows
+
+
+ROUTE_ASSERTIONS = (
+    "publish route retains installed QA in the qualification plan",
+    "every check's key holds the tools",
+    "on this repository a change to the version feed alone",
+    "on this repository every type check names",
+    "on this repository each per-file rule reads",
+    "on this repository every crate listing names",
+)
+PIN_ASSERTIONS = (
+    "both hosted door proofs check out the launcher's gate and pin its matching standard",
+    "candidate admission builds from the exact RustRight revision reported by the gate",
+    "GC-T25: no workflow starts on a push or pull request and every gate build carries main.commit",
+    "generated workflow, launcher, producer, compiled binaries and consumers share one pin",
+)
+
+
+def _route_evidence(text, source, linux):
+    """An all-green parent process without the exact assertions is insufficient."""
+    missing = []
+    matched = re.findall(r"^(?:# )?rightkit-qualification-plan (\{.*\})$", text, re.MULTILINE)
+    try:
+        observed = json.loads(matched[0]) if len(matched) == 1 else None
+    except ValueError:
+        observed = None
+    if observed != {
+            "source": source, "stages": list(REQUIRED), "standaloneRefused": True}:
+        missing.append("exact source, installed suite identities and standalone refusal")
+    lines = text.splitlines()
+    passes = [line for line in lines if re.match(r"^(?:✔ |ok \d+ - )", line)
+              and "# SKIP" not in line and "# TODO" not in line]
+    for name in ROUTE_ASSERTIONS + (PIN_ASSERTIONS if linux else ()):
+        if sum(name in line for line in passes) != 1:
+            missing.append(name)
+    if linux:
+        for line in ("publish-preflight: node scripts/ci/workflow-contract.mjs .github/workflows/publish.yml",
+                     "publish-preflight: node scripts/ci/reviewed-workflow-contract.mjs",
+                     "publish-preflight: rustup toolchain install",
+                     "publish-preflight: node --test packages/release/*.test.mjs packages/release/gate/*.test.mjs",
+                     "publish-preflight: node --test packages/ci/*.test.mjs",
+                     "publish-preflight: node --test scripts/ci/*.test.mjs",
+                     "publish-preflight: the publish route's own contract passes"):
+            if lines.count(line) != 1:
+                missing.append(line)
+    totals = re.findall(r"^(?:ℹ|#) pass (\d+)$", text, re.MULTILINE)
+    if len(totals) != (3 if linux else 1) or any(int(n) == 0 for n in totals):
+        missing.append(f"pass: {totals}")
+    for state in ("fail", "cancelled", "skipped", "todo"):
+        counts = re.findall(r"^(?:ℹ|#) " + state + r" (\d+)$", text, re.MULTILINE)
+        if counts != ["0"] * (3 if linux else 1):
+            missing.append(f"{state}: {counts}")
+    return missing
+
+
+def _publish_route(r, source):
+    linux = sys.platform.startswith("linux")
+    if linux:
+        if not r.native:
+            r.block(PUBLISH_ROUTE, "Use --native for the Linux publish-preflight job, including Rustup")
+            return
+        command = [sys.executable, Path(__file__).with_name("publish_route.py")]
+    else:
+        # RightKit schedules the full publish-route job on Linux. Its native
+        # npm-qa jobs exercise the same release tests on other hosts.
+        names = "|".join(re.escape(name) for name in ROUTE_ASSERTIONS)
+        command = ["node", "--test", "--test-reporter=tap", "--test-name-pattern=" + names,
+                   "packages/release/gate/check-reads.test.mjs"]
+    run = r.run(command, cwd=r.root, env={"NO_COLOR": "1"}, timeout=1260)
+    problems = _route_evidence(run.stdout, source, linux)
+    head = r.run(["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=r.root)
+    status = r.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=r.root)
+    if head.returncode or status.returncode or status.stdout or head.stdout.splitlines() != [source["commit"], source["tree"]]:
+        problems.append("RightKit source changed during publish checks")
+    r.check(PUBLISH_ROUTE, run.returncode == 0 and not problems,
+            f"exit={run.returncode}, source={source}, required QA={REQUIRED}, problems={problems}")
 
 
 def _steps(r, action, plan=None):
@@ -305,3 +396,5 @@ def journey_seam(r):
         r.check(cid, caught, f"Stage count {len(doc['stages'])} -> {len(stages)}, "
                 f"sha256={hashlib.sha256(data).hexdigest()}, exit={p.returncode}, diagnostic={reason}")
         r.rows[cid].update(baseline_passed=True, expected_refusal=_refusal(suite), observed_refusal=reason)
+    if PUBLISH_ROUTE in r.cases:
+        _publish_route(r, doc["source"])
