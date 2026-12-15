@@ -267,8 +267,13 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 	var pkg struct {
 		Scripts map[string]string `json:"scripts"`
 	}
-	if json.Unmarshal([]byte(f.read(path.Join(fe, "package.json"))), &pkg) == nil && pkg.Scripts["build"] != "" {
-		build = "pnpm " + flag + "run build"
+	if json.Unmarshal([]byte(f.read(path.Join(fe, "package.json"))), &pkg) == nil {
+		if sb := strings.TrimSpace(pkg.Scripts["build"]); sb != "" &&
+			!strings.Contains(sb, "rightkit-host-gate") &&
+			!strings.Contains(sb, "rightkit-gate") &&
+			!strings.HasPrefix(sb, "gate ") {
+			build = "pnpm " + flag + "run build"
+		}
 	}
 	skip := func(name string) bool {
 		switch name {

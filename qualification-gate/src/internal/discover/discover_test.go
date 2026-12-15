@@ -520,3 +520,24 @@ func TestNoToolIsStarted(t *testing.T) {
 		}
 	}
 }
+
+func TestTauriSkipsGateWrapperBuildScript(t *testing.T) {
+	for _, script := range []string{"rightkit-host-gate --to compile", "rightkit-gate --to compile", "gate run --to build"} {
+		doc, _, found := run(t, kv(
+			"apps/desk/src-tauri/Cargo.toml", pkg,
+			"apps/desk/src-tauri/Cargo.lock", "\n",
+			"apps/desk/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
+			"apps/desk/package.json", `{"scripts":{"build":"`+script+`"}}`,
+			"apps/desk/pnpm-lock.yaml", "lockfileVersion: '9.0'\n",
+			"apps/desk/index.html", "<!doctype html>\n",
+			"apps/desk/src/main.ts", "export {};\n"))
+		if !found {
+			t.Fatalf("%q: not found", script)
+		}
+		setup := workspace(t, doc, "apps-desk")["setup"].([]any)
+		cmd := setup[1].(map[string]any)["cmd"].(string)
+		if cmd != "pnpm --dir .. exec vite build" {
+			t.Errorf("%q: setup[1].cmd = %q, want vite build (never recurse into a gate wrapper)", script, cmd)
+		}
+	}
+}
