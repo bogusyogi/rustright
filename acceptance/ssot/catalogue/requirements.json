@@ -109,9 +109,9 @@
     "total_record_rows": 292,
     "record_count_warning": "292 documentary rows are not 292 distinct bugs. The 77 annex records overlap the 215 numbered observations; semantic links do not assert one-to-one deduplication.",
     "groups": 53,
-    "cases": 688,
-    "positive_cases": 352,
-    "negative_cases": 336,
+    "cases": 701,
+    "positive_cases": 358,
+    "negative_cases": 343,
     "native_execution_claim": "This catalogue specifies tests. It contains no passing native runtime result. Bind an actual independently reviewed assertion and import exact-run evidence before claiming coverage or qualification.",
     "negative_test_semantics": "The test itself passes when the gate takes the specified safe response. Invalid requests normally must be refused; invalid cached state may instead require correct recomputation. Wrong-cause errors, missing prerequisites and zero selected tests never prove the intended negative case.",
     "journey_policy": "Use ten coverage families with dependent phases sharing warm fixtures. Reuse candidate executables and immutable caches across independent journeys. Fresh homes/hosts only where the behavior requires them; fault injection is reserved for otherwise unreproducible native boundaries.",
@@ -164,11 +164,11 @@
       },
       {
         "path": "history/run_history.py",
-        "cases": 72
+        "cases": 82
       },
       {
         "path": "history/run_go.py",
-        "cases": 101
+        "cases": 104
       },
       {
         "path": "upstream/run_upstream.py",
@@ -191,12 +191,12 @@
         "cases": 8
       }
     ],
-    "all_control_count": 688,
-    "executable_checkpoint_count": 684,
+    "all_control_count": 701,
+    "executable_checkpoint_count": 697,
     "historical_contract_design_count": 186,
     "implementation_counts": {
       "unbound": 4,
-      "implemented": 684
+      "implemented": 697
     },
     "composite_count": 182,
     "checkpoint": {
@@ -1742,6 +1742,7 @@
         "HIST-native-hidden-N",
         "GO-TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess",
         "GO-TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher",
+        "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
         "UP-TestEnforcementLeaseAuthority--build_cannot_sign_and_expired_lease_cannot_be_reused",
         "UP-TestEnforcementLeaseAuthority--copied_live_lease_cannot_escape_its_process_tree",
         "UP-TestEnforcementLeaseAuthority--no_lease_cannot_authorize_or_forward",
@@ -1770,6 +1771,7 @@
         "HIST-native-hidden-N",
         "GO-TestL38ALeaseGivenToAProcessThatEndedIsRefusedWhenItsIdNamesAnotherProcess",
         "GO-TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher",
+        "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
         "UP-TestEnforcementLeaseAuthority--build_cannot_sign_and_expired_lease_cannot_be_reused",
         "UP-TestEnforcementLeaseAuthority--copied_live_lease_cannot_escape_its_process_tree",
         "UP-TestEnforcementLeaseAuthority--no_lease_cannot_authorize_or_forward",
@@ -2989,6 +2991,8 @@
         "RUN-D04-N-native",
         "RUN-D04-P",
         "RUN-D04-P-native",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-native-mixed-P",
         "HIST-native-mixed-N",
         "GO-TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself",
@@ -3003,6 +3007,8 @@
         "RUN-D04-N-native",
         "RUN-D04-P",
         "RUN-D04-P-native",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-native-mixed-P",
         "HIST-native-mixed-N",
         "GO-TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself",
@@ -3104,6 +3110,7 @@
         "HIST-native-shared-N",
         "HIST-native-variant-P",
         "HIST-native-variant-N",
+        "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
         "GO-TestL131PackageVerificationDoesNotCompileAgainWhatTheBuildCompiled",
         "GO-TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns",
         "GO-TestL86QAReusesWhatDevCompiledAndItsTestsConsumeTheDeclaredBinary",
@@ -3118,6 +3125,7 @@
         "HIST-native-shared-N",
         "HIST-native-variant-P",
         "HIST-native-variant-N",
+        "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
         "GO-TestL131PackageVerificationDoesNotCompileAgainWhatTheBuildCompiled",
         "GO-TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns",
         "GO-TestL86QAReusesWhatDevCompiledAndItsTestsConsumeTheDeclaredBinary",
@@ -3482,6 +3490,8 @@
       "executable_variant_case_ids": [
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "GO-TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner",
         "GO-TestL112ManyCallsOnOneBuildFolderCompileOneAtATimeAndTheWaitIsAccounted",
         "GO-TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime"
@@ -3491,6 +3501,8 @@
         "G-E01-N",
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "GO-TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner",
         "GO-TestL112ManyCallsOnOneBuildFolderCompileOneAtATimeAndTheWaitIsAccounted",
         "GO-TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime"
@@ -3671,6 +3683,9 @@
       "executable_variant_case_ids": [
         "RUN-E03-N-go-lock",
         "RUN-E03-P-go-lock",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
+        "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
         "UP-TestGoQAIndependentAfterClassA--go-failure-has-real-failure-status-and-readable-log",
         "UP-TestGoQAIndependentAfterClassA--go-finishes-without-the-occupied-build-lane",
@@ -3681,6 +3696,9 @@
         "G-E03-N",
         "RUN-E03-N-go-lock",
         "RUN-E03-P-go-lock",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
+        "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
         "UP-TestGoQAIndependentAfterClassA--go-failure-has-real-failure-status-and-readable-log",
         "UP-TestGoQAIndependentAfterClassA--go-finishes-without-the-occupied-build-lane",
@@ -4479,6 +4497,10 @@
         "RUN-G02-P",
         "TARGET-PLAN-missing-required-outcome-P",
         "TARGET-PLAN-missing-required-outcome-N",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "GO-TestL59L48TheHostRunsItsOwnStepsAndTestsAndLeavesOutAnotherSystems",
@@ -4496,6 +4518,10 @@
         "RUN-G02-P",
         "TARGET-PLAN-missing-required-outcome-P",
         "TARGET-PLAN-missing-required-outcome-N",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "GO-TestL59L48TheHostRunsItsOwnStepsAndTestsAndLeavesOutAnotherSystems",
@@ -10178,6 +10204,8 @@
         "G-J02-N",
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "HIST-native-shared-P",
         "HIST-native-shared-N",
         "GO-TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime",
@@ -10385,6 +10413,8 @@
       "related_executable_case_ids": [
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "HIST-native-shared-P",
         "HIST-native-shared-N",
         "GO-TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime",
@@ -10852,6 +10882,8 @@
         "G-J02-N",
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "GO-TestOwnershipDescendantKilledWhenStepEnds",
         "GO-TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
@@ -11016,6 +11048,8 @@
       "related_executable_case_ids": [
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "GO-TestOwnershipDescendantKilledWhenStepEnds",
         "GO-TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
@@ -12801,6 +12835,7 @@
         "RUN-C01-N",
         "RUN-C01-P",
         "GO-TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids",
+        "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
         "UP-TestEnforcementFloorAdmissionAndTamper--changed_pinned_policy_refuses_even_with_warm_results",
         "UP-TestEnforcementFloorAdmissionAndTamper--changed_pinned_policy_restored_without_rebuilding",
         "UP-TestEnforcementFloorAdmissionAndTamper--changed_pinned_program_refuses_even_with_warm_results",
@@ -13006,6 +13041,7 @@
         "RUN-C01-N",
         "RUN-C01-P",
         "GO-TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids",
+        "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
         "UP-TestEnforcementFloorAdmissionAndTamper--changed_pinned_policy_refuses_even_with_warm_results",
         "UP-TestEnforcementFloorAdmissionAndTamper--changed_pinned_policy_restored_without_rebuilding",
         "UP-TestEnforcementFloorAdmissionAndTamper--changed_pinned_program_refuses_even_with_warm_results",
@@ -15438,6 +15474,10 @@
         "RUN-H02-P-skipped-go",
         "TARGET-RELEASE-skipped-outcome-P",
         "TARGET-RELEASE-skipped-outcome-N",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "HIST-go-skip-P",
@@ -15625,6 +15665,10 @@
         "RUN-H02-P-skipped-go",
         "TARGET-RELEASE-skipped-outcome-P",
         "TARGET-RELEASE-skipped-outcome-N",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "HIST-go-skip-P",
@@ -18528,6 +18572,11 @@
         "RUN-E03-P-go-lock",
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
+        "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
         "UP-TestGoQAIndependentAfterClassA--go-failure-has-real-failure-status-and-readable-log",
         "UP-TestGoQAIndependentAfterClassA--go-finishes-without-the-occupied-build-lane",
@@ -18716,6 +18765,11 @@
         "RUN-E03-P-go-lock",
         "RUN-E01-P-broker",
         "RUN-E01-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
+        "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
         "UP-TestGoQAIndependentAfterClassA--go-failure-has-real-failure-status-and-readable-log",
         "UP-TestGoQAIndependentAfterClassA--go-finishes-without-the-occupied-build-lane",
@@ -20054,8 +20108,11 @@
         "RUN-E02-N-broker",
         "TRANSPORT-busy-lane-P",
         "TRANSPORT-busy-lane-N",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
         "HIST-queue-three-P",
         "HIST-queue-three-N",
+        "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
         "GO-TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
         "UP-TestGoQAIndependentAfterClassA--go-failure-has-real-failure-status-and-readable-log",
@@ -20238,8 +20295,11 @@
         "RUN-E02-N-broker",
         "TRANSPORT-busy-lane-P",
         "TRANSPORT-busy-lane-N",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
         "HIST-queue-three-P",
         "HIST-queue-three-N",
+        "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
         "GO-TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane",
         "UP-TestGoQAIndependentAfterClassA--class-a-failure-prevents-go",
         "UP-TestGoQAIndependentAfterClassA--go-failure-has-real-failure-status-and-readable-log",
@@ -23025,6 +23085,8 @@
         "POL-S7-N",
         "RUN-G02-N",
         "RUN-G02-P",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "HIST-native-doctest-P",
@@ -23231,6 +23293,8 @@
         "POL-S7-N",
         "RUN-G02-N",
         "RUN-G02-P",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "HIST-native-doctest-P",
@@ -27513,6 +27577,8 @@
         "RUN-E01-N-broker",
         "RUN-E02-P-broker",
         "RUN-E02-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "HIST-timeline-P",
         "HIST-timeline-N",
         "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
@@ -27692,6 +27758,8 @@
         "RUN-E01-N-broker",
         "RUN-E02-P-broker",
         "RUN-E02-N-broker",
+        "HIST-native-lease-P",
+        "HIST-native-lease-N",
         "HIST-timeline-P",
         "HIST-timeline-N",
         "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
@@ -28881,6 +28949,8 @@
         "RUN-D04-P-native",
         "RUN-H03-N",
         "RUN-H03-P",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-native-mixed-P",
         "HIST-native-mixed-N",
         "UP-TestCommittedSourceAndClassA--execute-and-verify-artifacts",
@@ -29077,6 +29147,8 @@
         "RUN-D04-P-native",
         "RUN-H03-N",
         "RUN-H03-P",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-native-mixed-P",
         "HIST-native-mixed-N",
         "UP-TestCommittedSourceAndClassA--execute-and-verify-artifacts",
@@ -30995,6 +31067,7 @@
         "HIST-native-shared-N",
         "HIST-native-variant-P",
         "HIST-native-variant-N",
+        "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
         "UP-TestNativeCargo--frontend",
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress"
@@ -31182,6 +31255,7 @@
         "HIST-native-shared-N",
         "HIST-native-variant-P",
         "HIST-native-variant-N",
+        "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
         "UP-TestNativeCargo--frontend",
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress"
@@ -33389,6 +33463,8 @@
         "RUN-E03-P-go-lock",
         "RUN-G02-N",
         "RUN-G02-P",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
         "HIST-cgo-child-P",
         "HIST-cgo-child-N",
         "HIST-native-hidden-P",
@@ -33675,6 +33751,8 @@
         "RUN-E03-P-go-lock",
         "RUN-G02-N",
         "RUN-G02-P",
+        "HIST-native-held-P",
+        "HIST-native-held-N",
         "HIST-cgo-child-P",
         "HIST-cgo-child-N",
         "HIST-native-hidden-P",
@@ -37535,6 +37613,8 @@
         "RUN-D04-P-native",
         "TARGET-PLAN-unknown-input-P",
         "TARGET-PLAN-unknown-input-N",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-native-mixed-P",
         "HIST-native-mixed-N",
         "HIST-native-embedded-P",
@@ -37759,6 +37839,8 @@
         "RUN-D04-P-native",
         "TARGET-PLAN-unknown-input-P",
         "TARGET-PLAN-unknown-input-N",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-native-mixed-P",
         "HIST-native-mixed-N",
         "HIST-native-embedded-P",
@@ -42044,6 +42126,8 @@
         "TARGET-PLAN-output-collision-N",
         "TARGET-RELEASE-same-size-tamper-P",
         "TARGET-RELEASE-same-size-tamper-N",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-producer-seal-P",
         "HIST-producer-seal-N",
         "UP-TestCommittedSourceAndClassA--execute-and-verify-artifacts",
@@ -42293,6 +42377,8 @@
         "TARGET-PLAN-output-collision-N",
         "TARGET-RELEASE-same-size-tamper-P",
         "TARGET-RELEASE-same-size-tamper-N",
+        "HIST-staged-repair-P",
+        "HIST-staged-repair-N",
         "HIST-producer-seal-P",
         "HIST-producer-seal-N",
         "UP-TestCommittedSourceAndClassA--execute-and-verify-artifacts",
@@ -44756,6 +44842,10 @@
         "TARGET-RELEASE-pending-outcome-N",
         "TARGET-RELEASE-skipped-outcome-P",
         "TARGET-RELEASE-skipped-outcome-N",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-skip-P",
         "HIST-go-skip-N",
         "HIST-go-fail-P",
@@ -45010,6 +45100,10 @@
         "TARGET-RELEASE-pending-outcome-N",
         "TARGET-RELEASE-skipped-outcome-P",
         "TARGET-RELEASE-skipped-outcome-N",
+        "HIST-node-suites-P",
+        "HIST-node-suites-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-skip-P",
         "HIST-go-skip-N",
         "HIST-go-fail-P",
@@ -47882,6 +47976,8 @@
         "TARGET-RELEASE-output-free-failure-N",
         "TRANSPORT-local-ci-P",
         "TRANSPORT-local-ci-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "HIST-go-skip-P",
@@ -48168,6 +48264,8 @@
         "TARGET-RELEASE-output-free-failure-N",
         "TRANSPORT-local-ci-P",
         "TRANSPORT-local-ci-N",
+        "HIST-go-vet-only-P",
+        "HIST-go-vet-only-N",
         "HIST-go-zero-P",
         "HIST-go-zero-N",
         "HIST-go-skip-P",
@@ -53655,6 +53753,7 @@
         "POL-W1-N",
         "POL-C2-P",
         "POL-C2-N",
+        "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
         "UP-TestEnforcementLeaseAuthority--build_cannot_sign_and_expired_lease_cannot_be_reused",
         "UP-TestEnforcementLeaseAuthority--copied_live_lease_cannot_escape_its_process_tree",
         "UP-TestEnforcementLeaseAuthority--no_lease_cannot_authorize_or_forward",
@@ -53733,6 +53832,7 @@
         "POL-W1-N",
         "POL-C2-P",
         "POL-C2-N",
+        "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
         "UP-TestEnforcementLeaseAuthority--build_cannot_sign_and_expired_lease_cannot_be_reused",
         "UP-TestEnforcementLeaseAuthority--copied_live_lease_cannot_escape_its_process_tree",
         "UP-TestEnforcementLeaseAuthority--no_lease_cannot_authorize_or_forward",
@@ -54868,6 +54968,7 @@
         "POL-B1-N",
         "RUN-D02-N",
         "RUN-D02-P",
+        "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
         "UP-TestNativeCargo--frontend",
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress",
@@ -54947,6 +55048,7 @@
         "POL-B1-N",
         "RUN-D02-N",
         "RUN-D02-P",
+        "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
         "UP-TestNativeCargo--frontend",
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress",
@@ -62031,7 +62133,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "HIST-native-hidden-N"
+          "HIST-native-hidden-N",
+          "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -62066,7 +62169,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
-        "HIST-native-hidden-N"
+        "HIST-native-hidden-N",
+        "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone"
       ],
       "checkpoint_status": "unbound"
     },
@@ -63746,7 +63850,8 @@
         "test_ids": [
           "GO-TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns",
           "HIST-native-embedded-N",
-          "UP-TestNativeCargo--frontend"
+          "UP-TestNativeCargo--frontend",
+          "HIST-staged-repair-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -63783,7 +63888,8 @@
       "assertion_ids": [
         "GO-TestL67L71CompatiblePlansAskedTogetherCompileEachUnitOnceAndTakeTurns",
         "HIST-native-embedded-N",
-        "UP-TestNativeCargo--frontend"
+        "UP-TestNativeCargo--frontend",
+        "HIST-staged-repair-P"
       ],
       "checkpoint_status": "unbound"
     },
@@ -63822,7 +63928,8 @@
         "function": "evaluate",
         "test_ids": [
           "HIST-producer-seal-N",
-          "RUN-D02-N"
+          "RUN-D02-N",
+          "HIST-staged-repair-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -63858,7 +63965,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "HIST-producer-seal-N",
-        "RUN-D02-N"
+        "RUN-D02-N",
+        "HIST-staged-repair-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -63975,7 +64083,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "HIST-native-variant-N"
+          "HIST-native-variant-N",
+          "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -64010,7 +64119,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
-        "HIST-native-variant-N"
+        "HIST-native-variant-N",
+        "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder"
       ],
       "checkpoint_status": "unbound"
     },
@@ -64514,6 +64624,11 @@
         "GO-TestL74ChecksAndPreflightAnswerWhileACompileHoldsTheLane",
         "RUN-E03-P-go-lock"
       ],
+      "host_assertion_ids": {
+        "linux": [
+          "HIST-native-lease-P"
+        ]
+      },
       "checkpoint_status": "unbound"
     },
     {
@@ -64588,6 +64703,12 @@
         "GO-TestL24TwoGatesOnOneHostNeverCompileAtTheSameTime",
         "RUN-E01-N-broker"
       ],
+      "host_assertion_ids": {
+        "linux": [
+          "HIST-native-lease-P",
+          "HIST-native-lease-N"
+        ]
+      },
       "checkpoint_status": "unbound"
     },
     {
@@ -64768,6 +64889,7 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
+          "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
           "UP-TestRecoveryCancellationQueueProgressAndRestart--tests_release_compile_lane_and_receive_budgeted_threads"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
@@ -64803,8 +64925,14 @@
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
       "assertion_ids": [
+        "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--tests_release_compile_lane_and_receive_budgeted_threads"
       ],
+      "host_assertion_ids": {
+        "linux": [
+          "HIST-native-held-P"
+        ]
+      },
       "checkpoint_status": "unbound"
     },
     {
@@ -64878,6 +65006,12 @@
       "assertion_ids": [
         "HIST-native-hidden-N"
       ],
+      "host_assertion_ids": {
+        "linux": [
+          "HIST-native-held-P",
+          "HIST-native-held-N"
+        ]
+      },
       "checkpoint_status": "unbound"
     },
     {
@@ -65972,7 +66106,9 @@
         "test_ids": [
           "HIST-go-skip-P",
           "HIST-native-doctest-P",
-          "RK-OUTPUT-FREE-REPAIR-P"
+          "RK-OUTPUT-FREE-REPAIR-P",
+          "HIST-go-vet-only-P",
+          "HIST-node-suites-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -66009,7 +66145,9 @@
       "assertion_ids": [
         "HIST-go-skip-P",
         "HIST-native-doctest-P",
-        "RK-OUTPUT-FREE-REPAIR-P"
+        "RK-OUTPUT-FREE-REPAIR-P",
+        "HIST-go-vet-only-P",
+        "HIST-node-suites-P"
       ],
       "checkpoint_status": "unbound"
     },
@@ -66048,7 +66186,10 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "HIST-go-zero-N"
+          "HIST-go-zero-N",
+          "HIST-go-skip-N",
+          "HIST-go-vet-only-N",
+          "HIST-node-suites-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -66083,7 +66224,10 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
-        "HIST-go-zero-N"
+        "HIST-go-zero-N",
+        "HIST-go-skip-N",
+        "HIST-go-vet-only-N",
+        "HIST-node-suites-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -66509,7 +66653,9 @@
         "function": "evaluate",
         "test_ids": [
           "RK-OUTPUT-FREE-FAIL-N",
-          "RUN-H02-N"
+          "RUN-H02-N",
+          "HIST-node-suites-N",
+          "HIST-go-vet-only-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -66545,7 +66691,9 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-OUTPUT-FREE-FAIL-N",
-        "RUN-H02-N"
+        "RUN-H02-N",
+        "HIST-node-suites-N",
+        "HIST-go-vet-only-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -69915,7 +70063,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "RK-GO-PRODUCT-P"
+          "RK-GO-PRODUCT-P",
+          "HIST-go-vet-only-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -69950,7 +70099,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
       "assertion_ids": [
-        "RK-GO-PRODUCT-P"
+        "RK-GO-PRODUCT-P",
+        "HIST-go-vet-only-P"
       ],
       "checkpoint_status": "unbound"
     },
@@ -69982,7 +70132,8 @@
         "file": "catalogue/bindings.py",
         "function": "evaluate",
         "test_ids": [
-          "RK-GO-PRODUCT-N"
+          "RK-GO-PRODUCT-N",
+          "HIST-go-vet-only-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -70017,7 +70168,8 @@
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
-        "RK-GO-PRODUCT-N"
+        "RK-GO-PRODUCT-N",
+        "HIST-go-vet-only-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -70182,7 +70334,8 @@
         "function": "evaluate",
         "test_ids": [
           "RK-ADMIT-P",
-          "HIST-producer-seal-P"
+          "HIST-producer-seal-P",
+          "HIST-staged-repair-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -70218,7 +70371,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-ADMIT-P",
-        "HIST-producer-seal-P"
+        "HIST-producer-seal-P",
+        "HIST-staged-repair-P"
       ],
       "checkpoint_status": "unbound"
     },
@@ -70251,7 +70405,8 @@
         "function": "evaluate",
         "test_ids": [
           "RK-ARCHIVE-TAMPER-N",
-          "HIST-producer-seal-N"
+          "HIST-producer-seal-N",
+          "HIST-staged-repair-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -70287,7 +70442,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-ARCHIVE-TAMPER-N",
-        "HIST-producer-seal-N"
+        "HIST-producer-seal-N",
+        "HIST-staged-repair-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -70855,7 +71011,8 @@
         "function": "evaluate",
         "test_ids": [
           "RK-OUTPUT-FREE-REPAIR-P",
-          "HIST-go-skip-P"
+          "HIST-go-skip-P",
+          "HIST-node-suites-P"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -70891,7 +71048,8 @@
       "fault_mode": "valid_control",
       "assertion_ids": [
         "RK-OUTPUT-FREE-REPAIR-P",
-        "HIST-go-skip-P"
+        "HIST-go-skip-P",
+        "HIST-node-suites-P"
       ],
       "checkpoint_status": "unbound"
     },
@@ -70923,7 +71081,8 @@
         "function": "evaluate",
         "test_ids": [
           "RK-OUTPUT-FREE-SKIP-N",
-          "HIST-go-skip-N"
+          "HIST-go-skip-N",
+          "HIST-node-suites-N"
         ],
         "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
@@ -70959,7 +71118,8 @@
       "fault_mode": "input_or_state_fault",
       "assertion_ids": [
         "RK-OUTPUT-FREE-SKIP-N",
-        "HIST-go-skip-N"
+        "HIST-go-skip-N",
+        "HIST-node-suites-N"
       ],
       "checkpoint_status": "unbound"
     },
@@ -80398,6 +80558,360 @@
       "checkpoint_status": "implemented"
     },
     {
+      "id": "HIST-node-suites-P",
+      "group_id": "G02",
+      "polarity": "positive",
+      "title": "Require every real Node invocation to pass in preflight and test steps, even in chained commands, and reject empty, skipped, TODO and missing suites — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run node_outcome_journey node-suites positive through actual current gate CLI.",
+      "expected": "Require every real Node invocation to pass in preflight and test steps, even in chained commands, and reject empty, skipped, TODO and missing suites",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L48",
+        "L90",
+        "L188"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "node_outcome_journey",
+        "test_ids": [
+          "HIST-node-suites-P"
+        ]
+      },
+      "paired_case_id": "HIST-node-suites-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-node-suites-N",
+      "group_id": "G02",
+      "polarity": "negative",
+      "title": "Require every real Node invocation to pass in preflight and test steps, even in chained commands, and reject empty, skipped, TODO and missing suites — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run node_outcome_journey node-suites negative through actual current gate CLI.",
+      "expected": "Require every real Node invocation to pass in preflight and test steps, even in chained commands, and reject empty, skipped, TODO and missing suites",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L48",
+        "L90",
+        "L188"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "node_outcome_journey",
+        "test_ids": [
+          "HIST-node-suites-N"
+        ]
+      },
+      "paired_case_id": "HIST-node-suites-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-go-vet-only-P",
+      "group_id": "G02",
+      "polarity": "positive",
+      "title": "Refuse a vet-only product in plan, compile and storage, observe the failing application test against identical source and verify repair — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run go_outcome_journey go-vet-only positive through actual current gate CLI.",
+      "expected": "Refuse a vet-only product in plan, compile and storage, observe the failing application test against identical source and verify repair",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L48",
+        "L188",
+        "L201"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "go_outcome_journey",
+        "test_ids": [
+          "HIST-go-vet-only-P"
+        ]
+      },
+      "paired_case_id": "HIST-go-vet-only-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-go-vet-only-N",
+      "group_id": "G02",
+      "polarity": "negative",
+      "title": "Refuse a vet-only product in plan, compile and storage, observe the failing application test against identical source and verify repair — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run go_outcome_journey go-vet-only negative through actual current gate CLI.",
+      "expected": "Refuse a vet-only product in plan, compile and storage, observe the failing application test against identical source and verify repair",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L48",
+        "L188",
+        "L201"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "go_outcome_journey",
+        "test_ids": [
+          "HIST-go-vet-only-N"
+        ]
+      },
+      "paired_case_id": "HIST-go-vet-only-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-staged-repair-P",
+      "group_id": "D04",
+      "polarity": "positive",
+      "title": "Detect equal-size and equal-time stored tampering, rerun the affected producer and real Go consumer, and preserve an unrelated producer — positive",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run staged_repair_journey staged-repair positive through actual current gate CLI.",
+      "expected": "Detect equal-size and equal-time stored tampering, rerun the affected producer and real Go consumer, and preserve an unrelated producer",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L118",
+        "L157",
+        "L176"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "staged_repair_journey",
+        "test_ids": [
+          "HIST-staged-repair-P"
+        ]
+      },
+      "paired_case_id": "HIST-staged-repair-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T3",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-staged-repair-N",
+      "group_id": "D04",
+      "polarity": "negative",
+      "title": "Detect equal-size and equal-time stored tampering, rerun the affected producer and real Go consumer, and preserve an unrelated producer — negative",
+      "setup": "One warm reusable repository/home per journey; exact committed inputs and independent process ledger.",
+      "action": "Run staged_repair_journey staged-repair negative through actual current gate CLI.",
+      "expected": "Detect equal-size and equal-time stored tampering, rerun the affected producer and real Go consumer, and preserve an unrelated producer",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L118",
+        "L157",
+        "L176"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "execution_kind": "engine-process-journey",
+      "scope": "real-engine-process",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "staged_repair_journey",
+        "test_ids": [
+          "HIST-staged-repair-N"
+        ]
+      },
+      "paired_case_id": "HIST-staged-repair-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T3",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-native-lease-P",
+      "group_id": "E01",
+      "polarity": "positive",
+      "title": "Observe alternate Cargo build scripts holding the same Linux kernel lock across homes and independent Go QA during contention — positive",
+      "setup": "Separate committed repositories and gate homes share one isolated Linux user cache. Observe live processes and the kernel compile lock.",
+      "action": "Run contention_journey native-lease positive through actual current gate CLI.",
+      "expected": "Observe alternate Cargo build scripts holding the same Linux kernel lock across homes and independent Go QA during contention",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L24",
+        "L27",
+        "L66",
+        "L112"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "execution_kind": "native-journey",
+      "scope": "native-compiler",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "contention_journey",
+        "test_ids": [
+          "HIST-native-lease-P"
+        ]
+      },
+      "paired_case_id": "HIST-native-lease-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-native-lease-N",
+      "group_id": "E01",
+      "polarity": "negative",
+      "title": "Observe alternate Cargo build scripts holding the same Linux kernel lock across homes and independent Go QA during contention — negative",
+      "setup": "Separate committed repositories and gate homes share one isolated Linux user cache. Observe live processes and the kernel compile lock.",
+      "action": "Run contention_journey native-lease negative through actual current gate CLI.",
+      "expected": "Observe alternate Cargo build scripts holding the same Linux kernel lock across homes and independent Go QA during contention",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L24",
+        "L27",
+        "L66",
+        "L112"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "execution_kind": "native-journey",
+      "scope": "native-compiler",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "contention_journey",
+        "test_ids": [
+          "HIST-native-lease-N"
+        ]
+      },
+      "paired_case_id": "HIST-native-lease-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-native-held-P",
+      "group_id": "E03",
+      "polarity": "positive",
+      "title": "Finish an unrelated Cargo product while a prebuilt test is held and refuse a swallowed direct Rust library compile in that test — positive",
+      "setup": "Separate committed repositories and gate homes share one isolated Linux user cache. Observe live processes and the kernel compile lock.",
+      "action": "Run contention_journey native-held positive through actual current gate CLI.",
+      "expected": "Finish an unrelated Cargo product while a prebuilt test is held and refuse a swallowed direct Rust library compile in that test",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L66",
+        "L74",
+        "L139"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "execution_kind": "native-journey",
+      "scope": "native-compiler",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "contention_journey",
+        "test_ids": [
+          "HIST-native-held-P"
+        ]
+      },
+      "paired_case_id": "HIST-native-held-N",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
+      "id": "HIST-native-held-N",
+      "group_id": "E03",
+      "polarity": "negative",
+      "title": "Finish an unrelated Cargo product while a prebuilt test is held and refuse a swallowed direct Rust library compile in that test — negative",
+      "setup": "Separate committed repositories and gate homes share one isolated Linux user cache. Observe live processes and the kernel compile lock.",
+      "action": "Run contention_journey native-held negative through actual current gate CLI.",
+      "expected": "Finish an unrelated Cargo product while a prebuilt test is held and refuse a swallowed direct Rust library compile in that test",
+      "oracle": "Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.",
+      "record_ids": [
+        "L66",
+        "L74",
+        "L139"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "execution_kind": "native-journey",
+      "scope": "native-compiler",
+      "implementation": {
+        "status": "implemented",
+        "file": "history/run_history.py",
+        "function": "contention_journey",
+        "test_ids": [
+          "HIST-native-held-N"
+        ]
+      },
+      "paired_case_id": "HIST-native-held-P",
+      "qualification_limit": "Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.",
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_history.py",
+      "related_records_are_not_full_coverage": true
+    },
+    {
       "id": "HIST-owned-child-P",
       "group_id": "F04",
       "polarity": "positive",
@@ -83008,6 +83522,40 @@
       "related_records_are_not_full_coverage": true
     },
     {
+      "id": "GO-TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
+      "group_id": "E03",
+      "record_ids": [
+        "L66",
+        "L74"
+      ],
+      "polarity": "positive",
+      "title": "TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns from lane_cargo_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns"
+        ],
+        "test_source": "qualification-gate/src/e2e/lane_cargo_test.go"
+      },
+      "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
       "id": "GO-TestLetGoGateCIAnswersOnlyWhenItsRunnerHasLetGo",
       "group_id": "F02",
       "record_ids": [
@@ -83172,6 +83720,40 @@
         "test_source": "qualification-gate/src/e2e/recovery_test.go"
       },
       "family_id": "T4",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
+      "group_id": "D05",
+      "record_ids": [
+        "L128",
+        "LR17A-4"
+      ],
+      "polarity": "negative",
+      "title": "TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder from rr01_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder"
+        ],
+        "test_source": "qualification-gate/src/e2e/rr01_test.go"
+      },
+      "family_id": "T3",
       "evidence_status": "not_run",
       "registry_source": "history/run_go.py",
       "related_records_are_not_full_coverage": true,
@@ -86321,6 +86903,40 @@
         "test_source": "qualification-gate/src/e2e/ssot_replay_b_unix_test.go"
       },
       "family_id": "T3",
+      "evidence_status": "not_run",
+      "registry_source": "history/run_go.py",
+      "related_records_are_not_full_coverage": true,
+      "qualification_limit": "Only the explicitly named assertion, not automatically every statement in its parent group."
+    },
+    {
+      "id": "GO-TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
+      "group_id": "B06",
+      "record_ids": [
+        "L36",
+        "LR10-9"
+      ],
+      "polarity": "negative",
+      "title": "TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
+      "execution_kind": "go-regression",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "setup": "Isolated Git source, home and actual candidate supplied through GATE_E2E_BINS.",
+      "action": "Execute TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone from standin_raw_test.go",
+      "expected": "All assertions in this named test complete successfully.",
+      "oracle": "Unique go test -json terminal event, no failed or skipped subtest.",
+      "implementation": {
+        "file": "history/run_go.py",
+        "function": "run",
+        "status": "implemented",
+        "test_ids": [
+          "TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone"
+        ],
+        "test_source": "qualification-gate/src/e2e/standin_raw_test.go"
+      },
+      "family_id": "T7",
       "evidence_status": "not_run",
       "registry_source": "history/run_go.py",
       "related_records_are_not_full_coverage": true,

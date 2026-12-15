@@ -1,3 +1,7 @@
+//go:build !gate_managed
+
+// This baseline runs Cargo before any gate controls it. Standalone qualification
+// runs the full test. Managed Go QA forbids ambient native compilation.
 package e2e_test
 
 import (

@@ -118,6 +118,8 @@ def main():
                 commands[lane] += ["--go", str(real_go)]
         if args.native and lane not in ("evidence","hosted"):
             commands[lane].append("--native")
+    if standard:
+        commands["history"] += ["--standard", str(standard)]
     if args.previous_source:
         commands["history"] += ["--previous-source", str(args.previous_source.resolve(strict=True))]
     commands["upstream"] += ["--source", str(pack.parents[1]), "--timeout", str(max(1, args.timeout - 60))]

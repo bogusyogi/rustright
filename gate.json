@@ -64,7 +64,7 @@
           "cmd": "go test -timeout=20m ./internal/..."
         },
         {
-          "cmd": "go test -timeout=45m ./e2e"
+          "cmd": "go test -timeout=45m -tags=gate_managed ./e2e"
         }
       ]
     },

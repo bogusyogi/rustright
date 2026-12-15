@@ -1,4 +1,12 @@
 {
+  "TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns": {
+    "group": "E03",
+    "polarity": "positive",
+    "records": [
+      "L66",
+      "L74"
+    ]
+  },
   "TestAnnexLR103ACommittedModeChangeAloneVoidsTheStepsThatReadTheFile": {
     "group": "D01",
     "polarity": "positive",
@@ -710,6 +718,14 @@
       "L179"
     ]
   },
+  "TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder": {
+    "group": "D05",
+    "polarity": "negative",
+    "records": [
+      "L128",
+      "LR17A-4"
+    ]
+  },
   "TestRecoveredJobIgnoresUnrelatedLiveProcessNamedInOldRecord": {
     "group": "F03",
     "polarity": "negative",
@@ -725,6 +741,14 @@
     "records": [
       "L98",
       "L117"
+    ]
+  },
+  "TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone": {
+    "group": "B06",
+    "polarity": "negative",
+    "records": [
+      "L36",
+      "LR10-9"
     ]
   },
   "TestStandInOnePassLintsWhileItCompiles": {

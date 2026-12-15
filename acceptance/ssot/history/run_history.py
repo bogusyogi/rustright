@@ -13,6 +13,11 @@ from harness import Run,Rig,Blocked,require,quoted,sha256,utcnow
 from packlib import suite_digest
 
 SPECS=[
+('node-suites','G02','node_outcome_journey','Require every real Node invocation to pass in preflight and test steps, even in chained commands, and reject empty, skipped, TODO and missing suites',['L48','L90','L188']),
+('go-vet-only','G02','go_outcome_journey','Refuse a vet-only product in plan, compile and storage, observe the failing application test against identical source and verify repair',['L48','L188','L201']),
+('staged-repair','D04','staged_repair_journey','Detect equal-size and equal-time stored tampering, rerun the affected producer and real Go consumer, and preserve an unrelated producer',['L118','L157','L176']),
+('native-lease','E01','contention_journey','Observe alternate Cargo build scripts holding the same Linux kernel lock across homes and independent Go QA during contention',['L24','L27','L66','L112']),
+('native-held','E03','contention_journey','Finish an unrelated Cargo product while a prebuilt test is held and refuse a swallowed direct Rust library compile in that test',['L66','L74','L139']),
 ('owned-child','F04','children_journey','Native success, failure and cancellation release only owned descendants, including an alternate shell, while an independent data owner remains live',['L50','L51','L52','L55','L59']),
 ('owner-record','F01','owner_record_journey','An unreadable process record cannot hide a live owner or admit a duplicate and a genuine successor still completes',['LR10-4','LR17A-3']),
 ('observation','F01','observation_journey','One failed process observation retains the live owner and permits a genuine successor after recovery',['LR10-4','LR17A-3']),
@@ -58,6 +63,8 @@ def case_definitions():
    cid='HIST-'+key+'-'+suffix
    rows.append({'id':cid,'group_id':group,'polarity':pol,'title':title+' — '+pol,'setup':'One warm reusable repository/home per journey; exact committed inputs and independent process ledger.','action':'Run '+func+' '+key+' '+pol+' through actual current gate CLI.','expected':title,'oracle':'Actual subprocess results, independent workload/compiler events, exact output bytes and precise fault cause; see executable assertion source.','record_ids':records,'platforms':['windows','macos','linux'],'execution_kind':'native-journey' if key.startswith('native-') else 'engine-process-journey','scope':'native-compiler' if key.startswith('native-') else 'real-engine-process','implementation':{'status':'implemented','file':'history/run_history.py','function':func,'test_ids':[cid]},'paired_case_id':'HIST-'+key+('-N' if suffix=='P' else '-P'),'qualification_limit':'Exact named assertion only; no inference of real application installation, live hosted qualification, or whole-group equivalence.'})
    if key=='observation':rows[-1]['platforms']=['macos','linux']
+   if key in ('native-lease','native-held'):
+    rows[-1].update(platforms=['linux'],setup='Separate committed repositories and gate homes share one isolated Linux user cache. Observe live processes and the kernel compile lock.')
  return rows
 DEFS={x['id']:x for x in case_definitions()}
 
@@ -183,11 +190,52 @@ def queue_journey(run):
     require(r.stored('compile','--workspace','a').code==0,'Valid baseline not admitted');require(r.count('a')>=1 and r.count('b')>=1 and r.count('c')>=1,'Real baseline producers missing')
   # Use a held build, not a held test, so B and C genuinely queue behind A.
   a['b']=[{'cmd':r.command('hold','held-build',ready,release),'reads':['a']}];a['tests']=[];r.config([a,b,c]);r.write('a/input.txt','held a\n');r.write('b/input.txt','queued b exact\n');r.write('c/input.txt','queued c exact\n');sha=r.commit('three exact source requests');release.unlink();ready.unlink(missing_ok=True)
-  first=jobs(r.run_request('a'))[0];r.wait_file(ready);second=jobs(r.run_request('b'))[0];third=jobs(r.run_request('c'))[0]
+  first=jobs(r.run_request('a'))[0];r.wait_file(ready)
+  selected_tree = r.git('rev-parse','HEAD^{tree}')
+  before = (r.count('b'),r.count('c'))
+  trace = r.root/'queue-order.jsonl'
+  def observe(phase, responses):
+   with trace.open('a') as out:
+    out.write(json.dumps(dict(phase=phase,monotonic_ns=time.monotonic_ns(),
+      selected=sha,tree=selected_tree,head=r.git('rev-parse','HEAD'),
+      source=(r.repo/'b/input.txt').read_text(),released=release.exists(),
+      jobs=responses,starts=[r.count('b'),r.count('c')]))+'\n')
+   r.current_evidence.append(str(trace.relative_to(run.root)))
+  queued = []
+  with r.case('queue-source','negative') as detail:
+   try:
+    for ws in ['b','c']:
+     request = r.run_request(ws)
+     queued.append(jobs(request)[0])
+     require((request.value['commit'],request.value['tree'])==(sha,selected_tree),'Queue selected the wrong commit or tree')
+    def still_queued(phase):
+     statuses = [r.call('status',job,'--json').value for job in queued]
+     observe(phase,statuses)
+     require(not release.exists() and all(x['job']==j and x['status']=='queued' for j,x in zip(queued,statuses)),'Jobs not held in queue during caller change')
+     require((r.count('b'),r.count('c'))==before,'A queued producer ran before release')
+    still_queued('before change')
+    r.write('b/input.txt','later HEAD only\n')
+    advanced = r.commit('advance HEAD while B and C are queued')
+    require(advanced!=sha,'Caller did not advance')
+    still_queued('after change')
+   finally:
+    release.write_text('release')
+    r.wait_jobs(first,*queued)
+   replies = [r.call('status',job,'--json').value for job in queued]
+   observe('finished',replies)
+   require(all(x['status']=='pass' and x['commit']==sha for x in replies),'Completion lost selected commit')
+   for label in ['b','c']:
+    require(product(r,label).read_text()==r.git('show',sha+':'+label+'/input.txt')+'\n','Queued producer used later source for '+label)
+   require(r.git('rev-parse','HEAD')==advanced and not r.git('status','--porcelain') and (r.repo/'b/input.txt').read_text()=='later HEAD only\n','Gate changed the caller checkout')
+   detail.update(selected=sha,tree=selected_tree,advanced=advanced,jobs=queued,output_sha256=sha256(product(r,'b')))
+  queue_evidence = r.current_evidence.copy()
   with r.case('queue-three','negative'):
-   require(len({first,second,third})==3,'Queue overwrote IDs');require(r.call('status',second,'--json').value.get('status')=='queued','Second request not queued');require(r.call('status',third,'--json').value.get('status')=='queued','Third request not queued');before=(r.count('b'),r.count('c'));release.write_text('release');r.wait_jobs(first,second,third);require((r.count('b'),r.count('c'))==(before[0]+1,before[1]+1),'Queued requests did not execute exactly once')
-  with r.case('queue-source','negative'):
-   require(product(r,'b').read_text()=='queued b exact\n','Queued source bytes differed');r.write('b/input.txt','later HEAD only\n');r.commit('advance caller after selected request');require(r.call('status',second,'--json').value.get('commit')==sha,'Job lost exact queued commit');require(product(r,'b').read_text()=='queued b exact\n','Later HEAD overwrote queued output')
+   r.current_evidence.extend(queue_evidence)
+   require(len({first,*queued})==3,'Queue overwrote IDs')
+   require((r.count('b'),r.count('c'))==(before[0]+1,before[1]+1),'Queued requests did not execute exactly once')
+   for job in queued:
+    result=r.call('status',job,'--json').value
+    require(result['status']=='pass' and result['commit']==sha,'Queued job lost its commit or failed')
   # Re-establish a producer with a required output-free hold, then invalidate only QA.
   a={'id':'a','kind':'node','dir':'.','reads':['a','qa'],'b':[r.producer('a','a/input.txt','a.data',['a'])],'tests':[{'cmd':r.command('hold','required-a',ready,release),'reads':['qa']}]};r.write('qa/version.txt','one');r.config([a,b,c]);r.commit('required output-free baseline');initial=jobs(r.run_request('a'));r.wait_jobs(*initial);artifact=product(r,'a');old=sha256(artifact)
   r.write('qa/version.txt','two');r.commit('only required test invalidates');release.unlink();ready.unlink(missing_ok=True);held=jobs(r.run_request('a'))[0];r.wait_file(ready)
@@ -265,14 +313,37 @@ def children_journey(run):
  from native_children import observe
  observe(run,H)
 
-JOURNEYS=[children_journey,observation_journey,owner_record_journey,trim_journey,upgrade_journey,time_journey,host_journey,progress_journey,cgo_journey,setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
+def node_outcome_journey(run):
+ from qualification import node_outcomes
+ node_outcomes(run,H)
+
+def go_outcome_journey(run):
+ from qualification import go_outcomes
+ go_outcomes(run,H)
+
+def staged_repair_journey(run):
+ from qualification import staged_repair
+ staged_repair(run,H)
+
+def contention_journey(run):
+ if sys.platform!='linux':
+  for key in ('native-lease','native-held'):
+   for suffix in ('P','N'):
+    c=DEFS[f'HIST-{key}-{suffix}']
+    run.add(c['id'],c['group_id'],c['polarity'],'not_run',c['expected'],'Linux kernel lock and process observation only',[],c['scope'])
+  return
+ from contention import observe
+ observe(run,H)
+
+JOURNEYS=[node_outcome_journey,go_outcome_journey,staged_repair_journey,children_journey,observation_journey,owner_record_journey,trim_journey,upgrade_journey,time_journey,host_journey,progress_journey,cgo_journey,setup_journey,output_journey,fingerprint_journey,go_journey,queue_journey,parallel_journey,native_journey]
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--gate',required=True);p.add_argument('--candidate-commit',required=True);p.add_argument('--go');p.add_argument('--previous-source');p.add_argument('--native',action='store_true');p.add_argument('--out',required=True);p.add_argument('--parallel',type=int,default=3);p.add_argument('--suite-digest');args=p.parse_args();run=HistoryRun(args)
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--gate',required=True);p.add_argument('--candidate-commit',required=True);p.add_argument('--go');p.add_argument('--standard');p.add_argument('--previous-source');p.add_argument('--native',action='store_true');p.add_argument('--out',required=True);p.add_argument('--parallel',type=int,default=3);p.add_argument('--suite-digest');args=p.parse_args();run=HistoryRun(args)
  def invoke(f):
   try:f(run)
   except Exception as e:
    path=run.root/(f.__name__+'.error.txt');path.write_text(type(e).__name__+': '+str(e));print(f.__name__,type(e).__name__,str(e),flush=True)
  with ThreadPoolExecutor(max_workers=args.parallel) as pool:
   for future in as_completed([pool.submit(invoke,f) for f in JOURNEYS if f!=native_journey]):future.result()
+ invoke(contention_journey)
  invoke(native_journey);r=run.finish();print(json.dumps({'counts':r['counts'],'duration_seconds':r['duration_seconds'],'report':str(run.root/'results.json')}));return 1 if r['counts']['fail'] else 2 if r['counts']['blocked'] else 0
 if __name__=='__main__':raise SystemExit(main())

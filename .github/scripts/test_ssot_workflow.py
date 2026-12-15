@@ -37,6 +37,28 @@ class LinuxLoop(unittest.TestCase):
         executions = [s.get("run", "") for s in self.jobs["qualify"]["steps"]]
         self.assertTrue(any("go run ./cmd/qualify -repo .. -lanes all " in cmd for cmd in executions))
 
+    def test_raw_cargo_baselines_stay_required_in_standalone_qualification(self):
+        root = WORKFLOW.parents[2]
+        src = root / "qualification-gate/src/e2e"
+        raw = {
+            "TestRR01TwoSourcesOfOneLocalPackageAreNotMixedInTheSharedBuildFolder",
+            "TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone",
+        }
+        tagged = set()
+        for path in src.glob("*_test.go"):
+            text = path.read_text()
+            if text.startswith("//go:build !gate_managed\n"):
+                tagged.update(re.findall(r"^func (Test\w+)\(t \*testing.T\)", text, re.M))
+        self.assertEqual(tagged, raw)
+        reviewed = json.loads((root / "acceptance/ssot/history/go_cases.json").read_text())
+        self.assertTrue(raw.issubset(reviewed))
+        self.assertNotIn("gate_managed", WORKFLOW.read_text())
+        self.assertNotIn("gate_managed", (root / "acceptance/ssot/history/run_go.py").read_text())
+        config = json.loads((root / "gate.json").read_text())
+        workspace, = [w for w in config["workspaces"] if w["id"] == "gate"]
+        self.assertEqual([s["cmd"] for s in workspace["tests"] if "./e2e" in s["cmd"]],
+                         ["go test -timeout=45m -tags=gate_managed ./e2e"])
+
     def test_dispatch_is_explicit(self):
         self.assertEqual(list(self.workflow["on"]), ["workflow_dispatch"])
         controls = self.workflow["on"]["workflow_dispatch"]["inputs"]

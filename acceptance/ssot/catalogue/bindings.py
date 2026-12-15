@@ -37,7 +37,7 @@ def bindings(catalogue):
     pair('B03', 'RK-CAPABILITIES-P @L178 TARGET-PLAN-discover-cargo-P TARGET-PLAN-discover-go-P TARGET-PLAN-discover-node-P', 'RK-CAPABILITIES-N TARGET-PLAN-discover-cargo-N TARGET-PLAN-discover-go-N TARGET-PLAN-discover-node-N')
     pair('B04', 'HIST-parser-upgrade-P', 'HIST-parser-upgrade-N')
     pair('B05', '@L170 @L31 RUN-B05-P TRANSPORT-local-ci-P TRANSPORT-cold-ci-only-P', '@L6 RUN-D01-N')
-    pair('B06', 'HIST-native-hidden-P', 'HIST-native-hidden-N')
+    pair('B06', 'HIST-native-hidden-P', 'HIST-native-hidden-N @StandInBlockingWorksThroughCargo')
     pair('B07', '@L200', '@L200')
     pair('C01', 'RUN-C01-P @L36', 'RUN-C01-N')
     pair('C02', 'RUN-C02-P HIST-missing-command-P', 'HIST-missing-command-N @L192 @L155A')
@@ -49,13 +49,13 @@ def bindings(catalogue):
     pair('D01', 'RUN-D01-P HIST-queue-source-P', 'HIST-queue-source-N')
     pair('D02', 'RUN-D02-P @L130', '@L26')
     pair('D03', 'HIST-native-mixed-P HIST-native-tool-bytes-P @L160', '@L152 HIST-native-tool-bytes-N')
-    pair('D04', '@L67 HIST-native-embedded-N UP-TestNativeCargo--frontend', 'HIST-producer-seal-N RUN-D02-N')
-    pair('D05', 'HIST-native-shared-P HIST-native-shared-N UP-TestNativeCargo--reuse', 'HIST-native-variant-N')
+    pair('D04', '@L67 HIST-native-embedded-N UP-TestNativeCargo--frontend HIST-staged-repair-P', 'HIST-producer-seal-N RUN-D02-N HIST-staged-repair-N')
+    pair('D05', 'HIST-native-shared-P HIST-native-shared-N UP-TestNativeCargo--reuse', 'HIST-native-variant-N @RR01TwoSourcesOfOne')
     pair('D06', 'HOSTED-D06-P @L133', 'HOSTED-D06-N @L133')
     pair('D07', '@L25', '@GitObserverDetectsPerFileLookup')
     pair('E01', '@L24 @L74 RUN-E03-P-go-lock', '@L24 RUN-E01-N-broker')
     pair('E02', '@L75', 'HIST-queue-three-N @L75')
-    pair('E03', 'UP-TestRecoveryCancellationQueueProgressAndRestart--tests_release_compile_lane_and_receive_budgeted_threads', 'HIST-native-hidden-N')
+    pair('E03', '@ACompileGoesOnWhileAnother UP-TestRecoveryCancellationQueueProgressAndRestart--tests_release_compile_lane_and_receive_budgeted_threads', 'HIST-native-hidden-N')
     pair('E04', 'HIST-parallel-checks-P HIST-timeline-P', '@L123')
     pair('E05', '@L177 RUN-E05-P', '@L96 RUN-E05-N')
     pair('F01', '@L20 RUN-F01-P-broker', '@CorruptHeartbeatWithLiveOwner')
@@ -63,11 +63,11 @@ def bindings(catalogue):
     pair('F03', '@L98 UP-TestRecoveryCancellationQueueProgressAndRestart--cancel_ends_descendants_and_the_next_request_progresses',
          'UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves')
     pair('G01', '@L31 @L149 HIST-native-doctest-P HIST-native-lint-P', '@L149')
-    pair('G02', 'HIST-go-skip-P HIST-native-doctest-P RK-OUTPUT-FREE-REPAIR-P', 'HIST-go-zero-N')
+    pair('G02', 'HIST-go-skip-P HIST-native-doctest-P RK-OUTPUT-FREE-REPAIR-P HIST-go-vet-only-P HIST-node-suites-P', 'HIST-go-zero-N HIST-go-skip-N HIST-go-vet-only-N HIST-node-suites-N')
     pair('G03', '@StandInOnePassLintsWhileItCompiles', '@StandInOnePassLintsWhileItCompiles HIST-native-lint-N')
     admission = 'RK-BUILD-P RK-WARM-P RK-COLD-STORED-P RK-STORED-P RK-ADMIT-P RK-PUBLICATION-P'
     pair('H01', admission, 'RK-PREFLIGHT-STORED-N')
-    pair('H02', admission, 'RK-OUTPUT-FREE-FAIL-N RUN-H02-N')
+    pair('H02', admission, 'RK-OUTPUT-FREE-FAIL-N RUN-H02-N HIST-node-suites-N HIST-go-vet-only-N')
     pair('H03', admission, 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N')
     pair('H04', admission, 'RK-DUPLICATE-N @L204')
     pair('H05', 'RK-RELEASE-ORDER-P RK-RECEIPT-P TARGET-RELEASE-missing-outcome-P TARGET-RELEASE-unsupported-provider-P',
@@ -98,15 +98,15 @@ def bindings(catalogue):
     pair('private-ci-refusal', 'TRANSPORT-private-local-P', 'TRANSPORT-private-local-N TRANSPORT-public-guard-N TRANSPORT-warm-ci-only-N')
     pair('frontend-only-rust-unchanged', 'HIST-native-mixed-P', 'HIST-native-mixed-N UP-TestNativeCargo--frontend')
     pair('embedded-frontend-rust-changes', 'HIST-native-embedded-P', 'HIST-native-embedded-N')
-    pair('go-only-build-store','RK-GO-PRODUCT-P','RK-GO-PRODUCT-N')
+    pair('go-only-build-store','RK-GO-PRODUCT-P HIST-go-vet-only-P','RK-GO-PRODUCT-N HIST-go-vet-only-N')
     pair('go-only-test-failure', 'HIST-go-fail-P', 'HIST-go-fail-N')
-    pair('same-size-tamper', 'RK-ADMIT-P HIST-producer-seal-P', 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N')
+    pair('same-size-tamper', 'RK-ADMIT-P HIST-producer-seal-P HIST-staged-repair-P', 'RK-ARCHIVE-TAMPER-N HIST-producer-seal-N HIST-staged-repair-N')
     for name in ('unknown', 'blank'):
         pair('selector-' + name, 'RK-STORED-P', 'RK-' + name.upper() + '-N RUN-H04-N-' + name)
     for name in ('missing','pending','cancelled','stale'):
         pos = 'RK-PUBLICATION-P' + (' RK-RESUMED-OUTCOME-P' if name in ('pending','cancelled') else '')
         pair(name + '-output-free', pos, 'RK-' + name.upper() + '-OUTCOME-N')
-    pair('skipped-output-free', 'RK-OUTPUT-FREE-REPAIR-P HIST-go-skip-P', 'RK-OUTPUT-FREE-SKIP-N HIST-go-skip-N')
+    pair('skipped-output-free', 'RK-OUTPUT-FREE-REPAIR-P HIST-go-skip-P HIST-node-suites-P', 'RK-OUTPUT-FREE-SKIP-N HIST-go-skip-N HIST-node-suites-N')
     pair('formatted-compile-error', 'HIST-native-type-error-P', 'HIST-native-type-error-N')
     pair('queue-created-before-id', '@L179', '@QueueObserverDetectsMissingPersistence')
     pair('discovery-active-under-probes','RK-PROBES-P','RK-PROBES-N')
@@ -131,6 +131,10 @@ def bind(catalogue):
                                       function='evaluate', test_ids=leaves,
                                       binding_scope='All explicitly listed assertions in one coordinated run.')
         case['assertion_ids'] = leaves
+        if cid in ('G-E01-P','G-E01-N','G-E03-P','G-E03-N'):
+            stem = 'HIST-native-lease-' if cid.startswith('G-E01-') else 'HIST-native-held-'
+            leaves_for_linux = [stem + 'P'] + ([stem + 'N'] if cid.endswith('-N') else [])
+            case['host_assertion_ids'] = {'linux': leaves_for_linux}
         if cid == 'V-pid-and-boot-reuse-N':
             unix = 'GO-TestL38L117AnIdRecordedForADeadRunnersStepThatNamesAnotherProcessIsNeitherEndedNorWaitedFor'
             case['host_assertion_ids'] = {host: [unix] for host in ('linux', 'macos')}

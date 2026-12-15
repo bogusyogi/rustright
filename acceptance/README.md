@@ -11,12 +11,14 @@ The [runbook](ssot/README.md) covers local execution, the Linux loop, evidence c
 | Behavior groups | 53 |
 | IDs preserved from the checkpoint | 353 |
 | Original controls with executable coverage | 349 |
-| Added checks | 335 |
-| Total entries | 688 |
+| Added checks | 348 |
+| Total entries | 701 |
 
-The 684 executable entries include 502 direct checks and 182 controls derived from named assertions in the same run. Derived controls reuse their underlying evidence. Two documentary and two deferred entries remain visible and cannot pass from binary execution. Linux requires 673 entries. Eleven additional entries require desktop hosts. The [scope matrix](ssot/Right-Suite-Delivery-Matrix.csv) distinguishes the 14 named repositories from the wider historical inventory. Product discovery and fixture runs cannot certify installed applications.
+The 697 executable entries include 515 direct checks and 182 controls derived from named assertions in the same run. Derived controls reuse their underlying evidence. Two documentary and two deferred entries remain visible and cannot pass from binary execution. Linux requires 686 entries. Eleven additional entries require desktop hosts. The [scope matrix](ssot/Right-Suite-Delivery-Matrix.csv) distinguishes the 14 named repositories from the wider historical inventory. Product discovery and fixture runs cannot certify installed applications.
 
-The Linux count comprises 498 direct checks, including 14 evidence-validator checks, and 175 derived controls. Within the original 353, Linux runs 342. Seven original controls need a Windows host, including the open-reader test G-F02-N. The seven #2382 checks run the production generator and verifier on Linux and inspect the manifests for both desktop targets. The installed application and console tests retain their native prerequisites.
+The Linux count comprises 511 direct checks, including 14 evidence-validator checks, and 175 derived controls. Within the original 353, Linux runs 342. Seven original controls need a Windows host, including the open-reader test G-F02-N. The seven #2382 checks run the production generator and verifier on Linux and inspect the manifests for both desktop targets. The installed application and console tests retain their native prerequisites.
+
+The standalone Go E2E package has 285 top-level names. The coordinator also selects 104 of those names as evidence for specific controls. Count each run within its own scope. The 13 additions since the first Linux report are five paired journeys and three bindings to existing Go tests. They cover unexecuted Node and Go tests, staged product repair, competing compilers, a held Rust test, two raw Cargo baselines and an existing concurrency test. The corrected queued-source journey retains its original IDs.
 
 Of the 292 archive rows, 198 describe a gate runtime obligation. Each links to a direct assertion. The other 94 preserve external, documentary, evidence or superseded work. The archive disposition stays separate from present results, including when a previously unexplained failure has a passing prevention test.
 

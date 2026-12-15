@@ -135,34 +135,6 @@ func TestStandInDirectCompilesAreRefusedAndQuestionsStillWork(t *testing.T) {
 	}
 }
 
-func TestStandInBlockingWorksThroughCargoConfigAloneAndCanBeUndone(t *testing.T) {
-	s := newStandinBox(t)
-	if _, set := s.env["RUSTUP_HOME"]; !set {
-		home, _ := os.UserHomeDir()
-		s.env["RUSTUP_HOME"] = filepath.Join(home, ".rustup")
-	}
-	config := func() string {
-		raw, _ := os.ReadFile(filepath.Join(s.cargoHome, "config.toml"))
-		return string(raw)
-	}
-	if code, _, errOut := s.cargo(nil, "build", "--offline"); code != 0 {
-		t.Fatalf("cargo build before anything is blocked: %d %s", code, errOut)
-	}
-	if code, out, errOut := s.gate("standin", "block"); code != 0 || !strings.Contains(config(), "rustc-wrapper") {
-		t.Fatalf("gate standin block: %d %s%s\n%s", code, out, errOut, config())
-	}
-	s.write("core/src/lib.rs", "pub fn two() -> u32 {\n    1 + 1\n}\n")
-	if code, _, errOut := s.cargo(nil, "build", "--offline"); code == 0 || !strings.Contains(errOut, "only allowed inside the gate") {
-		t.Fatalf("cargo build once blocked: %d %s", code, errOut)
-	}
-	if code, out, errOut := s.gate("standin", "unblock"); code != 0 || strings.Contains(config(), "rustc-wrapper") {
-		t.Fatalf("gate standin unblock: %d %s%s\n%s", code, out, errOut, config())
-	}
-	if code, _, errOut := s.cargo(nil, "build", "--offline"); code != 0 {
-		t.Fatalf("cargo build once unblocked: %d %s", code, errOut)
-	}
-}
-
 func TestStandInAClassACheckThatCompilesIsRefused(t *testing.T) {
 	s := newStandinBox(t)
 	s.cfg["checks"] = append(s.cfg["checks"].([]any), map[string]any{"id": "sneaky", "cmd": "cargo check --workspace --offline"})

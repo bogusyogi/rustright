@@ -74,6 +74,12 @@ Require `requested_platforms_passed=true` for the Linux evidence. The complete w
 
 Release qualification has a separate decision. It needs the release profile, the same pair, independent Linux, Windows and macOS reports, interactive witnesses and installed-product proof where required. Use `--qualify --check-evidence` without a platform override and supply each report with `--results`. The Linux profile is rejected by that join. The optional `--disposable-product` path permits actual installation only on an explicitly selected disposable product host.
 
+## Which tests establish a Linux pass
+
+The standalone workflow executes all Go E2E names and all testkit lanes. The coordinator binds selected Go tests again to the exact candidate and records the corresponding SSOT assertions. Three such tests exercise compiler admission, shared Cargo identities and an unrelated build while another repository runs a held test. The Linux history runner also records kernel lock ownership, build-script ancestry, product execution and a refused Rust library build. Inspect the `HIST-native-lease` and `HIST-native-held` evidence in the exported report. This requires the ordinary Linux process filesystem and inotify.
+
+The repository's own `gate ci --to compile` is a separate compatibility check. Its Go QA cannot issue raw compiler commands. The `gate_managed` build tag keeps the two tests that deliberately compile with raw Cargo in the standalone suite, where both are required by name. The managed testkit selects the nine process journeys. Standalone qualification selects all ten, including `TestNativeCargo`. A managed pass cannot replace the standalone jobs or the paired application evidence.
+
 ## Maintain the mapping
 
 [Bindings](catalogue/bindings.py) name the exact assertions for each previously unbound automated control, including extra requirements on specific hosts. The verifier checks that all required direct assertions can run on each declared host. Each derived result carries its underlying witness paths. The seven #2382 checks and all 36 initial RK entries have direct bindings. The [consumer runbook](consumers/README.md) and [target contract](target/README.md) describe their inputs.
