@@ -243,13 +243,23 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
             --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/onboarding...
       - name: Run the complete acceptance coordinator on the matched pair
+        env:
+          SSOT_REPORT_TOKEN: ${{ github.token }}
+          RIGHTKIT_RUN: ${{ vars.RIGHTKIT_QUALIFICATION_RUN }}
+          RIGHTKIT_ATTEMPT: ${{ vars.RIGHTKIT_QUALIFICATION_ATTEMPT }}
         run: |
           set -euo pipefail
           ext=""; if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
-          (cd qualification-gate/src && go build -trimpath -o "../../../gate$ext" . && go build -trimpath -o "../../../gate-standard$ext" ./standard)
+          (cd qualification-gate/src
+           go build -trimpath -buildvcs=false -ldflags "-X main.commit=$EXPECTED_SHA" -o "../../../gate$ext" .
+           go build -trimpath -buildvcs=false -ldflags "-X main.commit=$EXPECTED_SHA" -o "../../../gate-standard$ext" ./standard)
+          hosted=()
+          if [[ -n "$RIGHTKIT_RUN" || -n "$RIGHTKIT_ATTEMPT" ]]; then
+            hosted+=(--hosted-run "$RIGHTKIT_RUN" --hosted-attempt "$RIGHTKIT_ATTEMPT")
+          fi
           python acceptance/ssot/tools/run_acceptance.py --gate "../gate$ext" --standard "../gate-standard$ext" \
             --candidate-commit "$EXPECTED_SHA" --go "$(go env GOROOT)/bin/go$ext" --native \
-            --previous-source ../previous-parser --rightkit ../pair --rightkit-commit "$(git -C ../pair rev-parse HEAD)" --out ../coordinated
+            --previous-source ../previous-parser --rightkit ../pair --rightkit-commit "$(git -C ../pair rev-parse HEAD)" --out ../coordinated "${hosted[@]}"
       - name: Check and retain only the referenced evidence
         if: ${{ always() }}
         run: |

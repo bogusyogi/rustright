@@ -165,7 +165,7 @@ def case_definitions():
             execution_kind="real-consumer", required_for_current_delivery=True,
             implementation=dict(status="implemented", file="consumers/generation.py", function="journey_seam",
                                 test_ids=[cid], binding="consumers/required-suites.binding.json"),
-            platforms=["windows", "macos"], qualified_platforms=[],
+            platforms=["linux", "windows", "macos"], plan_targets=["windows", "macos"], qualified_platforms=[],
             qualification_limit="Planning and validation only. Installed QA, package production and publication require separate evidence.",
         )
         if cid in MUTATIONS:

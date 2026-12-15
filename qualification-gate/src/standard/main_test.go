@@ -561,3 +561,23 @@ func TestNodeWorkspaceDoesNotClaimIncidentalCargoRoots(t *testing.T) {
 		t.Fatalf("Cargo capability no longer checks its profile and inputs: %s", got)
 	}
 }
+
+func TestProductionEffectsAreOutsideOrdinaryBuilds(t *testing.T) {
+	for _, tc := range []struct{ command, scripts, want string }{
+		{"node build.js", "", "[]"},
+		{"node build.js && npm run deploy", "", "[B3]"},
+		{"pnpm run build", `"build":"pnpm run bundle","bundle":"wrangler deploy"`, "[B3]"},
+		{"npm run build", `"build":"node build.js","postbuild":"systemctl restart demo"`, "[B3]"},
+		{"npm run build", `"build":"npm run bundle","bundle":"npm run build","deploy":"wrangler deploy"`, "[]"},
+		{"node build.js && aws cloudfront create-invalidation --paths /*", "", "[B3]"},
+		{"npm run deploy-preview-local", "", "[]"},
+		{"node build.js --name=deploy", "", "[]"},
+	} {
+		a := newApp(t)
+		a.write("web/package.json", `{"scripts":{`+tc.scripts+`}}`)
+		a.steps(func(config map[string]any) {
+			config["workspaces"] = []map[string]any{{"id": "web", "kind": "node", "dir": "web", "reads": []string{"web"}, "build": []string{tc.command}}}
+		})
+		a.expect(tc.want, tc.command)
+	}
+}

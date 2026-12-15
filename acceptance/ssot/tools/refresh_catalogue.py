@@ -22,7 +22,7 @@ def main():
     compose_registries(catalogue, root, [
         "controls/policy_journey.py", "suite/registry.py", "target/run_target.py",
         "transport/run_transport.py", "history/run_history.py", "history/run_go.py", "upstream/run_upstream.py",
-        "catalogue/evidence_cli.py", "consumers/registry.py", "consumers/generation.py",
+        "catalogue/evidence_cli.py", "hosted/run_hosted.py", "consumers/registry.py", "consumers/generation.py",
     ])
     sys.path.insert(0, str(root / "history"))
     from run_go import source_hashes

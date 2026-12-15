@@ -128,8 +128,107 @@ def implementation_errors(root, catalogue):
     return errors
 
 
+def normalize_platform(platform):
+    name = str(platform.get("os", "")).lower()
+    arch = str(platform.get("arch", "")).lower()
+    return {"darwin":"macos", "win32":"windows"}.get(name, name) + "/" + {
+        "amd64":"x86_64", "aarch64":"arm64"}.get(arch, arch)
+
+
+def applies(case, host):
+    targets = case.get("platforms", [])
+    return not targets or host in [{"darwin":"macos", "windows-interactive":"windows"}.get(p,p) for p in targets]
+
+
+def acceptance_summary(cases, rows, host, runner_errors):
+    required = {c["id"] for c in cases if c.get("required_for_current_delivery") is not False
+                and c.get("execution_kind") != "documentary" and applies(c, host)}
+    selected = [row for row in rows if row["case_id"] in required]
+    counts = {s: sum(r["status"] == s for r in selected) for s in sorted(STATUSES)}
+    status = ("fail" if counts["fail"] or runner_errors else
+              "incomplete" if counts["blocked"] or counts["not_run"] else "pass")
+    return counts, len(rows) - len(selected), status
+
+
+def artifact_identity(candidate):
+    inputs = {k: v for k,v in candidate.items() if k != "artifact_set_sha256"}
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",",":")).encode()).hexdigest()
+
+
+def distribution_identity(proof):
+    return dict(run=proof["parent"]["run"], attempt=proof["parent"]["attempt"],
+                archive_sha256=proof["validation"]["archive_sha256"], artifact_sha256=proof["artifact"]["sha256"],
+                binaries=proof["binaries"])
+
+
+def identity_errors(report, root, by_id):
+    """Check the actual build records and joined receipts, including the native pair."""
+    errors = []
+    candidate = report["candidate"]
+    artifacts = candidate.get("artifacts", {})
+    hashes = report.get("evidence_sha256", {})
+    def sha(value):
+        return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+    if (not isinstance(artifacts, dict) or artifacts.get("gate") != candidate.get("binary_sha256")
+            or not all(sha(x) for x in artifacts.values())
+            or not re.fullmatch(r"[0-9a-f]{40}", str(candidate.get("commit", "")))
+            or candidate.get("artifact_set_sha256") != artifact_identity(candidate)):
+        return ["IDENTITY: candidate or artifact set differs from the recorded identity"]
+    if candidate.get("source_binding_verified") is True:
+        if not artifacts.get("standard") or not artifacts.get("go_toolchain") or "candidate-build.json" not in hashes:
+            errors.append("IDENTITY: missing independent build evidence")
+        elif root:
+            try:
+                build = read_json(safe_relative(root, "candidate-build.json"))
+                if (build["commit"] != candidate["commit"] or not re.fullmatch("[0-9a-f]{40}", build["tree"])
+                        or any(build["files"][k]["sha256"] != artifacts[k] or
+                               build["files"][k]["rebuilt_sha256"] != artifacts[k] for k in ("gate","standard"))):
+                    errors.append("IDENTITY: independent rebuild differs")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                errors.append("IDENTITY: unreadable rebuild " + str(exc))
+    hosted = [row for cid,row in by_id.items() if cid.startswith("HOSTED-")]
+    verified = candidate.get("distribution_consumption_verified") is True
+    if verified != bool(hosted and all(r.get("status") == "pass" for r in hosted)):
+        errors.append("DISTRIBUTION: claim and hosted qualification observations differ")
+    if not verified:
+        if "distribution" in candidate:
+            errors.append("DISTRIBUTION: unexpected unverified archive identity")
+        return errors
+    try:
+        identity = candidate["distribution"]
+        host = normalize_platform(report["platform"]).split("/")[0]
+        pairs = identity["binaries"]
+        required = {"linux", "windows", "macos"}
+        if (set(pairs) != required or any(len(v)!=2 or not all(map(sha,v)) for v in pairs.values())
+                or pairs[host] != [artifacts["gate"], artifacts["standard"]]
+                or not re.fullmatch("[0-9a-f]{40}", candidate["rightkit_commit"])
+                or not sha(identity["artifact_sha256"]) or not identity["archive_sha256"]
+                or not all(map(sha, identity["archive_sha256"]))
+                or not all(re.fullmatch("[1-9][0-9]*", identity[k]) for k in ("run", "attempt"))
+                or any(r.get("origin_report") != "hosted/results.json" or
+                       "hosted/verification.json" not in r.get("evidence",[]) for r in hosted)):
+            errors.append("DISTRIBUTION: invalid or unmatched native pair or archive identity")
+        if root:
+            verifier = read_json(safe_relative(root, "hosted/verification.json"))
+            original = read_json(safe_relative(root, "hosted/results.json"))
+            proof = verifier["proof"]
+            if (verifier["status"] != "pass" or original["distribution"] != proof or
+                    proof["parent"]["head"] != candidate["rightkit_commit"] or
+                    distribution_identity(proof) != identity):
+                errors.append("DISTRIBUTION: evidence differs from the original hosted receipt")
+            for item in [proof["artifact"], *(proof["children"][h]["artifact"] for h in ("windows","macos"))]:
+                name = "hosted/" + item["name"] + ".zip"
+                if hashes.get(name) != item["sha256"]:
+                    errors.append("DISTRIBUTION: hosted artifact missing or changed " + name)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        errors.append("DISTRIBUTION: invalid or missing receipt " + str(exc))
+    return errors
+
+
 def result_errors(report, catalogue, expected_digest, evidence_root=None):
     errors = []
+    if not isinstance(report,dict):
+        return ["SCHEMA: report must be an object"]
     if report.get("schema") != SCHEMA:
         errors.append("SCHEMA: unknown result schema")
     if not isinstance(report.get("run_id"), str) or not report["run_id"]:
@@ -142,6 +241,9 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
     platform = report.get("platform", {})
     if not isinstance(platform, dict) or not platform.get("os") or not platform.get("arch"):
         errors.append("IDENTITY: host OS and architecture are required")
+    if not isinstance(candidate,dict) or not isinstance(platform,dict):
+        return errors
+    host = normalize_platform(platform).split("/")[0]
     if not report.get("finished_at"):
         errors.append("TERMINAL: result has no completion timestamp")
     rows = report.get("results")
@@ -167,6 +269,10 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
         if row.get("polarity") != case.get("polarity"):
             errors.append("POLARITY: result mismatches " + cid)
         if row.get("status") == "pass":
+            if not applies(case, host):
+                errors.append("PROOF: case cannot pass on this host: " + cid)
+            if "windows-interactive" in case.get("platforms",[]) and row.get("interactive_host_witness") is not True:
+                errors.append("PROOF: missing interactive desktop observation for " + cid)
             implementation = case.get("implementation", {}).get("status")
             if implementation != "implemented":
                 errors.append("PROOF: unimplemented or partial case claims a pass: " + cid)
@@ -202,6 +308,16 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
             return errors + ["EVIDENCE: file hashes must be a mapping"]
         origins = {}
         by_id = {r["case_id"]: r for r in rows}
+        if report.get("synthetic_component_input_only") is not True:
+            errors.extend(identity_errors(report, evidence_root, by_id))
+            if host not in {"windows","macos","linux"}:
+                errors.append("IDENTITY: unsupported coordinator host " + host)
+            if "counts" not in report or any(r.get("status") not in STATUSES for r in rows):
+                errors.append("COUNTS: missing counts or unknown terminal state")
+            else:
+                summary = acceptance_summary(by_case.values(), rows, host, report.get("runner_errors"))
+                if summary != (report.get("current_required_counts"), report.get("reference_only_count"), report.get("status")):
+                    errors.append("COUNTS: required controls or terminal status differ from observations")
         for row in rows:
             cid = row["case_id"]
             case = by_case.get(cid, {})
@@ -226,17 +342,26 @@ def result_errors(report, catalogue, expected_digest, evidence_root=None):
                             source = original.get("candidate", {})
                             if (source.get("commit") != candidate.get("commit") or
                                     source.get("binary_sha256") != candidate.get("binary_sha256") or
-                                    original.get("suite_digest") != expected_digest):
+                                    original.get("suite_digest") != expected_digest or
+                                    normalize_platform(original["platform"]) != normalize_platform(platform) or
+                                    original.get("synthetic_component_input_only") is True or
+                                    ("standard_sha256" in source and source["standard_sha256"] != candidate["artifacts"].get("standard")) or
+                                    ("rightkit_commit" in source and source["rightkit_commit"] != candidate.get("rightkit_commit"))):
                                 errors.append("IDENTITY: runner evidence mismatch in " + origin)
-                            origins[origin] = (original.get("run_id"), {r["case_id"]: r for r in original["results"]})
+                            unique = {r["case_id"]:r for r in original["results"]}
+                            if len(unique) != len(original["results"]):
+                                errors.append("DUPLICATE: repeated original observation in " + origin)
+                            origins[origin] = (original.get("run_id"), unique)
                         run_id, originals = origins[origin]
                         original = originals.get(cid, {})
                         files = [origin.split("/")[0] + "/" + f.replace(chr(92), "/") for f in original.get("evidence", [])]
                         if (row.get("origin_run_id") != run_id or original.get("status") != "pass"
-                                or row.get("observed") != original.get("observed")
+                                or any(row.get(k) != original.get(k) for k in (
+                                    "observed", "gate_mocked", "interactive_host_witness", "polarity", "scope",
+                                    "baseline_passed", "expected_refusal", "observed_refusal"))
                                 or set(files) != set(row.get("evidence", []))):
                             errors.append("EVIDENCE: original runner observation differs for " + cid)
-                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                         errors.append("EVIDENCE: unreadable runner report for " + cid + ": " + str(exc))
             if evidence_root and set(row.get("evidence", [])) - hashes.keys():
                 errors.append("EVIDENCE: missing file digest for " + cid)

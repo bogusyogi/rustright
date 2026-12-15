@@ -109,9 +109,9 @@
     "total_record_rows": 292,
     "record_count_warning": "292 documentary rows are not 292 distinct bugs. The 77 annex records overlap the 215 numbered observations; semantic links do not assert one-to-one deduplication.",
     "groups": 53,
-    "cases": 654,
-    "positive_cases": 336,
-    "negative_cases": 318,
+    "cases": 668,
+    "positive_cases": 343,
+    "negative_cases": 325,
     "native_execution_claim": "This catalogue specifies tests. It contains no passing native runtime result. Bind an actual independently reviewed assertion and import exact-run evidence before claiming coverage or qualification.",
     "negative_test_semantics": "The test itself passes when the gate takes the specified safe response. Invalid requests normally must be refused; invalid cached state may instead require correct recomputation. Wrong-cause errors, missing prerequisites and zero selected tests never prove the intended negative case.",
     "journey_policy": "Use ten coverage families with dependent phases sharing warm fixtures. Reuse candidate executables and immutable caches across independent journeys. Fresh homes/hosts only where the behavior requires them; fault injection is reserved for otherwise unreproducible native boundaries.",
@@ -179,22 +179,26 @@
         "cases": 10
       },
       {
+        "path": "hosted/run_hosted.py",
+        "cases": 6
+      },
+      {
         "path": "consumers/registry.py",
-        "cases": 51
+        "cases": 59
       },
       {
         "path": "consumers/generation.py",
         "cases": 8
       }
     ],
-    "all_control_count": 654,
-    "executable_checkpoint_count": 628,
+    "all_control_count": 668,
+    "executable_checkpoint_count": 656,
     "historical_contract_design_count": 186,
     "implementation_counts": {
-      "unbound": 26,
-      "implemented": 628
+      "unbound": 12,
+      "implemented": 656
     },
-    "composite_count": 160,
+    "composite_count": 174,
     "checkpoint": {
       "commit": "a4a541cb6ad6933f99694b53c261d0cf9693dc51",
       "catalogue_sha256": "b41e81bcf624ed88ecefcb67f5e4851582b02b2d2cddb163af6b73cc4abd5788"
@@ -1209,6 +1213,8 @@
         "RK-ROOT-STEPS-P",
         "RK-WORKFLOW-P",
         "RK-WORKFLOW-STABLE-P",
+        "RK-PROBES-P",
+        "RK-PROBES-N",
         "SEAM-01-source",
         "SEAM-02-generate",
         "SEAM-03-complete-plan",
@@ -1325,7 +1331,9 @@
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
         "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
-        "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked"
+        "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ]
     },
     {
@@ -1594,7 +1602,9 @@
         "UP-TestEnforcementLeaseAuthority--build_cannot_sign_and_expired_lease_cannot_be_reused",
         "UP-TestEnforcementLeaseAuthority--copied_live_lease_cannot_escape_its_process_tree",
         "UP-TestEnforcementLeaseAuthority--no_lease_cannot_authorize_or_forward",
-        "UP-TestEnforcementLeaseAuthority--real_child_gets_its_own_compile_authority"
+        "UP-TestEnforcementLeaseAuthority--real_child_gets_its_own_compile_authority",
+        "RK-PRODUCER-P",
+        "RK-PRODUCER-N"
       ]
     },
     {
@@ -2811,7 +2821,9 @@
       "coverage_status": "designed_unbound",
       "qualification_status": "not_run",
       "executable_variant_case_ids": [
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -4654,7 +4666,9 @@
         "TRANSPORT-run-attempt-P",
         "TRANSPORT-run-attempt-N",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N"
       ]
     },
     {
@@ -4710,7 +4724,11 @@
         "additional_assertions": []
       },
       "coverage_status": "designed_unbound",
-      "qualification_status": "not_run"
+      "qualification_status": "not_run",
+      "executable_variant_case_ids": [
+        "RK-ARGV-P",
+        "RK-ARGV-N"
+      ]
     },
     {
       "id": "I04",
@@ -4834,6 +4852,8 @@
       "coverage_status": "designed_unbound",
       "qualification_status": "not_run",
       "executable_variant_case_ids": [
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-PACK-P",
         "RK-WORKFLOW-PIN-N",
         "RK-INSTALL-P"
@@ -5238,7 +5258,9 @@
         "G-I04-P",
         "G-I04-N",
         "HIST-parser-upgrade-P",
-        "HIST-parser-upgrade-N"
+        "HIST-parser-upgrade-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -5422,7 +5444,9 @@
       },
       "related_executable_case_ids": [
         "HIST-parser-upgrade-P",
-        "HIST-parser-upgrade-N"
+        "HIST-parser-upgrade-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -6658,7 +6682,9 @@
         "G-I04-P",
         "G-I04-N",
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -6828,7 +6854,9 @@
       },
       "related_executable_case_ids": [
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -6872,7 +6900,11 @@
         "G-I04-P",
         "G-I04-N",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -7130,7 +7162,11 @@
       },
       "related_executable_case_ids": [
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -10413,7 +10449,11 @@
         "RUN-H02-P",
         "RUN-H02-P-skipped-go",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [
         "V-packaging-installed-publication-P",
@@ -10667,7 +10707,11 @@
         "RUN-H02-P",
         "RUN-H02-P-skipped-go",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -11691,6 +11735,8 @@
         "G-I04-N",
         "TARGET-WORKFLOW-exact-engine-pin-P",
         "TARGET-WORKFLOW-exact-engine-pin-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-SOURCE-P",
         "RK-ENTRY-P",
         "RK-ENGINE-PIN-N"
@@ -11876,6 +11922,8 @@
       "related_executable_case_ids": [
         "TARGET-WORKFLOW-exact-engine-pin-P",
         "TARGET-WORKFLOW-exact-engine-pin-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-SOURCE-P",
         "RK-ENTRY-P",
         "RK-ENGINE-PIN-N"
@@ -21960,7 +22008,9 @@
         "G-I03-P",
         "G-I03-N",
         "EVID-A06-P",
-        "EVID-A06-N"
+        "EVID-A06-N",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -22061,7 +22111,9 @@
       },
       "related_executable_case_ids": [
         "EVID-A06-P",
-        "EVID-A06-N"
+        "EVID-A06-N",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ]
     },
     {
@@ -22119,7 +22171,9 @@
         "HIST-native-lint-P",
         "HIST-native-lint-N",
         "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
-        "GO-TestStandInOnePassLintsWhileItCompiles"
+        "GO-TestStandInOnePassLintsWhileItCompiles",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -22323,7 +22377,9 @@
         "HIST-native-lint-P",
         "HIST-native-lint-N",
         "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
-        "GO-TestStandInOnePassLintsWhileItCompiles"
+        "GO-TestStandInOnePassLintsWhileItCompiles",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ]
     },
     {
@@ -23606,7 +23662,9 @@
         "HIST-native-lint-P",
         "HIST-native-lint-N",
         "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
-        "GO-TestStandInOnePassLintsWhileItCompiles"
+        "GO-TestStandInOnePassLintsWhileItCompiles",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -23810,7 +23868,9 @@
         "HIST-native-lint-P",
         "HIST-native-lint-N",
         "GO-TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand",
-        "GO-TestStandInOnePassLintsWhileItCompiles"
+        "GO-TestStandInOnePassLintsWhileItCompiles",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ]
     },
     {
@@ -25125,7 +25185,9 @@
         "G-A07-P",
         "G-A07-N",
         "G-I04-P",
-        "G-I04-N"
+        "G-I04-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -25292,7 +25354,11 @@
         "ambiguity_or_correction": "Shared gate correctness is proved with buildable capability fixtures; each app still supplies actual executable assertions as graph dependencies.",
         "named_in_neon_grouped_table": false,
         "neon_correction": null
-      }
+      },
+      "related_executable_case_ids": [
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
+      ]
     },
     {
       "id": "L105",
@@ -31083,7 +31149,9 @@
       "case_ids": [
         "G-D06-P",
         "G-D06-N",
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -31234,7 +31302,9 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -31471,7 +31541,9 @@
       "case_ids": [
         "G-D06-P",
         "G-D06-N",
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -31650,7 +31722,9 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -31691,7 +31765,9 @@
       "case_ids": [
         "G-D06-P",
         "G-D06-N",
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -31842,7 +31918,9 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -33236,7 +33314,9 @@
       "case_ids": [
         "G-D06-P",
         "G-D06-N",
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -33387,7 +33467,9 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -33672,7 +33754,9 @@
         "G-J02-P",
         "G-J02-N",
         "GO-TestL144RepeatedGoWorkReusesGoCachesThatNoRustPathHolds",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -33847,7 +33931,9 @@
       },
       "related_executable_case_ids": [
         "GO-TestL144RepeatedGoWorkReusesGoCachesThatNoRustPathHolds",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -33894,7 +33980,9 @@
         "RUN-E05-N",
         "RUN-E05-P",
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -34064,7 +34152,9 @@
         "RUN-E05-N",
         "RUN-E05-P",
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -34111,6 +34201,8 @@
         "G-B02-N",
         "G-I04-P",
         "G-I04-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-GENERATE-P",
         "RK-GENERATE-STABLE-P",
         "RK-GENERATE-MISSING-TEST-N",
@@ -34324,6 +34416,8 @@
         "neon_correction": null
       },
       "related_executable_case_ids": [
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-GENERATE-P",
         "RK-GENERATE-STABLE-P",
         "RK-GENERATE-MISSING-TEST-N",
@@ -37007,7 +37101,9 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
-        "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked"
+        "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ],
       "explicit_variant_case_ids": [
         "V-go-only-build-store-P",
@@ -37210,7 +37306,9 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
-        "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked"
+        "GO-TestL159ARepositoryWithNoRustIsNotHeldToCargosRulesAndNestedRustIsChecked",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ]
     },
     {
@@ -39747,7 +39845,9 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
-        "GO-TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher"
+        "GO-TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -39950,7 +40050,9 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
-        "GO-TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher"
+        "GO-TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ]
     },
     {
@@ -40199,7 +40301,9 @@
         "G-I04-P",
         "G-I04-N",
         "EVID-A03-P",
-        "EVID-A03-N"
+        "EVID-A03-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -40340,7 +40444,9 @@
       },
       "related_executable_case_ids": [
         "EVID-A03-P",
-        "EVID-A03-N"
+        "EVID-A03-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -40413,7 +40519,9 @@
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_dispatches_without_local_build_or_go_qa",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_reuses_its_bound_dispatch",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N"
       ],
       "explicit_variant_case_ids": [
         "V-ci-only-cold-P",
@@ -40681,7 +40789,9 @@
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_dispatches_without_local_build_or_go_qa",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_reuses_its_bound_dispatch",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N"
       ]
     },
     {
@@ -41558,7 +41668,9 @@
         "TARGET-PLAN-discover-node-N",
         "HIST-parser-upgrade-P",
         "HIST-parser-upgrade-N",
-        "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
+        "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ],
       "explicit_variant_case_ids": [
         "V-go-only-build-store-P",
@@ -41759,7 +41871,9 @@
         "TARGET-PLAN-discover-node-N",
         "HIST-parser-upgrade-P",
         "HIST-parser-upgrade-N",
-        "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
+        "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ]
     },
     {
@@ -42035,7 +42149,9 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
-        "GO-TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes"
+        "GO-TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -42207,7 +42323,9 @@
         "TARGET-PLAN-discover-go-N",
         "TARGET-PLAN-discover-node-P",
         "TARGET-PLAN-discover-node-N",
-        "GO-TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes"
+        "GO-TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes",
+        "RK-CAPABILITIES-P",
+        "RK-CAPABILITIES-N"
       ]
     },
     {
@@ -42844,7 +42962,9 @@
       ],
       "case_ids": [
         "G-I03-P",
-        "G-I03-N"
+        "G-I03-N",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -42964,7 +43084,11 @@
         "ambiguity_or_correction": "",
         "named_in_neon_grouped_table": false,
         "neon_correction": null
-      }
+      },
+      "related_executable_case_ids": [
+        "RK-ARGV-P",
+        "RK-ARGV-N"
+      ]
     },
     {
       "id": "L185",
@@ -43003,7 +43127,9 @@
       ],
       "case_ids": [
         "G-I03-P",
-        "G-I03-N"
+        "G-I03-N",
+        "RK-ARGV-P",
+        "RK-ARGV-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -43179,7 +43305,11 @@
         "ambiguity_or_correction": "",
         "named_in_neon_grouped_table": false,
         "neon_correction": null
-      }
+      },
+      "related_executable_case_ids": [
+        "RK-ARGV-P",
+        "RK-ARGV-N"
+      ]
     },
     {
       "id": "L186",
@@ -44010,7 +44140,9 @@
         "G-D06-N",
         "TARGET-PLAN-foreign-private-target-P",
         "TARGET-PLAN-foreign-private-target-N",
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -44191,7 +44323,9 @@
       "related_executable_case_ids": [
         "TARGET-PLAN-foreign-private-target-P",
         "TARGET-PLAN-foreign-private-target-N",
-        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -44611,7 +44745,9 @@
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
         "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -44818,7 +44954,9 @@
         "UP-TestGoQAIndependentAfterClassA--go-timeout-remains-timeout",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
         "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--held_step_owns_lane_and_wait_timeout_does_not_cancel",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N"
       ]
     },
     {
@@ -47873,6 +48011,8 @@
         "G-I04-N",
         "TARGET-WORKFLOW-exact-engine-pin-P",
         "TARGET-WORKFLOW-exact-engine-pin-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-SOURCE-P",
         "RK-PACK-P",
         "RK-ENTRY-P",
@@ -48146,6 +48286,8 @@
       "related_executable_case_ids": [
         "TARGET-WORKFLOW-exact-engine-pin-P",
         "TARGET-WORKFLOW-exact-engine-pin-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-SOURCE-P",
         "RK-PACK-P",
         "RK-ENTRY-P",
@@ -48202,6 +48344,8 @@
         "POL-R3-N",
         "RUN-H01-N",
         "RUN-H01-P",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-SOURCE-P",
         "RK-PACK-P",
         "RK-ENTRY-P",
@@ -48430,6 +48574,8 @@
         "POL-R3-N",
         "RUN-H01-N",
         "RUN-H01-P",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-SOURCE-P",
         "RK-PACK-P",
         "RK-ENTRY-P",
@@ -49051,6 +49197,10 @@
         "G-I04-N",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
         "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-PACK-P",
         "RK-WORKFLOW-PIN-N"
       ],
@@ -49226,6 +49376,10 @@
       "related_executable_case_ids": [
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
         "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-PACK-P",
         "RK-WORKFLOW-PIN-N"
       ]
@@ -49409,7 +49563,11 @@
         "G-I04-P",
         "G-I04-N",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -49592,7 +49750,11 @@
       },
       "related_executable_case_ids": [
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_runs_local_work_before_dispatch",
-        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--compile_runs_local_work_without_dispatch",
+        "HOSTED-I02-P",
+        "HOSTED-I02-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -49644,6 +49806,8 @@
         "RUN-J01-N",
         "RUN-J01-P",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-VERIFIER-P",
         "RK-VERIFIER-IDENTITY-N"
       ],
@@ -49854,6 +50018,8 @@
         "RUN-J01-N",
         "RUN-J01-P",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-VERIFIER-P",
         "RK-VERIFIER-IDENTITY-N"
       ]
@@ -51054,7 +51220,9 @@
         "G-J02-N",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time",
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -51126,7 +51294,9 @@
       "related_executable_case_ids": [
         "UP-TestRecoveryCancellationQueueProgressAndRestart--observed_interval_union_preserves_unattributed_time",
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-D06-P",
+        "HOSTED-D06-N"
       ]
     },
     {
@@ -51359,7 +51529,9 @@
         "G-B01-P",
         "G-B01-N",
         "G-I04-P",
-        "G-I04-N"
+        "G-I04-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -51427,7 +51599,11 @@
         ]
       },
       "required_behavior": "One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
-      "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved."
+      "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved.",
+      "related_executable_case_ids": [
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
+      ]
     },
     {
       "id": "LR2-12",
@@ -51661,7 +51837,9 @@
         "POL-R3-P",
         "POL-R3-N",
         "RUN-H01-N",
-        "RUN-H01-P"
+        "RUN-H01-P",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -51735,7 +51913,9 @@
         "POL-R3-P",
         "POL-R3-N",
         "RUN-H01-N",
-        "RUN-H01-P"
+        "RUN-H01-P",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -51761,7 +51941,9 @@
         "G-B01-P",
         "G-B01-N",
         "G-I04-P",
-        "G-I04-N"
+        "G-I04-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -51830,7 +52012,11 @@
         ]
       },
       "required_behavior": "Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.; One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.",
-      "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved."
+      "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved.",
+      "related_executable_case_ids": [
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
+      ]
     },
     {
       "id": "LR10-3",
@@ -52411,7 +52597,9 @@
         "G-B01-P",
         "G-B01-N",
         "G-I04-P",
-        "G-I04-N"
+        "G-I04-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -52480,7 +52668,11 @@
         ]
       },
       "required_behavior": "One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
-      "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved."
+      "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved.",
+      "related_executable_case_ids": [
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
+      ]
     },
     {
       "id": "LR10-9",
@@ -53024,7 +53216,9 @@
         "G-I04-P",
         "G-I04-N",
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -53092,7 +53286,9 @@
       "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved.",
       "related_executable_case_ids": [
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -53232,7 +53428,9 @@
         "POL-C1-P",
         "POL-C1-N",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_dispatches_without_local_build_or_go_qa",
-        "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_reuses_its_bound_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_reuses_its_bound_dispatch",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -53302,7 +53500,9 @@
         "POL-C1-P",
         "POL-C1-N",
         "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_dispatches_without_local_build_or_go_qa",
-        "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_reuses_its_bound_dispatch"
+        "UP-TestRecoveryFailureRepairAndStatusContract--ci_only_reuses_its_bound_dispatch",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -53715,7 +53915,9 @@
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress",
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -53792,7 +53994,9 @@
         "UP-TestNativeCargo--reuse",
         "UP-TestNativeCargo--rustup-progress",
         "EVID-A05-P",
-        "EVID-A05-N"
+        "EVID-A05-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -53849,7 +54053,9 @@
         "UP-TestGoQAProducerIntegrity--resident",
         "UP-TestMixedWorkspaceSetupInvalidation",
         "EVID-A04-P",
-        "EVID-A04-N"
+        "EVID-A04-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -53939,7 +54145,9 @@
         "UP-TestGoQAProducerIntegrity--resident",
         "UP-TestMixedWorkspaceSetupInvalidation",
         "EVID-A04-P",
-        "EVID-A04-N"
+        "EVID-A04-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -54452,7 +54660,9 @@
         "EVID-A05-P",
         "EVID-A05-N",
         "EVID-A06-P",
-        "EVID-A06-N"
+        "EVID-A06-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -54524,7 +54734,9 @@
         "EVID-A05-P",
         "EVID-A05-N",
         "EVID-A06-P",
-        "EVID-A06-N"
+        "EVID-A06-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -55560,7 +55772,9 @@
         "RUN-H02-P-skipped-go",
         "TARGET-RELEASE-identity-swap-P",
         "TARGET-RELEASE-identity-swap-N",
-        "UP-TestMixedStepSelectionAndArtifactReuse"
+        "UP-TestMixedStepSelectionAndArtifactReuse",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [
         "V-outcome-identity-swap-P",
@@ -55644,7 +55858,9 @@
         "RUN-H02-P-skipped-go",
         "TARGET-RELEASE-identity-swap-P",
         "TARGET-RELEASE-identity-swap-N",
-        "UP-TestMixedStepSelectionAndArtifactReuse"
+        "UP-TestMixedStepSelectionAndArtifactReuse",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -55834,7 +56050,9 @@
         "UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--never_timed_first_refuses_a_later_arrival",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--service_restart_keeps_successful_results_without_reexecution",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "designed_unbound",
@@ -55929,7 +56147,9 @@
         "UP-TestRecoveryCancellationQueueProgressAndRestart--killed_runner_is_interrupted_its_child_ends_and_queue_moves",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--never_timed_first_refuses_a_later_arrival",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--service_restart_keeps_successful_results_without_reexecution",
-        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival"
+        "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -55960,7 +56180,9 @@
         "G-I04-P",
         "G-I04-N",
         "EVID-A06-P",
-        "EVID-A06-N"
+        "EVID-A06-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [],
       "coverage_status": "not_runtime_scoped",
@@ -56026,7 +56248,9 @@
       "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved.",
       "related_executable_case_ids": [
         "EVID-A06-P",
-        "EVID-A06-N"
+        "EVID-A06-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -56066,7 +56290,9 @@
         "RUN-D04-N-native",
         "RUN-D04-P",
         "RUN-D04-P-native",
-        "UP-TestMixedStepSelectionAndArtifactReuse"
+        "UP-TestMixedStepSelectionAndArtifactReuse",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [
         "V-legitimate-cache-miss-P",
@@ -56142,7 +56368,9 @@
         "RUN-D04-N-native",
         "RUN-D04-P",
         "RUN-D04-P-native",
-        "UP-TestMixedStepSelectionAndArtifactReuse"
+        "UP-TestMixedStepSelectionAndArtifactReuse",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -56457,7 +56685,9 @@
         "V-packaging-installed-publication-P",
         "V-packaging-installed-publication-N",
         "TARGET-PLAN-cycle-P",
-        "TARGET-PLAN-cycle-N"
+        "TARGET-PLAN-cycle-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ],
       "explicit_variant_case_ids": [
         "V-packaging-installed-publication-P",
@@ -56526,7 +56756,9 @@
       "required_behavior_origin": "Derived from reviewed linked behavior groups; original annex wording remains preserved.",
       "related_executable_case_ids": [
         "TARGET-PLAN-cycle-P",
-        "TARGET-PLAN-cycle-N"
+        "TARGET-PLAN-cycle-N",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N"
       ]
     },
     {
@@ -58356,6 +58588,8 @@
         "UP-TestRecoveryCancellationQueueProgressAndRestart--never_timed_first_refuses_a_later_arrival",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--service_restart_keeps_successful_results_without_reexecution",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-HELPER-CLEANUP-P",
         "RK-HELPER-CLEANUP-N"
       ],
@@ -58436,6 +58670,8 @@
         "UP-TestRecoveryCancellationQueueProgressAndRestart--never_timed_first_refuses_a_later_arrival",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--service_restart_keeps_successful_results_without_reexecution",
         "UP-TestRecoveryCancellationQueueProgressAndRestart--timed_first_refuses_never_timed_later_arrival",
+        "HOSTED-I04-P",
+        "HOSTED-I04-N",
         "RK-HELPER-CLEANUP-P",
         "RK-HELPER-CLEANUP-N"
       ]
@@ -60286,10 +60522,14 @@
         "LR17A-6"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-CAPABILITIES-P",
+          "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -60321,6 +60561,10 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-CAPABILITIES-P",
+        "GO-TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefused"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -60350,10 +60594,13 @@
         "LR17A-6"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-CAPABILITIES-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -60385,6 +60632,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-CAPABILITIES-N"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -62784,10 +63034,14 @@
         "LR2-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HOSTED-D06-P",
+          "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -62819,6 +63073,10 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HOSTED-D06-P",
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -62850,10 +63108,14 @@
         "LR2-8"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HOSTED-D06-N",
+          "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -62885,6 +63147,10 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HOSTED-D06-N",
+        "GO-TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUnits"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -65908,10 +66174,13 @@
         "L29"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HOSTED-I02-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -65943,6 +66212,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HOSTED-I02-P"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -65972,10 +66244,13 @@
         "L29"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HOSTED-I02-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66007,6 +66282,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HOSTED-I02-N"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -66036,10 +66314,15 @@
         "L97"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-ARGV-P",
+          "RK-PUBLISH-ROUTE-P",
+          "SEAM-03-complete-plan"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66071,6 +66354,11 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-ARGV-P",
+        "RK-PUBLISH-ROUTE-P",
+        "SEAM-03-complete-plan"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -66100,10 +66388,14 @@
         "L97"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-ARGV-N",
+          "SEAM-07-same-count-substitution"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66135,6 +66427,10 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-ARGV-N",
+        "SEAM-07-same-count-substitution"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -66186,10 +66482,14 @@
         "S7.4-4"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HOSTED-I04-P",
+          "RK-INSTALL-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66221,6 +66521,10 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "HOSTED-I04-P",
+        "RK-INSTALL-P"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -66272,10 +66576,13 @@
         "S7.4-4"
       ],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "HOSTED-I04-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -66307,6 +66614,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "HOSTED-I04-N"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -71291,10 +71601,13 @@
       "execution_kind": "journey",
       "record_ids": [],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-PRODUCER-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -71326,6 +71639,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-PRODUCER-P"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -71348,10 +71664,13 @@
       "execution_kind": "journey",
       "record_ids": [],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-PRODUCER-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -71383,6 +71702,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-PRODUCER-N"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -71653,10 +71975,13 @@
       "execution_kind": "journey",
       "record_ids": [],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-PROBES-P"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -71688,6 +72013,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "valid_control",
+      "assertion_ids": [
+        "RK-PROBES-P"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -71710,10 +72038,13 @@
       "execution_kind": "journey",
       "record_ids": [],
       "implementation": {
-        "status": "unbound",
-        "test_ids": [],
-        "source_paths": [],
-        "binding_scope": "No implementation claim; root must bind a reviewed executable assertion, not merely a test name."
+        "status": "implemented",
+        "file": "catalogue/bindings.py",
+        "function": "evaluate",
+        "test_ids": [
+          "RK-PROBES-N"
+        ],
+        "binding_scope": "All explicitly listed assertions in one coordinated run."
       },
       "evidence_status": "not_run",
       "runtime_qualification": false,
@@ -71745,6 +72076,9 @@
       },
       "required_for_current_delivery": true,
       "fault_mode": "input_or_state_fault",
+      "assertion_ids": [
+        "RK-PROBES-N"
+      ],
       "checkpoint_status": "unbound"
     },
     {
@@ -87954,6 +88288,282 @@
       "related_records_are_not_full_coverage": true
     },
     {
+      "id": "HOSTED-D06-P",
+      "polarity": "positive",
+      "title": "Observe the three paired hosted cache phases and real compiled and fresh units",
+      "group_id": "D06",
+      "execution_kind": "hosted-qualification",
+      "action": "Observe the three paired hosted cache phases and real compiled and fresh units",
+      "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
+      "expected": "Observe the three paired hosted cache phases and real compiled and fresh units",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "oracle": "Original GitHub artifact digest, exact parent and child job identities, and production promotion verifier.",
+      "implementation": {
+        "status": "implemented",
+        "file": "hosted/run_hosted.py",
+        "function": "verify",
+        "test_ids": [
+          "HOSTED-D06-P"
+        ]
+      },
+      "qualification_limit": "The native receipts must match this pair and binary. Faults are applied to a disposable copy of these real observations.",
+      "family_id": "T3",
+      "record_ids": [
+        "L133",
+        "L135",
+        "L136",
+        "L142",
+        "L144",
+        "L145",
+        "L189",
+        "LR2-8"
+      ],
+      "evidence_status": "not_run",
+      "registry_source": "hosted/run_hosted.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "HOSTED-D06-N"
+    },
+    {
+      "id": "HOSTED-D06-N",
+      "polarity": "negative",
+      "title": "Change B to a retired cache path, keeping the real saved key and the other phase reports",
+      "group_id": "D06",
+      "execution_kind": "hosted-qualification",
+      "action": "Change B to a retired cache path, keeping the real saved key and the other phase reports",
+      "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
+      "expected": "Change B to a retired cache path, keeping the real saved key and the other phase reports",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "oracle": "Original GitHub artifact digest, exact parent and child job identities, and production promotion verifier.",
+      "implementation": {
+        "status": "implemented",
+        "file": "hosted/run_hosted.py",
+        "function": "verify",
+        "test_ids": [
+          "HOSTED-D06-N"
+        ]
+      },
+      "qualification_limit": "The native receipts must match this pair and binary. Faults are applied to a disposable copy of these real observations.",
+      "family_id": "T3",
+      "record_ids": [
+        "L133",
+        "L135",
+        "L136",
+        "L142",
+        "L144",
+        "L145",
+        "L189",
+        "LR2-8"
+      ],
+      "evidence_status": "not_run",
+      "registry_source": "hosted/run_hosted.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "HOSTED-D06-P"
+    },
+    {
+      "id": "HOSTED-I02-P",
+      "polarity": "positive",
+      "title": "Verify the parent, both bound hosted requests, their single dispatches and required concluded jobs",
+      "group_id": "I02",
+      "execution_kind": "hosted-qualification",
+      "action": "Verify the parent, both bound hosted requests, their single dispatches and required concluded jobs",
+      "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
+      "expected": "Verify the parent, both bound hosted requests, their single dispatches and required concluded jobs",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "oracle": "Original GitHub artifact digest, exact parent and child job identities, and production promotion verifier.",
+      "implementation": {
+        "status": "implemented",
+        "file": "hosted/run_hosted.py",
+        "function": "verify",
+        "test_ids": [
+          "HOSTED-I02-P"
+        ]
+      },
+      "qualification_limit": "The native receipts must match this pair and binary. Faults are applied to a disposable copy of these real observations.",
+      "family_id": "T8",
+      "record_ids": [
+        "L10",
+        "L29",
+        "L174",
+        "L191",
+        "L209",
+        "L211"
+      ],
+      "evidence_status": "not_run",
+      "registry_source": "hosted/run_hosted.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "HOSTED-I02-N"
+    },
+    {
+      "id": "HOSTED-I02-N",
+      "polarity": "negative",
+      "title": "Offer the successful sibling run instead of the requested child without dispatching again",
+      "group_id": "I02",
+      "execution_kind": "hosted-qualification",
+      "action": "Offer the successful sibling run instead of the requested child without dispatching again",
+      "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
+      "expected": "Offer the successful sibling run instead of the requested child without dispatching again",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "oracle": "Original GitHub artifact digest, exact parent and child job identities, and production promotion verifier.",
+      "implementation": {
+        "status": "implemented",
+        "file": "hosted/run_hosted.py",
+        "function": "verify",
+        "test_ids": [
+          "HOSTED-I02-N"
+        ]
+      },
+      "qualification_limit": "The native receipts must match this pair and binary. Faults are applied to a disposable copy of these real observations.",
+      "family_id": "T8",
+      "record_ids": [
+        "L10",
+        "L29",
+        "L174",
+        "L191",
+        "L209",
+        "L211"
+      ],
+      "evidence_status": "not_run",
+      "registry_source": "hosted/run_hosted.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "HOSTED-I02-P"
+    },
+    {
+      "id": "HOSTED-I04-P",
+      "polarity": "positive",
+      "title": "Verify the exact stored launcher, generator, three gate and checker pairs, and native receipts",
+      "group_id": "I04",
+      "execution_kind": "hosted-qualification",
+      "action": "Verify the exact stored launcher, generator, three gate and checker pairs, and native receipts",
+      "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
+      "expected": "Verify the exact stored launcher, generator, three gate and checker pairs, and native receipts",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "oracle": "Original GitHub artifact digest, exact parent and child job identities, and production promotion verifier.",
+      "implementation": {
+        "status": "implemented",
+        "file": "hosted/run_hosted.py",
+        "function": "verify",
+        "test_ids": [
+          "HOSTED-I04-P"
+        ]
+      },
+      "qualification_limit": "The native receipts must match this pair and binary. Faults are applied to a disposable copy of these real observations.",
+      "family_id": "T10",
+      "record_ids": [
+        "L1",
+        "L9",
+        "L10",
+        "L29",
+        "L35",
+        "L104",
+        "L146",
+        "L173",
+        "L205",
+        "L206",
+        "L209",
+        "L211",
+        "L212",
+        "LR2-11",
+        "LR10-1",
+        "LR10-2",
+        "LR10-8",
+        "LR16.3-b2",
+        "LR16.3-b4",
+        "LR17A-4",
+        "LR17A-5",
+        "LR17A-10",
+        "LR19N-2",
+        "LR19N-4",
+        "LR19N-5",
+        "LR19N-6",
+        "S7.4-4",
+        "S12.4-8"
+      ],
+      "evidence_status": "not_run",
+      "registry_source": "hosted/run_hosted.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "HOSTED-I04-N"
+    },
+    {
+      "id": "HOSTED-I04-N",
+      "polarity": "negative",
+      "title": "Recompress the identical package payload and require production promotion to reject the new hash",
+      "group_id": "I04",
+      "execution_kind": "hosted-qualification",
+      "action": "Recompress the identical package payload and require production promotion to reject the new hash",
+      "setup": "Supply the run ID and attempt of the matching RightKit qualification on GitHub.",
+      "expected": "Recompress the identical package payload and require production promotion to reject the new hash",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "oracle": "Original GitHub artifact digest, exact parent and child job identities, and production promotion verifier.",
+      "implementation": {
+        "status": "implemented",
+        "file": "hosted/run_hosted.py",
+        "function": "verify",
+        "test_ids": [
+          "HOSTED-I04-N"
+        ]
+      },
+      "qualification_limit": "The native receipts must match this pair and binary. Faults are applied to a disposable copy of these real observations.",
+      "family_id": "T10",
+      "record_ids": [
+        "L1",
+        "L9",
+        "L10",
+        "L29",
+        "L35",
+        "L104",
+        "L146",
+        "L173",
+        "L205",
+        "L206",
+        "L209",
+        "L211",
+        "L212",
+        "LR2-11",
+        "LR10-1",
+        "LR10-2",
+        "LR10-8",
+        "LR16.3-b2",
+        "LR16.3-b4",
+        "LR17A-4",
+        "LR17A-5",
+        "LR17A-10",
+        "LR19N-2",
+        "LR19N-4",
+        "LR19N-5",
+        "LR19N-6",
+        "S7.4-4",
+        "S12.4-8"
+      ],
+      "evidence_status": "not_run",
+      "registry_source": "hosted/run_hosted.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "HOSTED-I04-P"
+    },
+    {
       "id": "RK-SOURCE-P",
       "group_id": "B01",
       "polarity": "positive",
@@ -89700,6 +90310,276 @@
       "related_records_are_not_full_coverage": true
     },
     {
+      "id": "RK-CAPABILITIES-P",
+      "group_id": "B03",
+      "polarity": "positive",
+      "title": "Exercise Go QA, standalone Node, and a nested Cargo plus Node app",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "Exercise Go QA, standalone Node, and a nested Cargo plus Node app",
+      "expected": "Exercise Go QA, standalone Node, and a nested Cargo plus Node app",
+      "record_ids": [
+        "L159",
+        "L171",
+        "L178",
+        "L180"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-CAPABILITIES-P"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-CAPABILITIES-N"
+    },
+    {
+      "id": "RK-CAPABILITIES-N",
+      "group_id": "B03",
+      "polarity": "negative",
+      "title": "Dropping the nested Rust producer must fail drift admission before work",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "Dropping the nested Rust producer must fail drift admission before work",
+      "expected": "Dropping the nested Rust producer must fail drift admission before work",
+      "record_ids": [
+        "L159",
+        "L171",
+        "L178",
+        "L180"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-CAPABILITIES-N"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T2",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-CAPABILITIES-P"
+    },
+    {
+      "id": "RK-PROBES-P",
+      "group_id": "B02",
+      "polarity": "positive",
+      "title": "A selected Cargo manifest discovers and executes a path dependency inside probes",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "A selected Cargo manifest discovers and executes a path dependency inside probes",
+      "expected": "A selected Cargo manifest discovers and executes a path dependency inside probes",
+      "record_ids": [],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-PROBES-P"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T8",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-PROBES-N"
+    },
+    {
+      "id": "RK-PROBES-N",
+      "group_id": "B02",
+      "polarity": "negative",
+      "title": "Dropping the active dependency must fail the actual input check",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "Dropping the active dependency must fail the actual input check",
+      "expected": "Dropping the active dependency must fail the actual input check",
+      "record_ids": [],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-PROBES-N"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T8",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-PROBES-P"
+    },
+    {
+      "id": "RK-ARGV-P",
+      "group_id": "I03",
+      "polarity": "positive",
+      "title": "Compare the generated plan and required reports with all actual Cargo process arguments",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "Compare the generated plan and required reports with all actual Cargo process arguments",
+      "expected": "Compare the generated plan and required reports with all actual Cargo process arguments",
+      "record_ids": [
+        "L184",
+        "L185",
+        "L89",
+        "L90",
+        "L97"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-ARGV-P"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T8",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-ARGV-N"
+    },
+    {
+      "id": "RK-ARGV-N",
+      "group_id": "I03",
+      "polarity": "negative",
+      "title": "Change Clippy's target flag on a real invocation and detect the exact mismatch",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "Change Clippy's target flag on a real invocation and detect the exact mismatch",
+      "expected": "Change Clippy's target flag on a real invocation and detect the exact mismatch",
+      "record_ids": [
+        "L184",
+        "L185",
+        "L89",
+        "L90",
+        "L97"
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-ARGV-N"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T8",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-ARGV-P"
+    },
+    {
+      "id": "RK-PRODUCER-P",
+      "group_id": "B06",
+      "polarity": "positive",
+      "title": "Build a web product to owned output and give the admitted bytes to a local handoff",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "Build a web product to owned output and give the admitted bytes to a local handoff",
+      "expected": "Build a web product to owned output and give the admitted bytes to a local handoff",
+      "record_ids": [],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-PRODUCER-P"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T7",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-PRODUCER-N"
+    },
+    {
+      "id": "RK-PRODUCER-N",
+      "group_id": "B06",
+      "polarity": "negative",
+      "title": "An ordinary producer that tries to deploy must be refused before executing its effect",
+      "setup": "Generate a committed gate.json using RightKit sync and pin this candidate's gate-standard.",
+      "action": "An ordinary producer that tries to deploy must be refused before executing its effect",
+      "expected": "An ordinary producer that tries to deploy must be refused before executing its effect",
+      "record_ids": [],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "oracle": "Committed source, generated gate.json, actual command and build logs, executed products and effect observations.",
+      "execution_kind": "consumer-journey",
+      "implementation": {
+        "status": "implemented",
+        "file": "consumers/capabilities.py",
+        "function": "journey_capabilities",
+        "test_ids": [
+          "RK-PRODUCER-N"
+        ]
+      },
+      "qualification_limit": "Go-only QA exercises the Go entry from its named test. The distinct Go product storage control requires a deployed executable. No remote service is contacted.",
+      "family_id": "T7",
+      "evidence_status": "not_run",
+      "registry_source": "consumers/registry.py",
+      "related_records_are_not_full_coverage": true,
+      "paired_case_id": "RK-PRODUCER-P"
+    },
+    {
       "id": "SEAM-01-source",
       "group_id": "B02",
       "family_id": "T8",
@@ -89721,6 +90601,11 @@
         "binding": "consumers/required-suites.binding.json"
       },
       "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "plan_targets": [
         "windows",
         "macos"
       ],
@@ -89761,6 +90646,11 @@
         "binding": "consumers/required-suites.binding.json"
       },
       "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "plan_targets": [
         "windows",
         "macos"
       ],
@@ -89801,6 +90691,11 @@
         "binding": "consumers/required-suites.binding.json"
       },
       "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "plan_targets": [
         "windows",
         "macos"
       ],
@@ -89841,6 +90736,11 @@
         "binding": "consumers/required-suites.binding.json"
       },
       "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "plan_targets": [
         "windows",
         "macos"
       ],
@@ -89881,6 +90781,11 @@
         "binding": "consumers/required-suites.binding.json"
       },
       "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "plan_targets": [
         "windows",
         "macos"
       ],
@@ -89925,6 +90830,11 @@
         "binding": "consumers/required-suites.binding.json"
       },
       "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "plan_targets": [
         "windows",
         "macos"
       ],
@@ -89969,6 +90879,11 @@
         "binding": "consumers/required-suites.binding.json"
       },
       "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "plan_targets": [
         "windows",
         "macos"
       ],

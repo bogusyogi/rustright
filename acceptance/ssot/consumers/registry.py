@@ -41,6 +41,7 @@ SPECS = [
 RECORDS={'B01':['L35','L205','L206'],'B02':['L146','L154','L190','L207'],'B07':['L200'],'C01':['L105','L190'],'C04':['L137','L138'],'C05':['L150','L193'],'D02':['L84','L119'],'G02':['L45','L201'],'H01':['L31','L170','L186','L206'],'H02':['L188','L201'],'H03':['L176','L208'],'H04':['L204'],'I01':['L182','L198'],'I04':['L205','L206','L209'],'A05':['L199','L212']}
 
 def case_definitions():
+    from capabilities import extra_cases as capability_cases
     from packaged import extra_cases
     from order import extra_cases as order_cases
     return [dict(id=cid,group_id=gid,polarity=pol,title=title,
@@ -55,4 +56,4 @@ def case_definitions():
         execution_kind='evidence-validator' if fn=='journey_verifier' else 'consumer-journey',
         runtime_qualification=fn!='journey_verifier', platforms=['windows','macos','linux'],
         record_ids=RECORDS[gid],qualification_limit='This exact assertion only. Synthetic verifier-input controls never establish native or application qualification.')
-        for cid,gid,pol,title,fn in SPECS] + extra_cases() + order_cases()
+        for cid,gid,pol,title,fn in SPECS] + extra_cases() + order_cases() + capability_cases()

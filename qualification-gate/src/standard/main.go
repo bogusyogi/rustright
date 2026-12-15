@@ -268,6 +268,11 @@ func check(repo string) ([]string, error) {
 			for _, raw := range stage.steps {
 				cmd := stepOf(raw).Cmd
 				commands[ws.ID] = append(commands[ws.ID], command{stage.kind, cmd})
+				if stage.kind == "b" || stage.kind == "build" {
+					if effect := buildEffect(cmd, ws.Dir, files, read); effect != "" {
+						say("B3", "workspace %s: production action %q cannot run in a build", ws.ID, effect)
+					}
+				}
 				if compiles.MatchString(cmd) && !(strings.Contains(cmd, "--release") && strings.Contains(cmd, "--locked")) {
 					say("S4", "workspace %s: %q must be --release --locked", ws.ID, cmd)
 				}

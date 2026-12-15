@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 import sys
 
-from packlib import (catalogue_errors, digest, implementation_errors, read_json,
+from packlib import (catalogue_errors, digest, implementation_errors, normalize_platform, read_json,
                      result_errors, safe_relative, source_files, suite_digest)
 
 
@@ -38,14 +38,6 @@ def lock_errors(root, catalogue):
     return errors
 
 
-def normalize_platform(platform):
-    os_name = platform.get("os", "").lower()
-    os_name = {"darwin": "macos", "win32": "windows"}.get(os_name, os_name)
-    arch = platform.get("arch", "").lower()
-    arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(arch, arch)
-    return os_name + "/" + arch
-
-
 def qualification_errors(catalogue, reports, candidate_commit, platforms):
     """Exact candidate, explicit native platforms, and all required controls.
 
@@ -59,6 +51,11 @@ def qualification_errors(catalogue, reports, candidate_commit, platforms):
              if r.get("candidate", {}).get("commit")==candidate_commit and r.get("scope")=="coordinated-acceptance"}
     if len(pairs)>1:
         errors.append("QUALIFICATION: incompatible RightKit commits")
+    distributions = {json.dumps(r["candidate"].get("distribution"), sort_keys=True) for r in reports
+                     if r.get("candidate", {}).get("commit") == candidate_commit
+                     and r.get("scope") == "coordinated-acceptance"}
+    if len(distributions) > 1:
+        errors.append("QUALIFICATION: native reports refer to different hosted attempts or archive bytes")
     for platform in platforms:
         os_name = platform.split("/")[0]
         selected = [r for r in reports if r.get("candidate", {}).get("commit") == candidate_commit and normalize_platform(r.get("platform", {})) == platform]
@@ -133,8 +130,11 @@ def main():
             path = Path(name).resolve()
             report = read_json(path)
             errors.extend(str(path) + ": " + error for error in result_errors(report, catalogue, expected, path.parent if args.check_evidence else None))
-            reports.append(report)
-        except (ValueError, OSError) as exc:
+            if isinstance(report,dict) and isinstance(report.get("candidate"), dict) and isinstance(report.get("platform"), dict) and isinstance(report.get("results"),list) and all(isinstance(r,dict) and isinstance(r.get("case_id"),str) for r in report["results"]):
+                reports.append(report)
+            else:
+                errors.append("REPORT: malformed result envelope")
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
             errors.append("REPORT: " + str(exc))
     structural = "fail" if errors else "pass"
     requested = args.platform or SHIPPED_PLATFORMS

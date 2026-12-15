@@ -21,8 +21,14 @@ def verify_build(root, out, commit, gate, standard, go):
         for name, binary, pkg in [('gate',gate,'.'),('standard',standard,'./standard')]:
             metadata = read(go,'version','-m',binary)
             other = Path(temp) / (name + ('.exe' if os.name == 'nt' else ''))
-            read(go,'build','-trimpath','-o',other,pkg)
-            info['files'][name] = dict(metadata=metadata, sha256=digest(binary), rebuilt_sha256=digest(other))
+            # RightKit ships a clean revision stamped by its Go linker. Only
+            # these two exact build recipes are accepted, never caller flags.
+            vcs = 'vcs.revision='+commit in metadata and 'vcs.modified=false' in metadata
+            flags = [] if vcs else ['-buildvcs=false','-ldflags','-X main.commit='+commit]
+            read(go,'build','-trimpath',*flags,'-o',other,pkg)
+            info['files'][name] = dict(metadata=metadata, sha256=digest(binary), rebuilt_sha256=digest(other),
+                                       recipe='vcs' if vcs else 'rightkit', arguments=['-trimpath',*flags])
     (out/'candidate-build.json').write_text(json.dumps(info,indent=2)+'\n',encoding='utf8')
-    return all(f['sha256']==f['rebuilt_sha256'] and 'vcs.revision='+commit in f['metadata']
-               and 'vcs.modified=false' in f['metadata'] for f in info['files'].values())
+    return (read("git","rev-parse","HEAD") == commit and not read("git","status","--porcelain")
+            and all(f["sha256"] == f["rebuilt_sha256"] for f in info["files"].values())
+            and read(gate, "version").split()[-1] == commit)

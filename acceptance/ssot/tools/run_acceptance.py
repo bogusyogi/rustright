@@ -9,7 +9,6 @@ names such an operation. Full qualification is never inferred from a subset.
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import os
@@ -19,7 +18,8 @@ import sys
 import time
 
 from provenance import verify_build
-from packlib import digest, read_json, result_errors, suite_digest
+from packlib import (acceptance_summary, artifact_identity, digest, distribution_identity,
+                     read_json, result_errors, suite_digest)
 from verify_pack import lock_errors, catalogue_errors, implementation_errors, normalize_platform
 
 
@@ -37,11 +37,17 @@ def main():
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--rightkit", type=Path, help="Exact RightKit checkout with its pinned dependencies")
     parser.add_argument("--rightkit-commit", help="Expected consumer Git SHA, defaults to the audited baseline")
+    parser.add_argument("--hosted-run", help="Existing GitHub RightKit qualification run ID for the exact paired commit")
+    parser.add_argument("--hosted-attempt", help="Exact attempt of the RightKit run to verify, read only")
     parser.add_argument("--target-binding", help="Explicit argv bindings for the future consolidated entry/plan/admission protocol")
     parser.add_argument("--out", required=True, help="A new directory; never reuses or overwrites a previous run")
     parser.add_argument("--parallel", type=int, choices=range(1,9), default=2)
     parser.add_argument("--timeout", type=int, default=3000, help="Bounded wall deadline per journey process in seconds")
     args = parser.parse_args()
+    if bool(args.hosted_run) != bool(args.hosted_attempt):
+        parser.error("--hosted-run and --hosted-attempt must be supplied together")
+    # Keep the optional report-read credential out of all candidate programs.
+    report_token = os.environ.pop("SSOT_REPORT_TOKEN", None)
     pack = Path(__file__).resolve().parents[1]
     catalogue = read_json(pack / "catalogue/requirements.json")
     errors = catalogue_errors(catalogue) + implementation_errors(pack, catalogue) + lock_errors(pack, catalogue)
@@ -58,7 +64,7 @@ def main():
     if standard: artifacts["standard"] = digest(standard)
     if real_go: artifacts["go_toolchain"] = digest(real_go)
     candidate = {"commit":args.candidate_commit, "binary_sha256":artifacts["gate"],
-                 "artifacts":artifacts, "source_binding":"Go VCS metadata and independent clean rebuild. See candidate-build.json.",
+                 "artifacts":artifacts, "source_binding":"Independent clean reconstruction of both executables. See candidate-build.json.",
                  "source_binding_verified":verify_build(pack, out, args.candidate_commit, gate, standard, real_go),
                  "distribution_consumption_verified":False}
     started = now()
@@ -93,23 +99,26 @@ def main():
                 }}, indent=2) + "\n", encoding="utf-8")
             commands["target"] += ["--binding", str(binding)]
     for lane, runner in (("go_ssot", "history/run_go.py"), ("history", "history/run_history.py"), ("upstream", "upstream/run_upstream.py"),
-                         ("consumers", "consumers/run_consumers.py"), ("evidence", "catalogue/evidence_cli.py")):
+                         ("consumers", "consumers/run_consumers.py"), ("hosted", "hosted/run_hosted.py"), ("evidence", "catalogue/evidence_cli.py")):
         commands[lane] = [sys.executable, str(pack / runner), *common, "--out", str(out / lane)]
         if lane in ("history", "upstream", "go_ssot"):
             commands[lane] += ["--parallel", str(args.parallel)]
             if real_go:
                 commands[lane] += ["--go", str(real_go)]
-        if args.native and lane != "evidence":
+        if args.native and lane not in ("evidence","hosted"):
             commands[lane].append("--native")
     if args.previous_source:
         commands["history"] += ["--previous-source", str(args.previous_source.resolve(strict=True))]
     commands["upstream"] += ["--source", str(pack.parents[1]), "--timeout", str(max(1, args.timeout - 60))]
-    if standard:
-        commands["consumers"] += ["--standard", str(standard)]
-    if args.rightkit:
-        commands["consumers"] += ["--rightkit", str(args.rightkit.resolve())]
-    if args.rightkit_commit:
-        commands["consumers"] += ["--rightkit-commit", args.rightkit_commit]
+    for lane in ("consumers", "hosted"):
+        if standard:
+            commands[lane] += ["--standard", str(standard)]
+        if args.rightkit:
+            commands[lane] += ["--rightkit", str(args.rightkit.resolve())]
+        if args.rightkit_commit:
+            commands[lane] += ["--rightkit-commit", args.rightkit_commit]
+    if args.hosted_run:
+        commands["hosted"] += ["--hosted-run", args.hosted_run, "--hosted-attempt", args.hosted_attempt]
     env = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
     if real_go:
         env["PATH"] = str(real_go.parent) + os.pathsep + env.get("PATH", "")
@@ -117,7 +126,8 @@ def main():
     def invoke(name, argv):
         at = time.monotonic()
         try:
-            proc = subprocess.run(argv,cwd=pack,env=env,capture_output=True,encoding="utf-8",errors="replace",timeout=args.timeout)
+            child_env = dict(env, GH_TOKEN=report_token) if report_token and name == "hosted" else env
+            proc = subprocess.run(argv,cwd=pack,env=child_env,capture_output=True,encoding="utf-8",errors="replace",timeout=args.timeout)
             rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
         except subprocess.TimeoutExpired as exc:
             rc = 124
@@ -134,7 +144,7 @@ def main():
         for future in as_completed(futures): execution.append(future.result())
     if "transport" in commands: execution.append(invoke("transport",commands["transport"]))
     if "target" in commands: execution.append(invoke("target",commands["target"]))
-    for name in ("history", "upstream", "consumers", "evidence", "go_ssot"):
+    for name in ("history", "upstream", "consumers", "hosted", "evidence", "go_ssot"):
         execution.append(invoke(name, commands[name]))
     results = {}
     runner_errors = []
@@ -169,6 +179,13 @@ def main():
         if validation:
             runner_errors.extend(name+": "+x for x in validation)
             continue
+        if name == "hosted" and report.get("status") == "pass":
+            proof = report.get("distribution")
+            if not proof or candidate.get("rightkit_commit") != report["candidate"].get("rightkit_commit"):
+                runner_errors.append("The original hosted evidence does not name the matched pair")
+                continue
+            candidate["distribution"] = distribution_identity(proof)
+            candidate["distribution_consumption_verified"] = True
         for original in report["results"]:
             row = dict(original)
             cid = row["case_id"]
@@ -194,21 +211,16 @@ def main():
     if suite_digest(pack) != suite_id: runner_errors.append("Suite source changed during execution")
     for name,path in (("gate",gate),("standard",standard),("go_toolchain",real_go)):
         if path and digest(path) != artifacts[name]: runner_errors.append(name+" executable changed during execution")
-    artifact_set = hashlib.sha256(json.dumps(candidate, sort_keys=True, separators=(",",":")).encode()).hexdigest()
+    artifact_set = artifact_identity(candidate)
     candidate["artifact_set_sha256"] = artifact_set
     rows = sorted(results.values(),key=lambda row:row["case_id"])
     counts = {status:sum(r["status"]==status for r in rows) for status in ("pass","fail","blocked","not_run")}
-    required_ids = {c["id"] for c in catalogue["cases"]
-                    if c.get("required_for_current_delivery") is not False and c.get("execution_kind") != "documentary"
-                    and (not c.get("platforms") or host in [p.replace("darwin","macos").replace("windows-interactive","windows") for p in c["platforms"]])}
-    required_rows = [r for r in rows if r["case_id"] in required_ids]
-    required_counts = {state:sum(r["status"]==state for r in required_rows) for state in ("pass","fail","blocked","not_run")}
-    status = "fail" if required_counts["fail"] or runner_errors else "incomplete" if required_counts["blocked"] or required_counts["not_run"] else "pass"
+    required_counts, reference_count, status = acceptance_summary(catalogue["cases"], rows, host, runner_errors)
     report = {"schema":"rustright.acceptance-results/1","run_id":"coordinated-"+started.replace(":", "")+"-"+artifact_set[:10],
               "scope":"coordinated-acceptance","manifest_complete":True,"candidate":candidate,
               "platform":{"os":platform.system().lower(),"arch":platform.machine()},"suite_digest":suite_id,
               "started_at":started,"finished_at":now(),"duration_seconds":round(time.monotonic()-timer,3),"status":status,"full_qualification":False,
-              "results":rows,"counts":counts,"current_required_counts":required_counts,"reference_only_count":len(rows)-len(required_rows),"commands":execution,"runner_errors":runner_errors,
+              "results":rows,"counts":counts,"current_required_counts":required_counts,"reference_only_count":reference_count,"commands":execution,"runner_errors":runner_errors,
               "coverage_note":"Every catalogue case is accounted for. This is not full qualification: required unimplemented, unrun, blocked or failed controls remain visible."}
     paths = {p for row in rows for p in row.get("evidence", [])}
     paths.update(x["origin_report"] for x in rows if x.get("origin_report"))

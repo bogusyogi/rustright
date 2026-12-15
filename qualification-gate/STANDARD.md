@@ -203,6 +203,13 @@ step fails for editing it. It downloads nothing, and it watches no path the
 commit does not have: Cargo then runs it, and compiles the crate again, on
 every build.
 
+**B3. Production actions stay out of build commands.** A producer writes
+owned outputs for a later, separately authorized handoff. The floor rejects
+explicit deployment, publish, service restart and cache purge commands in
+`b` and `build`, including named npm scripts and their lifecycle hooks.
+The check recognizes explicit commands in a committed recipe. Opaque scripts
+and external programs still require review for their actual effects.
+
 ## 4. Tests
 
 **T1. A test writes scratch files under `CARGO_TARGET_TMPDIR` or a temporary
