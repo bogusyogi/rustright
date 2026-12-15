@@ -86,9 +86,9 @@ func TestSetupOutputsAFileByContentAFolderByWhatIsInItAndNothingLeftOut(t *testi
 	if after := seen(); after["one.txt"] == first["one.txt"] || after["dist"] != first["dist"] {
 		t.Fatal("a file with other content at the same size and time is the same evidence")
 	}
-	put("dist/index.js", "bbbb", then) // a folder's files are not read: the same size, time and mode is the same file
-	if seen()["dist"] != first["dist"] {
-		t.Fatal("a folder's file was read")
+	put("dist/index.js", "bbbb", then) // same-size replacement inside a declared directory
+	if seen()["dist"] == first["dist"] {
+		t.Fatal("a changed directory member reused the old setup evidence")
 	}
 	for _, rel := range []string{"dist/deps/lib.js", "dist/tmp/chunk.js", "dist/build/x.js"} {
 		before := seen()["dist"]

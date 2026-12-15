@@ -149,7 +149,7 @@ def go_journey(run):
    with r.case(key,'positive'):
     r.pass_reply(r.ci());require(witness.exists() and 'executed' in witness.read_text(),'Actual required Go test did not run');require(r.stored('compile','--workspace','qa').code==0,'Passing Go result not stored')
    with r.case(key,'negative'):
-    if key=='go-zero':ws['tests']=['go test -count=1 -json -run ^NoSuchRequiredTest$ .'];r.config([ws]);r.commit('filter required test to zero')
+    if key=='go-zero':ws['tests']=['go test -count=1 -json -run NoSuchRequiredTest .'];r.config([ws]);r.commit('filter required test to zero')
     elif key=='go-skip':r.write('qa/result.txt','SKIP\n');r.commit('required test skips')
     else:r.write('qa/result.txt','FAIL\n');r.commit('required test fails')
     before=witness.read_text();ans=r.ci();require(ans.code!=0,'Gate reports pass for missing/skipped/failed required Go test: '+ans.text);store_bad(r,'qa')
@@ -188,6 +188,7 @@ def queue_journey(run):
 
 def parallel_journey(run):
  r=H(run,'parallel-preflight')
+ r.env['GATE_CORE_SHARE']='1'  # The common one-slot fixture cannot exercise concurrent checks.
  try:
   r.write('input.txt','good\n');ready1=r.root/'ready1';ready2=r.root/'ready2';release=r.root/'release'
   # Barrier release is controlled by the observer, not an elapsed speed claim.

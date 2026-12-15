@@ -684,7 +684,7 @@ func cmdCI(args []string) int {
 		return exitFailed
 	}
 	var qa pendingQA
-	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), &qa)
+	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), &qa, wantCI)
 	// The one-shot command drives both the broker and Go. Neither gets a
 	// fresh timeout when the other finishes.
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)

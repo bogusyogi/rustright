@@ -511,7 +511,7 @@ func pipelineRun(path, to string, only []string, rev string) M {
 	return reply
 }
 
-func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
+func planRequest(path, to string, only []string, rev string, qa *pendingQA, dispatch ...bool) M {
 	started := now() // the request's 60 minutes (G16) run from here, Class A included
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
@@ -554,6 +554,10 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	cfg.deadline = started + stepTimeoutS
 	out["steps_from"] = source
 	wanted := setOf(only)
+	if len(wanted) != len(only) {
+		out["status"], out["error"] = "error", "duplicate workspace selector"
+		return out
+	}
 	var unknown []string
 	for id := range wanted {
 		if cfg.workspace(id) == nil {
@@ -625,6 +629,12 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	if classA["status"] != "pass" {
 		out["status"] = "class-a-failed"
 		return out
+	}
+	if len(dispatch) > 0 && dispatch[0] && to != "check" {
+		if _, why := remoteSource(repo, sha); why != "" {
+			out["status"], out["error"] = "refused", why
+			return out
+		}
 	}
 	jobs, cached, busy, kept := []M{}, []string{}, []M{}, M{}
 	type planned struct {

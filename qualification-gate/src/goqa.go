@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -157,12 +159,22 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 				continue
 			}
 			args := words(step.Cmd)
+			if args[1] == "test" && !slices.Contains(args, "-json") {
+				args = slices.Insert(args, 2, "-json")
+			}
 			args[0] = realTool("go") // never start the PATH guard as the direct-QA root
 			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env.with("GATE_LEASE", leaseName), log, left(), func(pid int) {
 				lease["root"], lease["root_started"] = pid, strconv.FormatInt(started(pid), 10)
 				_ = writeJSON(p("leases", leaseName), lease)
 			}, args...)
 			endLease(leaseName)
+			if code == 0 && args[1] == "test" && !testsCompleted(log) {
+				code = 1
+				if f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0); err == nil {
+					fmt.Fprintln(f, "required Go test skipped or no passing test observed")
+					f.Close()
+				}
+			}
 			out = append(out, M{"workspace": ws.ID, "name": stepName("test", n), "cmd": step.Cmd, "seconds": round3(seconds), "log": log,
 				"status": either(timedOut, "timeout", either(code == 0, "pass", "fail"))})
 			passed = passed && code == 0
@@ -180,4 +192,26 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 		}
 	}
 	return out
+}
+
+// go test exits zero when every selected test skips or a filter selects none.
+func testsCompleted(log string) bool {
+	f, err := os.Open(log)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	seen := false
+	scan := bufio.NewScanner(f)
+	for scan.Scan() {
+		var event struct{ Action, Test string }
+		if json.Unmarshal(scan.Bytes(), &event) != nil || event.Test == "" {
+			continue
+		}
+		if event.Action == "skip" || event.Action == "fail" {
+			return false
+		}
+		seen = seen || event.Action == "pass"
+	}
+	return seen && scan.Err() == nil
 }

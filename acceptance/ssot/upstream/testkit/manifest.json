@@ -129,7 +129,8 @@
       "contract": "Real Node/Rust/Go products, Node-wrapped Cargo admission, frontend invalidation, undeclared test/compiler refusal, exact compilation counts and shared dependency reuse; same bodies optionally traverse the actual packaged RightKit launcher.",
       "phases": [
         "frontend",
-        "reuse"
+        "reuse",
+        "rustup-progress"
       ]
     }
   ]

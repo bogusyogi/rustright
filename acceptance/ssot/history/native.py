@@ -18,7 +18,7 @@ def native_journey(run,H):
     for pol in ['positive','negative']:
      with r.case(key,pol):raise Blocked(reason)
    return
-  actual_rustc=str(Path(shutil.which('rustc')).resolve());ver=subprocess.check_output([actual_rustc,'--version'],text=True).split()[1]
+  actual_rustc=os.path.abspath(shutil.which("rustc"));ver=subprocess.check_output([actual_rustc,'--version'],text=True).split()[1]
   observation=r.root/'rustc-events.jsonl';bindir=r.root/'observed-tools';bindir.mkdir();proxy=bindir/('rustc.exe' if os.name=='nt' else 'rustc')
   cmd=[run.go,'build','-o',str(proxy),str(Path(__file__).with_name('observer.go'))]
   env={**os.environ,'GOTOOLCHAIN':'local','GOCACHE':run.go_env['GOCACHE']}

@@ -374,6 +374,9 @@ func copyOutputs(target string, step planStep) string {
 	replacement, backup := filepath.Join(stage, "new"), filepath.Join(stage, "previous")
 	for _, rel := range step.Outputs {
 		src, dest := filepath.Join(target, filepath.FromSlash(rel)), filepath.Join(replacement, filepath.FromSlash(rel))
+		if actual, err := filepath.EvalSymlinks(src); err == nil && actual != filepath.Join(realPath(target), filepath.FromSlash(rel)) {
+			return "declared output traverses a symbolic link: " + rel
+		}
 		switch {
 		case isDir(src):
 			err = copyTree(src, dest)
@@ -875,6 +878,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok, entry["reason"] = false, "edited-the-commit"
 				problem = "this step left the commit: " + moved +
 					".\nIt was put back. What it built is not a build of the commit, so no pass was stored."
+			}
+			if w := words(step.Cmd); ok && step.Class == "test" && len(w) >= 2 && w[0] == "node" && w[1] == "--test" {
+				tail := logTail(logPath)
+				if !regexp.MustCompile(`(?m)^(?:#|ℹ) pass [1-9][0-9]*\s*$`).MatchString(tail) || !regexp.MustCompile(`(?m)^(?:#|ℹ) skipped 0\s*$`).MatchString(tail) || !regexp.MustCompile(`(?m)^(?:#|ℹ) todo 0\s*$`).MatchString(tail) {
+					ok, problem = false, "required Node tests skipped, absent or missing their summary: "+tail
+				}
 			}
 			if ok {
 				problem = copyOutputs(target, step)

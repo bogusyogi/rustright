@@ -85,7 +85,7 @@ func dispatchRequest(req M) M {
 			lock := lockFor(path)
 			lock.Lock()
 			defer lock.Unlock()
-			return planRequest(path, execTo, workspaces, str(req, "commit"), &qa)
+			return planRequest(path, execTo, workspaces, str(req, "commit"), &qa, wantCI)
 		}()
 		if qa != nil {
 			func() {

@@ -319,6 +319,23 @@ func ciRefused(path, rev string, workspaces []string) M {
 	return nil
 }
 
+// Check after Class A and again immediately before dispatch in case visibility changed.
+func remoteSource(repo, sha string) (string, string) {
+	slug := ""
+	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
+		return "", "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"
+	} else {
+		slug = githubSlug.FindStringSubmatch(origin)[1]
+		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
+			return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
+		}
+		if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
+			return "", "commit is not on GitHub yet: push it, then run --to ci again"
+		}
+	}
+	return slug, ""
+}
+
 func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) DispatchRecord {
 	rkey, err := repoKey(repo)
 	if err != nil {
@@ -334,18 +351,9 @@ func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) D
 	if len(workspaces) > 0 { // the whole repository or nothing (IF-1)
 		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "CI qualifies the whole repository, not some of its workspaces"}
 	}
-	slug := ""
-	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
-		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"}
-	} else {
-		slug = githubSlug.FindStringSubmatch(origin)[1]
-		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
-			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(),
-				Reason: either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))}
-		}
-		if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
-			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "commit is not on GitHub yet: push it, then run --to ci again"}
-		}
+	slug, why := remoteSource(repo, sha)
+	if why != "" {
+		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: why}
 	}
 	recordPath := p("dispatches", rkey, sha, tree+"-"+wf+"-"+sha256Hex([]byte(ref))[:8]+".json")
 	var existing DispatchRecord
