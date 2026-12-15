@@ -12,6 +12,8 @@
 package main
 
 import (
+	"gate/internal/discover"
+
 	"encoding/json"
 	"fmt"
 	"os"
@@ -30,7 +32,7 @@ var (
 	cargoCheck   = regexp.MustCompile(`\bcargo\s+check\b`)
 	clippyOrMake = regexp.MustCompile(`\bcargo\s+(clippy|build)\b`)
 	cargoClippy  = regexp.MustCompile(`\bcargo\s+clippy\b`)
-	profileTable = regexp.MustCompile(`^\[profile\.([^\]]+)\]\s*$`)
+	profileTable = regexp.MustCompile(`^\[\s*profile\s*(?:\.\s*([^\]]+?)\s*)?\]\s*(?:#.*)?$`)
 	wrapper      = regexp.MustCompile(`(?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER`)
 	vendoredDir  = regexp.MustCompile(`directory\s*=\s*"([^"]+)"`)
 	watchesGit   = regexp.MustCompile(`rerun-if-changed=[^"\n]*\.git\b|\bgit\b["',\s]+["']?(rev-parse|describe|log)|GATE_COMMIT|Command::new\(\s*"git"`)
@@ -74,19 +76,34 @@ func sorted(set map[string]bool) []string {
 
 // profiles is the lines of every [profile.*] table of a Cargo.toml, by the table's name.
 func profiles(text string) map[string][]string {
-	found, name := map[string][]string{}, ""
+	found, name, bare := map[string][]string{}, "", false
+	table := func(n string) {
+		if _, again := found[n]; !again { // a table written twice is one table, as Cargo reads it
+			found[n] = []string{}
+		}
+	}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			name = ""
+			name, bare = "", false
 			if m := profileTable.FindStringSubmatch(line); m != nil {
-				name = m[1]
-				if _, again := found[name]; !again { // a table written twice is one table, as Cargo reads it
-					found[name] = []string{}
+				// a bare [profile] holds its profiles as dotted keys (dev.opt-level = 1)
+				if bare = m[1] == ""; !bare {
+					name = strings.ReplaceAll(m[1], " ", "")
+					table(name)
 				}
 			}
-		} else if name != "" && line != "" && !strings.HasPrefix(line, "#") {
-			found[name] = append(found[name], strings.Join(strings.Fields(line), " "))
+		} else if line != "" && !strings.HasPrefix(line, "#") {
+			if bare {
+				key, value, _ := strings.Cut(line, "=")
+				if sub, rest, dotted := strings.Cut(strings.TrimSpace(key), "."); dotted {
+					sub = strings.Trim(strings.TrimSpace(sub), `"'`)
+					table(sub)
+					found[sub] = append(found[sub], strings.Join(strings.Fields(strings.TrimSpace(rest)+" = "+strings.TrimSpace(value)), " "))
+				}
+			} else if name != "" {
+				found[name] = append(found[name], strings.Join(strings.Fields(line), " "))
+			}
 		}
 	}
 	for _, table := range found {
@@ -158,6 +175,7 @@ type stepList struct {
 	} `json:"checks"`
 	Workspaces []struct {
 		ID      string            `json:"id"`
+		Systems []string          `json:"systems"`
 		Kind    string            `json:"kind"`
 		OnePass bool              `json:"one_pass"`
 		Dir     string            `json:"dir"`
@@ -203,19 +221,30 @@ func check(repo string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files in %s: %v", repo, err)
 	}
-	if !files["gate.json"] {
-		return []string{"S0 no gate.json in the commit"}, nil
-	}
 	read := func(rel string) string {
 		raw, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
 		return string(raw)
 	}
+	// OD-03: with .gate.toml, or with no gate.json, the step list is what the gate itself makes from the manifests.
+	name, text := "gate.json", ""
+	if !files["gate.json"] || files[".gate.toml"] {
+		plan, source, found, err := discover.Discover(files, read)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return []string{"S0 no gate.json in the commit"}, nil
+		}
+		name, text = source, plan
+	} else {
+		text = read("gate.json")
+	}
 	var steps stepList
 	var whole any
-	if err := json.Unmarshal([]byte(read("gate.json")), &steps); err != nil {
-		return nil, fmt.Errorf("gate.json: %v", err)
+	if err := json.Unmarshal([]byte(text), &steps); err != nil {
+		return nil, fmt.Errorf("%s: %v", name, err)
 	}
-	_ = json.Unmarshal([]byte(read("gate.json")), &whole)
+	_ = json.Unmarshal([]byte(text), &whole)
 	var broken []string
 	said := map[string]bool{}
 	say := func(rule, format string, args ...any) {
@@ -248,6 +277,15 @@ func check(repo string) ([]string, error) {
 	type command struct{ kind, cmd string }
 	commands := map[string][]command{} // each workspace's compile, package and test commands, in order
 	for _, ws := range steps.Workspaces {
+		if ws.Kind == "go" && appliesTo(ws.Systems) {
+			tests, bad := workspaceSteps(testsOf(ws.Tests))
+			if bad == nil {
+				bad = goTestOutcome(tests)
+			}
+			if bad != nil {
+				say("S5", "workspace %s: %s", ws.ID, bad.Detail)
+			}
+		}
 		if !namesWhatItReads(ws.Reads) {
 			say("S1", "workspace %s: 'reads' must name what it reads, and not the whole repository", ws.ID)
 		}
@@ -268,6 +306,11 @@ func check(repo string) ([]string, error) {
 			for _, raw := range stage.steps {
 				cmd := stepOf(raw).Cmd
 				commands[ws.ID] = append(commands[ws.ID], command{stage.kind, cmd})
+				if stage.kind == "b" || stage.kind == "build" {
+					if effect := buildEffect(cmd, ws.Dir, files, read); effect != "" {
+						say("B3", "workspace %s: production action %q cannot run in a build", ws.ID, effect)
+					}
+				}
 				if compiles.MatchString(cmd) && !(strings.Contains(cmd, "--release") && strings.Contains(cmd, "--locked")) {
 					say("S4", "workspace %s: %q must be --release --locked", ws.ID, cmd)
 				}
@@ -509,6 +552,9 @@ func check(repo string) ([]string, error) {
 }
 
 func main() {
+	if len(os.Args) > 2 {
+		os.Exit(planCLI(os.Args[1:]))
+	}
 	repo := "."
 	if len(os.Args) > 1 {
 		repo = os.Args[1]

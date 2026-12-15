@@ -10,6 +10,8 @@ them.
 
 **Status: in qualification. Not in production.** See the handoff.
 
+See the [SSOT acceptance pack](acceptance/README.md) for the archived failures, executable controls, Linux workflow and evidence verifier.
+
 ## What it does
 
 - Runs the cheap checks first. Nothing compiles until the checks that compile

@@ -1,0 +1,106 @@
+diff --git a/scripts/ci/ci-gate-start.test.mjs b/scripts/ci/ci-gate-start.test.mjs
+index e226ba31bcc3914c77d447d85c878525b4ab5abb..aecde2d324b8275586075c7e1cbb4aa9de247c77 100644
+--- a/scripts/ci/ci-gate-start.test.mjs
++++ b/scripts/ci/ci-gate-start.test.mjs
+@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
+ import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
+ import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
+ import { parseYaml } from "./workflow-yaml.mjs";
++import { checkPins } from "./gate-preflight-contract.mjs";
+ import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
+
+ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+@@ -421,29 +422,52 @@ test("the summary job checks out every file its verdict imports (run 48827660232
+ test("both hosted door proofs check out the launcher's gate and pin its matching standard", () => {
+   const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/r22-qualification-proof.yml"), "utf8"));
+   assert.deepEqual(Object.keys(workflow.jobs).sort(), ["candidate-admission", "packaged-launcher", "qualified"]);
++  assert.deepEqual(checkPins(
++    fs.readFileSync(path.join(ROOT, "packages/release/gate/gate-pin.mjs"), "utf8"),
++    fs.readFileSync(path.join(ROOT, "packages/ci/manifest.mjs"), "utf8"),
++    workflow,
++  ), []);
+   for (const name of ["candidate-admission", "packaged-launcher"]) {
+     const { steps, env } = workflow.jobs[name];
++    const native = name === "packaged-launcher";
+     assert.equal(env.RUSTRIGHT, GATE_COMMIT, name);
+     const sources = steps.filter((step) => step.with?.repository === "bogusyogi/rustright");
+-    assert.equal(sources.length, 1);
++    assert.deepEqual(sources.map(step => step.with.path), native ? ["rustright", "rustright-previous"] : ["rustright"]);
+     assert.equal(sources[0].with.ref, "${{ env.RUSTRIGHT }}", name);
+     const checkout = steps.find((step) => step.with?.path === "rightkit");
+     assert.ok(["0", "2"].includes(String(checkout.with["fetch-depth"])), "include the parent for repository preflight");
+     assert.ok(steps.some(step => step.run?.includes("pnpm install") && step.run.includes("--frozen-lockfile") && step.run.includes("--ignore-scripts")));
+-    const build = steps.find((step) => step.run?.includes("go build")).run;
+-    for (const output of ["gate", "gate-standard"]) {
+-      const exe = name === "packaged-launcher" ? "$exe" : "";
+-      assert.ok(build.includes(`-ldflags "-X main.commit=${GATE_COMMIT}" -o "$RUNNER_TEMP/gate-bin/${output}${exe}"`), name);
++    const builds = steps.filter(step => step.run?.includes("go build"));
++    assert.equal(builds.length, native ? 2 : 1);
++    const current = builds[0];
++    assert.equal(current["working-directory"], "rustright/qualification-gate/src");
++    assert.match(current.run, /test "\$\(git rev-parse HEAD\)" = "\$RUSTRIGHT"\n[^]*go build/);
++    const suffix = native ? "$exe" : "";
++    assert.ok(current.run.includes(`-ldflags "-X main.commit=$RUSTRIGHT" -o "$RUNNER_TEMP/gate-bin/gate-standard${suffix}" ./standard`), name);
++    if (!native) {
++      assert.ok(steps.some(step => step.run?.includes("GATE_FLOOR_SCRIPT")), name);
++      continue;
+     }
+-    assert.ok(steps.some(step => step.run?.includes("GATE_FLOOR_SCRIPT")), name);
++    // Native qualification uses the gate built and measured by the testkit.
++    // The sole additional engine is the isolated historical upgrade control.
++    assert.equal(env.PREVIOUS_ENGINE, "2b4e86a265c54dad2fd7fe819e507c246917efff");
++    assert.equal(sources[1].with.ref, "${{ env.PREVIOUS_ENGINE }}");
++    assert.equal(builds[1]["working-directory"], "rustright-previous/qualification-gate/src");
++    assert.match(builds[1].run, /test "\$\(git rev-parse HEAD\)" = "\$PREVIOUS_ENGINE"\n[^]*go build/);
++    assert.ok(builds[1].run.includes('-ldflags "-X main.commit=$PREVIOUS_ENGINE" -o "$RUNNER_TEMP/previous-gate/gate$exe" .'));
++    assert.ok(steps.some(step => step.run === "node scripts/ci/qualify-gate-package.mjs consume"));
++    const consumer = fs.readFileSync(path.join(ROOT, "scripts/ci/qualify-gate-package.mjs"), "utf8");
++    assert.ok(consumer.includes("env.RK_GATE = actualGate.path"));
++    assert.ok(consumer.includes("floor: GATE_FLOOR_SCRIPT"));
++    assert.ok(consumer.includes('execFileSync(process.execPath, ["--input-type=commonjs", "-e", generated.floor]'));
+   }
+   const final = workflow.jobs.qualified;
+-  assert.equal(final.if, "always()");
++  assert.equal(final.if, "always() && !inputs.linux_acceptance");
+   assert.deepEqual(final.needs, ["candidate-admission", "packaged-launcher"]);
+   assert.deepEqual(final.steps[0].env, { PRODUCER: "${{ needs.candidate-admission.result }}", NATIVE: "${{ needs.packaged-launcher.result }}" });
+   assert.ok(final.steps[0].run.includes('test "$PRODUCER" = success'));
+   assert.ok(final.steps[0].run.includes('test "$NATIVE" = success'));
+-  assert.ok(final.steps.some(step => step.run?.includes("qualify-gate-package.mjs verify")));
++  assert.ok(final.steps.some(step => step.run === "node scripts/ci/qualify-gate-package.mjs join"));
+ });
+
+ test("candidate admission builds from the exact RustRight revision reported by the gate", () => {
+@@ -454,12 +478,14 @@ test("candidate admission builds from the exact RustRight revision reported by t
+   assert.equal(pin, GATE_COMMIT);
+   const build = admission.steps.find((s) => s.run?.includes("go build"));
+   assert.ok(build.run.includes('test "$(git rev-parse HEAD)" = "$RUSTRIGHT"'));
+-  assert.ok(build.run.includes(`-ldflags "-X main.commit=${pin}" -o "$RUNNER_TEMP/gate-bin/gate" .`));
++  assert.ok(build.run.includes('-ldflags "-X main.commit=$RUSTRIGHT" -o "$RUNNER_TEMP/gate-bin/gate" .'));
+   const consumer = workflow.jobs["packaged-launcher"];
+   assert.equal(consumer.env.RUSTRIGHT, pin);
+   assert.equal(consumer.needs, "candidate-admission");
+   assert.equal(consumer.env.EXPECTED_DIGEST, "${{ needs.candidate-admission.outputs.digest }}");
+-  assert.deepEqual(consumer.strategy.matrix.host, ["windows-2025", "macos-latest"]);
++  assert.equal(consumer.strategy.matrix.host, "${{ fromJSON(inputs.linux_acceptance && '[\"ubuntu-24.04\"]' || '[\"windows-2025\",\"macos-latest\"]') }}");
++  assert.equal(consumer.env.LINUX_ACCEPTANCE, "${{ inputs.linux_acceptance }}");
++  assert.equal(workflow.on.workflow_dispatch.inputs.linux_acceptance.default, "false");
+   assert.ok(admission.steps.some((s) => s.id === "package" && s.run.includes("qualify-gate-package.mjs produce")));
+   assert.ok(consumer.steps.some((s) => s.run?.includes("qualify-gate-package.mjs consume")));
+   const upload = admission.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
+@@ -476,8 +502,13 @@ test("GC-T25: no workflow starts on a push or pull request and every gate build
+     const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
+     for (const key of ["push", "pull_request", "pull_request_target"]) assert.ok(!triggers.includes(key), `${name}: no ${key} trigger`);
+     if (name === "chrome-pins.yml") assert.deepEqual(triggers, ["workflow_dispatch"]);
+-    for (const line of text.split("\n")) {
+-      if (/\bgo build\b/.test(line) && /gate/.test(line)) assert.match(line, /-ldflags "-X main\.commit=[0-9a-f]{40}"/, `${name}: a gate build tells the gate its own commit: ${line.trim()}`);
++    const builds = text.split("\n").filter(line => /\bgo build\b/.test(line) && /gate/.test(line));
++    if (name === "r22-qualification-proof.yml") {
++      // checkPins above binds each variable to a full SHA and the matching checkout.
++      assert.deepEqual(builds.map(line => /-ldflags "-X main\.commit=(\$\w+)"/.exec(line)?.[1]),
++        ["$RUSTRIGHT", "$RUSTRIGHT", "$RUSTRIGHT", "$PREVIOUS_ENGINE"]);
++    } else {
++      for (const line of builds) assert.match(line, /-ldflags "-X main\.commit=[0-9a-f]{40}"/, `${name}: a gate build tells the gate its own commit: ${line.trim()}`);
+     }
+   }
+ });

@@ -17,6 +17,20 @@ func main() {
 			f.Close()
 		}
 	}
+	if marker, err := os.ReadFile(os.Getenv("SSOT_GIT_CALLS") + ".inject"); err == nil {
+		repo := string(marker)
+		if once, err := os.OpenFile(os.Getenv("SSOT_GIT_CALLS")+".injected", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+			once.Close()
+			me, err := os.Executable()
+			if err != nil {
+				panic(err)
+			}
+			extra := exec.Command(me, "-C", repo, "ls-tree", "HEAD", "--", "data/file-000.txt")
+			if raw, err := extra.CombinedOutput(); err != nil || !strings.Contains(string(raw), "data/file-000.txt") {
+				panic("injected git lookup failed: " + string(raw))
+			}
+		}
+	}
 	c := exec.Command(os.Getenv("SSOT_REAL_GIT"), os.Args[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := c.Run(); err != nil {

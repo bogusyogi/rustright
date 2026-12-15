@@ -1,12 +1,10 @@
-// The step list of a repository (gate.json).
-//
-// Per Rev 5 G10, each repository owns its committed gate.json (no owner-held
-// lists or build/CI signing). An optional unsigned override at
-// <GATE_HOME>/owner/<repo>.json is also accepted when explicitly placed there.
-// Every problem with a step list is reported together.
+// G10. Repositories own gate.json. An explicit unsigned <GATE_HOME>/owner/<repo>.json
+// can override it. Report all step-list problems together.
 package main
 
 import (
+	"gate/internal/command"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,15 +32,15 @@ var (
 	classes = []string{"b", "build", "package", "test"}
 )
 
+var words = command.Words
+
 func stageIndex(name string) int { return slices.Index(stages, name) }
 
 type Step struct {
 	Cmd     string   `json:"cmd"`
 	Outputs []string `json:"outputs"`
 	Reads   []string `json:"reads,omitempty"`
-	// Signs pins, as path then SHA-256, every program a package step starts:
-	// the sealed program, or an interpreter and its sealed script. Only the
-	// program the gate starts may sign.
+	// Signs pins the signing program or interpreter and script by path and SHA-256.
 	Signs []string `json:"signs,omitempty"`
 }
 
@@ -75,18 +73,18 @@ type Workspace struct {
 	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
 	// Kind "node" grants no Rust or native compilation and inherits no Rust toolchain or Cargo identity.
 	// An omitted kind or "cargo" remains compile-capable, including scripts that invoke Cargo indirectly.
-	// Kind "go" is a Go module (agreed with RightKit, 13 December): its toolchain is pinned here, exactly, as
-	// rust-toolchain.toml pins Rust's; its steps are built read-only from go.sum, with no network and no go.work.
+	// Go uses a pinned offline module, optional executable build and direct G20 QA.
 	Kind      string `json:"kind,omitempty"`
 	Toolchain string `json:"toolchain,omitempty"`
-	// Inputs are other workspaces' stored outputs a Go workspace's steps use (test hosts, agreed with RightKit, 13
-	// December): copied in verified before its steps, never named by a path the caller gives.
+	// Staged, verified host products consumed by Go QA.
 	Inputs  []WorkspaceInput `json:"inputs,omitempty"`
 	Setup   []Step           `json:"setup"`
 	B       []Step           `json:"b"`
 	Build   []Step           `json:"build"`
 	Package []Step           `json:"package"`
 	Tests   []Step           `json:"tests"`
+	// DeclaredTests counts the tests listed for any system; Tests keeps only this system's.
+	DeclaredTests int `json:"-"`
 }
 
 func (w *Workspace) steps(class string) []Step {
@@ -123,9 +121,7 @@ type Config struct {
 	said         map[string]string // what each tool answered in this request, by command, folder and environment
 }
 
-// CI is the repository's workflow_dispatch workflow. `--to ci` requires local Class A, build and tests;
-// `--to ci-only` requires local Class A and leaves all build and test work to that workflow.
-// Each repository names its own in its committed gate.json; nothing on the machine names it.
+// CI names the committed workflow and ref used by ci and ci-only.
 type CI struct {
 	Workflow string `json:"workflow"`
 	Ref      string `json:"ref"`
@@ -504,9 +500,8 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+": a Go workspace pins its toolchain exactly, as 'toolchain': \"go1.X.Y\"")
 		case kind != "go" && item["toolchain"] != nil:
 			problems = append(problems, where+": 'toolchain' is for a Go workspace; Rust's is pinned by rust-toolchain.toml")
-		case kind == "go" && (item["b"] != nil || item["build"] != nil || item["package"] != nil || item["setup"] != nil):
-			// G20: Go QA is its tests alone, run by go test after Class A; go test builds what it tests.
-			problems = append(problems, where+": a Go workspace has only 'tests' (go test ...): no b, build, package or setup")
+		case kind == "go" && (item["b"] != nil || item["package"] != nil || item["setup"] != nil):
+			problems = append(problems, where+": a Go workspace accepts direct QA and an optional executable build, no b, package or setup")
 		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
 			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain, Inputs: parseInputs(item["inputs"], kind, where, &problems),
@@ -517,17 +512,25 @@ func parseConfig(text, name string) (*Config, error) {
 			Build:    parseSteps(item["build"], where+".build", &problems),
 			Package:  parseSteps(item["package"], where+".package", &problems),
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
-		if kind == "go" && len(cfg.Workspaces[len(cfg.Workspaces)-1].Tests) == 0 {
-			problems = append(problems, where+": a Go workspace needs at least one test on this system")
+		ws := &cfg.Workspaces[len(cfg.Workspaces)-1]
+		ws.DeclaredTests = len(listOf(item["tests"]))
+		if kind == "go" && len(ws.Build) > 0 {
+			step := ws.Build[0]
+			if len(ws.Build) != 1 || step.Cmd != "go build ." || len(step.Outputs) != 1 || !filepath.IsLocal(step.Outputs[0]) ||
+				!regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`).MatchString(strings.TrimSuffix(step.Outputs[0], exeSuffix)) ||
+				!strings.HasSuffix(step.Outputs[0], exeSuffix) || ws.OnePass || len(ws.Inputs) > 0 {
+				problems = append(problems, where+": a Go product requires one 'go build .' and a single executable name, without one_pass or staged inputs")
+			}
+			ws.Build[0].Reads = []string{"."} // go:embed and local module replacements can read outside the package
 		}
-		if ws := cfg.Workspaces[len(cfg.Workspaces)-1]; kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
+		if kind == "go" && !slices.ContainsFunc(ws.Tests, func(step Step) bool { return command.GoQA(step.Cmd) == "test" }) {
+			problems = append(problems, where+": a Go workspace needs at least one test on this system (go test, not vet alone)")
+		}
+		if kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
 			problems = append(problems, where+": a Node workspace needs at least one declared build, package or test step")
 		}
-		for _, step := range cfg.Workspaces[len(cfg.Workspaces)-1].Tests { // Direct Go QA includes vet, which may compile on a cold cache.
-			if w := words(step.Cmd); kind == "go" && (len(w) < 2 || w[0] != "go" || (w[1] != "test" && w[1] != "vet") || slices.ContainsFunc(w, func(a string) bool {
-				flag, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
-				return strings.HasPrefix(a, "-") && (flag == "c" || flag == "o" || flag == "exec" || flag == "toolexec" || flag == "vettool")
-			})) {
+		for _, step := range ws.Tests { // Direct Go QA includes vet, which may compile on a cold cache.
+			if kind == "go" && command.GoQA(step.Cmd) == "" {
 				problems = append(problems, fmt.Sprintf("%s: a Go workspace's QA is plain go test or go vet, no -c, -o, -exec, -toolexec or -vettool: %q", where, step.Cmd))
 			}
 		}
@@ -600,13 +603,8 @@ func digestOf(v any) string {
 // runner refuses the job if the list in force is no longer the same.
 func (c *Config) digest() string { return digestOf(c) }
 
-// Context is what can change a result from outside the files a step reads.
-// It goes into every key of that step list. A result is one repository's
-// (D11: no two repositories share one, however alike their files) on one
-// toolchain: the commit's toolchain file nearest the step's folder, and what
-// the compiler a step there is given says of itself, whether or not a step
-// reads that file or the list names the compiler. Then what the list
-// declares: tool versions and named environment variables.
+// Every key binds the repository, nearest toolchain file and actual compiler,
+// plus declared versions and environment variables (D11).
 type Context struct {
 	Kind         string      `json:"kind,omitempty"`
 	Fingerprints [][2]string `json:"fingerprints"`
@@ -617,10 +615,7 @@ type Context struct {
 	Go           []string    `json:"go,omitempty"`    // a Go workspace: the go it runs, and Go's door (gate-gotool) by content
 }
 
-// fingerprint is what a command such as `rustc --version` prints, run in
-// folder where with env, as a step there would run it. Asked once a request
-// (the caller holds ctxMu), so a tool changed between two requests is seen by
-// the second: the service lives for days (rustright#15, the B11 review).
+// Memoize tool answers per request under ctxMu. Long-lived services must see replacements (B11).
 func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	guarded := Env{}
 	for _, kv := range env {
@@ -652,6 +647,11 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	}
 	if why := refusalProblem(witness); why != "" {
 		value = "error:" + why
+	}
+	// An in-place replacement can report exactly the same rustc version.
+	if cmd.Args[0] == "rustc" && strings.HasPrefix(value, "0:") {
+		hash := fileDigest(cmd.Path)
+		value = either(hash == "", "error:cannot hash rustc", value+"\nsha256:"+hash)
 	}
 	if c.said == nil {
 		c.said = map[string]string{}
@@ -799,12 +799,8 @@ func (c *Config) checkGoPins() error {
 	return nil
 }
 
-// toolchainDir is a folder of the gate's own that holds the commit's rustup
-// toolchain file nearest to dir, looking from dir up to the root as rustup
-// does, and that file's text: a tool started there is the one a step in dir
-// is given. With no such file it is an empty folder and the machine's default.
-// The copy is written once (the folder is named by its content), and a copy that cannot be made is an error:
-// rustc asked elsewhere would answer for the machine's default toolchain under the commit's pin.
+// Copy the nearest committed rustup pin once into a content-addressed folder.
+// On copy failure, probing the default would silently key the wrong compiler.
 func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 	for d := dir; ; d = path.Dir(d) {
 		for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
@@ -830,11 +826,8 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 	}
 }
 
-// machineCargo is what the machine's own Cargo configuration says, for every step's key: a linker or flags set
-// there change what is compiled (the Dell, 11 December: turning lld-link on kept old results; the tests then found
-// everything stale, tried to compile and were refused). Cargo reads the file in its home and one in every folder
-// above the one it runs in, here the gate's home and its parents. The gate's own block (`gate standin block`) is
-// left out: it changes nothing that is compiled.
+// Linkers and flags in Cargo home and ancestor configs affect every step key.
+// Exclude the gate's own stand-in block, which leaves compiled bytes unchanged.
 func machineCargo() string {
 	var files []string
 	cargoHome := filepath.Dir(cargoConfig())
@@ -856,9 +849,7 @@ func machineCargo() string {
 	return either(len(parts) == 0, "", digestOf(parts))
 }
 
-// Resolve the installation root from the environment rustup will actually
-// receive. A missing leaf is resolved through its nearest existing parent,
-// so two symlink spellings cannot create two locks for one installation.
+// Resolve rustup paths through existing parents so aliases share a lock even before installation.
 func rustupLocation(env []string) (string, error) {
 	values := Env{}
 	for _, kv := range env {
@@ -893,11 +884,8 @@ func rustupLocation(env []string) (string, error) {
 	}
 }
 
-// installPinned makes sure the toolchain a commit pins, with the components and targets its file names, is on
-// the machine, once for each file and machine. Steps run with RUSTUP_AUTO_INSTALL=0 (stepEnv): two Class A checks
-// under a pin not yet installed each had rustup download it at once, and one failed ("could not rename
-// downloaded file": HeardRight, 11 December). Here rustup is asked once, under one lock for the machine, as a step
-// would ask it, and the answer is kept.
+// Install each pinned toolchain once under the machine lock. Concurrent rustup downloads race
+// on rename, so steps run with automatic installation disabled (HeardRight, 11 December).
 func installPinned(where string, env []string, deadline float64) error {
 	root, err := rustupLocation(env)
 	if err != nil {
@@ -983,13 +971,8 @@ func (c *Config) checkContext(to string, only []string) error {
 	return c.checkGoPins()
 }
 
-// cargoPolicy is the owner's rule that only the release profile is ever
-// built, in the gate's own target folder, with the gate's share of the
-// cores. It reads a step that calls cargo directly; a step that calls
-// cargo through a script is the owner's to keep to the rule. (From GPT's
-// RustRight 0.8.0, which rewrites the command; this refuses it instead,
-// so the step list says what runs.) Every command a step's shell line
-// chains (&&, ||, ;, |, &, a new line) is held to the rule, not only the first.
+// Apply the owner's release, output folder and parallelism rules to every direct Cargo
+// command in a shell chain. Scripts are additionally checked by the compiler stand-ins.
 func cargoPolicy(cmd string) string {
 	for _, sep := range []string{"&&", "||", ";", "|", "&", "\n"} {
 		cmd = strings.ReplaceAll(cmd, sep, "\x00")
@@ -1085,15 +1068,24 @@ func cargoCommand(cmd string) string {
 	return ""
 }
 
-// resolveConfig is the step list in force for that repository and commit, and where it came from: the commit's own
-// gate.json (Rev 5: each repository owns its committed list; nothing on the machine overrides it), held to this
-// machine's standard check, with every declared tool command answering.
+// Rev 5. Apply the local floor to the commit’s own gate.json and verify tool availability.
 func resolveConfig(repo, sha string) (*Config, string, error) {
-	text, ok := readCommitFile(repo, sha, configFile)
+	text, label, ok := "", configFile, false
+	// OD-03: a commit with .gate.toml, or with no gate.json, takes its step list from its native manifests. A commit
+	// with gate.json and no .gate.toml runs that gate.json as it always did.
+	if files, blobs, err := commitFiles(repo, sha); err == nil && (files[".gate.toml"] || !files[configFile]) {
+		plan, source, found, err := discoverPlan(repo, files, blobs)
+		if err != nil {
+			return nil, "", &ConfigError{[]string{err.Error()}} // a bad .gate.toml is a bad step list, as a bad gate.json is
+		}
+		text, label, ok = plan, source, found
+	} else {
+		text, ok = readCommitFile(repo, sha, configFile)
+	}
 	if !ok {
 		return nil, "", fmt.Errorf("no %s in the commit", configFile)
 	}
-	cfg, err := parseConfig(text, configFile)
+	cfg, err := parseConfig(text, label)
 	if err == nil {
 		err = applyFloor(cfg)
 	}
@@ -1107,12 +1099,10 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		return nil, "", err
 	}
 	cfg.repo, cfg.sha, cfg.deadline = repo, sha, now()+stepTimeoutS
-	return cfg, "commit: " + configFile, nil
+	return cfg, "commit: " + label, nil
 }
 
-// cargoOverrides refuses a commit whose Cargo configuration chooses Cargo's folders, job count or toolchain: the
-// gate alone derives them (owner, 12 December: apps never declare or choose the build folder; Revision 3 §3). It
-// reads every committed .cargo/config(.toml), before anything is scheduled; Class A is not where this is caught.
+// Reject committed .cargo/config(.toml) overrides of folders, jobs or toolchains before planning (Revision 3 `3).
 func cargoOverrides(repo, sha string) error {
 	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha)
 	if err != nil {
@@ -1146,10 +1136,7 @@ func cargoOverrides(repo, sha string) error {
 	return nil
 }
 
-// goModules holds a commit's Go workspaces to what the gate builds them from: each has its go.mod and, when it
-// requires any module that is not a folder of the same commit (goLocalOnly), its go.sum (dependencies are read,
-// never resolved); no go.work anywhere, which would let
-// the commit choose the modules a build sees (RightKit, 13 December: apps never choose it).
+// Check the committed module and lock files. Never resolve modules or use go.work.
 func goModules(repo, sha string, cfg *Config) error {
 	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha)
 	if err != nil {
@@ -1199,11 +1186,8 @@ func goDirectives(mod, verb string) [][]string {
 	return out
 }
 
-// goLocalOnly says why a Go workspace's modules are not what the gate builds from, or "". A replacement by a path is
-// a folder of the same commit holding a go.mod, never one outside it. With a go.sum the modules it requires are
-// verified by it; without one, every module the workspace needs, its replacements' own included, must be such a
-// folder of the commit (Gate boss, 13 December: RightKit's journeys-go needs only qa/go, which needs nothing), for
-// Go has nothing to check anything else by. Nothing is resolved.
+// Replacements must be modules in this commit. Without go.sum, the entire dependency
+// graph must resolve locally, including transitive dependencies of replacements.
 func goLocalOnly(repo, sha, dir, mod string) string {
 	for _, line := range strings.Split(mod, "\n") { // a quoted, spaced or backslashed path: never read one way only
 		code, _, _ := strings.Cut(line, "//")
@@ -1276,9 +1260,7 @@ func tomlCode(line string) []bool {
 	return code
 }
 
-// checkGoPolicy is the Go rule for a Class A check (reviewer 7661585533): Go's step rule, and no go build, go test or
-// go install, since what the product builds and tests is built in 'b' under a lease. go run and go vet stay.
-// runsGo: the line runs go or gofmt itself (a script that runs it inside is the owner's to declare as Go).
+// Preflight may run go run or vet, with compiler guards. Builds need admission.
 func checkGoPolicy(cmd string) (why string, runsGo bool) {
 	for _, sep := range []string{"&&", "||", ";", "|", "&", "\n"} {
 		cmd = strings.ReplaceAll(cmd, sep, "\x00")
@@ -1335,9 +1317,7 @@ func goCommand(args []string) string {
 	return ""
 }
 
-// cargoKeys is every key a Cargo configuration sets, each as its whole dotted name, however TOML writes it: in
-// a [table], as a dotted key ("build.target-dir"), quoted, spaced around its dots, or inside an inline table
-// (build = { target-dir = "x" }, env = { CARGO_HOME = "x" }), to any depth (reviewer O24, 13 December).
+// O24. Flatten TOML keys across tables, inline tables, quoting, dotted names and whitespace at any depth.
 func cargoKeys(text string) []string {
 	name := func(raw string) string {
 		var parts []string
@@ -1396,18 +1376,18 @@ func cargoKeys(text string) []string {
 // floorKey marks the standard check among the ids seen; no id has a NUL.
 const floorKey = "\x00standard"
 
-// applyFloor holds a step list to this machine's standard check (Rev 5, F3): <GATE_HOME>/floor.json,
-// {"cmd": [words], "sha256": [digests]}, pins the shared Class A check every list must run, the words it runs
-// with, and the SHA-256 of its first programs, which must be absolute paths. A list that leaves it out is refused
-// before anything runs; the list cannot change its command, flags or scope. With no floor.json, nothing is
-// required, and gate doctor says so.
-func applyFloor(cfg *Config) error {
-	var std *Check
+func (cfg *Config) standardCheck() (std *Check) {
 	for i := range cfg.Checks {
 		if cfg.Checks[i].Standard {
 			std = &cfg.Checks[i]
 		}
 	}
+	return std
+}
+
+// Rev 5, F3. Only the local floor can supply the mandatory check and its pinned files.
+func applyFloor(cfg *Config) error {
+	std := cfg.standardCheck()
 	raw, err := os.ReadFile(p("floor.json"))
 	if os.IsNotExist(err) { // fail closed (mandate §6): with no floor pinned, nothing is admitted, marker or not
 		return &ConfigError{[]string{"this machine pins no standard check in " + p("floor.json") + ": nothing is admitted until the gate is installed with its floor"}}

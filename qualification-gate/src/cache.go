@@ -6,10 +6,7 @@ import (
 	"strings"
 )
 
-// keySchema is bumped only if the meaning of a stored pass changes. It is
-// not the gate's version and does not move when the gate's code does.
-// 3: the first schema of the Go gate. Per-file checks now key on the other
-// files they read.
+// Schema 3 binds per-file checks to all inputs. Change the schema only when pass semantics change.
 const keySchema = 3
 
 // Extra is the part of a key that is not the command or the inputs.
@@ -18,6 +15,7 @@ type Extra struct {
 	Setup   []string `json:"setup"`
 	Context Context  `json:"context"`
 	Builds  string   `json:"builds,omitempty"` // tests: the commands that build what they test
+	Tags    string   `json:"tags,omitempty"`   // workspaces that read tags: the repository's tags
 }
 
 func sortedPairs(inputs [][2]string) [][2]string {
@@ -31,7 +29,7 @@ func sortedPairs(inputs [][2]string) [][2]string {
 func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	schema := keySchema
 	if kind == "check" || kind == "files" || kind == "blueprint" || kind == "setup" || kind == "test" {
-		schema = 4
+		schema = 5 // Require per-invocation Node results and direct Rust compiler admission.
 	}
 	return digestOf(struct {
 		Schema int         `json:"schema"`
@@ -56,11 +54,11 @@ func stepIdent(rkey, wsID, step string) string { return rkey + "/" + wsID + "/" 
 
 func cacheGet(k string) bool {
 	record := readJSON(cachePath(k))
-	return record != nil && str(record, "status") == "pass" && used(cachePath(k))
+	return str(record, "key") == k && str(record, "status") == "pass" && used(cachePath(k))
 }
 
 func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
-	_ = writeJSON(cachePath(k), M{"status": "pass", "kind": kind, "id": ident, "job": job,
+	_ = writeJSON(cachePath(k), M{"key": k, "status": "pass", "kind": kind, "id": ident, "job": job,
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
 	cacheNote(kind, ident, cmd, inputs, extra, seconds)
 	noteSeconds(kind, ident, seconds)

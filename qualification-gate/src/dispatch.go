@@ -200,8 +200,10 @@ func ciStartable(repo, sha string) string {
 	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
 	}
-	if _, why := workflowBound(text); why != "" {
+	if bound, why := workflowBound(text); why != "" {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
+	} else if bound > 60 {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: workflow critical path is %d minutes, over the 60-minute request limit", wf, bound)
 	}
 	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
@@ -245,6 +247,8 @@ func workflowBound(text string) (int, string) {
 		case m != nil:
 			job, listing, limit[m[1]] = m[1], false, -1
 		case job == "":
+		case strings.HasPrefix(code, "    uses: ") && code == "    uses: bogusyogi/rustright/.github/workflows/gate-reusable.yml@"+gateCommit() && regexp.MustCompile(`@[0-9a-f]{40}$`).MatchString(code):
+			limit[job] = 60 // Reusable jobs set timeout-minutes in the called workflow at this same revision.
 		case strings.HasPrefix(code, "    timeout-minutes:"):
 			limit[job] = 0
 			for _, n := range regexp.MustCompile(`\d+`).FindAllString(code, -1) {
@@ -292,7 +296,10 @@ func workflowBound(text string) (int, string) {
 	for _, name := range names {
 		bound = max(bound, longest(name, 0))
 	}
-	return bound, either(len(names) == 0, "it has no jobs", "")
+	if len(names) == 0 {
+		return bound, "it has no jobs"
+	}
+	return bound, ""
 }
 
 // ciRefused is the reply for a `--to ci` request whose CI could not be started, or nil. CI qualifies the whole
@@ -319,6 +326,23 @@ func ciRefused(path, rev string, workspaces []string) M {
 	return nil
 }
 
+// Check after Class A and again immediately before dispatch in case visibility changed.
+func remoteSource(repo, sha string) (string, string) {
+	slug := ""
+	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
+		return "", "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"
+	} else {
+		slug = githubSlug.FindStringSubmatch(origin)[1]
+		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
+			return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
+		}
+		if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
+			return "", "commit is not on GitHub yet: push it, then run --to ci again"
+		}
+	}
+	return slug, ""
+}
+
 func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) DispatchRecord {
 	rkey, err := repoKey(repo)
 	if err != nil {
@@ -334,18 +358,9 @@ func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) D
 	if len(workspaces) > 0 { // the whole repository or nothing (IF-1)
 		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "CI qualifies the whole repository, not some of its workspaces"}
 	}
-	slug := ""
-	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
-		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"}
-	} else {
-		slug = githubSlug.FindStringSubmatch(origin)[1]
-		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
-			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(),
-				Reason: either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))}
-		}
-		if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
-			return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: "commit is not on GitHub yet: push it, then run --to ci again"}
-		}
+	slug, why := remoteSource(repo, sha)
+	if why != "" {
+		return DispatchRecord{Status: "refused", Commit: sha, Tree: tree, Workflow: wf, WrittenAt: now(), Reason: why}
 	}
 	recordPath := p("dispatches", rkey, sha, tree+"-"+wf+"-"+sha256Hex([]byte(ref))[:8]+".json")
 	var existing DispatchRecord

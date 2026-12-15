@@ -96,14 +96,19 @@ func ssotCiSave(t *testing.T, layout map[string]string, fields []string, snapsho
 	return bytes
 }
 
-// ssotCiWrite writes a copied file and keeps its modification time, as the cache's archive does: Cargo decides what is
-// fresh by comparing those times.
+// ssotCiWrite writes a copied file and keeps its mode and modification time, as the cache's archive does: Cargo decides
+// what is fresh by comparing those times, and the gate's record of what a step built holds both (15 December 2026: a copy
+// that made every file 0755 voided the restored build on Linux and macOS, and not on Windows, where Go reports no such
+// mode, so the same commit asked again on a fresh runner was compiled on two hosts and reused on the third).
 func ssotCiWrite(d fs.DirEntry, target string, raw []byte) error {
-	if err := os.WriteFile(target, raw, 0o755); err != nil {
-		return err
-	}
 	info, err := d.Info()
 	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(target, raw, info.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Chmod(target, info.Mode().Perm()); err != nil { // the mode WriteFile gives is narrowed by the umask
 		return err
 	}
 	return os.Chtimes(target, info.ModTime(), info.ModTime())
@@ -393,8 +398,9 @@ func TestL141ABuiltGateNamesItsPinnedCommitInTheLineTheDoorReads(t *testing.T) {
 			t.Fatalf("a gate built with its commit said %q (exit %d) in %s: the door would not take it as %s", said, code, cwd, pinned)
 		}
 	}
-	// A gate built without its commit never reads as the pinned one.
-	if code, said := run(gateBin, b.repo); code != 0 || door.MatchString(said) {
+	// The shared gate may be the stamped acceptance candidate. The alternate
+	// is explicitly built with -buildvcs=false and never carries a commit.
+	if code, said := run(gateAltBin, b.repo); code != 0 || !strings.Contains(said, "9.9.9") || door.MatchString(said) {
 		t.Fatalf("a gate built without a commit said %q (exit %d): the door would take it for a pinned gate", said, code)
 	}
 }

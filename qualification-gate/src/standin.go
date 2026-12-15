@@ -1,17 +1,6 @@
-// The compiler stand-in.
-//
-// The gate binary, when Cargo runs it under the name gate-rustc, stands in
-// for the compiler. It lets a Rust compile through only when the runner has
-// issued a lease, so:
-//
-//   - inside a job's Class B, build and package steps, compiles run as usual;
-//   - a Class A check or a setup step that tries to compile is refused;
-//   - once `gate standin block` has added one line to Cargo's config, a
-//     direct `cargo build`, an IDE's background check and any other route
-//     outside the gate is refused too.
-//
-// This is detection of mistakes and skipped steps, not a wall: running a
-// command with RUSTC_WRAPPER set to empty skips the stand-in.
+// Cargo invokes gate-rustc to enforce compilation leases in Class B, build and package.
+// A check, setup or unleased caller cannot compile through it. A caller can still
+// bypass the wrapper by unsetting RUSTC_WRAPPER.
 package main
 
 import (
@@ -26,24 +15,11 @@ import (
 	"time"
 )
 
-// -- the stand-in itself: run by Cargo ------------------------------------------
-
-func isLeaseName(s string) bool {
-	if len(s) < 16 || len(s) > 64 {
-		return false
-	}
-	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+var isLeaseName = regexp.MustCompile(`^[a-f0-9]{16,64}$`).MatchString
 
 func leased() bool { _, why := liveLease("compile"); return why == "" }
 
-// inTree: this process descends from root, the command a gate step started
-// (the gate recorded it).
+// Check ancestry against the recorded step leader.
 func inTree(root int) bool {
 	if sessionFirst && inSession(root) {
 		return true
@@ -60,10 +36,7 @@ func inTree(root int) bool {
 // sessionFirst: ask the session before walking up the tree. Only a test turns it off, to hold the walk.
 var sessionFirst = true
 
-// liveLease is the lease of the step running now, if the asker may use it
-// for this operation: the lease is live, the asker is inside the process
-// tree of the step it was given to, and that step may do this. A copied
-// lease name, or a lease from another step or job, is refused.
+// Bind each operation to a live lease and the process tree that received it.
 func liveLease(op string) (M, string) {
 	name := os.Getenv("GATE_LEASE")
 	lease := readJSON(p("leases", name))
@@ -90,9 +63,7 @@ func liveLease(op string) (M, string) {
 	return lease, ""
 }
 
-// cmdAuthorize is `gate authorize --operation compile|sign`, asked by a
-// process inside a running step. It answers with the job, workspace,
-// commit and stage it is bound to, or refuses.
+// Report the job, workspace, commit and stage only to a step authorised for the requested operation.
 func cmdAuthorize(args []string) int {
 	a, err := parseArgs(args, []string{"operation"}, nil)
 	if err != nil || len(a.pos) != 0 || a.one("operation", "") == "" {
@@ -109,17 +80,20 @@ func cmdAuthorize(args []string) int {
 	return exitOK
 }
 
-// compileAsked reads a compiler command line. Cargo passes the real
-// compiler first. Questions about the compiler (version, capabilities) are
-// not compiles; cargo's own capability probes use the crate name "___".
-// Anything else is a compile, whether or not it names a crate.
+// Cargo's version and capability probes use no crate name or "___".
+// Treat other invocations as compiles even if they omit the crate name.
 func compileAsked(args []string) (crate string, compile bool) {
 	probe := false
 	for i, a := range args {
 		if a == "--crate-name" && i+1 < len(args) {
 			crate = args[i+1]
 		}
-		if strings.HasPrefix(a, "--print") || a == "-vV" || a == "-V" || a == "--version" {
+		// These two --print requests still invoke the linker or build a library.
+		value := strings.TrimPrefix(a, "--print=")
+		if (value != a || i > 0 && args[i-1] == "--print") && (value == "link-args" || value == "native-static-libs") {
+			return crate, true
+		}
+		if a == "--print" || strings.HasPrefix(a, "--print=") || a == "-vV" || a == "-V" || a == "--version" {
 			probe = true
 		}
 	}
@@ -157,14 +131,7 @@ func standinMain(args []string) int {
 		fmt.Fprintln(os.Stderr, "gate-rustc: this program is run by Cargo, not by hand")
 		return 2
 	}
-	// Run as RUSTDOC, Cargo names no compiler first: rustdoc compiles
-	// doctests itself, so it is held to the lease too. rustdoc may in turn
-	// start this program as the compiler of a doctest, again naming none
-	// (the Dell, 11 December, Rust 1.100.1: `gate-rustc --edition=2021 ... -`
-	// was handed to rustdoc and failed): that one is rustc's. What a response
-	// file holds is read for every question; the words as given are passed on.
-	// A call that names no program is held to the same rules as one that does (G9, 11 December: it was passed on
-	// once leased, its profile and folder unread).
+	// G9. Apply policy to expanded rustdoc and rustc arguments, including doctests. Forward original arguments.
 	line := expanded(args)
 	tool, unnamed := unnamedCall(args)
 	if crate, compile := compileAsked(line); compile {
@@ -183,9 +150,7 @@ func standinMain(args []string) int {
 	return passThrough("gate-rustc:", args[0], args[1:])
 }
 
-// unnamedCall says whether a call names no program first, and which one it is for. A first word that is an
-// option names none; nor does a response file, `@path`, which is how Cargo hands over a long line (on Windows,
-// pulse's rustdoc lines: the Dell, 11 December), so its contents decide. A program is never named inside one.
+// An option or @response file implies an unnamed tool. Inspect the expanded arguments for its identity.
 func unnamedCall(args []string) (tool string, unnamed bool) {
 	if line := expanded(args); len(args) > 0 && (strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[0], "@")) {
 		return unnamedTool(line), true
@@ -193,9 +158,7 @@ func unnamedCall(args []string) (tool string, unnamed bool) {
 	return "", false
 }
 
-// unnamedTool is the program a command line that names none is for. A
-// doctest's source reaches its compiler on standard input, written "-";
-// Cargo never gives rustdoc its input that way.
+// Only rustc takes doctest input from stdin ("-"). Cargo never feeds rustdoc this way.
 func unnamedTool(args []string) string {
 	for _, a := range args {
 		if a == "-" {
@@ -229,14 +192,11 @@ const (
 
 func standinInstalled() string { return p("bin", "gate-rustc"+exeSuffix) }
 
-// gotoolInstalled is Go's stand-in, the same program under another name, which Go runs before each of its tools
-// (-toolexec) as Cargo runs gate-rustc before rustc.
+// Go invokes this stand-in before each tool via -toolexec.
 func gotoolInstalled() string { return p("bin", "gate-gotool"+exeSuffix) }
 
-// gotoolMain is Go's one door (agreed with RightKit, 13 December): Go runs it as `gate-gotool <tool> <args>`. A
-// compiler/linker invocation needs a compile lease. Preflight runs already-built checkers, even on a cold Go
-// cache; it cannot quietly compile a checker or a product. Direct Go QA is separate and installs no -toolexec.
-// A tool's version question is always allowed. Like gate-rustc, this detects mistakes; it is not an OS wall.
+// RightKit, 13 December. Version queries are free but compiler and linker calls require a lease.
+// Preflight uses prebuilt checkers. Direct Go QA runs without -toolexec.
 func gotoolMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "gate-gotool: this program is run by Go (-toolexec), not by hand")
@@ -262,9 +222,7 @@ func standinPath() string { return either(isFile(standinInstalled()), standinIns
 
 var guardInstallMu sync.Mutex
 
-// Provision the same prebuilt engine's compiler doors before any repository command can run. A fresh
-// resident home must not silently grant native compilation because PATH contains no stand-ins yet.
-// This only copies/links this executable; it never probes or installs a workload toolchain.
+// Install stand-ins from this binary before any workload, including in a fresh home. No toolchain is probed.
 func ensureCompilerGuards() error {
 	guardInstallMu.Lock()
 	defer guardInstallMu.Unlock()
@@ -278,7 +236,7 @@ func ensureCompilerGuards() error {
 	}
 	intact := fileDigest(standinInstalled()) == want && fileDigest(gotoolInstalled()) == want
 	base, _ := os.Stat(standinInstalled())
-	for _, name := range nativeTools {
+	for _, name := range allNativeTools() {
 		file := filepath.Join(nativeDir(), name+exeSuffix)
 		info, err := os.Stat(file)
 		intact = intact && err == nil && (base != nil && os.SameFile(base, info) || fileDigest(file) == want)
@@ -419,6 +377,20 @@ func setLease(name string, job M, step planStep) M {
 	return lease
 }
 
+// Publish the lease before the lane marker. A failure of either prevents execution.
+func bindStep(name string, lease M, note registerStep) registerStep {
+	if lease == nil {
+		return note
+	}
+	return func(pid int) error {
+		lease["root"], lease["root_started"] = pid, strconv.FormatInt(started(pid), 10)
+		if err := writeJSON(p("leases", name), lease); err != nil || note == nil {
+			return err
+		}
+		return note(pid)
+	}
+}
+
 // dropLeases removes the leases of one job whose runner has died.
 func dropLeases(jobID string) {
 	entries, _ := os.ReadDir(p("leases"))
@@ -470,13 +442,8 @@ func readCompileLine(args []string, doc bool) compileLine {
 	return c
 }
 
-// offPolicy is the rule on the compiler call itself, so that a script a step runs is held to what the step list
-// is (reviewer and Gate boss, 12 December). The step's lease names the two folders the gate gave it: a compile's
-// Cargo must still name them (a nested script that changes or unsets either is refused), rustc writes only into the
-// machine's build folder (Cargo puts every intermediate there and links the finished products into the target
-// folder), rustdoc's documentation may go into the target folder, and only the release profile is built. A lease
-// without its folders is refused: nothing is let through on a missing identity. A question to the compiler, with
-// no output folder, is answered.
+// The compiler must use the lease's exact build and target folders, including through scripts.
+// Only rustdoc can write documentation directly to the target folder.
 func offPolicy(args []string, lease M, doc bool) string {
 	// Every real compile is held to the lease's folders first, with or without an output folder of its own (a
 	// doctest's compile names none); only then where it writes. Questions to the compiler never come here.

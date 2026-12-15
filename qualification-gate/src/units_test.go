@@ -493,6 +493,8 @@ func TestTheStandInTreatsOnlyQuestionsAsQuestions(t *testing.T) {
 		{"rustc -vV", "", false},
 		{"rustc --version", "", false},
 		{"rustc --print=sysroot", "", false},
+		{"rustc --print=native-static-libs --crate-type staticlib src/lib.rs", "", true},
+		{"rustc --print link-args src/main.rs", "", true},
 		{"rustc - --crate-name ___ --print=file-names --crate-type bin", "___", false},
 		{"rustc --crate-name app --edition=2021 src/main.rs", "app", true},
 		{"rustc --crate-name app --print=file-names src/main.rs", "app", true},
@@ -1359,6 +1361,11 @@ func TestNativeStandInsOfTwoHomesDoNotCallEachOther(t *testing.T) {
 		}
 		if err := installNative(); err != nil {
 			t.Fatal(err)
+		}
+		for _, tool := range []string{"rustc", "node"} {
+			if !isNativeTool(tool) || !isFile(filepath.Join(nativeDir(), tool+exeSuffix)) {
+				t.Errorf("missing required PATH guard for %s", tool)
+			}
 		}
 		dirs = append(dirs, nativeDir())
 	}

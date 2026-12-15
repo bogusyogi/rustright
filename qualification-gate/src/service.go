@@ -1,9 +1,5 @@
-// The gate service: always on, and the only door to the broker.
-//
-// It answers requests dropped into the requests folder. It runs Class A
-// itself, keeps the cache, and queues for the broker only what still has to
-// compile, after Class A has passed. It keeps nothing in memory that can go
-// stale: the step list is read on every request.
+// The resident service reads the step list on each request, runs Class A,
+// then queues only outstanding broker work.
 package main
 
 import (
@@ -85,7 +81,7 @@ func dispatchRequest(req M) M {
 			lock := lockFor(path)
 			lock.Lock()
 			defer lock.Unlock()
-			return planRequest(path, execTo, workspaces, str(req, "commit"), &qa)
+			return planRequest(path, execTo, workspaces, str(req, "commit"), &qa, wantCI)
 		}()
 		if qa != nil {
 			func() {

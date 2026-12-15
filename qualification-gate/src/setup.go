@@ -3,37 +3,17 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 )
 
 // setupOutputs is the evidence of each declared setup output (row 11): a file by content and mode; a folder by the
-// size, time and mode of all in it, nothing left out or opened. Missing, unwalkable or not files and links: none.
+// content and mode of all files in it, including same-size and same-time edits. Missing, unwalkable or not files and links: none.
 func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
-		root, files := filepath.Join(cwd, filepath.FromSlash(rel)), M{}
-		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-			at, _ := filepath.Rel(root, path)
-			switch link, linkErr := os.Readlink(path); {
-			case info.Mode()&os.ModeSymlink != 0 && linkErr == nil:
-				files[filepath.ToSlash(at)] = "link to " + link
-			case info.Mode().IsRegular() && path == root:
-				if files[at] = fileDigest(path) + ":" + info.Mode().String(); strings.HasPrefix(str(files, at), ":") {
-					return fmt.Errorf("%s could not be read", rel)
-				}
-			case info.Mode().IsRegular():
-				files[filepath.ToSlash(at)] = fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
-			case !info.IsDir():
-				return fmt.Errorf("%s is not a file, a folder or a link", path)
-			}
-			return nil
-		})
+		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)), true)
 		if err == nil {
 			found[rel] = digestOf(files)
 		}
@@ -51,12 +31,8 @@ func setupCopyProblem(repo, sha, src, index string) string {
 	return ""
 }
 
-// setupKeep is what setup left in a copy that a move to sha keeps: what
-// each step whose inputs sha leaves alone produced or declared, from the
-// copy's root. The rest goes, and the steps that made it run again. A step
-// that runs again for another reason (a declared variable, a toolchain) runs
-// over what it left, as it does when the commit is the same: a file it does
-// not rewrite keeps its time, and Cargo compiles nothing for it.
+// Keep generated and declared paths for steps whose inputs survive the move to sha.
+// Re-running setup for toolchain or environment changes then preserves untouched file stamps.
 func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string) (out []string) {
 	reads, err := setupKeys(repo, sha, steps, ownerID, Context{})
 	for n, step := range steps {
@@ -81,9 +57,7 @@ func untracked(cwd string) map[string]bool {
 	return found
 }
 
-// setupIntact is true when every setup step passed for these inputs and
-// every output it declared is still there and still what it left. A key
-// that matches is not proof that the files are there.
+// Reusing setup requires passed input keys and all declared outputs still intact.
 func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string, ctx Context) bool {
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	for n, step := range steps {
@@ -126,7 +100,7 @@ func setupKeys(repo, sha string, steps []Step, ownerID string, ctx Context) ([]s
 
 // setupRun returns (report, ok). It stops at the first failing step.
 func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, logDir string,
-	capS func() float64, ownerID string, ctx Context, onStart func(int), verifyCopy func() string) ([]M, bool) {
+	capS func() float64, ownerID string, ctx Context, onStart registerStep, verifyCopy func() string) ([]M, bool) {
 	report := []M{}
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	reads, _ := setupKeys(repo, sha, steps, ownerID, Context{})
@@ -161,7 +135,13 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			}
 			outputs := setupOutputs(cwd, step.Outputs)
 			if problem == "" && len(outputs) != len(step.Outputs) {
-				problem = "setup did not produce every declared output, or an output could not be read"
+				missing := []string{}
+				for _, rel := range step.Outputs {
+					if _, ok := outputs[rel]; !ok {
+						missing = append(missing, rel)
+					}
+				}
+				problem = "setup did not produce every declared output, or an output could not be read: " + strings.Join(missing, ", ")
 			}
 			if problem == "" {
 				made := []string{}

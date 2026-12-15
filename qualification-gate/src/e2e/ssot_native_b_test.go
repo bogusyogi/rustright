@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -73,7 +74,17 @@ func ssotNativeBLastTail(result map[string]any) string {
 // ssotNativeBResponseFile writes the response file Cargo hands rustdoc: one argument a line.
 func ssotNativeBResponseFile(b *envBox, outDir string) {
 	b.t.Helper()
-	b.write("args.rsp", strings.Join([]string{"--crate-name", "small", "--edition", "2021", "--crate-type", "lib", "small.rs", "--out-dir", outDir}, "\n")+"\n")
+	// Keep the output flag past Windows' 32,767-character direct command limit.
+	var args strings.Builder
+	for i := 0; i < 1400; i++ {
+		fmt.Fprintf(&args, "--cfg\nacceptance_feature_%04d\n", i)
+	}
+	if args.Len() <= 32767 {
+		b.t.Fatal("response fixture is no longer wider than the Windows command line")
+	}
+	args.WriteString(strings.Join([]string{"--crate-name", "small", "--edition", "2021", "--crate-type", "lib", "small.rs", "--out-dir", outDir}, "\n") + "\n")
+	b.t.Logf("rustdoc response-file bytes=%d sha256=%x output=%s", args.Len(), sha256.Sum256([]byte(args.String())), outDir)
+	b.write("args.rsp", args.String())
 }
 
 // L149: Cargo hands a long rustdoc line over as one response file, and the stand-in took its first word for the

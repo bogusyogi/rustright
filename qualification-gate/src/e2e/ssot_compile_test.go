@@ -162,7 +162,7 @@ func ssotCompileGitCalls(t *testing.T, log string, from int) [][]string {
 
 // ssotCompileGitWork is how many git processes a gate run starts for a project of n files each read by a per-file
 // check, cold, warm (the same commit again) and after one file is edited, and the calls that named one file.
-func ssotCompileGitWork(t *testing.T, n int) (counts map[string]int, perFile []string) {
+func ssotCompileGitWork(t *testing.T, n int, inject bool) (counts map[string]int, perFile []string) {
 	t.Helper()
 	b := newBox(t)
 	log := ssotCompileGitShim(t, b)
@@ -205,6 +205,11 @@ func ssotCompileGitWork(t *testing.T, n int) (counts map[string]int, perFile []s
 			}
 		}
 	}
+	if inject {
+		if err := os.WriteFile(log+".inject", []byte(b.repo), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	run("cold", true)
 	run("warm", false)
 	b.write("data/file-000.txt", "one committed input changed\n")
@@ -217,8 +222,8 @@ func ssotCompileGitWork(t *testing.T, n int) (counts map[string]int, perFile []s
 // ids, 23 s on a quiet machine and three minutes on a busy one. A run of the real gate over 4 and over 80 files
 // starts the same number of git processes, and none names one file.
 func TestL25GitProcessesDoNotGrowWithTheNumberOfFilesARunReads(t *testing.T) {
-	small, smallPerFile := ssotCompileGitWork(t, 4)
-	large, largePerFile := ssotCompileGitWork(t, 80)
+	small, smallPerFile := ssotCompileGitWork(t, 4, false)
+	large, largePerFile := ssotCompileGitWork(t, 80, false)
 	t.Logf("git processes per run, 4 files: %v; 80 files: %v", small, large)
 	for _, state := range []string{"cold", "warm", "edit"} {
 		if small[state] == 0 || large[state] == 0 {
@@ -673,18 +678,37 @@ func ssotCompileKeys(m map[string]int) []string {
 	return keys
 }
 
-// ssotCompileDamageStore makes every stored pass of a gate home unusable as a record of a pass, as a store left by
-// another key schema is: half are overwritten with a record that is not a pass, the rest are removed. The notes of
-// the last pass of each step (slots) and the recorded times stay, as they do through a key change.
+// Break exactly one property of each pass. A valid key with a failure status
+// exercises a different guard from a passing record filed under the wrong key.
+// Keep slots and timing records so the reason for each miss stays observable.
 func ssotCompileDamageStore(t *testing.T, b *envBox) int {
 	t.Helper()
 	found, _ := filepath.Glob(filepath.Join(b.home, "cache", "??", "*.json"))
 	for i, path := range found {
-		if i%2 == 0 {
-			if err := os.WriteFile(path, []byte(`{"status":"fail"}`), 0o644); err != nil {
+		if i%3 == 2 {
+			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-		} else if err := os.Remove(path); err != nil {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record map[string]any
+		if err := json.Unmarshal(data, &record); err != nil || record["status"] != "pass" || record["key"] == "" || record["key"] == nil {
+			t.Fatalf("expected a genuine warm cache entry %s: %s", path, data)
+		}
+		if i%3 == 0 {
+			record["status"] = "fail"
+		} else {
+			record["key"] = strings.Repeat("0", 64)
+		}
+		data, err = json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

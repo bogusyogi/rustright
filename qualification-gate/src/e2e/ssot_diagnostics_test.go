@@ -231,6 +231,12 @@ func TestL111AnUnreadableRecordIsNamedByJobAndPhaseAndALiveOneIsNotTakenForStale
 		t.Fatal("the live job's record was set aside as damaged")
 	}
 
+	code, duplicate := b.runJSON("b", "--workspace", "ws1")
+	busy, _ := duplicate["busy"].([]any)
+	if code != 2 || duplicate["status"] != "busy" || len(busy) != 1 || busy[0].(map[string]any)["job"] != live || len(jobIDs(duplicate)) != 0 {
+		t.Fatalf("the unreadable live job was hidden from admission: %d %v", code, duplicate)
+	}
+
 	// And the job it belongs to goes on to its end.
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
@@ -333,6 +339,9 @@ func TestL202L213AFailureAfterGreenPreflightKeepsWorkspaceStepAndBoundedOutput(t
 		}
 		// what a person reads
 		hcode, text, errOut := b.gate("ci", b.repo, "--to", "b", "--workspace", "ws1")
+		if hcode == 1 && !strings.Contains(text, "forced failure") {
+			t.Fatalf("round %d: CLI lost the terminal reason while preserving failure: %s%s", round, text, errOut)
+		}
 		if hcode != 1 || !strings.Contains(text, "fail     b:1") || !strings.Contains(text, "workspace ws1") ||
 			!strings.Contains(text, "log: ") || !strings.Contains(text, "01-b-1.log") || !strings.Contains(text, "output line 099") || strings.Contains(text, "output line 050") {
 			t.Fatalf("round %d: what a person reads: %d\n%s%s", round, hcode, text, errOut)

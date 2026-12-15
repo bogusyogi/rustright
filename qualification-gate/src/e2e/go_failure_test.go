@@ -63,7 +63,7 @@ func TestGoFailureReporting(t *testing.T) {
 			var firstDir string
 			for i := 0; i < 2; i++ {
 				code, reply := run("ci", "--timeout", "120")
-				if code != 1 || reply["status"] != "fail" || mode != "resident" && reply["final"] != "fail" || exists(gh) || reply["dispatch"] != nil {
+				if code != 1 || reply["status"] != "fail" || mode != "resident" && reply["final"] != "fail" || unexpectedRemoteCall(t, gh) || reply["dispatch"] != nil {
 					t.Fatalf("Go failure, run %d: exit %d, %v", i, code, reply)
 				}
 				if code, out, _ := b.gate("stored", b.repo, "--to", "build", "--workspace", "qa"); code != 1 || !strings.Contains(out, "go-qa") {
@@ -132,7 +132,7 @@ func TestGoVetThenDirectQAAndDispatch(t *testing.T) {
 			rows, _ := reply["go_qa"].([]any)
 			classA, _ := reply["class_a"].(map[string]any)
 			if code != 1 || reply["status"] != "fail" || classA["status"] != "pass" || len(rows) != 1 || rows[0].(map[string]any)["cmd"] != "go vet ." ||
-				rows[0].(map[string]any)["status"] != "fail" || reply["dispatch"] != nil || exists(gh) {
+				rows[0].(map[string]any)["status"] != "fail" || reply["dispatch"] != nil || unexpectedRemoteCall(t, gh) {
 				t.Fatalf("failed admitted vet must prevent later tests and dispatch: %d %v", code, reply)
 			}
 			vetLog, err := os.ReadFile(fmt.Sprint(rows[0].(map[string]any)["log"]))
@@ -163,7 +163,24 @@ func TestGoTimeoutAfterHost(t *testing.T) {
 	results, _ := reply["results"].([]any)
 	rows, _ := reply["go_qa"].([]any)
 	if code != 4 || reply["final"] != "timeout" || len(results) != 1 || results[0].(map[string]any)["status"] != "pass" ||
-		len(rows) != 1 || rows[0].(map[string]any)["status"] != "timeout" || exists(gh) || reply["dispatch"] != nil {
+		len(rows) != 1 || rows[0].(map[string]any)["status"] != "timeout" || unexpectedRemoteCall(t, gh) || reply["dispatch"] != nil {
 		t.Fatalf("Go timeout after completed host: %d %v", code, reply)
 	}
+}
+
+// Local CI verifies visibility and the exact source before compiling. The
+// only permitted calls before a failed local run ends are these two reads.
+func unexpectedRemoteCall(t *testing.T, log string) bool {
+	t.Helper()
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if !strings.HasPrefix(line, "api repos/example/app") || !(strings.HasSuffix(line, "--jq .private") || strings.HasSuffix(line, "--jq .sha")) || strings.Contains(line, "POST") {
+			t.Logf("unexpected remote call %q", line)
+			return true
+		}
+	}
+	return false
 }

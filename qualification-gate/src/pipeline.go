@@ -8,15 +8,124 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"time"
 
+	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 )
+
+var (
+	hostLibraryNames = []*regexp.Regexp{ // the first is unconditional; the second is a Unix pkg-config probe
+		regexp.MustCompile("The system library `([^`]+)` required by crate"),
+		regexp.MustCompile(`pkg_config::.*probe\("([^"]+)"\)`),
+	}
+	systemDepsHeader = regexp.MustCompile(`^\[package\.metadata\.system-deps\.(?:"([^"]+)"|'([^']+)'|([^\].\s"']+))[^\]]*\]`)
+	optionalTrue     = regexp.MustCompile(`^optional\s*=\s*true\b`)
+)
+
+// systemDepsNames lists the libraries a manifest's system-deps tables require; an optional table is not required.
+func systemDepsNames(manifest string) []string {
+	var names []string
+	name, optional := "", false
+	flush := func() {
+		if name != "" && !optional {
+			names = append(names, name)
+		}
+		name, optional = "", false
+	}
+	for _, line := range strings.Split(manifest, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			flush()
+			if m := systemDepsHeader.FindStringSubmatch(line); m != nil {
+				name = m[1] + m[2] + m[3]
+			}
+		} else if optionalTrue.MatchString(line) {
+			optional = true
+		}
+	}
+	flush()
+	return names
+}
+
+// vendoredByDefault is true when the crate's default features build the library itself.
+func vendoredByDefault(manifest string) bool {
+	in := false
+	for _, line := range strings.Split(manifest, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			in = line == "[features]"
+		} else if in && strings.HasPrefix(line, "default") && (strings.Contains(line, "vendored") || strings.Contains(line, "bundled")) {
+			return true
+		}
+	}
+	return false
+}
+
+// missingHostLibrary reads, without compiling, the committed files of every sys crate in the selected
+// workspaces and answers the first system library they name that pkg-config cannot find on this machine.
+func missingHostLibrary(repo, sha string, cfg *Config, wanted map[string]bool) (lib, crate string) {
+	// Without pkg-config on Windows only the unconditional diagnostic names a library the build needs.
+	_, noPkg := exec.LookPath("pkg-config")
+	unconditionalOnly := runtime.GOOS == "windows" && noPkg != nil
+	missing := func(l string) bool {
+		return l != "" && !strings.HasPrefix(l, "-") && !strings.ContainsAny(l, " \t\r\n") &&
+			exec.Command("pkg-config", "--exists", l).Run() != nil
+	}
+	for i := range cfg.Workspaces {
+		ws := &cfg.Workspaces[i]
+		if ws.Kind == "node" || ws.Kind == "go" || len(wanted) > 0 && !wanted[ws.ID] {
+			continue
+		}
+		files, err := lsFiles(repo, sha, []string{ws.Dir})
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if path.Base(f[0]) != "Cargo.toml" {
+				continue
+			}
+			dir := path.Dir(f[0])
+			manifest, _ := readCommitFile(repo, sha, f[0])
+			name := path.Base(dir)
+			if !strings.HasSuffix(name, "-sys") && !strings.HasSuffix(name, "_sys") && !strings.Contains(manifest, "[package.metadata.system-deps") {
+				continue
+			}
+			if vendoredByDefault(manifest) {
+				continue
+			}
+			script, _ := readCommitFile(repo, sha, path.Join(dir, "build.rs"))
+			for _, text := range []string{manifest, script} {
+				for n, re := range hostLibraryNames {
+					if unconditionalOnly && n > 0 {
+						continue
+					}
+					for _, m := range re.FindAllStringSubmatch(text, -1) {
+						if missing(m[1]) {
+							return m[1], name
+						}
+					}
+				}
+			}
+			if !unconditionalOnly {
+				for _, l := range systemDepsNames(manifest) {
+					if missing(l) {
+						return l, name
+					}
+				}
+			}
+		}
+	}
+	return "", ""
+}
 
 type planStep struct {
 	Name    string
@@ -32,6 +141,36 @@ type planStep struct {
 	Why     string
 }
 
+// workspaceTagsDigest keys a workspace on the repository's tags only when it reads them.
+func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
+	mentions := func(text string) bool {
+		return strings.Contains(text, "packed-refs") || strings.Contains(text, "refs/tags")
+	}
+	readsTags := func(text string) bool {
+		return mentions(text) || strings.Contains(text, "git describe") || strings.Contains(text, "git tag") ||
+			strings.Contains(text, `"git"`) && (strings.Contains(text, `"describe"`) || strings.Contains(text, `"tag"`))
+	}
+	reads := false
+	for _, steps := range [][]Step{ws.B, ws.Build, ws.Package, ws.Tests} {
+		for _, st := range steps {
+			reads = reads || readsTags(st.Cmd)
+		}
+	}
+	files, _ := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
+	for _, f := range files {
+		if reads || filepath.Base(f[0]) != "build.rs" {
+			continue
+		}
+		text, _ := readCommitFile(repo, sha, f[0])
+		reads = readsTags(text)
+	}
+	if !reads {
+		return ""
+	}
+	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	return sha256Hex([]byte("tags:" + tags))
+}
+
 // Plan only necessary steps; output content and target-local markers validate reuse.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
 	// A step that declares its own reads is keyed on them, not the workspace's
@@ -42,7 +181,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	if err != nil {
 		return nil, err
 	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx, Tags: workspaceTagsDigest(repo, sha, ws)}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
@@ -79,6 +218,9 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	ids := map[string][][2]string{} // asked of git once for each set of reads
 	for _, class := range classes {
 		if class == "test" {
+			if ws.Kind == "go" {
+				continue
+			} // G20 keeps Go tests on the direct QA path.
 			extra.Builds = digestOf(builds)
 		}
 		if class != "test" && stageIndex(class) > last {
@@ -162,6 +304,9 @@ func fileEvidence(root string, content bool) (M, error) {
 		link, err := os.Readlink(path)
 		value := "link to " + link
 		if err != nil && content {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%s is not a regular file", rel)
+			}
 			if value = fileDigest(path); value == "" {
 				return fmt.Errorf("%s could not be read", rel)
 			}
@@ -175,10 +320,7 @@ func fileEvidence(root string, content bool) (M, error) {
 	return files, err
 }
 
-// fileStamp is what is recorded of a file a step wrote in the target: its
-// size, time, mode and content (G3). Cargo's copies of what is in deps, beside
-// deps and in examples, need only be there (rustright#5). An older gate's
-// record holds Cargo's working files by size, time and mode; it still reads.
+// Ignore profile copies, use stamps for Cargo internals and hash other target files.
 func fileStamp(path, rel string, info os.FileInfo) string {
 	if dir := filepath.Dir(path); cargoFolder(dir) || (filepath.Base(dir) == "examples" && cargoFolder(filepath.Dir(dir))) {
 		return "a copy Cargo makes"
@@ -250,8 +392,7 @@ func outputSums(root string) M {
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
 
-// inputRef is one input of a workspace for a commit: the producer's step key and, once that step's outputs are
-// stored intact, the input's SHA-256 as stored ("" before).
+// inputRef binds a producer step to its stored output digest, empty until verified.
 type inputRef struct {
 	Workspace string `json:"workspace"`
 	Rel       string `json:"rel"`
@@ -259,8 +400,7 @@ type inputRef struct {
 	Sha256    string `json:"sha256"`
 }
 
-// inputRefs resolves a workspace's inputs for a commit through each producer's own plan (Gate boss, 13 December:
-// bound to the producer's key and its verified raw SHA-256).
+// Resolve each input through its producer's plan for this commit.
 func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error) {
 	var refs []inputRef
 	plans := map[string][]planStep{} // one plan per producer, however many of its outputs are inputs
@@ -297,9 +437,7 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 	return refs, nil
 }
 
-// stored is what the gate keeps of a step's declared outputs: the folder, and each file's SHA-256 as recorded when
-// the step passed (E2, 11 December: right-release publishes only these bytes, and a workspace answered from the
-// store named neither). Nil when the step declares no outputs or none are kept.
+// stored identifies every verified product and digest, or returns nil for a step without kept files.
 func stored(step planStep) M {
 	sums := readJSON(sumsFile(step.Key))
 	if len(step.Outputs) == 0 || len(sums) == 0 {
@@ -316,10 +454,7 @@ func stored(step planStep) M {
 	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": files}
 }
 
-// outputsStored is true only when every declared output is there and every
-// stored file still has the content it was stored with. A stored output
-// that was changed, cut short or half removed is never served: the step
-// runs again.
+// Check all declared paths and the complete stored file digest map before allowing reuse.
 func outputsStored(k string, outputs []string) bool {
 	if len(outputs) == 0 {
 		return false
@@ -333,29 +468,37 @@ func outputsStored(k string, outputs []string) bool {
 	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k))) && used(p("artifacts", k), sumsFile(k))
 }
 
-// holder is the same request, same commit, already waiting or running. Another
-// commit is not held: it queues behind the first (DECISIONS.md G12).
+// Follow job transitions in order. An unreadable marker is not a vacancy.
+// The broker saves the original job before claiming its queue entry.
 func holder(rkey, wsID, to, sha string) M {
 	same := func(job M) bool {
 		return job != nil && str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "to") == to && str(job, "commit") == sha
 	}
-	for _, running := range runningJobs() {
-		if same(running) {
-			return M{"workspace": wsID, "job": str(running, "id"), "state": "running", "commit": running["commit"]}
+	for _, lane := range []struct{ state, folder string }{{"queued", p("queue")}, {"running", p("state", "running")}, {"testing", p("state", "testing")}} {
+		ids, err := scanDir(lane.folder)
+		if err != nil {
+			return M{"state": lane.state, "workspace": wsID, "reason": err.Error()}
 		}
-	}
-	for _, lane := range []struct{ state, folder string }{{"testing", p("state", "testing")}, {"queued", p("queue")}} {
-		for _, id := range namesIn(lane.folder, ".json") {
-			if job := readJSON(filepath.Join(lane.folder, id+".json")); same(job) {
-				return M{"workspace": wsID, "job": id, "state": lane.state, "commit": job["commit"]}
+		for _, id := range ids {
+			valid := func(job M) bool {
+				return id != "" && str(job, "id") == id && str(job, "repo_key") != "" && str(job, "workspace") != "" && str(job, "to") != "" && str(job, "commit") != ""
+			}
+			job := readJSON(filepath.Join(lane.folder, id+".json"))
+			if !valid(job) {
+				job = readJSON(p("jobs", id, "job.json"))
+				if !valid(job) {
+					return M{"workspace": wsID, "job": id, "state": lane.state, "reason": "cannot verify the active job identity"}
+				}
+			}
+			if same(job) {
+				return M{"workspace": wsID, "job": id, "state": lane.state, "commit": sha}
 			}
 		}
 	}
 	return nil
 }
 
-// enqueue hands one workspace to the broker. The job carries the id of the
-// step list it was checked under.
+// Each enqueued job carries the digest of the step list it passed.
 func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, estimate float64, neverTimed bool) (string, error) {
 	id := newID()
 	err := writeJSON(p("queue", id+".json"), M{"repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to,
@@ -364,10 +507,8 @@ func enqueue(repo, rkey, sha, wsID, to, stepsDigest, verdict string, deadline, e
 	return either(err == nil, id, ""), err
 }
 
-// estimate is what a request's steps still to run are expected to take (G16, RR-04), setup included: each step's
-// longest time on record, failed and ended runs counted; for a step never timed, the longest of its stage in the
-// repository's other workspaces, then on the machine. Steps with none of these are named, and bounded by the
-// request's deadline alone (an empty home must be able to make its first record).
+// G16 uses each step's longest observed time, falling back to its stage locally and then machine-wide.
+// Unknown steps are bounded only by the request deadline.
 func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, []string) {
 	total, unknown := 0.0, []string{}
 	guess := func(class, wsID, name string) {
@@ -408,11 +549,7 @@ func estimate(rkey string, cfg *Config, plans map[string][]planStep) (float64, [
 	return total, unknown
 }
 
-// queuedSeconds is what the jobs already queued or running are estimated at: one compile runs at a time, so a new
-// request waits behind them (G16, RR-04).
-//
-// A job of work never timed on this machine counts at all the time its request has left, not at an estimate it
-// has none of (G16, Gate boss, 12 December): what is behind it waits for its deadline. jobs is how many there are.
+// G16 counts queued and running work. Untimed jobs reserve their full remaining deadlines.
 func queuedSeconds() (total float64, jobs, untimed int) {
 	count := func(job M) {
 		s, _ := num(job, "estimate")
@@ -430,17 +567,9 @@ func queuedSeconds() (total float64, jobs, untimed int) {
 	return total, jobs, untimed
 }
 
-// standardAdmission runs the standard check alone, as the floor pins it, on a copy of the exact commit with no
-// setup, fingerprint or environment of the app's: the pinned programs' digests are read on every request, cached
-// or not, and a pass is reused only for the same tree and pins (planChecks keys it so), so the full Class A after
-// it finds it stored rather than running it twice. why is the refusal, empty when admitted.
+// standardPins checks the local floor on every request, including cache hits.
 func standardPins(cfg *Config) (*Check, string) {
-	var std *Check
-	for i := range cfg.Checks {
-		if cfg.Checks[i].Standard {
-			std = &cfg.Checks[i]
-		}
-	}
+	std := cfg.standardCheck()
 	if std == nil || len(std.Pins) == 0 {
 		return nil, "not-admitted: the step list carries no standard check pinned by this machine's floor"
 	}
@@ -469,10 +598,7 @@ func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadl
 	return "", adm, nil
 }
 
-// writeVerdict stores the Class A result for a commit, in the shape Legion
-// reads as R0, and a copy at a path keyed by its digest: written once, never
-// rewritten, and kept by gate trim while a receipt names it. Returns the
-// digest, which the jobs admitted on it carry to their receipts.
+// Keep the Class A verdict in Legion R0 format and by digest for as long as any receipt names it.
 func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	scans := make([]VerdictScan, 0)
 	for _, c := range classA["checks"].([]M) {
@@ -498,20 +624,7 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	return digest, writeBytes(p("verdicts", rkey, sha+".json"), raw)
 }
 
-// pipelineRun is one request: check the commit, then queue what still has
-// to compile.
-//
-// The run is of a commit: HEAD of the repository, or the one named. The
-// working tree is never read, so uncommitted changes are simply not part
-// of it.
-func pipelineRun(path, to string, only []string, rev string) M {
-	var qa pendingQA
-	reply := planRequest(path, to, only, rev, &qa)
-	qa.finish(reply)
-	return reply
-}
-
-func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
+func planRequest(path, to string, only []string, rev string, qa *pendingQA, dispatch bool) M {
 	started := now() // the request's 60 minutes (G16) run from here, Class A included
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
@@ -554,6 +667,10 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	cfg.deadline = started + stepTimeoutS
 	out["steps_from"] = source
 	wanted := setOf(only)
+	if len(wanted) != len(only) {
+		out["status"], out["error"] = "error", "duplicate workspace selector"
+		return out
+	}
 	var unknown []string
 	for id := range wanted {
 		if cfg.workspace(id) == nil {
@@ -565,6 +682,17 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 		out["status"] = "error"
 		out["error"] = "unknown workspace: " + strings.Join(unknown, ", ")
 		return out
+	}
+	if stageIndex(to) >= stageIndex("build") { // only the stages that run tests need one for this system
+		for i := range cfg.Workspaces {
+			ws := &cfg.Workspaces[i]
+			if (len(wanted) == 0 || wanted[ws.ID]) && ws.DeclaredTests > 0 && len(ws.Tests) == 0 {
+				out["status"] = "error"
+				out["error"] = fmt.Sprintf("workspace %q has no tests for %s", ws.ID, strings.Replace(runtime.GOOS, "darwin", "macos", 1))
+				out["jobs"] = []M{}
+				return out
+			}
+		}
 	}
 	stop := func(what string, err error) M {
 		out["status"] = "error"
@@ -603,16 +731,22 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	if err := cfg.checkContext(to, only); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
+	// Run compile-free Class A checks even when a later compile/package step lacks a program on this machine (L105),
+	// so static check failures and missing step programs are named together in one answer while zero build steps run.
+	var missingErr string
 	if missing := cfg.missingPrograms(to, only); len(missing) > 0 {
-		out["status"] = "error"
-		out["error"] = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
-		return out
+		missingErr = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
 	}
 	classA, err := classARun(repo, sha, cfg, rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return stop("could not move the check copy to the commit", err)
 	}
 	out["class_a"] = classA
+	if missingErr != "" {
+		out["status"] = "error"
+		out["error"] = missingErr
+		return out
+	}
 	tree, err := treeOf(repo, sha)
 	if err != nil {
 		return stop("could not bind Class A to the tree", err)
@@ -625,6 +759,20 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 	if classA["status"] != "pass" {
 		out["status"] = "class-a-failed"
 		return out
+	}
+	if stageIndex(to) >= 1 {
+		if lib, crate := missingHostLibrary(repo, sha, cfg, wanted); lib != "" {
+			out["status"], out["outcome"], out["jobs"] = "error", "infrastructure", []M{}
+			out["error"] = fmt.Sprintf("missing host system library %q required by %s", lib, crate)
+			return out
+		}
+	}
+	if dispatch && to != "check" {
+		if _, why := remoteSource(repo, sha); why != "" {
+			out["status"], out["error"] = "refused", why
+			out["dispatch"] = M{"status": "refused", "workflow": cfg.CI.Workflow, "reason": why}
+			return out
+		}
 	}
 	jobs, cached, busy, kept := []M{}, []string{}, []M{}, M{}
 	type planned struct {
@@ -641,7 +789,9 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 				continue
 			} else if ws.Kind == "go" {
 				goWanted = append(goWanted, ws)
-				continue
+				if len(ws.Build) == 0 || stageIndex(to) < stageIndex("build") {
+					continue
+				}
 			}
 			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
 			if err != nil {
@@ -698,6 +848,12 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA) M {
 			time.Sleep(20 * time.Millisecond)
 		}
 		release = sync.OnceFunc(admission.release)
+		for _, item := range todo {
+			if held := holder(rkey, item.ws, to, sha); held != nil {
+				out["status"], out["busy"] = "busy", []M{held}
+				return out
+			}
+		}
 		seconds, unknown := estimate(rkey, cfg, plans)
 		waiting, ahead, untimedAhead := queuedSeconds()
 		out["estimate"] = M{"seconds": round3(seconds), "queued_ahead": round3(waiting), "spent": round3(now() - started),

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -406,15 +408,31 @@ func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+// A concurrent fork can briefly hold a writable descriptor for a just-copied
+// executable (L130). ETXTBSY means the OS never started the service.
+func (b *envBox) launchService(svc string) {
+	b.t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		c := exec.Command(b.bin, svc)
+		c.Env = b.envList()
+		err := c.Start()
+		if err == nil {
+			b.procs = append(b.procs, c)
+			return
+		}
+		if !errors.Is(err, syscall.ETXTBSY) || time.Now().After(deadline) {
+			b.t.Fatalf("start %s: %v", svc, err)
+		}
+		b.t.Logf("waiting for busy executable before starting %s: %v", svc, err)
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func (b *envBox) startServices() {
 	b.t.Helper()
 	for _, svc := range []string{"serve", "broker"} {
-		c := exec.Command(b.bin, svc)
-		c.Env = b.envList()
-		if err := c.Start(); err != nil {
-			b.t.Fatalf("start %s: %v", svc, err)
-		}
-		b.procs = append(b.procs, c)
+		b.launchService(svc)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -433,12 +451,7 @@ func (b *envBox) startServices() {
 // startService starts one of the two services, for a test that needs a request taken while nothing builds.
 func (b *envBox) startService(svc string) {
 	b.t.Helper()
-	c := exec.Command(b.bin, svc)
-	c.Env = b.envList()
-	if err := c.Start(); err != nil {
-		b.t.Fatalf("start %s: %v", svc, err)
-	}
-	b.procs = append(b.procs, c)
+	b.launchService(svc)
 	key := map[string]string{"serve": "gate", "broker": "broker"}[svc]
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		var st map[string]any

@@ -45,3 +45,17 @@ func memoryMB() (float64, float64, bool) {
 	}
 	return total / 1048576.0, pages * page / 1048576.0, true
 }
+
+// cpuLoad is the one-minute load average, from `sysctl vm.loadavg` ("{ 1.23 1.45 1.67 }").
+func cpuLoad() (float64, bool) {
+	out, err := exec.Command("/usr/sbin/sysctl", "-n", "vm.loadavg").Output()
+	if err != nil {
+		return 0, false
+	}
+	f := strings.Fields(strings.Trim(strings.TrimSpace(string(out)), "{}"))
+	if len(f) == 0 {
+		return 0, false
+	}
+	l, err := strconv.ParseFloat(f[0], 64)
+	return l, err == nil
+}

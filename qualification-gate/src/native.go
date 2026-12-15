@@ -1,8 +1,5 @@
-// Native build tools (RR-7). The gate binary, run under one of the names
-// below, stands in for that tool. `gate standin install` puts these names in
-// <home>/bin/native, and every step the gate starts has that folder first on
-// its PATH. Like the Rust stand-in, this catches mistakes and skipped steps;
-// it is not a wall: a program run by its full path is not seen.
+// RR-7. Steps find compiler guards and the Node reporter first on PATH in <home>/bin/native.
+// They catch accidental misuse. An absolute executable path bypasses PATH.
 package main
 
 import (
@@ -14,15 +11,15 @@ import (
 	"time"
 )
 
-var nativeTools = []string{"xcodebuild", "gradle", "cmake", "cc", "c++", "gcc", "g++", "clang", "clang++", "cl", "msbuild", "swift", "swiftc", "go"}
+var nativeTools = []string{"xcodebuild", "gradle", "cmake", "cc", "c++", "gcc", "g++", "clang", "clang++", "cl", "msbuild", "swift", "swiftc", "go", "rustc", "node"}
+
+func allNativeTools() []string { return append(slices.Clone(nativeTools), "cargo") }
 
 func nativeDir() string { return p("bin", "native") }
 
-func isNativeTool(name string) bool { return slices.Contains(nativeTools, name) }
+func isNativeTool(name string) bool { return slices.Contains(allNativeTools(), name) }
 
-// GOFLAGS=-toolexec does not intercept `go tool compile`. The existing PATH guard also stands in for
-// the Go driver so opaque scripts cannot use that route or override -toolexec during preflight.
-// Direct Go QA starts the real Go executable itself; its children receive no product compile authority.
+// Guard Go on PATH too. Direct go tool compile skips GOFLAGS=-toolexec.
 func goReadOnly(args []string) bool {
 	if len(args) >= 2 && args[0] == "-C" {
 		args = args[2:]
@@ -45,11 +42,8 @@ func goReadOnly(args []string) bool {
 	return false
 }
 
-// Direct Go QA may compile its cgo dependencies without taking the Rust/native product lane. That permission
-// belongs only to the owned Go command and its cgo/link tools, not to the test program or arbitrary children.
-// It never grants the compile operation used by Cargo/rustc, CMake or other product build tools.
-// Go QA's command validator refuses -vettool/-exec/-toolexec: user-supplied direct children must never be
-// admitted here merely because their executable is named cgo or link.
+// The Go driver and its own cgo/link tools may compile C dependencies.
+// Go QA rejects -vettool/-exec/-toolexec. Test programs have no such permission.
 func goNativeCaller(name string) bool {
 	if !slices.Contains([]string{"cc", "c++", "gcc", "g++", "clang", "clang++"}, name) {
 		return false
@@ -68,18 +62,25 @@ func goNativeCaller(name string) bool {
 	return grandparent == int(root) && (tool == "cgo" || tool == "link")
 }
 
-// nativeMain runs the real tool only for a step that may compile, so never
-// outside the gate, in a Class A check, a setup or test step, or a step that
-// only signs. It runs on its job's own place in the machine's allowance: the
-// one every running job has, or the one cargo gave the build script that
-// started it. A one-word question about the tool's version is not a build.
+// Only a live compile lease (or the narrow cgo exception) authorizes work.
+// Version and help requests are read-only.
 func nativeMain(name string, args []string) int {
 	real := realTool(name)
 	if real == "" {
 		fmt.Fprintf(os.Stderr, "gate: %s is not installed on this machine\n", name)
 		return 127
 	}
+	if name == "node" {
+		return nodeMain(real, args)
+	}
+	if name == "cargo" {
+		return cargoMain(real, args)
+	}
 	question := len(args) == 1 && strings.Contains(" --version -version --help -help ", " "+args[0]+" ") || name == "go" && goReadOnly(args)
+	if name == "rustc" {
+		_, compile := compileAsked(expanded(args))
+		question = question || !compile
+	}
 	if !question {
 		if _, why := liveLease("compile"); why != "" && !goNativeCaller(name) {
 			recordRefusal(name + ": " + why)
@@ -91,6 +92,36 @@ func nativeMain(name string, args []string) int {
 		}
 	}
 	return passThrough("gate: "+name+":", real, args)
+}
+
+// cargoMain holds a script's Cargo to the policy a step line is held to: it neither cleans the build folder nor
+// chooses its own --target-dir. Everything else passes through; gate-rustc admits the compile and the profile.
+func cargoMain(real string, args []string) int {
+	sub := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "--target-dir" || strings.HasPrefix(a, "--target-dir=") {
+			recordRefusal("cargo must not choose --target-dir")
+			fmt.Fprintln(os.Stderr, "gate: refused: step must not choose --target-dir")
+			return 1
+		}
+		if sub == "" && slices.Contains([]string{"-C", "-Z", "--color", "--config", "--explain", "--manifest-path"}, a) {
+			i++ // its value is not the subcommand
+			continue
+		}
+		if sub == "" && !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+") {
+			sub = a
+		}
+	}
+	if sub == "clean" {
+		recordRefusal("cargo must not clean")
+		fmt.Fprintln(os.Stderr, "gate: refused: step must not clean the build folder")
+		return 1
+	}
+	return passThrough("gate: cargo:", real, args)
 }
 
 // realTool is the first program of that name on PATH that is not a stand-in,
@@ -113,13 +144,12 @@ func realTool(name string) string {
 	return ""
 }
 
-// installNative links (or copies) the installed stand-in under every native
-// tool's name.
+// Install every tool alias, copying if hard links are unavailable.
 func installNative() error {
 	if err := os.MkdirAll(nativeDir(), 0o755); err != nil {
 		return err
 	}
-	for _, tool := range nativeTools {
+	for _, tool := range allNativeTools() {
 		dest := filepath.Join(nativeDir(), tool+exeSuffix)
 		remove(dest)
 		if os.Link(standinInstalled(), dest) != nil {

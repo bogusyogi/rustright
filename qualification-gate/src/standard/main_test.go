@@ -181,7 +181,13 @@ func TestTheProgramSaysMetAndEndsWithNothingWhenRunInTheApp(t *testing.T) {
 func TestACommitWithNoStepListIsNamed(t *testing.T) {
 	a := newApp(t)
 	a.remove("gate.json")
-	a.expect("[S0]", "no gate.json")
+	// OD-03: a Rust repository with committed Cargo.toml + Cargo.lock needs no gate.json;
+	// S0 applies only when neither gate.json, .gate.toml, nor discoverable native manifests exist.
+	a.expect("[]", "no gate.json with native Cargo manifests")
+	for _, lock := range []string{"app/Cargo.lock", "tools/Cargo.lock", "desk/src-tauri/Cargo.lock"} {
+		a.remove(lock)
+	}
+	a.expect("[S0]", "no gate.json and no discoverable native manifests")
 }
 
 func TestTheFloorEntryIsNotHeldToReads(t *testing.T) {
@@ -559,5 +565,25 @@ func TestNodeWorkspaceDoesNotClaimIncidentalCargoRoots(t *testing.T) {
 	a.steps(func(cfg map[string]any) { workspace(cfg, 3)["kind"] = "cargo" })
 	if got := a.broken(); !strings.Contains(got, "P1") || !strings.Contains(got, "S1") {
 		t.Fatalf("Cargo capability no longer checks its profile and inputs: %s", got)
+	}
+}
+
+func TestProductionEffectsAreOutsideOrdinaryBuilds(t *testing.T) {
+	for _, tc := range []struct{ command, scripts, want string }{
+		{"node build.js", "", "[]"},
+		{"node build.js && npm run deploy", "", "[B3]"},
+		{"pnpm run build", `"build":"pnpm run bundle","bundle":"wrangler deploy"`, "[B3]"},
+		{"npm run build", `"build":"node build.js","postbuild":"systemctl restart demo"`, "[B3]"},
+		{"npm run build", `"build":"npm run bundle","bundle":"npm run build","deploy":"wrangler deploy"`, "[]"},
+		{"node build.js && aws cloudfront create-invalidation --paths /*", "", "[B3]"},
+		{"npm run deploy-preview-local", "", "[]"},
+		{"node build.js --name=deploy", "", "[]"},
+	} {
+		a := newApp(t)
+		a.write("web/package.json", `{"scripts":{`+tc.scripts+`}}`)
+		a.steps(func(config map[string]any) {
+			config["workspaces"] = []map[string]any{{"id": "web", "kind": "node", "dir": "web", "reads": []string{"web"}, "build": []string{tc.command}}}
+		})
+		a.expect(tc.want, tc.command)
 	}
 }

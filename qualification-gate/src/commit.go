@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Variables that would point git at some other repository. The gate's own
@@ -112,8 +113,7 @@ func toplevel(path string) (string, error) {
 
 func headOf(repo string) (string, error) { return gitLine(repo, "rev-parse", "HEAD") }
 
-// resolveRev is the full id of the commit a name points at, fixed at
-// request time.
+// Freeze the requested revision at submission time.
 func resolveRev(repo, rev string) (string, error) {
 	return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 }
@@ -130,31 +130,15 @@ func commonDir(repo string) (string, error) {
 	return filepath.Abs(realPath(common))
 }
 
-// repoName is the folder name of the main checkout, used to find the
-// owner's step list. A linked worktree gives the same name as its main
-// repository.
-func repoName(repo string) (string, error) {
-	common, err := commonDir(repo)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Base(filepath.Dir(common)), nil
-}
-
 func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse", sha+"^{tree}") }
 
-// dirty lists tracked files that differ from HEAD, and untracked files git
-// does not ignore. The gate never reads them; this is only so it can say
-// how many changes are not part of the run.
+// Report tracked and unignored local changes without including them in the run.
 func dirty(repo string) ([]string, error) {
 	out, err := git(repo, "status", "--porcelain")
 	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }), err
 }
 
-// repoKey is sixteen hex characters naming this repository on this machine.
-//
-// Gate hashes the canonical common directory; Legion derives its own key
-// independently under C05.
+// Hash this machine’s canonical git common directory. Legion derives its own key (C05).
 func repoKey(repo string) (string, error) {
 	common, err := commonDir(repo)
 	if err != nil {
@@ -274,10 +258,8 @@ func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
 	return map[string]string{"GIT_DIR": gitDir, "GIT_WORK_TREE": dest, "GIT_INDEX_FILE": indexFile}, nil
 }
 
-// copyDiffers lists the tracked files of a gate-owned copy that differ from
-// the commit. known is false when there is no index to compare with yet.
-// A file whose timestamp moved and whose content did not is left out: with refresh its content is compared
-// here; right before a move git refreshes it first, so that the move does not rewrite it (a restored cache).
+// Compare tracked content with the commit. Ignore timestamp-only changes on restored copies
+// using refresh or Git’s own index refresh. Without an index, known is false.
 func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []string, known bool) {
 	if !exists(indexFile) {
 		return nil, false
@@ -338,18 +320,9 @@ func sameAsCommitted(path string, entry [3]string) bool {
 	return hex.EncodeToString(h.Sum(nil)) == entry[1]
 }
 
-// syncCopy makes a gate-owned copy's files equal that commit. Used for the
-// check copy (Class A) and the build copy (the broker).
-//
-// The files come straight from the repository's own objects, with a private
-// index, so the working repository is not touched and nothing is cloned or
-// fetched. Only files whose content differs are rewritten (read-tree would rewrite a file whose
-// inode alone moved), which leaves every other file's time alone and keeps cargo's reuse working.
-//
-// A move to another commit also removes every file the commit does not have,
-// ignored ones included, except keep: the outputs setup declared, which
-// setup's own marks reuse or redo. Returns the files it rewrote; known is
-// false when the copy was filled afresh.
+// Restore a gate-owned copy from the repository objects and private index.
+// Preserve unchanged timestamps for Cargo reuse. On commit changes, remove
+// untracked files except the retained setup products listed in keep.
 func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []string, known bool, err error) {
 	if err = os.MkdirAll(dest, 0o755); err != nil {
 		return nil, false, err
@@ -390,11 +363,8 @@ func copyIdentity(sha, dest string) string {
 	return ""
 }
 
-// linkGit gives a gate-owned copy a small git folder of its own, so a build
-// script or tool that asks git about the commit gets an answer: HEAD is the
-// commit and nothing is changed. Objects are read from the developer's
-// repository; nothing is ever written there. (Gemini's gate works on a real
-// checkout for the same reason.)
+// Present a clean Git checkout at the selected commit to build scripts.
+// Its private Git directory borrows objects read-only from the caller.
 func linkGit(repo, sha, dest, indexFile string) {
 	common, err := commonDir(repo)
 	if err != nil {
@@ -402,7 +372,7 @@ func linkGit(repo, sha, dest, indexFile string) {
 	}
 	gitDir := filepath.Join(dest, ".git") // a folder, as in a clone: build scripts name .git/HEAD
 	_ = os.Remove(gitDir)                 // the link file an earlier gate wrote; a folder with files in it stays
-	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs")} {
+	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs", "tags")} {
 		if os.MkdirAll(dir, 0o755) != nil {
 			return
 		}
@@ -414,7 +384,12 @@ func linkGit(repo, sha, dest, indexFile string) {
 	}
 	write(filepath.Join(gitDir, "HEAD"), sha+"\n")
 	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	changed := readText(filepath.Join(gitDir, "packed-refs")) != tags // build scripts naming packed-refs or refs/tags rerun only when the tags change
 	write(filepath.Join(gitDir, "packed-refs"), tags)
+	if changed {
+		now := time.Now()
+		_ = os.Chtimes(filepath.Join(gitDir, "refs", "tags"), now, now)
+	}
 	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n")
 	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
 	write(filepath.Join(gitDir, "index"), readText(indexFile))

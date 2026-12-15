@@ -30,3 +30,17 @@ func memoryMB() (float64, float64, bool) {
 	avail, ok2 := found["MemAvailable"]
 	return total, avail, ok1 && ok2
 }
+
+// cpuLoad is the one-minute load average, from /proc/loadavg.
+func cpuLoad() (float64, bool) {
+	b, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return 0, false
+	}
+	f := strings.Fields(string(b))
+	if len(f) == 0 {
+		return 0, false
+	}
+	l, err := strconv.ParseFloat(f[0], 64)
+	return l, err == nil
+}

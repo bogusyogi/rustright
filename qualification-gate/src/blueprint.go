@@ -1,17 +1,7 @@
 package main
 
-// The Blueprint row of Class A. Ported from GPT's RustRight 0.8.0
-// (src/blueprint.go), which consumes the existing Pulse/Membrane CLI.
-//
-// Blueprint owns the code graph and its structural findings, such as a
-// reference nothing resolves. This asks it two questions about the exact
-// commit and passes only when the graph is fresh, bound to that commit,
-// covers every file it must, and has no findings. It builds no graph and
-// starts no resident. It is not a type check: a pass here says nothing
-// about what only the compiler can find.
-//
-// NOT YET RUN against a real Pulse or Membrane. The tests use recorded
-// answers in the shape GPT's review recorded.
+// Class A asks Pulse for a fresh graph covering this exact commit with no findings.
+// These tests use recorded responses. Real Pulse integration and type checking remain separate.
 
 import (
 	"bytes"
