@@ -33,17 +33,7 @@ func TestAfterARunnerIsKilledInTheMiddleOfABuildTheNextJobsTestsStillRun(t *test
 		t.Fatalf("the first build and its tests: %v", result)
 	}
 
-	// The library's record in Cargo's working folder: the unit whose output is the library itself.
-	var records []string
-	units, _ := filepath.Glob(filepath.Join(b.buildDir(), "release", "build", "core_lib", "*"))
-	for _, unit := range units {
-		if built, _ := filepath.Glob(filepath.Join(unit, "out", "*.rlib")); len(built) == 1 {
-			records = append(records, filepath.Join(unit, "fingerprint", "lib-core_lib"))
-		}
-	}
-	if len(records) != 1 {
-		t.Fatalf("expected one built library core_lib in Cargo's working folder, found %v among %v", records, units)
-	}
+	record := coreLibRecord(t, b)
 
 	// The second commit's build, stopped in the middle: its runner killed while the step still runs.
 	if err := os.WriteFile(hold, []byte("held\n"), 0o644); err != nil {
@@ -65,18 +55,86 @@ func TestAfterARunnerIsKilledInTheMiddleOfABuildTheNextJobsTestsStillRun(t *test
 		t.Fatalf("a job whose runner was killed in the middle of a step: %v", res)
 	}
 	gone(t, state["step_pid"], "the step the killed runner had started")
-	if was, err := os.ReadFile(records[0]); err != nil || len(was) == 0 {
-		t.Fatalf("the library's record before it is emptied: %q %v", was, err)
-	}
-	if err := os.WriteFile(records[0], nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	emptyRecord(t, record)
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
 
 	// The same commit asked again.
-	result := runTo(t, b, "b", second)
+	rebuiltAndTested(t, b, second, record)
+}
+
+// A build step that does not pass after Cargo has stopped (a compiler killed for its memory, a step that fails after
+// its compile) leaves the same unfinished unit as a killed runner. The next job's tests still run.
+func TestAfterABuildStepFailsInTheMiddleOfItsCompileTheNextJobsTestsStillRun(t *testing.T) {
+	b, cfg := twoCrates(t, true)
+	ok := filepath.Join(t.TempDir(), "ok")
+	if err := os.WriteFile(ok, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainWorkspace(cfg)["b"] = []any{"cargo test --workspace --locked --release --no-run && " + stepCmd("needs", ok)}
+	mainWorkspace(cfg)["build"] = []any{}
+	mainWorkspace(cfg)["tests"] = []any{"cargo test --workspace --locked --release --lib --bins --tests"}
+	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two());\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(core_lib::two(), 2);\n}\n")
+	b.write("app/notes.txt", "one\n")
+	first := committed(b, cfg, "a program with a test of its library")
+	b.startServices()
+	if result := runTo(t, b, "b", first); result["status"] != "pass" || stepNamed(result, "test:1")["status"] != "pass" {
+		t.Fatalf("the first build and its tests: %v", result)
+	}
+	record := coreLibRecord(t, b)
+
+	// The second commit's build step fails once its Cargo has ended, as one whose compiler was stopped does.
+	if err := os.Remove(ok); err != nil {
+		t.Fatal(err)
+	}
+	b.write("app/notes.txt", "two\n")
+	second := b.commit("a note changed, no source")
+	if result := runTo(t, b, "b", second); result["status"] == "pass" || stepNamed(result, "b:1")["status"] != "fail" {
+		t.Fatalf("a build step that does not pass: %v", result)
+	}
+	emptyRecord(t, record)
+	if err := os.WriteFile(ok, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next commit.
+	b.write("app/notes.txt", "three\n")
+	rebuiltAndTested(t, b, b.commit("another note"), record)
+}
+
+// coreLibRecord is the library's record in Cargo's working folder: the unit whose output is the library itself.
+func coreLibRecord(t *testing.T, b *envBox) string {
+	t.Helper()
+	var records []string
+	units, _ := filepath.Glob(filepath.Join(b.buildDir(), "release", "build", "core_lib", "*"))
+	for _, unit := range units {
+		if built, _ := filepath.Glob(filepath.Join(unit, "out", "*.rlib")); len(built) == 1 {
+			records = append(records, filepath.Join(unit, "fingerprint", "lib-core_lib"))
+		}
+	}
+	if len(records) != 1 {
+		t.Fatalf("expected one built library core_lib in Cargo's working folder, found %v among %v", records, units)
+	}
+	return records[0]
+}
+
+// emptyRecord leaves the library as a Cargo stopped between its compile and its record leaves it.
+func emptyRecord(t *testing.T, record string) {
+	t.Helper()
+	if was, err := os.ReadFile(record); err != nil || len(was) == 0 {
+		t.Fatalf("the library's record before it is emptied: %q %v", was, err)
+	}
+	if err := os.WriteFile(record, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rebuiltAndTested asks for a commit after a stopped Cargo: its build compiles again what was left unfinished, and
+// its tests run without compiling anything.
+func rebuiltAndTested(t *testing.T, b *envBox, sha, record string) {
+	t.Helper()
+	result := runTo(t, b, "b", sha)
 	built, test := stepNamed(result, "b:1"), stepNamed(result, "test:1")
 	if built == nil || test == nil {
 		t.Fatalf("the job after the killed one: %v", result)
@@ -96,7 +154,7 @@ func TestAfterARunnerIsKilledInTheMiddleOfABuildTheNextJobsTestsStillRun(t *test
 	if ran, _ := os.ReadFile(test["log"].(string)); !strings.Contains(string(ran), "test is_two ... ok") {
 		t.Fatalf("the test step passed without running the program's test:\n%s", ran)
 	}
-	if again, err := os.ReadFile(records[0]); err != nil || len(again) == 0 {
+	if again, err := os.ReadFile(record); err != nil || len(again) == 0 {
 		t.Fatalf("the library is not recorded again after the job: %q %v", again, err)
 	}
 }

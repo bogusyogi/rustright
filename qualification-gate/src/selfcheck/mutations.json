@@ -5781,5 +5781,20 @@
   ],
   "expect": "the tests had to compile what the build step left stale",
   "why": "a job whose runner stopped does not say that Cargo may have been stopped unfinished"
+ },
+ {
+  "name": "a-failed-build-step-leaves-no-note-of-unfinished-units",
+  "file": "broker.go",
+  "changes": [
+   {
+    "old": "\t\t\t\tfailed = true\n\t\t\t\tnoteUnfinished()\n",
+    "new": "\t\t\t\tfailed = true\n"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestAfterABuildStepFailsInTheMiddleOfItsCompileTheNextJobsTestsStillRun"
+  ],
+  "expect": "the tests had to compile what the build step left stale"
  }
 ]

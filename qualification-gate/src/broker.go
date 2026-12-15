@@ -120,9 +120,10 @@ func noteUnfinished() { _ = writeBytes(unfinishedFile(), nil) }
 // refused. A unit taken out is missing, and Cargo compiles it and all that is built from it at once. Run in the
 // compile lane, before a job's first compile.
 func clearUnfinished() {
-	if !exists(unfinishedFile()) || !remove(unfinishedFile()) {
+	if !exists(unfinishedFile()) {
 		return
 	}
+	left := false // the note stays until every unfinished unit is out, so a sweep that stops is done again
 	units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*", "*", "fingerprint"))
 	more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*", "*", "fingerprint"))
 	for _, records := range append(units, more...) {
@@ -134,12 +135,15 @@ func clearUnfinished() {
 			}
 			if info, err := e.Info(); err == nil && info.Size() == 0 {
 				if err := os.RemoveAll(filepath.Dir(records)); err != nil {
-					noteUnfinished() // looked at again before the next compile
+					left = true
 					logLine("broker", "could not take out the unfinished unit "+filepath.Dir(records)+": "+err.Error())
 				}
 				break
 			}
 		}
+	}
+	if !left {
+		remove(unfinishedFile())
 	}
 }
 

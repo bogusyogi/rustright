@@ -46,7 +46,10 @@ func openAsAReader(path string) (func(), bool) {
 	if err != nil {
 		return nil, false
 	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	// As the gate's own reader opens it (state_windows.go): L214's fix is that a reader shares deletion, so a writer
+	// can replace the record under it. A reader that does not is one Windows never lets a file be replaced under.
+	const share = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE
+	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, share, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		return nil, false
 	}
