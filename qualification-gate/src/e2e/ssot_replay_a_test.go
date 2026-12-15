@@ -372,12 +372,22 @@ func TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids(t *t
 	if code, reply := b.ciJSON("check"); code != 0 || reply["status"] != "pass" {
 		t.Fatalf("the app as the standard says, again: %d %v", code, reply["status"])
 	}
-	f, err := os.OpenFile(program, os.O_APPEND|os.O_WRONLY, 0o755)
+	// Replace the path atomically. Go may have linked this executable to a
+	// still-running copy, whose inode cannot be opened for writing on Unix.
+	original, err := os.ReadFile(program)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = f.WriteString("changed after it was pinned")
-	_ = f.Close()
+	changed := append(original, []byte("changed after it was pinned")...)
+	if err := os.WriteFile(program+".new", changed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(program+".new", program); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(program); err != nil || sha256.Sum256(got) != sha256.Sum256(changed) {
+		t.Fatal("could not replace standard bytes at the pinned path")
+	}
 	code, reply = b.ciJSON("check")
 	if said := ssotReplayAStandardSaid(reply); code == 0 || reply["status"] != "refused" || !strings.Contains(said, "is not the program the floor pins") {
 		t.Fatalf("a standard check changed after it was pinned: %d %v\n%s", code, reply["status"], said)

@@ -678,18 +678,37 @@ func ssotCompileKeys(m map[string]int) []string {
 	return keys
 }
 
-// ssotCompileDamageStore makes every stored pass of a gate home unusable as a record of a pass, as a store left by
-// another key schema is: half are overwritten with a record that is not a pass, the rest are removed. The notes of
-// the last pass of each step (slots) and the recorded times stay, as they do through a key change.
+// Break exactly one property of each pass. A valid key with a failure status
+// exercises a different guard from a passing record filed under the wrong key.
+// Keep slots and timing records so the reason for each miss stays observable.
 func ssotCompileDamageStore(t *testing.T, b *envBox) int {
 	t.Helper()
 	found, _ := filepath.Glob(filepath.Join(b.home, "cache", "??", "*.json"))
 	for i, path := range found {
-		if i%2 == 0 {
-			if err := os.WriteFile(path, []byte(`{"status":"fail"}`), 0o644); err != nil {
+		if i%3 == 2 {
+			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-		} else if err := os.Remove(path); err != nil {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record map[string]any
+		if err := json.Unmarshal(data, &record); err != nil || record["status"] != "pass" || record["key"] == "" || record["key"] == nil {
+			t.Fatalf("expected a genuine warm cache entry %s: %s", path, data)
+		}
+		if i%3 == 0 {
+			record["status"] = "fail"
+		} else {
+			record["key"] = strings.Repeat("0", 64)
+		}
+		data, err = json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

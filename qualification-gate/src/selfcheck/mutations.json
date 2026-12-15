@@ -4527,6 +4527,22 @@
   "why": "L94: a stored record that is not a pass (a store of another key schema) is trusted as a hit instead of being a safe miss"
  },
  {
+  "name": "l94-trust-misfiled-pass",
+  "file": "cache.go",
+  "changes": [
+   {
+    "old": "\treturn str(record, \"key\") == k && str(record, \"status\") == \"pass\" && used(cachePath(k))",
+    "new": "\treturn str(record, \"status\") == \"pass\" && used(cachePath(k))"
+   }
+  ],
+  "where": "e2e",
+  "tests": [
+   "TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself"
+  ],
+  "expect": "was trusted or stopped the run",
+  "why": "L94: a passing cache record for a different key was reused"
+ },
+ {
   "name": "l94-miss-unexplained",
   "file": "cache.go",
   "changes": [
