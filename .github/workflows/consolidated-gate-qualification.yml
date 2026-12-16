@@ -246,7 +246,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: bogusyogi/rightkit
-          ref: 8c5baafc1995f7950b9fa9ed71c3c3bf8e20bc87
+          ref: 4f7e94094bfd611db3eb1636553700514a377f4c
           path: rightkit
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -373,7 +373,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: bogusyogi/rightkit
-          ref: 8c5baafc1995f7950b9fa9ed71c3c3bf8e20bc87
+          ref: 4f7e94094bfd611db3eb1636553700514a377f4c
           path: rightkit-pin
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97

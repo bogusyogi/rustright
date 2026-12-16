@@ -5,12 +5,12 @@
     "dir": ".",
     "reads": ["Cargo.lock", "Cargo.toml", "crates/app", "crates/core_lib"],
     "b": [
-      "cargo clippy --profile release --keep-going -p app --no-deps --all-targets --locked -- -D warnings",
-      "cargo test --profile release -p app --locked --no-run"
+      "cargo clippy --release --keep-going -p app --no-deps --all-targets --locked -- -D warnings",
+      "cargo test --release -p app --locked --no-run"
     ],
     "build": [],
     "tests": [
-      "cargo test --profile release -p app --locked --no-fail-fast --bins --tests"
+      "cargo test --release -p app --locked --no-fail-fast --bins --tests"
     ]
   },
   {
@@ -19,12 +19,12 @@
     "dir": ".",
     "reads": ["Cargo.lock", "Cargo.toml", "crates/core_lib"],
     "b": [
-      "cargo clippy --profile release --keep-going -p core_lib --no-deps --all-targets --locked -- -D warnings",
-      "cargo test --profile release -p core_lib --locked --no-run"
+      "cargo clippy --release --keep-going -p core_lib --no-deps --all-targets --locked -- -D warnings",
+      "cargo test --release -p core_lib --locked --no-run"
     ],
     "build": [],
     "tests": [
-      "cargo test --profile release -p core_lib --locked --no-fail-fast --lib --bins --tests"
+      "cargo test --release -p core_lib --locked --no-fail-fast --lib --bins --tests"
     ]
   },
   {
@@ -33,12 +33,12 @@
     "dir": ".",
     "reads": ["Cargo.lock", "Cargo.toml", "crates/core_lib", "crates/pack_b"],
     "b": [
-      "cargo clippy --profile release --keep-going -p pack_b --no-deps --all-targets --locked -- -D warnings",
-      "cargo test --profile release -p pack_b --locked --no-run"
+      "cargo clippy --release --keep-going -p pack_b --no-deps --all-targets --locked -- -D warnings",
+      "cargo test --release -p pack_b --locked --no-run"
     ],
     "build": [],
     "tests": [
-      "cargo test --profile release -p pack_b --locked --no-fail-fast --lib --bins --tests"
+      "cargo test --release -p pack_b --locked --no-fail-fast --lib --bins --tests"
     ]
   }
 ]
