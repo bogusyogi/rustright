@@ -148,7 +148,7 @@ def create_fixture(path):
           'prerequisites = ["product-'+adapter+'"]','expected_outputs = []','effect_class = "test"','required = true','']
     declaration += ['[release]','adapter = "node"','producer = "release/producer.cjs"','producer_test = "release/producer_test.cjs"',
                     'package = "release/package.cjs"','installed_qa = "release/installed_qa.cjs"','publication_provider = "dry-run"','']
-    files['.gate.toml']='\n'.join(declaration)
+    files['fixture-declaration.toml']='\n'.join(declaration)
     expected={"schema":"rustright.target-fixture/1","adapters":list(ADAPTERS),"manifests":MANIFESTS,
               "roots":ROOTS,"required_product_ids":["product-"+a for a in ADAPTERS],
               "required_output_free_test_ids":["test-"+a for a in ADAPTERS],

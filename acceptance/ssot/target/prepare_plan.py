@@ -7,7 +7,7 @@ import tomllib
 
 
 def prepare(repo):
-    spec = tomllib.loads((repo / ".gate.toml").read_text(encoding="utf-8"))
+    spec = tomllib.loads((repo / "fixture-declaration.toml").read_text(encoding="utf-8"))
     workspaces = []
     for declaration, test in zip(spec["products"], spec["tests"], strict=True):
         adapter = declaration["adapter"]

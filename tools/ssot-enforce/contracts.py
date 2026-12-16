@@ -12,6 +12,7 @@ from typing import Annotated, Literal, Self, get_args
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 PhaseName = Literal["TEST_ONLY", "PROD_FIX_ONLY"]
+RepoKind = Literal["rustright", "rightkit"]
 StageName = Literal[
     "preflight",
     "plan",
@@ -51,6 +52,7 @@ def sha256_model(model: BaseModel) -> str:
 
 
 class TreeSnapshot(StrictModel):
+    repo_kind: RepoKind = "rustright"
     head_commit: Hex40
     prod_go_tree_sha: Hex64
     test_tree_sha: Hex64
@@ -62,6 +64,7 @@ class TreeSnapshot(StrictModel):
 
 class PhaseLock(StrictModel):
     schema_version: Literal["rustright.ssot-phase-lock/1"] = "rustright.ssot-phase-lock/1"
+    repo_kind: RepoKind = "rustright"
     phase: PhaseName
     candidate_commit: Hex40
     locked_at_ist: str
@@ -118,6 +121,7 @@ class StageEvidenceReceipt(StrictModel):
 
 class WorkerRunReceipt(StrictModel):
     schema_version: Literal["rustright.ssot-worker-run/1"] = "rustright.ssot-worker-run/1"
+    repo_kind: RepoKind = "rustright"
     run_id: str
     started_at_ist: str
     finished_at_ist: str
@@ -167,11 +171,146 @@ class PhaseBaselineReport(StrictModel):
         keys = [(r.record_id, r.test_id) for r in self.receipts]
         if len(keys) != len(set(keys)):
             raise ValueError("duplicate (record_id, test_id) receipts")
+        bad_commits = [r.test_id for r in self.receipts if r.candidate_commit != self.candidate_commit]
+        if bad_commits:
+            raise ValueError(f"receipt candidate_commit mismatch for {bad_commits}")
         expected = dict.fromkeys(get_args(EvidenceState), 0)
         for r in self.receipts:
             expected[r.state] += 1
         if self.counts != expected:
             raise ValueError(f"counts {self.counts} do not equal receipt tally {expected}")
+        return self
+
+
+class PinAlignmentVerdict(StrictModel):
+    """Proves RustRight's 3 RightKit PIN locations match and prepare_pair.py can bind cleanly."""
+
+    rightkit_base_pin: Hex40
+    workflow_pin: Hex40
+    consumers_pin: Hex40
+    readme_pin: Hex40
+    old_gate_anchor_intact: Literal[True]
+
+    @model_validator(mode="after")
+    def _check_pins(self) -> Self:
+        if len({self.rightkit_base_pin, self.workflow_pin, self.consumers_pin, self.readme_pin}) != 1:
+            raise ValueError(
+                "RightKit base PIN mismatch across workflow, run_consumers.py, README.md, or target commit"
+            )
+        return self
+
+
+class TargetSuiteVerdict(StrictModel):
+    """Requires 56/56 real executed target acceptance cases on the exact candidate and suite digest."""
+
+    candidate_commit: Hex40
+    suite_digest: Hex64
+    binding_sha256: Hex64
+    total_cases: Literal[56]
+    passed: Literal[56]
+    failed: Literal[0]
+    blocked: Literal[0]
+    not_run: Literal[0]
+    results_sha256: Hex64
+
+
+class CombinedFindingsVerdict(StrictModel):
+    """Requires 32/32 Linux finding probes (20 Go + 12 RightKit) on the exact matched pair."""
+
+    candidate_commit: Hex40
+    rightkit_pair_commit: Hex40
+    go_exit: Literal[0]
+    total_probes: Literal[32]
+    go_probes_passed: Literal[20]
+    rightkit_probes_passed: Literal[12]
+    failed_probes: Literal[0]
+    missing_probes: Literal[0]
+    skipped_probes: Literal[0]
+    unmapped_probes: tuple[str, ...] = ()
+    matrix_records: Literal[292]
+    results_sha256: Hex64
+
+    @model_validator(mode="after")
+    def _check_unmapped(self) -> Self:
+        if self.unmapped_probes:
+            raise ValueError(f"unmapped finding probes are forbidden: {self.unmapped_probes}")
+        return self
+
+
+class CoordinatedQualificationVerdict(StrictModel):
+    """Requires verify_pack.py --qualify --check-evidence + coordinated run_acceptance.py passing."""
+
+    candidate_commit: Hex40
+    rightkit_pair_commit: Hex40
+    suite_digest: Hex64
+    platform: Literal["linux/x86_64", "macos/arm64", "windows/x86_64"]
+    structural_status: Literal["pass"]
+    requested_platforms_passed: Literal[True]
+    source_binding_verified: Literal[True]
+    distribution_consumption_verified: Literal[True]
+    custom_target_binding: Literal[False]
+    source_records: Literal[292]
+    behavior_groups: Literal[53]
+    case_count: Literal[701]
+    implemented_cases: int = Field(ge=697)
+    required_entries_total: int = Field(ge=686)
+    required_entries_passed: int = Field(ge=686)
+    required_entries_non_passing: Literal[0]
+    error_count: Literal[0]
+    qualification_json_sha256: Hex64
+    coordinated_results_sha256: Hex64
+
+    @model_validator(mode="after")
+    def _check_required_entries(self) -> Self:
+        if self.required_entries_passed != self.required_entries_total:
+            raise ValueError(
+                f"required_entries_passed ({self.required_entries_passed}) != "
+                f"required_entries_total ({self.required_entries_total})"
+            )
+        return self
+
+
+class FullExitGateReceipt(StrictModel):
+    """The single authoritative SSOT Linux-loop exit verdict. Cannot pass on partial subsets."""
+
+    schema_version: Literal["rustright.ssot-full-exit/1"] = "rustright.ssot-full-exit/1"
+    verified_at_ist: NonEmpty
+    candidate_commit: Hex40
+    rightkit_base_pin: Hex40
+    rightkit_pair_commit: Hex40
+    suite_digest: Hex64
+    github_rightkit_run_id: NonEmpty
+    github_rustright_run_id: NonEmpty
+    openfailures_prevented: Literal[23]
+    openfailures_total: Literal[23]
+    pin_alignment: PinAlignmentVerdict
+    target_suite: TargetSuiteVerdict
+    findings_suite: CombinedFindingsVerdict
+    coordinated_qualification: CoordinatedQualificationVerdict
+
+    @model_validator(mode="after")
+    def _check_cross_artifact_identity(self) -> Self:
+        if self.pin_alignment.rightkit_base_pin != self.rightkit_base_pin:
+            raise ValueError("pin_alignment.rightkit_base_pin differs from receipt rightkit_base_pin")
+        for label, sub_commit in (
+            ("target_suite", self.target_suite.candidate_commit),
+            ("findings_suite", self.findings_suite.candidate_commit),
+            ("coordinated_qualification", self.coordinated_qualification.candidate_commit),
+        ):
+            if sub_commit != self.candidate_commit:
+                raise ValueError(f"{label}.candidate_commit ({sub_commit}) != {self.candidate_commit}")
+        for label, sub_digest in (
+            ("target_suite", self.target_suite.suite_digest),
+            ("coordinated_qualification", self.coordinated_qualification.suite_digest),
+        ):
+            if sub_digest != self.suite_digest:
+                raise ValueError(f"{label}.suite_digest ({sub_digest}) != {self.suite_digest}")
+        for label, sub_pair in (
+            ("findings_suite", self.findings_suite.rightkit_pair_commit),
+            ("coordinated_qualification", self.coordinated_qualification.rightkit_pair_commit),
+        ):
+            if sub_pair != self.rightkit_pair_commit:
+                raise ValueError(f"{label}.rightkit_pair_commit ({sub_pair}) != {self.rightkit_pair_commit}")
         return self
 
 
@@ -181,6 +320,11 @@ MODELS: tuple[type[BaseModel], ...] = (
     StageEvidenceReceipt,
     WorkerRunReceipt,
     PhaseBaselineReport,
+    PinAlignmentVerdict,
+    TargetSuiteVerdict,
+    CombinedFindingsVerdict,
+    CoordinatedQualificationVerdict,
+    FullExitGateReceipt,
 )
 
 

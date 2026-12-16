@@ -48,7 +48,7 @@ Changing `status` from `template-not-bound` to `bound` says the mapping has been
 
 ## Independent fixture and plan shape
 
-The runner creates a local Git repository with **real native manifest/source files for Cargo, Go and Node only**, plus Node scripts for the release fixture. The fixed `fixture-contract.json` independently names the expected roots, product IDs, required test IDs and release order. The small `.gate.toml` uses a documented **test-fixture grammar** (`rustright.target-fixture/1`), not a secretly assumed production grammar. If production uses different minimal declaration syntax, `prepare_fixture` can translate it before the source is committed and selected. It must preserve the fixture's independently asserted graph and actual manifests. The Python test runner itself is harness infrastructure; it does not request a Python product adapter.
+The runner creates a local Git repository with **real native manifest/source files for Cargo, Go and Node only**, plus Node scripts for the release fixture. The fixed `fixture-contract.json` independently names the expected roots, product IDs, required test IDs and release order. The small `fixture-declaration.toml` uses a documented **test-fixture grammar** (`rustright.target-fixture/1`), not a secretly assumed production grammar. If production uses different minimal declaration syntax, `prepare_fixture` can translate it before the source is committed and selected. It must preserve the fixture's independently asserted graph and actual manifests. The Python test runner itself is harness infrastructure; it does not request a Python product adapter.
 
 The normalized typed plan inspected by the tests has this shape:
 
