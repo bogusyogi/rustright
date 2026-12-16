@@ -279,10 +279,12 @@ jobs:
           git config --global core.autocrlf false
           git config --global user.name 'Gate acceptance'
           git config --global user.email acceptance@invalid.example
-          python -m pip install PyYAML==6.0.3
+          python -m pip install PyYAML==6.0.3 "pydantic>=2.10,<3"
           pnpm --version
           python -m unittest discover -s .github/scripts
           python -m unittest discover -s acceptance/ssot/controls
+          python -m unittest tools/ssot-enforce/test_contracts.py -v
+          python tools/ssot-enforce/verify_exit_gate.py verify-pins --repo . --rightkit ../rightkit --require-head-match
           python acceptance/ssot/tools/verify_pack.py --json
           python acceptance/ssot/controls/ssot_tripwires.py --out ../tripwires.json
           python acceptance/ssot/consumers/prepare_pair.py ../rightkit ../pair > ../pair.json
@@ -315,6 +317,7 @@ jobs:
           python acceptance/ssot/tools/run_acceptance.py --gate "../gate$ext" --standard "../gate-standard$ext" \
             --candidate-commit "$EXPECTED_SHA" --go "$(go env GOROOT)/bin/go$ext" --native \
             --previous-source ../previous-parser --rightkit ../pair --rightkit-commit "$(git -C ../pair rev-parse HEAD)" --out ../coordinated "${hosted[@]}"
+          python tools/ssot-enforce/verify_exit_gate.py verify-target --repo . --results ../coordinated/target/results.json
       - name: Check and retain only the referenced evidence
         if: ${{ always() }}
         run: |
@@ -335,7 +338,10 @@ jobs:
           retention-days: 14
       - name: Run Linux SSOT findings and compare all 292 records
         if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
-        run: node acceptance/run-findings.mjs ../pair .. ../findings
+        run: |
+          set -euo pipefail
+          node acceptance/run-findings.mjs ../pair .. ../findings
+          python tools/ssot-enforce/verify_exit_gate.py verify-findings --repo . --rightkit ../rightkit --results ../findings/results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
         with:
@@ -354,6 +360,12 @@ jobs:
         with:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rightkit
+          ref: 5bace388f24aa1636ed1b4a05260d9969262ef83
+          path: rightkit-pin
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -361,6 +373,10 @@ jobs:
         with:
           pattern: ssot-*-latest-${{ github.run_attempt }}
           path: native-evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ssot-findings-${{ github.run_attempt }}
+          path: findings-evidence
       - name: Require matching evidence for the exact checkout on every shipped host
         env:
           ATTEMPT: ${{ github.run_attempt }}
@@ -373,6 +389,7 @@ jobs:
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          python -m pip install PyYAML==6.0.3 "pydantic>=2.10,<3"
           args=()
           labels=(ubuntu-latest windows-latest macos-latest)
           if [[ "$LINUX_LOOP" = true ]]; then
@@ -384,11 +401,28 @@ jobs:
           done
           python acceptance/ssot/tools/verify_pack.py --json --qualify --check-evidence \
             --candidate-commit "$EXPECTED_SHA" "${args[@]}" | tee qualification.json
+          mode_flag=(--release-join)
+          if [[ "$LINUX_LOOP" = true ]]; then
+            mode_flag=(--linux-loop)
+          fi
+          python tools/ssot-enforce/verify_exit_gate.py verify-ci-exit \
+            --repo . --rightkit rightkit-pin --candidate-commit "$EXPECTED_SHA" \
+            --evidence-zip "native-evidence/ssot-ubuntu-latest-$ATTEMPT/ssot-evidence.zip" \
+            --qualification-json qualification.json \
+            --findings-results findings-evidence/results.json \
+            --platform linux/x86_64 "${mode_flag[@]}" --out pydantic-exit-verdict.json
           test "$ENGINE/$MUTATIONS/$NATIVE" = success/success/success
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ always() }}
         with:
           name: acceptance-join-${{ github.run_attempt }}
           path: qualification.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ success() }}
+        with:
+          name: pydantic-exit-verdict-${{ github.run_attempt }}
+          path: pydantic-exit-verdict.json
           if-no-files-found: error
           retention-days: 14
