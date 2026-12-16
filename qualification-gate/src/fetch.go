@@ -29,47 +29,83 @@ func cmdFetch(args []string) int {
 		timeoutS = n
 	}
 	ensureHome()
-	if err := ensureCompilerGuards(); err != nil {
+	absPath, err := filepath.Abs(pathArg(a.pos))
+	if err != nil {
 		eprint("gate fetch: " + err.Error())
-		return exitFailed
-	}
-	repo, err := repoFromArgs(a.pos)
-	if err != nil {
-		eprint("gate fetch: not a git repository: " + err.Error())
 		return exitUsage
 	}
-	sha, err := resolveRev(repo, a.one("commit", "HEAD"))
+	var reply M
+	var code int
+	if alive("gate") {
+		req := M{"op": "fetch", "path": absPath, "commit": a.one("commit", ""), "workspaces": a.val["workspace"], "timeout": timeoutS}
+		res, askCode := ask(req, timeoutS+30)
+		if askCode == exitTimeout {
+			eprint("gate fetch: " + either(str(res, "error") != "", str(res, "error"), "timed out waiting for gate service"))
+			return exitTimeout
+		}
+		if askCode != exitDown {
+			reply = res
+			if n, ok := num(res, "exit_code"); ok {
+				code = int(n)
+			} else if str(res, "status") == "pass" {
+				code = exitOK
+			} else if str(res, "status") == "timeout" {
+				code = exitTimeout
+			} else {
+				code = exitFailed
+			}
+		}
+	}
+	if reply == nil {
+		reply, code = execFetch(absPath, a.one("commit", ""), a.val["workspace"], timeoutS)
+	}
+	if msg := str(reply, "error"); msg != "" {
+		if a.flag["json"] {
+			printJSON(reply)
+		} else {
+			eprint("gate fetch: " + msg)
+		}
+		return code
+	}
+	a.show(reply, printFetch)
+	return code
+}
+
+func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
+	ensureHome()
+	if err := ensureCompilerGuards(); err != nil {
+		return M{"status": "error", "error": err.Error()}, exitFailed
+	}
+	repo, err := toplevel(path)
 	if err != nil {
-		eprint("gate fetch: no such commit: " + err.Error())
-		return exitUsage
+		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
+	}
+	sha, err := resolveRev(repo, either(rev != "", rev, "HEAD"))
+	if err != nil {
+		return M{"status": "error", "error": "no such commit: " + err.Error()}, exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)
 	rkey, kerr := repoKey(repo)
 	if err != nil || kerr != nil {
-		eprint(fmt.Sprintf("gate fetch: cannot read step list: %v %v", err, kerr))
-		return exitFailed
+		return M{"status": "error", "error": fmt.Sprintf("cannot read step list: %v %v", err, kerr)}, exitFailed
 	}
-	selected, err := selectWorkspaces(cfg, a.val["workspace"], sha)
+	selected, err := selectWorkspaces(cfg, want, sha)
 	if err != nil {
-		eprint("gate fetch: " + err.Error())
-		return exitUsage
+		return M{"status": "error", "error": err.Error()}, exitUsage
 	}
 	changes, _ := dirty(repo)
 	reply := M{"repo": repo, "commit": sha, "steps_from": source, "uncommitted": len(changes), "status": "pass", "workspaces": []M{}}
 	if len(selected) == 0 {
-		a.show(reply, printFetch)
-		return exitOK
+		return reply, exitOK
 	}
 	lock := &OsLock{path: p("builds", rkey, "fetch-src.lock")}
 	if !acquireSoon(lock) {
-		eprint("gate fetch: another fetch is already running for this repository")
-		return exitFailed
+		return M{"status": "error", "error": "another fetch is already running for this repository"}, exitFailed
 	}
 	defer lock.release()
 	src := p("builds", rkey, "fetch-src")
 	if _, _, err := syncCopy(repo, sha, src, src+".index", nil); err != nil {
-		eprint("gate fetch: cannot copy commit: " + err.Error())
-		return exitFailed
+		return M{"status": "error", "error": "cannot copy commit: " + err.Error()}, exitFailed
 	}
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
 		"RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled(), "CARGO_TERM_COLOR", "never")
@@ -89,8 +125,7 @@ func cmdFetch(args []string) int {
 		}
 	}
 	reply["workspaces"] = results
-	a.show(reply, printFetch)
-	return code
+	return reply, code
 }
 
 func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, error) {

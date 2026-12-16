@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func initFetchRepo(t *testing.T, files map[string]string) string {
@@ -217,5 +218,87 @@ exit 0
 	}
 	if _, why := fetchGoBin("go1.99.0", Env{"PATH": os.Getenv("PATH")}, now()+15); !strings.Contains(why, "go1.99.0") {
 		t.Fatalf("expected mismatch error for missing toolchain, got %q", why)
+	}
+}
+
+func TestFetchRoutesThroughService(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	pinTestFloor(t)
+	record := filepath.Join(t.TempDir(), "svc-calls.log")
+	fakeBin := t.TempDir()
+	writeFakeTool(t, fakeBin, "go",
+		`if [ "$1" = "env" ] && [ "$2" = "GOVERSION" ]; then echo go1.27.5; exit 0; fi
+printf 'SVC_GO|%s|%s\n' "$HOME" "$*" >> "`+record+`"`+"\nexit 0\n",
+		"if \"%~1\"==\"env\" if \"%~2\"==\"GOVERSION\" (echo go1.27.5& exit /b 0)\r\necho SVC_GO^|%HOME%^|%*>>\""+record+"\"\r\nexit /b 0\r\n")
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	repo := initFetchRepo(t, map[string]string{
+		"gate.json": `{"checks":[{"id":"standard","standard":true}],"workspaces":[{"id":"go","dir":".","kind":"go","toolchain":"go1.27.5","reads":["go.mod"],"tests":["go test ./..."]}]}`,
+		"go.mod":    "module example.com/svc\n\ngo 1.27.5\n",
+		"go.sum":    "",
+	})
+
+	// 1. Direct dispatchRequest exercises _place release and exit_code propagation.
+	givenBack, restored := false, false
+	res := dispatchRequest(M{
+		"op": "fetch", "path": repo, "timeout": 30,
+		"_place": func() func() {
+			givenBack = true
+			return func() { restored = true }
+		},
+	})
+	if !givenBack || !restored {
+		t.Fatalf("fetch did not release and restore service place: givenBack=%v restored=%v", givenBack, restored)
+	}
+	if n, ok := num(res, "exit_code"); !ok || n != exitOK || str(res, "status") != "pass" {
+		t.Fatalf("dispatchRequest fetch failed: %v", res)
+	}
+
+	// 2. cmdFetch delegates to a running gate service via requests/ when gate.lock is held.
+	ensureHome()
+	gateLock := &OsLock{path: p("state", "gate.lock")}
+	if !gateLock.acquire() {
+		t.Fatal("could not acquire test gate.lock")
+	}
+	done := make(chan struct{})
+	stop := make(chan struct{})
+	seenFetch := false
+	go func() {
+		defer close(done)
+		for i := 0; i < 500; i++ {
+			entries, _ := os.ReadDir(p("requests"))
+			for _, e := range entries {
+				if !strings.HasSuffix(e.Name(), ".req.json") {
+					continue
+				}
+				reqPath := p("requests", e.Name())
+				req := readJSON(reqPath)
+				rid := strings.TrimSuffix(e.Name(), ".req.json")
+				if str(req, "op") == "fetch" {
+					seenFetch = true
+				}
+				reply := dispatchRequest(req)
+				_ = writeJSON(p("requests", rid+".reply.json"), reply)
+				remove(reqPath)
+				if seenFetch {
+					return
+				}
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	code, reply := captureFetchJSON(t, repo)
+	close(stop)
+	gateLock.release()
+	<-done
+	if !seenFetch {
+		t.Fatal("cmdFetch did not route request through running gate service")
+	}
+	if code != exitOK || str(reply, "status") != "pass" {
+		t.Fatalf("service-routed cmdFetch failed: code=%d reply=%v", code, reply)
 	}
 }

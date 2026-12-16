@@ -170,7 +170,7 @@ func askWithProgress(req M, timeoutS int, stage string) (M, int) {
 	if !alive("gate") {
 		return nil, exitDown
 	}
-	if str(req, "op") == "run" { // the running service must be this same gate, or nothing is scheduled (owner, 12 Dec)
+	if str(req, "op") == "run" || str(req, "op") == "fetch" { // the running service must be this same gate, or nothing is scheduled (owner, 12 Dec)
 		pong, code := ask(M{"op": "ping"}, 15)
 		if code == exitTimeout {
 			return M{"error": "The gate service did not answer its identity check in 15 s. No run was submitted."}, code
