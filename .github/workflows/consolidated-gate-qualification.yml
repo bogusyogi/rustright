@@ -349,6 +349,16 @@ jobs:
           path: findings/
           if-no-files-found: error
           retention-days: 14
+      - name: Run 23-receipt Go open-failure baseline
+        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
+        run: python tools/ssot-enforce/audit_openfailures.py --out-dir ../openfailures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
+        with:
+          name: ssot-openfailures-${{ github.run_attempt }}
+          path: openfailures/
+          if-no-files-found: error
+          retention-days: 14
   acceptance:
     name: ${{ inputs.linux_loop && 'Verify Linux SSOT loop' || 'Join the three native SSOT reports' }}
     needs: [qualify, mutation, ssot]
@@ -377,6 +387,10 @@ jobs:
         with:
           name: ssot-findings-${{ github.run_attempt }}
           path: findings-evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ssot-openfailures-${{ github.run_attempt }}
+          path: openfailures-evidence
       - name: Require matching evidence for the exact checkout on every shipped host
         env:
           ATTEMPT: ${{ github.run_attempt }}
@@ -407,6 +421,7 @@ jobs:
           fi
           python tools/ssot-enforce/verify_exit_gate.py verify-ci-exit \
             --repo . --rightkit rightkit-pin --candidate-commit "$EXPECTED_SHA" \
+            --openfailures-json openfailures-evidence/baseline.json \
             --evidence-zip "native-evidence/ssot-ubuntu-latest-$ATTEMPT/ssot-evidence.zip" \
             --qualification-json qualification.json \
             --findings-results findings-evidence/results.json \

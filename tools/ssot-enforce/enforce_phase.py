@@ -551,7 +551,7 @@ def _restore_backup_entry(path: Path, entry: BackupEntry) -> None:
 
 
 def revert(root: Path, rel: str, backups: dict[str, BackupEntry], tracked: set[str]) -> str | None:
-    """Restore `rel` to its pre-run state without following symlinks."""
+    """Restore `rel` to its pre-run working-tree state without clobbering the staged index or following symlinks."""
     path = root / rel
     try:
         if path.is_symlink():
@@ -559,10 +559,8 @@ def revert(root: Path, rel: str, backups: dict[str, BackupEntry], tracked: set[s
         if rel in backups:
             _restore_backup_entry(path, backups[rel])
         elif rel in tracked:
-            git(root, "checkout", "HEAD", "--", rel)
+            git(root, "checkout-index", "-f", "--", rel)
         else:
-            subprocess.run(["git", "-C", str(root), "rm", "-q", "--cached", "--ignore-unmatch", "--", rel],
-                           capture_output=True, check=False)
             if path.exists():
                 try:
                     os.chmod(path, 0o600)
@@ -699,35 +697,29 @@ def _restore_hooks(git_dir: Path, before: dict[str, tuple[str, bytes | str, int]
             os.chmod(target, mode)
 
 
-def _snapshot_branches(root: Path) -> dict[str, str]:
+def _list_branch_names(root: Path) -> set[str]:
     proc = subprocess.run(
-        ["git", "-C", str(root), "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"],
+        ["git", "-C", str(root), "for-each-ref", "--format=%(refname:short)", "refs/heads"],
         capture_output=True,
         check=False,
     )
     if proc.returncode != 0:
-        return {}
-    out: dict[str, str] = {}
-    for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
-        parts = line.strip().split(" ", 1)
-        if len(parts) == 2:
-            out[parts[0]] = parts[1]
-    return out
+        return set()
+    return {line.strip() for line in proc.stdout.decode("utf-8", errors="replace").splitlines() if line.strip()}
 
 
-def _restore_branches(root: Path, before: dict[str, str]) -> list[str]:
-    errs: list[str] = []
-    after = _snapshot_branches(root)
-    for ref in sorted(set(after) - set(before)):
-        proc = subprocess.run(["git", "-C", str(root), "update-ref", "-d", ref], capture_output=True, check=False)
-        if proc.returncode != 0:
-            errs.append(f"failed to delete worker branch {ref}")
-    for ref, sha in sorted(before.items()):
-        if after.get(ref) != sha:
-            proc = subprocess.run(["git", "-C", str(root), "update-ref", ref, sha], capture_output=True, check=False)
-            if proc.returncode != 0:
-                errs.append(f"failed to restore branch {ref} -> {sha[:12]}")
-    return errs
+def _delete_worker_branch_if_created(root: Path, branch_after: str | None, branch_before: str | None, known_branches_before: set[str]) -> list[str]:
+    """Delete ONLY a brand-new branch created and checked out by THIS worker; never touch sibling worktree branches."""
+    if not branch_after or branch_after == branch_before or branch_after in known_branches_before:
+        return []
+    proc = subprocess.run(
+        ["git", "-C", str(root), "update-ref", "-d", f"refs/heads/{branch_after}"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return [f"failed to delete worker-created branch refs/heads/{branch_after}"]
+    return []
 
 
 def _recover_corrupt_git(
@@ -735,11 +727,13 @@ def _recover_corrupt_git(
     git_dir: Path,
     branch_before: str | None,
     head_before: str,
-    branches_before: dict[str, str],
+    index_tree_before: str,
+    known_branches_before: set[str],
     backups: dict[str, BackupEntry],
 ) -> list[str]:
-    """Rebuild a corrupted or unmerged git index/HEAD and restore pre-run dirty backups."""
+    """Rebuild a corrupted or unmerged git index/HEAD for THIS checkout only, preserving pre-run staged index and dirty backups."""
     errs: list[str] = []
+    branch_after = _current_branch(root)
     for idx_name in ("index", "index.lock"):
         idx_path = git_dir / idx_name
         if idx_path.is_symlink() or idx_path.exists():
@@ -757,10 +751,10 @@ def _recover_corrupt_git(
     else:
         subprocess.run(["git", "-C", str(root), "update-ref", "--no-deref", "HEAD", head_before],
                        capture_output=True, check=False)
-    errs.extend(_restore_branches(root, branches_before))
+    errs.extend(_delete_worker_branch_if_created(root, branch_after, branch_before, known_branches_before))
     for cmd in (
         ["git", "-C", str(root), "read-tree", "--reset", "-u", head_before],
-        ["git", "-C", str(root), "reset", "--hard", head_before],
+        ["git", "-C", str(root), "read-tree", "--reset", index_tree_before],
     ):
         proc = subprocess.run(cmd, capture_output=True, check=False)
         if proc.returncode != 0:
@@ -830,7 +824,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     exclude_bytes_before = exclude_path.read_bytes() if exclude_path.is_file() else None
     hooks_before = _snapshot_hooks(git_dir)
     branch_before = _current_branch(root)
-    branches_before = _snapshot_branches(root)
+    known_branches_before = _list_branch_names(root)
     stash_before = _read_stash_sha(root)
     index_tree_before = git(root, "write-tree").decode("utf-8").strip()
 
@@ -943,7 +937,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         all_hashes_after = {rel: file_sha(root / rel) for rel in files_after}
     except (subprocess.CalledProcessError, OSError) as exc:
         reasons.append(f"git index/tree corrupted during worker run: {exc}")
-        reasons.extend(_recover_corrupt_git(root, git_dir, branch_before, before.head_commit, branches_before, backups))
+        reasons.extend(_recover_corrupt_git(root, git_dir, branch_before, before.head_commit, index_tree_before, known_branches_before, backups))
         try:
             raw_after = compute_snapshot(root, kind)
             dirty_after = dirty_map(root)
@@ -967,12 +961,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         )
     )
 
-    # 4. Restore branch + HEAD + refs/heads if worker switched/created branches or committed (handles detached HEAD).
+    # 4. Restore THIS checkout's branch + HEAD only if moved (never rewind sibling worktree branches!).
     branch_after = _current_branch(root)
-    branches_after = _snapshot_branches(root)
-    if raw_after.head_commit != before.head_commit or branch_after != branch_before or branches_after != branches_before:
+    if raw_after.head_commit != before.head_commit or branch_after != branch_before:
         reasons.append(
-            f"branch/HEAD/refs modified during the run ({branch_before}@{before.head_commit[:12]} -> {branch_after}@{raw_after.head_commit[:12]})"
+            f"branch/HEAD modified during the run ({branch_before}@{before.head_commit[:12]} -> {branch_after}@{raw_after.head_commit[:12]})"
         )
         try:
             if branch_before:
@@ -980,23 +973,24 @@ def cmd_run(args: argparse.Namespace) -> int:
             else:
                 git(root, "checkout", "-f", "--detach", before.head_commit)
             git(root, "reset", "--hard", before.head_commit)
-            reasons.extend(_restore_branches(root, branches_before))
+            git(root, "read-tree", "--reset", index_tree_before)
+            reasons.extend(_delete_worker_branch_if_created(root, branch_after, branch_before, known_branches_before))
             for rel, entry in backups.items():
                 _restore_backup_entry(root / rel, entry)
         except (OSError, subprocess.CalledProcessError) as exc:
             reasons.append(f"failed to restore branch/HEAD: {exc}")
-            reasons.extend(_recover_corrupt_git(root, git_dir, branch_before, before.head_commit, branches_before, backups))
+            reasons.extend(_recover_corrupt_git(root, git_dir, branch_before, before.head_commit, index_tree_before, known_branches_before, backups))
 
-    # 5. Detect index-only staging tampering or corrupted/unmerged index.
+    # 5. Detect index-only staging tampering or corrupted/unmerged index, preserving pre-run staged tree.
     try:
         index_tree_after = git(root, "write-tree").decode("utf-8").strip()
     except subprocess.CalledProcessError:
         index_tree_after = "<corrupted>"
     if index_tree_after != index_tree_before:
-        reasons.append("git index staged/unmerged state changed during worker run (reset)")
-        proc = subprocess.run(["git", "-C", str(root), "reset", "-q"], capture_output=True, check=False)
+        reasons.append("git index staged/unmerged state changed during worker run (restored)")
+        proc = subprocess.run(["git", "-C", str(root), "read-tree", "--reset", index_tree_before], capture_output=True, check=False)
         if proc.returncode != 0:
-            reasons.extend(_recover_corrupt_git(root, git_dir, branch_before, before.head_commit, branches_before, backups))
+            reasons.extend(_recover_corrupt_git(root, git_dir, branch_before, before.head_commit, index_tree_before, known_branches_before, backups))
 
     forbidden = FORBIDDEN[phase]
     to_revert: list[str] = []

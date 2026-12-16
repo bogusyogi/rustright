@@ -379,6 +379,9 @@ class CIJoinExitReceipt(StrictModel):
     rightkit_base_pin: Hex40
     rightkit_pair_commit: Hex40
     suite_digest: Hex64
+    openfailures_prevented: StrictInt
+    openfailures_total: StrictInt
+    verified_openfailure_keys: tuple[NonEmpty, ...]
     pin_alignment: PinAlignmentVerdict
     target_suite: TargetSuiteVerdict
     findings_suite: CombinedFindingsVerdict
@@ -386,6 +389,9 @@ class CIJoinExitReceipt(StrictModel):
 
     @model_validator(mode="after")
     def _check_cross_artifact_identity(self) -> Self:
+        _require_exact_int("openfailures_prevented", self.openfailures_prevented, 23)
+        _require_exact_int("openfailures_total", self.openfailures_total, 23)
+        _check_unique_sorted("verified_openfailure_keys", self.verified_openfailure_keys, 23)
         if not self.linux_loop and not self.coordinated_qualification.full_qualification:
             raise ValueError("non-linux-loop release join requires coordinated_qualification.full_qualification=True")
         if not self.pin_alignment.head_matches_pin:

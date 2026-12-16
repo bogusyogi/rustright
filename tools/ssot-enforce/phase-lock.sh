@@ -13,8 +13,8 @@
 #   5. Uses macOS bash 3.2-safe EXIT traps for rollback on failure in both transition_phase and pin-rk.
 #
 # Subcommands:
-#   phase1 [--expect-rr SHA40] [--expect-rk SHA40]   TEST_ONLY (locks oracle + prod in both repos)
-#   phase2 [--expect-rr SHA40] [--expect-rk SHA40]   PROD_FIX_ONLY (locks oracle + test in both repos)
+#   phase1 --expect-rr <SHA40> --expect-rk <SHA40>   TEST_ONLY (locks oracle + prod in both repos)
+#   phase2 --expect-rr <SHA40> --expect-rk <SHA40>   PROD_FIX_ONLY (locks oracle + test in both repos)
 #   pin-rk <SHA40>                                   update RustRight's RightKit PINs, verify prepare_pair.py & reseal (full rollback + relock on error); leaves RustRight ready to commit & run phase2
 #   unlock                                           release ONLY phase-lock-managed uchg flags and lg-guard rules
 #   status                                           show active phase, uchg counts, lg-guard status, and verify-lock across both repos
@@ -35,6 +35,11 @@ GATE_RULES_JSON='[{"match":"(\\bchflags\\b|os\\.chflags|phase-lock\\.sh\\s+(phas
 LAST_APPLIED_COUNT=0
 _STAGE_DIR=""
 _TRANSITION_OK=0
+_TRANSITION_MUTATED=0
+_PREV_RR_LOCK=0
+_PREV_RK_LOCK=0
+_PREV_RR_LIST=0
+_PREV_RK_LIST=0
 _PIN_TMP_DIR=""
 _PIN_HAD_PREV_LOCK=0
 _PIN_OK=0
@@ -123,8 +128,8 @@ list_zone_files() {
   run_py "$REPO_ROOT/tools/ssot-enforce/enforce_phase.py" list-zone "${args[@]}"
 }
 
-# Release ONLY uchg flags recorded in .ssot-phase.uchg.list (or, for legacy locks created before
-# .ssot-phase.uchg.list existed, only the previous phase's zone files). Unrelated uchg flags stay intact.
+# Release ONLY uchg flags recorded in .ssot-phase.uchg.list (never guesses or strips unrelated
+# pre-existing uchg flags when a legacy lock lacks an inventory). Always unlocks .ssot-phase.lock.json itself.
 clear_managed_uchg_in() {
   require_non_agent_process
   local repo="$1"
@@ -140,21 +145,7 @@ clear_managed_uchg_in() {
     done < "$list_path"
     rm -f "$list_path"
   elif [[ -f "$lock_path" ]]; then
-    local prev_phase
-    prev_phase="$(active_phase "$repo")"
-    local legacy_zones=(oracle test)
-    if [[ "$prev_phase" == "TEST_ONLY" ]]; then
-      legacy_zones=(oracle prod)
-    fi
-    local tmp_legacy
-    tmp_legacy="$(mktemp "${TMPDIR:-/tmp}/ssot-legacy.XXXXXX")"
-    list_zone_files "$repo" "$expect_kind" "${legacy_zones[@]}" > "$tmp_legacy"
-    while IFS= read -r rel; do
-      if [[ -n "$rel" && -e "$repo/$rel" ]] && file_has_uchg "$repo/$rel"; then
-        chflags nouchg "$repo/$rel"
-      fi
-    done < "$tmp_legacy"
-    rm -f "$tmp_legacy"
+    echo "Note: legacy $expect_kind lock has no $UCHG_LIST; unlocking $LOCK_FILE only (preserving any pre-existing uchg flags)." >&2
   fi
   if [[ -e "$lock_path" ]]; then
     chflags nouchg "$lock_path" 2>/dev/null || true
@@ -255,6 +246,10 @@ transition_phase() {
   require_owner_tty
   require_both_repos
   parse_expect_flags "$@"
+  if [[ -z "$EXPECT_RR" || -z "$EXPECT_RK" ]]; then
+    echo "Refused: both --expect-rr <40-char-sha> and --expect-rk <40-char-sha> are required for phase transitions." >&2
+    exit 2
+  fi
 
   # Step 1: Verify any current-version outgoing lock did not drift in forbidden zones, then validate BOTH repos
   # and stage candidate locks + file lists BEFORE touching any uchg flag.
@@ -263,9 +258,36 @@ transition_phase() {
 
   _STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ssot-phase-stage.XXXXXX")"
   _TRANSITION_OK=0
+  _TRANSITION_MUTATED=0
+  _PREV_RR_LOCK=0
+  _PREV_RK_LOCK=0
+  _PREV_RR_LIST=0
+  _PREV_RK_LIST=0
   cleanup_transition() {
     if [[ "${_TRANSITION_OK:-0}" -ne 1 ]]; then
-      echo "ERROR: phase transition did not complete cleanly; inspect ./tools/ssot-enforce/phase-lock.sh status" >&2
+      if [[ "${_TRANSITION_MUTATED:-0}" -eq 1 && -n "${_STAGE_DIR:-}" ]]; then
+        echo "ERROR: phase transition failed mid-migration; restoring both repositories' previous lock states..." >&2
+        clear_managed_uchg_in "$REPO_ROOT" rustright 2>/dev/null || true
+        clear_managed_uchg_in "$RIGHTKIT_ROOT" rightkit 2>/dev/null || true
+        if [[ "${_PREV_RR_LOCK:-0}" -eq 1 && -f "$_STAGE_DIR/prev-rr.lock.json" ]]; then
+          cp "$_STAGE_DIR/prev-rr.lock.json" "$REPO_ROOT/$LOCK_FILE" 2>/dev/null || true
+        else
+          rm -f "$REPO_ROOT/$LOCK_FILE" 2>/dev/null || true
+        fi
+        if [[ "${_PREV_RK_LOCK:-0}" -eq 1 && -f "$_STAGE_DIR/prev-rk.lock.json" ]]; then
+          cp "$_STAGE_DIR/prev-rk.lock.json" "$RIGHTKIT_ROOT/$LOCK_FILE" 2>/dev/null || true
+        else
+          rm -f "$RIGHTKIT_ROOT/$LOCK_FILE" 2>/dev/null || true
+        fi
+        if [[ "${_PREV_RR_LIST:-0}" -eq 1 && -f "$_STAGE_DIR/prev-rr.uchg.list" ]]; then
+          apply_uchg_in "$REPO_ROOT" "$_STAGE_DIR/prev-rr.uchg.list" 2>/dev/null || true
+        fi
+        if [[ "${_PREV_RK_LIST:-0}" -eq 1 && -f "$_STAGE_DIR/prev-rk.uchg.list" ]]; then
+          apply_uchg_in "$RIGHTKIT_ROOT" "$_STAGE_DIR/prev-rk.uchg.list" 2>/dev/null || true
+        fi
+      else
+        echo "ERROR: phase transition did not complete cleanly; inspect ./tools/ssot-enforce/phase-lock.sh status" >&2
+      fi
     fi
     if [[ -n "${_STAGE_DIR:-}" ]]; then
       rm -rf "$_STAGE_DIR"
@@ -273,10 +295,8 @@ transition_phase() {
   }
   trap cleanup_transition EXIT
 
-  local rr_args=(--repo "$REPO_ROOT" --expect-kind rustright --phase "$phase_name" --require-clean --out "$_STAGE_DIR/rr.lock.json")
-  local rk_args=(--repo "$RIGHTKIT_ROOT" --expect-kind rightkit --phase "$phase_name" --require-clean --out "$_STAGE_DIR/rk.lock.json")
-  [[ -n "$EXPECT_RR" ]] && rr_args+=(--expect-commit "$EXPECT_RR")
-  [[ -n "$EXPECT_RK" ]] && rk_args+=(--expect-commit "$EXPECT_RK")
+  local rr_args=(--repo "$REPO_ROOT" --expect-kind rustright --phase "$phase_name" --require-clean --expect-commit "$EXPECT_RR" --out "$_STAGE_DIR/rr.lock.json")
+  local rk_args=(--repo "$RIGHTKIT_ROOT" --expect-kind rightkit --phase "$phase_name" --require-clean --expect-commit "$EXPECT_RK" --out "$_STAGE_DIR/rk.lock.json")
 
   run_py "$REPO_ROOT/tools/ssot-enforce/enforce_phase.py" write-lock "${rr_args[@]}"
   run_py "$REPO_ROOT/tools/ssot-enforce/enforce_phase.py" write-lock "${rk_args[@]}"
@@ -290,7 +310,26 @@ transition_phase() {
   list_zone_files "$REPO_ROOT" rustright "${lock_zones[@]}" > "$_STAGE_DIR/rr.files"
   list_zone_files "$RIGHTKIT_ROOT" rightkit "${lock_zones[@]}" > "$_STAGE_DIR/rk.files"
 
+  # Snapshot both repositories' previous locks & managed uchg lists so any mid-migration failure rolls back both.
+  if [[ -f "$REPO_ROOT/$LOCK_FILE" ]]; then
+    cp "$REPO_ROOT/$LOCK_FILE" "$_STAGE_DIR/prev-rr.lock.json"
+    _PREV_RR_LOCK=1
+  fi
+  if [[ -f "$RIGHTKIT_ROOT/$LOCK_FILE" ]]; then
+    cp "$RIGHTKIT_ROOT/$LOCK_FILE" "$_STAGE_DIR/prev-rk.lock.json"
+    _PREV_RK_LOCK=1
+  fi
+  if [[ -f "$REPO_ROOT/$UCHG_LIST" ]]; then
+    cp "$REPO_ROOT/$UCHG_LIST" "$_STAGE_DIR/prev-rr.uchg.list"
+    _PREV_RR_LIST=1
+  fi
+  if [[ -f "$RIGHTKIT_ROOT/$UCHG_LIST" ]]; then
+    cp "$RIGHTKIT_ROOT/$UCHG_LIST" "$_STAGE_DIR/prev-rk.uchg.list"
+    _PREV_RK_LIST=1
+  fi
+
   # Step 2: Release previously phase-lock-managed uchg flags, write new locks, and apply uchg BEFORE lg-guard.
+  _TRANSITION_MUTATED=1
   ensure_git_exclude "$REPO_ROOT"
   ensure_git_exclude "$RIGHTKIT_ROOT"
   clear_managed_uchg_in "$REPO_ROOT" rustright
@@ -457,7 +496,7 @@ PY
 
   _PIN_OK=1
   echo "Updated RustRight RightKit PIN to $new_sha, resealed, and verified prepare_pair.py."
-  echo "Commit the updated PIN files in RustRight, then run: ./tools/ssot-enforce/phase-lock.sh phase2 --expect-rk $new_sha"
+  echo "Commit the updated PIN files in RustRight, then run: ./tools/ssot-enforce/phase-lock.sh phase2 --expect-rr <NEW_RR_SHA> --expect-rk $new_sha"
 }
 
 cmd_unlock() {
@@ -509,7 +548,7 @@ cmd_status() {
 }
 
 usage() {
-  echo "usage: $(basename "${BASH_SOURCE[0]}") phase1 [--expect-rr SHA --expect-rk SHA] | phase2 [--expect-rr SHA --expect-rk SHA] | pin-rk <SHA40> | unlock | status" >&2
+  echo "usage: $(basename "${BASH_SOURCE[0]}") phase1 --expect-rr <SHA40> --expect-rk <SHA40> | phase2 --expect-rr <SHA40> --expect-rk <SHA40> | pin-rk <SHA40> | unlock | status" >&2
 }
 
 case "${1:-}" in

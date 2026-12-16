@@ -547,6 +547,59 @@ class WorkerRunReceiptTests(unittest.TestCase):
             self.assertEqual((repo / "qualification-gate/src/app_test.go").read_text(encoding="utf-8"), "package main\n")
             self.assertNotEqual(stat.S_IMODE((repo / "qualification-gate/src/app_test.go").lstat().st_mode) & 0o400, 0)
 
+    def test_cmd_run_in_worktree_never_rewinds_sibling_worktree_branch(self):
+        """GPT critical regression: another worktree commits while a no-op worker runs; sibling branch stays intact."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wt1 = self._init_mini_rustright(root)
+            wt2 = root / "wt2"
+            subprocess.run(["git", "-C", str(wt1), "worktree", "add", "-q", "-b", "other-agent", str(wt2)], check=True)
+            # Worker running inside wt1 triggers a commit in wt2 on 'other-agent' while making zero edits in wt1.
+            worker_code = (
+                "import pathlib, subprocess; "
+                f"wt2 = pathlib.Path({str(wt2)!r}); "
+                "(wt2 / 'qualification-gate/src/app.go').write_text('package main // sibling commit\\n', encoding='utf-8'); "
+                "subprocess.run(['git', '-C', str(wt2), 'add', 'qualification-gate/src/app.go'], check=True); "
+                "subprocess.run(['git', '-C', str(wt2), 'commit', '-qm', 'sibling agent commit'], check=True)"
+            )
+            rc, rec = self._run_fake_worker(wt1, worker_code, root / "receipts")
+            self.assertEqual(rc, 0, rec)
+            self.assertTrue(rec["accepted"], rec)
+            sibling_msg = subprocess.check_output(
+                ["git", "-C", str(wt2), "log", "-1", "--format=%s"], text=True
+            ).strip()
+            self.assertEqual(sibling_msg, "sibling agent commit")
+            self.assertEqual(
+                (wt2 / "qualification-gate/src/app.go").read_text(encoding="utf-8"),
+                "package main // sibling commit\n",
+            )
+
+    def test_cmd_run_preserves_separate_staged_and_unstaged_versions_on_rollback(self):
+        """GPT high regression: separate pre-run staged (index) and unstaged (working tree) versions survive rollback."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = self._init_mini_rustright(root)
+            app = repo / "qualification-gate/src/app.go"
+            # HEAD = "package main\n", staged index = "v1 staged\n", working tree = "v2 unstaged\n".
+            app.write_text("package main // v1 staged\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "qualification-gate/src/app.go"], check=True)
+            app.write_text("package main // v2 unstaged\n", encoding="utf-8")
+
+            # Worker violates forbidden test zone, overwrites app.go working tree, AND overwrites staged index via git add.
+            worker_code = (
+                "import pathlib, subprocess; "
+                "pathlib.Path('qualification-gate/src/app_test.go').write_text('package main // bad\\n', encoding='utf-8'); "
+                "pathlib.Path('qualification-gate/src/app.go').write_text('package main // v3 worker\\n', encoding='utf-8'); "
+                "subprocess.run(['git', 'add', 'qualification-gate/src/app.go'], check=True)"
+            )
+            rc, rec = self._run_fake_worker(repo, worker_code, root / "receipts", allow=("qualification-gate/src/other.go",))
+            self.assertEqual(rc, 1)
+            self.assertFalse(rec["accepted"])
+            staged = subprocess.check_output(["git", "-C", str(repo), "show", ":qualification-gate/src/app.go"], text=True)
+            self.assertEqual(staged, "package main // v1 staged\n")
+            self.assertEqual(app.read_text(encoding="utf-8"), "package main // v2 unstaged\n")
+            self.assertEqual((repo / "qualification-gate/src/app_test.go").read_text(encoding="utf-8"), "package main\n")
+
 
 class PhaseBaselineReportTests(unittest.TestCase):
     def test_accepts_consistent_report(self):
@@ -715,6 +768,9 @@ class FullExitGateContractTests(unittest.TestCase):
                 rightkit_base_pin=RK_PIN,
                 rightkit_pair_commit=RK_PAIR,
                 suite_digest=H1,
+                openfailures_prevented=23,
+                openfailures_total=23,
+                verified_openfailure_keys=SAMPLE_OPENFAILURE_KEYS,
                 pin_alignment=valid_pin_verdict(),
                 target_suite=valid_target_verdict(),
                 findings_suite=valid_findings_verdict(),
@@ -761,9 +817,19 @@ class IdentitySubstitutionRegressionTests(unittest.TestCase):
     def test_findings_builder_rejects_duplicate_and_substituted_probes(self):
         if not (RIGHTKIT_ROOT / "scripts/ci/hosted").is_dir():
             self.skipTest("RightKit checkout not present")
-        go_keys, rk_keys, rec_ids = _exit_gate.expected_finding_identities(REPO_ROOT, RIGHTKIT_ROOT)
+        go_keys, rk_keys, rec_ids, expected_bindings = _exit_gate.expected_finding_identities(REPO_ROOT, RIGHTKIT_ROOT)
         all_keys = sorted(go_keys | rk_keys)
-        self.assertEqual((len(go_keys), len(rk_keys), len(rec_ids)), (20, 12, 292))
+        self.assertEqual((len(go_keys), len(rk_keys), len(rec_ids), len(expected_bindings)), (20, 12, 292, 292))
+
+        def build_canonical_matrix(records: list[str]) -> tuple[list[dict], dict[str, int]]:
+            matrix = []
+            obs: dict[str, int] = {}
+            for rid in records:
+                probes = sorted(expected_bindings.get(rid, set()))
+                state = "pass" if probes else "no finding probe"
+                matrix.append({"id": rid, "observation": state, "findingProbes": probes})
+                obs[state] = obs.get(state, 0) + 1
+            return matrix, obs
 
         def write_findings(
             tmp: Path,
@@ -773,14 +839,7 @@ class IdentitySubstitutionRegressionTests(unittest.TestCase):
             obs_override: dict[str, int] | None = None,
         ) -> Path:
             if matrix_override is None:
-                # Bind all probes onto the first len(keys) records as passing, remaining as "no finding probe".
-                matrix = []
-                for idx, rid in enumerate(records):
-                    if idx < len(keys):
-                        matrix.append({"id": rid, "observation": "pass", "findingProbes": [keys[idx]]})
-                    else:
-                        matrix.append({"id": rid, "observation": "no finding probe", "findingProbes": []})
-                obs = {"pass": min(len(keys), len(records)), "no finding probe": max(0, len(records) - len(keys))}
+                matrix, obs = build_canonical_matrix(records)
             else:
                 matrix = matrix_override
                 obs = obs_override or {}
@@ -822,6 +881,27 @@ class IdentitySubstitutionRegressionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate findings matrix record"):
                 _exit_gate.build_findings_verdict(dup_rec, REPO_ROOT, RIGHTKIT_ROOT)
 
+            # Attack 3b (GPT high regression): swap L71 and L154 probe assignments while retaining every ID -> REJECTED.
+            swapped_matrix, swapped_obs = build_canonical_matrix(sorted_recs)
+            by_id = {row["id"]: row for row in swapped_matrix}
+            by_id["L71"]["findingProbes"], by_id["L154"]["findingProbes"] = (
+                by_id["L154"]["findingProbes"],
+                by_id["L71"]["findingProbes"],
+            )
+            swapped = write_findings(tmp, all_keys, sorted_recs, matrix_override=swapped_matrix, obs_override=swapped_obs)
+            with self.assertRaisesRegex(ValueError, "probe binding mismatch"):
+                _exit_gate.build_findings_verdict(swapped, REPO_ROOT, RIGHTKIT_ROOT)
+
+            # Attack 3c (GPT high regression): repeat a probe assignment within one SSOT record -> REJECTED.
+            dup_bind_matrix, dup_bind_obs = build_canonical_matrix(sorted_recs)
+            for row in dup_bind_matrix:
+                if row["id"] == "L154":
+                    row["findingProbes"] = [*row["findingProbes"], row["findingProbes"][0]]
+                    break
+            dup_bind = write_findings(tmp, all_keys, sorted_recs, matrix_override=dup_bind_matrix, obs_override=dup_bind_obs)
+            with self.assertRaisesRegex(ValueError, "duplicate findingProbes"):
+                _exit_gate.build_findings_verdict(dup_bind, REPO_ROOT, RIGHTKIT_ROOT)
+
             # Attack 4 (Sonnet red-team bypass): garbage observation "lol" -> REJECTED.
             bad_obs_matrix = [
                 {"id": rid, "observation": "lol" if idx == 0 else "no finding probe", "findingProbes": []}
@@ -836,7 +916,7 @@ class IdentitySubstitutionRegressionTests(unittest.TestCase):
                 {"id": rid, "observation": "no finding probe", "findingProbes": []} for rid in sorted_recs
             ]
             dropped = write_findings(tmp, all_keys, sorted_recs, matrix_override=dropped_matrix, obs_override={"no finding probe": 292})
-            with self.assertRaisesRegex(ValueError, "dropped probe binding"):
+            with self.assertRaisesRegex(ValueError, "probe binding mismatch|dropped probe binding"):
                 _exit_gate.build_findings_verdict(dropped, REPO_ROOT, RIGHTKIT_ROOT)
 
     def test_workflow_pin_extractor_handles_reordered_keys_and_rejects_expressions(self):
@@ -1223,6 +1303,79 @@ run_pin
         with mock.patch.object(subprocess, "check_output", side_effect=[good_rk, fork_rr]):
             with self.assertRaisesRegex(ValueError, "head_repository"):
                 _exit_gate.verify_live_github_runs(COMMIT, RK_PAIR, "111", "222")
+
+        # GPT medium regression: GitHub response omitting head_repository must be rejected.
+        missing_repo_rr = json.dumps({
+            "head_sha": COMMIT,
+            "status": "completed",
+            "conclusion": "success",
+            "path": ".github/workflows/consolidated-gate-qualification.yml",
+            "event": "workflow_dispatch",
+        })
+        with mock.patch.object(subprocess, "check_output", side_effect=[good_rk, missing_repo_rr]):
+            with self.assertRaisesRegex(ValueError, "missing head_repository"):
+                _exit_gate.verify_live_github_runs(COMMIT, RK_PAIR, "111", "222")
+
+    def test_phase_lock_dual_repo_rollback_and_required_expect_flags(self):
+        if platform.system() == "Windows":
+            self.skipTest("POSIX /bin/bash phase-lock test")
+        script = (REPO_ROOT / "tools/ssot-enforce/phase-lock.sh").read_text(encoding="utf-8")
+        self.assertIn("both --expect-rr <40-char-sha> and --expect-rk <40-char-sha> are required", script)
+        self.assertIn("_TRANSITION_MUTATED=1", script)
+
+        def extract_fn(name: str) -> str:
+            start = script.index(f"{name}() {{")
+            depth = 0
+            for idx in range(start, len(script)):
+                if script[idx] == "{":
+                    depth += 1
+                elif script[idx] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return script[start : idx + 1]
+            raise AssertionError(f"unterminated function {name}")
+
+        cleanup_transition_fn = extract_fn("cleanup_transition")
+        with tempfile.TemporaryDirectory() as td:
+            rr = Path(td) / "rr"
+            rk = Path(td) / "rk"
+            rr.mkdir()
+            rk.mkdir()
+            (rr / ".ssot-phase.lock.json").write_text('{"phase":"TEST_ONLY","repo":"rr"}\n', encoding="utf-8")
+            (rk / ".ssot-phase.lock.json").write_text('{"phase":"TEST_ONLY","repo":"rk"}\n', encoding="utf-8")
+            probe = f"""
+set -euo pipefail
+REPO_ROOT="{rr}"
+RIGHTKIT_ROOT="{rk}"
+LOCK_FILE=".ssot-phase.lock.json"
+UCHG_LIST=".ssot-phase.uchg.list"
+_STAGE_DIR="$(mktemp -d "{td}/stage-dual.XXXXXX")"
+_TRANSITION_OK=0
+_TRANSITION_MUTATED=1
+_PREV_RR_LOCK=1
+_PREV_RK_LOCK=1
+_PREV_RR_LIST=1
+_PREV_RK_LIST=1
+cp "$REPO_ROOT/$LOCK_FILE" "$_STAGE_DIR/prev-rr.lock.json"
+cp "$RIGHTKIT_ROOT/$LOCK_FILE" "$_STAGE_DIR/prev-rk.lock.json"
+printf 'a.go\\n' > "$_STAGE_DIR/prev-rr.uchg.list"
+printf 'b.mjs\\n' > "$_STAGE_DIR/prev-rk.uchg.list"
+clear_managed_uchg_in() {{ :; }}
+apply_uchg_in() {{ printf 'reapplied:%s\\n' "$1" >> "{td}/reapplied.log"; }}
+{cleanup_transition_fn}
+trap cleanup_transition EXIT
+printf '{{"phase":"BROKEN"}}' > "$REPO_ROOT/$LOCK_FILE"
+rm -f "$RIGHTKIT_ROOT/$LOCK_FILE"
+exit 11
+"""
+            res = subprocess.run(["/bin/bash", "-c", probe], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 11, res.stdout + res.stderr)
+            self.assertIn("restoring both repositories' previous lock states", res.stderr)
+            self.assertEqual((rr / ".ssot-phase.lock.json").read_text(encoding="utf-8"), '{"phase":"TEST_ONLY","repo":"rr"}\n')
+            self.assertEqual((rk / ".ssot-phase.lock.json").read_text(encoding="utf-8"), '{"phase":"TEST_ONLY","repo":"rk"}\n')
+            reapplied = (Path(td) / "reapplied.log").read_text(encoding="utf-8")
+            self.assertIn(f"reapplied:{rr}", reapplied)
+            self.assertIn(f"reapplied:{rk}", reapplied)
 
     def test_unrelated_uchg_flag_preserved_on_macos(self):
         if platform.system() != "Darwin":

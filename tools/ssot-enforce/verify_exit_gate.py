@@ -129,7 +129,102 @@ def expected_target_case_ids(repo_root: Path) -> set[str]:
     return ids
 
 
-def expected_finding_identities(repo_root: Path, rightkit_root: Path) -> tuple[set[str], set[str], set[str]]:
+def expected_finding_bindings(rightkit_root: Path) -> dict[str, set[str]]:
+    """Derive exact per-record Linux finding probe bindings directly from RightKit's tracker source
+    (same rules as acceptance/run-findings.mjs lines 26-45) so probe swaps across records fail closed."""
+    docs = rightkit_root / "docs/gate-acceptance"
+    ledger = (docs / "README.md").read_text(encoding="utf-8")
+    data = read_json(docs / "tracker-data.json")
+    all_hosts = ["linux", "windows", "macos"]
+
+    def _cited(kind: str, url: str, name: str) -> list[dict]:
+        if kind == "caught":
+            return []
+        if kind in ("RR", "RE"):
+            f = re.sub(r"#L\d+$", "", re.sub(r"^[0-9a-f]{40}/", "", url.split("/blob/", 1)[1]))
+            inner = (
+                f.split("/qualification-gate/src/", 1)[1]
+                if "/qualification-gate/src/" in f
+                else re.sub(r"^qualification-gate/src/", "", f)
+            )
+            pkg = "testkit" if f.startswith("testkit/") else "/".join(["gate", *inner.split("/")[:-1]])
+            hosts = (
+                ["windows"]
+                if f.endswith("_windows_test.go")
+                else (["linux", "macos"] if f.endswith("_unix_test.go") else all_hosts)
+            )
+            return [{"kind": "engine", "file": f, "key": f"{pkg}:{name}", "hosts": hosts}]
+        f = url[6:]
+        if name == "nativeJourney":
+            return [{"kind": "packaged", "file": f, "key": f"{f}:{name}", "hosts": ["windows", "macos"]}]
+        names = [name.replace("${host}", h) for h in ("windows", "macos")] if "${host}" in name else [name]
+        return [{"kind": "rightkit", "file": f, "key": f"{f}:{title}", "hosts": ["linux"]} for title in names]
+
+    def _named(t: dict) -> dict:
+        f = str(t["file"])
+        test_name = str(t["test"])
+        if t.get("repo") == "rustright":
+            inner = re.sub(r"^qualification-gate/src/", "", f)
+            pkg = "testkit" if f.startswith("testkit/") else "/".join(["gate", *inner.split("/")[:-1]])
+            hosts = (
+                ["windows"]
+                if f.endswith("_windows_test.go")
+                else (["linux", "macos"] if f.endswith("_unix_test.go") else all_hosts)
+            )
+            return {"kind": "engine", "file": f, "key": f"{pkg}:{test_name}", "hosts": hosts}
+        if test_name == "nativeJourney":
+            return {"kind": "packaged", "file": f, "key": f"{f}:{test_name}", "hosts": ["windows", "macos"]}
+        return {
+            "kind": "rightkit",
+            "file": f,
+            "key": f"{f}:{test_name}",
+            "hosts": list(t.get("hosts") or ["linux"]),
+        }
+
+    rows_map = data.get("rows", {})
+    numbered: list[dict] = []
+    for line in ledger.splitlines():
+        if not line.startswith("| L"):
+            continue
+        parts = [s.strip() for s in line.split("|")]
+        rid, proof = parts[1], parts[6]
+        tests: list[dict] = []
+        for m in re.finditer(r' \[(RR|RE|RK|caught)\]\((\S+) "([^"]+)"\)', proof):
+            tests.extend(_cited(m.group(1), m.group(2), m.group(3)))
+        more = rows_map.get(rid, {})
+        have = {t["key"] for t in tests}
+        for nt in (_named(x) for x in more.get("tests", [])):
+            if nt["key"] not in have:
+                tests.append(nt)
+                have.add(nt["key"])
+        numbered.append({"id": rid, "tests": tests})
+
+    by_id = {r["id"]: r for r in numbered}
+    extra: list[dict] = []
+    for a in data.get("annex", []):
+        tests = [_named(x) for x in a.get("tests", [])]
+        for sid in a.get("same_as", []):
+            if sid in by_id:
+                tests.extend(t for t in by_id[sid]["tests"] if t["kind"] != "fault")
+        dedup = list({t["key"]: t for t in tests}.values())
+        extra.append({"id": a["id"], "tests": dedup})
+
+    bindings: dict[str, set[str]] = {}
+    for row in numbered + extra:
+        keys = {
+            t["key"]
+            for t in row["tests"]
+            if "finding" in (t.get("file") or "") and "linux" in t["hosts"]
+        }
+        if row["id"] == "L154":
+            keys.add("managed:L154")
+        bindings[row["id"]] = keys
+    if len(bindings) != 292:
+        raise ValueError(f"Expected 292 tracker bindings under {docs}, found {len(bindings)}")
+    return bindings
+
+
+def expected_finding_identities(repo_root: Path, rightkit_root: Path) -> tuple[set[str], set[str], set[str], dict[str, set[str]]]:
     go_dir = repo_root / "qualification-gate/src/e2e"
     go_keys: set[str] = set()
     for f in sorted(go_dir.glob("*_finding_test.go")):
@@ -158,7 +253,17 @@ def expected_finding_identities(repo_root: Path, rightkit_root: Path) -> tuple[s
     if len(record_ids) != 292:
         raise ValueError(f"Expected 292 SSOT records in catalogue, found {len(record_ids)}")
 
-    return go_keys, rk_keys, record_ids
+    bindings = expected_finding_bindings(rightkit_root)
+    if set(bindings.keys()) != record_ids:
+        raise ValueError("RightKit tracker binding record IDs differ from RustRight 292-record catalogue")
+    bound_union = set().union(*bindings.values())
+    if bound_union != (go_keys | rk_keys):
+        raise ValueError(
+            f"Tracker probe binding union differs from live 32 probes: "
+            f"missing={sorted((go_keys | rk_keys) - bound_union)[:5]} extra={sorted(bound_union - (go_keys | rk_keys))[:5]}"
+        )
+
+    return go_keys, rk_keys, record_ids, bindings
 
 
 def expected_coordinated_identities(catalogue: dict, platform: str) -> tuple[set[str], set[str]]:
@@ -447,7 +552,7 @@ def build_findings_verdict(
     if not isinstance(unmapped, list) or not all(type(u) is str for u in unmapped):
         raise ValueError(f"findings summary.unmapped must be a list of strings (got {unmapped!r})")
 
-    expected_go, expected_rk, expected_records = expected_finding_identities(repo_root, rightkit_root)
+    expected_go, expected_rk, expected_records, expected_bindings = expected_finding_identities(repo_root, rightkit_root)
     expected_all = expected_go | expected_rk
 
     seen_keys: set[str] = set()
@@ -508,6 +613,13 @@ def build_findings_verdict(
         probes = row.get("findingProbes")
         if not isinstance(probes, list) or not all(type(k) is str for k in probes):
             raise ValueError(f"findings matrix row {rid} has malformed findingProbes {probes!r}")
+        if len(probes) != len(set(probes)):
+            raise ValueError(f"findings matrix row {rid} contains duplicate findingProbes: {probes!r}")
+        if rid in expected_bindings and set(probes) != expected_bindings[rid]:
+            raise ValueError(
+                f"findings matrix row {rid} probe binding mismatch "
+                f"(expected {sorted(expected_bindings[rid])}, got {sorted(set(probes))})"
+            )
         if probes:
             if obs != "pass":
                 raise ValueError(f"findings matrix row {rid} has bound probes {probes} but observation={obs!r}")
@@ -756,10 +868,11 @@ def verify_live_github_runs(
         if gh_run.get("event") != "workflow_dispatch":
             raise ValueError(f"{slug} run {run_id} event {gh_run.get('event')!r} != 'workflow_dispatch'")
         head_repo = gh_run.get("head_repository")
-        if isinstance(head_repo, dict):
-            full_name = str(head_repo.get("full_name", ""))
-            if full_name.lower() != slug.lower():
-                raise ValueError(f"{slug} run {run_id} head_repository {full_name!r} != {slug!r}")
+        if not isinstance(head_repo, dict):
+            raise ValueError(f"{slug} run {run_id} missing head_repository object")
+        full_name = str(head_repo.get("full_name", ""))
+        if full_name.lower() != slug.lower():
+            raise ValueError(f"{slug} run {run_id} head_repository {full_name!r} != {slug!r}")
 
 
 def extract_zip_member(archive: Path, member: str, dest: Path) -> Path:
@@ -809,6 +922,10 @@ def cmd_verify_ci_exit(args: argparse.Namespace) -> int:
     expected_digest = live_suite_digest(repo)
     candidate_commit = args.candidate_commit or git(repo, "rev-parse", "HEAD").decode("utf-8").strip()
 
+    baseline = PhaseBaselineReport.model_validate_json(Path(args.openfailures_json).read_text(encoding="utf-8"))
+    if baseline.candidate_commit != candidate_commit:
+        raise ValueError(f"openfailures baseline candidate_commit {baseline.candidate_commit} != {candidate_commit}")
+    verified_openfailures = verify_openfailures_baseline(baseline)
     pins = build_pin_verdict(repo, rk, require_head_match=True)
     evidence_zip = Path(args.evidence_zip).resolve()
     findings_path = Path(args.findings_results).resolve()
@@ -840,6 +957,9 @@ def cmd_verify_ci_exit(args: argparse.Namespace) -> int:
         rightkit_base_pin=pins.rightkit_base_pin,
         rightkit_pair_commit=findings.rightkit_pair_commit,
         suite_digest=expected_digest,
+        openfailures_prevented=baseline.counts.get("PREVENTED", 0),
+        openfailures_total=len(baseline.receipts),
+        verified_openfailure_keys=verified_openfailures,
         pin_alignment=pins,
         target_suite=target,
         findings_suite=findings,
@@ -950,6 +1070,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--repo", default=str(REPO_ROOT))
     s.add_argument("--rightkit", required=True)
     s.add_argument("--candidate-commit")
+    s.add_argument("--openfailures-json", required=True)
     s.add_argument("--evidence-zip", required=True)
     s.add_argument("--qualification-json", required=True)
     s.add_argument("--findings-results", required=True)
