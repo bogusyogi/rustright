@@ -19,7 +19,7 @@ The audit reads the original `SSOT.md` at `e7e87f35dd75f991b495caa1420407f3c96ee
 
 ## Prepare the Linux candidate
 
-Use Git, GitHub CLI, Go 1.27.5, Rustup with Rust 1.100.1, rustfmt and clippy, GCC, CMake, pkg-config, zlib development files, Node 26.15.0 and pnpm 12.29.0. Keep at least 5 GiB free throughout compilation. Use a disposable Linux environment with its own build cache. Set `BASE` to a clean RightKit checkout at `f9a738156f7591145580aa70c446c99679b1d8c1` and `PREVIOUS` to a RustRight checkout at `1d8f442e9db05cf57bf74524bd79d9217efefbaa`.
+Use Git, GitHub CLI, Go 1.27.5, Rustup with Rust 1.100.1, rustfmt and clippy, GCC, CMake, pkg-config, zlib development files, Node 26.15.0 and pnpm 12.29.0. Keep at least 5 GiB free throughout compilation. Use a disposable Linux environment with its own build cache. Set `BASE` to a clean RightKit checkout at `44af50d3f50ad63c63b7e262ca486c23c54a5438` and `PREVIOUS` to a RustRight checkout at `1d8f442e9db05cf57bf74524bd79d9217efefbaa`.
 
 ```bash
 export PYTHONDONTWRITEBYTECODE=1
