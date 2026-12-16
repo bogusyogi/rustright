@@ -51,6 +51,8 @@ compiles, one workspace at a time.
 
   gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
+  gate fetch [path] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
+                          download locked Cargo crates and Go modules for the commit's workspaces (no compile)
   gate status [job] [--json]   show the services, the queue and recent jobs, or one job
   gate wait <job>... [--timeout S]   wait for jobs to finish
   gate cancel <job>       stop a job by name, queued or running
@@ -1130,6 +1132,8 @@ func cliMain(args []string) int {
 	switch args[0] {
 	case "run":
 		return cmdRun(rest)
+	case "fetch":
+		return cmdFetch(rest)
 	case "selfcheck":
 		if len(rest) > 1 {
 			return exitUsage
