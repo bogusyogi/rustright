@@ -65,6 +65,18 @@ func tracked(repo string) (map[string]bool, error) {
 	return files, nil
 }
 
+// isFixturePath reports paths inside testdata/fixture/vendor folders that the gate never builds (matching discover.go).
+func isFixturePath(rel string) bool {
+	for _, part := range strings.Split(path.Clean(rel), "/") {
+		switch part {
+		case "testdata", "fixtures", "probes", "third_party", "vendor", "dogfood":
+			return true
+		}
+	}
+	return false
+}
+
+// sorted returns the sorted keys of a set.
 func sorted(set map[string]bool) []string {
 	out := make([]string, 0, len(set))
 	for k := range set {
@@ -359,11 +371,14 @@ func check(repo string) ([]string, error) {
 	// P1, P5: one release profile everywhere, and no other profile, in the Cargo roots the step list's workspaces
 	// compile: Cargo reads a profile there only. A manifest the gate never builds (a fixture, a spike) is not held
 	// to it (11 December: RightKit's 230 consumer fixtures were).
-	manifestNames, rust := map[string]bool{}, false
+	manifestNames, rust := map[string]bool{}, len(manifests) > 0
 	for rel := range manifests {
 		manifestNames[rel] = true
 	}
 	for rel := range files {
+		if isFixturePath(rel) {
+			continue
+		}
 		rust = rust || path.Base(rel) == "Cargo.toml"
 	}
 	for _, rel := range sorted(manifestNames) {
@@ -397,7 +412,7 @@ func check(repo string) ([]string, error) {
 		return strings.HasSuffix(rel, ".cargo/config.toml") || strings.HasSuffix(rel, ".cargo/config")
 	}
 	for _, rel := range sorted(files) {
-		if !isCargoConfig(rel) {
+		if isFixturePath(rel) || !isCargoConfig(rel) {
 			continue
 		}
 		if configFlags.MatchString(read(rel)) {
@@ -419,6 +434,9 @@ func check(repo string) ([]string, error) {
 	// in it pins none (G4).
 	pinned := false
 	for _, rel := range sorted(files) {
+		if isFixturePath(rel) {
+			continue
+		}
 		switch path.Base(rel) {
 		case "rust-toolchain":
 			pinned = true

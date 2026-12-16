@@ -381,6 +381,10 @@ func TestARepositoryWithNoRustIsNotHeldToCargosRules(t *testing.T) {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	a.expect("[]", "a repository with no Rust")
+	a.write("internal/cognition/testdata/cargows/Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n")
+	a.write("internal/cognition/testdata/cargows/.cargo/config.toml", "[build]\nrustflags = [\"-C\", \"target-cpu=native\"]\n")
+	a.write("fixtures/old/rust-toolchain", "1.90.0\n")
+	a.expect("[]", "Cargo.toml, .cargo/config.toml and rust-toolchain inside testdata/fixtures do not make a Go/Node repo a Rust repo")
 	a.write("web/Cargo.toml", "[package]\nname = \"w\"\nversion = \"0.1.0\"\n")
 	a.expect("[P1 P2 R1 S5]", "Rust added with no pin, no lock, no release table and no lint or tests")
 }
