@@ -16,9 +16,6 @@ import (
 func TestScaleAWideCrateWithDoctestsBuildsThroughTheGate(t *testing.T) {
 	requireCargo(t)
 	b := newBox(t)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	const deps = 260
 	var members, needs, uses []string
 	for i := 0; i < deps; i++ {

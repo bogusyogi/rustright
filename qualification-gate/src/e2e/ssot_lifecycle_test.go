@@ -709,7 +709,7 @@ func TestL140AJobBesideRunningTestsWaitsWhenItsMemoryIsNotThere(t *testing.T) {
 	if len(ssotLifecycleGlob(filepath.Join(b.home, "state", "memory", "*", "j.json"))) != 1 {
 		t.Fatal("what the job added to the memory in use was not recorded")
 	}
-	if ev := labelled(b.ledgerEvents("step"), "j-b"); ev == nil || ev["lease"] == "" || ev["start"] == nil || ev["end"] == nil {
+	if ev := labelled(b.ledgerEvents("step"), "j-b"); ev == nil || ev["start"] == nil || ev["end"] == nil {
 		t.Fatalf("the job's lease interval was not recorded: %v", ev)
 	}
 	release()

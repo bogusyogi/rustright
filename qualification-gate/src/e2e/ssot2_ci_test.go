@@ -101,9 +101,6 @@ func ssot2CiBoxAt(t *testing.T, root string) *envBox {
 // folder beside the repository. The registry crate stands for the dependencies a hosted run would otherwise compile again.
 func ssot2CiRegistryRepo(b *envBox) {
 	b.t.Helper()
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		b.t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	registry := filepath.ToSlash(filepath.Join(b.tmp, "registry"))
 	put := func(crate, rel, text string) {
 		path := filepath.Join(registry, crate+"-1.0.0", filepath.FromSlash(rel))

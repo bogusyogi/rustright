@@ -147,22 +147,8 @@ func clearUnfinished() {
 
 // Use shared Go caches, limit parallelism and require the installed toolchain (owner, 12 December).
 func goEnv(jobs string) []string {
-	// A missing door must fail closed when a child tries to compile, including an opaque check script.
-	// Direct Go QA deliberately uses its own environment without -toolexec after preflight has passed.
-	flags := "-p=" + jobs + " -parallel=" + jobs + " -toolexec=" + gotoolInstalled()
+	flags := "-p=" + jobs + " -parallel=" + jobs
 	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", flags, "GOTOOLCHAIN", "local"}
-}
-
-// gotoolUsable says why Go's stand-in cannot be Go's door here, or "": it must be installed, and its path must have
-// no space, since GOFLAGS splits on spaces.
-func gotoolUsable() string {
-	switch tool := gotoolInstalled(); {
-	case !isFile(tool):
-		return "Go's stand-in is not installed (" + tool + "; gate standin install)"
-	case strings.ContainsAny(tool, " \t"):
-		return "Go's stand-in's path has a space, which GOFLAGS cannot carry (" + tool + "): give the gate a home without one"
-	}
-	return ""
 }
 
 // Check the exact Go toolchain before direct QA or an executable build, within the request deadline.
@@ -597,21 +583,12 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
 	if ws.Kind == "go" {
 		env = env.with("GOENV", "off", "GOWORK", "off", "GOPROXY", "off", "CGO_ENABLED", "0")
-		if why := gotoolUsable(); why != "" {
-			return refuse(why)
-		}
 		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
 			return refuse(why)
 		}
 	}
-	wrapper := standinPath()
-	if ws.Kind == "node" && (wrapper == "" || !isDir(nativeDir())) {
-		return refuse("node capability needs the compiler stand-ins installed: hidden Rust or native compilation must be refused")
-	}
-	if wrapper != "" {
-		env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
-	}
-	if ws.OnePass { // every step of the workspace, the tests too: Cargo must find in each what the others built
+	env["RUSTC_WRAPPER"] = "" // Stage 2 compiles: an empty wrapper bypasses a stale one in Cargo's config (RUSTDOC is not given: Cargo reads an empty one as a program)
+	if ws.OnePass {           // every step of the workspace, the tests too: Cargo must find in each what the others built
 		env["RUSTC_WORKSPACE_WRAPPER"], env["CLIPPY_ARGS"] = "clippy-driver", "-Dwarnings__CLIPPY_HACKERY__"
 	}
 	report, failed := []M{}, false
@@ -644,10 +621,7 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 			}
 		}
 	}
-	// The lease is what lets the compiler stand-in compile. It exists only
-	// while this job's steps run.
-	lease := newLease(str(job, "id"))
-	env = env.with("GATE_LEASE", lease, "GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
+	env = env.with("GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
 	var built, tests []planStep
 	for _, step := range steps {
 		if step.Class == "test" {
@@ -660,7 +634,6 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	sampleStats := make(chan M, 1)
 	go sampleHostMetrics(filepath.Join(jobDir, "metrics.jsonl"), stopSample, sampleStats)
 	func() {
-		defer endLease(lease)
 		compiles := false
 		for _, step := range built {
 			compiles = compiles || step.Run
@@ -715,7 +688,6 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		}
 		// G11, D41. Tests share the thread budget and have no compile lease.
 		testEnv := env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
-		delete(testEnv, "GATE_LEASE")
 		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, notePid)...)
 	} else {
 		report = append(report, runSteps(job, tests, failed, cwd, env, jobDir, ws, sha, target, base, src, nil)...)
@@ -724,7 +696,7 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		failed = failed || entry["status"] == "fail"
 	}
 	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target, "snapshot": src,
-		"steps_from": source, "standin": wrapper != "", "toolchain": digestOf(cfg.workspaceContext(ws))}
+		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
 
 // capFor is how long a step may still run: its workspace's cap, and never past its request's deadline (G16, RR-04).
@@ -864,7 +836,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if before == nil {
 				before, _ = fileEvidence(target, false)
 			}
-			want, lease := expected(base, ws, step), env["GATE_LEASE"]
+			want := expected(base, ws, step)
 			if marks := readJSON(marksFile(base, ws.ID)); marks != nil { // a step that never ends leaves no mark: the next run is not judged by it
 				delete(marks, stepIdentity(ws.ID, step))
 				_ = writeJSON(marksFile(base, ws.ID), marks)
@@ -881,10 +853,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				report = append(report, entry)
 				failed = true
 				continue
-			}
-			bound := setLease(lease, job, step)
-			if bound != nil { // written with the step's root, before anything it starts may compile
-				bound["target"], bound["build_dir"] = target, buildDir()
 			}
 			var argv []string
 			if ws.Kind == "go" {
@@ -918,7 +886,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), notePid)
 			}
 			if !handled {
-				code, seconds, timedOut = runLogged(runCmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), bindStep(lease, bound, notePid), argv...)
+				code, seconds, timedOut = runLogged(runCmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), notePid, argv...)
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
@@ -956,7 +924,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			if ok && keep {
-				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, bindStep(lease, bound, notePid))
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, notePid)
 				ok = problem == ""
 			}
 			if ok {
@@ -1504,7 +1472,6 @@ func settle() []M {
 				}
 				return
 			}
-			dropLeases(jobID)
 			reason := "the runner stopped while this job was running"
 			if pid := stepGroup(state); pid > 0 {
 				endGroup(pid)

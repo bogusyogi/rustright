@@ -218,8 +218,7 @@ func TestScopeCommands(t *testing.T) {
 	// "enrol" and "verify-receipt" added on 6 December 2026, approved by Adrian
 	// with signed receipts: the owner's enrolment of a machine, and the
 	// offline check of a receipt.
-	// "authorize" added the same day, approved with caller-bound authority
-	// (RR-3): a step's process asks whether it may compile or sign.
+	// "authorize" (RR-3) went with the compile leases in the v0.6 migration, S10.
 	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
 	// trim the gate's home.
 	// "stored" added on 12 December 2026, asked for by Adrian for release (E2): what the gate keeps of a commit's
@@ -232,7 +231,7 @@ func TestScopeCommands(t *testing.T) {
 	// stale Cargo.lock files through the gate service without compiling.
 	// "standard" added on 17 December 2026 (v0.6 migration S8): the app standard's rules, which were the second
 	// program gate-standard, run in the gate itself.
-	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "run", "selfcheck", "serve",
+	want := []string{"_inspect", "_runner", "broker", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "run", "selfcheck", "serve",
 		"standard", "standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
@@ -245,7 +244,7 @@ func TestScopeSettings(t *testing.T) {
 		// read by the services
 		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
+		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
 		"GATE_BUILD_DIR"}
 	// GATE_SOURCE_REPO, given to the pinned standard check alone, went with that program (v0.6 migration S8).

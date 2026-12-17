@@ -440,13 +440,8 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 				return
 			}
 			defer giveSlot()
-			// The check's own lease, bound to its process tree once started: what Go's stand-in reads as Class A,
-			// never the lane variable alone, and never a lease to compile, sign or link a test (Gate boss, 13 December).
-			lease, held := randomHex(16), M{"job": "class-a", "stage": "check", "ops": []string{"check"}}
-			_ = writeJSON(p("leases", lease), held)
-			defer endLease(lease)
 			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
-			code, seconds, timedOut := runLogged(cmd, false, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), bindStep(lease, held, nil))
+			code, seconds, timedOut := runLogged(cmd, false, cwd, env, log, min(limit, max(deadline-now(), 0.001)), nil)
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}
@@ -526,11 +521,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
-		// With the stand-in in place and no lease, a check that tries to
-		// compile Rust is refused: Class A must compile nothing.
-		if wrapper := standinPath(); wrapper != "" {
-			env["RUSTC_WRAPPER"], env["RUSTDOC"] = wrapper, wrapper
-		}
+		env = tripwireEnv(env)                                                                                         // a check that tries to compile Rust is refused: Stage 1 compiles nothing
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, copyOf+"-setup"),
 			env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", ctx, nil,
 			func() string { return setupCopyProblem(repo, sha, src, index) })

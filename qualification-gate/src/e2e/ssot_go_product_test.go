@@ -18,9 +18,6 @@ func TestGoOnlyBuildRequiresStoredExecutableAndDirectQA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, out, e := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("install guards %s %s", out, e)
-	}
 	b.write("product/go.mod", "module example.invalid/test\n\ngo 1.21\n")
 	b.write("product/main.go", "package main\nimport \"fmt\"\nfunc main(){fmt.Println(32*7)}\n")
 	b.write("product/main_test.go", "package main\nimport \"testing\"\nfunc TestNamed(t *testing.T){main()}\n")

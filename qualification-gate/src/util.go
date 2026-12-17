@@ -24,7 +24,7 @@ import (
 type M = map[string]any
 
 var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
-	"artifacts", "logs", "state", "leases", "bin", filepath.Join("state", "testing"), filepath.Join("state", "running")}
+	"artifacts", "logs", "state", filepath.Join("state", "testing"), filepath.Join("state", "running")}
 
 func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 

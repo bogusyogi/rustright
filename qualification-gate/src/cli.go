@@ -68,7 +68,7 @@ compiles, one workspace at a time.
                           what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
   gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
                           stored results, and workspaces not built in that time
-  gate standin install|block|unblock|status
+  gate standin unblock|status
                           the compiler stand-in: install it, and refuse or allow
                           compiles outside the gate
   gate verdict-path [path]   print the Class A verdict path pattern for Legion
@@ -572,7 +572,7 @@ func cmdStatus(args []string) int {
 	for _, note := range []struct {
 		label string
 		fn    func() (int, []string)
-	}{{"unexpected rebuilds recorded", auditAlerts}, {"compiles refused outside the gate", standinRefused}} {
+	}{{"unexpected rebuilds recorded", auditAlerts}} {
 		if count, lines := note.fn(); count > 0 {
 			fmt.Printf("%s: %d. Latest:\n", note.label, count)
 			printLines(lines)
@@ -707,12 +707,6 @@ func cmdCI(args []string) int {
 	}
 	if len(alive) > 0 || len(testsRunning()) > 0 || len(namesIn(p("queue"), ".json")) > 0 {
 		eprint("gate ci: unfinished jobs in this home")
-		return exitDown
-	}
-	// CI always installs the compiler guard in its private home; it does
-	// not touch Cargo's global configuration or a live installation.
-	if _, err := standinInstall(""); err != nil {
-		eprint(err.Error())
 		return exitDown
 	}
 	watchStopSignals() // before Class A: a check this process has running is ended with it
@@ -867,11 +861,9 @@ func cmdDoctor(args []string) int {
 	if total, free, ok := memoryMB(); ok {
 		fmt.Printf("memory: %.0f MB of %.0f MB free; a job starts beside running tests above %d%% free\n", free, total, int(memoryFloor*100))
 	}
-	standin := standinPath()
-	fmt.Printf("step lists: %s in each commit\nstandard check: %s\nprocess ownership: %s\ncompiler stand-in: %s\ndirect compiles outside gate: %s\n",
+	fmt.Printf("step lists: %s in each commit\nstandard check: %s\nprocess ownership: %s\nold compile block in Cargo's config: %s\n",
 		configFile, "the gate's own rules, a row of every step list (gate standard)",
-		ownershipMode(), either(standin != "", standin, "not installed (gate standin install)"),
-		either(standinBlocking(), "refused", "not blocked (gate standin block)"))
+		ownershipMode(), either(strings.Contains(readText(cargoConfig()), blockBegin), "present (gate standin unblock)", "none"))
 	c := exec.Command("git", "--version")
 	quiet(c)
 	if out, err := c.Output(); err == nil {
@@ -1025,45 +1017,6 @@ func doctorRepo(path string) int {
 		fmt.Println("every program the steps name is here, and the machine's context can be read")
 	}
 	return code
-}
-
-// cmdStandin installs the compiler stand-in, and switches the refusal of
-// direct compiles on or off.
-func cmdStandin(args []string) int {
-	if len(args) == 0 || len(args) > 2 {
-		eprint("usage: gate standin install|block|unblock|status [binary]")
-		return exitUsage
-	}
-	ensureHome()
-	switch args[0] {
-	case "install":
-		dest, err := standinInstall(either(len(args) == 2, args[len(args)-1], ""))
-		if err != nil {
-			eprint(err.Error())
-			return exitUsage
-		}
-		fmt.Printf("installed: %s\nPreflight checks and setup steps that try to compile Rust are now refused.\nDirect compiles outside the gate are still allowed. To refuse them: gate standin block\n", dest)
-		return exitOK
-	case "block", "unblock":
-		done, message := setBlocking(args[0] == "block")
-		if !done {
-			eprint(message)
-			return exitUsage
-		}
-		fmt.Println(either(args[0] == "block",
-			"Cargo's config now runs the stand-in: "+message+"\nEvery Rust compile outside the gate is now refused. To undo: gate standin unblock",
-			"removed the gate's line from "+message))
-		return exitOK
-	case "status":
-		standin := standinPath()
-		count, lines := standinRefused()
-		fmt.Printf("stand-in: %s\ndirect compiles outside the gate: %s\nCargo config: %s\ncompiles refused so far: %d\n",
-			either(standin != "", standin, "not installed"), either(standinBlocking(), "refused", "not blocked"), cargoConfig(), count)
-		printLines(lines)
-		return exitOK
-	}
-	eprint("usage: gate standin install|block|unblock|status [binary]")
-	return exitUsage
 }
 
 func repoFromArgs(pos []string) (string, error) {
@@ -1220,8 +1173,6 @@ func cliMain(args []string) int {
 		return runJob(rest[0])
 	case "_inspect":
 		return cmdInspect(rest)
-	case "authorize":
-		return cmdAuthorize(rest)
 	case "version", "--version", "-V":
 		fmt.Println("simple-gate", version, gateCommit())
 		return exitOK

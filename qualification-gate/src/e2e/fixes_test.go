@@ -1,11 +1,9 @@
 package e2e_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -363,67 +361,5 @@ func TestFixesASingleCheckThatEditsATrackedFileFails(t *testing.T) {
 	checks, _ := classA(reply)
 	if code != 1 || reply["status"] != "class-a-failed" || fmt.Sprint(checks[0]["edited"]) != "[a.txt]" {
 		t.Fatalf("a single check edited a tracked file: %d %v", code, reply)
-	}
-}
-
-func TestFixesTheStandInRefusesWhateverIsNotAQuestion(t *testing.T) {
-	// 0.4.0's stand-in refused only a command line naming a crate, so a bare compile of one file went through.
-	// Now anything that is not a question about the compiler needs a lease.
-	b := newBox(t)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
-	wrapper := filepath.Join(b.home, "bin", "gate-rustc"+exeExt)
-	run := func(lease string, args ...string) (int, string, string) {
-		c := exec.Command(wrapper, args...)
-		c.Env = append(b.envList(), "GATE_LEASE="+lease)
-		if lease == "" {
-			c.Env = b.envList()
-		}
-		var out, errOut bytes.Buffer
-		c.Stdout, c.Stderr = &out, &errOut
-		_ = c.Run()
-		return c.ProcessState.ExitCode(), out.String(), errOut.String()
-	}
-	compile := []string{testStepBin, "say", "compiled", "main.rs"}
-	code, out, errOut := run("", compile...)
-	if code != 1 || !strings.Contains(errOut, "only allowed inside the gate") || strings.Contains(out, "compiled") {
-		t.Fatalf("a bare compile with no lease: %d %s%s", code, out, errOut)
-	}
-	if log, _ := os.ReadFile(filepath.Join(b.home, "logs", "refused.log")); strings.Count(string(log), "\n") != 1 {
-		t.Fatalf("the refusal log: %q", log)
-	}
-	if code, _, errOut = run("", testStepBin, "--version"); code != 0 {
-		t.Fatalf("a question about the compiler was refused: %d %s", code, errOut)
-	}
-	if code, _, _ = run(strings.Repeat("ab", 16), compile...); code != 1 {
-		t.Fatalf("a made-up lease was taken: %d", code)
-	}
-	lease := strings.Repeat("cd", 16)
-	leaseFile := filepath.Join(b.home, "leases", lease)
-	_ = os.MkdirAll(filepath.Dir(leaseFile), 0o755)
-	// a lease file written by hand is not a lease (RR-3, 6 December 2026)
-	_ = os.WriteFile(leaseFile, []byte("a job\n"), 0o644)
-	if code, out, _ = run(lease, compile...); code != 1 || strings.Contains(out, "compiled") {
-		t.Fatalf("a lease file written by hand was taken: %d %s", code, out)
-	}
-	// Ask the broker for a real step lease. Its process identity, folders and
-	// lifetime must match the command the stand-in actually sees.
-	b.write("app/main.rs", "fn main() {}")
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "app", "dir": "app", "reads": []string{"app"},
-			"b": []string{q(wrapper) + " " + stepCmd("check", b.ledger, "leased", "main.rs")}}},
-	})
-	b.commit("exercise the stand-in inside a leased step")
-	b.startServices()
-	code, reply := b.runJSON("b")
-	if code != 0 || reply["status"] != "queued" {
-		t.Fatalf("lease admission: %d %v", code, reply)
-	}
-	code, results := b.waitJobs(reply)
-	events := b.ledgerEvents("check")
-	if code != 0 || len(results) != 1 || len(events) != 1 || events[0]["name"] != "leased" {
-		t.Fatalf("a compile inside a leased step: %d %v %v", code, results, events)
 	}
 }

@@ -2,7 +2,6 @@ package e2e_test
 
 import (
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,33 +52,5 @@ func TestNeverTimedWorkRunsOnlyAloneInEitherOrder(t *testing.T) {
 		if code == 0 || reply["status"] != "refused" || !strings.HasPrefix(fmt.Sprint(reply["error"]), want) || jobs() != 1 {
 			t.Fatalf("untimed first %v: %s after %s: %d %v; jobs %d", untimedFirst, second, first, code, reply, jobs())
 		}
-	}
-}
-
-// Fresh resident preflight provisions only prebuilt guards, then refuses an actual Go compile. A harmless
-// prebuilt check still passes; Go workspace compilation is reserved for direct QA after preflight.
-func TestAGoRepositorysClassARunsOnlyWithGosStandIn(t *testing.T) {
-	b := newBox(t)
-	b.write("app/go.mod", "module example.com/app\n\ngo 1.24\n")
-	b.write("app/main.go", "package main\n\nfunc main() {}\n")
-	version, err := exec.Command("go", "env", "GOVERSION").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	goWS := []map[string]any{{"id": "app", "dir": "app", "kind": "go", "toolchain": strings.TrimSpace(string(version)), "reads": []string{"app"}, "tests": []string{"go test ./..."}}}
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "vet", "dir": "app", "cmd": "go vet ./...", "reads": []string{"app"}}}, "workspaces": goWS})
-	b.commit("a check that runs go")
-	b.startServices() // the resident gate: `gate ci` installs the stand-ins in its private home itself
-	code, reply := b.runJSON("check")
-	if code == 0 || reply["status"] != "class-a-failed" || !strings.Contains(fmt.Sprint(reply), "compiler admission refused") {
-		t.Fatalf("fresh resident preflight compiled Go: %d %v", code, reply)
-	}
-	if !exists(filepath.Join(b.home, "bin", "gate-gotool"+exeExt)) {
-		t.Fatal("resident preflight did not provision its Go guard")
-	}
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("check", b.ledger, "c1", "app/main.go"), "reads": []string{"app"}}}, "workspaces": goWS})
-	b.commit("a Go workspace and a check that runs no go")
-	if code, reply = b.runJSON("check"); code != 0 || reply["status"] != "pass" || len(b.ledgerEvents("check")) == 0 {
-		t.Fatalf("Class A of a repository with a Go workspace and no stand-in: %d %v", code, reply)
 	}
 }

@@ -43,9 +43,6 @@ func registryRepo(t *testing.T, uses ...[2]string) *envBox {
 	t.Helper()
 	requireCargo(t)
 	b := newBox(t)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	if len(uses) == 0 {
 		uses = [][2]string{{"one", "vend_a"}, {"two", "vend_a"}}
 	}

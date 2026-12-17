@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -41,51 +40,6 @@ func ssot2ReplayBStarts(dir string) int {
 	return n
 }
 
-// L147: native stand-ins of two gate homes on one PATH took each other for the real tool and started each other
-// without end. Besides the call ending with the tool's own line, the real tool must be started exactly once.
-func TestL147TwoHomesStandInsReachTheSelectedRealToolExactlyOnceAndNeverEachOther(t *testing.T) {
-	n := newNativeBox(t)
-	ssot2ReplayBBuildTool(t, "countingtool", filepath.Join(n.real, "cmake"+exeExt))
-	other := filepath.Join(n.tmp, "other-home")
-	install := exec.Command(n.bin, "standin", "install")
-	install.Env = append(n.envList(), "GATE_HOME="+other)
-	if raw, err := install.CombinedOutput(); err != nil {
-		t.Fatalf("gate standin install in a second home: %v\n%s", err, raw)
-	}
-	if got := ssot2ReplayBStarts(n.log); got != 0 {
-		t.Fatalf("the real tool started before any call: %d", got)
-	}
-	orders := [][]string{
-		{filepath.Join(other, "bin", "native"), filepath.Join(n.home, "bin", "native")},
-		{filepath.Join(n.home, "bin", "native"), filepath.Join(other, "bin", "native")},
-	}
-	for i, order := range orders {
-		c := exec.Command(filepath.Join(order[0], "cmake"+exeExt), "--version")
-		c.Env = withPathFirst(n.envBox, order...)
-		var out, errOut bytes.Buffer
-		c.Stdout, c.Stderr = &out, &errOut
-		apart(c)
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-		ended := make(chan error, 1)
-		go func() { ended <- c.Wait() }()
-		select {
-		case <-ended:
-		case <-time.After(15 * time.Second):
-			killAll(c)
-			<-ended
-			t.Fatalf("cmake --version through %v: the stand-ins of two homes were still starting each other after 15 seconds; the real tool started %d times", order, ssot2ReplayBStarts(n.log))
-		}
-		if c.ProcessState.ExitCode() != 0 || strings.TrimSpace(out.String()) != "counting tool 1.0" {
-			t.Fatalf("cmake --version through %v: %d %s%s", order, c.ProcessState.ExitCode(), out.String(), errOut.String())
-		}
-		if got := ssot2ReplayBStarts(n.log); got != i+1 {
-			t.Fatalf("after call %d the real tool had started %d times (want %d, once a call)", i+1, got, i+1)
-		}
-	}
-}
-
 // ssot2ReplayBHugeCfg is a cfg name no OS hands to a program as one argument: past the 128 KB one argument may
 // have on Linux, past the 1 MB a whole line may have on macOS, and past the 32767 characters of a Windows line.
 // Cargo then hands rustdoc its arguments as a response file, `@...cargo-argfile.XXXX`.
@@ -99,9 +53,6 @@ func ssot2ReplayBWideDoctestCrate(t *testing.T, extraFlags string) (*envBox, str
 		t.Fatalf("this test needs cargo on the PATH: %v", err)
 	}
 	b := newBox(t)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	shimDir := filepath.Join(b.tmp, "shim-bin")
 	if err := os.MkdirAll(shimDir, 0o755); err != nil {
 		t.Fatal(err)

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,114 +33,6 @@ func ssotDiagnosticsStatus(t *testing.T, b *envBox) map[string]any {
 		t.Fatalf("gate status --json: exit %d: %v\n%s%s", code, err, out, errOut)
 	}
 	return st
-}
-
-// L27 (11.8, 24 to 25 November): the chat read three processes (`cargo clippy`, `cargo-clippy`, `cargo check`) as
-// two jobs side by side; they were one job's own tree. The gate counts jobs by the job's lease and the one process
-// that owns it, and traces every other process back to that owner by its parents: a child is never a second job,
-// and a process that is not the owner's descendant is not part of the job.
-func TestL27OneStepsProcessTreeIsOneRunningJobWithOneLeaseOwner(t *testing.T) {
-	b := newBox(t)
-	answers := filepath.Join(b.tmp, "answers.jsonl")
-	deepest := filepath.Join(b.tmp, "deepest.pid")
-	// The step is a tree of processes, as cargo -> cargo-clippy -> cargo check is: step -> run -> run -> program.
-	nested := func(tail ...string) string {
-		return stepCmd(append([]string{"run", testStepBin, "run", testStepBin}, tail...)...)
-	}
-	b.write("ws1/src.txt", "one\n")
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{
-			"id": "ws1", "dir": "ws1", "reads": []string{"ws1"},
-			// b:1 asks the gate, from the bottom of a tree three processes deep, whose job it is; b:2 stays there.
-			"b": []string{nested("ask", b.bin, "compile", answers), nested("child", deepest, "300")},
-		}},
-	})
-	b.commit("one step, a tree of processes")
-	b.startServices()
-	_, reply := b.runJSON("b", "--workspace", "ws1")
-	jobs := jobIDs(reply)
-	if reply["status"] != "queued" || len(jobs) != 1 {
-		t.Fatalf("the request: %v", reply)
-	}
-	job := jobs[0]
-
-	// Good control: b:1 really ran, from the bottom of the tree, and the gate answered it as that one job's own.
-	waitFor(t, "the process at the bottom of the tree", func() bool { _, err := os.Stat(deepest); return err == nil })
-	raw, err := os.ReadFile(answers)
-	var asked []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		var row map[string]any
-		if json.Unmarshal([]byte(line), &row) == nil {
-			asked = append(asked, row)
-		}
-	}
-	if err != nil || len(asked) != 1 {
-		t.Fatalf("the process three levels down asked once: %q %v", raw, err)
-	}
-	if answer, _ := asked[0]["answer"].(map[string]any); answer["allowed"] != true || answer["job"] != job || answer["workspace"] != "ws1" {
-		t.Fatalf("a descendant of the step was not traced to the step's own job %s: %q", job, raw)
-	}
-
-	// The tree is running now: more than one process, one lease owner, one job.
-	// The gate writes the lease with the step's root, then the job's own record: wait for both to name b:2.
-	var state map[string]any
-	var root float64
-	var leases map[string]map[string]any
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		state, leases = laneState(t, b, "running", job), ssotDiagnosticsLeases(b)
-		root, _ = state["step_pid"].(float64)
-		settled := len(leases) == 1
-		for _, lease := range leases {
-			settled = settled && lease["root"] == root
-		}
-		if settled || time.Now().After(deadline) {
-			break
-		}
-	}
-	bottom, perr := strconv.Atoi(strings.TrimSpace(func() string { r, _ := os.ReadFile(deepest); return string(r) }()))
-	if perr != nil || bottom <= 0 || float64(bottom) == root || !pidAlive(bottom) {
-		t.Fatalf("the bottom process %d is not a live process other than the step's root %v: %v", bottom, root, perr)
-	}
-	var leaseName string
-	for name, lease := range leases {
-		leaseName = name
-		if lease["job"] != job || lease["root"] != root || lease["stage"] != "b" {
-			t.Fatalf("the one lease does not name the job %s and the step's root %v: %v", job, root, lease)
-		}
-	}
-	if len(leases) != 1 {
-		t.Fatalf("%d leases for one job's tree of processes: %v", len(leases), leases)
-	}
-	status := ssotDiagnosticsStatus(t, b)
-	if running, _ := status["running"].([]any); len(running) != 1 || running[0].(map[string]any)["id"] != job || running[0].(map[string]any)["step_pid"] != root {
-		t.Fatalf("gate status --json counts more or other than the one running job %s: %v", job, status["running"])
-	}
-	_, text, _ := b.gate("status")
-	if n := strings.Count(text, "running: job "); n != 1 || !strings.Contains(text, "running: job "+job) {
-		t.Fatalf("gate status counts %d running jobs, not 1:\n%s", n, text)
-	}
-
-	// Defect arm: a process outside that tree is not part of the job, though it holds the lease's name.
-	c := exec.Command(b.bin, "authorize", "--operation", "compile")
-	c.Env, c.Dir = append(b.envList(), "GATE_LEASE="+leaseName), b.repo
-	out, _ := c.Output()
-	var refusal map[string]any
-	if code := c.ProcessState.ExitCode(); code != 1 || json.Unmarshal(out, &refusal) != nil || refusal["allowed"] != false ||
-		!strings.Contains(fmt.Sprint(refusal["reason"]), "not inside the process tree of the step this lease was given to") {
-		t.Fatalf("an outsider that held the lease's name was not refused as outside the tree: %d %s", code, out)
-	}
-
-	// The tree ends with its job, and nothing of it is counted after.
-	if code, out, _ := b.gate("cancel", job); code != 0 || !strings.Contains(out, "cancelled running job "+job) {
-		t.Fatalf("cancel: %d %s", code, out)
-	}
-	if res := resultOf(t, b, job); res["status"] != "cancelled" {
-		t.Fatalf("the job: %v", res)
-	}
-	waitFor(t, "the bottom process and the lease to be gone", func() bool {
-		return !pidAlive(bottom) && len(ssotDiagnosticsLeases(b)) == 0 && len(ssotDiagnosticsStatus(t, b)["running"].([]any)) == 0
-	})
 }
 
 // ssotDiagnosticsAge makes a file look as old as one the broker would leave alone for a minute.

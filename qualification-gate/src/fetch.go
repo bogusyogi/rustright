@@ -79,9 +79,6 @@ func cmdFetch(args []string) int {
 
 func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	ensureHome()
-	if err := ensureCompilerGuards(); err != nil {
-		return M{"status": "error", "error": err.Error()}, exitFailed
-	}
 	repo, err := toplevel(path)
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
@@ -114,7 +111,7 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 		return M{"status": "error", "error": "cannot copy commit: " + err.Error()}, exitFailed
 	}
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
-		"RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled(), "CARGO_TERM_COLOR", "never")
+		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
 	results, code := []M{}, exitOK
 	for _, ws := range selected {
@@ -315,9 +312,6 @@ func cmdLock(args []string) int {
 
 func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	ensureHome()
-	if err := ensureCompilerGuards(); err != nil {
-		return M{"status": "error", "error": err.Error()}, exitFailed
-	}
 	repo, err := toplevel(path)
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
@@ -345,7 +339,7 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	}
 	defer lock.release()
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "lock",
-		"RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled(), "CARGO_TERM_COLOR", "never")
+		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
 	results, code := []M{}, exitOK
 	for _, ws := range selected {

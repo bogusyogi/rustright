@@ -31,9 +31,6 @@ func newSampleBox(t *testing.T) *sampleBox {
 		t.Fatal(err)
 	}
 	b := newBox(t)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	for _, name := range []string{"Cargo.toml", "Cargo.lock"} {
 		raw, err := os.ReadFile(filepath.Join(sample, name))
 		if err != nil {

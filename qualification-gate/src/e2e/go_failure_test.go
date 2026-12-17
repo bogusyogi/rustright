@@ -54,9 +54,6 @@ func TestGoFailureReporting(t *testing.T) {
 			b, gh := failingGoBox(t, mode != "standalone", false, cmd)
 			run, key := b.ciJSON, "results"
 			if mode == "resident" {
-				if code, _, err := b.gate("standin", "install"); code != 0 {
-					t.Fatal(err)
-				}
 				b.startServices()
 				run, key = b.runJSON, "job_results"
 			}
@@ -111,9 +108,6 @@ func TestGoVetThenDirectQAAndDispatch(t *testing.T) {
 			b, gh := failingGoBox(t, false, false, "go vet .", "go test -vet=off -count=1 .")
 			run := b.ciJSON
 			if mode == "resident" {
-				if code, _, err := b.gate("standin", "install"); code != 0 {
-					t.Fatal(err)
-				}
 				b.startServices()
 				run = b.runJSON
 			}

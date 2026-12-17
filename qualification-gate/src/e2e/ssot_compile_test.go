@@ -36,9 +36,6 @@ func ssotCompileSecondHome(t *testing.T, first *envBox) *envBox {
 		}
 	}
 	second.repo = first.repo // the same commit, the same registry: only the gate home differs
-	if code, out, errOut := second.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install in the second home: %d %s%s", code, out, errOut)
-	}
 	return second
 }
 
@@ -388,80 +385,6 @@ func TestL129AGenerateThenCompileStepFailsAtTheGeneratorWhenItWritesElsewhere(t 
 	}
 	if exists(filepath.Join(bad.repo, "gen", "generated-installed.txt")) {
 		t.Fatalf("the generated file is in the commit's own folder")
-	}
-}
-
-// L131 (SSOT 18975): Cargo's package verification could compile twice. Compiler unit identities are compared across
-// the build and the package step of one workspace. `cargo package --no-verify` compiles nothing, so nothing is
-// compiled twice. Verification would build the unpacked package in Cargo's default profile, a unit identity the
-// release build never made: the gate refuses that compile, so no second set of units reaches the machine's
-// build folder (the registry crate is not compiled again in another profile).
-func TestL131PackageVerificationDoesNotCompileAgainWhatTheBuildCompiled(t *testing.T) {
-	ssotCompileNeedsCargo(t)
-	packaged := func(cmd string) (int, map[string]any, *envBox) {
-		b := registryRepo(t, [2]string{"one", "vend_a"})
-		b.writeConfig(map[string]any{
-			"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-			"workspaces": []map[string]any{{"id": "one", "dir": "one", "reads": []string{"one", ".cargo"},
-				"b":       []string{"cargo build --locked --offline --release"},
-				"package": []string{cmd}}},
-		})
-		b.commit("a build and a package step")
-		b.startServices()
-		_, reply := b.runJSON("package")
-		if reply["status"] != "queued" {
-			t.Fatalf("the request: %v", reply)
-		}
-		code, results := b.waitJobs(reply)
-		return code, results[0], b
-	}
-	logOf := func(result map[string]any, name string) string {
-		step := stepNamed(result, name)
-		if step == nil {
-			t.Fatalf("no step %s in %v", name, result["steps"])
-		}
-		raw, err := os.ReadFile(step["log"].(string))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-
-	// Good control: the build compiled vend_a and one once; packaging without verification compiles nothing.
-	code, result, b := packaged("cargo package --locked --offline --allow-dirty --no-verify")
-	if code != 0 || result["status"] != "pass" {
-		t.Fatalf("build then package --no-verify: %d %v", code, result)
-	}
-	built, archived := logOf(result, "b:1"), logOf(result, "package:1")
-	if strings.Count(built, "Compiling vend_a ") != 1 || strings.Count(built, "Compiling one ") != 1 {
-		t.Fatalf("the build did not compile vend_a and one once each:\n%s", built)
-	}
-	if strings.Contains(archived, "Compiling ") || !strings.Contains(archived, "Packaged ") {
-		t.Fatalf("packaging without verification compiled, or did not package:\n%s", archived)
-	}
-	releaseUnits := len(unitsOf(b, "vend_a"))
-
-	// Defect arm: verification is a second compile of the package, in another profile; it is refused, exactly.
-	code, result, b = packaged("cargo package --locked --offline --allow-dirty")
-	verified := stepNamed(result, "package:1")
-	if code != 1 || result["status"] != "fail" || verified["status"] != "fail" ||
-		!strings.Contains(fmt.Sprint(verified["tail"]), "compiler admission refused during this step: only the release profile is built, and this compile is in the 'debug' profile") {
-		t.Fatalf("package verification: %d %v", code, result)
-	}
-	if strings.Count(logOf(result, "b:1"), "Compiling vend_a ") != 1 {
-		t.Fatalf("the build of the verification run did not compile vend_a once")
-	}
-	var found []string // a compiled product of the refused compile: Cargo's folders alone are not one
-	_ = filepath.Walk(filepath.Join(b.buildDir(), "debug"), func(path string, info os.FileInfo, err error) error {
-		if err == nil && info.Mode().IsRegular() {
-			if name := info.Name(); !strings.HasPrefix(name, ".cargo-") && filepath.Base(filepath.Dir(path)) != "fingerprint" {
-				found = append(found, path)
-			}
-		}
-		return nil
-	})
-	if len(found) != 0 || len(unitsOf(b, "vend_a")) != releaseUnits {
-		t.Fatalf("the refused verification left a second set of units in the build folder: %v, vend_a units %d (release build alone: %d)", found, len(unitsOf(b, "vend_a")), releaseUnits)
 	}
 }
 

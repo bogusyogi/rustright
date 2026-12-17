@@ -217,54 +217,6 @@ func TestTheSharedBuildFolderIsTheGates(t *testing.T) {
 			t.Errorf("%s: %q", cmd, got)
 		}
 	}
-	target := t.TempDir()
-	lease := M{"target": target, "build_dir": buildDir()}
-	t.Setenv("CARGO_TARGET_DIR", target)
-	t.Setenv("CARGO_BUILD_BUILD_DIR", buildDir())
-	line := func(dir string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", dir} }
-	if why := offPolicy(line(filepath.Join(buildDir(), "release", "build", "x", "0123")), lease, false); why != "" {
-		t.Fatalf("a compile into the build folder was refused: %s", why)
-	}
-	if why := offPolicy(line(filepath.Join(buildDir(), "debug", "build", "x", "0123")), lease, false); why == "" {
-		t.Fatal("a debug compile into the build folder was let through")
-	}
-	if why := offPolicy(line(t.TempDir()), lease, false); why == "" {
-		t.Fatal("a compile outside both folders was let through")
-	}
-	// Gate boss, 12 December: intermediates under the target folder, a nested change or unset of either folder,
-	// and a lease with no folders on record are all refused; documentation into target/doc and a question are not.
-	if why := offPolicy(line(filepath.Join(target, "release", "build", "x-1")), lease, false); why == "" {
-		t.Fatal("an intermediate written under the target folder was let through")
-	}
-	if why := offPolicy([]string{"--out-dir", filepath.Join(target, "doc")}, lease, true); why != "" {
-		t.Fatalf("rustdoc writing the documentation was refused: %s", why)
-	}
-	if why := offPolicy([]string{"rustc", "-", "--crate-name", "doctest"}, M{}, false); why == "" {
-		t.Fatal("a compile with no output folder and no lease folders was let through")
-	}
-	if why := offPolicy([]string{"rustc", "-", "--crate-name", "doctest"}, lease, false); why != "" {
-		t.Fatalf("a doctest's compile, which names no output folder, was refused: %s", why)
-	}
-	if why := offPolicy([]string{"rustc", "--crate-name", "x", "--out-dir=" + filepath.Join(target, "release", "deps")}, lease, false); why == "" {
-		t.Fatal("--out-dir= into the target folder was let through")
-	}
-	if why := offPolicy([]string{"rustc", "--crate-name", "x", "-o", filepath.Join(target, "release", "x.exe")}, lease, false); why == "" {
-		t.Fatal("-o into the target folder was let through")
-	}
-	if why := offPolicy([]string{"rustc", "--crate-name", "x", "-o", filepath.Join(buildDir(), "release", "deps", "x.exe")}, lease, false); why != "" {
-		t.Fatalf("-o into the build folder was refused: %s", why)
-	}
-	if why := offPolicy(line(filepath.Join(buildDir(), "release", "deps")), M{"target": target}, false); why == "" {
-		t.Fatal("a lease with no build folder on record let a compile through")
-	}
-	t.Setenv("CARGO_BUILD_BUILD_DIR", filepath.Join(target, "mine"))
-	if why := offPolicy(line(filepath.Join(buildDir(), "release", "deps")), lease, false); why == "" {
-		t.Fatal("a nested script's own build folder was let through")
-	}
-	t.Setenv("CARGO_BUILD_BUILD_DIR", "")
-	if why := offPolicy(line(filepath.Join(buildDir(), "release", "deps")), lease, false); why == "" {
-		t.Fatal("a nested script that unset the build folder was let through")
-	}
 }
 
 // B2 under one lane: a job compiles alone, but tests may run beside it; it then starts only if what its workspace was

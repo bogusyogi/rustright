@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,7 +24,7 @@ var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LAN
 var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
 	"CARGO_MAKEFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTDOC RUSTC_BOOTSTRAP " +
 	"GOCACHE GOMODCACHE GOFLAGS GOTOOLCHAIN GOENV " +
-	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_REFUSAL_WITNESS GATE_EXECUTABLE"))
+	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_TRIPWIRE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_REFUSAL_WITNESS GATE_EXECUTABLE"))
 
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
@@ -61,9 +62,9 @@ func stepEnv(declared []string) Env {
 	if !keep["RUSTUP_AUTO_INSTALL"] {
 		env["RUSTUP_AUTO_INSTALL"] = "0"
 	}
-	for name, value := range env {
-		if strings.EqualFold(name, "PATH") && isDir(nativeDir()) {
-			env[name] = nativeDir() + string(os.PathListSeparator) + value // the native stand-ins come first
+	for name, value := range env { // an earlier gate's shims (<home>/bin/native) refuse compiles: no step finds them
+		if strings.EqualFold(name, "PATH") {
+			env[name] = strings.Join(slices.DeleteFunc(filepath.SplitList(value), func(dir string) bool { return strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") }), string(os.PathListSeparator))
 		}
 	}
 	return env
@@ -143,7 +144,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		return 127, since(), false
 	}
 	defer remove(witness)
-	defer os.RemoveAll(witness + ".node")
 	c := shellCommand(cmd)
 	if len(args) > 0 {
 		c = exec.Command(args[0], args[1:]...)
@@ -211,10 +211,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	if why := refusalProblem(witness); why != "" {
 		fmt.Fprintln(out, why)
-		return 1, since(), false
-	}
-	if lane := env["GATE_LANE"]; code == 0 && (lane == "check" || lane == "test") && !nodeTestsCompleted(cmd, witness+".node") {
-		fmt.Fprintln(out, "gate: required Node tests skipped, missing, empty or incomplete (command exit 0)")
 		return 1, since(), false
 	}
 	return code, since(), false

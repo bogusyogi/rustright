@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -83,32 +82,6 @@ func procStat(pid int) (string, []string) {
 	}
 	return "", nil
 }
-
-// Stand-ins on macOS take one ps snapshot per invocation, not one per ancestor.
-func procOf(pid int) (int, string) {
-	if name, fields := procStat(pid); len(fields) > 1 {
-		ppid, _ := strconv.Atoi(fields[1])
-		return ppid, name
-	}
-	row := psTable()[pid]
-	n, _ := strconv.Atoi(row[0])
-	return n, row[1]
-}
-
-var psTable = sync.OnceValue(func() map[int][2]string {
-	out, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,comm=").Output()
-	table := map[int][2]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) >= 3 {
-			pid, _ := strconv.Atoi(f[0])
-			table[pid] = [2]string{f[1], strings.Join(f[2:], " ")}
-		}
-	}
-	return table
-})
-
-// A process can only join a group in its own session.
-func inSession(root int) bool { return root > 1 && syscall.Getpgrp() == root }
 
 // Bind process numbers to their start times. An unknown start is zero.
 func started(pid int) int64 {

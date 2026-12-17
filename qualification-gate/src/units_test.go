@@ -126,36 +126,6 @@ func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
 	}
 }
 
-func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	added, ok := editConfig("", true)
-	if !ok || !strings.Contains(added, "[build]") || !strings.Contains(added, "rustc-wrapper = ") {
-		t.Fatalf("got %q", added)
-	}
-	if removed, _ := editConfig(added, false); removed != "" {
-		t.Fatalf("got %q", removed)
-	}
-	mine := "[net]\noffline = true\n"
-	both, ok := editConfig(mine, true)
-	if !ok || !strings.HasPrefix(both, mine) {
-		t.Fatalf("got %q", both)
-	}
-	if again, _ := editConfig(both, true); again != both {
-		t.Fatal("adding twice changed the text")
-	}
-	if back, _ := editConfig(both, false); strings.TrimSpace(back) != strings.TrimSpace(mine) {
-		t.Fatalf("got %q", back)
-	}
-	for _, theirs := range []string{"[build]\njobs = 4\n", "build.jobs = 4\n", "[net]\n\n  [build]\n"} {
-		if _, ok := editConfig(theirs, true); ok {
-			t.Fatalf("edited a config that has its own build section: %q", theirs)
-		}
-		if same, _ := editConfig(theirs, false); same != theirs {
-			t.Fatalf("removing changed %q", theirs)
-		}
-	}
-}
-
 func writeLog(t *testing.T, text string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "step.log")
@@ -484,59 +454,18 @@ func TestIdsComeFromGitAndAMissingPathIsAbsent(t *testing.T) {
 
 // -- the rules this gate changed ---------------------------------------------------
 
-func TestTheStandInTreatsOnlyQuestionsAsQuestions(t *testing.T) {
-	cases := []struct {
-		args    string
-		crate   string
-		compile bool
-	}{
-		{"rustc -vV", "", false},
-		{"rustc --version", "", false},
-		{"rustc --print=sysroot", "", false},
-		{"rustc --print=native-static-libs --crate-type staticlib src/lib.rs", "", true},
-		{"rustc --print link-args src/main.rs", "", true},
-		{"rustc - --crate-name ___ --print=file-names --crate-type bin", "___", false},
-		{"rustc --crate-name app --edition=2021 src/main.rs", "app", true},
-		{"rustc --crate-name app --print=file-names src/main.rs", "app", true},
-		{"rustc main.rs", "", true}, // 0.4.0 let this one through
-		{"clippy-driver rustc --crate-name app src/lib.rs", "app", true},
-	}
-	for _, c := range cases {
-		crate, compile := compileAsked(strings.Fields(c.args))
-		if crate != c.crate || compile != c.compile {
-			t.Errorf("%q: got (%q, %v), want (%q, %v)", c.args, crate, compile, c.crate, c.compile)
-		}
-	}
-}
-
-// The Dell, 11 December 2026, Rust 1.100.1: rustdoc started the stand-in as the compiler of a doctest, with no
-// compiler named first and the source on standard input. The stand-in took every such call for rustdoc's.
-func TestACallThatNamesNoToolIsRustdocsUnlessItsSourceIsStandardInput(t *testing.T) {
-	for args, want := range map[string]string{
-		"--edition=2021 --crate-type bin --error-format json -o /tmp/doctest/rust_out -": "rustc",
-		"--edition=2021 - --crate-name doctest -C opt-level=3":                           "rustc",
-		"--crate-type lib --crate-name core_types --test src/lib.rs -o target/doc":       "rustdoc",
-		"--crate-name app src/lib.rs -o target/doc --error-format=json":                  "rustdoc",
-		"-vV": "rustdoc",
-	} {
-		if got := unnamedTool(strings.Fields(args)); got != want {
-			t.Errorf("%q is %s's, not %s's", args, want, got)
-		}
-	}
-}
-
 func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	t.Setenv("RUSTFLAGS", "--cfg shell")
 	t.Setenv("MAKEFLAGS", "-j99")
 	t.Setenv("GIT_DIR", "/nowhere")
-	t.Setenv("GATE_LEASE", "abc")
+	t.Setenv("GATE_TRIPWIRE", "abc")
 	t.Setenv("CARGO_TARGET_DIR", "/nowhere/target")
 	t.Setenv("GATE_TEST_OTHER", "not declared")
 	t.Setenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", "1")
 	t.Setenv("CC", "some-compiler")
 	env := stepEnv(nil)
 	// Nothing of the caller's shell reaches a step but the machine's own variables.
-	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_LEASE", "CARGO_TARGET_DIR", "GATE_TEST_OTHER", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "CC"} {
+	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_TRIPWIRE", "CARGO_TARGET_DIR", "GATE_TEST_OTHER", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "CC"} {
 		if _, has := env[name]; has {
 			t.Errorf("%s was passed on", name)
 		}
@@ -547,12 +476,12 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	if env = stepEnv([]string{"gate_test_other"}); env["GATE_TEST_OTHER"] != "not declared" {
 		t.Error("a declared variable was dropped")
 	}
-	env = stepEnv([]string{"RUSTFLAGS", "GATE_LEASE", "CARGO_TARGET_DIR"})
+	env = stepEnv([]string{"RUSTFLAGS", "GATE_TRIPWIRE", "CARGO_TARGET_DIR"})
 	if env["RUSTFLAGS"] != "--cfg shell" {
 		t.Error("a declared variable was dropped")
 	}
-	if _, has := env["GATE_LEASE"]; has {
-		t.Error("declaring GATE_LEASE passed it on; the gate's own variables are never inherited")
+	if _, has := env["GATE_TRIPWIRE"]; has {
+		t.Error("declaring GATE_TRIPWIRE passed it on; the gate's own variables are never inherited")
 	}
 	if _, has := env["CARGO_TARGET_DIR"]; has {
 		t.Error("declaring CARGO_TARGET_DIR passed it on")
@@ -675,78 +604,6 @@ func TestABusyServiceIsNotReadAsDown(t *testing.T) {
 	}
 }
 
-// Owner ruling (10 Dec 2026): leases gate compile/sign authority only (no
-// pre-compile heuristic stop). Unexpected rebuilds are observed post-step and
-// appended to logs/cache-anomalies.jsonl without failing valid builds.
-func TestTheLeaseLifecycleAndCacheAnomalyLogging(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	name := newLease("job1")
-	bound := setLease(name, M{"id": "job1", "workspace": "ws", "commit": "abc123"}, planStep{Class: "build"})
-	if str(bound, "stage") != "build" || !reflect.DeepEqual(stringsOf(bound["ops"]), []string{"compile"}) {
-		t.Fatalf("unexpected compile lease: %v", bound)
-	}
-	endLease(name)
-	if entries, _ := os.ReadDir(p("leases")); len(entries) != 0 {
-		t.Fatalf("the lease was not removed: %v", entries)
-	}
-}
-
-// RR-3. A lease is bound to the process tree of the step it was given to,
-// to that step's stage and to one operation. Its name alone is nothing.
-func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
-	sessionFirst = false // the walk up the tree is what is held here; the session has its own test
-	defer func() { sessionFirst = true }()
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	name := newLease("job1")
-	t.Setenv("GATE_LEASE", name)
-	bound := setLease(name, M{"id": "job1", "workspace": "ws", "commit": "c"}, planStep{Class: "build"})
-	bound["root"], bound["root_started"] = os.Getpid(), strconv.FormatInt(started(os.Getpid()), 10) // this test stands for the step's command
-	_ = writeJSON(p("leases", name), bound)
-	if lease, why := liveLease("compile"); why != "" || str(lease, "stage") != "build" {
-		t.Fatalf("the step itself was refused: %s", why)
-	}
-	if _, why := liveLease("sign"); !strings.Contains(why, "not allowed to sign") {
-		t.Fatalf("a compile lease was let sign: %q", why)
-	}
-	// The same lease name held by a process outside that step's tree.
-	bound["root"] = os.Getppid() + 1000000
-	_ = writeJSON(p("leases", name), bound)
-	if _, why := liveLease("compile"); !strings.Contains(why, "process tree") {
-		t.Fatalf("a copied lease was let through: %q", why)
-	}
-	// A signing step's lease signs and does not compile. This test stands
-	// for `gate authorize`; the process that started it, for the signer.
-	bound = setLease(name, M{"id": "job1"}, planStep{Class: "package", Signs: []string{"/x", "y"}})
-	bound["root"], bound["root_started"] = os.Getppid(), strconv.FormatInt(started(os.Getppid()), 10)
-	_ = writeJSON(p("leases", name), bound)
-	if _, why := liveLease("sign"); why != "" {
-		t.Fatalf("the signing step was refused: %s", why)
-	}
-	// Anything further down the signer's tree may not sign.
-	if grand, _ := procOf(os.Getppid()); grand > 1 {
-		bound["root"], bound["root_started"] = grand, strconv.FormatInt(started(grand), 10)
-		_ = writeJSON(p("leases", name), bound)
-		if _, why := liveLease("sign"); !strings.Contains(why, "only the sealed signing program") {
-			t.Fatalf("a process the signer started was let sign: %q", why)
-		}
-		bound["root"], bound["root_started"] = os.Getppid(), strconv.FormatInt(started(os.Getppid()), 10)
-		_ = writeJSON(p("leases", name), bound)
-	}
-	if _, why := liveLease("compile"); why == "" {
-		t.Fatal("a signing step's lease was let compile")
-	}
-	endLease(name)
-	if _, why := liveLease("sign"); !strings.Contains(why, "no live lease") {
-		t.Fatalf("an ended lease was let through: %q", why)
-	}
-	// This process's parent is above it in its tree; a stranger is not.
-	if !inTree(os.Getppid()) || inTree(os.Getpid()+1000000) {
-		t.Fatal("ancestry is not read right")
-	}
-}
-
 // Ported guarantees (5 December): only the release profile is built, and an
 // owner list is used only with the owner's signature when a key is installed.
 func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
@@ -864,38 +721,6 @@ func TestAStepListLeavesOutWhatIsForAnotherSystem(t *testing.T) {
 		if _, err := parseConfig(`{"checks": [{"id": "a", "cmd": "echo"}, {"id": "c", "cmd": "echo", "systems": `+systems+`}]}`, configFile); err == nil {
 			t.Errorf("'systems': %s was taken", systems)
 		}
-	}
-}
-
-// The release-only rule on the compiler call itself, so that a script cannot get round the rule the step list is
-// held to: every intermediate goes into the machine's build folder, in the release profile.
-func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *testing.T) {
-	target, build := realPath(t.TempDir()), realPath(t.TempDir())
-	t.Setenv("CARGO_TARGET_DIR", target)
-	t.Setenv("CARGO_BUILD_BUILD_DIR", build)
-	lease := M{"target": target, "build_dir": build}
-	line := func(out string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", out} }
-	for out, wanted := range map[string]bool{
-		filepath.Join(build, "release", "deps"):                           true,
-		filepath.Join(build, "release", "build", "x-1"):                   true,
-		filepath.Join(build, "x86_64-pc-windows-msvc", "release", "deps"): true,
-		filepath.Join(build, "debug", "deps"):                             false,
-		filepath.Join(target, "release", "deps"):                          false,
-		filepath.Join(target, "x86_64-pc-windows-msvc", "debug", "deps"):  false,
-		filepath.Join(realPath(t.TempDir()), "release", "deps"):           false,
-	} {
-		_ = os.MkdirAll(out, 0o755)
-		if got := offPolicy(line(out), lease, false); (got == "") != wanted {
-			t.Errorf("%s: %q", out, got)
-		}
-	}
-	t.Setenv("CARGO_TARGET_DIR", t.TempDir()) // the step's own: not the gate's target
-	if got := offPolicy(line(filepath.Join(build, "release", "deps")), lease, false); got == "" {
-		t.Fatal("a compile whose Cargo was given its own target folder was let through")
-	}
-	t.Setenv("CARGO_TARGET_DIR", target)
-	if got := offPolicy([]string{"rustc", "-"}, lease, false); got != "" { // a doctest: no output folder of its own
-		t.Fatalf("a compile with no output folder, in the gate's folders, was refused: %q", got)
 	}
 }
 
@@ -1173,7 +998,7 @@ func TestMain(m *testing.M) {
 	}
 	// These tests may themselves run as a step of a gate (the gate builds itself through the gate): a compile a
 	// test has refused on purpose is not a refusal in that step, and its lease and lane are not these tests'.
-	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {
+	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_TRIPWIRE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {
 		_ = os.Unsetenv(name)
 	}
 	os.Exit(m.Run())
@@ -1324,59 +1149,6 @@ func TestASigningCommandIsPlainWords(t *testing.T) {
 		if got := words(cmd); strings.Join(got, "\x00") != strings.Join(want, "\x00") || (got == nil) != (want == nil) {
 			t.Errorf("words(%q) = %q, want %q", cmd, got, want)
 		}
-	}
-}
-
-// Two gate homes' stand-ins on one PATH (INSTALL step 7 with `gate ci` makes
-// one) must not take each other for the real tool: each would start the other
-// without end.
-func TestNativeStandInsOfTwoHomesDoNotCallEachOther(t *testing.T) {
-	var dirs []string
-	for _, name := range []string{"a", "b"} {
-		t.Setenv("GATE_HOME", filepath.Join(t.TempDir(), name))
-		_ = os.MkdirAll(p("bin"), 0o755)
-		if err := os.WriteFile(standinInstalled(), []byte("stand-in "+name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := installNative(); err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range []string{"rustc", "node"} {
-			if !isNativeTool(tool) || !isFile(filepath.Join(nativeDir(), tool+exeSuffix)) {
-				t.Errorf("missing required PATH guard for %s", tool)
-			}
-		}
-		dirs = append(dirs, nativeDir())
-	}
-	real := t.TempDir()
-	want := filepath.Join(real, "clang"+exeSuffix)
-	if err := os.WriteFile(want, []byte("the real one"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", strings.Join(append(dirs, real), string(os.PathListSeparator)))
-	if got := realTool("clang"); got != want {
-		t.Fatalf("the real clang is %s, not %s", got, want)
-	}
-	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
-	if got := realTool("clang"); got != "" {
-		t.Fatalf("with no real clang, %s was taken for it", got)
-	}
-}
-
-// Cargo puts a long compiler line in a response file (@file, one argument a
-// line). What is in it is held to the same rules as what is not.
-func TestTheStandInReadsResponseFiles(t *testing.T) {
-	target, build := realPath(t.TempDir()), realPath(t.TempDir())
-	t.Setenv("CARGO_TARGET_DIR", target)
-	t.Setenv("CARGO_BUILD_BUILD_DIR", build)
-	rsp := func(lines ...string) string {
-		path := filepath.Join(t.TempDir(), "args")
-		_ = os.WriteFile(path, []byte(strings.Join(lines, "\r\n")+"\n"), 0o644)
-		return "@" + path
-	}
-	debug := filepath.Join(build, "debug", "deps")
-	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}, M{"target": target, "build_dir": build}, false); !strings.Contains(got, "'debug' profile") {
-		t.Fatalf("a debug compile in a response file was let through: %q", got)
 	}
 }
 
@@ -1795,41 +1567,6 @@ func TestEveryCoreIsOnlyForAHostedRunnerOrLinuxThatIsNotWSL(t *testing.T) {
 		osRelease = c.release
 		if got := cloud(); got != c.want {
 			t.Errorf("GITHUB_ACTIONS=%q RUNNER_ENVIRONMENT=%q on %s: every core %v, want %v", c.actions, c.runner, filepath.Base(c.release), got, c.want)
-		}
-	}
-}
-
-// The Dell, 11 December 2026, pulse on Windows: Cargo handed the stand-in a long rustdoc line as one response
-// file, `@...\cargo-argfile.XXXX`. The stand-in read that first word as the program to run and failed every
-// workspace with doctests at its b stage. What the call is for is decided by what the file holds; the original
-// words are passed on, for rustc and rustdoc read the file themselves.
-func TestAResponseFileIsReadBeforeTheToolIsChosen(t *testing.T) {
-	dir := t.TempDir()
-	file := func(name, text string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return "@" + path
-	}
-	doctest := file("doctest", "--edition=2021\r\n--crate-type\r\nbin\r\n-o\r\nrust_out\r\n-\r\n") // as Windows writes it
-	rustdoc := file("rustdoc", "--crate-type\nlib\n--crate-name\nhub\n--test\nsrc/lib.rs\n")
-	probe := file("probe", "-\n--crate-name\n___\n--print=file-names\n")
-	for _, c := range []struct {
-		args           []string
-		tool           string
-		unnamed, asked bool
-	}{
-		{[]string{doctest}, "rustc", true, true},
-		{[]string{rustdoc}, "rustdoc", true, true},
-		{[]string{"--edition=2021", "-"}, "rustc", true, true},
-		{[]string{"/usr/bin/rustc", rustdoc}, "", false, true},
-		{[]string{"/usr/bin/rustc", probe}, "", false, false},               // a probe in a file is still a probe
-		{[]string{"@" + filepath.Join(dir, "gone")}, "rustdoc", true, true}, // never a program to run
-	} {
-		tool, unnamed := unnamedCall(c.args)
-		if _, asked := compileAsked(expanded(c.args)); tool != c.tool || unnamed != c.unnamed || asked != c.asked {
-			t.Errorf("%v: (%q, %v, compile %v), want (%q, %v, compile %v)", c.args, tool, unnamed, asked, c.tool, c.unnamed, c.asked)
 		}
 	}
 }

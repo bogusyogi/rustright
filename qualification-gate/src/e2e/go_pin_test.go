@@ -27,9 +27,6 @@ func TestClassAGoPin(t *testing.T) {
 		b.commit("pin " + v)
 	}
 	pin(strings.TrimSpace(string(version)))
-	if code, out, stderr := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("isolated stand-ins: %s %s", out, stderr)
-	}
 	b.startServices()
 	for run := 0; run < 2; run++ {
 		code, reply := b.runJSON("check")

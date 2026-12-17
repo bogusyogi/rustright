@@ -66,63 +66,6 @@ func ssot2AnnexBRun(b *envBox, dir, program string, args ...string) (int, string
 	return c.ProcessState.ExitCode(), out.String(), errOut.String()
 }
 
-// LR19N-1 (AN04): the installed probe's version query was classed as a workload. A version query of the gate, of the
-// compiler stand-in and of a second gate build (the PATH ambiguity: two gates on one machine) is answered at once
-// while the compile lane is held: it queues no job, leaves no request, writes no ledger event and takes no lease.
-// The control is a real compile asked of the same stand-in outside a lease, which is refused and logged.
-func TestAnnexLR19N1AVersionQueryIsNeverAWorkloadAndTakesNoLane(t *testing.T) {
-	requireCargo(t)
-	b := newBox(t)
-	seedToyRepo(b)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
-	b.env["GATE_TEST_SLEEP"] = "60"
-	b.startServices()
-	_, reply := b.runJSON("b")
-	ids := jobIDs(reply)
-	if len(ids) != 2 {
-		t.Fatalf("the request that holds the lane: %v", reply)
-	}
-	laneState(t, b, "running", ids[0])
-	before := ssot2AnnexBFootprint(t, b)
-	for _, args := range [][]string{{"version"}, {"--version"}, {"-V"}} {
-		code, out, errOut := b.gate(args...)
-		if code != 0 || !strings.HasPrefix(out, "simple-gate ") || errOut != "" {
-			t.Fatalf("gate %v while the lane is held: %d %q %q", args, code, out, errOut)
-		}
-	}
-	b.bin = gateAltBin // a second gate on the machine answers for itself, not as the service
-	if code, out, errOut := b.gate("version"); code != 0 || !strings.HasPrefix(out, "simple-gate 9.9.9 ") {
-		t.Fatalf("the other gate build's version query: %d %q %q", code, out, errOut)
-	}
-	b.bin = gateBin
-	wrapper := filepath.Join(b.home, "bin", "gate-rustc"+exeExt)
-	for _, args := range [][]string{{"rustc", "-vV"}, {"rustc", "--version"}, {"rustc", "--print", "sysroot"}, {"rustc", "--crate-name", "___", "--print=sysroot"}} {
-		if code, out, errOut := ssot2AnnexBRun(b, b.repo, wrapper, args...); code != 0 || !strings.Contains(out, "rustc") && len(strings.TrimSpace(out)) == 0 {
-			t.Fatalf("the compiler stand-in asked %v outside a lease: %d %q %q", args, code, out, errOut)
-		}
-	}
-	if after := ssot2AnnexBFootprint(t, b); after != before {
-		t.Fatalf("version queries left something behind:\nbefore %s\nafter  %s", before, after)
-	}
-	if res := jobResult(b, ids[0]); res != nil {
-		t.Fatalf("the job that holds the lane ended while the queries were answered: %v", res)
-	}
-	if raw, _ := os.ReadFile(filepath.Join(b.home, "logs", "refused.log")); len(raw) != 0 {
-		t.Fatalf("a version query was refused as a compile: %q", raw)
-	}
-	// the control: a compile of a crate, outside a lease, is refused and written down
-	code, _, errOut := ssot2AnnexBRun(b, b.repo, wrapper, "rustc", "--crate-name", "foo", "x.rs")
-	raw, _ := os.ReadFile(filepath.Join(b.home, "logs", "refused.log"))
-	if code != 1 || !strings.Contains(errOut, "only allowed inside the gate") || !strings.Contains(string(raw), "crate=foo") {
-		t.Fatalf("a compile outside a lease: %d %q refused.log %q", code, errOut, raw)
-	}
-	for _, id := range ids {
-		b.gate("cancel", id)
-	}
-}
-
 // LR19N-1 / LR19N-2 (AN04): a unique broker label entered the row cache keys and 31 rows missed. The engine takes no
 // label from the caller (the request id is generated), so a label option is refused; and a label in the
 // environment, a restarted service and broker, and an unrelated request id change nothing: the same commit again is
@@ -233,9 +176,6 @@ func ssot2AnnexBWorkspace(t *testing.T, ghost bool) *standinBox {
 	t.Helper()
 	requireCargo(t)
 	b := newBox(t)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	b.write("Cargo.toml", "[workspace]\nmembers = [\"base\", \"mid\", \"top\", \"lone\"]\nresolver = \"2\"\n")
 	crate := func(name, body, deps, extra string) {
 		b.write(name+"/Cargo.toml", "[package]\nname = \""+name+"\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"+extra+"\n[dependencies]\n"+deps)

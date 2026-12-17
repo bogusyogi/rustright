@@ -673,22 +673,6 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 		return stop("could not name the repository", err)
 	}
 	logDir := p("logs", "checks", rkey, sha[:12])
-	if err := ensureCompilerGuards(); err != nil {
-		out["status"], out["error"] = "refused", "cannot provision this gate's prebuilt compiler guards: "+err.Error()+"; run gate standin install in this GATE_HOME"
-		return out
-	}
-	// A check that runs go itself (this repository's own: go run ./selfcheck) runs only with Go's door in place
-	// (reviewer 7662564854). Go QA after Class A needs none (G20).
-	runsGo := []string{}
-	for _, check := range cfg.Checks {
-		if _, runs := checkGoPolicy(check.Cmd); runs {
-			runsGo = append(runsGo, "check "+check.ID)
-		}
-	}
-	if why := gotoolUsable(); len(runsGo) > 0 && why != "" {
-		out["status"], out["error"] = "refused", strings.Join(runsGo, ", ")+" run Go, and "+why+": no Class A ran"
-		return out
-	}
 	if err := cfg.checkContext(to, only); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}

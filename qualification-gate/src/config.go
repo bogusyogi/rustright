@@ -34,6 +34,8 @@ var (
 
 var words = command.Words
 
+var isSHA256 = regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString
+
 func stageIndex(name string) int { return slices.Index(stages, name) }
 
 type Step struct {
@@ -328,7 +330,7 @@ func parseSteps(raw any, where string, problems *[]string) []Step {
 				m, _ := pin.(map[string]any)
 				program, _ := m["program"].(string)
 				sum, _ := m["sha256"].(string)
-				if !strings.HasSuffix(where, ".package") || n > 1 || !filepath.IsAbs(program) || len(sum) != 64 || !isLeaseName(sum[:32]) || !isLeaseName(sum[32:]) {
+				if !strings.HasSuffix(where, ".package") || n > 1 || !filepath.IsAbs(program) || !isSHA256(sum) {
 					*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is a package step's {\"program\": absolute path, \"sha256\": its digest}, or two: an interpreter, then its script", where, i))
 				} else if w == nil || len(w) <= n || w[n] != program {
 					*problems = append(*problems, fmt.Sprintf("%s[%d]: a step that signs is run without a shell: plain words, \"double quotes\" around a word with spaces, and the programs 'signs' pins as its first words, in order", where, i))
@@ -620,7 +622,8 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 			guarded[name] = value
 		}
 	}
-	guarded = guarded.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint", "RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled())
+	guarded = guarded.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint")
+	guarded = tripwireEnv(guarded)
 	// A fingerprint is a version question, never permission to compile while planning preflight.
 	// Preserve a refusal even when a shell script ignores its child's failure.
 	guarded, witness, err := refusalWitness(guarded)
@@ -744,11 +747,11 @@ func (c *Config) contextFor(dir, kind string) Context {
 	return ctx
 }
 
-// goIdentity is the go a step runs (its pin, what it says it is and where it lives) and Go's door, gate-gotool,
-// by content: what a pass that ran Go holds for. The caller holds ctxMu.
+// goIdentity is the go a step runs (its pin, what it says it is and where it lives): what a pass that ran Go holds
+// for. The caller holds ctxMu.
 func (c *Config) goIdentity(pin, where string, env []string) []string {
 	return []string{pin, c.fingerprint(exec.Command("go", "env", "GOVERSION", "GOROOT"), where,
-		append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")), fileDigest(gotoolInstalled())}
+		append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off"))}
 }
 
 // contextOfCheck is a check's context: a check that runs go or gofmt holds for that go and Go's door too, as a Go

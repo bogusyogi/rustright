@@ -312,4 +312,7 @@ func auditReview(base, src, repo, sha string, ws *Workspace, step planStep, want
 	return found
 }
 
-func auditAlerts() (int, []string) { return lastLines(p("logs", "cache-alerts.log"), 5) }
+func auditAlerts() (int, []string) {
+	lines := splitLines(strings.ToValidUTF8(readText(p("logs", "cache-alerts.log")), "�"))
+	return len(lines), lastN(lines, 5)
+}

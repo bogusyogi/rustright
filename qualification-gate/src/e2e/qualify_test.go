@@ -377,9 +377,6 @@ func TestSampleQualifiesColdThenTheSameAgainThenSixEdits(t *testing.T) {
 	}
 	b.write("gate.json", string(steps)) // the sample's steps are its commit's gate.json
 	b.env["RUSTDOCFLAGS"] = "-D warnings"
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	q := &qualification{t: t, b: b, g: readSampleGraph(t, sample), known: set{}, commit: b.commit("the sample")}
 
 	code, reply := q.request()

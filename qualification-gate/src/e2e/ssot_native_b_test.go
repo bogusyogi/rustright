@@ -31,9 +31,6 @@ func ssotNativeBInstall(t *testing.T, b *envBox) {
 	if _, err := exec.LookPath("rustdoc"); err != nil {
 		t.Fatalf("rustdoc is needed to compile a real documentation target: %v", err)
 	}
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	b.write("small.rs", "/// one\npub fn one() -> u32 {\n    1\n}\n")
 }
 
@@ -87,54 +84,6 @@ func ssotNativeBResponseFile(b *envBox, outDir string) {
 	b.write("args.rsp", args.String())
 }
 
-// L149: Cargo hands a long rustdoc line over as one response file, and the stand-in took its first word for the
-// program to run (the Dell, 11 December), then, once it read the file, passed on what it never looked at. What a
-// response file holds is held to the same rules as the same words on the command line: a documentation folder under
-// the gate's target is let through, and a profile the gate never builds, or a folder outside both, is refused.
-func TestL149AResponseFileIsHeldToTheRulesOfTheLineItStandsFor(t *testing.T) {
-	b := newBox(t)
-	ssotNativeBInstall(t, b)
-	call := ssotNativeBRustdoc() + " @args.rsp"
-	b.write("args.rsp", "--version\n")
-	ssotNativeBConfig(b, stepCmd("pass"))
-	b.commit("a first step, to learn the gate's target folder")
-	b.startServices()
-	code, first := ssotNativeBAttempt(t, b)
-	target, _ := first["target"].(string)
-	if code != 0 || first["status"] != "pass" || target == "" {
-		t.Fatalf("the first job: %d %v", code, first)
-	}
-
-	// Good control: the same call, its words in a response file, into the documentation folder of the target.
-	made := filepath.Join(target, "doc", "made")
-	ssotNativeBResponseFile(b, made)
-	ssotNativeBConfig(b, call)
-	b.commit("a response file that documents into the target")
-	code, ok := ssotNativeBAttempt(t, b)
-	if code != 0 || ok["status"] != "pass" {
-		t.Fatalf("a response file naming a folder the gate allows: %d %v\n%s", code, ok["status"], ssotNativeBLastTail(ok))
-	}
-	if !exists(filepath.Join(made, "small", "index.html")) {
-		t.Fatalf("the real rustdoc did not run on the response file's words: nothing under %s", made)
-	}
-
-	// Defect arms: the same file, the same call, one fault each.
-	for _, arm := range []struct{ name, out, said string }{
-		{"a profile the gate never builds", filepath.Join(target, "debug", "deps"), "only the release profile is built, and this compile is in the 'debug' profile"},
-		{"a folder outside the gate's", filepath.Join(b.tmp, "elsewhere", "doc"), "this documentation is written outside the gate's target and build folders"},
-	} {
-		ssotNativeBResponseFile(b, arm.out)
-		b.commit("a response file naming " + arm.name)
-		code, bad := ssotNativeBAttempt(t, b)
-		if code != 1 || bad["status"] != "fail" || !strings.Contains(ssotNativeBLastTail(bad), "gate: refused: "+arm.said) {
-			t.Fatalf("%s: %d %v\n%s", arm.name, code, bad["status"], ssotNativeBLastTail(bad))
-		}
-		if exists(arm.out) {
-			t.Fatalf("%s: the call was passed on and wrote %s", arm.name, arm.out)
-		}
-	}
-}
-
 // L166: a refusal fixture is a catch only for the rule it was written for. A Class A check that asks for a compile is
 // refused with the compile rule in the check lane, a check that starts with a program the machine lacks is turned away
 // before it runs, with that, and a check that compiles nothing passes: the three are told apart by what each says.
@@ -178,15 +127,8 @@ func TestL166AClassACompileRefusalIsToldApartFromAMissingProgram(t *testing.T) {
 	failed := failedChecks(reply)
 	tail, _ := failed["compiles"]["tail"].(string)
 	if code != 1 || reply["status"] != "class-a-failed" || len(failed) != 1 ||
-		!strings.Contains(tail, "this step tried to compile Rust. Class A checks and setup steps must not compile") {
+		!strings.Contains(tail, "preflight compiles no Rust") {
 		t.Fatalf("a Class A check that compiles: %d %v %v", code, reply["status"], failed)
-	}
-	var refused []string
-	if raw, err := os.ReadFile(filepath.Join(b.home, "logs", "refused.log")); err == nil {
-		refused = strings.Split(strings.TrimSpace(string(raw)), "\n")
-	}
-	if len(refused) != 1 || !strings.Contains(refused[0], "crate=core_lib") || !strings.Contains(refused[0], "lane=check") {
-		t.Fatalf("the refusal was not recorded for the check lane: %q", refused)
 	}
 
 	// The wrong prerequisite: the same kind of check, which starts with a program that is not installed.
@@ -197,9 +139,6 @@ func TestL166AClassACompileRefusalIsToldApartFromAMissingProgram(t *testing.T) {
 	if code != 2 || reply["status"] != "error" || strings.Contains(said, "must not compile") ||
 		!strings.Contains(said, "programs the steps need are not on this machine: rk-ssot-no-such-pnpm") {
 		t.Fatalf("a check with a missing program: %d %v", code, reply)
-	}
-	if raw, _ := os.ReadFile(filepath.Join(b.home, "logs", "refused.log")); strings.Count(string(raw), "\n") != 1 {
-		t.Fatalf("a missing program was recorded as a refused compile: %q", raw)
 	}
 }
 
@@ -270,9 +209,6 @@ func TestL171AWebBuildRunsMakesItsOutputAndItsFailureReachesTheLauncher(t *testi
 		t.Fatalf("node is needed to run a real web build: %v", err)
 	}
 	b := newBox(t)
-	if code, out, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	b.write("web/input.txt", "frontend one\n")
 	b.write("web/build.mjs", `import fs from "node:fs";
 import path from "node:path";

@@ -130,8 +130,8 @@ printf 'GO|%s|%s|%s|%s|%s\n' "$GATE_LANE" "$GOTOOLCHAIN" "$GOWORK" "$GATE_LEASE"
 		t.Fatal(err)
 	}
 	calls := string(rawCalls)
-	if !strings.Contains(calls, "CARGO|fetch||"+standinInstalled()+"|fetch --locked --manifest-path ") {
-		t.Fatalf("cargo call missing --locked, fetch lane, empty lease, or stand-in wrapper:\n%s", calls)
+	if !strings.Contains(calls, "CARGO|fetch|||fetch --locked --manifest-path ") {
+		t.Fatalf("cargo call missing --locked, fetch lane, an empty rustc wrapper:\n%s", calls)
 	}
 	if !strings.Contains(calls, "GO|fetch|local|off||mod download") {
 		t.Fatalf("go call missing expected env or mod download:\n%s", calls)
@@ -360,10 +360,10 @@ func TestLockCargoWorkspaceAndServiceRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := string(rawCalls)
-	if !strings.Contains(calls, "LOCK|lock||"+standinInstalled()+"|update --workspace --manifest-path ") || !strings.Contains(calls, " --offline") {
+	if !strings.Contains(calls, "LOCK|lock|||update --workspace --manifest-path ") || !strings.Contains(calls, " --offline") {
 		t.Fatalf("missing expected update --workspace --offline call:\n%s", calls)
 	}
-	if !strings.Contains(calls, "LOCK|lock||"+standinInstalled()+"|generate-lockfile --manifest-path ") {
+	if !strings.Contains(calls, "LOCK|lock|||generate-lockfile --manifest-path ") {
 		t.Fatalf("missing expected generate-lockfile call for absent Cargo.lock:\n%s", calls)
 	}
 	if badCode, _ := captureLockJSON(t, repo, "--workspace", "nope"); badCode != exitUsage {

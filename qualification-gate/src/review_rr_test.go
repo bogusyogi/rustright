@@ -257,7 +257,7 @@ func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir()) // a home of the test's own: no stand-in installed in it
 	ensureHome()
 	env := Env{}.with(goEnv("4")...)
-	if env["GOFLAGS"] != "-p=4 -parallel=4 -toolexec="+gotoolInstalled() || env["GOTOOLCHAIN"] != "local" || env["GOCACHE"] != p("go-build") || env["GOMODCACHE"] != p("go-mod") {
+	if env["GOFLAGS"] != "-p=4 -parallel=4" || env["GOTOOLCHAIN"] != "local" || env["GOCACHE"] != p("go-build") || env["GOMODCACHE"] != p("go-mod") {
 		t.Fatalf("the Go environment the gate gives with no stand-in: %v", env)
 	}
 	for _, name := range []string{"GOCACHE", "GOMODCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOENV"} {
@@ -301,107 +301,6 @@ func leaseFor(t *testing.T, kind string) {
 	if err := writeJSON(p("leases", name), M{"job": "t", "stage": kind, "ops": []string{kind}, "root": root,
 		"root_started": strconv.FormatInt(started(root), 10)}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Go's one door (gate-gotool, -toolexec), Gate boss 13 December: a compile or link is let through under a running
-// step's compile lease. Preflight's check lease, no lease, a stale lease, or a foreign process's lease permit
-// only version questions and tools that do not build. The lane variable proves nothing.
-func TestGoToolsCompileAndLinkOnlyUnderALease(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_LANE", "check") // claimed by every case: it is not proof of Class A
-	ensureHome()
-	tool := func(name string) string { return filepath.Join(t.TempDir(), name) } // never there: let through fails at exec
-	refusals := func() int {
-		raw, _ := os.ReadFile(p("logs", "refused.log"))
-		return strings.Count(string(raw), "without a lease")
-	}
-	for _, c := range []struct {
-		lease, tool string
-		args        []string
-		refused     bool
-	}{
-		{"", "link", []string{"-o", "selfcheck.exe"}, true},
-		{"", "compile", []string{"-p", "main"}, true},
-		{"", "compile", []string{"-V=full"}, false},
-		{"", "vet", []string{"cfg.json"}, false},
-		{"check", "compile", []string{"-p", "main"}, true},
-		{"check", "link", []string{"-o", "selfcheck.exe"}, true}, // even a helper must be prebuilt
-		{"check", "link", []string{"-o", "pkg.test.exe"}, true},  // a test binary: never under a check lease
-		{"stale", "compile", []string{"-p", "main"}, true},
-		{"foreign", "compile", []string{"-p", "main"}, true}, // a copied lease name, outside the check's tree
-		{"foreign", "link", []string{"-o", "selfcheck.exe"}, true},
-		{"compile", "link", []string{"-o", "x"}, false}, // a build step's lease
-	} {
-		leaseFor(t, c.lease)
-		before := refusals()
-		gotoolMain(append([]string{tool(c.tool)}, c.args...))
-		if got := refusals() > before; got != c.refused {
-			t.Errorf("go %s %v with lease %q: refused %v, want %v", c.tool, c.args, c.lease, got, c.refused)
-		}
-	}
-}
-
-// Reviewer 7660580379: a Go workspace's job starts only with Go's door in place. Missing, or on a path GOFLAGS
-// cannot carry, the job is refused before anything runs; installed, GOFLAGS names it and the pinned toolchain is
-// asked, within the request's time and never after it.
-func TestAGoJobStartsOnlyWithGosStandInInPlace(t *testing.T) {
-	ws := &Workspace{ID: "w", Kind: "go", Toolchain: "go1.0.0"} // no machine has it: the question is reached, and fails
-	for _, c := range []struct {
-		home, want string
-		install    bool
-		left       float64
-	}{
-		{t.TempDir(), "this machine's go is", false, 60}, // G20: Go QA needs no stand-in, only the pinned go
-		{t.TempDir(), "this machine's go is", true, 60},
-		{t.TempDir(), "deadline has passed", true, 0},
-	} {
-		t.Setenv("GATE_HOME", c.home)
-		ensureHome()
-		if c.install {
-			_ = os.MkdirAll(filepath.Dir(gotoolInstalled()), 0o755)
-			_ = os.WriteFile(gotoolInstalled(), []byte("stand-in"), 0o755)
-		}
-		env := Env{"PATH": os.Getenv("PATH")}.with(goEnv("2")...)
-		if named := strings.Contains(env["GOFLAGS"], "-toolexec="); !named {
-			t.Errorf("%s: GOFLAGS names the stand-in %v, usable %q", c.home, named, gotoolUsable())
-		}
-		if why := goReady(ws, c.home, env, c.left); !strings.Contains(why, c.want) {
-			t.Errorf("%s (installed %v, %v s left): %q, want %q", c.home, c.install, c.left, why, c.want)
-		}
-	}
-}
-
-// The owner's four-route contract supersedes the earlier checker-compilation exception:
-// preflight starts prebuilt checks and never compiles or links even a helper program.
-func TestAClassACheckRunsGoProgramsButBuildsAndTestsNothing(t *testing.T) {
-	for cmd, refused := range map[string]bool{"go run -buildvcs=false ./selfcheck": false, "go vet ./...": false, "gofmt -l .": false,
-		"go test ./...": true, "go -C sub build ./cmd": true, "x=1 go install ./...": true, "go vet ./... && go test ./pkg": true,
-		"go clean -cache": true, "cargo clippy --all-targets": false} {
-		if why, _ := checkGoPolicy(cmd); (why != "") != refused {
-			t.Errorf("check %q: refused %v (%q), want %v", cmd, why != "", why, refused)
-		}
-	}
-	for cmd, runs := range map[string]bool{"go run -buildvcs=false ./selfcheck": true, "gofmt -l .": true, "X=1 go vet ./...": true,
-		"cargo fmt --check": false, "echo go": false, "node lint.mjs && go vet ./...": true} { // reviewer 7662564854: the root gate.json's check
-		if _, got := checkGoPolicy(cmd); got != runs {
-			t.Errorf("check %q runs Go %v, want %v", cmd, got, runs)
-		}
-	}
-	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GATE_LANE", "check")
-	ensureHome()
-	leaseFor(t, "check") // as Class A runs a check: its own lease, bound to its tree
-	missing := filepath.Join(t.TempDir(), "link")
-	refused := func() bool {
-		raw, _ := os.ReadFile(p("logs", "refused.log"))
-		return strings.Contains(string(raw), "without a lease")
-	}
-	for _, output := range []string{"$WORK/b001/exe/selfcheck.exe", "$WORK/b001/pkg.test.exe"} {
-		remove(p("logs", "refused.log"))
-		if code := gotoolMain([]string{missing, "-o", output, "a.o"}); code != 1 || !refused() {
-			t.Fatalf("preflight linked %s without compile authority: exit %d", output, code)
-		}
 	}
 }
 
@@ -453,26 +352,6 @@ func TestAProducerIsPendingOnlyWhileQueuedOrRunning(t *testing.T) {
 	writeJSON(p("state", "running", "run.json"), M{})
 	if !jobPending("r", "qa-hosts", "c") {
 		t.Fatal("a running job of the producer was not taken as pending")
-	}
-}
-
-// The independent Oracle on e1191cce: a lease names its process by id and start, so an id given again to another
-// process once the step's ended is refused; a Go workspace's pass is keyed on the go and the stand-in it ran with,
-// so a cached one never answers for another; an input is one stored file, never a folder read as "not stored".
-func TestALeaseNamesItsProcessByStartAndGoByIdentity(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	name := randomHex(16)
-	t.Setenv("GATE_LEASE", name)
-	_ = writeJSON(p("leases", name), M{"job": "t", "stage": "check", "ops": []string{"check"}, "root": os.Getpid(), "root_started": "1"})
-	if _, why := liveLease("check"); !inSession(os.Getpid()) && !strings.Contains(why, "has ended") {
-		t.Fatalf("a lease whose process ended was taken by the process given its id: %q", why)
-	}
-	config, pipeline := readText("config.go"), readText("pipeline.go")
-	if !strings.Contains(config, `ctx.Go = c.goIdentity(ws.Toolchain, where, env)`) || !strings.Contains(config, `fileDigest(gotoolInstalled())`) {
-		t.Error("a Go workspace's key lost the go or the stand-in it ran with")
-	}
-	if !strings.Contains(pipeline, `is a folder or a link: an input is one file`) {
-		t.Error("a folder input is no longer refused as one")
 	}
 }
 
@@ -573,12 +452,6 @@ func TestGoQAIsPlainGoTestRunDirectlyAfterClassA(t *testing.T) {
 		return &Workspace{ID: id, Dir: "qa", Kind: "go", Toolchain: strings.TrimSpace(string(version)), Tests: []Step{{Cmd: "go test -count=1 " + pkg}}, Inputs: inputs}
 	}
 	cfg := &Config{Workspaces: []Workspace{{ID: "hosts", Dir: "hosts", B: []Step{{Cmd: "x", Outputs: []string{"host"}}}}}}
-	if refused := goQA(r.dir, sha, cfg, "rk", []*Workspace{ws("ok", "./pass")}, now()+300, nil); len(refused) != 1 || !strings.Contains(str(refused[0], "reason"), "gate standin install") {
-		t.Fatalf("Go QA without compiler guards was not refused: %v", refused)
-	}
-	if _, err := standinInstall(""); err != nil {
-		t.Fatal(err)
-	}
 	got := goQA(r.dir, sha, cfg, "rk", []*Workspace{ws("ok", "./pass"), ws("bad", "./fail"), ws("needs", "./pass", WorkspaceInput{"hosts", "host"})}, now()+300, nil)
 	if len(got) != 3 || got[0]["status"] != "pass" || got[1]["status"] != "fail" || got[2]["status"] != "fail" ||
 		!strings.Contains(fmt.Sprint(got[2]["reason"]), "has not passed and been stored") {

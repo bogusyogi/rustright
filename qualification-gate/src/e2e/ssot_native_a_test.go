@@ -12,68 +12,6 @@ import (
 	"testing"
 )
 
-// L57: a clippy command that is refused must leave the invocation and the reason where the person can read them,
-// and a supported clippy command runs without building the program.
-func TestL57ARefusedClippyKeepsItsInvocationAndReason(t *testing.T) {
-	s := newStandinBox(t)
-	const supported = "cargo clippy --workspace --all-targets --locked --release -- -D warnings"
-	const unsupported = "cargo clippy --workspace --all-targets --locked -- -D warnings"
-	// good control: the supported form runs real clippy, keeps its invocation, and builds no program
-	s.ws()["b"] = []any{supported}
-	s.ws()["build"] = []any{"cargo build --workspace --locked --release"}
-	s.recommit("a supported clippy")
-	s.startServices()
-	code, result := s.attempt(t, "b")
-	step := stepNamed(result, "b:1")
-	logPath, ok := step["log"].(string)
-	if !ok {
-		t.Fatalf("missing supported clippy log (exit %d), result %v", code, result)
-	}
-	log, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 || result["status"] != "pass" || step["status"] != "pass" || !strings.HasPrefix(string(log), "$ "+supported+"\n") ||
-		cacheOf(t, result, "b:1")["compiled"].(float64) < 1 {
-		t.Fatalf("the supported clippy command: %d %v\n%s", code, step, log)
-	}
-	if exists(filepath.Join(result["target"].(string), "release", "app"+exeExt)) {
-		t.Fatal("a clippy step built the program")
-	}
-	// defect arm 1: the unsupported form is refused before anything runs, naming the command and the reason
-	s.ws()["b"] = []any{unsupported}
-	s.recommit("clippy without --release")
-	code, reply := s.runJSON("b")
-	problems, _ := reply["problems"].([]any)
-	want := `workspace "main": only the release profile is built: add --release: "` + unsupported + `"`
-	if code != 2 || reply["status"] != "bad-config" || len(problems) != 1 || problems[0] != want || len(reply["jobs"].([]any)) != 0 {
-		t.Fatalf("an unsupported clippy command: %d %v", code, reply)
-	}
-	hcode, out, _ := s.gate("run", "--to", "b")
-	if hcode != 2 || !strings.Contains(out, "refused: the step list has problems:\n  "+want) {
-		t.Fatalf("the refusal said to a person: %d\n%s", hcode, out)
-	}
-	// defect arm 2: the same command run by a script is refused at the compiler, and the step's log keeps both
-	script := stepCmd("run", "cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings")
-	s.ws()["b"] = []any{script}
-	s.recommit("clippy in a script")
-	code, result = s.attempt(t, "b")
-	step = stepNamed(result, "b:1")
-	logPath, ok = step["log"].(string)
-	if !ok {
-		t.Fatalf("missing refused clippy log (exit %d), result %v", code, result)
-	}
-	log, err = os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 1 || step["status"] != "fail" || !strings.HasPrefix(string(log), "$ "+script+"\n") ||
-		!strings.Contains(string(log), "gate: refused: only the release profile is built, and this compile is in the 'debug' profile") ||
-		!strings.Contains(step["tail"].(string), "only the release profile is built") {
-		t.Fatalf("a refused clippy in a script: %d %v\n%s", code, step, log)
-	}
-}
-
 // L59 and L48: a step list names its systems; this host runs its own steps and tests and leaves out another
 // system's, and a list that names no real system is refused.
 func TestL59L48TheHostRunsItsOwnStepsAndTestsAndLeavesOutAnotherSystems(t *testing.T) {

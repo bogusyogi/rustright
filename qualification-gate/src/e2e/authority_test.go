@@ -1,18 +1,15 @@
 package e2e_test
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
-	"time"
 )
 
 // From acceptance/test_fixes.py (CallerBoundAuthority), ported 11 December 2026. RR-3: the gate allows an
@@ -112,36 +109,6 @@ func reasonOf(answer map[string]any) string {
 	return reason
 }
 
-func TestAuthorityEachStepMayDoItsOwnOperationAndNoOther(t *testing.T) {
-	a := asks(t, "", "")
-	a.b.startServices()
-	reply, results := a.packaged(t)
-	if results[0]["status"] != "pass" {
-		t.Fatalf("the job: %v", results)
-	}
-	got := a.answered(t)
-	if len(got) != 4 {
-		t.Fatalf("four askers, %d answers: %v", len(got), got)
-	}
-	compile, signInBuild, signInPackage, signByItsChild := got[0], got[1], got[2], got[3]
-	told := compile["answer"].(map[string]any)
-	if compile["code"].(float64) != 0 || told["stage"] != "b" || told["workspace"] != "ws1" || told["commit"] != a.sha || told["job"] != jobIDs(reply)[0] {
-		t.Fatalf("the b step asked to compile: %v", compile)
-	}
-	// code run by a build step, as a build script would be, is refused signing
-	if signInBuild["code"].(float64) != 1 || !strings.Contains(reasonOf(signInBuild), "not allowed to sign") {
-		t.Fatalf("the build step asked to sign: %v", signInBuild)
-	}
-	// the sealed signing program, run by the step that names it, may sign
-	if signInPackage["code"].(float64) != 0 || signInPackage["answer"].(map[string]any)["stage"] != "package" {
-		t.Fatalf("the sealed signing program asked to sign: %v", signInPackage)
-	}
-	// and the repository's code it starts, inside the same authorised step, may not
-	if signByItsChild["code"].(float64) != 1 || !strings.Contains(reasonOf(signByItsChild), "only the sealed signing program") {
-		t.Fatalf("what the signing program started asked to sign: %v", signByItsChild)
-	}
-}
-
 func problemsOf(reply map[string]any) (out []string) {
 	for _, p := range reply["problems"].([]any) {
 		out = append(out, p.(string))
@@ -162,68 +129,6 @@ func TestAuthorityASigningStepIsPlainWordsNamingTheSealedProgram(t *testing.T) {
 		_, reply := a.b.runJSON("package", "--workspace", "ws1")
 		if reply["status"] != "bad-config" || !strings.Contains(strings.Join(problemsOf(reply), " "), "run without a shell") {
 			t.Fatalf("%s\nwas taken as a signing step: %v", cmd, reply)
-		}
-	}
-}
-
-func TestAuthorityALeaseCopiedOutOfARunningStepIsRefused(t *testing.T) {
-	a := asks(t, "", "")
-	a.ws()["b"] = []any{stepCmd("sleep", "4")}
-	a.commit("a step that runs a while")
-	b := a.b
-	b.startServices()
-	_, reply := b.runJSON("b", "--workspace", "ws1")
-	var lease string
-	waitFor(t, "a lease bound to its step", func() bool {
-		entries, _ := os.ReadDir(filepath.Join(b.home, "leases"))
-		for _, e := range entries {
-			var l map[string]any
-			raw, _ := os.ReadFile(filepath.Join(b.home, "leases", e.Name()))
-			if !strings.Contains(e.Name(), ".") && json.Unmarshal(raw, &l) == nil && l["root"] != nil {
-				lease = e.Name()
-				return true
-			}
-		}
-		return false
-	})
-	withLease := func(program string, args ...string) (int, string, string) {
-		c := exec.Command(program, args...)
-		c.Env, c.Dir = append(b.envList(), "GATE_LEASE="+lease), b.repo
-		var out, errOut bytes.Buffer
-		c.Stdout, c.Stderr = &out, &errOut
-		_ = c.Run()
-		return c.ProcessState.ExitCode(), out.String(), errOut.String()
-	}
-	why := func(out string) string {
-		var answer map[string]any
-		_ = json.Unmarshal([]byte(out), &answer)
-		reason, _ := answer["reason"].(string)
-		return reason
-	}
-	for _, op := range []string{"compile", "sign"} {
-		if code, out, _ := withLease(b.bin, "authorize", "--operation", op); code != 1 || !strings.Contains(why(out), "process tree") {
-			t.Fatalf("a stolen lease asked to %s: %d %s", op, code, out)
-		}
-	}
-	// the stand-in refuses a compile with the same stolen lease
-	standin := filepath.Join(b.tmp, "gate-rustc"+exeExt) // the gate, under the stand-in's name
-	raw, err := os.ReadFile(b.bin)
-	if err != nil || os.WriteFile(standin, raw, 0o755) != nil {
-		t.Fatalf("copying the gate: %v", err)
-	}
-	if code, out, errOut := withLease(standin, testStepBin, "--crate-name", "x", "x.rs"); code == 0 || !strings.Contains(errOut, "only allowed inside the gate") {
-		t.Fatalf("the stand-in with a stolen lease: %d %s%s", code, out, errOut)
-	}
-	if _, results := b.waitJobs(reply); results[0]["status"] != "pass" {
-		t.Fatalf("the job: %v", results)
-	}
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) { // and once the step has ended
-		_, out, _ := withLease(b.bin, "authorize", "--operation", "compile")
-		if strings.Contains(why(out), "no live lease") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the lease of a step that has ended: %s", out)
 		}
 	}
 }

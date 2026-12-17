@@ -266,7 +266,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	}
 	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc"), c.sel...), " ")
 	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left(), onStart); code != 0 {
-		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"); see the log")
+		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
 	}
 	return ""
 }

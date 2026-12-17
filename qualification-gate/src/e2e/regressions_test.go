@@ -99,31 +99,6 @@ func TestRegressionAProductReplacedAtTheSameSizeIsNotReused(t *testing.T) {
 	}
 }
 
-func TestRegressionASwallowedCompilerRefusalFailsClassA(t *testing.T) {
-	b := newBox(t)
-	b.write("code.txt", "ok\n")
-	b.writeConfig(map[string]any{
-		"checks":     []map[string]any{{"id": "swallow", "cmd": stepCmd("swallow")}},
-		"workspaces": []map[string]any{{"id": "main", "dir": ".", "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}},
-	})
-	b.commit("a check that compiles and hides the refusal")
-	if code, _, errOut := b.gate("standin", "install"); code != 0 {
-		t.Fatalf("stand-in installation failed: %s", errOut)
-	}
-	b.startServices()
-	for round := 0; round < 2; round++ { // and again: the failure is not stored as a pass
-		code, reply := b.runJSON("build")
-		jobs, _ := reply["jobs"].([]any)
-		if code != 1 || reply["status"] != "class-a-failed" || len(jobs) != 0 {
-			t.Fatalf("a check that swallowed a refused compile: %d %v", code, reply)
-		}
-		checks, _ := classA(reply)
-		if tail, _ := checks[0]["tail"].(string); !strings.Contains(tail, "compiler admission refused") {
-			t.Fatalf("the check's failure does not say a compile was refused: %q", tail)
-		}
-	}
-}
-
 func TestRegressionGateCIStartsNoServices(t *testing.T) {
 	b := newBox(t)
 	seedToyRepo(b)

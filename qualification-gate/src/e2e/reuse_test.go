@@ -15,15 +15,10 @@ import (
 
 // twoCrates writes a Cargo workspace of two crates, app on core_lib, and returns its step list, not yet
 // written: the caller changes it, writes it and commits.
-func twoCrates(t *testing.T, standin bool) (*envBox, map[string]any) {
+func twoCrates(t *testing.T, _ bool) (*envBox, map[string]any) {
 	t.Helper()
 	requireCargo(t)
 	b := newBox(t)
-	if standin {
-		if code, out, errOut := b.gate("standin", "install"); code != 0 {
-			t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-		}
-	}
 	b.write("Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\nresolver = \"2\"\n")
 	b.write("core/Cargo.toml", "[package]\nname = \"core_lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	b.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n")
@@ -204,11 +199,7 @@ func threeCommits(t *testing.T, files map[string]string, standin bool, steps map
 		cargoIn(b, b.repo, "fmt", "--all")
 	}
 	committed(b, cfg, "reads the commit")
-	if standin {
-		b.startServices()
-	} else {
-		b.startService("serve")
-	}
+	b.startServices()
 	var last map[string]any
 	for n := 0; n < 3; n++ {
 		if n > 0 {
@@ -220,21 +211,7 @@ func threeCommits(t *testing.T, files map[string]string, standin bool, steps map
 		if reply["status"] != "queued" {
 			t.Fatalf("commit %d: %v", n, reply)
 		}
-		// Every request installs the gate's compiler guards, so a job runs without the stand-in only if it is taken
-		// away after the request was planned and before the broker takes the job.
-		var broker *exec.Cmd
-		if !standin {
-			if err := os.Remove(filepath.Join(b.home, "bin", "gate-rustc"+exeExt)); err != nil {
-				t.Fatalf("commit %d: the request installed no stand-in to take away: %v", n, err)
-			}
-			b.startService("broker")
-			broker = b.procs[len(b.procs)-1]
-		}
 		code, results := b.waitJobs(reply)
-		if broker != nil {
-			_ = broker.Process.Kill()
-			_, _ = broker.Process.Wait()
-		}
 		if code != 0 || results[0]["status"] != "pass" {
 			t.Fatalf("commit %d: %d %v", n, code, results)
 		}
@@ -271,9 +248,7 @@ func TestRebuildsABuildScriptNamingDotGitHeadByPathRebuildsOnlyOnANewCommit(t *t
 func TestRebuildsWithoutTheStandInTheAuditAfterTheStepLetsItThroughToo(t *testing.T) {
 	// With the stand-in, each compile is judged as it starts and the audit after the step defers to it. Without
 	// it, that audit alone must know the gate rewrote HEAD and GATE_COMMIT.
-	if result := threeCommits(t, map[string]string{"core/build.rs": gitWatch}, false, nil); result["standin"] != false {
-		t.Fatalf("the job ran with the stand-in: %v", result["standin"])
-	}
+	threeCommits(t, map[string]string{"core/build.rs": gitWatch}, false, nil)
 }
 
 func TestRebuildsACrateReadingGateCommitRebuildsOnEachCommitAndIsLetThrough(t *testing.T) {

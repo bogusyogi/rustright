@@ -178,9 +178,6 @@ func TestL128TwoAppsOnOneMachineShareOneIntermediateFolderAndTheSecondReusesTheC
 	if runtime.GOOS == "darwin" {
 		two.env["HOME"] = one.env["HOME"]
 	}
-	if code, out, errOut := two.gate("standin", "install"); code != 0 {
-		t.Fatalf("gate standin install: %d %s%s", code, out, errOut)
-	}
 	// the second app uses the registry the first app's machine has: one folder, the same crates at the same place
 	registry := filepath.ToSlash(filepath.Join(one.tmp, "registry"))
 	two.write(".cargo/config.toml", "[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = \""+registry+"\"\n")

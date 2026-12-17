@@ -44,9 +44,6 @@ var processTable = sync.OnceValue(func() map[int]processRow {
 	return table
 })
 
-// inSession: Windows has no sessions of this kind; the walk up the tree answers.
-func inSession(int) bool { return false }
-
 // Discard a reused parent PID.
 func olderParent(parent, pid int) int {
 	if born := started(parent); born == 0 || born > started(pid) {

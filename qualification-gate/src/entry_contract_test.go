@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -59,52 +58,5 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 	}
 	if err := cfg.checkContext("build", []string{"rust"}); err == nil || !strings.Contains(err.Error(), "toolchain") {
 		t.Fatalf("declared Cargo context silently bypassed its toolchain: %v", err)
-	}
-}
-
-func TestNodeCapabilityHasNoHiddenCompilerAuthority(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	for _, kind := range []string{"", "cargo", "node"} {
-		step := planStep{Class: "build", Extra: Extra{Context: Context{Kind: kind}}}
-		lease := setLease(kind+"-lease", M{"id": "job", "workspace": "app", "commit": "commit"}, step)
-		ops := lease["ops"].([]string)
-		if slices.Contains(ops, "compile") != (kind != "node") {
-			t.Fatalf("%q capability grants wrong authority: %v", kind, lease)
-		}
-	}
-	for ws, accepted := range map[string]bool{
-		`{"id":"web","kind":"node","tests":["node --test test.mjs"]}`:   true,
-		`{"id":"web","kind":"node"}`:                                    false,
-		`{"id":"rust","kind":"cargo","tests":["node --test test.mjs"]}`: false,
-		`{"id":"web","kind":"unknown","b":["node build.mjs"]}`:          false,
-	} {
-		_, err := parseConfig(`{"checks":[`+standardCheck+`],"workspaces":[`+ws+`]}`, "gate.json")
-		if (err == nil) != accepted {
-			t.Errorf("%s: accepted %v, want %v: %v", ws, err == nil, accepted, err)
-		}
-	}
-	caller := filepath.Join(t.TempDir(), "not-the-gate")
-	t.Setenv("GATE_EXECUTABLE", caller)
-	if got := stepEnv([]string{"GATE_EXECUTABLE"})["GATE_EXECUTABLE"]; got == "" || got == caller {
-		t.Fatalf("prebuilt checker executable is caller-controlled: %q", got)
-	}
-}
-
-func TestGoDriverReadOnlyCommandsCannotCompile(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want bool
-	}{
-		{[]string{"version"}, true}, {[]string{"env", "GOVERSION"}, true},
-		{[]string{"-C", "module", "env", "GOVERSION"}, true}, {[]string{"tool", "compile", "-V=full"}, true},
-		{[]string{"tool", "compile", "-o", "out.a", "input.go"}, false},
-		{[]string{"tool", "project-analyzer", "-V=full"}, false},
-		{[]string{"build", "-toolexec=unprotected", "./..."}, false}, {[]string{"run", "check.go"}, false},
-		{[]string{"vet", "./..."}, false}, {[]string{"env", "-w", "GOFLAGS="}, false},
-	} {
-		if got := goReadOnly(tc.args); got != tc.want {
-			t.Errorf("Go driver %v read-only %v, want %v", tc.args, got, tc.want)
-		}
 	}
 }

@@ -320,54 +320,6 @@ func TestL33EveryReaderOfADeclaredInputReadsTheSelectedCommitsInput(t *testing.T
 	}
 }
 
-// L41: the command list a commit generates includes the hooks that sign. One that signs in the wrong way (not plain
-// words naming the sealed program; or claimed by a stage that is not package) is refused with the whole list, at the
-// door of any request, before the compile step that comes first in the list asks for anything.
-func TestL41ASigningHookThatBreaksPolicyIsRefusedWithTheWholeListBeforeAnyCompile(t *testing.T) {
-	a := asks(t, "", "")
-	a.b.startServices()
-	signer := a.packageStep()["cmd"].(string)
-	for _, bad := range []struct {
-		why  string
-		set  func()
-		said string
-	}{
-		{"a package hook that starts a second program through a shell",
-			func() { a.packageStep()["cmd"] = signer + " && " + plainWords(testStepBin, "ask", "x", "sign", "y") },
-			"run without a shell"},
-		{"a build hook that claims to sign",
-			func() {
-				a.packageStep()["cmd"] = signer
-				a.ws()["build"] = []any{map[string]any{"cmd": stepCmd("ask", a.b.bin, "sign", a.answers), "signs": a.packageStep()["signs"]}}
-			},
-			"'signs' is a package step's"},
-	} {
-		bad.set()
-		a.commit(bad.why)
-		for _, to := range []string{"b", "build", "package"} {
-			code, reply := a.b.runJSON(to, "--workspace", "ws1")
-			if code != 2 || reply["status"] != "bad-config" || !strings.Contains(strings.Join(problemsOf(reply), " "), bad.said) || len(ssotPreflightAJobsOf(reply)) != 0 {
-				t.Fatalf("%s, asked --to %s: %d %v", bad.why, to, code, reply)
-			}
-		}
-		if exists(a.answers) || len(queued(t, a.b)) != 0 || len(ssotPreflightAJobFolders(a.b)) != 0 {
-			t.Fatalf("%s: the compile step asked the gate, or a job was made, before the list was refused", bad.why)
-		}
-	}
-	// Good arm: the same list with the hooks written as policy says is accepted whole, and the compile step runs.
-	delete(a.ws(), "build")
-	a.ws()["build"] = []any{stepCmd("ask", a.b.bin, "sign", a.answers)}
-	a.packageStep()["cmd"] = signer
-	a.commit("the signing hook as policy writes it")
-	_, reply := a.b.runJSON("b", "--workspace", "ws1")
-	if code, results := a.b.waitJobs(reply); reply["status"] != "queued" || code != 0 || results[0]["status"] != "pass" {
-		t.Fatalf("the list with the hook as policy writes it: %v %v", reply, results)
-	}
-	if got := a.answered(t); len(got) != 1 || got[0]["op"] != "compile" || got[0]["code"].(float64) != 0 {
-		t.Fatalf("the compile step after the list was accepted: %v", got)
-	}
-}
-
 // L90 and L97: unit tests were first run inside a pack, and a failing one failed the pack late. Here a failing
 // fast check, or a failing unit step of the compile list (Class B), stops the request before the package command:
 // it starts no package step and keeps no output, however far the request asked to go.

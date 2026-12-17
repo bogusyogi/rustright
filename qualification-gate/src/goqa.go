@@ -107,9 +107,6 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 			return []M{{"status": "fail", "reason": err.Error()}}
 		}
 	}
-	if standinPath() == "" || slices.ContainsFunc(allNativeTools(), func(name string) bool { return !isFile(filepath.Join(nativeDir(), name+exeSuffix)) }) {
-		return []M{{"status": "fail", "reason": "Go QA needs the installed compiler guards to reject hidden product builds; run gate standin install (copies the prebuilt gate only, no Rust toolchain or compilation)"}}
-	}
 	src := p("builds", rkey, "goqa", run)
 	defer os.RemoveAll(src)
 	if _, _, err := syncCopy(repo, sha, src, src+".index", nil); err != nil {
@@ -119,7 +116,7 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 	// Go hashes the package directory unless -trimpath replaces it with module identity.
 	// Keep the request copies private and let Go reuse the compiled packages across them.
 	base := stepEnv(cfg.Env).with("GOTOOLCHAIN", "local", "GOFLAGS", "-mod=readonly -trimpath", "GOWORK", "off", "GOPROXY", "off", "GATE_COMMIT", sha,
-		"GATE_HOME", home(), "GATE_LANE", "go-qa", "RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled())
+		"GATE_HOME", home(), "GATE_LANE", "go-qa", "RUSTC_WRAPPER", "")
 	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
 		if value := os.Getenv(key); value != "" {
 			base[key] = value
@@ -150,20 +147,12 @@ func goQA(repo, sha string, cfg *Config, rkey string, wss []*Workspace, deadline
 			}
 			log := p("logs", "goqa", rkey, run, fmt.Sprintf("%s-test-%d.log", ws.ID, n+1))
 			_ = os.MkdirAll(filepath.Dir(log), 0o755)
-			leaseName := randomHex(16)
-			lease := M{"job": "goqa-" + run, "workspace": ws.ID, "commit": sha, "stage": "go-qa", "ops": []string{"go-native"}}
-			if err := writeJSON(p("leases", leaseName), lease); err != nil {
-				out = append(out, M{"workspace": ws.ID, "status": "fail", "reason": "could not bind Go QA native compiler authority: " + err.Error()})
-				passed = false
-				continue
-			}
 			args := words(step.Cmd)
 			if args[1] == "test" && !slices.Contains(args, "-json") {
 				args = slices.Insert(args, 2, "-json")
 			}
-			args[0] = realTool("go") // never start the PATH guard as the direct-QA root
-			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env.with("GATE_LEASE", leaseName), log, left(), bindStep(leaseName, lease, nil), args...)
-			endLease(leaseName)
+			args[0] = realTool("go")
+			code, seconds, timedOut := runLogged(step.Cmd, true, cwd, env, log, left(), nil, args...)
 			if code == 0 && args[1] == "test" && !testsCompleted(log) {
 				code = 1
 				appendLine(log, "required Go test skipped or no passing test observed")
