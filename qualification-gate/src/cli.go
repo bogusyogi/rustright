@@ -51,6 +51,8 @@ compiles, one workspace at a time.
 
   gate preflight [repo] [--commit SHA] [--dry-run] [--json]
                           Stage 0 and 1 in this process: the snapshot and every check, no service
+  gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--json]
+                          Stages 1 to 3 in this process: preflight, one compile lane, then the tests
   gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
   gate fetch [path] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
@@ -900,15 +902,18 @@ func cmdStored(args []string) int {
 	if classA == "pass" && !classAPassed(repo, sha, cfg) {
 		classA = "none"
 	}
-	out, code := M{"commit": sha, "to": to, "class_a": classA}, either(classA == "pass", exitOK, exitFailed)
-	spaces := M{}
+	tree, _ := treeOf(repo, sha)
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, sha, "preflight"),
+		"build_digest": resultDigest(rkey, sha, "build"), "test_digest": resultDigest(rkey, sha, "test"), "tests_status": "not-required"},
+		either(classA == "pass", exitOK, exitFailed)
+	spaces, required, legacy := M{}, map[string]bool{}, "pass"
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
 			continue
 		}
 		kept, missing := []M{}, []string{}
 		if to != "check" && storedPending(rkey, ws.ID, sha) {
-			missing, code = append(missing, "pending"), exitFailed
+			missing, code, legacy = append(missing, "pending"), exitFailed, "pending"
 		}
 		if to == "check" {
 			spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
@@ -920,6 +925,12 @@ func cmdStored(args []string) int {
 			return exitFailed
 		}
 		for _, step := range steps {
+			if step.Class == "test" {
+				required[ws.ID+"\x00"+step.Name] = true
+				if !step.Hit && legacy == "pass" {
+					legacy = "missing" // no stage record to read: a test the cache does not hold as passed has no outcome
+				}
+			}
 			if len(step.Outputs) == 0 && !step.Run {
 				continue
 			}
@@ -931,6 +942,14 @@ func cmdStored(args []string) int {
 		}
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
 	}
+	if to != "check" {
+		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
+			out["tests_status"] = testsStatus(rkey, sha, tree, required)
+			code = either(out["tests_status"] != "pass", exitUsage, code)
+		} else { // no record: the cache's word on each test, and the exit codes this verb always had
+			out["tests_status"] = legacy
+		}
+	}
 	if len(a.val["workspace"]) != 0 && len(spaces) == 0 {
 		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", a.val["workspace"][0], sha))
 		return exitUsage
@@ -938,6 +957,28 @@ func cmdStored(args []string) int {
 	out["workspaces"] = spaces
 	printJSON(out)
 	return code
+}
+
+// testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has
+// an outcome that passed, for this tree and the build.json beside it. A test that failed, is pending or cancelled,
+// or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
+func testsStatus(rkey, sha, tree string, required map[string]bool) string {
+	doc := readJSON(resultFile(rkey, sha, "test"))
+	if str(doc, "commit") != sha || str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, sha, "build") {
+		return "missing"
+	}
+	status := "pass"
+	for _, row := range objs(doc["outcomes"]) {
+		key := str(row, "workspace") + "\x00" + str(row, "name")
+		if !required[key] {
+			continue
+		}
+		delete(required, key)
+		if got := str(row, "status"); got != "pass" && status == "pass" {
+			status = either(got == "fail" || got == "failed" || got == "pending" || got == "cancelled", got, "missing")
+		}
+	}
+	return either(len(required) > 0, "missing", status)
 }
 
 // doctorRepo is `gate doctor <repo>`: whether the step list at the repository's HEAD can run on this machine,
@@ -1080,6 +1121,8 @@ func cliMain(args []string) int {
 	}
 	rest := args[1:]
 	switch args[0] {
+	case "build":
+		return cmdBuild(rest)
 	case "preflight":
 		return cmdPreflight(rest)
 	case "run":

@@ -191,9 +191,10 @@ func TestScopeSize(t *testing.T) {
 	// 11,319 since v0.6 migration S15: the gate is 11,219 lines after S8 to S15 took out the second standard program,
 	// the compile leases and stand-ins, the host-library, target-evidence and Blueprint paths, the command policy, Go QA
 	// and the audit, and the limit is that count plus 100 (Adrian, Wave 1).
-	// 11,472 since v0.6 migration S16: stages.go (153 lines, `gate preflight`) is the first of the synchronous stages that
-	// replace the daemons in S27; the limit stays the gate's size plus 100 and is reset by what S27 deletes.
-	const limit = 11472
+	// 11,695 since v0.6 migration S17: stages.go (`gate preflight`, `gate build`: Stages 1 to 3 in one process) is the
+	// first of the synchronous stages that replace the daemons in S27; the limit stays the gate's size plus 100 and is
+	// reset by what S27 deletes.
+	const limit = 11695
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -236,7 +237,7 @@ func TestScopeCommands(t *testing.T) {
 	// stale Cargo.lock files through the gate service without compiling.
 	// "standard" added on 17 December 2026 (v0.6 migration S8): the app standard's rules, which were the second
 	// program gate-standard, run in the gate itself.
-	want := []string{"_inspect", "_runner", "broker", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "preflight", "run", "selfcheck", "serve",
+	want := []string{"_inspect", "_runner", "broker", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "preflight", "run", "selfcheck", "serve",
 		"standard", "standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
