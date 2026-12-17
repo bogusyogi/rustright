@@ -368,9 +368,6 @@ func TestStagesBuildStoredRefusesAnIncompleteTestRecord(t *testing.T) {
 // A second repository's compile waits for the first's, and starts when the first leaves the compile lane for its tests:
 // its Stage 2 overlaps the first's Stage 3.
 func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("holds files with shell-free steps; the ordering is the same on Windows")
-	}
 	b := newBox(t)
 	holdBuild, holdTests := b.held(filepath.Join(b.tmp, "hold-build")), b.held(filepath.Join(b.tmp, "hold-tests"))
 	cfg := func(label, hold string, tests string) map[string]any {
