@@ -353,8 +353,8 @@ func ssot2CiGoPhase(t *testing.T, phase int, root, stageIn, stageOut string, emp
 	before := count(goCache)
 	started := time.Now()
 	code, reply := b.ciJSON("b")
-	tests, _ := reply["go_qa"].([]any)
-	if code != 0 || len(tests) != 1 || fmt.Sprint(tests[0].(map[string]any)["status"]) != "pass" {
+	_, qaTest := goResult(reply, "results", "qa", "test:1")
+	if code != 0 || qaTest == nil || qaTest["status"] != "pass" {
 		t.Fatalf("phase %d: Go QA did not pass: code=%d %v", phase, code, reply)
 	}
 	entries = count(goCache) - before

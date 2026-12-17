@@ -35,15 +35,23 @@ func TestInput(t *testing.T) {
 				},
 			})
 			b.commit("cold host")
-			run := b.ciJSON
+			run, key := b.ciJSON, "results"
 			if mode == "resident" {
 				b.startServices()
-				run = b.runJSON
+				run, key = b.runJSON, "job_results"
 			}
 			code, reply := run("b", "--timeout", "100")
-			tests, _ := reply["go_qa"].([]any)
+			if mode == "resident" { // a resident request answers once the jobs are queued
+				wcode, results := b.waitJobs(reply)
+				var rows []any
+				for _, r := range results {
+					rows = append(rows, r)
+				}
+				reply["job_results"], code = rows, either01(wcode != 0)+code
+			}
+			_, test := goResult(reply, key, "qa", "test:1")
 			_, oneShot := reply["final"]
-			if oneShot != (mode == "one-shot") || code != 0 || len(tests) != 1 || fmt.Sprint(tests[0].(map[string]any)["status"]) != "pass" {
+			if oneShot != (mode == "one-shot") || code != 0 || test == nil || fmt.Sprint(test["status"]) != "pass" {
 				t.Fatalf("code %d, reply %v", code, reply)
 			}
 			if code, out, _ := b.gate("stored", b.repo, "--to", "b", "--workspace", "qa"); code != 0 {

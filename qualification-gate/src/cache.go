@@ -16,6 +16,7 @@ type Extra struct {
 	Context Context  `json:"context"`
 	Builds  string   `json:"builds,omitempty"` // tests: the commands that build what they test
 	Tags    string   `json:"tags,omitempty"`   // workspaces that read tags: the repository's tags
+	Staged  string   `json:"staged,omitempty"` // a workspace that takes inputs: what its producers stored
 }
 
 func sortedPairs(inputs [][2]string) [][2]string {

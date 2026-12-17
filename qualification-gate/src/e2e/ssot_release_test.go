@@ -187,19 +187,19 @@ func TestL178AGoOnlyModuleIsAcceptedWithoutARustBuildStepAndAnInvalidShapeIsRefu
 	}
 	write(ws(nil))
 	code, reply := b.ciJSON("b")
-	rows, _ := reply["go_qa"].([]any)
-	if code != 0 || len(rows) != 1 || rows[0].(map[string]any)["status"] != "pass" {
+	_, test := goResult(reply, "results", "qa", "test:1")
+	if code != 0 || test == nil || test["status"] != "pass" {
 		t.Fatalf("a valid Go-only module: %d %v", code, reply)
 	}
 	for name, w := range map[string]map[string]any{
-		"a Class B step": ws(map[string]any{"b": []string{stepCmd("pass")}}),
+		"a package step": ws(map[string]any{"package": []string{stepCmd("pass")}}),
 		"a loose pin":    ws(map[string]any{"toolchain": "go1.24"}),
 		"no tests":       ws(map[string]any{"tests": []string{}}),
 	} {
 		write(w)
 		code, out, errOut := b.gate("ci", b.repo, "--to", "b")
 		text := out + errOut
-		if code == 0 || strings.Contains(text, `"go_qa"`) || !(strings.Contains(text, "a Go workspace") || strings.Contains(text, "Go workspace")) {
+		if code == 0 || !(strings.Contains(text, "a Go workspace") || strings.Contains(text, "Go workspace")) {
 			t.Fatalf("%s: exit %d: %s", name, code, text)
 		}
 		t.Logf("%s refused: exit %d", name, code)

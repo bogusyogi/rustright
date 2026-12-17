@@ -74,6 +74,13 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		return nil, err
 	}
 	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx, Tags: workspaceTagsDigest(repo, sha, ws)}
+	if len(ws.Inputs) > 0 {
+		refs, err := inputRefs(repo, sha, cfg, ws)
+		if err != nil {
+			return nil, err
+		}
+		extra.Staged = digestOf(refs)
+	}
 	last := stageIndex(to)
 	lastBuilt := M{}
 	setupOK := true
@@ -98,9 +105,6 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	ids := map[string][][2]string{} // asked of git once for each set of reads
 	for _, class := range classes {
 		if class == "test" {
-			if ws.Kind == "go" {
-				continue
-			} // G20 keeps Go tests on the direct QA path.
 			extra.Builds = digestOf(builds)
 		}
 		if class != "test" && stageIndex(class) > last {
@@ -418,7 +422,7 @@ func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	return digest, writeBytes(p("verdicts", rkey, sha+".json"), raw)
 }
 
-func planRequest(path, to string, only []string, rev string, qa *pendingQA, dispatch bool) M {
+func planRequest(path, to string, only []string, rev string, dispatch bool) M {
 	started := now() // the request's 60 minutes (G16) run from here, Class A included
 	if stageIndex(to) < 0 {
 		return M{"status": "error", "error": fmt.Sprintf("unknown stage %q", to)}
@@ -532,18 +536,12 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 		toRun []string
 	}
 	var todo []planned
-	var goWanted []*Workspace // run directly after Class A, never queued (goQA, G20)
 	plans := map[string][]planStep{}
 	if to != "check" {
 		for i := range cfg.Workspaces {
 			ws := &cfg.Workspaces[i]
 			if len(wanted) > 0 && !wanted[ws.ID] {
 				continue
-			} else if ws.Kind == "go" {
-				goWanted = append(goWanted, ws)
-				if len(ws.Build) == 0 || stageIndex(to) < stageIndex("build") {
-					continue
-				}
 			}
 			steps, err := workspacePlan(repo, sha, cfg, ws, to, false)
 			if err != nil {
@@ -631,6 +629,13 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 			return out
 		}
 	}
+	// A workspace comes after the ones whose outputs it takes: the broker runs the queue in order.
+	slices.SortStableFunc(todo, func(a, b planned) int {
+		first := func(x, y string) bool { // x makes an input of y
+			return slices.ContainsFunc(cfg.workspace(y).Inputs, func(in WorkspaceInput) bool { return in.Workspace == x })
+		}
+		return either(first(a.ws, b.ws), -1, either(first(b.ws, a.ws), 1, 0))
+	})
 	for _, item := range todo {
 		part, unknown := estimate(rkey, cfg, map[string][]planStep{item.ws: plans[item.ws]})
 		id, err := enqueue(repo, rkey, sha, item.ws, to, cfg.digest(), verdict, deadline, part, len(unknown) > 0)
@@ -642,14 +647,5 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 	out["jobs"] = jobs
 	out["status"] = either(len(jobs) > 0, "queued", "pass")
 	release()
-	if len(goWanted) > 0 && stageIndex(to) > stageIndex("check") {
-		producers := make(map[string]string, len(jobs))
-		for _, job := range jobs {
-			producers[str(job, "workspace")] = str(job, "job")
-		}
-		*qa = func(until float64) []M {
-			return goQA(repo, sha, cfg, rkey, goWanted, min(deadline, until), producers)
-		}
-	}
 	return out
 }

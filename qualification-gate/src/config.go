@@ -498,8 +498,8 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+": a Go workspace pins its toolchain exactly, as 'toolchain': \"go1.X.Y\"")
 		case kind != "go" && item["toolchain"] != nil:
 			problems = append(problems, where+": 'toolchain' is for a Go workspace; Rust's is pinned by rust-toolchain.toml")
-		case kind == "go" && (item["b"] != nil || item["package"] != nil || item["setup"] != nil):
-			problems = append(problems, where+": a Go workspace accepts direct QA and an optional executable build, no b, package or setup")
+		case kind == "go" && (item["package"] != nil || item["setup"] != nil):
+			problems = append(problems, where+": a Go workspace declares b, build and tests, no package or setup")
 		}
 		cfg.Workspaces = append(cfg.Workspaces, Workspace{
 			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain, Inputs: parseInputs(item["inputs"], kind, where, &problems),
@@ -512,25 +512,14 @@ func parseConfig(text, name string) (*Config, error) {
 			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
 		ws := &cfg.Workspaces[len(cfg.Workspaces)-1]
 		ws.DeclaredTests = len(listOf(item["tests"]))
-		if kind == "go" && len(ws.Build) > 0 {
-			step := ws.Build[0]
-			if len(ws.Build) != 1 || step.Cmd != "go build ." || len(step.Outputs) != 1 || !filepath.IsLocal(step.Outputs[0]) ||
-				!regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`).MatchString(strings.TrimSuffix(step.Outputs[0], exeSuffix)) ||
-				!strings.HasSuffix(step.Outputs[0], exeSuffix) || ws.OnePass || len(ws.Inputs) > 0 {
-				problems = append(problems, where+": a Go product requires one 'go build .' and a single executable name, without one_pass or staged inputs")
-			}
-			ws.Build[0].Reads = []string{"."} // go:embed and local module replacements can read outside the package
+		if kind == "go" && ws.OnePass {
+			problems = append(problems, where+": 'one_pass' is for a Cargo workspace")
 		}
-		if kind == "go" && !slices.ContainsFunc(ws.Tests, func(step Step) bool { return command.GoQA(step.Cmd) == "test" }) {
-			problems = append(problems, where+": a Go workspace needs at least one test on this system (go test, not vet alone)")
+		if kind == "go" && len(ws.Tests) == 0 {
+			problems = append(problems, where+": a Go workspace needs at least one test on this system")
 		}
 		if kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
 			problems = append(problems, where+": a Node workspace needs at least one declared build, package or test step")
-		}
-		for _, step := range ws.Tests { // Direct Go QA includes vet, which may compile on a cold cache.
-			if kind == "go" && command.GoQA(step.Cmd) == "" {
-				problems = append(problems, fmt.Sprintf("%s: a Go workspace's QA is plain go test or go vet, no -c, -o, -exec, -toolexec or -vettool: %q", where, step.Cmd))
-			}
 		}
 	}
 	problems = append(problems, inputProblems(cfg.Workspaces)...)

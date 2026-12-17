@@ -315,7 +315,6 @@ func printRun(reply M) {
 			}
 		}
 	}
-	printGoFailures(reply)
 	if status == "busy" {
 		if e := str(reply, "error"); e != "" {
 			fmt.Printf("refused: %s\n", e)
@@ -344,15 +343,6 @@ func printRun(reply M) {
 	}
 	if status == "pass" {
 		fmt.Printf("pass: nothing left to run for --to %s\n", str(reply, "to"))
-	}
-}
-
-func printGoFailures(reply M) {
-	for _, row := range objs(reply["go_qa"]) {
-		if row["status"] != "pass" {
-			fmt.Printf("Go QA %s  %s %s  %s  %s  %s\n", str(row, "status"), str(row, "workspace"),
-				str(row, "name"), str(row, "cmd"), str(row, "reason"), str(row, "log"))
-		}
 	}
 }
 
@@ -721,15 +711,8 @@ func cmdCI(args []string) int {
 		}
 		return exitFailed
 	}
-	var qa pendingQA
-	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), &qa, wantCI)
-	// The one-shot command drives both the broker and Go. Neither gets a
-	// fresh timeout when the other finishes.
+	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), wantCI)
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
-	until := float64(deadline.UnixNano()) / 1e9
-	if str(reply, "status") != "queued" && qa != nil {
-		recordGoQA(reply, qa(until))
-	}
 	if wantCI {
 		reply["to"] = a.one("to", "ci")
 	}
@@ -781,12 +764,6 @@ func cmdCI(args []string) int {
 		pending[str(j, "job")] = true
 	}
 	worst := exitOK
-	// This process drives the broker. Never wait for an input before dispatching its job.
-	var qaDone chan []M
-	if qa != nil {
-		qaDone = make(chan []M, 1)
-		go func() { qaDone <- qa(until) }()
-	}
 	cancelled := false
 	for len(pending) > 0 {
 		running := settle()
@@ -820,13 +797,7 @@ func cmdCI(args []string) int {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if qaDone != nil && !recordGoQA(reply, <-qaDone) {
-		worst = exitFailed
-		if !a.flag["json"] {
-			printGoFailures(reply)
-		}
-	}
-	if cancelled || reply["status"] == "timeout" || qaDone != nil && time.Now().After(deadline) {
+	if cancelled || reply["status"] == "timeout" {
 		reply["status"] = "timeout"
 		return final(exitTimeout, "timeout")
 	}
@@ -946,10 +917,7 @@ func cmdStored(args []string) int {
 		if to != "check" && storedPending(rkey, ws.ID, sha) {
 			missing, code = append(missing, "pending"), exitFailed
 		}
-		if to != "check" && ws.Kind == "go" && !goQAPassed(repo, sha, cfg, rkey, &ws) {
-			missing, code = append(missing, "go-qa"), exitFailed
-		}
-		if to == "check" || ws.Kind == "go" && len(ws.Build) == 0 {
+		if to == "check" {
 			spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
 			continue
 		}

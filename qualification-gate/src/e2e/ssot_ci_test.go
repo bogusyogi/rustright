@@ -306,8 +306,8 @@ func TestL144RepeatedGoWorkReusesGoCachesThatNoRustPathHolds(t *testing.T) {
 		t.Helper()
 		before := entries()
 		code, reply := b.ciJSON("b")
-		tests, _ := reply["go_qa"].([]any)
-		if code != 0 || len(tests) != 1 || fmt.Sprint(tests[0].(map[string]any)["status"]) != "pass" {
+		_, test := goResult(reply, "results", "qa", "test:1")
+		if code != 0 || test == nil || test["status"] != "pass" {
 			t.Fatalf("%s: Go QA did not pass: code=%d %v", what, code, reply)
 		}
 		return entries() - before

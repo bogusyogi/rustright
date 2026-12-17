@@ -2,7 +2,6 @@
 package main
 
 import (
-	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -570,6 +569,9 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	if !isDir(cwd) {
 		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 	}
+	if why := waitForProducers(ws, rkey, sha, func() float64 { return capFor(job, ws) }); why != "" {
+		return refuse(why) // the producers' outputs are what this plan is keyed on
+	}
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
@@ -581,9 +583,20 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
 	if ws.Kind == "go" {
-		env = env.with("GOENV", "off", "GOWORK", "off", "GOPROXY", "off", "CGO_ENABLED", "0")
+		env = env.with("GOENV", "off", "GOWORK", "off", "GOPROXY", "off", "CGO_ENABLED", "0", "GOTOOLCHAIN", "local",
+			"GOFLAGS", env["GOFLAGS"]+" -mod=readonly -trimpath")
+		for _, key := range []string{"GOCACHE", "GOMODCACHE"} { // a cache the caller names is the one Go uses
+			if value := os.Getenv(key); value != "" {
+				env[key] = value
+			}
+		}
 		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
 			return refuse(why)
+		}
+		if len(ws.Inputs) > 0 { // the producers' stored outputs, staged read-only once their jobs are over
+			if _, why := stageInputs(repo, sha, cfg, ws, cwd, rkey, func() float64 { return capFor(job, ws) }); why != "" {
+				return refuse(why)
+			}
 		}
 	}
 	env["RUSTC_WRAPPER"] = "" // Stage 2 compiles: an empty wrapper bypasses a stale one in Cargo's config (RUSTDOC is not given: Cargo reads an empty one as a program)
@@ -637,7 +650,7 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		for _, step := range built {
 			compiles = compiles || step.Run
 		}
-		if !compiles || failed || ws.Kind == "node" {
+		if !compiles || failed || ws.Kind == "node" || ws.Kind == "go" { // Go takes no compile lane (OD-11)
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
 			return
 		}
@@ -651,10 +664,6 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 			return
 		}
 		defer lane.release()
-		if ws.Kind == "go" {
-			report = append(report, runSteps(job, built, false, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
-			return
-		}
 		clearUnfinished()
 		if why := localIdentities(env.with("GATE_LANE", "setup"), cargoRoots(repo, sha, src, ws.Dir), func() float64 { return capFor(job, ws) }); why != "" {
 			report = append(report, M{"name": "identity", "status": "fail", "reason": "local-identity", "tail": why})
@@ -770,6 +779,22 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 	return refs, ""
 }
 
+// waitForProducers holds a job that takes inputs until the jobs of the workspaces that make them are over.
+func waitForProducers(ws *Workspace, rkey, sha string, left func() float64) string {
+	for _, in := range ws.Inputs {
+		for jobPending(rkey, in.Workspace, sha) {
+			if stopping.Load() {
+				return "inputs: stopped waiting for " + in.Workspace
+			}
+			if left() <= 0 {
+				return "inputs: deadline passed waiting for " + in.Workspace
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return ""
+}
+
 // jobPending says whether a job of that workspace, for that commit, is queued or running: the queue and the running
 // lane only, never the history of jobs.
 func jobPending(rkey, wsID, sha string) bool {
@@ -845,17 +870,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				continue
 			}
-			var argv []string
-			if ws.Kind == "go" {
-				dest := filepath.Join(target, step.Outputs[0])
-				if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
-					entry["status"], entry["reason"], failed = "fail", err.Error(), true
-					report = append(report, entry)
-					continue
-				}
-				argv = []string{"go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", dest, "."}
-				entry["argv"] = argv
-			}
 			if step.Class == "package" { // an earlier archive must not stand in for one this step fails to write
 				if err := clearOutputs(target, step.Outputs); err != nil {
 					entry["status"], entry["reason"], failed = "fail", err.Error(), true
@@ -877,7 +891,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), notePid)
 			}
 			if !handled {
-				code, seconds, timedOut = runLogged(runCmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), notePid, argv...)
+				code, seconds, timedOut = runLogged(runCmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), notePid)
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
@@ -908,11 +922,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok, entry["reason"] = false, "edited-the-commit"
 				problem = "this step left the commit: " + moved +
 					".\nIt was put back. What it built is not a build of the commit, so no pass was stored."
-			}
-			if ok && ws.Kind == "go" {
-				if _, err := buildinfo.ReadFile(filepath.Join(target, step.Outputs[0])); err != nil {
-					ok, problem = false, "missing Go executable: "+err.Error()
-				}
 			}
 			if ok && keep {
 				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, notePid)

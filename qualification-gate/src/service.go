@@ -97,22 +97,12 @@ func dispatchRequest(req M) M {
 			refused["to"] = str(req, "to")
 			return refused
 		}
-		var qa pendingQA
 		reply := func() M { // released even if the run panics: a lock left held would stop every later request here
 			lock := lockFor(path)
 			lock.Lock()
 			defer lock.Unlock()
-			return planRequest(path, execTo, workspaces, str(req, "commit"), &qa, wantCI)
+			return planRequest(path, execTo, workspaces, str(req, "commit"), wantCI)
 		}()
-		if qa != nil {
-			func() {
-				// A wait for host outputs must hold neither the repo lock nor a service place.
-				if giveBack, ok := req["_place"].(func() func()); ok {
-					defer giveBack()()
-				}
-				qa.finish(reply)
-			}()
-		}
 		if !wantCI {
 			return reply
 		}

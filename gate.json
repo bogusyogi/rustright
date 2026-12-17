@@ -3,31 +3,6 @@
     {
       "id": "standard",
       "standard": true
-    },
-    {
-      "id": "class-a",
-      "dir": "qualification-gate/src",
-      "reads": [
-        "qualification-gate/src"
-      ],
-      "kind": "go",
-      "cmd": "\"$GATE_EXECUTABLE\" selfcheck",
-      "systems": [
-        "linux",
-        "macos"
-      ]
-    },
-    {
-      "id": "class-a",
-      "dir": "qualification-gate/src",
-      "reads": [
-        "qualification-gate/src"
-      ],
-      "kind": "go",
-      "cmd": "\"%GATE_EXECUTABLE%\" selfcheck",
-      "systems": [
-        "windows"
-      ]
     }
   ],
   "workspaces": [

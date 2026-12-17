@@ -187,14 +187,13 @@ func TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInst
 	}
 	b.bin = candidateBin
 	code, reply = b.ciJSON("b")
-	rows, _ := reply["go_qa"].([]any)
-	if code != 0 || len(rows) != 1 || rows[0].(map[string]any)["status"] != "pass" {
+	_, test := goResult(reply, "results", "qa", "test:1")
+	if code != 0 || test == nil || test["status"] != "pass" {
 		t.Fatalf("the candidate on a Go-only module: %d %v", code, reply)
 	}
-	goPlan(map[string]any{"b": []string{stepCmd("pass")}}) // what the installed parser asks for
-	code, out, errOut = b.gate("ci", b.repo, "--to", "b", "--json")
-	if code != 2 || !strings.Contains(out, "bad-config") || !strings.Contains(out, "a Go workspace accepts direct QA and an optional executable build, no b, package or setup") {
-		t.Fatalf("the candidate on the shape the installed parser demands: exit %d, want 2 refused\n%s%s", code, out, errOut)
+	goPlan(map[string]any{"b": []string{stepCmd("pass")}}) // what the installed parser asks for: a Go workspace takes a b step now
+	if code, reply = b.ciJSON("b"); code != 0 || reply["final"] != "pass" {
+		t.Fatalf("the candidate on the shape the installed parser demands: exit %d, want it accepted\n%v", code, reply)
 	}
 	// The installed gate is still the installed gate after all of that.
 	if ssot2ReleaseDigest(t, installedBin) != beforeBin {
