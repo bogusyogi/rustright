@@ -93,7 +93,7 @@ func TestStagesPreflightWritesTheStageFiles(t *testing.T) {
 		t.Fatalf("preflight.json: %v", disk)
 	}
 	snap := readResult(t, dir, "snapshot")
-	if snap["schema"] != "rustright.snapshot/1" || snap["commit"] != sha || snap["tree"] != tree || snap["steps_from"] != "gate.json" ||
+	if snap["schema"] != "rustright.snapshot/1" || snap["commit"] != sha || snap["tree"] != tree || snap["steps_from"] != ".gate.toml" ||
 		snap["repo_key"] != stageKey(t, b) || snap["recorded_at"] == "" {
 		t.Fatalf("snapshot.json: %v", snap)
 	}
@@ -176,7 +176,7 @@ func TestStagesPreflightDryRunPrintsThePlanAndMakesNoHome(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("dry run: %d", code)
 	}
-	if !strings.Contains(plan, `"id": "one"`) || !strings.Contains(plan, `"steps_from": "commit: gate.json"`) {
+	if !strings.Contains(plan, `"id": "one"`) || !strings.Contains(plan, `"steps_from": "commit: .gate.toml"`) {
 		t.Fatalf("the dry run is not the plan of the commit:\n%s", plan)
 	}
 	if _, err := os.Stat(b.home); err == nil {
@@ -378,21 +378,22 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	cfg := func(label, hold string, tests string) map[string]any {
 		return map[string]any{
 			"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-			"workspaces": []map[string]any{{"id": "ws", "dir": ".", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
+			"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
 				"build": []string{stepCmd("step", b.ledger, label+"-build", "src.txt", "0") + " && " + stepCmd("hold", hold)},
 				"tests": []string{tests}}},
 		}
 	}
 	b.write("src.txt", "a\n")
+	standardStub(b.write)
 	b.writeConfig(cfg("A", holdBuild, stepCmd("step", b.ledger, "A-test", "src.txt", "0")+" && "+stepCmd("hold", holdTests)))
 	b.commit("first repository")
 	other := filepath.Join(b.tmp, "repo-b")
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(withStandard(cfg("B", filepath.Join(b.tmp, "no-hold"), stepCmd("pass"))))
-	_ = os.WriteFile(filepath.Join(other, "gate.json"), raw, 0o644)
+	_ = os.WriteFile(filepath.Join(other, ".gate.toml"), []byte(planTOML(t, cfg("B", filepath.Join(b.tmp, "no-hold"), stepCmd("pass")))), 0o644)
 	_ = os.WriteFile(filepath.Join(other, "src.txt"), []byte("b\n"), 0o644)
+	standardStub(func(rel, text string) { _ = os.WriteFile(filepath.Join(other, rel), []byte(text), 0o644) })
 	// B's build step must not hold: it names a file that is never there, which `hold` treats as released.
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "e2e@orthic.local"}, {"config", "user.name", "E2E"}, {"config", "commit.gpgsign", "false"}, {"add", "-A"}, {"commit", "-q", "-m", "second repository"}} {
 		b.gitIn(other, args...)
@@ -454,4 +455,12 @@ func TestStagesBuildFetchAndLockNeedNoService(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(b.home, "state", "gate.alive")); err == nil {
 		t.Fatalf("a service was running")
 	}
+}
+
+// standardStub is the files that make a root-level Cargo workspace meet the standard, for a test whose steps need
+// the Cargo compile lane and no crate.
+func standardStub(write func(rel, content string)) {
+	write("Cargo.toml", "[package]\nname = \"stub\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[profile.release]\nstrip = \"symbols\"\n")
+	write("Cargo.lock", "version = 4\n\n[[package]]\nname = \"stub\"\nversion = \"0.1.0\"\n")
+	write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
 }

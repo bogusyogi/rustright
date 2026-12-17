@@ -55,7 +55,7 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	} else if cfg.CI == nil {
-		return "", "", fmt.Errorf("the step list names no CI workflow: add \"ci\": {\"workflow\": \"<file>.yml\"} to %s", configFile)
+		return "", "", fmt.Errorf("the step list names no CI workflow: add a [ci] table with workflow = \"<file>.yml\" to .gate.toml")
 	}
 	return cfg.CI.Workflow, cfg.CI.Ref, nil
 }

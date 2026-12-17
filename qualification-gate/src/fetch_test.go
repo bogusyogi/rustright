@@ -92,14 +92,17 @@ printf 'GO|%s|%s|%s|%s|%s\n' "$GATE_LANE" "$GOTOOLCHAIN" "$GOWORK" "$GATE_LEASE"
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	repo := initFetchRepo(t, map[string]string{
-		"gate.json": `{
-  "checks": [{"id": "standard", "standard": true}],
-  "workspaces": [
-    {"id": "desk", "dir": "desk", "reads": ["desk"], "b": ["cargo clippy --workspace --locked --release --all-targets -- -D warnings", "cargo test --workspace --locked --release --no-run"], "build": ["cargo build --workspace --locked --release"], "tests": ["cargo test --workspace --locked --release"]},
-    {"id": "tool", "dir": "tool", "kind": "go", "toolchain": "go1.27.5", "reads": ["tool"], "tests": ["go test ./..."]},
-    {"id": "web", "dir": "web", "kind": "node", "reads": ["web"], "tests": ["node -e 1"]}
-  ]
-}`,
+		".gate.toml": `[workspace.tool]
+dir = "tool"
+kind = "go"
+toolchain = "go1.27.5"
+tests = ["go test ./..."]
+
+[workspace.web]
+dir = "web"
+kind = "node"
+tests = ["node -e 1"]
+`,
 		"desk/src-tauri/Cargo.toml": "[package]\nname = \"desk\"\nversion = \"0.1.0\"\n",
 		"desk/src-tauri/Cargo.lock": "version = 4\n",
 		"tool/go.mod":               "module example.com/tool\n\ngo 1.27.5\n",
@@ -156,7 +159,7 @@ func TestFetchRejectsMissingCargoLockAndMutations(t *testing.T) {
 
 	// Missing Cargo.lock must fail closed before invoking cargo.
 	noLockRepo := initFetchRepo(t, map[string]string{
-		"gate.json":  `{"checks":[{"id":"standard","standard":true}],"workspaces":[{"id":"app","dir":".","reads":["Cargo.toml"],"b":["cargo clippy --workspace --locked --release --all-targets -- -D warnings","cargo test --workspace --locked --release --no-run"],"build":["cargo build --workspace --locked --release"],"tests":["cargo test --workspace --locked --release"]}]}`,
+		".gate.toml": "[workspace.app]\ndir = \".\"\nb = [\"cargo clippy --workspace --locked --release\"]\n",
 		"Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
 	})
 	code, reply := captureFetchJSON(t, noLockRepo)
@@ -167,7 +170,7 @@ func TestFetchRejectsMissingCargoLockAndMutations(t *testing.T) {
 
 	// Mutating a committed file during fetch must fail closed via copyDiffers.
 	mutRepo := initFetchRepo(t, map[string]string{
-		"gate.json":  `{"checks":[{"id":"standard","standard":true}],"workspaces":[{"id":"app","dir":".","reads":["Cargo.toml","Cargo.lock"],"b":["cargo clippy --workspace --locked --release --all-targets -- -D warnings","cargo test --workspace --locked --release --no-run"],"build":["cargo build --workspace --locked --release"],"tests":["cargo test --workspace --locked --release"]}]}`,
+		".gate.toml": "[workspace.root]\nb = [\"cargo clippy --workspace --locked --release\"]\n",
 		"Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
 		"Cargo.lock": "version = 4\n",
 	})

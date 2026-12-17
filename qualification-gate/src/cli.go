@@ -8,16 +8,17 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.0"
+var version = "0.6.1"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
-// what Go records of the build. Every build says "0.6.0", so this is how one installed gate is told from another.
+// what Go records of the build. Every build says "0.6.1", so this is how one installed gate is told from another.
 var commit = ""
 
 func gateCommit() string {
@@ -77,6 +78,9 @@ type parsed struct {
 }
 
 func (a *parsed) one(name, def string) string {
+	if a == nil {
+		return def
+	}
 	if v := a.val[name]; len(v) > 0 {
 		return v[len(v)-1]
 	}
@@ -518,12 +522,19 @@ func inspectSteps(a *parsed) int {
 	printJSON(M{"commit": sha, "steps_from": source, "checks": checks, "workspaces": workspaces})
 	return exitOK
 }
+
+var verbs = []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
+
 func cliMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Println(usage)
 		return exitUsage
 	}
 	rest := args[1:]
+	if args[0] != "_detached" && (slices.Contains(rest, "--help") || slices.Contains(rest, "-h")) && slices.Contains(verbs, args[0]) {
+		fmt.Println(usage) // a verb's help is the usage; it never starts a stage
+		return exitOK
+	}
 	switch args[0] {
 	case "preflight":
 		return cmdPreflight(rest)

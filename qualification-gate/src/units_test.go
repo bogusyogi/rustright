@@ -39,7 +39,7 @@ func TestTheKeyHasNoGateVersionHostOrTimeInIt(t *testing.T) {
 
 func problemsOf(t *testing.T, text string) []string {
 	t.Helper()
-	_, err := parseConfig(text, configFile)
+	_, err := parseConfig(text, "plan.json")
 	bad, ok := err.(*ConfigError)
 	if !ok {
 		t.Fatalf("expected a ConfigError, got %v", err)
@@ -60,7 +60,7 @@ func TestConfigReportsEveryProblem(t *testing.T) {
 
 func TestConfigDefaults(t *testing.T) {
 	cfg, err := parseConfig(`{"checks": [{"id": "a", "cmd": " x "}], "workspaces": `+
-		`[{"id": "w", "b": ["cargo clippy --release"], "build": ["cargo build --release"]}]}`, configFile)
+		`[{"id": "w", "b": ["cargo clippy --release"], "build": ["cargo build --release"]}]}`, "plan.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +123,9 @@ func TestAFailureReportLeavesOutCargoBookkeeping(t *testing.T) {
 // -- tests that need git --------------------------------------------------------
 
 type testRepo struct {
-	t   *testing.T
-	dir string
+	t     *testing.T
+	dir   string
+	edits [][2]string // replacements made in the resolved step list before the standard reads it
 }
 
 func newRepo(t *testing.T) *testRepo {
@@ -132,7 +133,7 @@ func newRepo(t *testing.T) *testRepo {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed here")
 	}
-	r := &testRepo{t, filepath.Join(t.TempDir(), "repo")}
+	r := &testRepo{t: t, dir: filepath.Join(t.TempDir(), "repo")}
 	_ = os.MkdirAll(r.dir, 0o755)
 	r.git("init", "-q")
 	r.git("config", "user.email", "t@example.com")
@@ -410,25 +411,23 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 	}
 }
 
-// The step list is the commit's own gate.json, and nothing on the machine overrides it. Every list is held to the
-// gate's standard check: one that names none is given the row, and one that gives it a command or scope is refused.
+// The step list is the commit's own .gate.toml and native manifests, and nothing on the machine overrides it. Every
+// list is held to the gate's standard check: the gate writes the row itself, and a plan that gives it a command or
+// scope, or a second row, is refused.
 func TestTheStandardCheckIsARowOfEveryStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
 	resolve := func(body string) (*Config, string, error) {
-		r.write(configFile, body)
+		r.write(".gate.toml", body)
 		return resolveConfig(r.dir, r.commit())
 	}
-	cfg, source, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`)
-	if err != nil || source != "commit: "+configFile || len(cfg.Checks) != 2 || !cfg.Checks[0].Standard || cfg.Checks[0].ID != "standard" || cfg.Checks[0].Cmd != "" {
+	cfg, source, err := resolve("[[check]]\nid = \"custom\"\ncmd = \"check-custom\"\n")
+	if err != nil || source != "commit: .gate.toml" || len(cfg.Checks) != 2 || !cfg.Checks[0].Standard || cfg.Checks[0].ID != "standard" || cfg.Checks[0].Cmd != "" {
 		t.Fatalf("a list with no standard check was not given the row: %+v, %v", cfg, err)
 	}
-	if cfg, _, err = resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}, ` + standardCheck + `]}`); err != nil || len(cfg.Checks) != 2 || !cfg.Checks[1].Standard {
-		t.Fatalf("a list that names the standard check: %+v, %v", cfg, err)
-	}
-	if cfg, _, err = resolve(`{"checks": [{"id": "standard", "cmd": "echo ok"}]}`); err != nil || len(cfg.Checks) != 2 || cfg.Checks[0].ID != "gate-standard" || !cfg.Checks[0].Standard {
-		t.Fatalf("a check of the app's own named standard: %+v, %v", cfg, err)
+	if _, _, err = resolve("[[check]]\nid = \"standard\"\ncmd = \"echo ok\"\n"); err == nil {
+		t.Fatal("a check of the app's own named standard was accepted")
 	}
 	for name, body := range map[string]string{
 		"its own cmd":    `{"checks": [{"id": "standard", "standard": true, "cmd": "true"}]}`,
@@ -436,32 +435,55 @@ func TestTheStandardCheckIsARowOfEveryStepList(t *testing.T) {
 		"its own folder": `{"checks": [{"id": "standard", "standard": true, "dir": "app"}]}`,
 		"two rows":       `{"checks": [{"id": "standard", "standard": true}, {"id": "again", "standard": true}]}`,
 	} {
-		if _, _, err := resolve(body); err == nil {
+		if _, err := parseConfig(body, "plan.json"); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+	if cfg, err := parseConfig(`{"checks": [{"id": "custom", "cmd": "check-custom"}, `+standardCheck+`]}`, "plan.json"); err != nil || len(cfg.Checks) != 2 || !cfg.Checks[1].Standard {
+		t.Fatalf("a list that names the standard check: %+v, %v", cfg, err)
+	}
+}
+
+// gate.json is retired: a commit that holds one is refused, with or without a .gate.toml beside it.
+func TestACommittedGateJSONIsRefused(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("gate.json", `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}]}`)
+	for _, toml := range []string{"", "[[check]]\nid = \"a\"\ncmd = \"true\"\n"} {
+		if toml != "" {
+			r.write(".gate.toml", toml)
+		}
+		sha := r.commit()
+		if _, _, err := resolveConfig(r.dir, sha); err == nil || !strings.Contains(err.Error(), "gate.json is retired; move overrides to .gate.toml") {
+			t.Fatalf("resolveConfig with a gate.json (.gate.toml %q): %v", toml, err)
+		}
+		if _, err := standardCommit(r.dir, sha); err == nil || !strings.Contains(err.Error(), "gate.json is retired") {
+			t.Fatalf("standardCommit with a gate.json: %v", err)
 		}
 	}
 }
 
-// The workflow `--to ci` starts is the one the commit's gate.json names, and only a plain file name is taken.
+// The workflow `--to ci` starts is the one the commit's .gate.toml names, and only a plain file name is taken.
 func TestTheCIWorkflowIsNamedByTheCommitsStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
 	named := func(ci string) (string, string, error) {
-		r.write(configFile, `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}]`+ci+`}`)
+		r.write(".gate.toml", "[[check]]\nid = \"a\"\ncmd = \"true\"\n"+ci)
 		return dispatchWorkflow(r.dir, r.commit())
 	}
 	if _, _, err := named(""); err == nil || !strings.Contains(err.Error(), "names no CI workflow") {
 		t.Fatalf("a list that names no workflow: %v", err)
 	}
-	if wf, ref, err := named(`, "ci": {"workflow": "release-qualify.yaml"}`); err != nil || wf != "release-qualify.yaml" || ref != "main" {
+	if wf, ref, err := named("[ci]\nworkflow = \"release-qualify.yaml\"\n"); err != nil || wf != "release-qualify.yaml" || ref != "main" {
 		t.Fatalf("a named workflow: %q on %q, %v", wf, ref, err)
 	}
-	if _, ref, err := named(`, "ci": {"workflow": "ci.yml", "ref": "qualification/claude"}`); err != nil || ref != "qualification/claude" {
+	if _, ref, err := named("[ci]\nworkflow = \"ci.yml\"\nref = \"qualification/claude\"\n"); err != nil || ref != "qualification/claude" {
 		t.Fatalf("a named ref: %q, %v", ref, err)
 	}
 	for _, bad := range []string{"ci.yml; rm -rf /", "../evil.yml", "ci.sh", "ci.yml && echo x"} {
-		if wf, _, err := named(`, "ci": {"workflow": "` + bad + `"}`); err == nil {
+		if wf, _, err := named("[ci]\nworkflow = \"" + bad + "\"\n"); err == nil {
 			t.Errorf("invalid workflow %q was accepted as %q", bad, wf)
 		}
 	}
@@ -478,7 +500,7 @@ func TestAStepListLeavesOutWhatIsForAnotherSystem(t *testing.T) {
 	text := fmt.Sprintf(`{"checks": [{"id": "c", "cmd": "echo here", "systems": [%q, "linux"]}, {"id": "c", "cmd": "echo there", "systems": [%q]}],
 		"workspaces": [{"id": "w", "b": ["echo b", {"cmd": "echo native", "systems": [%q]}]},
 			{"id": "native", "systems": [%q], "b": ["echo b"]}]}`, here, other, other, other)
-	cfg, err := parseConfig(text, configFile)
+	cfg, err := parseConfig(text, "plan.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +508,7 @@ func TestAStepListLeavesOutWhatIsForAnotherSystem(t *testing.T) {
 		t.Fatalf("what is for %s was kept on %s: %+v", other, here, cfg)
 	}
 	for _, systems := range []string{`[]`, `["beos"]`, `"windows"`} {
-		if _, err := parseConfig(`{"checks": [{"id": "a", "cmd": "echo"}, {"id": "c", "cmd": "echo", "systems": `+systems+`}]}`, configFile); err == nil {
+		if _, err := parseConfig(`{"checks": [{"id": "a", "cmd": "echo"}, {"id": "c", "cmd": "echo", "systems": `+systems+`}]}`, "plan.json"); err == nil {
 			t.Errorf("'systems': %s was taken", systems)
 		}
 	}

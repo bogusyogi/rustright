@@ -25,11 +25,11 @@ func memberRepo(t *testing.T, b *envBox, dir, name, says string) {
 		}
 	}
 	cargoIn(b, dir, "generate-lockfile", "--offline")
-	cfg, _ := json.Marshal(withStandard(map[string]any{
+	cfg := planTOML(t, map[string]any{
 		"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
 		"workspaces": []map[string]any{{"id": "app", "dir": ".", "reads": []string{"src", "Cargo.toml", "Cargo.lock"}, "b": []string{"cargo build --release --locked --offline"}}},
-	}))
-	if err := os.WriteFile(filepath.Join(dir, "gate.json"), cfg, 0o644); err != nil {
+	})
+	if err := os.WriteFile(filepath.Join(dir, ".gate.toml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "e2e@orthic.local"}, {"config", "user.name", "E2E"}, {"config", "commit.gpgsign", "false"}, {"add", "-A"}, {"commit", "-q", "-m", name}} {

@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,7 +217,7 @@ func TestStage4CIRunsEveryStageAndTheOneShotIsKept(t *testing.T) {
 // A commit that fails a stage is not sent to CI.
 func TestStage4CIStopsAtAFailedStage(t *testing.T) {
 	s := newStage4Box(t)
-	s.write("gate.json", strings.Replace(readText(t, filepath.Join(s.repo, "gate.json")), stepCmdJSON(stepCmd("step", s.ledger, "test", "src.txt", "0")), stepCmdJSON(stepCmd("fail", "1")), 1))
+	s.write(".gate.toml", strings.Replace(readText(t, filepath.Join(s.repo, ".gate.toml")), tomlString(stepCmd("step", s.ledger, "test", "src.txt", "0")), tomlString(stepCmd("fail", "1")), 1))
 	s.git("add", "-A")
 	s.git("commit", "-q", "-m", "a failing test")
 	if code, doc := gateJSON(t, s.envBox, "ci", "--json"); code != 1 || doc["status"] != "fail" || doc["ci"] != nil || s.dispatches() != 0 {
@@ -244,7 +243,7 @@ func TestStage4DetachedRunsGiveTheConclusionsExitCode(t *testing.T) {
 // The gate says what version it is.
 func TestStage4VersionIsSixZeroZero(t *testing.T) {
 	b := newBox(t)
-	if code, out, _ := b.gate("version"); code != 0 || !strings.HasPrefix(out, "simple-gate 0.6.0 ") {
+	if code, out, _ := b.gate("version"); code != 0 || !strings.HasPrefix(out, "simple-gate 0.6.1 ") {
 		t.Fatalf("gate version: %d %q", code, out)
 	}
 }
@@ -255,11 +254,5 @@ func readText(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
-}
-
-// stepCmdJSON is a command as it stands inside gate.json.
-func stepCmdJSON(cmd string) string {
-	raw, _ := json.Marshal(cmd)
 	return string(raw)
 }

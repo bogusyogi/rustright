@@ -13,7 +13,7 @@ import (
 
 func TestCLIVersionAndHelp(t *testing.T) {
 	b := newBox(t)
-	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.0") {
+	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.1") {
 		t.Fatalf("version: %d %s", code, out)
 	}
 	code, out, _ := b.gate("help")
@@ -53,7 +53,7 @@ func TestCLIDoctorNamesTheGateAndTheHomeNeedsNoService(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "one", "cmd": stepCmd("pass")}}})
 	b.commit("a repository")
 	code, out, errOut := b.gate("doctor")
-	if code != 0 || !strings.Contains(out, "0.6.0") {
+	if code != 0 || !strings.Contains(out, "0.6.1") {
 		t.Fatalf("gate doctor: %d %s %s", code, out, errOut)
 	}
 	if exists(filepath.Join(b.home, "state", "gate.alive")) {
@@ -86,16 +86,16 @@ func TestCLIStandinStatusAndUnblockTouchOnlyTheGatesOwnBlock(t *testing.T) {
 
 func TestStepListsAreRefusedBeforeAnythingRuns(t *testing.T) {
 	for name, cfg := range map[string]string{
-		"an unknown top-level key":          `{"checks":[{"id":"one","cmd":"x"}],"bogus":1}`,
-		"not JSON":                          `{"checks":`,
-		"a check with no command":           `{"checks":[{"id":"one"}]}`,
-		"a duplicate check id":              `{"checks":[{"id":"a","cmd":"x"},{"id":"a","cmd":"x"}]}`,
-		"a read that leaves the repository": `{"checks":[{"id":"a","cmd":"x","reads":["../outside"]}]}`,
-		"a step longer than an hour":        `{"checks":[{"id":"a","cmd":"x","timeout_s":99999}]}`,
+		"an unknown top-level key":          "bogus = 1\n[[check]]\nid = \"one\"\ncmd = \"x\"\n",
+		"not TOML":                          "[[check]\n",
+		"a check with no command":           "[[check]]\nid = \"one\"\n",
+		"a duplicate check id":              "[[check]]\nid = \"a\"\ncmd = \"x\"\n[[check]]\nid = \"a\"\ncmd = \"x\"\n",
+		"a read that leaves the repository": "[[check]]\nid = \"a\"\ncmd = \"x\"\nreads = [\"../outside\"]\n",
+		"a step longer than an hour":        "[[check]]\nid = \"a\"\ncmd = \"x\"\ntimeout_s = 99999\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
-			b.write("gate.json", cfg)
+			b.write(".gate.toml", cfg)
 			b.commit("a step list the gate refuses")
 			code, out, errOut := b.gate("preflight", "--json")
 			if code != 2 || strings.Contains(out, `"status": "pass"`) || len(strings.TrimSpace(out+errOut)) == 0 {
@@ -112,19 +112,32 @@ func TestStepListGateTOMLRulesAndIsHeldToTheSameKeys(t *testing.T) {
 	b := newBox(t)
 	b.write("Cargo.toml", "[package]\nname = \"toml_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	b.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
-	b.write("gate.json", `{"checks":[{"id":"from-json","cmd":"x"}]}`)
 	b.write(".gate.toml", "[[check]]\nid = \"from-toml\"\ncmd = '"+stepCmd("pass")+"'\nbogus = 1\n")
 	b.commit("a .gate.toml with a misspelt key")
 	if code, out, _ := b.gate("preflight", "--json"); code != 2 {
 		t.Fatalf("an unknown key in .gate.toml: exit %d %s", code, out)
 	}
 	b.write(".gate.toml", "[[check]]\nid = \"from-toml\"\ncmd = '"+stepCmd("pass")+"'\n")
-	sha := b.commit("a .gate.toml next to a gate.json")
+	sha := b.commit("a .gate.toml")
 	code, doc := gateJSON(t, b, "preflight", "--json")
 	rows := checkRows(doc)
-	if code != 0 || rows["from-toml"] == nil || rows["from-json"] != nil ||
-		readResult(t, stageDir(t, b, sha), "snapshot")["steps_from"] != ".gate.toml" {
-		t.Fatalf(".gate.toml next to gate.json: %d %v", code, doc)
+	if code != 0 || rows["from-toml"] == nil || readResult(t, stageDir(t, b, sha), "snapshot")["steps_from"] != ".gate.toml" {
+		t.Fatalf(".gate.toml: %d %v", code, doc)
+	}
+}
+
+// gate.json is retired: a commit that holds one, even beside a .gate.toml, is refused before anything runs.
+func TestStepListGateJSONIsRetiredAndRefused(t *testing.T) {
+	b := newBox(t)
+	b.write("gate.json", `{"checks":[{"id":"from-json","cmd":"x"}]}`)
+	b.write(".gate.toml", "[[check]]\nid = \"from-toml\"\ncmd = '"+stepCmd("pass")+"'\n")
+	b.commit("a gate.json next to a .gate.toml")
+	code, out, errOut := b.gate("preflight", "--json")
+	if code != 2 || !strings.Contains(out+errOut, "gate.json is retired; move overrides to .gate.toml") {
+		t.Fatalf("a committed gate.json: exit %d %s %s", code, out, errOut)
+	}
+	if exists(filepath.Join(b.home, "results")) {
+		t.Fatalf("a result was written for a retired gate.json")
 	}
 }
 
@@ -186,7 +199,7 @@ func TestChecksATimeoutStopsTheCheckAndFailsPreflight(t *testing.T) {
 func TestChecksOnlyTheNamedEnvironmentReachesACheck(t *testing.T) {
 	b := newBox(t)
 	b.env["GATE_E2E_SECRET"], b.env["GATE_E2E_NAMED"] = "hidden", "shown"
-	b.write("gate.json", `{"env":["GATE_E2E_NAMED"],"checks":[{"id":"env","cmd":`+q(stepCmd("envdump", b.ledger, "check", "GATE_E2E_SECRET", "GATE_E2E_NAMED"))+`}]}`)
+	b.write(".gate.toml", "env = [\"GATE_E2E_NAMED\"]\n[[check]]\nid = \"env\"\ncmd = "+tomlString(stepCmd("envdump", b.ledger, "check", "GATE_E2E_SECRET", "GATE_E2E_NAMED"))+"\n")
 	b.commit("a check that dumps its environment")
 	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 0 {
 		t.Fatalf("preflight: %d %v", code, doc)

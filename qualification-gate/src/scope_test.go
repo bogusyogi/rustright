@@ -276,13 +276,13 @@ func TestScopeSettings(t *testing.T) {
 func TestScopeStepListKeys(t *testing.T) {
 	base := `{"checks": [{"id": "a", "cmd": "x"}]`
 	for _, key := range []string{"workspaces", "setup", "fingerprints", "env"} {
-		if _, err := parseConfig(base+`, "`+key+`": []}`, configFile); err != nil {
+		if _, err := parseConfig(base+`, "`+key+`": []}`, "plan.json"); err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
 	}
 	// the gate holds no rules of its own: there is nowhere to put one
 	for _, key := range []string{"rules", "guards", "limits", "stop_after", "approvals"} {
-		if _, err := parseConfig(base+`, "`+key+`": []}`, configFile); err == nil {
+		if _, err := parseConfig(base+`, "`+key+`": []}`, "plan.json"); err == nil {
 			t.Fatalf("an unknown key %q was accepted", key)
 		}
 	}

@@ -13,6 +13,7 @@ type gateConfig struct {
 	includeGo                  bool
 	ci                         *outCI
 	checks                     []outCheck
+	setup                      []any
 	ws                         map[string]*wsConf
 }
 
@@ -150,7 +151,7 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		return nil, err
 	}
 	r := &reader{}
-	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "ci", "check", "workspace")
+	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "ci", "check", "workspace", "setup")
 	cfg.env, cfg.fingerprints, cfg.exclude = r.list(top["env"], "'env'"), r.list(top["fingerprints"], "'fingerprints'"), r.list(top["exclude"], "'exclude'")
 	for _, name := range cfg.env {
 		if forbidden.MatchString(name) {
@@ -165,24 +166,32 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		r.unknown(ci, "[ci]", "workflow", "ref")
 		cfg.ci = &outCI{Workflow: r.need(ci, "workflow", "[ci]"), Ref: r.text(ci["ref"], "[ci] ref")}
 	}
+	if top["setup"] != nil {
+		cfg.setup = r.steps(top["setup"], "'setup'")
+	}
 	checks, _ := top["check"].([]any)
 	if top["check"] != nil && checks == nil {
 		r.bad("check must be written [[check]]")
 	}
-	seen := map[string]bool{}
+	seen := map[string][][]string{}
 	for i, raw := range checks {
 		at := fmt.Sprintf("[[check]] #%d", i+1)
 		item, _ := raw.(map[string]any)
-		r.unknown(item, at, "id", "cmd", "dir", "kind", "reads", "systems", "timeout_s")
+		r.unknown(item, at, "id", "cmd", "dir", "kind", "reads", "systems", "timeout_s", "reads_commit")
 		c := outCheck{ID: r.need(item, "id", at), Cmd: r.need(item, "cmd", at), Dir: r.text(item["dir"], at+" dir"),
-			Reads: r.list(item["reads"], at+" reads"), Systems: r.list(item["systems"], at+" systems"), TimeoutS: r.seconds(item["timeout_s"], at+" timeout_s")}
+			Reads: r.list(item["reads"], at+" reads"), Systems: r.list(item["systems"], at+" systems"), TimeoutS: r.seconds(item["timeout_s"], at+" timeout_s"),
+			ReadsCommit: r.flag(item["reads_commit"], at+" reads_commit")}
 		if c.ID == "standard" || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-") {
 			r.bad("%s: the id %q is the gate's own: it writes the standard, fmt-* and lock-* checks itself", at, c.ID)
 		}
-		if seen[c.ID] {
-			r.bad("%s: duplicate check id %q", at, c.ID)
+		for _, prior := range seen[c.ID] {
+			// Checks may share an id only when each names systems and none is named twice (one per OS).
+			if len(prior) == 0 || len(c.Systems) == 0 || slices.ContainsFunc(c.Systems, func(s string) bool { return slices.Contains(prior, s) }) {
+				r.bad("%s: duplicate check id %q (a shared id needs non-overlapping 'systems' on every entry)", at, c.ID)
+				break
+			}
 		}
-		seen[c.ID] = true
+		seen[c.ID] = append(seen[c.ID], c.Systems)
 		cfg.checks = append(cfg.checks, c)
 	}
 	spaces := map[string]any{}

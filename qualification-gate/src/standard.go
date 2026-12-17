@@ -160,16 +160,23 @@ func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
 // standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
 // they are, for a path Cargo's configuration names.
 func standardRules(repo string, files map[string]bool, read func(string) string) ([]string, error) {
-	name, text := configFile, read(configFile)
-	if !files[configFile] || files[".gate.toml"] { // OD-03: the step list the gate makes from the manifests
-		plan, source, found, err := discover.Discover(files, read)
-		if err != nil {
-			return nil, err
-		}
-		if name, text = source, plan; !found {
-			text = "{}"
-		}
+	if files[retiredConfig] {
+		return nil, fmt.Errorf("%s", retiredMessage)
 	}
+	name := ""
+	plan, source, found, err := discover.Discover(files, read)
+	if err != nil {
+		return nil, err
+	}
+	text := plan
+	if name = source; !found {
+		text = "{}"
+	}
+	return standardRulesOnPlan(repo, files, read, name, text)
+}
+
+// standardRulesOnPlan holds the files to the standard, given the step list (JSON) they resolve to.
+func standardRulesOnPlan(repo string, files map[string]bool, read func(string) string, name, text string) ([]string, error) {
 	var steps stdSteps
 	if err := json.Unmarshal([]byte(text), &steps); err != nil {
 		return nil, fmt.Errorf("%s: %v", name, err)

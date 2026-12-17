@@ -7,8 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -253,42 +254,158 @@ func (b *envBox) write(rel, content string) {
 	}
 }
 
-// withStandard is a step list as a migrated app's is: its checks name the machine's standard check first, unless
-// the test wrote its own marker or means a list without one (key "_no_standard").
-func withStandard(cfg any) any {
-	in, ok := cfg.(map[string]any)
-	if !ok {
-		return cfg
+// tomlString is s as a TOML basic string.
+func tomlString(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return strings.TrimSpace(buf.String())
+}
+
+func tomlList(v any) string {
+	parts := []string{}
+	for _, item := range v.([]any) {
+		parts = append(parts, tomlString(item.(string)))
 	}
-	m := map[string]any{} // the test's own map is left as it is: it may change a check in it and write it again
-	for k, v := range in {
-		m[k] = v
-	}
-	if _, without := m["_no_standard"]; without {
-		delete(m, "_no_standard")
-		return m
-	}
-	raw, _ := json.Marshal(m["checks"])
-	if strings.Contains(string(raw), `"standard":true`) {
-		return m
-	}
-	checks := []any{map[string]any{"id": "standard", "standard": true}}
-	if list := reflect.ValueOf(m["checks"]); list.Kind() == reflect.Slice {
-		for i := 0; i < list.Len(); i++ {
-			checks = append(checks, list.Index(i).Interface())
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+func tomlSteps(t *testing.T, v any) string {
+	parts := []string{}
+	for _, item := range v.([]any) {
+		switch s := item.(type) {
+		case string:
+			parts = append(parts, tomlString(s))
+		case map[string]any:
+			fields := []string{"cmd = " + tomlString(s["cmd"].(string))}
+			for _, key := range []string{"reads", "outputs", "systems"} {
+				if s[key] != nil {
+					fields = append(fields, key+" = "+tomlList(s[key]))
+				}
+			}
+			parts = append(parts, "{ "+strings.Join(fields, ", ")+" }")
+		default:
+			t.Fatalf("a step of %T", item)
 		}
 	}
-	m["checks"] = checks
-	return m
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// planTOML is a step list written as a test thinks of it (the plan's JSON shape) as the .gate.toml that makes it.
+// The standard check is the gate's own row and is not written. A workspace is declared by its dir, so the native
+// manifests do not also make one; what it reads is named with extra_reads (a Cargo workspace finds its own besides).
+func planTOML(t *testing.T, cfg any) string {
+	t.Helper()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	var out, tail strings.Builder
+	var exclude []string
+	for key, v := range m {
+		switch key {
+		case "env", "fingerprints":
+			out.WriteString(key + " = " + tomlList(v) + "\n")
+		case "ci":
+			ci := v.(map[string]any)
+			tail.WriteString("\n[ci]\nworkflow = " + tomlString(ci["workflow"].(string)) + "\n")
+			if ref, _ := ci["ref"].(string); ref != "" {
+				tail.WriteString("ref = " + tomlString(ref) + "\n")
+			}
+		case "setup":
+			out.WriteString("setup = " + tomlSteps(t, v) + "\n")
+		case "checks", "workspaces":
+		default:
+			t.Fatalf("planTOML: the key %q", key)
+		}
+	}
+	for _, c := range asList(m["checks"]) {
+		if c["standard"] == true {
+			continue
+		}
+		tail.WriteString("\n[[check]]\nid = " + tomlString(c["id"].(string)) + "\ncmd = " + tomlString(c["cmd"].(string)) + "\n")
+		for _, key := range []string{"dir"} {
+			if c[key] != nil {
+				tail.WriteString(key + " = " + tomlString(c[key].(string)) + "\n")
+			}
+		}
+		for _, key := range []string{"reads", "systems"} {
+			if c[key] != nil {
+				tail.WriteString(key + " = " + tomlList(c[key]) + "\n")
+			}
+		}
+		if c["timeout_s"] != nil {
+			tail.WriteString("timeout_s = " + strconv.Itoa(int(c["timeout_s"].(float64))) + "\n")
+		}
+	}
+	for _, w := range asList(m["workspaces"]) {
+		id, dir := w["id"].(string), w["dir"].(string)
+		exclude = append(exclude, dir)
+		kind, _ := w["kind"].(string)
+		reads := []any{}
+		if w["reads"] != nil {
+			reads = w["reads"].([]any)
+		}
+		if kind == "" && !slices.Contains(reads, any("Cargo.toml")) {
+			kind = "node" // no crate to build: the steps are the test's own commands
+		}
+		tail.WriteString("\n[workspace." + id + "]\ndir = " + tomlString(dir) + "\n")
+		if kind != "" {
+			tail.WriteString("kind = " + tomlString(kind) + "\n")
+		}
+		if len(reads) > 0 {
+			tail.WriteString("extra_reads = " + tomlList(reads) + "\n")
+		}
+		for key, v := range w {
+			switch key {
+			case "id", "dir", "kind", "reads":
+			case "toolchain":
+				tail.WriteString("toolchain = " + tomlString(v.(string)) + "\n")
+			case "systems":
+				tail.WriteString("systems = " + tomlList(v) + "\n")
+			case "timeout_s":
+				tail.WriteString("timeout_s = " + strconv.Itoa(int(v.(float64))) + "\n")
+			case "one_pass":
+				tail.WriteString("one_pass = " + strconv.FormatBool(v.(bool)) + "\n")
+			case "setup", "b", "build", "package", "tests":
+				tail.WriteString(key + " = " + tomlSteps(t, v) + "\n")
+			default:
+				t.Fatalf("planTOML: the workspace key %q", key)
+			}
+		}
+	}
+	if len(exclude) > 0 {
+		sort.Strings(exclude)
+		out.WriteString("exclude = " + tomlList(anyList(exclude)) + "\n")
+	}
+	return out.String() + tail.String()
+}
+
+func asList(v any) []map[string]any {
+	var out []map[string]any
+	list, _ := v.([]any)
+	for _, item := range list {
+		out = append(out, item.(map[string]any))
+	}
+	return out
+}
+
+func anyList(items []string) []any {
+	out := make([]any, len(items))
+	for i, s := range items {
+		out[i] = s
+	}
+	return out
 }
 
 func (b *envBox) writeConfig(cfg any) {
 	b.t.Helper()
-	raw, err := json.MarshalIndent(withStandard(cfg), "", "  ")
-	if err != nil {
-		b.t.Fatal(err)
-	}
-	b.write("gate.json", string(raw))
+	b.write(".gate.toml", planTOML(b.t, cfg))
 	// A list that names a CI workflow gets one the gate can start, unless the test wrote its own.
 	if m, ok := cfg.(map[string]any); ok {
 		if ci, ok := m["ci"].(map[string]any); ok {

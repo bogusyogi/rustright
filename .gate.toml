@@ -1,0 +1,17 @@
+# The gate's own step list. Native manifests give the rest.
+exclude = ["qualification-gate/fixture-app", "qualification-gate/sample-app"]
+
+[workspace.qualification-gate-src]
+toolchain = "go1.27.5"
+timeout_s = 3300
+extra_reads = ["qualification-gate/sample-app"]
+tests = [
+  "go vet ./...",
+  "go test -timeout=20m .",
+  "go test -timeout=20m ./internal/...",
+  "go test -timeout=45m ./e2e",
+]
+
+[ci]
+workflow = "consolidated-gate-qualification.yml"
+ref = "main"

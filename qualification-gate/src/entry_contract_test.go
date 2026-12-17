@@ -91,3 +91,25 @@ func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
 		t.Fatalf("Stage 2 context lost rustc -vV or cargo -V: %#v", ctx.Toolchain)
 	}
 }
+
+// Every verb answers --help and -h with the usage and exit 0: it never panics, and it never starts a stage.
+func TestEveryVerbHelpDoesNotPanic(t *testing.T) {
+	for _, verb := range verbs {
+		for _, flag := range []string{"--help", "-h"} {
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Errorf("gate %s %s panicked: %v", verb, flag, p)
+					}
+				}()
+				if code := cliMain([]string{verb, flag}); code != exitOK {
+					t.Errorf("gate %s %s: exit %d, want 0", verb, flag, code)
+				}
+			}()
+		}
+	}
+	var none *parsed
+	if got := none.one("x", "def"); got != "def" {
+		t.Errorf("a nil parsed gave %q", got)
+	}
+}

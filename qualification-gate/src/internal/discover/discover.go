@@ -44,6 +44,8 @@ type outCheck struct {
 	Reads    []string `json:"reads,omitempty"`
 	Systems  []string `json:"systems,omitempty"`
 	TimeoutS int      `json:"timeout_s,omitempty"`
+
+	ReadsCommit bool `json:"reads_commit,omitempty"`
 }
 
 type outWS struct {
@@ -73,6 +75,7 @@ type document struct {
 	Fingerprints []string   `json:"fingerprints,omitempty"`
 	Env          []string   `json:"env,omitempty"`
 	CI           *outCI     `json:"ci,omitempty"`
+	Setup        []any      `json:"setup,omitempty"`
 }
 
 type finder struct {
@@ -84,13 +87,10 @@ type finder struct {
 }
 
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON.
-// A commit with gate.json and no .gate.toml, and a commit with neither .gate.toml nor a native manifest, is not
-// found: the legacy step list runs untouched, or there is nothing to run.
+// A commit with neither .gate.toml nor a native manifest is not found: there is nothing to run. gate.json is retired
+// and is refused by the callers.
 func Discover(files map[string]bool, read func(rel string) string) (planJSON, source string, found bool, err error) {
 	hasTOML := files[".gate.toml"]
-	if !hasTOML && files["gate.json"] {
-		return "", "", false, nil
-	}
 	source = "native-manifests"
 	var cfg *gateConfig
 	text := ""
@@ -115,7 +115,7 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		return "", "", false, nil
 	}
 	doc := document{Checks: append([]outCheck{{ID: "standard", Standard: true}}, checks...), Workspaces: workspaces,
-		Fingerprints: cfg.fingerprints, Env: cfg.env}
+		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: cfg.setup}
 	doc.Checks = append(doc.Checks, cfg.checks...)
 	if cfg.ci != nil {
 		doc.CI = cfg.ci
@@ -341,7 +341,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			}
 			return nil, nil, fmt.Errorf("workspace %q matches no discovered workspace: name its 'dir' to define one", id)
 		}
-		if other, taken := byDir[over.dir]; taken {
+		if other, taken := byDir[over.dir]; taken && len(over.set) == 0 && over.kind != "node" {
 			return nil, nil, fmt.Errorf("workspace %q: dir %q is already workspace %q: configure that one", id, over.dir, other)
 		}
 		if f.used[id] || !idPattern.MatchString(id) {
@@ -383,7 +383,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		}
 		a.ws.Systems, a.ws.TimeoutS = over.systems, over.timeoutS
 		workspaces = append(workspaces, a.ws)
-		if a.ws.Kind == "" {
+		if a.ws.Kind == "" && byDir[a.ws.Dir] == id {
 			checks = append(checks,
 				outCheck{ID: "fmt-" + id, Cmd: "cargo fmt --all -- --check", Dir: dirOf(a.ws.Dir), Reads: a.fmt, Systems: over.systems},
 				outCheck{ID: "lock-" + id, Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(a.ws.Dir), Reads: a.lock, Systems: over.systems})
