@@ -1,10 +1,10 @@
-# How the gate is built (0.6.2)
+# How the gate is built (0.6.3)
 
 The gate is one Go binary with no dependency outside the standard library. Every verb runs in the process that was
 started: there is no resident service, no broker, no queue, no runner process and no compiler stand-in. A run that must
 outlive its caller is `--detach`, which starts the same verb as a process of its own and gives its run id.
-The frozen CLI and file shapes are in `STAGE-CONTRACTS.md`; this file says how they are made. It is not evidence of a
-passing run.
+See `../README.md` for the CLI surface and `V06-EVIDENCE.md` for the `0.5.0` → `0.6.3` architecture comparison and
+recorded verification evidence.
 
 ## The four stages
 

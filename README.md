@@ -1,8 +1,8 @@
-# RustRight (`gate` 0.6.2)
+# RustRight (`gate` 0.6.3)
 
 RustRight is the local build gate and compile queue for Rust, Go, and Node/Tauri repositories. It is a single Go binary (`gate`) using only the Go standard library — **zero daemons, zero compiler shims, zero `gate.json` files, and zero signing inside the gate**.
 
-**Status: Production (`v0.6.2`).**
+**Status: Production (`v0.6.3`).**
 
 ## Install & Update (One Command)
 
@@ -21,7 +21,7 @@ irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 
 *(Verifies Microsoft Artifact Signing catalog + Authenticode signature + SHA-256, installs under `%LOCALAPPDATA%\RustRight\release`, and activates `%LOCALAPPDATA%\RustRight\bin\gate.exe`.)*
 
 To pin a specific tag in place of `latest`:
-`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.2/install.sh | sh -s -- --version 0.6.2`
+`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.3/install.sh | sh -s -- --version 0.6.3 --non-interactive`
 
 ## What It Does (Four Stages)
 
@@ -45,6 +45,7 @@ gate doctor [repo]
 gate wait <run_id>... [--timeout S]
 gate status <run_id> [--json]
 gate cancel <run_id>
+gate standin unblock|status
 gate version [--json] [--install-bin [--to PATH]]
 ```
 
@@ -56,7 +57,9 @@ gate version [--json] [--install-bin [--to PATH]]
 | `qualification-gate/src/internal/discover/` | Native compile-free manifest discovery + `.gate.toml` loader. |
 | `qualification-gate/src/e2e/` | Black-box Go E2E suite against real Git repos and real Cargo. |
 | `qualification-gate/ARCHITECTURE.md` | Four-stage architecture, cache keys, capacity, and storage layout. |
+| `qualification-gate/V06-EVIDENCE.md` | Old (`0.5.0`) vs. new (`0.6.3`) comparison, four-stage contract, and verification evidence ledger. |
 | `right-release.config.mjs` | Declarative `@rightkit/release` `direct-release` packaging & bootstrap contract. |
+| `.github/workflows/release.yml` | Cross-OS Go build, `@rightkit/release` macOS + Windows CI signing/notarization, and GitHub Release publication. |
 
 ## Build & Test From Source
 

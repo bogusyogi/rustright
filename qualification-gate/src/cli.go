@@ -18,7 +18,7 @@ import (
 var version = "0.6.3"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
-// what Go records of the build. Every build says "0.6.1", so this is how one installed gate is told from another.
+// what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
 var commit = ""
 
 func gateCommit() string {
