@@ -17,10 +17,10 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.5.0"
+var version = "0.6.0"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
-// what Go records of the build. Every build says "0.5.0", so this is how one installed gate is told from another.
+// what Go records of the build. Every build says "0.6.0", so this is how one installed gate is told from another.
 var commit = ""
 
 func gateCommit() string {
@@ -53,6 +53,8 @@ compiles, one workspace at a time.
                           Stage 0 and 1 in this process: the snapshot and every check, no service
   gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]
                           Stages 1 to 3 in this process: preflight, one compile lane, then the tests
+  gate remote [repo] [--commit SHA] [--detach] [--json]
+                          Stage 1 here, then the commit's CI workflow on GitHub, watched to its conclusion
   gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
   gate fetch [path] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
@@ -64,6 +66,8 @@ compiles, one workspace at a time.
   gate cancel <run|job>   stop a detached run, or a job by name, queued or running
   gate serve              run the gate service (always on)
   gate broker             run the broker (always on)
+  gate ci [repo] [--commit SHA] [--detach] [--json]
+                          Stages 1 to 4 in this process: preflight, compile, tests, then CI watched to its conclusion
   gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           run one request to its end in this process, with its own GATE_HOME
   gate doctor [repo]      show the setup; with a repository, whether its steps can run here
@@ -671,6 +675,9 @@ func cmdCancel(args []string) int {
 // launching resident services. The one-shot scheduler shares dispatch/settle
 // and the Cargo jobserver with the resident path.
 func cmdCI(args []string) int {
+	if a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json", "detach"}); err == nil && len(a.val["to"]) == 0 {
+		return cmdStageCI(a, args) // no --to: the stages, here; --to keeps the one-shot below until S27
+	}
 	if os.Getenv("GATE_HOME") == "" {
 		eprint("gate ci needs GATE_HOME set to a folder that is this run's own")
 		return exitUsage
@@ -1140,6 +1147,8 @@ func cliMain(args []string) int {
 	switch args[0] {
 	case "build":
 		return cmdBuild(rest)
+	case "remote":
+		return cmdRemote(rest)
 	case "preflight":
 		return cmdPreflight(rest)
 	case "run":

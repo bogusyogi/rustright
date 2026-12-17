@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -332,4 +333,159 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 	}
 	return M{"schema": "rustright.test/1", "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
 		"outcomes": outcomes, "counts": M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}}
+}
+
+// cmdRemote is `gate remote [repo] [--commit SHA] [--detach] [--json]`: Stage 1 here and nothing compiled, then the
+// commit's CI workflow started on GitHub and watched to its conclusion.
+func cmdRemote(args []string) int {
+	a, err := parseArgs(args, []string{"commit"}, []string{"json", "detach"})
+	if err != nil || len(a.pos) > 1 {
+		eprint("usage: gate remote [repo] [--commit SHA] [--detach] [--json]")
+		return exitUsage
+	}
+	if a.flag["detach"] {
+		return detachRun("remote", a, args)
+	}
+	return runCI(a, "remote")
+}
+
+// cmdStageCI is `gate ci [repo] [--commit SHA] [--detach] [--json]` with no --to: Stages 1 to 4, here.
+func cmdStageCI(a *parsed, args []string) int {
+	if len(a.pos) > 1 || len(a.val["timeout"]) > 0 {
+		eprint("usage: gate ci [repo] [--commit SHA] [--detach] [--json]")
+		return exitUsage
+	}
+	if len(a.val["workspace"]) > 0 {
+		return refused(a, refusal{"CI qualifies the whole repository: drop --workspace, or ask for gate build"})
+	}
+	if a.flag["detach"] {
+		return detachRun("ci", a, args)
+	}
+	return runCI(a, "ci")
+}
+
+// runCI is the two verbs that end in CI. A repository CI cannot be started on is refused before anything runs (OD-04):
+// not a public GitHub repository, no workflow the gate can start, or a commit not yet pushed.
+func runCI(a *parsed, route string) int {
+	ensureHome()
+	watchStopSignals()
+	endOnStop = true
+	run, err := openRun(a)
+	if err != nil {
+		return refused(a, err)
+	}
+	if why := ciStartable(run.repo, run.sha); why != "" {
+		return refused(a, refusal{why})
+	}
+	slug, why := remoteSource(run.repo, run.sha)
+	if why != "" {
+		return refused(a, refusal{why})
+	}
+	release, err := run.lockRepo()
+	if err != nil {
+		return refused(a, err)
+	}
+	if !run.preflightPassed() {
+		if err := run.runPreflight(); err != nil {
+			release()
+			return refused(a, err)
+		}
+		if run.preflight["status"] != "pass" {
+			release()
+			return run.reportPreflight(a)
+		}
+	}
+	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.sha, "preflight")}
+	if route == "ci" {
+		selected, _ := run.selected(nil)
+		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
+		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
+		if code != exitOK {
+			release()
+			out["status"] = either(code == exitFailed, "fail", "refused")
+			if a.flag["json"] {
+				printJSON(out)
+			}
+			return code
+		}
+	}
+	release() // the copy is free again while GitHub runs the workflow
+	code, ci := run.dispatchAndWatch(route, slug)
+	out["status"], out["ci"] = either(code == exitOK, "pass", either(code == exitFailed, "fail", "refused")), ci
+	if a.flag["json"] {
+		printJSON(out)
+	} else if ci["url"] != nil {
+		fmt.Printf("CI: %v %v  %v\n", ci["status"], ci["conclusion"], ci["url"])
+	} else {
+		fmt.Println("CI: " + str(ci, "error"))
+	}
+	return code
+}
+
+// ciExit is the exit code of a workflow's conclusion: a success is 0, a failure 1, and any other end 2.
+func ciExit(conclusion string) int {
+	switch conclusion {
+	case "success":
+		return exitOK
+	case "failure":
+		return exitFailed
+	}
+	return exitUsage
+}
+
+// dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub
+// says it is completed. A transient fault of gh is never held against the commit: nothing is kept that a second try
+// would find in its way. It writes ci.json, and exits 0 for a success, 1 for a failure, 2 for any other end.
+func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
+	stop := func(format string, a ...any) (int, M) {
+		return exitUsage, M{"status": "refused", "error": fmt.Sprintf(format, a...)}
+	}
+	wf, ref, err := dispatchWorkflow(r.repo, r.sha)
+	if err != nil {
+		return stop("%v", err)
+	}
+	if _, why := remoteSource(r.repo, r.sha); why != "" { // visibility is read again, as late as it can be
+		return stop("%s", why)
+	}
+	text, _ := readCommitFile(r.repo, r.sha, ".github/workflows/"+wf)
+	bound, _ := workflowBound(text)
+	id := newID()
+	answer, code, answered := ghDispatch(slug, wf, ref, id, r.sha, r.tree)
+	var started struct {
+		ID int64 `json:"workflow_run_id"`
+	}
+	switch {
+	case !answered:
+		return stop("the CI dispatch timed out, and whether GitHub started a run is unknown: ask again")
+	case code != 0:
+		return stop("gh ended with an error, and whether GitHub started a run is unknown: ask again\n%s", answer)
+	case json.Unmarshal([]byte(answer), &started) != nil || started.ID <= 0:
+		return stop("GitHub's dispatch answer names no workflow run, so there is none to watch")
+	}
+	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
+	deadline := time.Now().Add(time.Duration(either(bound > 0, bound, 60)+5) * time.Minute)
+	failures := 0
+	for delay := time.Second; ; delay = min(delay*2, 15*time.Second) {
+		out, code, ok := ghCall(30*time.Second, "api", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),
+			"--jq", `.status + " " + .head_sha + " " + (.conclusion // "")`)
+		if f := strings.Fields(out); ok && code == 0 && len(f) >= 2 {
+			failures = 0
+			if f[0] == "completed" {
+				conclusion := either(len(f) > 2, f[2], "")
+				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
+					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": conclusion}
+				if err := writeJSON(resultFile(r.rkey, r.sha, "ci"), ci); err != nil {
+					return stop("could not write ci.json: %v", err)
+				}
+				return ciExit(conclusion), ci
+			}
+		} else if failures++; failures >= 5 {
+			return stop("gh could not read run %d (%s) five times running; the run goes on at %s", started.ID, out, url)
+		}
+		if stopping.Load() || time.Now().After(deadline) {
+			return stop("stopped watching run %d before it completed; the run goes on at %s", started.ID, url)
+		}
+		for end := time.Now().Add(delay); time.Now().Before(end) && !stopping.Load(); time.Sleep(100 * time.Millisecond) {
+		}
+	}
 }

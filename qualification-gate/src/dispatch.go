@@ -341,6 +341,13 @@ func remoteSource(repo, sha string) (string, string) {
 	return slug, ""
 }
 
+// ghDispatch starts the workflow with the three inputs it needs, and gives gh's answer: the run it started.
+func ghDispatch(slug, wf, ref, requestID, sha, tree string) (string, int, bool) {
+	return ghCall(time.Duration(ciDispatchTimeoutS)*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
+		"-f", "inputs[request_id]="+requestID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
+}
+
 func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) DispatchRecord {
 	rkey, err := repoKey(repo)
 	if err != nil {
@@ -414,9 +421,7 @@ func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) D
 			_ = f.Close()
 		}
 	}
-	answer, code, answered := ghCall(time.Duration(ciDispatchTimeoutS)*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
-		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
-		"-f", "inputs[request_id]="+runID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
+	answer, code, answered := ghDispatch(slug, wf, ref, runID, sha, tree)
 	say("dispatch: exit %d, answered %v: %s", code, answered, answer)
 	var run struct {
 		ID int64 `json:"workflow_run_id"`

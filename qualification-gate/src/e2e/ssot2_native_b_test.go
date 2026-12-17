@@ -236,14 +236,14 @@ func TestL149ABuildInACheckoutWithToolFoldersAtItsRootNamesItsCommitOnly(t *test
 
 	// Good control: the real .gitignore; the four folders are untracked and the build says its commit and no more.
 	good, head := checkout("good", rule)
-	if said := built(good); said != "simple-gate 0.5.0 "+head {
-		t.Fatalf("a build with only tool folders untracked at the root said %q, want %q", said, "simple-gate 0.5.0 "+head)
+	if said := built(good); said != "simple-gate 0.6.0 "+head {
+		t.Fatalf("a build with only tool folders untracked at the root said %q, want %q", said, "simple-gate 0.6.0 "+head)
 	}
 	// The rule is anchored to the root: a stray file in the gate's own folder is compiled in, so it still marks the build.
 	if err := os.WriteFile(filepath.Join(good, "qualification-gate", "src", "stray.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if said := built(good); said != "simple-gate 0.5.0 "+head+" with changes not committed" {
+	if said := built(good); said != "simple-gate 0.6.0 "+head+" with changes not committed" {
 		t.Fatalf("a build with an untracked file in the gate's own folder said %q", said)
 	}
 
@@ -260,7 +260,7 @@ func TestL149ABuildInACheckoutWithToolFoldersAtItsRootNamesItsCommitOnly(t *test
 		t.Fatalf("the repository's .gitignore no longer names the root tool folders it must hide")
 	}
 	bad, badHead := checkout("before", []byte(strings.Join(before, "\n")))
-	if said := built(bad); said != "simple-gate 0.5.0 "+badHead+" with changes not committed" {
+	if said := built(bad); said != "simple-gate 0.6.0 "+badHead+" with changes not committed" {
 		t.Fatalf("the control did not bring the recorded fault back: the build said %q", said)
 	}
 }

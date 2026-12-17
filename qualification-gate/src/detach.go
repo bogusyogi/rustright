@@ -10,7 +10,7 @@ import (
 )
 
 // routes are the verbs that can be detached, each the function that runs it here.
-var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": cmdBuild}
+var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": cmdBuild, "ci": cmdCI, "remote": cmdRemote}
 
 func detachFile(id string) string { return p("runs", id+".json") }
 func detachLock(id string) string { return p("runs", id+".lock") }

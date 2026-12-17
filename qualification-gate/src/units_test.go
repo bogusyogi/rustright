@@ -1260,7 +1260,7 @@ func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
 	}
 }
 
-// Every build of the gate says 0.5.0. Which commit it was built from is printed by `gate doctor` and `gate
+// Every build of the gate says 0.6.0. Which commit it was built from is printed by `gate doctor` and `gate
 // version`, and written in every job's result, so an installed gate can be told from main.
 func TestTheGateSaysWhichCommitItWasBuiltFrom(t *testing.T) {
 	saved := commit
