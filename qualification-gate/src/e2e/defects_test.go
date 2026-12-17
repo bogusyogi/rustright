@@ -106,28 +106,6 @@ func TestDefectAStepListWithNoChecksIsRefused(t *testing.T) {
 	}
 }
 
-func TestDefectAJobIsRefusedIfTheStepListChangedAfterItWasQueued(t *testing.T) {
-	// a commit's gate.json cannot change; the machine's standard check can
-	b := newBox(t)
-	seedToyRepo(b)
-	cfg := toyConfig(b)
-	cfg["checks"] = append(cfg["checks"].([]map[string]any), map[string]any{"id": "standard", "standard": true})
-	b.writeConfig(cfg)
-	b.commit("the list names the standard check")
-	b.pinFloor("pass", "--all")
-	b.startService("serve")
-	_, reply := b.runJSON("b", "--workspace", "ws1")
-	if reply["status"] != "queued" {
-		t.Fatalf("the request: %v", reply)
-	}
-	b.pinFloor("pass", "--more")
-	b.startService("broker")
-	_, results := b.waitJobs(reply)
-	if reason, _ := results[0]["reason"].(string); results[0]["status"] != "refused" || !strings.Contains(reason, "step-list-changed") || stepLabels(b) != "[]" {
-		t.Fatalf("a job whose step list changed while it waited: %v; ran %s", results[0], stepLabels(b))
-	}
-}
-
 func TestDefectAJobFileTheGateDidNotWriteIsRefused(t *testing.T) {
 	b := newBox(t)
 	seedToyRepo(b)

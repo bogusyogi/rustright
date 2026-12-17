@@ -1,105 +1,12 @@
 package e2e_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
-
-func TestRev5StandardFloorAndVerdictTelemetry(t *testing.T) {
-	b := newBox(t)
-	b.write("app/a.txt", "1\n")
-	b.writeConfig(map[string]any{
-		"_no_standard": true,
-		"checks": []map[string]any{
-			{"id": "custom-1", "cmd": stepCmd("pass"), "reads": []string{"app"}},
-			{"id": "custom-2", "cmd": stepCmd("pass"), "reads": []string{"app"}},
-		},
-		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
-	})
-	b.commit("missing floor")
-
-	// With a floor pinned on the machine (floor.json), a list without it MUST fail before compile (G10/F3).
-	b.pinFloor("pass")
-	code, reply := b.ciJSON("compile")
-	if code == 0 || reply["status"] != "bad-config" {
-		t.Fatalf("missing standard floor must refuse as bad-config, got %d %v", code, reply)
-	}
-
-	// A floor entry that brings its own command (a no-op, a renamed or weakened check) MUST also refuse:
-	// the list only names the floor, the gate gives its command.
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{
-			{"id": "rightkit-standard-floor", "standard": true, "cmd": "echo ok"},
-		},
-		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
-	})
-	b.commit("noop floor")
-	code, reply = b.ciJSON("compile")
-	if code == 0 || reply["status"] != "bad-config" {
-		t.Fatalf("no-op standard floor must refuse as bad-config, got %d %v", code, reply)
-	}
-
-	// Valid standard floor + repo-specific checks pass and emit Rev 5 verdict metadata.
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{
-			{"id": "rightkit-standard-floor", "standard": true},
-			{"id": "extra-check", "cmd": stepCmd("pass"), "reads": []string{"app"}},
-		},
-		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")}}},
-	})
-	sha := b.commit("valid floor")
-	code, reply = b.ciJSON("compile")
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("valid floor should pass: code=%d reply=%v", code, reply)
-	}
-	ca, _ := reply["class_a"].(map[string]any)
-	if ca["budget_s"] != 180.0 || ca["within_budget"] != true {
-		t.Fatalf("missing 180s Class A budget telemetry: %v", ca)
-	}
-	hash, _ := ca["step_list_sha256"].(string)
-	if len(hash) != 64 {
-		t.Fatalf("missing step_list_sha256 in Class A result: %v", ca)
-	}
-	if slow, _ := ca["slowest"].([]any); len(slow) == 0 || len(slow) > 3 {
-		t.Fatalf("expected 1..3 slowest checks, got %v", ca["slowest"])
-	}
-	// Verify verdict file persisted on disk carries rule_ids, step_list_sha256, and slowest checks.
-	vcode, vout, _ := b.gate("verdict-path", b.repo)
-	if vcode != 0 {
-		t.Fatalf("verdict-path failed: %d", vcode)
-	}
-	vpath := strings.ReplaceAll(strings.TrimSpace(vout), "{commit}", sha)
-	raw, err := os.ReadFile(vpath)
-	if err != nil {
-		t.Fatalf("missing verdict file %s: %v", vpath, err)
-	}
-	var verdict map[string]any
-	if err := json.Unmarshal(raw, &verdict); err != nil {
-		t.Fatalf("invalid verdict json: %v", err)
-	}
-	if verdict["step_list_sha256"] != hash || verdict["budget_s"] != 180.0 {
-		t.Fatalf("verdict missing Rev 5 fields: %v", verdict)
-	}
-	if code, out, _ := b.gate("stored", b.repo, "--to", "preflight"); code != 0 {
-		t.Fatalf("complete preflight rejected: %s", out)
-	}
-	scans := verdict["scans"].([]any)
-	verdict["scans"], verdict["scanCount"] = scans[1:], len(scans)-1
-	altered, err := json.Marshal(verdict)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(vpath, altered, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if code, _, _ := b.gate("stored", b.repo, "--to", "preflight"); code == 0 {
-		t.Fatal("stored accepted an incomplete scan list")
-	}
-}
 
 func TestRev5OneDoorToCILinearDispatchAndReconciliation(t *testing.T) {
 	b := newBox(t)

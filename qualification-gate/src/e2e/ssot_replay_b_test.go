@@ -1,8 +1,6 @@
 package e2e_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -470,45 +468,4 @@ func ssotReplayBRule(t *testing.T, bin string, files map[string][]byte) string {
 	c.Dir = dir
 	out, _ := c.Output()
 	return string(out)
-}
-
-// L183: the identity exception for a build script conflicted with the rule against build scripts that read the
-// commit: exactly the reviewed bytes are accepted, and one byte more restores the refusal (also with the ledger
-// edited to approve it).
-func TestL183TheReviewedBuildScriptIsAcceptedByItsExactBytesAndOneByteMoreIsRefused(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "gate-standard"+exeExt)
-	c := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", bin, "../standard")
-	c.Env = append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local")
-	if raw, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("build gate-standard: %v\n%s", err, raw)
-	}
-	const script = "crates/rightkit-context-runtime/build.rs"
-	reviewedScript, err := os.ReadFile(filepath.Join("testdata", "ssot-replay-b", "rightkit-context-runtime-build.rs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ledger, err := os.ReadFile(filepath.Join("testdata", "ssot-replay-b", "rightkit-build-script-scope.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo := func(build, scope []byte) map[string][]byte {
-		return map[string][]byte{"gate.json": []byte(`{"checks":[{"id":"standard","standard":true}],"workspaces":[]}`), "package.json": []byte(`{"name":"rightkit-shared"}`), "ci/build-script-scope.json": scope, script: build}
-	}
-	b1 := func(out string) bool { return strings.Contains(out, "B1 "+script) }
-
-	if out := ssotReplayBRule(t, bin, repo(reviewedScript, ledger)); b1(out) {
-		t.Fatalf("the reviewed build script, with its record, was refused:\n%s", out)
-	}
-	edited := append(append([]byte{}, reviewedScript...), '\n') // one byte more
-	if out := ssotReplayBRule(t, bin, repo(edited, ledger)); !b1(out) {
-		t.Fatalf("a one-byte edit of the reviewed script was accepted:\n%s", out)
-	}
-	sum := sha256.Sum256(edited)
-	selfApproved := strings.Replace(string(ledger), "b6818d60ab51c8fa3b96bd7edaaa0a3b0c4a59a04062cdb61a959f6de3494d71", hex.EncodeToString(sum[:]), 1)
-	if out := ssotReplayBRule(t, bin, repo(edited, []byte(selfApproved))); !b1(out) {
-		t.Fatalf("the edited script, approved by an edit of the ledger in the same commit, was accepted:\n%s", out)
-	}
-	if out := ssotReplayBRule(t, bin, repo(reviewedScript, []byte(`{"exceptions":[]}`))); !b1(out) {
-		t.Fatalf("the reviewed script with no record was accepted:\n%s", out)
-	}
 }

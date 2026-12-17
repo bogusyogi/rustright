@@ -310,12 +310,7 @@ func TestL26ChangingOnlyTheLauncherAndEphemeralVariablesKeepsCompiledWorkWarm(t 
 // lock test does, and returns nothing: the floor is the box's own.
 func ssotCompileStandardPinned(t *testing.T, b *envBox) {
 	t.Helper()
-	standard := filepath.Join(b.tmp, "gate-standard"+exeExt)
-	build := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", standard, "../standard")
-	build.Env = append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build gate-standard: %v\n%s", err, out)
-	}
+	standard := standardProgram(t, b.tmp)
 	raw, err := os.ReadFile(standard)
 	if err != nil {
 		t.Fatal(err)
@@ -333,58 +328,6 @@ func ssotCompileStandardSays(t *testing.T, b *envBox, why string) (int, string) 
 	code, reply := b.runJSON("check")
 	said, _ := json.Marshal(reply)
 	return code, string(said)
-}
-
-// L132 (SSOT 18976): stamping the commit into the context runtime's build script forced rebuilds. The one reviewed
-// exception for that script holds only for its reviewed bytes, in its place, with its reviewed ledger record: the
-// real standard check, run through the gate, passes it and refuses the script after any edit (even with the ledger
-// edited to match), at another path, and without the ledger. The rebuilds a commit-reading build script induces
-// are measured by the TestRebuilds tests, which this does not repeat.
-func TestL132TheReviewedCommitReadingBuildScriptIsHeldToItsReviewedBytes(t *testing.T) {
-	read := func(name string) string {
-		raw, err := os.ReadFile(filepath.Join("testdata", "ssot-compile", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	script, ledger := read("rightkit-context-runtime-build.rs"), read("build-script-scope.json")
-	const at = "crates/rightkit-context-runtime/build.rs"
-	b := newBox(t)
-	ssotCompileStandardPinned(t, b)
-	b.startServices()
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass"), "reads": []string{"package.json"}}}})
-	b.write("package.json", `{"name":"rightkit-shared"}`+"\n")
-	b.write(at, script)
-	b.write("ci/build-script-scope.json", ledger)
-	if code, said := ssotCompileStandardSays(t, b, "the reviewed script and ledger"); code != 0 || strings.Contains(said, "B1") {
-		t.Fatalf("the reviewed script, in its place, with its ledger record, was refused: %d %s", code, said)
-	}
-	refused := func(why string) {
-		t.Helper()
-		code, said := ssotCompileStandardSays(t, b, why)
-		if code != 1 || !strings.Contains(said, "B1") || !strings.Contains(said, "watches or reads the commit") {
-			t.Fatalf("%s: not refused with B1: %d %s", why, code, said)
-		}
-	}
-	// One edit to the script, the ledger left as reviewed.
-	b.write(at, script+"// edited\n")
-	refused("an edit to the reviewed script")
-	// The same edit, with the ledger record edited to the new bytes: a repository cannot approve itself.
-	sum := sha256.Sum256([]byte(script + "// edited\n"))
-	b.write("ci/build-script-scope.json", strings.ReplaceAll(ledger, "b6818d60ab51c8fa3b96bd7edaaa0a3b0c4a59a04062cdb61a959f6de3494d71", hex.EncodeToString(sum[:])))
-	refused("the edit with a ledger edited to match")
-	// The reviewed bytes at another path are not the reviewed script.
-	b.write(at, script)
-	b.write("ci/build-script-scope.json", ledger)
-	b.write("crates/other/build.rs", script)
-	refused("the reviewed bytes at another path")
-	// Without the ledger the reviewed bytes are refused too.
-	b.write("crates/other/build.rs", "fn main() {}\n")
-	if err := os.Remove(filepath.Join(b.repo, "ci", "build-script-scope.json")); err != nil {
-		t.Fatal(err)
-	}
-	refused("the reviewed script without its ledger")
 }
 
 // ssotCompileGenerated is a repository whose crate compiles a file that a setup step generates: seed.txt, copied by

@@ -196,11 +196,8 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", sha}}, item.extra.Context.Fingerprints...)
 		}
 		if check.Standard {
-			// RightKit also checks the source repository's identity. Never share admission by tree alone.
-			origin, _ := gitLine(repo, "config", "--get", "remote.origin.url")
-			branch, _ := gitLine(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-			identity := digestOf([]string{realPath(repo), sha, origin, branch})
-			item.extra = Extra{Dir: cleanOrDot(check.Dir), Context: Context{Fingerprints: [][2]string{{"floor", digestOf(check.Pins)}, {"source", identity}}}}
+			// The gate's own rules over the commit: no tool, setup or toolchain is part of its answer.
+			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}}}}
 		}
 		if len(check.Files) > 0 {
 			listKey := strings.Join(check.Reads, "\x00")
@@ -235,14 +232,14 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 			}
 			item.mode = "whole"
 			item.inputs = inputs
-			item.key = cacheKey("check", check.ID, strings.Join(append([]string{check.Cmd}, check.Pins...), "\x00"), inputs, item.extra)
+			item.key = cacheKey("check", check.ID, check.Cmd, inputs, item.extra)
 			item.hit = cacheGet(item.key)
 		}
 		out = append(out, item)
 	}
 	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.checkSetupContext()) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
-			if item.check.Standard { // which the standard check never stands on: it runs in a copy of its own
+			if item.check.Standard { // which the standard check never stands on: it reads the commit
 				continue
 			}
 			item.hit, item.todo = false, nil
@@ -425,14 +422,6 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 		}
 		todo = adjusted
 	}
-	for i := 0; i+1 < len(check.Pins); i += 2 { // the standard check runs only as pinned
-		raw, err := os.ReadFile(check.Pins[i])
-		if got := sha256Hex(raw); err != nil || got != check.Pins[i+1] {
-			_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
-			_ = os.WriteFile(logPath, fmt.Appendf(nil, "%s is not the standard check floor.json pins (%v, sha256 %s)\n", check.Pins[i], err, got), 0o644)
-			return outcome{126, 0, false, logPath}
-		}
-	}
 	// A per-file check's batches run at once, each in a slot of its own (O5, 11 December: they ran one after
 	// another in one slot while others stood free), each to a log of its own, put together in order after.
 	cmds := checkCommands(check, todo, perFile)
@@ -457,7 +446,7 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 			_ = writeJSON(p("leases", lease), held)
 			defer endLease(lease)
 			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
-			code, seconds, timedOut := runLogged(cmd, check.Standard, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), bindStep(lease, held, nil))
+			code, seconds, timedOut := runLogged(cmd, false, cwd, env.with("GATE_LEASE", lease), log, min(limit, max(deadline-now(), 0.001)), bindStep(lease, held, nil))
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}
@@ -518,9 +507,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 	}
 	setupReport, ran, setupOK := []M{}, 0, true
 	base := p("builds", rkey)
-	// Admission's standard check has a copy of its own: sharing the checks' copy, it ran on what the app's setup
-	// left there and, syncing a new commit, removed it.
-	copyOf := either(cfg.copyOf == "", "check", cfg.copyOf)
+	const copyOf = "check"
 	src := filepath.Join(base, copyOf+"-src")
 	index := filepath.Join(base, copyOf+"-index")
 	var env Env
@@ -539,9 +526,6 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 			return nil, fmt.Errorf("Class A: %s", moved)
 		}
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
-		if copyOf == "standard" {
-			env["GATE_SOURCE_REPO"] = repo
-		}
 		// With the stand-in in place and no lease, a check that tries to
 		// compile Rust is refused: Class A must compile nothing.
 		if wrapper := standinPath(); wrapper != "" {
@@ -571,6 +555,10 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 			wg.Add(1)
 			go func(i int, item *planItem) {
 				defer wg.Done()
+				if item.check.Standard {
+					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"))
+					return
+				}
 				outcomes[i] = runCheck(src, item, logDir, env, deadline)
 			}(i, item)
 		}
@@ -609,10 +597,9 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 					cacheNote("files", rkey+"/"+check.ID, check.Cmd, compact(item.others), item.extra, got.seconds)
 				}
 			} else {
-				pinned := strings.Join(append([]string{check.Cmd}, check.Pins...), "\x00") // a changed pin is a changed command
-				entry["why"] = whyMissed("check", rkey+"/"+check.ID, pinned, item.inputs, item.extra)
+				entry["why"] = whyMissed("check", rkey+"/"+check.ID, check.Cmd, item.inputs, item.extra)
 				if passed {
-					cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, pinned, item.inputs, item.extra)
+					cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
 				}
 			}
 			if files := edited[check.ID]; files != nil {

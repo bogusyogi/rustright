@@ -18,6 +18,9 @@ type tomlParser struct {
 	seen map[string]bool // tables written with a [header], by path
 }
 
+// ParseTOML reads a manifest for the gate's standard rules, with the same reader.
+func ParseTOML(text string) (map[string]any, error) { return parseTOML(text) }
+
 func parseTOML(text string) (map[string]any, error) {
 	p := &tomlParser{s: strings.ReplaceAll(text, "\r\n", "\n"), root: map[string]any{}, seen: map[string]bool{}}
 	p.cur = p.root

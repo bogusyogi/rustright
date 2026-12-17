@@ -39,7 +39,6 @@ func TestL194APathBelowAShortNameNotMadeYetIsJudgedAsItIs(t *testing.T) {
 	}
 	b.home = filepath.Join(short, "home")
 	b.env["GATE_HOME"] = b.home
-	b.pinFloor("pass")
 	cache := filepath.Join(short, "cache")
 	b.env["XDG_CACHE_HOME"], b.env["LOCALAPPDATA"] = cache, cache
 	ssotNativeBInstall(t, b)

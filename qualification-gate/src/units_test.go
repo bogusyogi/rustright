@@ -785,10 +785,9 @@ func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
 	}
 }
 
-// Rev 5, F3 and G10: the step list is the commit's own gate.json, and nothing on the machine overrides it. Where the
-// machine pins a standard check (floor.json), a list without it, or one that gives it a command or scope of its own,
-// is refused; the gate gives the floor its command and the digests it must have.
-func TestTheStandardCheckFloorAndTheCommitsOwnStepList(t *testing.T) {
+// The step list is the commit's own gate.json, and nothing on the machine overrides it. Every list is held to the
+// gate's standard check: one that names none is given the row, and one that gives it a command or scope is refused.
+func TestTheStandardCheckIsARowOfEveryStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
@@ -796,44 +795,25 @@ func TestTheStandardCheckFloorAndTheCommitsOwnStepList(t *testing.T) {
 		r.write(configFile, body)
 		return resolveConfig(r.dir, r.commit())
 	}
-	// Mandate §6, 12 December: with no floor pinned nothing is admitted, a list naming the standard check or not.
-	if _, _, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`); err == nil {
-		t.Fatal("a list was admitted on a machine that pins no floor")
+	cfg, source, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`)
+	if err != nil || source != "commit: "+configFile || len(cfg.Checks) != 2 || !cfg.Checks[0].Standard || cfg.Checks[0].ID != "standard" || cfg.Checks[0].Cmd != "" {
+		t.Fatalf("a list with no standard check was not given the row: %+v, %v", cfg, err)
 	}
-	if _, _, err := resolve(`{"checks": [{"id": "standard", "standard": true}]}`); err == nil {
-		t.Fatal("a list names the standard check on a machine that pins none")
+	if cfg, _, err = resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}, ` + standardCheck + `]}`); err != nil || len(cfg.Checks) != 2 || !cfg.Checks[1].Standard {
+		t.Fatalf("a list that names the standard check: %+v, %v", cfg, err)
 	}
-	pinTestFloor(t)
-	if _, _, err := resolve(`{"checks": [{"id": "unmigrated", "cmd": "check-custom"}]}`); err == nil {
-		t.Fatal("an unmigrated list, with no standard check, was admitted")
-	}
-	if _, source, err := resolve(`{"checks": [` + standardCheck + `, {"id": "migrated", "cmd": "check-custom"}]}`); err != nil || source != "commit: "+configFile {
-		t.Fatalf("a migrated list on a machine with its floor: %q, %v", source, err)
-	}
-	_ = os.Remove(p("floor.json"))
-	program, _ := os.Executable()
-	raw, _ := os.ReadFile(program)
-	_ = writeJSON(p("floor.json"), M{"cmd": []string{program, "--all"}, "sha256": []string{sha256Hex(raw)}})
-	cfg, _, err := resolve(`{"checks": [{"id": "standard", "standard": true}, {"id": "custom", "cmd": "check-custom"}]}`)
-	if err != nil || !cfg.Checks[0].Standard || !strings.HasSuffix(cfg.Checks[0].Cmd, " --all") || len(cfg.Checks[0].Pins) != 2 || cfg.Checks[0].Pins[1] != sha256Hex(raw) {
-		t.Fatalf("the floor as pinned: %+v, %v", cfg, err)
+	if cfg, _, err = resolve(`{"checks": [{"id": "standard", "cmd": "echo ok"}]}`); err != nil || len(cfg.Checks) != 2 || cfg.Checks[0].ID != "gate-standard" || !cfg.Checks[0].Standard {
+		t.Fatalf("a check of the app's own named standard: %+v, %v", cfg, err)
 	}
 	for name, body := range map[string]string{
-		"missing":        `{"checks": [{"id": "custom1", "cmd": "check-1"}, {"id": "custom2", "cmd": "check-2"}]}`,
-		"renamed":        `{"checks": [{"id": "standard", "cmd": "echo ok"}]}`,
 		"its own cmd":    `{"checks": [{"id": "standard", "standard": true, "cmd": "true"}]}`,
 		"its own scope":  `{"checks": [{"id": "standard", "standard": true, "reads": ["docs"]}]}`,
 		"its own folder": `{"checks": [{"id": "standard", "standard": true, "dir": "app"}]}`,
-		"two floors":     `{"checks": [{"id": "standard", "standard": true}, {"id": "again", "standard": true}]}`,
+		"two rows":       `{"checks": [{"id": "standard", "standard": true}, {"id": "again", "standard": true}]}`,
 	} {
 		if _, _, err := resolve(body); err == nil {
-			t.Errorf("%s: accepted under a pinned floor", name)
+			t.Errorf("%s: accepted", name)
 		}
-	}
-	// nothing on the machine stands in for the commit's list
-	_ = writeJSON(p("owner", filepath.Base(r.dir)+".json"), M{"checks": []M{{"id": "standard", "standard": true}}})
-	if _, _, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`); err == nil {
-		t.Fatal("a list held on the machine was taken in place of the commit's")
 	}
 }
 
@@ -842,7 +822,6 @@ func TestTheCIWorkflowIsNamedByTheCommitsStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
-	pinTestFloor(t)
 	named := func(ci string) (string, string, error) {
 		r.write(configFile, `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}]`+ci+`}`)
 		return dispatchWorkflow(r.dir, r.commit())
@@ -2003,21 +1982,5 @@ func TestCompilerNoteIsNotATargetProduct(t *testing.T) {
 	sealed := outputSums(root)
 	if len(sealed) != 2 || sealed[".rustc_info.json"] == nil || sealed["bundle/.rustc_info.json"] == nil {
 		t.Fatalf("sealed evidence dropped a file: %v", sealed)
-	}
-}
-
-// Admission checks the pin first. Independently hold the second check at
-// execution time, when a program could have changed after admission.
-func TestFloorIsRecheckedAtExecution(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("GATE_HOME", root)
-	path := filepath.Join(root, "checker")
-	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	c := &Check{ID: "standard", Standard: true, Cmd: "go version", Pins: []string{path, sha256Hex([]byte("before"))}}
-	o := runCheck(root, &planItem{check: c}, root, Env{}, 0)
-	if o.code != 126 || !strings.Contains(readText(o.logPath), "is not the standard check floor.json pins") {
-		t.Fatalf("the check did not reject a changed floor before execution: %v", o)
 	}
 }

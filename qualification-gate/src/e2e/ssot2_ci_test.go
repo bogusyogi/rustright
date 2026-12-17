@@ -76,7 +76,6 @@ func ssot2CiBoxAt(t *testing.T, root string) *envBox {
 	_ = os.MkdirAll(b.cargoHome, 0o755)
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
-	b.pinFloor("pass")
 	for _, stage := range []string{"setup", "b", "build", "test", "package"} {
 		b.timed(stage, 1)
 	}

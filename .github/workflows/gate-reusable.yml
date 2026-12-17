@@ -80,19 +80,11 @@ jobs:
           export GATE_HOME="$RUNNER_TEMP/gate-home"
           mkdir -p "$GATE_HOME"
           gate="$RUNNER_TEMP/gate"
-          standard="$RUNNER_TEMP/gate-standard"
           (
             cd engine/qualification-gate/src
             go build -trimpath -buildvcs=false -ldflags "-X main.commit=$ENGINE_SHA" -o "$gate" .
-            go build -trimpath -buildvcs=false -ldflags "-X main.commit=$ENGINE_SHA" -o "$standard" ./standard
           )
-          jq -n --arg cmd "$standard" --arg sha "$(sha256sum "$standard" | cut -d' ' -f1)" \
-            '{cmd:[$cmd],sha256:[$sha]}' > "$GATE_HOME/floor.json"
           jq -e --arg name "$CALLER" '.ci.workflow == $name' app/gate.json
-          "$standard" check-outcomes app "$EXPECTED_SHA" "$REQUIRED_OUTCOMES"
-          plan="$RUNNER_TEMP/plan.json"
-          "$standard" plan app "$EXPECTED_SHA" | jq -e '.plan' > "$plan"
-          "$standard" verify-workflow app "$EXPECTED_SHA" "$plan" "app/.github/workflows/$CALLER"
           "$gate" standin install
           "$gate" ci app --to compile --timeout 3000 --json
           "$gate" stored app --to compile

@@ -26,7 +26,6 @@ func TestL194APathBelowALinkNotMadeYetIsJudgedAsItIs(t *testing.T) {
 	}
 	b.home = link("home")
 	b.env["GATE_HOME"] = b.home
-	b.pinFloor("pass")
 	cache := link("cache")
 	b.env["XDG_CACHE_HOME"], b.env["LOCALAPPDATA"] = cache, cache
 	ssotNativeBInstall(t, b)

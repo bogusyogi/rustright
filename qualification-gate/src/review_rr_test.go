@@ -50,7 +50,6 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
-	pinTestFloor(t)
 	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
 	const workflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n"
 	const direct = "run-name: ci ${{ inputs.request_id }}\n"
@@ -184,60 +183,7 @@ func TestAnAppThatChoosesCargosFoldersIsRefusedBeforeScheduling(t *testing.T) {
 	}
 }
 
-// pinTestFloor pins this test program as the machine's standard check, as an installed gate's floor.json would.
-func pinTestFloor(t *testing.T) {
-	t.Helper()
-	exe, _ := os.Executable()
-	raw, err := os.ReadFile(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = writeJSON(p("floor.json"), M{"cmd": []string{exe}, "sha256": []string{sha256Hex(raw)}})
-}
-
 const standardCheck = `{"id": "standard", "standard": true}`
-
-// The floor's files (a generator's import closure and its policy, agreed with RightKit 12 December) are pinned as
-// its words are: each re-hashed on every request, a changed one refused before anything runs, in the cache key.
-func TestTheFloorsFilesArePinnedAndAChangedOneIsNotAdmitted(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	exe, _ := os.Executable()
-	raw, err := os.ReadFile(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(policy, []byte(`{"rule": 1}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	floor := func(files M) {
-		_ = writeJSON(p("floor.json"), M{"cmd": []string{exe}, "sha256": []string{sha256Hex(raw)}, "files": files})
-	}
-	cfgWith := func() (*Config, error) {
-		cfg := &Config{Checks: []Check{{ID: "standard", Standard: true}}}
-		return cfg, applyFloor(cfg)
-	}
-	floor(M{"policy.json": sha256Hex([]byte(`{"rule": 1}`))})
-	if _, err := cfgWith(); err == nil || !strings.Contains(err.Error(), "absolute path") {
-		t.Fatalf("a relative pinned file: %v", err)
-	}
-	floor(M{policy: "abc"})
-	if _, err := cfgWith(); err == nil {
-		t.Fatal("a pinned file without a SHA-256 was taken")
-	}
-	floor(M{policy: sha256Hex([]byte(`{"rule": 1}`))})
-	cfg, err := cfgWith()
-	if err != nil || fmt.Sprint(cfg.Checks[0].Pins) != fmt.Sprint([]string{exe, sha256Hex(raw), policy, sha256Hex([]byte(`{"rule": 1}`))}) {
-		t.Fatalf("the floor's pins: %v %v", cfg.Checks[0].Pins, err)
-	}
-	if err := os.WriteFile(policy, []byte(`{"rule": 2}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	why, adm, err := standardAdmission(t.TempDir(), "0", cfg, "r", t.TempDir(), now()+60)
-	if err != nil || adm != nil || !strings.Contains(why, "not-admitted") || !strings.Contains(why, policy) {
-		t.Fatalf("a changed pinned file: %q %v %v", why, adm, err)
-	}
-}
 
 // G16 (reviewer O24): a check that waits for a place while every place is taken stops waiting at its request's
 // deadline, and is given no place and no time after it.

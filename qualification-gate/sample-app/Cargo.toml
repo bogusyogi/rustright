@@ -32,5 +32,4 @@ members = [
 ]
 
 [profile.release]
-opt-level = 1
-debug = false
+strip = "symbols"

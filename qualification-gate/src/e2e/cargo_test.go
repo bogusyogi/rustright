@@ -135,17 +135,7 @@ func checkStaleCargoLock(t *testing.T, b *envBox) {
 	t.Helper()
 	// Native qualification already built the standard from this commit. Standalone runs
 	// build the same standard in the isolated box, with no network or external modules.
-	standard := filepath.Join(b.tmp, "gate-standard"+exeExt)
-	hosted := filepath.Join(os.Getenv("RUNNER_TEMP"), "gate-standard"+exeExt)
-	if os.Getenv("GITHUB_ACTIONS") == "true" && filepath.IsAbs(hosted) && exists(hosted) {
-		standard = hosted
-	} else {
-		c := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", standard, "../standard")
-		c.Env = append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local")
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("build gate-standard: %v\n%s", err, out)
-		}
-	}
+	standard := standardProgram(t, b.tmp)
 	read := func(path string) []byte {
 		t.Helper()
 		raw, err := os.ReadFile(path)

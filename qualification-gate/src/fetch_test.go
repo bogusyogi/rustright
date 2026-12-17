@@ -81,7 +81,6 @@ func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 
 func TestFetchCargoAndGoWorkspaces(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	pinTestFloor(t)
 	record := filepath.Join(t.TempDir(), "calls.log")
 	fakeBin := t.TempDir()
 	writeFakeTool(t, fakeBin, "cargo",
@@ -150,7 +149,6 @@ printf 'GO|%s|%s|%s|%s|%s\n' "$GATE_LANE" "$GOTOOLCHAIN" "$GOWORK" "$GATE_LEASE"
 
 func TestFetchRejectsMissingCargoLockAndMutations(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	pinTestFloor(t)
 	fakeBin := t.TempDir()
 	writeFakeTool(t, fakeBin, "cargo",
 		"echo mutated >> Cargo.lock\nexit 0\n",
@@ -223,7 +221,6 @@ exit 0
 
 func TestFetchRoutesThroughService(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	pinTestFloor(t)
 	record := filepath.Join(t.TempDir(), "svc-calls.log")
 	fakeBin := t.TempDir()
 	writeFakeTool(t, fakeBin, "go",
@@ -328,7 +325,6 @@ func captureLockJSON(t *testing.T, args ...string) (int, M) {
 
 func TestLockCargoWorkspaceAndServiceRouting(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	pinTestFloor(t)
 	record := filepath.Join(t.TempDir(), "lock-calls.log")
 	fakeBin := t.TempDir()
 	writeFakeTool(t, fakeBin, "cargo",

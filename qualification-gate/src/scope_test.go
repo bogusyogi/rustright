@@ -184,7 +184,10 @@ func TestScopeSize(t *testing.T) {
 	// Cargo/Go deps and refresh stale Cargo.lock files in the gate service's cache environment without compiling.
 	// 17 December 2026, v0.6 migration S1: `_inspect --steps` (the golden step list the migration is checked
 	// against) and the fetch and lock verbs took the last of 13,000. 13,060 until S8 onward takes lines out.
-	const limit = 13060
+	// 13,400 since v0.6 migration S8: the standard's rules were a second program this count left out (2,086 lines
+	// of it); the rules kept are now 440 lines of the gate (standard.go), and the floor went (13,369). S9 to S15
+	// take lines out, and S15 sets the limit to what is left.
+	const limit = 13400
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -226,8 +229,10 @@ func TestScopeCommands(t *testing.T) {
 	// ask it. His to accept or refuse when the candidate is merged; refusing it means taking the command out.
 	// "fetch" and "lock" added on 17 December 2026, approved by Adrian: populate local Cargo/Go caches and refresh
 	// stale Cargo.lock files through the gate service without compiling.
+	// "standard" added on 17 December 2026 (v0.6 migration S8): the app standard's rules, which were the second
+	// program gate-standard, run in the gate itself.
 	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "run", "selfcheck", "serve",
-		"standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
+		"standard", "standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
@@ -241,9 +246,8 @@ func TestScopeSettings(t *testing.T) {
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
-		"GATE_BUILD_DIR",
-		// GATE_SOURCE_REPO since 13 December (Gate boss): the source repository, given to the standard check alone
-		"GATE_SOURCE_REPO"}
+		"GATE_BUILD_DIR"}
+	// GATE_SOURCE_REPO, given to the pinned standard check alone, went with that program (v0.6 migration S8).
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

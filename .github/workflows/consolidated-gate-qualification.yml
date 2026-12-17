@@ -67,12 +67,11 @@ jobs:
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; cargo -V
           ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
+          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
           echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
-          echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
       - name: go vet and the gate's unit tests
         if: ${{ startsWith(matrix.of, '1/') }}
-        run: cd qualification-gate/src && go vet ./... && go test -v -count=1 -timeout 20m . ./selfcheck ./standard/... ./internal/...
+        run: cd qualification-gate/src && go vet ./... && go test -v -count=1 -timeout 20m . ./selfcheck ./internal/...
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner

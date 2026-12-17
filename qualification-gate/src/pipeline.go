@@ -567,37 +567,6 @@ func queuedSeconds() (total float64, jobs, untimed int) {
 	return total, jobs, untimed
 }
 
-// standardPins checks the local floor on every request, including cache hits.
-func standardPins(cfg *Config) (*Check, string) {
-	std := cfg.standardCheck()
-	if std == nil || len(std.Pins) == 0 {
-		return nil, "not-admitted: the step list carries no standard check pinned by this machine's floor"
-	}
-	for i := 0; i+1 < len(std.Pins); i += 2 {
-		raw, err := os.ReadFile(std.Pins[i])
-		if got := sha256Hex(raw); err != nil || got != std.Pins[i+1] {
-			return nil, fmt.Sprintf("not-admitted: %s is not the program the floor pins (sha256 %s, %v)", std.Pins[i], got, err)
-		}
-	}
-	return std, ""
-}
-
-func standardAdmission(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (string, M, error) {
-	std, why := standardPins(cfg)
-	if why != "" {
-		return why, nil, nil
-	}
-	only := &Config{Checks: []Check{*std}, repo: cfg.repo, sha: cfg.sha, copyOf: "standard"}
-	adm, err := classARun(repo, sha, only, rkey, logDir, deadline)
-	if err != nil {
-		return "", nil, err
-	}
-	if adm["status"] != "pass" {
-		return "not-admitted: the standard check did not pass on this commit; nothing the app supplies was run", adm, nil
-	}
-	return "", adm, nil
-}
-
 // Keep the Class A verdict in Legion R0 format and by digest for as long as any receipt names it.
 func writeVerdict(rkey, sha, tree, policy string, classA M) (string, error) {
 	scans := make([]VerdictScan, 0)
@@ -706,14 +675,6 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 	logDir := p("logs", "checks", rkey, sha[:12])
 	if err := ensureCompilerGuards(); err != nil {
 		out["status"], out["error"] = "refused", "cannot provision this gate's prebuilt compiler guards: "+err.Error()+"; run gate standin install in this GATE_HOME"
-		return out
-	}
-	// Admission (mandate §6, IF-1): the machine's pinned standard check, on the exact commit, before any command the
-	// app supplies (its fingerprints, setup, other checks or steps). A repository without it is refused.
-	if why, adm, err := standardAdmission(repo, sha, cfg, rkey, logDir, started+stepTimeoutS); err != nil {
-		return stop("could not run the standard check", err)
-	} else if why != "" {
-		out["status"], out["error"], out["admission"] = "refused", why, adm
 		return out
 	}
 	// A check that runs go itself (this repository's own: go run ./selfcheck) runs only with Go's door in place

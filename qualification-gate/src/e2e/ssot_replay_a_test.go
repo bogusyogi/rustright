@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -279,13 +278,7 @@ func TestL53ACheckoutThatMovesDuringARunIsNotAdmittedAsTheCommitAsked(t *testing
 // ssotReplayAStandardProgram builds the real standard check (the program a machine pins as its floor) into dir.
 func ssotReplayAStandardProgram(t *testing.T, dir string) string {
 	t.Helper()
-	out := filepath.Join(dir, "pinned-standard"+exeExt)
-	c := exec.Command("go", "build", "-trimpath", "-o", out, "./standard")
-	c.Dir = ".."
-	c.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
-	if raw, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("the standard check could not be built: %v\n%s", err, raw)
-	}
+	out := standardProgram(t, dir)
 	return out
 }
 
@@ -332,64 +325,4 @@ func ssotReplayAStandardSaid(reply map[string]any) string {
 		}
 	}
 	return said
-}
-
-// L36, L134, L137: the pinned standard (the real program, not a stand-in) runs before anything the app supplies, and
-// it refuses what the standard forbids: a release profile changed in a nested Cargo root (L134), a workspace that
-// reads the whole repository (L137). A refused commit runs no app check and no step; a changed checker is not
-// the one pinned (L36).
-func TestL36L134L137TheRealStandardRunsBeforeAppCodeAndRefusesWhatItForbids(t *testing.T) {
-	b := newBox(t)
-	program := ssotReplayAPinStandard(t, b)
-	ssotReplayAApp(b, []string{"app"})
-	b.commit("an app as the standard says")
-	code, reply := b.ciJSON("check")
-	if code != 0 || reply["status"] != "pass" || len(b.ledgerEvents("check")) != 1 {
-		t.Fatalf("the app as the standard says: %d %v; checks run %v", code, reply["status"], b.ledgerEvents("check"))
-	}
-	refused := func(why, rule string) {
-		t.Helper()
-		code, reply := b.ciJSON("check")
-		said := ssotReplayAStandardSaid(reply)
-		if code == 0 || reply["status"] != "refused" || !strings.Contains(said, "not-admitted: the standard check did not pass on this commit; nothing the app supplies was run") || !strings.Contains(said, rule) {
-			t.Fatalf("%s: %d %v\n%s", why, code, reply["status"], said)
-		}
-		if len(b.ledgerEvents("")) != 1 || len(reply["jobs"].([]any)) != 0 { // only the first, good request's check ran
-			t.Fatalf("%s: app code ran or a job was queued: %v %v", why, b.ledgerEvents(""), reply["jobs"])
-		}
-	}
-	// L134: a release profile changed in a nested Cargo root
-	b.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/core\"]\n"+ssotReplayARelease+"lto = \"thin\"\n")
-	b.commit("a release profile of its own in app/Cargo.toml")
-	refused("a changed release profile", `P1 app/Cargo.toml: [profile.release] sets lto = "thin"`)
-	// L137: a workspace that reads the whole repository
-	ssotReplayAApp(b, []string{"."})
-	b.commit("a workspace that reads everything")
-	refused("a workspace reading the whole repository", "S1 workspace app: 'reads' must name what it reads, and not the whole repository")
-	// the app as it was, and the program on the machine changed after it was pinned (L36)
-	ssotReplayAApp(b, []string{"app"})
-	b.commit("back to the standard")
-	if code, reply := b.ciJSON("check"); code != 0 || reply["status"] != "pass" {
-		t.Fatalf("the app as the standard says, again: %d %v", code, reply["status"])
-	}
-	// Replace the path atomically. Go may have linked this executable to a
-	// still-running copy, whose inode cannot be opened for writing on Unix.
-	original, err := os.ReadFile(program)
-	if err != nil {
-		t.Fatal(err)
-	}
-	changed := append(original, []byte("changed after it was pinned")...)
-	if err := os.WriteFile(program+".new", changed, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(program+".new", program); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(program); err != nil || sha256.Sum256(got) != sha256.Sum256(changed) {
-		t.Fatal("could not replace standard bytes at the pinned path")
-	}
-	code, reply = b.ciJSON("check")
-	if said := ssotReplayAStandardSaid(reply); code == 0 || reply["status"] != "refused" || !strings.Contains(said, "is not the program the floor pins") {
-		t.Fatalf("a standard check changed after it was pinned: %d %v\n%s", code, reply["status"], said)
-	}
 }

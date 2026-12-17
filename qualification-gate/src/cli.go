@@ -869,7 +869,7 @@ func cmdDoctor(args []string) int {
 	}
 	standin := standinPath()
 	fmt.Printf("step lists: %s in each commit\nstandard check: %s\nprocess ownership: %s\ncompiler stand-in: %s\ndirect compiles outside gate: %s\n",
-		configFile, either(isFile(p("floor.json")), p("floor.json")+" is required of every step list", "none pinned: step lists are not held to one ("+p("floor.json")+")"),
+		configFile, "the gate's own rules, a row of every step list (gate standard)",
 		ownershipMode(), either(standin != "", standin, "not installed (gate standin install)"),
 		either(standinBlocking(), "refused", "not blocked (gate standin block)"))
 	c := exec.Command("git", "--version")
@@ -940,10 +940,6 @@ func cmdStored(args []string) int {
 	rkey, kerr := repoKey(repo)
 	if err != nil || kerr != nil {
 		eprint(fmt.Sprintf("gate stored: the step list or the repository cannot be read: %v %v", err, kerr))
-		return exitFailed
-	}
-	if _, why := standardPins(cfg); why != "" {
-		eprint("gate stored: " + why)
 		return exitFailed
 	}
 	verdict := readJSON(p("verdicts", rkey, sha+".json"))
@@ -1095,7 +1091,7 @@ func cmdVerdictPath(args []string) int {
 // running anything: the step list in force, its id, and whether Class A has
 // passed. For the owner and for tests.
 func cmdInspect(args []string) int {
-	a, err := parseArgs(args, []string{"commit"}, []string{"steps", "no-floor"})
+	a, err := parseArgs(args, []string{"commit"}, []string{"steps"})
 	if err != nil {
 		eprint("usage: gate _inspect [--steps] [path] [--commit SHA]")
 		return exitUsage
@@ -1129,8 +1125,8 @@ func cmdInspect(args []string) int {
 }
 
 // inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for
-// the same commit. It reads the commit only: no service, no gate home and no floor.json, whose standard command is
-// this machine's and so is left out (the standard check is listed with an empty cmd).
+// the same commit. It reads the commit only: no service and no gate home. The standard check, which the gate runs
+// in-process, is listed with an empty cmd.
 func inspectSteps(a *parsed) int {
 	repo, err := repoFromArgs(a.pos)
 	if err != nil {
@@ -1145,7 +1141,7 @@ func inspectSteps(a *parsed) int {
 		eprint(fmt.Sprintf("no such commit: %v", err))
 		return exitUsage
 	}
-	cfg, source, err := resolveConfigFloor(repo, sha, false)
+	cfg, source, err := resolveConfig(repo, sha)
 	if err != nil {
 		printJSON(M{"commit": sha, "error": err.Error()})
 		return exitOK
@@ -1211,6 +1207,8 @@ func cliMain(args []string) int {
 		return cmdStored(rest)
 	case "trim":
 		return cmdTrim(rest)
+	case "standard":
+		return cmdStandard(rest)
 	case "standin":
 		return cmdStandin(rest)
 	case "verdict-path":

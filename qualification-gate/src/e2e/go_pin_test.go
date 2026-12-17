@@ -37,7 +37,7 @@ func TestClassAGoPin(t *testing.T) {
 			t.Fatalf("matching Go, run %d: %v", run, reply)
 		}
 		checks, counts := classA(reply)
-		if len(checks) == 0 || counts["ran"] != float64(1-run) {
+		if len(checks) == 0 || counts["ran"] != float64(2*(1-run)) { // the standard row and the check
 			t.Fatalf("expected the check to run once then be cached: %v", reply)
 		}
 	}

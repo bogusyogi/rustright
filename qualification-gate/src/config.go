@@ -59,10 +59,8 @@ type Check struct {
 	Reads       []string `json:"reads"`
 	Files       []string `json:"files"`
 	TimeoutS    int      `json:"timeout_s"`
-	// The standard check: its command, and the digests of its programs as
-	// path then SHA-256, come from this machine's floor.json, not the list.
-	Standard bool     `json:"standard,omitempty"`
-	Pins     []string `json:"pins,omitempty"`
+	// The standard check: the gate's own rules (standard.go), run in-process over the commit.
+	Standard bool `json:"standard,omitempty"`
 }
 
 type Workspace struct {
@@ -112,7 +110,6 @@ type Config struct {
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
 	repo, sha    string      // where the list came from; unset for a list that was only parsed
-	copyOf       string      // the folder prefix Class A checks out into: "check", or "standard" for admission's own copy
 	ctxMu        sync.Mutex
 	ctxFor       map[string]Context
 	probeOnly    bool              // preflight probes required tools but never installs workload toolchains
@@ -1068,14 +1065,9 @@ func cargoCommand(cmd string) string {
 	return ""
 }
 
-// Rev 5. Apply the local floor to the commit’s own gate.json and verify tool availability.
+// resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard
+// check is given the row.
 func resolveConfig(repo, sha string) (*Config, string, error) {
-	return resolveConfigFloor(repo, sha, true)
-}
-
-// resolveConfigFloor resolves the commit's step list; floor false leaves this machine's floor.json out of it, so
-// `_inspect --steps` prints the same plan on any machine.
-func resolveConfigFloor(repo, sha string, floor bool) (*Config, string, error) {
 	text, label, ok := "", configFile, false
 	// OD-03: a commit with .gate.toml, or with no gate.json, takes its step list from its native manifests. A commit
 	// with gate.json and no .gate.toml runs that gate.json as it always did.
@@ -1092,8 +1084,12 @@ func resolveConfigFloor(repo, sha string, floor bool) (*Config, string, error) {
 		return nil, "", fmt.Errorf("no %s in the commit", configFile)
 	}
 	cfg, err := parseConfig(text, label)
-	if err == nil && floor {
-		err = applyFloor(cfg)
+	if err == nil && cfg.standardCheck() == nil {
+		id := "standard"
+		for slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.ID == id }) {
+			id = "gate-" + id
+		}
+		cfg.Checks = append([]Check{{ID: id, Dir: ".", Reads: []string{"."}, Standard: true, TimeoutS: checkTimeoutS}}, cfg.Checks...)
 	}
 	if err == nil {
 		err = cargoOverrides(repo, sha)
@@ -1389,57 +1385,4 @@ func (cfg *Config) standardCheck() (std *Check) {
 		}
 	}
 	return std
-}
-
-// Rev 5, F3. Only the local floor can supply the mandatory check and its pinned files.
-func applyFloor(cfg *Config) error {
-	std := cfg.standardCheck()
-	raw, err := os.ReadFile(p("floor.json"))
-	if os.IsNotExist(err) { // fail closed (mandate §6): with no floor pinned, nothing is admitted, marker or not
-		return &ConfigError{[]string{"this machine pins no standard check in " + p("floor.json") + ": nothing is admitted until the gate is installed with its floor"}}
-	}
-	var pin struct {
-		Cmd    []string `json:"cmd"`
-		Sha256 []string `json:"sha256"`
-		// Files are what the program reads beyond the words it is run by (a generator's import closure, its
-		// policy): each is held to its digest on every request, as the pinned words are.
-		Files map[string]string `json:"files"`
-	}
-	var quoted []string
-	if err == nil && json.Unmarshal(raw, &pin) == nil {
-		for _, w := range pin.Cmd {
-			quoted = append(quoted, either(strings.Contains(w, " "), `"`+w+`"`, w))
-		}
-	}
-	cmd := strings.Join(quoted, " ")
-	if err != nil || len(pin.Sha256) == 0 || len(pin.Sha256) > len(pin.Cmd) || !slices.Equal(words(cmd), pin.Cmd) {
-		return fmt.Errorf("%s must be {\"cmd\": [the standard check's words], \"sha256\": [the digest of each program it names first]} (%v)", p("floor.json"), err)
-	}
-	for i, sum := range pin.Sha256 {
-		if !filepath.IsAbs(pin.Cmd[i]) || len(sum) != 64 || !isLeaseName(sum[:32]) || !isLeaseName(sum[32:]) {
-			return fmt.Errorf("%s: each pinned program is an absolute path with its SHA-256", p("floor.json"))
-		}
-	}
-	for path, sum := range pin.Files {
-		if !filepath.IsAbs(path) || len(sum) != 64 || !isLeaseName(sum[:32]) || !isLeaseName(sum[32:]) {
-			return fmt.Errorf("%s: each pinned file is an absolute path with its SHA-256", p("floor.json"))
-		}
-	}
-	if std == nil {
-		return &ConfigError{[]string{`the step list has no standard check: add {"id": "standard", "standard": true} to 'checks'. ` +
-			"This machine holds every list to the shared Class A check in " + p("floor.json")}}
-	}
-	std.Cmd = cmd
-	for i, sum := range pin.Sha256 {
-		std.Pins = append(std.Pins, pin.Cmd[i], sum)
-	}
-	var files []string // one order, so the cache key is the same for the same floor
-	for path := range pin.Files {
-		files = append(files, path)
-	}
-	sort.Strings(files)
-	for _, path := range files {
-		std.Pins = append(std.Pins, path, pin.Files[path])
-	}
-	return nil
 }
