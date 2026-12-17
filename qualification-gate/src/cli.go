@@ -164,9 +164,6 @@ func printSteps(steps []M, indent string) {
 		if s, ok := num(step, "seconds"); ok {
 			extra = fmt.Sprintf("  %.1f s", s)
 		}
-		if why := str(step, "why"); why != "" && (status == "pass" || status == "fail") {
-			extra += fmt.Sprintf("  (%s)", why)
-		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
 		if found, ok := step["cache"].(map[string]any); ok {
 			compiled, _ := num(found, "compiled")
@@ -233,18 +230,7 @@ func printRun(reply M) {
 			case "not-run":
 				fmt.Printf("  not-run %s (setup failed)\n", str(check, "id"))
 			case "pass":
-				var notes []string
-				if f := str(check, "files"); f != "" {
-					notes = append(notes, "files: "+f)
-				}
-				if w := str(check, "why"); w != "" {
-					notes = append(notes, w)
-				}
-				note := ""
-				if len(notes) > 0 {
-					note = "  (" + strings.Join(notes, "; ") + ")"
-				}
-				fmt.Printf("  ran  %s%s\n", str(check, "id"), note)
+				fmt.Printf("  ran  %s\n", str(check, "id"))
 			}
 		}
 	}

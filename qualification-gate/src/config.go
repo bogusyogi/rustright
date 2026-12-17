@@ -36,16 +36,44 @@ var words = command.Words
 
 func stageIndex(name string) int { return slices.Index(stages, name) }
 
+// Step is one command of a step list: a string, or {"cmd", "outputs", "reads", "systems"}.
 type Step struct {
 	Cmd     string   `json:"cmd"`
 	Outputs []string `json:"outputs"`
 	Reads   []string `json:"reads,omitempty"`
+	Systems []string `json:"-"` // read, then used to leave the steps of other systems out
+	Signs   any      `json:"-"` // a pin the gate no longer honours; its presence is refused
+}
+
+func (s *Step) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, &s.Cmd); err == nil { // a plain string is a command
+		return nil
+	}
+	var in struct {
+		Cmd     string   `json:"cmd"`
+		Outputs []string `json:"outputs"`
+		Reads   []string `json:"reads"`
+		Systems []string `json:"systems"`
+		Signs   any      `json:"signs"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return err
+	}
+	*s = Step{in.Cmd, in.Outputs, in.Reads, in.Systems, in.Signs}
+	return nil
 }
 
 // WorkspaceInput is one stored output of another workspace: its id, and the output as that workspace declares it.
 type WorkspaceInput struct {
 	Workspace string `json:"workspace"`
 	Output    string `json:"output"`
+}
+
+func (w *WorkspaceInput) UnmarshalJSON(raw []byte) error {
+	type plain WorkspaceInput
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*plain)(w))
 }
 
 type Check struct {
@@ -55,10 +83,11 @@ type Check struct {
 	Dir         string   `json:"dir"`
 	Kind        string   `json:"kind,omitempty"`
 	Reads       []string `json:"reads"`
-	Files       []string `json:"files"`
 	TimeoutS    int      `json:"timeout_s"`
 	// The standard check: the gate's own rules (standard.go), run in-process over the commit.
-	Standard bool `json:"standard,omitempty"`
+	Standard bool     `json:"standard,omitempty"`
+	Systems  []string `json:"systems,omitempty"` // read, then used to leave out the checks of other systems
+	Files    []string `json:"files,omitempty"`   // per-file checks are gone: a list that asks for one is refused
 }
 
 type Workspace struct {
@@ -69,7 +98,7 @@ type Workspace struct {
 	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
 	// Kind "node" grants no Rust or native compilation and inherits no Rust toolchain or Cargo identity.
 	// An omitted kind or "cargo" remains compile-capable, including scripts that invoke Cargo indirectly.
-	// Go uses a pinned offline module, optional executable build and direct G20 QA.
+	// Go uses a pinned offline module, optional executable build and direct QA.
 	Kind      string `json:"kind,omitempty"`
 	Toolchain string `json:"toolchain,omitempty"`
 	// Staged, verified host products consumed by Go QA.
@@ -80,7 +109,8 @@ type Workspace struct {
 	Package []Step           `json:"package"`
 	Tests   []Step           `json:"tests"`
 	// DeclaredTests counts the tests listed for any system; Tests keeps only this system's.
-	DeclaredTests int `json:"-"`
+	DeclaredTests int      `json:"-"`
+	Systems       []string `json:"systems,omitempty"` // read, then used to leave out the workspaces of other systems
 }
 
 func (w *Workspace) steps(class string) []Step {
@@ -115,7 +145,7 @@ type Config struct {
 	said         map[string]string // what each tool answered in this request, by command, folder and environment
 }
 
-// CI names the committed workflow and ref used by ci and ci-only.
+// CI names the committed workflow and ref used by ci and remote.
 type CI struct {
 	Workflow string `json:"workflow"`
 	Ref      string `json:"ref"`
@@ -134,66 +164,23 @@ type ConfigError struct{ Problems []string }
 
 func (e *ConfigError) Error() string { return strings.Join(e.Problems, "; ") }
 
-// insideRepo refuses a setup output that, from the workspace's folder, leaves the repository.
-func insideRepo(steps []Step, dir, where string, problems *[]string) []Step {
-	for i, step := range steps {
-		for _, out := range step.Outputs {
-			if full := path.Clean(path.Join(filepath.ToSlash(dir), filepath.ToSlash(out))); full == ".." || strings.HasPrefix(full, "../") {
-				*problems = append(*problems, fmt.Sprintf("%s[%d]: output %q is outside the repository", where, i, out))
-			}
-		}
-	}
-	return steps
-}
-
 // relativePath is a path that names no root or drive; it may climb with "..".
-func relativePath(v any) bool {
-	path, ok := v.(string)
+func relativePath(path string) bool {
 	norm := strings.ReplaceAll(path, "\\", "/")
-	return ok && path != "" && !strings.HasPrefix(norm, "/") && !(len(norm) > 1 && norm[1] == ':')
+	return path != "" && !strings.HasPrefix(norm, "/") && !(len(norm) > 1 && norm[1] == ':')
 }
 
-func badPath(v any) bool {
-	path, ok := v.(string)
-	if !ok || path == "" {
-		return true
-	}
+// badPath is a path that is empty, names a root or a drive, or climbs out with "..".
+func badPath(path string) bool {
 	norm := strings.ReplaceAll(path, "\\", "/")
-	return strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') ||
-		slices.Contains(strings.Split(norm, "/"), "..")
+	return path == "" || strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') || slices.Contains(strings.Split(norm, "/"), "..")
 }
 
-func show(v any) string {
-	b, _ := json.Marshal(v)
-	return string(b)
-}
-
-// Only explicit executable outputs get a platform suffix. Data files keep their names.
-var inputProducer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
-
-// parseInputs reads a workspace's inputs: [{"workspace": id, "output": rel}], for a Go workspace only.
-func parseInputs(raw any, kind, where string, problems *[]string) (out []WorkspaceInput) {
-	if raw == nil {
-		return nil
-	}
-	list, ok := raw.([]any)
-	if !ok || kind != "go" {
-		*problems = append(*problems, where+": 'inputs' is a list of {workspace, output}, for a Go workspace")
-		return nil
-	}
-	for _, item := range list {
-		obj, _ := item.(map[string]any)
-		ws, _ := obj["workspace"].(string)
-		rel, _ := obj["output"].(string)
-		// The producer's id names a folder of .gate-inputs: one plain name, never a path (reviewer O24, 13 December).
-		if !inputProducer.MatchString(ws) || rel == "" || len(obj) != 2 || badPath(executableOutput(rel)) {
-			*problems = append(*problems, fmt.Sprintf("%s: an input is {\"workspace\": id, \"output\": the output as that workspace declares it}: %v", where, item))
-			continue
-		}
-		out = append(out, WorkspaceInput{ws, executableOutput(rel)})
-	}
-	return out
-}
+// The producer's id names a folder of .gate-inputs: one plain name, never a path (reviewer O24, 13 December).
+var (
+	inputProducer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	goPin         = regexp.MustCompile(`^go1\.\d+\.\d+$`)
+)
 
 // inputProblems holds each input to one output another workspace declares, of a step that stores outputs (b, build
 // or package), where that workspace takes no inputs itself: no cycle, no chain.
@@ -222,6 +209,7 @@ func inputProblems(all []Workspace) (problems []string) {
 	return problems
 }
 
+// executableOutput gives an explicit executable output ("name{exe}") its platform suffix. Data files keep their names.
 func executableOutput(rel string) string {
 	if stem, ok := strings.CutSuffix(rel, "{exe}"); ok {
 		return stem + exeSuffix
@@ -229,99 +217,26 @@ func executableOutput(rel string) string {
 	return rel
 }
 
-func parseReads(raw any, where string, problems *[]string) []string {
-	if raw == nil {
-		return []string{"."}
-	}
-	list, ok := raw.([]any)
-	if !ok || len(list) == 0 {
-		*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
-		return []string{"."}
-	}
-	out := make([]string, 0, len(list))
-	for _, path := range list {
-		if badPath(path) {
-			*problems = append(*problems, fmt.Sprintf("%s: 'reads' path %s must be inside the repository", where, show(path)))
+// thisSystem is false for an item that names its systems ("windows", "macos", "linux") and not this one: it is
+// then left out of the list.
+func thisSystem(systems []string, where string, problems *[]string) bool {
+	here, mine := strings.Replace(runtime.GOOS, "darwin", "macos", 1), systems == nil
+	for _, name := range systems {
+		mine = mine || name == here
+		if name != "windows" && name != "macos" && name != "linux" {
+			*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
+			return false
 		}
-		s, ok := path.(string)
-		if !ok {
-			s = show(path)
-		}
-		out = append(out, s)
 	}
-	sort.Strings(out)
-	return slices.Compact(out)
+	if systems != nil && len(systems) == 0 {
+		*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
+	}
+	return mine
 }
 
-func parseTimeout(raw any, def int, where string, problems *[]string) int {
-	if raw == nil {
-		return def
-	}
-	n, ok := raw.(float64)
-	if !ok || n <= 0 {
-		*problems = append(*problems, where+": 'timeout_s' must be a positive number")
-		return def
-	}
-	if n > stepTimeoutS {
-		*problems = append(*problems, fmt.Sprintf("%s: 'timeout_s' is over the %d seconds any step may run (G16)", where, stepTimeoutS))
-	}
-	return int(n)
-}
-
-func parseSteps(raw any, where string, problems *[]string) []Step {
-	steps := []Step{}
-	if raw == nil {
-		return steps
-	}
-	list, ok := raw.([]any)
-	if !ok {
-		*problems = append(*problems, where+" must be a list")
-		return steps
-	}
-	for i, item := range list {
-		if s, ok := item.(string); ok {
-			item = map[string]any{"cmd": s}
-		}
-		obj, ok := item.(map[string]any)
-		cmd, isStr := obj["cmd"].(string)
-		if !ok || !isStr || strings.TrimSpace(cmd) == "" {
-			*problems = append(*problems, fmt.Sprintf("%s[%d] needs a 'cmd'", where, i))
-			continue
-		}
-		if otherSystem(obj, fmt.Sprintf("%s[%d]", where, i), problems) {
-			continue
-		}
-		outputs := []string{}
-		if rawOut := obj["outputs"]; truthy(rawOut) {
-			outList, valid := stringList(rawOut)
-			// A workspace's setup outputs are from its folder, and may be above it: a Tauri app's frontend sits
-			// above src-tauri (G2, 11 December); the workspace's parse holds them inside the repository.
-			setup := strings.HasSuffix(where, ".setup")
-			for i, o := range outList {
-				if !setup {
-					o = executableOutput(o)
-					outList[i] = o
-				}
-				if badPath(o) && !(setup && relativePath(o)) {
-					valid = false
-				}
-			}
-			if !valid {
-				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'outputs' must be paths inside the target folder", where, i))
-			} else {
-				outputs = outList
-			}
-		}
-		step := Step{Cmd: strings.TrimSpace(cmd), Outputs: outputs}
-		if _, given := obj["signs"]; given { // the gate no longer pins a step's programs: say so, never ignore a pin
-			*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is no longer supported: the gate does not pin the programs a step starts", where, i))
-		}
-		if reads, given := obj["reads"]; given || strings.HasSuffix(where, "setup") { // else the workspace's
-			step.Reads = parseReads(reads, fmt.Sprintf("%s[%d]", where, i), problems)
-		}
-		steps = append(steps, step)
-	}
-	return steps
+func listOf(raw any) []any {
+	list, _ := raw.([]any)
+	return list
 }
 
 func stringList(raw any) ([]string, bool) {
@@ -343,151 +258,200 @@ func stringList(raw any) ([]string, bool) {
 	return out, true
 }
 
-// otherSystem is true when a check, workspace or step names its systems
-// ("windows", "macos", "linux") and this is not one; it is then left out here.
-func otherSystem(item map[string]any, where string, problems *[]string) bool {
-	raw, given := item["systems"]
-	names, ok := stringList(raw)
-	here, mine := strings.Replace(runtime.GOOS, "darwin", "macos", 1), !given
-	for _, name := range names {
-		mine = mine || name == here
-		ok = ok && (name == "windows" || name == "macos" || name == "linux")
+// reads is a list of paths inside the repository, sorted and without repeats; nil (not given) is the whole folder.
+func reads(list []string, where string, problems *[]string) []string {
+	if list == nil {
+		return []string{"."}
 	}
-	if given && (!ok || len(names) == 0) {
-		*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
+	if len(list) == 0 {
+		*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
+		return []string{"."}
 	}
-	return !mine
+	for _, path := range list {
+		if badPath(path) {
+			*problems = append(*problems, fmt.Sprintf("%s: 'reads' path %q must be inside the repository", where, path))
+		}
+	}
+	out := slices.Clone(list)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
-func listOf(raw any) []any {
-	list, _ := raw.([]any)
-	return list
+// timeout is a step's or check's time cap in seconds; none given is def, and none may pass the 60 minutes of G16.
+func timeout(n, def int, where string, problems *[]string) int {
+	switch {
+	case n == 0:
+		return def
+	case n < 0:
+		*problems = append(*problems, where+": 'timeout_s' must be a positive number")
+	case n > stepTimeoutS:
+		*problems = append(*problems, fmt.Sprintf("%s: 'timeout_s' is over the %d seconds any step may run (G16)", where, stepTimeoutS))
+	}
+	return n
 }
 
-// idAndDir notes an id that is used twice and reads 'dir', which has to be
-// inside the repository.
-func idAndDir(item map[string]any, id, where string, seen map[string]bool, problems *[]string) string {
-	if seen[id] {
-		*problems = append(*problems, fmt.Sprintf("%s: id %s is used twice", where, show(id)))
+// steps checks a list of steps and keeps those of this system. A setup step's outputs are from its workspace's
+// folder and may be above it (a Tauri app's frontend sits above src-tauri); a workspace's parse holds them inside
+// the repository.
+func steps(list []Step, where, dir string, problems *[]string) []Step {
+	out := []Step{}
+	setup, readsAll := strings.HasSuffix(where, ".setup"), strings.HasSuffix(where, "setup")
+	for i, step := range list {
+		at := fmt.Sprintf("%s[%d]", where, i)
+		step.Cmd = strings.TrimSpace(step.Cmd)
+		switch {
+		case step.Cmd == "":
+			*problems = append(*problems, at+" needs a 'cmd'")
+			continue
+		case step.Signs != nil: // the gate no longer pins a step's programs: say so, never ignore a pin
+			*problems = append(*problems, at+": 'signs' is no longer supported: the gate does not pin the programs a step starts")
+		}
+		if !thisSystem(step.Systems, at, problems) {
+			continue
+		}
+		step.Outputs = either(step.Outputs == nil, []string{}, step.Outputs)
+		for j, o := range step.Outputs {
+			if !setup {
+				o = executableOutput(o)
+				step.Outputs[j] = o
+			}
+			if bad := either(setup, !relativePath(o), badPath(o)); bad {
+				*problems = append(*problems, at+": 'outputs' must be paths inside the target folder")
+				break
+			}
+			if full := path.Clean(path.Join(filepath.ToSlash(dir), filepath.ToSlash(o))); setup && dir != "" && (full == ".." || strings.HasPrefix(full, "../")) {
+				*problems = append(*problems, fmt.Sprintf("%s: output %q is outside the repository", at, o))
+			}
+		}
+		if step.Reads != nil || readsAll { // else the workspace's
+			step.Reads = reads(step.Reads, at, problems)
+		}
+		step.Systems = nil
+		out = append(out, step)
 	}
-	seen[id] = true
-	var cwd any = "."
-	if d, has := item["dir"]; has {
-		cwd = d
-	}
-	if badPath(cwd) {
-		*problems = append(*problems, where+": 'dir' must be inside the repository")
-	}
-	dir, _ := cwd.(string)
-	return dir
+	return out
 }
 
-// parseConfig validates a step list and fills in defaults. The error holds
-// every problem found, not just the first.
+// parseConfig validates a step list and fills in defaults. The error holds every problem found, not just the first.
 func parseConfig(text, name string) (*Config, error) {
-	var top any
-	if err := json.Unmarshal([]byte(text), &top); err != nil {
-		return nil, &ConfigError{[]string{fmt.Sprintf("%s is not valid JSON: %v", name, err)}}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(text), &top); err != nil || top == nil {
+		return nil, &ConfigError{[]string{fmt.Sprintf("%s is not a valid JSON object: %v", name, either(err == nil, errors.New("null"), err))}}
 	}
-	raw, ok := top.(map[string]any)
-	if !ok {
-		return nil, &ConfigError{[]string{name + " must be a JSON object"}}
+	cfg := &Config{Checks: []Check{}, Workspaces: []Workspace{}}
+	if err := json.Unmarshal([]byte(text), cfg); err != nil {
+		return nil, &ConfigError{[]string{fmt.Sprintf("%s has the wrong shape: %v", name, err)}}
 	}
 	var problems []string
-	cfg := &Config{Checks: []Check{}, Workspaces: []Workspace{}}
-	seen := map[string]bool{}
-	for i, v := range listOf(raw["checks"]) {
+	var unknown []string
+	for key := range top {
+		if !slices.Contains([]string{"checks", "workspaces", "setup", "fingerprints", "env", "ci"}, key) {
+			unknown = append(unknown, key)
+		}
+	}
+	if sort.Strings(unknown); len(unknown) > 0 {
+		problems = append(problems, "unknown top-level keys: "+strings.Join(unknown, ", "))
+	}
+	if cfg.CI != nil {
+		dec := json.NewDecoder(strings.NewReader(string(top["ci"])))
+		dec.DisallowUnknownFields()
+		cfg.CI.Ref = either(cfg.CI.Ref == "", "main", cfg.CI.Ref)
+		if dec.Decode(&CI{}) != nil || !validWorkflowName.MatchString(cfg.CI.Workflow) || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, "..") {
+			problems = append(problems, "'ci' must be {\"workflow\": \"<file>.yml\", \"ref\": \"<branch>\"}")
+		}
+	}
+	seen, kept := map[string]bool{}, cfg.Checks[:0]
+	for i, check := range cfg.Checks {
 		where := fmt.Sprintf("checks[%d]", i)
-		item, ok := v.(map[string]any)
-		id, hasID := item["id"].(string)
-		cmd, hasCmd := item["cmd"].(string)
-		if ok && item["standard"] != nil {
-			_, files := item["files"]
-			_, reads := item["reads"]
-			if dir, given := item["dir"]; item["standard"] != true || !hasID || hasCmd || files || reads || given && dir != "." {
-				problems = append(problems, where+`: the standard check is {"id": ..., "standard": true}, with no 'cmd', 'dir', 'reads' or 'files': `+
+		if check.Standard {
+			if check.ID == "" || check.Cmd != "" || check.Reads != nil || (check.Dir != "" && check.Dir != ".") {
+				problems = append(problems, where+`: the standard check is {"id": ..., "standard": true}, with no 'cmd', 'dir' or 'reads': `+
 					"the gate gives its command, and it reads the whole commit from its root")
 				continue
 			}
-			if !otherSystem(item, where, &problems) {
-				idAndDir(item, id, where, seen, &problems)
-				if seen[floorKey] {
-					problems = append(problems, where+": a step list has one standard check")
-				}
-				seen[floorKey] = true
-				cfg.Checks = append(cfg.Checks, Check{ID: id, Dir: ".", Reads: []string{"."}, Standard: true,
-					TimeoutS: parseTimeout(item["timeout_s"], checkTimeoutS, where, &problems)})
-			}
-			continue
-		}
-		if !ok || !hasID || !hasCmd {
+			check.Dir, check.Reads = ".", []string{"."}
+		} else if check.ID == "" || check.Cmd == "" {
 			problems = append(problems, where+" needs an 'id' and a 'cmd'")
 			continue
 		}
-		if otherSystem(item, where, &problems) {
+		if !thisSystem(check.Systems, where, &problems) {
 			continue
 		}
-		dir := idAndDir(item, id, where, seen, &problems)
-		var files []string
-		if rawFiles, has := item["files"]; has && rawFiles != nil {
-			list, ok := stringList(rawFiles)
-			if !ok || len(list) == 0 {
-				problems = append(problems, where+`: 'files' must be a non-empty list of patterns such as "*.rs"`)
-			} else {
-				files = list
-			}
+		if check.Files != nil {
+			problems = append(problems, where+": 'files' is no longer supported: a check runs once, on the whole commit")
 		}
-		readsCommit, isBool := item["reads_commit"].(bool)
-		if _, set := item["reads_commit"]; set && !isBool {
-			problems = append(problems, where+": reads_commit must be a boolean")
+		if seen[check.ID] {
+			problems = append(problems, fmt.Sprintf("%s: id %q is used twice", where, check.ID))
 		}
-		cfg.Checks = append(cfg.Checks, Check{ReadsCommit: readsCommit,
-			ID: id, Cmd: strings.TrimSpace(cmd), Dir: dir, Kind: parseKind(item["kind"], where, &problems),
-			Reads:    parseReads(item["reads"], where, &problems),
-			Files:    files,
-			TimeoutS: parseTimeout(item["timeout_s"], checkTimeoutS, where, &problems)})
+		seen[check.ID] = true
+		if check.Standard && seen[floorKey] {
+			problems = append(problems, where+": a step list has one standard check")
+		}
+		seen[floorKey] = seen[floorKey] || check.Standard
+		check.Dir, check.Cmd = either(check.Dir == "", ".", check.Dir), strings.TrimSpace(check.Cmd)
+		if badPath(check.Dir) {
+			problems = append(problems, where+": 'dir' must be inside the repository")
+		}
+		if check.Kind != "" && check.Kind != "cargo" && check.Kind != "go" && check.Kind != "node" {
+			problems = append(problems, where+`: 'kind' is "cargo", "go" or "node"`)
+		}
+		if !check.Standard {
+			check.Reads = reads(check.Reads, where, &problems)
+		}
+		check.TimeoutS, check.Systems = timeout(check.TimeoutS, checkTimeoutS, where, &problems), nil
+		kept = append(kept, check)
 	}
-	seen = map[string]bool{}
-	for i, v := range listOf(raw["workspaces"]) {
+	cfg.Checks = kept
+	if len(cfg.Checks) == 0 {
+		problems = append(problems, "the step list needs at least one Class A check; Class A is not optional")
+	}
+	seen, keptWS := map[string]bool{}, cfg.Workspaces[:0]
+	for i, ws := range cfg.Workspaces {
 		where := fmt.Sprintf("workspaces[%d]", i)
-		item, ok := v.(map[string]any)
-		id, hasID := item["id"].(string)
-		if !ok || !hasID {
+		if ws.ID == "" {
 			problems = append(problems, where+" needs an 'id'")
 			continue
 		}
-		if otherSystem(item, where, &problems) {
+		if !thisSystem(ws.Systems, where, &problems) {
 			continue
 		}
-		dir := idAndDir(item, id, where, seen, &problems)
-		b := parseSteps(item["b"], where+".b", &problems)
-		if len(b) == 0 && item["kind"] != "go" && item["kind"] != "node" {
+		if seen[ws.ID] {
+			problems = append(problems, fmt.Sprintf("%s: id %q is used twice", where, ws.ID))
+		}
+		seen[ws.ID] = true
+		ws.Dir = either(ws.Dir == "", ".", ws.Dir)
+		if badPath(ws.Dir) {
+			problems = append(problems, where+": 'dir' must be inside the repository")
+		}
+		kind := ws.Kind
+		if kind != "" && kind != "cargo" && kind != "go" && kind != "node" {
+			problems = append(problems, where+`: 'kind' is "cargo", "go" or "node"`)
+		}
+		if kind != "go" && ws.Inputs != nil {
+			problems = append(problems, where+": 'inputs' is a list of {workspace, output}, for a Go workspace")
+		}
+		for _, in := range ws.Inputs {
+			if !inputProducer.MatchString(in.Workspace) || in.Output == "" || badPath(executableOutput(in.Output)) {
+				problems = append(problems, fmt.Sprintf("%s: an input is {\"workspace\": id, \"output\": the output as that workspace declares it}: %v", where, in))
+			}
+		}
+		for j := range ws.Inputs {
+			ws.Inputs[j].Output = executableOutput(ws.Inputs[j].Output)
+		}
+		ws.DeclaredTests = len(ws.Tests)
+		ws.Setup, ws.B, ws.Build = steps(ws.Setup, where+".setup", ws.Dir, &problems), steps(ws.B, where+".b", ws.Dir, &problems), steps(ws.Build, where+".build", ws.Dir, &problems)
+		ws.Package, ws.Tests = steps(ws.Package, where+".package", ws.Dir, &problems), steps(ws.Tests, where+".tests", ws.Dir, &problems)
+		if len(ws.B) == 0 && kind != "go" && kind != "node" {
 			problems = append(problems, where+" needs at least one Class B step in 'b'; Class B is not optional")
 		}
-		if _, isBool := item["one_pass"].(bool); item["one_pass"] != nil && !isBool {
-			problems = append(problems, where+": 'one_pass' must be true or false")
-		}
-		kind := parseKind(item["kind"], where, &problems)
-		toolchain, _ := item["toolchain"].(string)
 		switch {
-		case kind == "go" && !regexp.MustCompile(`^go1\.\d+\.\d+$`).MatchString(toolchain):
+		case kind == "go" && !goPin.MatchString(ws.Toolchain):
 			problems = append(problems, where+": a Go workspace pins its toolchain exactly, as 'toolchain': \"go1.X.Y\"")
-		case kind != "go" && item["toolchain"] != nil:
+		case kind != "go" && ws.Toolchain != "":
 			problems = append(problems, where+": 'toolchain' is for a Go workspace; Rust's is pinned by rust-toolchain.toml")
-		case kind == "go" && (item["package"] != nil || item["setup"] != nil):
+		case kind == "go" && (len(ws.Package) > 0 || len(ws.Setup) > 0):
 			problems = append(problems, where+": a Go workspace declares b, build and tests, no package or setup")
 		}
-		cfg.Workspaces = append(cfg.Workspaces, Workspace{
-			ID: id, Dir: dir, OnePass: item["one_pass"] == true, Kind: kind, Toolchain: toolchain, Inputs: parseInputs(item["inputs"], kind, where, &problems),
-			Reads:    parseReads(item["reads"], where, &problems),
-			TimeoutS: parseTimeout(item["timeout_s"], stepTimeoutS, where, &problems),
-			Setup:    insideRepo(parseSteps(item["setup"], where+".setup", &problems), dir, where+".setup", &problems),
-			B:        b,
-			Build:    parseSteps(item["build"], where+".build", &problems),
-			Package:  parseSteps(item["package"], where+".package", &problems),
-			Tests:    parseSteps(item["tests"], where+".tests", &problems)})
-		ws := &cfg.Workspaces[len(cfg.Workspaces)-1]
-		ws.DeclaredTests = len(listOf(item["tests"]))
 		if kind == "go" && ws.OnePass {
 			problems = append(problems, where+": 'one_pass' is for a Cargo workspace")
 		}
@@ -497,49 +461,16 @@ func parseConfig(text, name string) (*Config, error) {
 		if kind == "node" && len(ws.B)+len(ws.Build)+len(ws.Package)+len(ws.Tests) == 0 {
 			problems = append(problems, where+": a Node workspace needs at least one declared build, package or test step")
 		}
+		ws.Reads, ws.TimeoutS, ws.Systems = reads(ws.Reads, where, &problems), timeout(ws.TimeoutS, stepTimeoutS, where, &problems), nil
+		keptWS = append(keptWS, ws)
 	}
+	cfg.Workspaces = keptWS
 	problems = append(problems, inputProblems(cfg.Workspaces)...)
-	cfg.Setup = parseSteps(raw["setup"], "setup", &problems)
-	if len(cfg.Checks) == 0 {
-		problems = append(problems, "the step list needs at least one Class A check; Class A is not optional")
-	}
-	if cfg.Fingerprints, ok = stringList(raw["fingerprints"]); !ok {
-		problems = append(problems, "'fingerprints' must be a list of strings")
-	}
-	if cfg.Env, ok = stringList(raw["env"]); !ok {
-		problems = append(problems, "'env' must be a list of strings")
-	}
-	if ci, ok := raw["ci"].(map[string]any); raw["ci"] != nil {
-		cfg.CI = &CI{Workflow: str(ci, "workflow"), Ref: either(str(ci, "ref") != "", str(ci, "ref"), "main")}
-		delete(ci, "workflow") // what is left is a key the gate does not know
-		delete(ci, "ref")
-		if !ok || !validWorkflowName.MatchString(cfg.CI.Workflow) || !validRef.MatchString(cfg.CI.Ref) || strings.Contains(cfg.CI.Ref, "..") || len(ci) > 0 {
-			problems = append(problems, "'ci' must be {\"workflow\": \"<file>.yml\", \"ref\": \"<branch>\"}")
-		}
-	}
-	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "ci": true}
-	var unknown []string
-	for key := range raw {
-		if !known[key] {
-			unknown = append(unknown, key)
-		}
-	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		problems = append(problems, "unknown top-level keys: "+strings.Join(unknown, ", "))
-	}
+	cfg.Setup = steps(cfg.Setup, "setup", "", &problems)
 	if len(problems) > 0 {
 		return nil, &ConfigError{problems}
 	}
 	return cfg, nil
-}
-
-func parseKind(raw any, where string, problems *[]string) string {
-	kind, _ := raw.(string)
-	if raw != nil && kind != "cargo" && kind != "go" && kind != "node" {
-		*problems = append(*problems, where+`: 'kind' is "cargo", "go" or "node"`)
-	}
-	return kind
 }
 
 func digestOf(v any) string {

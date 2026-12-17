@@ -24,7 +24,6 @@ type planStep struct {
 	Extra   Extra
 	Hit     bool
 	Run     bool
-	Why     string
 }
 
 // workspaceTagsDigest keys a workspace on the repository's tags only when it reads them.
@@ -131,13 +130,6 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
 				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
-			switch {
-			case hit:
-			case passed:
-				entry.Why = either(setupOK, "its stored output is missing or no longer what was stored", "what a setup step left is missing or changed")
-			default:
-				entry.Why = whyMissed(class, stepIdent(rkey, ws.ID, entry.Name), keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
-			}
 			steps = append(steps, entry)
 		}
 	}

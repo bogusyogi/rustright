@@ -10,26 +10,6 @@ import (
 
 const standardCheck = `{"id": "standard", "standard": true}`
 
-// G16 (reviewer O24): a check that waits for a place while every place is taken stops waiting at its request's
-// deadline, and is given no place and no time after it.
-func TestASlotWaitEndsAtTheDeadline(t *testing.T) {
-	slotMu.Lock()
-	held := slotActive
-	slotActive = budgetNow() // every place taken, past the deadline
-	slotMu.Unlock()
-	defer func() { slotMu.Lock(); slotActive = held; slotMu.Unlock() }()
-	began := now()
-	if takeSlot(began + 0.3) {
-		t.Fatal("a place was given while all were taken")
-	}
-	if waited := now() - began; waited < 0.3 || waited > 2 {
-		t.Fatalf("the wait ended after %.2f s, not at its deadline", waited)
-	}
-	if takeSlot(now() - 1) {
-		t.Fatal("a request past its deadline was given a place")
-	}
-}
-
 // A Go workspace (agreed with RightKit, 13 December) pins its toolchain exactly; a kind that is neither cargo nor
 // go, or a toolchain on a workspace that is not Go, is refused.
 func TestAGoWorkspacePinsItsToolchainExactly(t *testing.T) {

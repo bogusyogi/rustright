@@ -198,7 +198,9 @@ func TestScopeSize(t *testing.T) {
 	// 17 December 2026, v0.6 migration S27: service.go, the broker's queue, runner and settle, the request files, `gate run`,
 	// `serve`, `broker`, `trim`, `paths`, `verdict-path`, `selfcheck`, `_inspect`, `_runner`, the compatibility verdict and
 	// internal/sourcecheck and selfcheck are gone (9222 lines); the limit is that count plus 50.
-	const limit = 9272
+	// v0.6 migration S28: the step list is decoded into typed structs (unknown top-level keys are still refused), and
+	// the preflight runner lost its fnmatch clone, per-file checks and batches, slot semaphore and "why" records (8776 lines).
+	const limit = 8826
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

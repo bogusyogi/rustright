@@ -357,11 +357,6 @@ func execute(job M, jobDir string) M {
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
 			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws),
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
-		for _, entry := range report {
-			if s, timed := num(entry, "seconds"); timed {
-				noteSeconds("setup", stepIdent(str(job, "repo_key"), wsID, str(entry, "name")), s)
-			}
-		}
 		if failed = !ok; failed {
 			noteUnfinished()
 		} else {
@@ -494,9 +489,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 	report := []M{}
 	for n, step := range steps {
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
-		if step.Why != "" {
-			entry["why"] = step.Why
-		}
 		if len(step.Outputs) > 0 {
 			entry["artifacts"] = p("artifacts", step.Key)
 		}
@@ -608,7 +600,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			} else {
 				failed = true
 				noteUnfinished()
-				noteSeconds(step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), seconds) // G16: a failed or ended run counts
 				entry["status"] = "fail"
 				entry["exit"] = code
 				entry["timed_out"] = timedOut

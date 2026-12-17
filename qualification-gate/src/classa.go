@@ -3,157 +3,20 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-var (
-	slotMu     sync.Mutex
-	slotActive int
-)
-
-// Class A shares the host core budget across requests, separately from compiles.
-// A request that reaches its deadline acquires no slot.
-func takeSlot(deadline float64) bool {
-	for now() < deadline {
-		slotMu.Lock()
-		if slotActive < budgetNow() {
-			slotActive++
-			slotMu.Unlock()
-			return true
-		}
-		slotMu.Unlock()
-		time.Sleep(50 * time.Millisecond)
-	}
-	return false
-}
-
-func giveSlot() {
-	slotMu.Lock()
-	slotActive--
-	slotMu.Unlock()
-}
-
-var fnCache sync.Map
-
-// fnmatch matches a shell pattern the way Python's fnmatchcase does: `*`
-// matches anything, including "/".
-func fnmatch(name, pattern string) bool {
-	cached, ok := fnCache.Load(pattern)
-	if !ok {
-		var b strings.Builder
-		b.WriteString("(?s)^")
-		pat := []rune(pattern)
-		for i := 0; i < len(pat); {
-			c := pat[i]
-			i++
-			switch c {
-			case '*':
-				b.WriteString(".*")
-			case '?':
-				b.WriteString(".")
-			case '[':
-				j := i
-				if j < len(pat) && pat[j] == '!' {
-					j++
-				}
-				if j < len(pat) && pat[j] == ']' {
-					j++
-				}
-				for j < len(pat) && pat[j] != ']' {
-					j++
-				}
-				if j >= len(pat) {
-					b.WriteString(`\[`)
-					break
-				}
-				stuff := strings.ReplaceAll(string(pat[i:j]), `\`, `\\`)
-				i = j + 1
-				if strings.HasPrefix(stuff, "!") {
-					stuff = "^" + stuff[1:]
-				} else if strings.HasPrefix(stuff, "^") {
-					stuff = `\` + stuff
-				}
-				b.WriteString("[" + stuff + "]")
-			default:
-				b.WriteString(regexp.QuoteMeta(string(c)))
-			}
-		}
-		b.WriteString("$")
-		re, err := regexp.Compile(b.String())
-		if err != nil {
-			re = regexp.MustCompile("^" + regexp.QuoteMeta(pattern) + "$")
-		}
-		cached, _ = fnCache.LoadOrStore(pattern, re)
-	}
-	return cached.(*regexp.Regexp).MatchString(name)
-}
-
-func matchesAny(path string, patterns []string) bool {
-	name := path[strings.LastIndex(path, "/")+1:]
-	for _, pat := range patterns {
-		if fnmatch(path, pat) || fnmatch(name, pat) {
-			return true
-		}
-	}
-	return false
-}
-
-// planItem is what one Class A check needs at a commit: nothing (a pass is
-// stored), a whole run, or a run on some files.
+// planItem is what one Class A check needs at a commit: nothing (a pass is stored) or a run.
 type planItem struct {
-	check *Check
-	extra Extra
-	mode  string // "whole" or "files"
-	hit   bool
-	// whole
+	check  *Check
+	extra  Extra
+	hit    bool
 	key    string
 	inputs [][2]string
-	// files
-	slot   string
-	listed [][2]string // the matched files: (path, blob)
-	others [][2]string // every other file under `reads`
-	todo   []string
-}
-
-// Keep several passing blobs per path so a later check cannot displace the result of a queued commit.
-type fileRecord struct {
-	Passed map[string][]string `json:"passed"`
-}
-
-const versionsKept = 32
-
-func filesPath(slot string) string { return p("cache", "files", slot+".json") }
-
-func (r *fileRecord) has(path, blob string) bool { return slices.Contains(r.Passed[path], blob) }
-
-func (r *fileRecord) add(path, blob string) {
-	if r.has(path, blob) {
-		return
-	}
-	r.Passed[path] = lastN(append(r.Passed[path], blob), versionsKept)
-}
-
-func readFileRecord(slot string) (*fileRecord, bool) {
-	rec := &fileRecord{}
-	found := readJSONInto(filesPath(slot), rec) && used(filesPath(slot)) // read is used: gate trim goes by the last use
-	if rec.Passed == nil {
-		rec.Passed = map[string][]string{}
-	}
-	return rec, found
-}
-
-// compact keeps a very long input list out of the "why" record.
-func compact(inputs [][2]string) [][2]string {
-	if len(inputs) <= 2000 {
-		return inputs
-	}
-	return [][2]string{{"(the other files it reads)", digestOf(sortedPairs(inputs))}}
 }
 
 func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
@@ -164,29 +27,23 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Batch whole checks in a single Git query and list each distinct per-file reads set once.
+	// One Git query names the blob of everything the checks read.
 	var union []string
-	seenPath := map[string]bool{}
 	for _, check := range cfg.Checks {
-		if len(check.Files) > 0 {
-			continue
-		}
 		for _, path := range check.Reads {
-			if name := cleanOrDot(path); !seenPath[name] {
-				seenPath[name] = true
+			if name := cleanOrDot(path); !slices.Contains(union, name) {
 				union = append(union, name)
 			}
 		}
 	}
-	ids := map[string]string{}
 	pairs, err := objectIDs(repo, sha, union)
 	if err != nil {
 		return nil, err
 	}
+	ids := map[string]string{}
 	for _, pair := range pairs {
 		ids[pair[0]] = pair[1]
 	}
-	listings := map[string][][2]string{}
 	var out []*planItem
 	for i := range cfg.Checks {
 		check := &cfg.Checks[i]
@@ -199,42 +56,12 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 			// The gate's own rules over the commit: no tool, setup or toolchain is part of its answer.
 			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}}}}
 		}
-		if len(check.Files) > 0 {
-			listKey := strings.Join(check.Reads, "\x00")
-			all, listed := listings[listKey]
-			if !listed {
-				if all, err = lsFiles(repo, sha, check.Reads); err != nil {
-					return nil, err
-				}
-				listings[listKey] = all
-			}
-			for _, pair := range all {
-				if matchesAny(pair[0], check.Files) {
-					item.listed = append(item.listed, pair)
-				} else {
-					item.others = append(item.others, pair)
-				}
-			}
-			item.mode = "files"
-			item.slot = cacheKey("files", check.ID, check.Cmd, item.others, item.extra)
-			done, _ := readFileRecord(item.slot)
-			for _, pair := range item.listed {
-				if !done.has(pair[0], pair[1]) {
-					item.todo = append(item.todo, pair[0])
-				}
-			}
-			item.hit = len(item.todo) == 0
-		} else {
-			var inputs [][2]string
-			for _, path := range check.Reads {
-				name := cleanOrDot(path)
-				inputs = append(inputs, [2]string{name, ids[name]})
-			}
-			item.mode = "whole"
-			item.inputs = inputs
-			item.key = cacheKey("check", check.ID, check.Cmd, inputs, item.extra)
-			item.hit = cacheGet(item.key)
+		for _, path := range check.Reads {
+			name := cleanOrDot(path)
+			item.inputs = append(item.inputs, [2]string{name, ids[name]})
 		}
+		item.key = cacheKey("check", check.ID, check.Cmd, item.inputs, item.extra)
+		item.hit = cacheGet(item.key)
 		out = append(out, item)
 	}
 	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.checkSetupContext()) {
@@ -242,10 +69,7 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 			if item.check.Standard { // which the standard check never stands on: it reads the commit
 				continue
 			}
-			item.hit, item.todo = false, nil
-			for _, pair := range item.listed {
-				item.todo = append(item.todo, pair[0])
-			}
+			item.hit = false
 		}
 	}
 	return out, nil
@@ -264,47 +88,6 @@ func classAPassed(repo, sha string, cfg *Config) bool {
 	return len(planned) > 0
 }
 
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
-
-func shellQuote(path string) string {
-	if exeSuffix != "" {
-		return `"` + path + `"`
-	}
-	if shellSafe.MatchString(path) {
-		return path
-	}
-	return "'" + strings.ReplaceAll(path, "'", `'"'"'`) + "'"
-}
-
-// checkCommands: a whole check is one command. A per-file check is the
-// command with the files to look at, split so no command line grows too long.
-func checkCommands(check *Check, todo []string, perFile bool) []string {
-	if !perFile {
-		return []string{check.Cmd}
-	}
-	var batches [][]string
-	var batch []string
-	size := 0
-	for _, path := range todo {
-		quoted := shellQuote(path)
-		if len(batch) > 0 && (len(batch) >= 100 || size+len(quoted) > 6000) {
-			batches = append(batches, batch)
-			batch, size = nil, 0
-		}
-		batch = append(batch, quoted)
-		size += len(quoted) + 1
-	}
-	if len(batch) > 0 {
-		batches = append(batches, batch)
-	}
-	var out []string
-	for _, b := range batches {
-		files := strings.Join(b, " ")
-		out = append(out, either(strings.Contains(check.Cmd, "{files}"), strings.ReplaceAll(check.Cmd, "{files}", files), check.Cmd+" "+files))
-	}
-	return out
-}
-
 type outcome struct {
 	code     int
 	seconds  float64
@@ -312,7 +95,8 @@ type outcome struct {
 	logPath  string
 }
 
-// deadline is the request's (G16): a check is never given more time than is left of it.
+// runCheck runs one check in its folder of the check copy. deadline is the request's (G16): a check is never given
+// more time than is left of it.
 func runCheck(src string, item *planItem, logDir string, env Env, deadline float64) outcome {
 	check := item.check
 	logPath := filepath.Join(logDir, check.ID+".log")
@@ -321,62 +105,9 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 	if !isDir(cwd) {
 		return outcome{127, 0, false, logPath}
 	}
-	perFile := item.mode == "files"
-	todo := item.todo
-	if dir := cleanOrDot(check.Dir); perFile && dir != "." {
-		base := dir + "/"
-		up, _ := filepath.Rel(cwd, src)
-		adjusted := make([]string, len(todo))
-		for i, path := range todo {
-			if strings.HasPrefix(path, base) {
-				adjusted[i] = filepath.FromSlash(path[len(base):])
-			} else {
-				adjusted[i] = filepath.Join(up, filepath.FromSlash(path))
-			}
-		}
-		todo = adjusted
-	}
-	// A per-file check's batches run at once, each in a slot of its own (O5, 11 December: they ran one after
-	// another in one slot while others stood free), each to a log of its own, put together in order after.
-	cmds := checkCommands(check, todo, perFile)
-	got := make([]outcome, len(cmds))
-	var wg sync.WaitGroup
-	for i, cmd := range cmds {
-		wg.Add(1)
-		go func(i int, cmd string) {
-			defer wg.Done()
-			log := either(len(cmds) == 1, logPath, fmt.Sprintf("%s.%d", logPath, i+1))
-			// Work whose request is out of time is not started after waiting for a slot, and is never given time past
-			// its deadline (G16, reviewer O24).
-			if !takeSlot(deadline) {
-				_ = os.WriteFile(log, []byte("not run: the request's deadline passed while it waited for a place\n"), 0o644)
-				got[i] = outcome{124, 0, true, log}
-				return
-			}
-			defer giveSlot()
-			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
-			code, seconds, timedOut := runLogged(cmd, false, cwd, env, log, min(limit, max(deadline-now(), 0.001)))
-			got[i] = outcome{code, seconds, timedOut, log}
-		}(i, cmd)
-	}
-	wg.Wait()
-	result := outcome{0, 0, false, logPath}
-	var joined []byte
-	for _, o := range got {
-		result.seconds += o.seconds
-		if result.code == 0 && o.code != 0 {
-			result.code, result.timedOut = o.code, o.timedOut
-		}
-		if o.logPath != logPath {
-			raw, _ := os.ReadFile(o.logPath)
-			joined = append(joined, raw...)
-			remove(o.logPath)
-		}
-	}
-	if len(cmds) > 1 {
-		_ = os.WriteFile(logPath, joined, 0o644)
-	}
-	return result
+	limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
+	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, min(limit, max(deadline-now(), 0.001)))
+	return outcome{code, seconds, timedOut, logPath}
 }
 
 // restoreFiles puts tracked files of a gate-owned copy back as the commit
@@ -448,12 +179,14 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 	} else if len(todo) > 0 {
 		// A setup step may not change the commit's files: the checks would
 		// judge other files under the commit's name.
-		outcomes := make([]outcome, len(todo))
+		outcomes, slots := make([]outcome, len(todo)), make(chan struct{}, budgetNow()) // the checks share the machine's cores
 		var wg sync.WaitGroup
 		for i, item := range todo {
 			wg.Add(1)
 			go func(i int, item *planItem) {
 				defer wg.Done()
+				slots <- struct{}{}
+				defer func() { <-slots }()
 				if item.check.Standard {
 					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"))
 					return
@@ -482,24 +215,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
 			passed := got.code == 0 && edited[check.ID] == nil
 			entry["status"] = either(passed, "pass", "fail")
-			if item.mode == "files" {
-				entry["files"] = fmt.Sprintf("%d of %d", len(item.todo), len(item.listed))
-				done, known := readFileRecord(item.slot)
-				if !known {
-					entry["why"] = whyMissed("files", rkey+"/"+check.ID, check.Cmd, compact(item.others), item.extra)
-				}
-				if passed {
-					for _, pair := range item.listed {
-						done.add(pair[0], pair[1])
-					}
-					_ = writeJSON(filesPath(item.slot), done)
-					cacheNote("files", rkey+"/"+check.ID, check.Cmd, compact(item.others), item.extra, got.seconds)
-				}
-			} else {
-				entry["why"] = whyMissed("check", rkey+"/"+check.ID, check.Cmd, item.inputs, item.extra)
-				if passed {
-					cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
-				}
+			if passed {
+				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
 			}
 			if files := edited[check.ID]; files != nil {
 				note := "tracked files changed while the checks of this request ran: " + strings.Join(files, ", ") +

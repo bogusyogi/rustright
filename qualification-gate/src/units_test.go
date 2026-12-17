@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -431,35 +430,6 @@ func TestCoreShareRejectsNonFiniteAndCapsAtEightyPercent(t *testing.T) {
 	t.Setenv("GATE_CORE_SHARE", "0.5")
 	if got := coreShareOn(true); got != 0.5 {
 		t.Errorf("cloud GATE_CORE_SHARE=0.5: got %v, want 0.5", got)
-	}
-}
-
-func TestPatternsMatchAsTheStepListSays(t *testing.T) {
-	for _, c := range []struct {
-		path, pattern string
-		want          bool
-	}{
-		{"src/a.rs", "*.rs", true}, {"src/deep/a.rs", "*.rs", true}, {"src/a.rs.bak", "*.rs", false},
-		{"src/deep/a.rs", "src/*.rs", true}, {"other/a.rs", "src/*.rs", false},
-		{"a.ts", "*.[jt]s", true}, {"a.cs", "*.[jt]s", false}, {"a.cs", "*.[!jt]s", true},
-		{"Cargo.toml", "Cargo.toml", true}, {"x/Cargo.toml", "Cargo.toml", true}, {"a+b.rs", "a+b.rs", true},
-	} {
-		if got := matchesAny(c.path, []string{c.pattern}); got != c.want {
-			t.Errorf("%s ~ %s: got %v", c.path, c.pattern, got)
-		}
-	}
-}
-
-func TestPerFileRecordKeepsSeveralVersions(t *testing.T) {
-	rec := &fileRecord{Passed: map[string][]string{}}
-	rec.add("a.rs", "v1")
-	rec.add("a.rs", "v2")
-	rec.add("a.rs", "v2")
-	if !rec.has("a.rs", "v1") || !rec.has("a.rs", "v2") || len(rec.Passed["a.rs"]) != 2 {
-		t.Fatalf("got %v", rec.Passed)
-	}
-	if rec.has("b.rs", "v1") {
-		t.Fatal("a pass for one path answered for another")
 	}
 }
 
@@ -945,36 +915,5 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(real)
 	if got := realPath(filepath.Join(link, "debug", "deps")); got != filepath.Join(want, "debug", "deps") {
 		t.Fatalf("a folder not made yet under a link: %s", got)
-	}
-}
-
-// O5, 11 December: a per-file check's batches ran one after another in one slot. They run at once, each in a slot.
-func TestAPerFileChecksBatchesRunAtOnce(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the batch command is a POSIX shell's")
-	}
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	if budgetNow() < 2 {
-		t.Skip("a budget of one runs one batch at a time")
-	}
-	src := t.TempDir()
-	var todo []string
-	for n := 0; n < 250; n++ { // three batches of at most a hundred
-		todo = append(todo, fmt.Sprintf("f%03d", n))
-	}
-	cmd := `touch r.$$; sleep 0.5; ls r.* | wc -l > c.$$; rm r.$$; true`
-	item := &planItem{check: &Check{ID: "per-file", Cmd: cmd, TimeoutS: 60}, mode: "files", todo: todo}
-	if got := runCheck(src, item, t.TempDir(), stepEnv(nil), now()+stepTimeoutS); got.code != 0 {
-		t.Fatalf("the check: %+v", got)
-	}
-	counts, _ := filepath.Glob(filepath.Join(src, "c.*"))
-	most := 0
-	for _, c := range counts {
-		n, _ := strconv.Atoi(strings.TrimSpace(readText(c)))
-		most = max(most, n)
-	}
-	if len(counts) != 3 || most < 2 {
-		t.Fatalf("%d batches, at most %d at once", len(counts), most)
 	}
 }
