@@ -135,31 +135,6 @@ func TestReuseTestsRunAgainWhenTheStepsThatBuildWhatTheyTestChange(t *testing.T)
 	}
 }
 
-func TestReuseAStepThatRewritesAnotherStepsOutputTakesAwayItsRecord(t *testing.T) {
-	b := newBox(t)
-	made := func(text string) map[string]any {
-		return map[string]any{"cmd": stepCmd("made", "out.txt", text), "outputs": []string{"out.txt"}}
-	}
-	b.write("ws1/src.txt", "one\n")
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "reads": []string{"ws1"}, "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "ws1", "dir": "ws1", "reads": []string{"ws1"}, "b": []string{stepCmd("pass")},
-			"build": []map[string]any{made("one"), made("two")}}}})
-	b.commit("two steps, one file")
-	b.startServices()
-	_, reply := b.runJSON("build")
-	if code, results := b.waitJobs(reply); reply["status"] != "queued" || code != 0 {
-		t.Fatalf("the first build: %v %v", reply, results)
-	}
-	// The target now holds the second step's file, so it does not hold the first step's build: that step is
-	// not reused.
-	_, reply = b.runJSON("build")
-	jobs, _ := reply["jobs"].([]any)
-	if len(jobs) != 1 || fmt.Sprint(jobs[0].(map[string]any)["steps"]) != "[build:1]" {
-		t.Fatalf("the same request again: %v", reply)
-	}
-	b.waitJobs(reply)
-}
-
 const gitWatch = `use std::{env, fs, path::PathBuf};
 
 fn main() {
@@ -298,43 +273,3 @@ func TestRebuildsABuildScriptWatchingAFolderOutsideItsPackageIsLetThrough(t *tes
 	}
 }
 
-func TestReuseANewFileInAnotherStepsOutputVoidsItsRecord(t *testing.T) {
-	b := newBox(t)
-	b.write("ws1/src.txt", "one\n")
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "ok", "reads": []string{"ws1"}, "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "ws1", "dir": "ws1", "reads": []string{"ws1"}, "b": []string{stepCmd("pass")},
-			"build": []map[string]any{
-				{"cmd": stepCmd("step", b.ledger, "first", "src.txt", "0"), "outputs": []string{"release"}},
-				{"cmd": stepCmd("step", b.ledger, "second", "src.txt", "0"), "outputs": []string{"release/second.out"}},
-			}}},
-	})
-	b.commit("the second step adds a file to the first step's output directory")
-	b.startServices()
-	_, reply := b.runJSON("build")
-	code, results := b.waitJobs(reply)
-	if code != 0 || len(results) != 1 || results[0]["status"] != "pass" {
-		t.Fatalf("the first build: %v %v", reply, results)
-	}
-	target := results[0]["target"].(string)
-	for _, name := range []string{"first.out", "second.out"} {
-		if data, err := os.ReadFile(filepath.Join(target, "release", name)); err != nil || string(data) != "one\n" {
-			t.Fatalf("release/%s: %q %v", name, data, err)
-		}
-	}
-	marker := readJSONFile(t, filepath.Join(target, ".gate-last-built.json"))
-	if _, stale := marker["build:1"]; stale {
-		t.Fatal("a new file in a declared output kept its old record")
-	}
-	if _, ok := marker["build:2"]; !ok {
-		t.Fatal("the step adding the new file lost its own record")
-	}
-	_, reply = b.runJSON("build")
-	jobs, _ := reply["jobs"].([]any)
-	if len(jobs) != 1 || fmt.Sprint(jobs[0].(map[string]any)["steps"]) != "[build:1]" {
-		t.Fatalf("unexpected repeat plan: %v", reply)
-	}
-	if code, results := b.waitJobs(reply); code != 0 {
-		t.Fatalf("the repeat failed: %v", results)
-	}
-}

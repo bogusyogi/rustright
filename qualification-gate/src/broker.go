@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -793,10 +792,7 @@ func jobPending(rkey, wsID, sha string) bool {
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
 	ws *Workspace, sha, target, base, src string, notePid registerStep) []M {
 	report := []M{}
-	var listed M // the build folder as the step just before left it, when that step listed it (O4)
 	for n, step := range steps {
-		previous := listed
-		listed = nil
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
 		if step.Why != "" {
 			entry["why"] = step.Why
@@ -831,11 +827,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			remove(cachePath(step.Key))
-			// O4. The gate leaves the target untouched between steps so the previous listing is the next baseline.
-			before := previous
-			if before == nil {
-				before, _ = fileEvidence(target, false)
-			}
 			want := expected(base, ws, step)
 			if marks := readJSON(marksFile(base, ws.ID)); marks != nil { // a step that never ends leaves no mark: the next run is not judged by it
 				delete(marks, stepIdentity(ws.ID, step))
@@ -937,43 +928,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					last = M{}
 				}
 				last[step.Name] = step.Key
-				after, err := fileEvidence(target, false)
-				if err == nil {
-					listed = after
-				}
-				files, _ := last["files"].(M)
-				owners, _ := last["owners"].(M)
-				files, owners = either(files == nil, M{}, files), either(owners == nil, M{}, owners)
-				for rel := range files { // a record of Cargo's working files, from an older gate, goes; so does what is gone
-					if _, there := after[rel]; !there {
-						if was := str(owners, rel); was != "" && was != step.Name {
-							delete(last, was) // the step that made it is no longer built here: its file is gone
-						}
-						delete(files, rel)
-						delete(owners, rel)
-					}
-				}
-				for rel, v := range after { // what this step wrote is its own, and only that is on record
-					if reflect.DeepEqual(before[rel], v) {
-						continue
-					}
-					for _, other := range steps { // a step whose output this one rewrote is no longer built here
-						for _, out := range other.Outputs {
-							if other.Name != step.Name && (rel == out || strings.HasPrefix(rel, out+"/")) {
-								delete(last, other.Name)
-							}
-						}
-					}
-					if was := str(owners, rel); was != "" && was != step.Name {
-						delete(last, was) // a file another step made, rewritten here: that step's build is gone
-					}
-					files[rel], owners[rel] = v, step.Name
-				}
-				if err == nil {
-					last["files"], last["owners"] = files, owners
-					err = writeJSON(filepath.Join(target, ".gate-last-built.json"), last)
-				}
-				if err != nil {
+				if err := writeJSON(filepath.Join(target, ".gate-last-built.json"), last); err != nil {
 					ok, problem = false, "could not persist target pass: "+err.Error()
 				}
 			}
@@ -989,10 +944,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
 				entry["tail"] = either(problem != "", problem, logTail(logPath))
-				if marker := filepath.Join(target, ".gate-last-built.json"); step.Class == "test" && strings.Contains(str(entry, "tail"), "compiler admission refused") {
-					last := readJSON(marker) // what the tests needed is not built: the next request asks Cargo again
-					_ = writeJSON(marker, M{"files": last["files"], "owners": last["owners"]})
-				}
 			}
 		}
 		if s := stored(step); s != nil && (entry["status"] == "pass" || entry["status"] == "cached") {

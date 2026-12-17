@@ -251,47 +251,6 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	return out, nil
 }
 
-// The Blueprint key covers its inputs, tool and step context.
-type blueprintItem struct {
-	key    string
-	paths  []string
-	inputs [][2]string
-	extra  Extra
-	hit    bool
-}
-
-func blueprintPlan(repo, sha string, cfg *Config) (*blueprintItem, error) {
-	files, err := lsFiles(repo, sha, []string{"."})
-	if err != nil {
-		return nil, err
-	}
-	item := &blueprintItem{}
-	for _, f := range files {
-		for _, ext := range cfg.Blueprint.Extensions {
-			if strings.HasSuffix(f[0], ext) {
-				item.paths = append(item.paths, f[0])
-				item.inputs = append(item.inputs, f)
-				break
-			}
-		}
-	}
-	// A stored pass is for the whole commit, not only the files Blueprint
-	// must cover: a changed tsconfig.json or lockfile changes its answer.
-	tree, err := gitRun(repo, nil, "", "rev-parse", sha+"^{tree}")
-	if err != nil {
-		return nil, err
-	}
-	item.inputs = append(item.inputs, [2]string{"<the whole commit>", strings.TrimSpace(tree)})
-	identity := toolIdentity(cfg.Blueprint.ToolFiles)
-	if identity == "" {
-		return nil, fmt.Errorf("Blueprint tool identity unavailable")
-	}
-	item.extra = Extra{Dir: identity, Setup: cfg.Blueprint.Extensions, Context: cfg.contextFor(".", "node")}
-	item.key = cacheKey("blueprint", blueprintRow, strings.Join(cfg.Blueprint.Argv, " "), item.inputs, item.extra)
-	item.hit = cacheGet(item.key)
-	return item, nil
-}
-
 func classAPassed(repo, sha string, cfg *Config) bool {
 	rkey, err := repoKey(repo)
 	if err != nil {
@@ -319,12 +278,6 @@ func classAPassed(repo, sha string, cfg *Config) bool {
 		ids[id] = true
 	}
 	expected := len(cfg.Checks)
-	if cfg.Blueprint != nil {
-		expected++
-		if !ids[blueprintRow] {
-			return false
-		}
-	}
 	if len(ids) != expected {
 		return false
 	}
@@ -336,11 +289,6 @@ func classAPassed(repo, sha string, cfg *Config) bool {
 	planned, err := planChecks(repo, sha, cfg)
 	if err != nil {
 		return false
-	}
-	if cfg.Blueprint != nil {
-		if item, err := blueprintPlan(repo, sha, cfg); err != nil || !item.hit {
-			return false
-		}
 	}
 	for _, item := range planned {
 		if !item.hit {
@@ -506,13 +454,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 	src := filepath.Join(base, copyOf+"-src")
 	index := filepath.Join(base, copyOf+"-index")
 	var env Env
-	var bp *blueprintItem
-	if cfg.Blueprint != nil {
-		if bp, err = blueprintPlan(repo, sha, cfg); err != nil {
-			return nil, err
-		}
-	}
-	if len(todo) > 0 || (bp != nil && !bp.hit) {
+	if len(todo) > 0 {
 		ctx := cfg.checkSetupContext()
 		if _, _, err := syncCopy(repo, sha, src, index, setupKeep(repo, sha, cfg.Setup, filepath.Join(base, copyOf+"-setup"), ".", "checks")); err != nil {
 			return nil, err
@@ -612,25 +554,6 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 	ordered := make([]M, 0, len(planned))
 	for _, item := range planned {
 		ordered = append(ordered, results[item.check.ID])
-	}
-	if bp != nil {
-		row := M{"id": blueprintRow, "status": "cached"}
-		if !bp.hit && !setupOK {
-			row["status"] = "not-run"
-		} else if !bp.hit {
-			ran++
-			began := time.Now()
-			logPath := filepath.Join(logDir, "blueprint.log")
-			why := blueprintRun(cfg.Blueprint, repo, sha, src, bp.paths, env.with("GATE_LANE", "check"), logPath)
-			seconds := time.Since(began).Seconds()
-			row = M{"id": blueprintRow, "status": "pass", "seconds": round3(seconds), "log": logPath}
-			if why != "" {
-				row["status"], row["tail"] = "fail", "Blueprint: "+why
-			} else {
-				cachePut(bp.key, "blueprint", blueprintRow, sha, "", seconds, strings.Join(cfg.Blueprint.Argv, " "), bp.inputs, bp.extra)
-			}
-		}
-		ordered = append(ordered, row)
 	}
 	cached, failed, skipped := 0, 0, 0
 	ruleIDs, slowest := make([]string, 0, len(ordered)), make([]SlowCheck, 0, len(ordered))

@@ -105,7 +105,6 @@ func (w *Workspace) steps(class string) []Step {
 
 type Config struct {
 	CI           *CI         `json:"ci,omitempty"`
-	Blueprint    *Blueprint  `json:"blueprint,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
 	Setup        []Step      `json:"setup"`
@@ -545,7 +544,6 @@ func parseConfig(text, name string) (*Config, error) {
 	if cfg.Env, ok = stringList(raw["env"]); !ok {
 		problems = append(problems, "'env' must be a list of strings")
 	}
-	cfg.Blueprint = parseBlueprint(raw["blueprint"], &problems)
 	for _, check := range cfg.Checks { // a check runs Go programs; it builds and tests nothing of the product
 		if why, _ := checkGoPolicy(check.Cmd); why != "" {
 			problems = append(problems, fmt.Sprintf("check %q: %s: %q", check.ID, why, check.Cmd))
@@ -568,7 +566,7 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, "'ci' must be {\"workflow\": \"<file>.yml\", \"ref\": \"<branch>\"}")
 		}
 	}
-	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "blueprint": true, "ci": true}
+	known := map[string]bool{"checks": true, "workspaces": true, "setup": true, "fingerprints": true, "env": true, "ci": true}
 	var unknown []string
 	for key := range raw {
 		if !known[key] {

@@ -13,7 +13,7 @@ import (
 func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
-		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)), true)
+		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)))
 		if err == nil {
 			found[rel] = digestOf(files)
 		}

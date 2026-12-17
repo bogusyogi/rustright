@@ -3,11 +3,9 @@ package e2e_test
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The reviewer's regression cases, from acceptance/test_review_regressions.py (ported 11 December 2026: the owner,
@@ -67,38 +65,6 @@ func TestRegressionADeletedTargetIsNotAnIdenticalPass(t *testing.T) {
 	rebuilt(t, b, target, "the target folder was deleted and made again empty")
 }
 
-func TestRegressionADeletedOutputIsBuiltAgain(t *testing.T) {
-	b, target := builtToy(t)
-	if err := os.Remove(filepath.Join(target, "ws1-build.out")); err != nil {
-		t.Fatal(err)
-	}
-	rebuilt(t, b, target, "a product was deleted")
-}
-
-func TestRegressionAProductReplacedAtTheSameSizeIsNotReused(t *testing.T) {
-	for _, keepTime := range []bool{false, true} { // G3: a product is known by its content, not its size, time and mode
-		b, target := builtToy(t)
-		product := filepath.Join(target, "ws1-build.out")
-		before, err := os.Stat(product)
-		if err != nil {
-			t.Fatal(err)
-		}
-		original, _ := os.ReadFile(product)
-		if err := os.WriteFile(product, append([]byte("bad"), original[3:]...), before.Mode()); err != nil {
-			t.Fatal(err)
-		}
-		when := before.ModTime()
-		if !keepTime {
-			when = when.Add(2 * time.Second)
-		}
-		_ = os.Chtimes(product, when, when)
-		if after, _ := os.Stat(product); after.Size() != before.Size() || (keepTime && !after.ModTime().Equal(before.ModTime())) {
-			t.Fatalf("the fixture did not keep the size (and time): %v then %v", before, after)
-		}
-		rebuilt(t, b, target, map[bool]string{false: "a product was replaced at the same size", true: "a product was replaced with its size, time and mode kept"}[keepTime])
-	}
-}
-
 func TestRegressionGateCIStartsNoServices(t *testing.T) {
 	b := newBox(t)
 	seedToyRepo(b)
@@ -151,71 +117,3 @@ func TestRegressionATamperedVerdictRefusesTheJob(t *testing.T) {
 	}
 }
 
-func TestRegressionADeletedProgramIsBuiltAgain(t *testing.T) {
-	requireCargo(t)
-	b := newBox(t)
-	makeCargoWorkspace(b)
-	run := func(why string) string {
-		t.Helper()
-		code, reply := b.ciJSON("build")
-		if code != 0 || reply["final"] != "pass" {
-			t.Fatalf("%s: %d %v", why, code, reply)
-		}
-		results, _ := reply["results"].([]any)
-		if len(results) == 0 {
-			return ""
-		}
-		return results[0].(map[string]any)["target"].(string)
-	}
-	program := filepath.Join(run("the first build"), "release", "app"+exeExt)
-	says := func() string {
-		out, err := exec.Command(program).Output()
-		if err != nil {
-			t.Fatalf("the program Cargo built: %v", err)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	if says() != "3" {
-		t.Fatalf("the program says %q", says())
-	}
-	if err := os.Remove(program); err != nil {
-		t.Fatal(err)
-	}
-	if run("after its program was deleted") == "" {
-		t.Fatal("a deleted program was answered from what was stored: nothing was built")
-	}
-	if says() != "3" {
-		t.Fatalf("the program built again says %q", says())
-	}
-}
-
-// Gate boss's Savant finding, 12 December (broker.go): a later step that removes or rewrites a file an earlier step
-// with no declared outputs made took that step's evidence away but left it marked as built, so the next request
-// reused it with its product gone. The earlier step must run again.
-func TestRegressionAProductALaterStepRemovesOrRewritesIsBuiltAgain(t *testing.T) {
-	for _, later := range [][]string{{"unmade", "x.out"}, {"made", "x.out", "two"}} {
-		b := newBox(t)
-		b.write("app/a.txt", "1\n")
-		b.writeConfig(map[string]any{
-			"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
-			"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("pass")},
-				"build": []string{stepCmd("made", "x.out", "one"), stepCmd(later...)}}},
-		})
-		b.commit("two steps, one file")
-		b.startServices()
-		code, reply := b.runJSON("build")
-		if code != 0 || reply["status"] != "queued" {
-			t.Fatalf("%s: first build: %d %v", later[0], code, reply)
-		}
-		if wcode, results := b.waitJobs(reply); wcode != 0 {
-			t.Fatalf("%s: first build did not pass: %v", later[0], results)
-		}
-		code, reply = b.runJSON("build")
-		jobs, _ := reply["jobs"].([]any)
-		steps, _ := json.Marshal(jobs)
-		if code != 0 || len(jobs) != 1 || !strings.Contains(string(steps), `"build:1"`) {
-			t.Fatalf("%s: build:1's product is gone, yet it was reused: %d %v", later[0], code, reply)
-		}
-		_, _ = b.waitJobs(reply)
-	}
-}

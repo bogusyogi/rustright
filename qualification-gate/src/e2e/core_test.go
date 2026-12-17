@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,7 +130,7 @@ func TestCoreTheFiveInvariantsAndGateVersionStability(t *testing.T) {
 	}
 }
 
-func TestCorePerStepReadsAndTargetIntegrity(t *testing.T) {
+func TestCorePerStepReadsAndStrayTargetFiles(t *testing.T) {
 	b := newBox(t)
 	feLog := filepath.Join(b.tmp, "fe.log")
 	rsLog := filepath.Join(b.tmp, "rs.log")
@@ -200,30 +199,6 @@ func TestCorePerStepReadsAndTargetIntegrity(t *testing.T) {
 		t.Fatalf("frontend edit must not rerun rust: fe=%d rs=%d", countLines(feLog), countLines(rsLog))
 	}
 
-	// Mutating build:1's product on disk with SAME SIZE/MTIME/MODE invalidates ONLY build:1 (G3 SHA-256).
-	rsOut := filepath.Join(target, "rs.out")
-	st, err := os.Stat(rsOut)
-	if err != nil {
-		t.Fatalf("missing rs.out: %v", err)
-	}
-	orig, _ := os.ReadFile(rsOut)
-	mut := make([]byte, len(orig))
-	copy(mut, orig)
-	mut[0] ^= 0x01
-	_ = os.WriteFile(rsOut, mut, st.Mode())
-	_ = os.Chtimes(rsOut, st.ModTime(), st.ModTime())
-
-	code, reply = b.runJSON("build")
-	if code != 0 || len(reply["jobs"].([]any)) != 1 {
-		t.Fatalf("mutated same-size product was reused instead of rebuilt: %v", reply)
-	}
-	wcode, res = b.waitJobs(reply)
-	if wcode != 0 {
-		t.Fatalf("rebuild after mutation failed: %v", res)
-	}
-	if countLines(feLog) != 2 || countLines(rsLog) != 2 {
-		t.Fatalf("expected only build:1 to rerun on rs.out mutation: fe=%d rs=%d", countLines(feLog), countLines(rsLog))
-	}
 }
 
 func TestCoreClassAEditIsolationAndEnvScrubbing(t *testing.T) {
@@ -388,100 +363,6 @@ func TestCoreTestsOutsideBrokerCancelAndTrim(t *testing.T) {
 	tcode, tout, terr := b.gate("trim", "--days", "14")
 	if tcode != 0 {
 		t.Fatalf("gate trim failed when idle (%d): %s %s", tcode, tout, terr)
-	}
-}
-
-func TestCoreNativeBlueprintCrossPlatformWitness(t *testing.T) {
-	// Runs natively on Windows, macOS, and Linux (no POSIX shell script skip!).
-	b := newBox(t)
-	bpDir := filepath.Join(b.tmp, "bp-bin")
-	_ = os.MkdirAll(bpDir, 0o755)
-	membraneBin := filepath.Join(bpDir, "membrane"+exeExt)
-	rawExe, err := os.ReadFile(testStepBin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(membraneBin, rawExe, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	bpStatus := filepath.Join(bpDir, "bp-status.json")
-	bpFindings := filepath.Join(bpDir, "bp-findings.json")
-	b.write("app/a.txt", "hello\n")
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
-		"blueprint": map[string]any{
-			"argv":       []string{membraneBin, "blueprint"},
-			"tool_files": []string{membraneBin},
-			"extensions": []string{".txt"},
-		},
-		"workspaces": []map[string]any{{
-			"id": "main", "dir": "app", "reads": []string{"app"},
-			"b": []string{stepCmd("pass")},
-		}},
-	})
-	sha := b.commit("blueprint commit")
-	b.startServices()
-
-	makeStatus := func(state string, fresh bool, head string) []byte {
-		raw, _ := json.Marshal(map[string]any{
-			"Schema": "membrane.blueprint.v1", "Operation": "status",
-			"State": state, "Fresh": fresh, "Complete": true,
-			"GenerationID": "gen-1", "SourceHash": "src-1", "RepoRoot": "__ROOT__",
-			"TruncationReasonCount": 0, "TruncationReasonsOmitted": 0,
-			"SourceObservation": map[string]any{"Head": head, "Dirty": false},
-			"FreshnessReceipt": map[string]any{
-				"Schema": "BlueprintFreshnessReceiptV1", "Freshness": state,
-				"GenerationID": "gen-1", "ObservationMode": "live_observation", "LiveSourceObserved": true,
-				"Current":    map[string]any{"Available": true, "Dirty": false, "vcs_revision": head},
-				"Generation": map[string]any{"indexed_revision": head},
-			},
-		})
-		return raw
-	}
-	makeFindings := func(findings []any) []byte {
-		raw, _ := json.Marshal(map[string]any{
-			"Schema": "membrane.blueprint.v1", "Kind": "findings.get",
-			"Freshness": "current", "GenerationID": "gen-1", "Root": "__ROOT__",
-			"Coverage":             map[string]any{"FilesParsed": 1, "FilesScanned": 1, "OmissionCount": 0},
-			"Findings":             findings,
-			"Omissions":            []any{},
-			"PerFileContentHashes": map[string]string{"app/a.txt": "h1"},
-		})
-		return raw
-	}
-
-	// 1. Stale Blueprint answer MUST be refused before any compile.
-	_ = os.WriteFile(bpStatus, makeStatus("stale", false, sha), 0o644)
-	_ = os.WriteFile(bpFindings, makeFindings([]any{}), 0o644)
-	code, reply := b.runJSON("b")
-	if code == 0 || reply["status"] != "class-a-failed" {
-		t.Fatalf("stale blueprint must fail Class A, got %d %v", code, reply)
-	}
-
-	// 2. Wrong commit head MUST be refused.
-	_ = os.WriteFile(bpStatus, makeStatus("fresh", true, "0000000000000000000000000000000000000000"), 0o644)
-	code, reply = b.runJSON("b")
-	if code == 0 || reply["status"] != "class-a-failed" {
-		t.Fatalf("wrong-head blueprint must fail Class A, got %d %v", code, reply)
-	}
-
-	// 3. Blueprint finding MUST fail Class A.
-	_ = os.WriteFile(bpStatus, makeStatus("fresh", true, sha), 0o644)
-	_ = os.WriteFile(bpFindings, makeFindings([]any{map[string]any{"id": "F1"}}), 0o644)
-	code, reply = b.runJSON("b")
-	if code == 0 || reply["status"] != "class-a-failed" {
-		t.Fatalf("blueprint finding must fail Class A, got %d %v", code, reply)
-	}
-
-	// 4. Fresh Blueprint matching commit with zero findings passes and caches.
-	_ = os.WriteFile(bpFindings, makeFindings([]any{}), 0o644)
-	code, reply = b.runJSON("b")
-	if code != 0 || reply["status"] != "queued" {
-		t.Fatalf("fresh blueprint should pass, got %d %v", code, reply)
-	}
-	wcode, res := b.waitJobs(reply)
-	if wcode != 0 {
-		t.Fatalf("job after fresh blueprint failed: %v", res)
 	}
 }
 

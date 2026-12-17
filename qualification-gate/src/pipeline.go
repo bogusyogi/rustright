@@ -8,124 +8,16 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"time"
 
-	"path"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 )
-
-var (
-	hostLibraryNames = []*regexp.Regexp{ // the first is unconditional; the second is a Unix pkg-config probe
-		regexp.MustCompile("The system library `([^`]+)` required by crate"),
-		regexp.MustCompile(`pkg_config::.*probe\("([^"]+)"\)`),
-	}
-	systemDepsHeader = regexp.MustCompile(`^\[package\.metadata\.system-deps\.(?:"([^"]+)"|'([^']+)'|([^\].\s"']+))[^\]]*\]`)
-	optionalTrue     = regexp.MustCompile(`^optional\s*=\s*true\b`)
-)
-
-// systemDepsNames lists the libraries a manifest's system-deps tables require; an optional table is not required.
-func systemDepsNames(manifest string) []string {
-	var names []string
-	name, optional := "", false
-	flush := func() {
-		if name != "" && !optional {
-			names = append(names, name)
-		}
-		name, optional = "", false
-	}
-	for _, line := range strings.Split(manifest, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			flush()
-			if m := systemDepsHeader.FindStringSubmatch(line); m != nil {
-				name = m[1] + m[2] + m[3]
-			}
-		} else if optionalTrue.MatchString(line) {
-			optional = true
-		}
-	}
-	flush()
-	return names
-}
-
-// vendoredByDefault is true when the crate's default features build the library itself.
-func vendoredByDefault(manifest string) bool {
-	in := false
-	for _, line := range strings.Split(manifest, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			in = line == "[features]"
-		} else if in && strings.HasPrefix(line, "default") && (strings.Contains(line, "vendored") || strings.Contains(line, "bundled")) {
-			return true
-		}
-	}
-	return false
-}
-
-// missingHostLibrary reads, without compiling, the committed files of every sys crate in the selected
-// workspaces and answers the first system library they name that pkg-config cannot find on this machine.
-func missingHostLibrary(repo, sha string, cfg *Config, wanted map[string]bool) (lib, crate string) {
-	// Without pkg-config on Windows only the unconditional diagnostic names a library the build needs.
-	_, noPkg := exec.LookPath("pkg-config")
-	unconditionalOnly := runtime.GOOS == "windows" && noPkg != nil
-	missing := func(l string) bool {
-		return l != "" && !strings.HasPrefix(l, "-") && !strings.ContainsAny(l, " \t\r\n") &&
-			exec.Command("pkg-config", "--exists", l).Run() != nil
-	}
-	for i := range cfg.Workspaces {
-		ws := &cfg.Workspaces[i]
-		if ws.Kind == "node" || ws.Kind == "go" || len(wanted) > 0 && !wanted[ws.ID] {
-			continue
-		}
-		files, err := lsFiles(repo, sha, []string{ws.Dir})
-		if err != nil {
-			continue
-		}
-		for _, f := range files {
-			if path.Base(f[0]) != "Cargo.toml" {
-				continue
-			}
-			dir := path.Dir(f[0])
-			manifest, _ := readCommitFile(repo, sha, f[0])
-			name := path.Base(dir)
-			if !strings.HasSuffix(name, "-sys") && !strings.HasSuffix(name, "_sys") && !strings.Contains(manifest, "[package.metadata.system-deps") {
-				continue
-			}
-			if vendoredByDefault(manifest) {
-				continue
-			}
-			script, _ := readCommitFile(repo, sha, path.Join(dir, "build.rs"))
-			for _, text := range []string{manifest, script} {
-				for n, re := range hostLibraryNames {
-					if unconditionalOnly && n > 0 {
-						continue
-					}
-					for _, m := range re.FindAllStringSubmatch(text, -1) {
-						if missing(m[1]) {
-							return m[1], name
-						}
-					}
-				}
-			}
-			if !unconditionalOnly {
-				for _, l := range systemDepsNames(manifest) {
-					if missing(l) {
-						return l, name
-					}
-				}
-			}
-		}
-	}
-	return "", ""
-}
 
 type planStep struct {
 	Name    string
@@ -192,18 +84,6 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		used(marker, base)
-		// G3: a product changed or gone voids the step that made it, or the
-		// whole record when nothing says which step that was.
-		if void, all := targetVoids(filepath.Dir(marker), lastBuilt); lastBuilt != nil && (all || len(void) > 0) {
-			for _, name := range void {
-				delete(lastBuilt, name)
-			}
-			if lastBuilt = either(all, M{}, lastBuilt); runner {
-				if err := writeJSON(marker, lastBuilt); err != nil {
-					return nil, err
-				}
-			}
-		}
 	}
 	// Tests are keyed on what built what they test: the b and build steps'
 	// commands and reads. A package step's command is not theirs.
@@ -281,8 +161,9 @@ func lastBuiltFile(rkey, wsID string) string {
 	return filepath.Join(outputsDir(rkey, wsID), ".gate-last-built.json")
 }
 
-// fileEvidence shares one fail-closed walk for target metadata and sealed outputs.
-func fileEvidence(root string, content bool) (M, error) {
+// fileEvidence is every file below root as a sealed output: its digest and mode, or the link it is. A file the gate
+// cannot read is an error, not a gap.
+func fileEvidence(root string) (M, error) {
 	files := M{}
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -292,18 +173,12 @@ func fileEvidence(root string, content bool) (M, error) {
 		if err != nil {
 			return err
 		}
-		// Not products: the gate's marker, and Cargo's own: its working folders (deps, and build, incremental
-		// and .fingerprint beside it), its scratch folder for tests, its --timings report, its note of the compiler.
-		if name := info.Name(); !content && info.IsDir() && (rel == "tmp" || rel == "cargo-timings" || name == "deps" ||
-			((name == "build" || name == "incremental" || name == ".fingerprint") && cargoFolder(filepath.Dir(path)))) {
-			return filepath.SkipDir
-		}
-		if info.IsDir() || (!content && (rel == ".gate-last-built.json" || rel == ".rustc_info.json")) {
+		if info.IsDir() {
 			return nil
 		}
 		link, err := os.Readlink(path)
 		value := "link to " + link
-		if err != nil && content {
+		if err != nil {
 			if !info.Mode().IsRegular() {
 				return fmt.Errorf("%s is not a regular file", rel)
 			}
@@ -311,33 +186,11 @@ func fileEvidence(root string, content bool) (M, error) {
 				return fmt.Errorf("%s could not be read", rel)
 			}
 			value += ":" + info.Mode().String()
-		} else if err != nil {
-			value = fileStamp(path, rel, info)
 		}
 		files[filepath.ToSlash(rel)] = value
 		return nil
 	})
 	return files, err
-}
-
-// Ignore profile copies, use stamps for Cargo internals and hash other target files.
-func fileStamp(path, rel string, info os.FileInfo) string {
-	if dir := filepath.Dir(path); cargoFolder(dir) || (filepath.Base(dir) == "examples" && cargoFolder(filepath.Dir(dir))) {
-		return "a copy Cargo makes"
-	}
-	stamp := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if part == "deps" || part == "build" || part == "incremental" || part == ".fingerprint" {
-			return stamp
-		}
-	}
-	return stamp + ":" + fileDigest(path)
-}
-
-// cargoFolder says whether dir is a folder Cargo builds a profile in: it has deps (until Cargo 1.100), or Cargo's
-// own lock for the folder (every version; 1.100 has no deps).
-func cargoFolder(dir string) bool {
-	return isDir(filepath.Join(dir, "deps")) || isFile(filepath.Join(dir, ".cargo-lock")) || isFile(filepath.Join(dir, ".cargo-build-lock"))
 }
 
 func fileDigest(path string) string {
@@ -353,37 +206,9 @@ func fileDigest(path string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// targetVoids names the steps whose products are no longer as they left
-// them, or says all when a changed file has no step on record. Only what a
-// step itself wrote is on record: any other file in the target voids nothing.
-func targetVoids(root string, marker M) (void []string, all bool) {
-	files, ok := marker["files"].(M)
-	owners, _ := marker["owners"].(M)
-	if !ok {
-		return nil, true
-	}
-	for rel, stamp := range files {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		info, err := os.Lstat(path)
-		if err == nil && !info.IsDir() {
-			if link, err := os.Readlink(path); err == nil { // as fileEvidence read it: Cargo links folders it makes
-				if "link to "+link == stamp {
-					continue
-				}
-			} else if fileStamp(path, rel, info) == stamp {
-				continue
-			}
-		}
-		if str(owners, rel) == "" {
-			return nil, true
-		}
-		void = append(void, str(owners, rel))
-	}
-	return void, false
-}
 func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
 func outputSums(root string) M {
-	files, err := fileEvidence(root, true)
+	files, err := fileEvidence(root)
 	if err != nil {
 		return nil
 	}
@@ -676,22 +501,11 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 	if err := cfg.checkContext(to, only); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
-	// Run compile-free Class A checks even when a later compile/package step lacks a program on this machine (L105),
-	// so static check failures and missing step programs are named together in one answer while zero build steps run.
-	var missingErr string
-	if missing := cfg.missingPrograms(to, only); len(missing) > 0 {
-		missingErr = "nothing ran: programs the steps need are not on this machine: " + strings.Join(missing, "; ")
-	}
 	classA, err := classARun(repo, sha, cfg, rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return stop("could not move the check copy to the commit", err)
 	}
 	out["class_a"] = classA
-	if missingErr != "" {
-		out["status"] = "error"
-		out["error"] = missingErr
-		return out
-	}
 	tree, err := treeOf(repo, sha)
 	if err != nil {
 		return stop("could not bind Class A to the tree", err)
@@ -704,13 +518,6 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 	if classA["status"] != "pass" {
 		out["status"] = "class-a-failed"
 		return out
-	}
-	if stageIndex(to) >= 1 {
-		if lib, crate := missingHostLibrary(repo, sha, cfg, wanted); lib != "" {
-			out["status"], out["outcome"], out["jobs"] = "error", "infrastructure", []M{}
-			out["error"] = fmt.Sprintf("missing host system library %q required by %s", lib, crate)
-			return out
-		}
 	}
 	if dispatch && to != "check" {
 		if _, why := remoteSource(repo, sha); why != "" {

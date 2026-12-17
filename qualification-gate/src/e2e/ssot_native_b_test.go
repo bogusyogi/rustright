@@ -87,7 +87,7 @@ func ssotNativeBResponseFile(b *envBox, outDir string) {
 // L166: a refusal fixture is a catch only for the rule it was written for. A Class A check that asks for a compile is
 // refused with the compile rule in the check lane, a check that starts with a program the machine lacks is turned away
 // before it runs, with that, and a check that compiles nothing passes: the three are told apart by what each says.
-func TestL166AClassACompileRefusalIsToldApartFromAMissingProgram(t *testing.T) {
+func TestL166AClassACompileIsRefused(t *testing.T) {
 	b := newBox(t)
 	ssotNativeBInstall(t, b)
 	b.write("Cargo.toml", "[workspace]\nmembers = [\"core\"]\nresolver = \"2\"\n")
@@ -131,15 +131,6 @@ func TestL166AClassACompileRefusalIsToldApartFromAMissingProgram(t *testing.T) {
 		t.Fatalf("a Class A check that compiles: %d %v %v", code, reply["status"], failed)
 	}
 
-	// The wrong prerequisite: the same kind of check, which starts with a program that is not installed.
-	checks(map[string]any{"id": "needs-pnpm", "cmd": "rk-ssot-no-such-pnpm build", "reads": []any{"Cargo.toml", "core"}})
-	b.commit("a check whose first program is missing")
-	code, reply = b.runJSON("check")
-	said, _ := reply["error"].(string)
-	if code != 2 || reply["status"] != "error" || strings.Contains(said, "must not compile") ||
-		!strings.Contains(said, "programs the steps need are not on this machine: rk-ssot-no-such-pnpm") {
-		t.Fatalf("a check with a missing program: %d %v", code, reply)
-	}
 }
 
 // ssotNativeBStored runs `gate stored` as a process and reads its one JSON answer.

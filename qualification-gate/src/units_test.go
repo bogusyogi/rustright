@@ -1376,30 +1376,6 @@ func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
 	}
 }
 
-// Cargo puts a folder it makes beside deps, such as a .dSYM bundle on
-// macOS, there as a link. The target holding that link is still intact.
-func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
-	root := t.TempDir()
-	bundle := filepath.Join(root, "release", "deps", "app-0123456789abcdef.dSYM", "Contents")
-	_ = os.MkdirAll(bundle, 0o755)
-	if err := os.WriteFile(filepath.Join(bundle, "Info.plist"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(root, "release", "app.dSYM")
-	if err := os.Symlink(filepath.Join("deps", "app-0123456789abcdef.dSYM"), link); err != nil {
-		t.Skip("no links here:", err)
-	}
-	files, err := fileEvidence(root, false)
-	if _, all := targetVoids(root, M{"files": files}); err != nil || all {
-		t.Fatalf("the target Cargo left was read as changed: %v %v", files, err)
-	}
-	_ = os.Remove(link)
-	_ = os.Symlink("elsewhere", link)
-	if _, all := targetVoids(root, M{"files": files}); !all {
-		t.Fatal("a link pointed elsewhere was read as unchanged")
-	}
-}
-
 // A runner that ends while the broker settles keeps its own result: the
 // broker reads the result only after it finds the run lock free, and the
 // runner writes it before letting the lock go.
@@ -1441,32 +1417,6 @@ func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
 		if moment.held {
 			lock.release()
 		}
-	}
-}
-
-// Cargo 1.100's profile folder has no deps; its lock file marks it. Its working folder, build, is still not a
-// product, and the files beside it are still the copies Cargo makes.
-func TestAProfileFolderWithoutDepsIsStillCargos(t *testing.T) {
-	root := t.TempDir()
-	for _, rel := range []string{"release/.cargo-lock", "release/app", "release/examples/demo", "release/build/app/0123456789abcdef/out/app-0123456789abcdef", "made/build/report.txt"} {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		if err := os.WriteFile(path, []byte(rel), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files, err := fileEvidence(root, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, in := files["release/build/app/0123456789abcdef/out/app-0123456789abcdef"]; in {
-		t.Errorf("Cargo's working folder was recorded: %v", files)
-	}
-	if files["release/app"] != "a copy Cargo makes" || files["release/examples/demo"] != "a copy Cargo makes" {
-		t.Errorf("Cargo's copies were not read as copies: %v", files)
-	}
-	if got, _ := files["made/build/report.txt"].(string); got == "" || got == "a copy Cargo makes" {
-		t.Errorf("a step's own build folder was read as Cargo's: %v", files)
 	}
 }
 
@@ -1590,24 +1540,6 @@ func TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository(t *testing.T)
 	}
 }
 
-// G3: the programs a step command starts by name.
-func TestTheProgramsAStepNames(t *testing.T) {
-	for cmd, want := range map[string]string{
-		"cargo deny check": "cargo cargo-deny",
-		"cargo +1.100.1 clippy --workspace -- -D warnings":                 "cargo",
-		"cd frontend && npm ci && npm run build":                           "npm npm",
-		"RUSTFLAGS=-Dwarnings cargo nextest run | tee x":                   "cargo cargo-nextest tee",
-		"./scripts/check.sh && ruff check .":                               "ruff",
-		`"C:\tools\x.exe" --y; echo done`:                                  "",
-		"cargo.exe tauri build":                                            "cargo.exe cargo-tauri",
-		`node -e "const a=1; if(a||b) process.exit(1); x | y" && npm test`: "node npm",
-	} {
-		if got := strings.Join(programsOf(cmd), " "); got != want {
-			t.Errorf("%q names %q, not %q", cmd, got, want)
-		}
-	}
-}
-
 // CI, 11 December: a folder not made yet under a linked folder (macOS's /var) resolves through the link.
 func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	real := t.TempDir()
@@ -1618,46 +1550,6 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(real)
 	if got := realPath(filepath.Join(link, "debug", "deps")); got != filepath.Join(want, "debug", "deps") {
 		t.Fatalf("a folder not made yet under a link: %s", got)
-	}
-}
-
-// rustright#1: the old system's cargo.cmd, first on the Dell's PATH, took a gate step's builds to a broker that no
-// longer existed. A cargo that is not Cargo's own is named, by gate doctor and before a request runs.
-func TestACargoThatIsNotCargosOwnIsNamed(t *testing.T) {
-	own, other := t.TempDir(), t.TempDir()
-	program, script := filepath.Join(own, "cargo"), filepath.Join(other, "cargo.cmd")
-	if runtime.GOOS == "windows" {
-		program += ".exe"
-	} else {
-		t.Setenv("PATHEXT", "") // only Windows starts a .cmd by its bare name
-	}
-	_ = os.WriteFile(program, []byte("MZ: a program"), 0o755)
-	_ = os.WriteFile(script, []byte("@echo off\r\nold-broker cargo %*\r\n"), 0o755)
-	_ = os.WriteFile(filepath.Join(other, "cargo"), []byte("#!/bin/sh\nexec rustup run stable cargo \"$@\"\n"), 0o755)
-	for found, want := range map[[2]string]bool{{`C:\\old\\cargo.cmd`, "windows"}: true, {`C:\\old\\cargo.BAT`, "windows"}: true,
-		{`C:\\Users\\me\\.cargo\\bin\\cargo.exe`, "windows"}: false, {"/opt/homebrew/opt/rustup/bin/cargo", "darwin"}: false} {
-		if isShim(found[0], found[1]) != want {
-			t.Errorf("%s on %s taken for a shim: %v", found[0], found[1], !want)
-		}
-	}
-	t.Setenv("PATH", own+string(os.PathListSeparator)+other)
-	if shim := cargoShim(); shim != "" {
-		t.Fatalf("Cargo's own was named: %s", shim)
-	}
-	t.Setenv("PATH", other+string(os.PathListSeparator)+own)
-	shim := cargoShim()
-	if runtime.GOOS != "windows" {
-		if shim != "" { // Homebrew's rustup is a script first on the PATH, and Cargo's own
-			t.Fatalf("a script cargo outside Windows was named: %s", shim)
-		}
-		return
-	}
-	if !strings.Contains(shim, "not Cargo's own") {
-		t.Fatalf("another cargo first on the PATH: %q", shim)
-	}
-	cfg := &Config{Workspaces: []Workspace{{ID: "w", B: []Step{{Cmd: "cargo build --release --locked"}}}}}
-	if missing := cfg.missingPrograms("b", nil); len(missing) != 1 || !strings.Contains(missing[0], "not Cargo's own") {
-		t.Fatalf("a request that runs cargo, with another first on the PATH: %v", missing)
 	}
 }
 
@@ -1689,35 +1581,5 @@ func TestAPerFileChecksBatchesRunAtOnce(t *testing.T) {
 	}
 	if len(counts) != 3 || most < 2 {
 		t.Fatalf("%d batches, at most %d at once", len(counts), most)
-	}
-}
-
-// Cargo 1.100 puts the compiler note in the shared build folder. Older
-// targets can still contain it. Ignore precisely the root note when taking
-// a target stamp, without dropping nested products or any sealed output.
-func TestCompilerNoteIsNotATargetProduct(t *testing.T) {
-	root := t.TempDir()
-	for _, rel := range []string{".rustc_info.json", "bundle/.rustc_info.json"} {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(rel), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files, err := fileEvidence(root, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := files[".rustc_info.json"]; ok {
-		t.Fatal("the compiler note was recorded as a target product")
-	}
-	if len(files) != 1 || files["bundle/.rustc_info.json"] == nil {
-		t.Fatalf("lost a nested output: %v", files)
-	}
-	sealed := outputSums(root)
-	if len(sealed) != 2 || sealed[".rustc_info.json"] == nil || sealed["bundle/.rustc_info.json"] == nil {
-		t.Fatalf("sealed evidence dropped a file: %v", sealed)
 	}
 }

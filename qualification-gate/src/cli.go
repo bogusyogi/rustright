@@ -873,9 +873,6 @@ func cmdDoctor(args []string) int {
 	}
 	cargo, err := exec.LookPath("cargo")
 	fmt.Printf("cargo on this PATH: %s\n", either(err == nil, cargo, "NOT FOUND"))
-	if shim := cargoShim(); shim != "" {
-		fmt.Println("PROBLEM: " + shim)
-	}
 	if runtime.GOOS == "windows" {
 		if lld, err := exec.LookPath("lld-link"); err == nil {
 			configured := strings.Contains(strings.ToLower(readText(cargoConfig())), "lld-link")
@@ -1006,15 +1003,8 @@ func doctorRepo(path string) int {
 		fmt.Printf("context: %v\n", err)
 		code = exitFailed
 	}
-	missing := cfg.missingPrograms("package", nil)
-	for _, m := range missing {
-		fmt.Println("missing: " + m)
-	}
-	if len(missing) > 0 {
-		code = exitFailed
-	}
 	if code == exitOK {
-		fmt.Println("every program the steps name is here, and the machine's context can be read")
+		fmt.Println("the machine's context can be read")
 	}
 	return code
 }

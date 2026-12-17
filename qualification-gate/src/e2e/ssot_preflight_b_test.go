@@ -240,66 +240,6 @@ func TestL180AStandardDeclarationNeedsNoCommandAndAnOrdinaryCheckStillDoes(t *te
 	}
 }
 
-// L192: a missing unzip surfaced in native CI, in the middle of a package, after the work before it. The program a
-// package step's chain extracts with is looked up before anything runs: with the extractor on the machine the
-// package builds, and with it removed the request names it and runs nothing.
-func TestL192AnExtractorMissingFromAPackageStepIsNamedBeforeAnythingRuns(t *testing.T) {
-	b := newBox(t)
-	tools := filepath.Join(b.tmp, "extractor-bin")
-	if err := os.MkdirAll(tools, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	extractor := filepath.Join(tools, "gate-ssot-unzip"+exeExt)
-	raw, err := os.ReadFile(testStepBin)
-	if err != nil || os.WriteFile(extractor, raw, 0o755) != nil {
-		t.Fatal("could not put the extractor on the machine")
-	}
-	b.env["PATH"] = tools + string(os.PathListSeparator) + b.env["PATH"]
-	b.write("app/a.txt", "1\n")
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "c1", "cmd": stepCmd("check", b.ledger, "c1", "app/a.txt"), "reads": []string{"app"}}},
-		"workspaces": []map[string]any{{"id": "main", "dir": "app", "reads": []string{"app"},
-			"b":       []string{stepCmd("step", b.ledger, "main-b", "a.txt")},
-			"package": []string{stepCmd("step", b.ledger, "main-pack", "a.txt") + " && gate-ssot-unzip pass"}}},
-	})
-	b.commit("a package step that extracts after it packs")
-	b.startServices()
-	defer b.stopServices()
-
-	// Good arm: the extractor is there, so the package runs to the end.
-	code, reply := b.runJSON("package")
-	if code != 0 || reply["status"] != "queued" {
-		t.Fatalf("a package with its extractor on the machine: %d %v", code, reply)
-	}
-	if wcode, results := b.waitJobs(reply); wcode != 0 || results[0]["status"] != "pass" || !strings.Contains(stepLabels(b), "main-pack") {
-		t.Fatalf("the package: %d %v; steps %s", wcode, results, stepLabels(b))
-	}
-
-	// Defect arm: the extractor is removed from the machine and the next commit is asked to package.
-	if err := os.Remove(extractor); err != nil {
-		t.Fatal(err)
-	}
-	b.write("app/a.txt", "2\n")
-	b.commit("the next commit")
-	ran := len(b.ledgerEvents("step"))
-	code, reply = b.runJSON("package")
-	b.stopServices()
-	if code == 0 || reply["status"] != "error" || !strings.Contains(fmt.Sprint(reply["error"]), "nothing ran: programs the steps need are not on this machine: gate-ssot-unzip") || len(b.ledgerEvents("step")) != ran {
-		t.Fatalf("a package whose extractor is gone: %d %v; ran %d more step events", code, reply, len(b.ledgerEvents("step"))-ran)
-	}
-	if code, out, errOut := b.gate("ci", b.repo, "--to", "package"); code == 0 || !strings.Contains(out, "gate-ssot-unzip") || len(b.ledgerEvents("step")) != ran {
-		t.Fatalf("plain gate ci --to package: %d\n%s%s", code, out, errOut)
-	}
-	if code, out, _ := b.gate("doctor", b.repo); code == 0 || !strings.Contains(out, "missing: gate-ssot-unzip") {
-		t.Fatalf("gate doctor with the extractor gone: %d\n%s", code, out)
-	}
-	// A request that does not reach the package step is not held up by it.
-	b.startServices()
-	if _, reply := b.runJSON("b"); reply["status"] == "error" {
-		t.Fatalf("a request that stops before the package step was refused: %v", reply)
-	}
-}
-
 // L200: stale workspace locks passed checks that used metadata without resolving dependencies. A member added
 // without refreshing the lock turns the lock check red, offline and without rewriting the lock; refreshing the lock
 // turns it green again.

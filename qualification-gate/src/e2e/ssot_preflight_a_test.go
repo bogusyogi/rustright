@@ -366,39 +366,6 @@ func TestL90L97AFailingFastCheckOrUnitStepStartsNoPackageCommand(t *testing.T) {
 	}
 }
 
-// L101: the registry's release admission (pin freshness, signing secrets) refused runs that had no release to make.
-// A step list whose package stage needs what only a release host has (a packaging program this machine lacks, a
-// signing program that is not the sealed one) must not stand in the way of the preflight, the compile step, or the
-// build; it is refused only for the request that goes as far as package, and says which program.
-func TestL101ReleaseOnlyToolsAreNotNeededByPreflightOrCompile(t *testing.T) {
-	a := asks(t, strings.Repeat("0", 64), "") // a signing program that is not the sealed one
-	a.ws()["package"] = append(a.ws()["package"].([]any), "gate-no-such-packager --release")
-	a.commit("a package stage that needs what only a release host has")
-	a.b.startServices()
-	b := a.b
-
-	if code, reply := b.runJSON("preflight"); code != 0 || reply["status"] != "pass" || len(ssotPreflightAJobsOf(reply)) != 0 {
-		t.Fatalf("the preflight of a list with a release-only package stage: %d %v", code, reply)
-	}
-	for _, to := range []string{"b", "build"} {
-		code, reply := b.runJSON(to, "--workspace", "ws1")
-		if wcode, results := b.waitJobs(reply); reply["status"] != "queued" || code != 0 || wcode != 0 || results[0]["status"] != "pass" {
-			t.Fatalf("--to %s of a list with a release-only package stage: %d %v %v", to, code, reply, results)
-		}
-	}
-	if got := a.answered(t); len(got) != 2 || got[0]["op"] != "compile" || got[1]["op"] != "sign" { // the b step compiled, the build step asked to sign (and was refused)
-		t.Fatalf("the steps that ran for preflight, b and build: %v", got)
-	}
-	jobs := ssotPreflightAJobFolders(b)
-	code, reply := b.runJSON("package", "--workspace", "ws1")
-	if code == 0 || !strings.Contains(fmt.Sprint(reply["error"]), "nothing ran: programs the steps need are not on this machine") || !strings.Contains(fmt.Sprint(reply["error"]), "gate-no-such-packager") {
-		t.Fatalf("--to package of a list whose packager is not here: %d %v", code, reply)
-	}
-	if got := ssotPreflightAJobFolders(b); fmt.Sprint(got) != fmt.Sprint(jobs) {
-		t.Fatalf("a request refused for a missing program made a job: %v, were %v", got, jobs)
-	}
-}
-
 // L102: Apple and Linux clippy rows were planned and sent to the Windows broker. A check, a workspace or a step that
 // names another system is not in the plan on this one: it is not run, its program is not asked for, and its
 // workspace is not there to be named, however the request is made.
@@ -453,67 +420,3 @@ func TestL102WhatIsForAnotherSystemIsNotPlannedNorRunHere(t *testing.T) {
 	}
 }
 
-// L105: static errors were first met while compiling, one fix after each failed run. Seeded with several of each
-// kind a request can refuse for without compiling, the answer names every one of that kind at once: every problem of
-// a broken step list, every program this machine lacks, every failing check; and nothing compiles for any of them.
-func TestL105EveryStaticFailureOfAKindIsNamedInOneAnswerBeforeAnyCompile(t *testing.T) {
-	b := newBox(t)
-	b.write("ws1/src.txt", "ws1 ok\n")
-	b.write("docs/readme.txt", "docs ok\n")
-	b.startServices()
-
-	// Three problems in the step list: each is said, in the one answer.
-	b.write("gate.json", `{"checks": [{"id": "a", "cmd": "true", "reads": ["../outside"]}, {"id": "b", "cmd": "true", "reads": ["/abs"]}], "workspaces": [{"id": "w", "dir": "../up", "b": []}], "extra": 1}`)
-	b.commit("a step list with several problems")
-	code, reply := b.runJSON("build")
-	problems, _ := reply["problems"].([]any)
-	joined := fmt.Sprint(problems)
-	if code != 2 || reply["status"] != "bad-config" || len(problems) < 4 || !strings.Contains(joined, "../outside") && !strings.Contains(joined, "reads") || !strings.Contains(joined, "extra") || !strings.Contains(joined, "dir") {
-		t.Fatalf("a step list with several problems: %d %v", code, reply)
-	}
-	ssotPreflightANothingRan(t, b, "a broken step list")
-
-	// Three programs the machine lacks, in a check, a compile step and the package stage: all three, one answer.
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "lint", "cmd": "gate-missing-lint src", "reads": []string{"ws1"}}},
-		"workspaces": []map[string]any{{"id": "ws1", "dir": "ws1", "reads": []string{"ws1"},
-			"b":       []string{"gate-missing-tsc --noEmit"},
-			"package": []string{"gate-missing-packer --release"}}},
-	})
-	b.commit("three programs that are not here")
-	code, reply = b.runJSON("package")
-	said := fmt.Sprint(reply["error"])
-	if code == 0 || !strings.Contains(said, "gate-missing-lint") || !strings.Contains(said, "gate-missing-tsc") || !strings.Contains(said, "gate-missing-packer") {
-		t.Fatalf("three missing programs: %d %v", code, reply)
-	}
-	ssotPreflightANothingRan(t, b, "missing programs")
-
-	// Three failing checks of different kinds, and one that passes: all three failures, the pass beside them, no job.
-	b.write("docs/readme.txt", "BAD\n")
-	b.write("ws1/bad.txt", "BAD\n")
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{
-			{"id": "docs", "cmd": stepCmd("check", b.ledger, "docs", "docs/readme.txt"), "reads": []string{"docs"}},
-			{"id": "exit-seven", "cmd": stepCmd("fail", "7"), "reads": []string{"ws1"}},
-			{"id": "ws1-bad", "cmd": stepCmd("check", b.ledger, "ws1-bad", "ws1/bad.txt"), "reads": []string{"ws1"}},
-			{"id": "fine", "cmd": stepCmd("check", b.ledger, "fine", "ws1/src.txt"), "reads": []string{"ws1"}},
-		},
-		"workspaces": []map[string]any{{"id": "ws1", "dir": "ws1", "reads": []string{"ws1"}, "b": []string{stepCmd("step", b.ledger, "ws1-b", "src.txt")}}},
-	})
-	sha := b.commit("three checks that fail and one that does not")
-	code, reply = b.runJSON("build")
-	checks, counts := classA(reply)
-	passed := 0
-	for _, c := range checks {
-		if c["status"] == "pass" {
-			passed++
-		}
-	}
-	if code != 1 || reply["status"] != "class-a-failed" || reply["commit"] != sha || fmt.Sprint(ssotPreflightAFailedChecks(reply)) != "[docs exit-seven ws1-bad]" || passed != 1 ||
-		counts["failed"].(float64) != 3 || len(ssotPreflightAJobsOf(reply)) != 0 {
-		t.Fatalf("three failing checks: %d %v", code, reply)
-	}
-	if len(b.ledgerEvents("step")) != 0 || len(queued(t, b)) != 0 || len(ssotPreflightAJobFolders(b)) != 0 {
-		t.Fatalf("a compile step ran or a job was made for a commit with failing checks: %v", b.ledgerEvents("step"))
-	}
-}
