@@ -419,4 +419,3 @@ func TestL102WhatIsForAnotherSystemIsNotPlannedNorRunHere(t *testing.T) {
 		t.Fatalf("a request for another system's workspace did work: %v %v", b.ledgerEvents(""), ssotPreflightAJobFolders(b))
 	}
 }
-

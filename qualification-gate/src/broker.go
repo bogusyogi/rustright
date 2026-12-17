@@ -511,7 +511,7 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	if deadline, ok := num(job, "deadline"); ok {
 		cfg.deadline = deadline
 	}
-	if err := cfg.checkContext(to, []string{wsID}); err != nil {
+	if err := cfg.checkContext(true, to, []string{wsID}); err != nil {
 		return refuse(err.Error())
 	}
 	if ws.TimeoutS > stepTimeoutS { // G16; a list that asks for more is refused when it is read, and here again

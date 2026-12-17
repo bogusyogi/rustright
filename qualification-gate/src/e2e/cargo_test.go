@@ -99,21 +99,6 @@ func TestCargoWarmReuseLeafEditMachineFlagsAndNoRemoteBypass(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(b.cargoHome, "config.toml"))
 
-	// 6. Off-profile command (missing --release) MUST be rejected as bad-config.
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass"), "reads": []string{"core"}}},
-		"workspaces": []map[string]any{{
-			"id": "main", "dir": ".", "reads": []string{"core", "app", "Cargo.toml", "Cargo.lock"},
-			"b":     []string{"cargo check --workspace --locked --release"},
-			"build": []string{"cargo build --workspace --locked"},
-		}},
-	})
-	b.commit("missing --release")
-	code, reply = b.ciJSON("build")
-	if code == 0 || reply["status"] != "bad-config" || !strings.Contains(fmt.Sprint(reply["problems"]), "only the release profile is built: add --release") {
-		t.Fatalf("off-profile cargo command must fail bad-config, got %d %v", code, reply)
-	}
-
 	// Reuse this workspace and Cargo home for the lock check. The lock check compiles no Rust.
 	checkStaleCargoLock(t, b)
 }

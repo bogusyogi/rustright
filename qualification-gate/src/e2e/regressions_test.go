@@ -116,4 +116,3 @@ func TestRegressionATamperedVerdictRefusesTheJob(t *testing.T) {
 		t.Fatalf("steps ran under an edited verdict: %v", steps)
 	}
 }
-

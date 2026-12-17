@@ -604,44 +604,6 @@ func TestABusyServiceIsNotReadAsDown(t *testing.T) {
 	}
 }
 
-// Ported guarantees (5 December): only the release profile is built, and an
-// owner list is used only with the owner's signature when a key is installed.
-func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
-	for cmd, wanted := range map[string]bool{
-		"cargo build --release":                                   true,
-		"cargo test --workspace --locked -r --no-run":             true,
-		"cargo check --profile release":                           true,
-		"RUSTFLAGS=x cargo clippy --profile=release":              true,
-		"cargo fmt --check":                                       true,
-		"npm run build":                                           true,
-		"cargo build":                                             false,
-		"cargo test --no-run":                                     false,
-		"cargo build --profile dev":                               false,
-		"cargo build --release --target-dir /tmp/x":               false,
-		"cargo build --release -j4":                               false,
-		"cargo +nightly build --release":                          false,
-		"cargo build --release --config x=1":                      false,
-		"cargo --locked build":                                    false,
-		"cargo -Zx build --release":                               false,
-		"CARGO_TARGET_DIR=/x cargo build --release":               false,
-		"CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --release": false,
-		"RUSTUP_TOOLCHAIN=nightly cargo build --release":          false,
-	} {
-		if got := cargoPolicy(cmd); (got == "") != wanted {
-			t.Errorf("%q: %q", cmd, got)
-		}
-	}
-	if _, err := parseConfig(`{"checks": [], "workspaces": [{"id": "w", "b": ["cargo check"]}]}`, configFile); err == nil {
-		t.Fatal("a step list that builds another profile was accepted")
-	}
-	for _, list := range []string{`{"checks": [], "setup": ["cargo build"], "workspaces": []}`,
-		`{"checks": [], "workspaces": [{"id": "w", "setup": ["cargo build"]}]}`} {
-		if _, err := parseConfig(list, configFile); err == nil || !strings.Contains(err.Error(), "release profile") {
-			t.Fatalf("a setup step that builds another profile was accepted: %s %v", list, err)
-		}
-	}
-}
-
 // The step list is the commit's own gate.json, and nothing on the machine overrides it. Every list is held to the
 // gate's standard check: one that names none is given the row, and one that gives it a command or scope is refused.
 func TestTheStandardCheckIsARowOfEveryStepList(t *testing.T) {

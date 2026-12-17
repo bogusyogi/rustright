@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -48,7 +49,7 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 		to   string
 		only []string
 	}{{"check", nil}, {"build", []string{"node"}}} {
-		if err := cfg.checkContext(request.to, request.only); err != nil {
+		if err := cfg.checkContext(true, request.to, request.only); err != nil {
 			t.Fatalf("unselected Rust blocked %s %v: %v", request.to, request.only, err)
 		}
 	}
@@ -56,7 +57,41 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 	if ctx.Kind != "node" || ctx.Repo == "" || len(ctx.Toolchain) != 0 || ctx.Cargo != "" || len(ctx.Go) != 0 {
 		t.Fatalf("Node context lost source identity or acquired a workload toolchain: %#v", ctx)
 	}
-	if err := cfg.checkContext("build", []string{"rust"}); err == nil || !strings.Contains(err.Error(), "toolchain") {
+	if err := cfg.checkContext(true, "build", []string{"rust"}); err == nil || !strings.Contains(err.Error(), "toolchain") {
 		t.Fatalf("declared Cargo context silently bypassed its toolchain: %v", err)
+	}
+}
+
+// S13: Stage 1 asks no compiler anything; Stage 2's key holds rustc -vV and cargo -V (and Go's `go version`).
+func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in compilers are shell scripts")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "asked")
+	for tool, say := range map[string]string{"rustc": "rustc 1.99.0", "cargo": "cargo 1.99.0"} {
+		script := "#!/bin/sh\necho " + tool + " >> " + log + "\necho '" + say + "'\n"
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := &Config{repo: r.dir, sha: sha, Checks: []Check{{ID: "c", Dir: "."}}, Workspaces: []Workspace{{ID: "rust", Dir: ".", Kind: "cargo"}}}
+	if err := cfg.checkContext(false, "build", nil); err != nil {
+		t.Fatal(err)
+	}
+	if ctx := cfg.contextOfCheck(&cfg.Checks[0]); len(ctx.Toolchain) != 0 || ctx.Cargo != "" {
+		t.Fatalf("Stage 1 context holds a compiler: %#v", ctx)
+	}
+	if asked, _ := os.ReadFile(log); len(asked) != 0 {
+		t.Fatalf("Stage 1 ran a compiler: %q", asked)
+	}
+	ctx := cfg.workspaceContext(&cfg.Workspaces[0])
+	if len(ctx.Toolchain) != 3 || !strings.Contains(ctx.Toolchain[1], "rustc 1.99.0") || !strings.Contains(ctx.Toolchain[2], "cargo 1.99.0") {
+		t.Fatalf("Stage 2 context lost rustc -vV or cargo -V: %#v", ctx.Toolchain)
 	}
 }

@@ -76,8 +76,8 @@ func TestIdentityAnotherCompilerIsNotGivenWhatTheFirstBuilt(t *testing.T) {
 	if code, reply := b.ciJSON("b"); code != 0 || reply["final"] != "pass" {
 		t.Fatalf("with another compiler: %v", reply)
 	}
-	if ran(b, "check", "scan") != 2 || ran(b, "step", "ws1-b") != 2 {
-		t.Fatalf("another compiler was given what the first built: the check ran %d times, the step %d", ran(b, "check", "scan"), ran(b, "step", "ws1-b"))
+	if ran(b, "check", "scan") != 1 || ran(b, "step", "ws1-b") != 2 { // Stage 1 asks no compiler (S13): only Stage 2's key moves
+		t.Fatalf("another compiler was given what the first built, or Stage 1 asked for it: the check ran %d times, the step %d", ran(b, "check", "scan"), ran(b, "step", "ws1-b"))
 	}
 }
 

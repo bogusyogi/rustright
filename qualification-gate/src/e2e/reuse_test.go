@@ -272,4 +272,3 @@ func TestRebuildsABuildScriptWatchingAFolderOutsideItsPackageIsLetThrough(t *tes
 		}
 	}
 }
-

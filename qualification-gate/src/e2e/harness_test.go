@@ -31,6 +31,14 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		exeExt = ".exe"
 	}
+	// The machine's live gate keeps shims in <home>/bin/native: no journey may run them, so Cargo and rustc come from rustup.
+	var kept []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.ToSlash(dir) != "" && !strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") {
+			kept = append(kept, dir)
+		}
+	}
+	_ = os.Setenv("PATH", strings.Join(kept, string(os.PathListSeparator)))
 	sweepLeftPrograms()
 	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err != nil {

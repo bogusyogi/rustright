@@ -176,7 +176,7 @@ func TestL150AnAllowedMissingToolchainRequestedAtOnceIsInstalledOnceAndNoStepIns
 
 // L152: a tool answered once for the life of the service kept an obsolete identity; a fingerprint was looked at for
 // the repository's root only.
-func TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingForOneWorkspaceStopsTheRequest(t *testing.T) {
+func TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecond(t *testing.T) {
 	b := newBox(t)
 	fake := ssotReplayBFakeRustc(t, b)
 	ssotReplayBSetVersion(t, fake, "1.100.1")
@@ -192,25 +192,6 @@ func TestL152AToolUpdatedBetweenRequestsIsSeenByTheSecondAndAFingerprintFailingF
 	ssotReplayBSetVersion(t, fake, "1.100.2") // the tool is updated between two requests
 	if ran, reply := ssotReplayBAsk(t, b, "b"); !ran || ssotReplayBSteps(b) != 2 {
 		t.Fatalf("the request after the tool was updated reused the old tool's result: ran=%v steps=%d %v", ran, ssotReplayBSteps(b), reply)
-	}
-
-	// A fingerprint that fails for one workspace (the one with no pinned toolchain file) blocks the request, though
-	// it passes for the root's check and for the workspace that pins one.
-	b.write("app/rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n")
-	b.write("other/a.txt", "2\n")
-	b.writeConfig(map[string]any{
-		"fingerprints": []string{stepCmd("needs", "rust-toolchain.toml")},
-		"checks":       []map[string]any{{"id": "c1", "dir": "app", "cmd": stepCmd("pass"), "reads": []string{"app"}}},
-		"workspaces": []map[string]any{
-			{"id": "main", "dir": "app", "reads": []string{"app"}, "b": []string{stepCmd("step", b.ledger, "main-b", "a.txt", "0")}},
-			{"id": "other", "dir": "other", "reads": []string{"other"}, "b": []string{stepCmd("step", b.ledger, "other-b", "a.txt", "0")}},
-		},
-	})
-	b.commit("a fingerprint that fails in the second workspace's folder only")
-	before := ssotReplayBSteps(b)
-	code, reply := b.runJSON("b")
-	if code == 0 || !strings.Contains(fmt.Sprint(reply["error"]), "fingerprint") || !strings.Contains(fmt.Sprint(reply["error"]), "other") || ssotReplayBSteps(b) != before {
-		t.Fatalf("a fingerprint failing for the second workspace did not stop the request: %d %v (steps %d, was %d)", code, reply, ssotReplayBSteps(b), before)
 	}
 }
 

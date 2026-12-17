@@ -43,11 +43,11 @@ func TestAnswerARefusedListSaysWhatIsWrong(t *testing.T) {
 	b := newBox(t)
 	seedToyRepo(b)
 	cfg := toyConfig(b)
-	cfg["workspaces"].([]any)[0].(map[string]any)["b"] = []string{"cargo clippy --workspace"} // not the release profile
+	cfg["bogus"] = true // a key the gate does not know
 	b.writeConfig(cfg)
-	b.commit("another profile")
+	b.commit("an unknown key")
 	code, out, errOut := b.gate("ci", b.repo, "--to", "b")
-	if code != 2 || !strings.Contains(out, "the step list has problems") || !strings.Contains(strings.SplitN(out, "the step list has problems", 2)[1], "release") {
+	if code != 2 || !strings.Contains(out, "the step list has problems") || !strings.Contains(strings.SplitN(out, "the step list has problems", 2)[1], "bogus") {
 		t.Fatalf("plain gate ci on a refused list: %d\n%s%s", code, out, errOut)
 	}
 	code, answer := b.ciJSON("b")

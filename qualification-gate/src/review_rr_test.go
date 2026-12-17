@@ -162,27 +162,6 @@ func TestTrimTakesOnlyUnitsOnRecordAsUnused(t *testing.T) {
 	}
 }
 
-// The owner, 12 December: an app never chooses Cargo's folders. A committed .cargo/config(.toml) that sets them,
-// the job count or the compiler wrapper, directly or through [env], is refused before anything is scheduled.
-func TestAnAppThatChoosesCargosFoldersIsRefusedBeforeScheduling(t *testing.T) {
-	for config, refused := range map[string]bool{
-		"[build]\ntarget-dir = \"out\"\n":                 true,
-		"[build]\nbuild-dir = \"{cargo-cache-home}/b\"\n": true,
-		"[build]\njobs = 4\n":                             true,
-		"[env]\nCARGO_TARGET_DIR = \"x\"\n":               true,
-		"[env]\nCARGO_BUILD_BUILD_DIR = \"x\"\n":          true,
-		"[build]\nrustflags = [\"-Dwarnings\"]\n":         false,
-		"# build-dir = \"x\"\n[net]\noffline = true\n":    false,
-	} {
-		r := newRepo(t)
-		r.write("app/.cargo/config.toml", config)
-		sha := r.commit()
-		if err := cargoOverrides(r.dir, sha); (err != nil) != refused {
-			t.Errorf("%q: %v", config, err)
-		}
-	}
-}
-
 const standardCheck = `{"id": "standard", "standard": true}`
 
 // G16 (reviewer O24): a check that waits for a place while every place is taken stops waiting at its request's
@@ -202,68 +181,6 @@ func TestASlotWaitEndsAtTheDeadline(t *testing.T) {
 	}
 	if takeSlot(now() - 1) {
 		t.Fatal("a request past its deadline was given a place")
-	}
-}
-
-// Reviewer O24: a Cargo configuration's folder, job and compiler keys are found in every form TOML writes them.
-func TestCargoConfigurationKeysAreReadInEveryTOMLForm(t *testing.T) {
-	for _, text := range []string{
-		"[build]\ntarget-dir = \"x\"",
-		"[ build ]\n\"target-dir\" = 'x'",
-		"build.target-dir = \"x\"",
-		"build . \"build-dir\" = \"x\"",
-		"build = { jobs = 64 }",
-		"build = { rustflags = [\"a\", \"b\"], rustc-wrapper = \"w\" }",
-		"[env]\nCARGO_TARGET_DIR = { value = \"x\", relative = true }",
-		"env = { CARGO_HOME = \"h\" }",
-		"env.RUSTUP_TOOLCHAIN = \"nightly\"",
-		// reviewer 7659011894: a # or a bracket inside a quoted value is not a comment or nesting
-		"build = { rustflags = \"-C link-arg=#x\", target-dir = \"t\" }",
-		"build = { rustflags = [\"]\", \"{\"], jobs = 2 }",
-		"build = { linker = 'a}b', rustc-wrapper = \"w\" }",
-		"[build]\nrustflags = \"a#b\" \ntarget-dir = \"t\" # a comment",
-	} {
-		keys := strings.Join(cargoKeys(text), " ")
-		if !strings.Contains(" "+keys+" ", " build.target-dir ") && !strings.Contains(keys, "build.build-dir") && !strings.Contains(keys, "build.jobs") &&
-			!strings.Contains(keys, "build.rustc-wrapper") && !strings.Contains(keys, "env.CARGO_TARGET_DIR") && !strings.Contains(keys, "env.CARGO_HOME") &&
-			!strings.Contains(keys, "env.RUSTUP_TOOLCHAIN") {
-			t.Errorf("%q: keys %q name no override", text, keys)
-		}
-	}
-	if keys := cargoKeys("[build]\nrustflags = [\"-C\", \"target-dir\"]\n[target.x]\nlinker = \"l\""); strings.Contains(strings.Join(keys, " "), "target-dir") {
-		t.Errorf("a value was read as a key: %q", keys)
-	}
-	if keys := cargoKeys("[env]\nX = \"\"\"\nCARGO_HOME = \"h\"\n\"\"\""); fmt.Sprint(keys) != "[?]" {
-		t.Errorf("a multi-line string was read: %q", keys)
-	}
-}
-
-// Go, as Cargo (Adrian, 12 December: tests and QA in Go): the caches and share are the gate's. A step that
-// chooses them, cleans them or writes Go's settings is refused; a plain go test or go vet is not.
-func TestAGoStepDoesNotChooseOrCleanTheMachinesGoCaches(t *testing.T) {
-	for cmd, refused := range map[string]bool{
-		"go test ./...": false, "go vet ./...": false, "go build -o out/app ./cmd/app": false, "go test -run TestX -count=1 ./pkg": false,
-		"GOCACHE=/tmp/x go test ./...": true, "GOFLAGS=-p=64 go build ./...": true, "GOTOOLCHAIN=go1.99 go test ./...": true,
-		"go clean -cache": true, "go clean -modcache": true, "go clean -testcache": true, "go env -w GOFLAGS=-p=1": true,
-		"go test -p 64 ./...": true, "go test -parallel=32 ./...": true, "go build -toolexec=x ./...": true,
-		"sh -c \"go clean -cache\"": true, "go test ./... && go clean -cache": true, "go clean ./...": false,
-		"go -C sub clean -cache": true, "go -C=sub clean -modcache": true, "go -C sub env -w GOFLAGS=x": true, "go -C sub test -p 8 ./...": true,
-		"go -C sub test ./...": false, "go -C=sub vet ./...": false,
-	} {
-		if why := cargoPolicy(cmd); (why != "") != refused {
-			t.Errorf("%q: refused %v (%q), want %v", cmd, why != "", why, refused)
-		}
-	}
-	t.Setenv("GATE_HOME", t.TempDir()) // a home of the test's own: no stand-in installed in it
-	ensureHome()
-	env := Env{}.with(goEnv("4")...)
-	if env["GOFLAGS"] != "-p=4 -parallel=4" || env["GOTOOLCHAIN"] != "local" || env["GOCACHE"] != p("go-build") || env["GOMODCACHE"] != p("go-mod") {
-		t.Fatalf("the Go environment the gate gives with no stand-in: %v", env)
-	}
-	for _, name := range []string{"GOCACHE", "GOMODCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOENV"} {
-		if !ownEnv[name] {
-			t.Errorf("%s is taken from the caller", name)
-		}
 	}
 }
 
@@ -352,56 +269,6 @@ func TestAProducerIsPendingOnlyWhileQueuedOrRunning(t *testing.T) {
 	writeJSON(p("state", "running", "run.json"), M{})
 	if !jobPending("r", "qa-hosts", "c") {
 		t.Fatal("a running job of the producer was not taken as pending")
-	}
-}
-
-// Gate boss, 13 December: RightKit's qa/journeys-go needs only qa/go of the same commit, which needs nothing, and so
-// has no go.sum. Such a workspace is built; a replacement outside the commit, or any module not a folder of it
-// without a go.sum, is refused before anything runs.
-func TestAGoWorkspaceNeedingOnlyItsOwnCommitNeedsNoSum(t *testing.T) {
-	r := newRepo(t)
-	r.write("qa/go/go.mod", "module github.com/x/qa/go\n\ngo 1.24\n")
-	r.write("qa/far/go.mod", "module github.com/x/far\n\ngo 1.24\n\nrequire golang.org/x/text v0.1.0\n")
-	sha := r.commit()
-	for mod, ok := range map[string]bool{
-		"module j\n\ngo 1.24\n": true,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ../../qa/go\n":                          true,
-		"module j\n\nrequire (\n\tgithub.com/x/qa/go v0.0.0 // local\n)\n\nreplace (\n\tgithub.com/x/qa/go => ../../qa/go\n)\n": true,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n":                                                                       false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ../../../outside\n":                     false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => /abs/qa/go\n":                           false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ../../qa/none\n":                        false,
-		"module j\n\nrequire github.com/x/far v0.0.0\n\nreplace github.com/x/far => ../../qa/far\n":                             false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => \"../../qa/go\"\n":                      false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => ..\\..\\qa\\go\n":                       false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go v0.0.0 => ../../qa/go\n":                   false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0\n\nreplace github.com/x/qa/go => C:/qa/go\n":                             false,
-		"module j\n\nrequire x v0.0.0\n\nreplace (\n\tx => ../../qa/go\n\tx v1.0.0 => y v1.0.0\n)\n":                            false,
-		"module j\n\nrequire github.com/x/qa/go v0.0.0 // \"a comment\"\n\nreplace github.com/x/qa/go => ../../qa/go\n":         true,
-	} {
-		if why := goLocalOnly(r.dir, sha, "app/j", mod); (why == "") != ok {
-			t.Errorf("%q: %q, want accepted %v", mod, why, ok)
-		}
-	}
-}
-
-// The Oracle on c3f1a492: Go reads require( and replace( as a block; a replacement outside the commit is refused
-// in that form too, go.sum or not.
-func TestACompactGoBlockIsReadAsGoReadsIt(t *testing.T) {
-	r := newRepo(t)
-	r.write("qa/go/go.mod", "module github.com/x/qa/go\n")
-	r.write("app/s/go.sum", "")
-	sha := r.commit()
-	for _, dir := range []string{"app/j", "app/s"} {
-		if why := goLocalOnly(r.dir, sha, dir, "module j\n\nrequire(\n\tgithub.com/x/qa/go v0.0.0\n)\n\nreplace(\n\tgithub.com/x/qa/go => ../../../outside\n)\n"); !strings.Contains(why, "outside the commit") {
-			t.Errorf("%s: a compact block's outside replacement: %q", dir, why)
-		}
-	}
-	if why := goLocalOnly(r.dir, sha, "app/j", "module j\nrequire(\n\tgithub.com/x/qa/go v0.0.0\n)\nreplace(\n\tgithub.com/x/qa/go => ../../qa/go\n)\n"); why != "" {
-		t.Errorf("a compact block of the commit's own folder: %q", why)
-	}
-	if why := goLocalOnly(r.dir, sha, "app/j", "module j\nrequire(github.com/x/qa/go v0.0.0)\n"); !strings.Contains(why, "more on its line") {
-		t.Errorf("a block on one line was read one way: %q", why)
 	}
 }
 

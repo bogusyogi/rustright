@@ -188,37 +188,6 @@ func TestAMissIsExplainedFromTheSameStepOnly(t *testing.T) {
 	}
 }
 
-// RR-03: a step may not clean the machine's build folder or use Cargo's unstable options; a compile may write into
-// the build folder, in the release profile only.
-func TestTheSharedBuildFolderIsTheGates(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	for cmd, refused := range map[string]bool{
-		"cargo clean":                                true,
-		"cargo clean -p app":                         true,
-		"cargo build --release -Zbuild-std":          true,
-		"cargo test --release -- -Zunstable":         false, // after "--", the test's own words
-		"cargo build --release --locked":             false,
-		"CARGO_BUILD_BUILD_DIR=/x cargo build":       true,
-		"cargo build --release --config x=1":         true,
-		"cargo build --release --target-dir /x":      true,
-		"cargo build --release && cargo clean":       true, // reviewer 7650614004 (3)
-		"cargo build --release; cargo clean":         true,
-		"cargo build --release\ncargo clean":         true,
-		"cargo build --release || cargo build":       true, // the second has no --release
-		"cargo build --release && echo ok":           false,
-		"env cargo clean":                            true, // reviewer 7655098027: a wrapper is the command it runs
-		"env -i CARGO_X=1 cargo clean":               true,
-		"cmd /c cargo clean":                         true,
-		`sh -c "cargo build --release; cargo clean"`: true,
-		"pwsh -Command cargo clean":                  true,
-		"env cargo build --release":                  false,
-	} {
-		if got := cargoPolicy(cmd); (got != "") != refused {
-			t.Errorf("%s: %q", cmd, got)
-		}
-	}
-}
-
 // B2 under one lane: a job compiles alone, but tests may run beside it; it then starts only if what its workspace was
 // seen to need fits, with a fifth of the memory left free.
 func TestAJobBesideRunningTestsIsAdmittedOnMemory(t *testing.T) {

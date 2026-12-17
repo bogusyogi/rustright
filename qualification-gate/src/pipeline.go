@@ -498,7 +498,7 @@ func planRequest(path, to string, only []string, rev string, qa *pendingQA, disp
 		return stop("could not name the repository", err)
 	}
 	logDir := p("logs", "checks", rkey, sha[:12])
-	if err := cfg.checkContext(to, only); err != nil {
+	if err := cfg.checkContext(false, to, only); err != nil {
 		return stop("could not fingerprint the machine", err)
 	}
 	classA, err := classARun(repo, sha, cfg, rkey, logDir, started+stepTimeoutS)

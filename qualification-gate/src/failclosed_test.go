@@ -42,7 +42,7 @@ func TestGitFileModeChangesObjectIDsAndLsFiles(t *testing.T) {
 
 func TestFingerprintCheckFailsClosed(t *testing.T) {
 	cfg := &Config{Fingerprints: []string{"exit 7"}}
-	if err := cfg.checkContext("build", nil); err == nil || !strings.Contains(err.Error(), "fingerprint") {
+	if err := cfg.checkContext(true, "build", nil); err == nil || !strings.Contains(err.Error(), "fingerprint") {
 		t.Fatalf("expected fingerprint failure error, got %v", err)
 	}
 }
@@ -103,7 +103,7 @@ func TestAFingerprintThatFailsForOneWorkspaceStopsTheRequest(t *testing.T) {
 	// The fingerprint runs in the gate's folder for the toolchain file in force: it fails only where one is.
 	probe := either(runtime.GOOS == "windows", "if exist rust-toolchain.toml exit 3", "test ! -f rust-toolchain.toml")
 	cfg := &Config{Fingerprints: []string{probe}, Workspaces: []Workspace{{ID: "app", Dir: "app"}}, repo: r.dir, sha: sha, probeOnly: true}
-	if err := cfg.checkContext("build", nil); err == nil || !strings.Contains(err.Error(), "app") {
+	if err := cfg.checkContext(true, "build", nil); err == nil || !strings.Contains(err.Error(), "app") {
 		t.Fatalf("a fingerprint failing for the app workspace was let through: %v", err)
 	}
 }
@@ -124,10 +124,10 @@ func TestAContextThatCannotBeMadeFailsTheRequest(t *testing.T) {
 	if err := os.WriteFile(where, []byte("a file where the folder goes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Config{repo: r.dir, sha: sha, Checks: []Check{{Dir: "."}}}).checkContext("check", nil); err == nil || !strings.Contains(err.Error(), "toolchain") {
+	if err := (&Config{repo: r.dir, sha: sha, Workspaces: []Workspace{{ID: "w", Dir: "."}}}).checkContext(true, "build", nil); err == nil || !strings.Contains(err.Error(), "toolchain") {
 		t.Fatalf("a toolchain file that could not be copied was let through: %v", err)
 	}
-	if err := (&Config{repo: filepath.Join(t.TempDir(), "not-a-repository"), sha: sha, Checks: []Check{{Dir: "."}}}).checkContext("check", nil); err == nil {
+	if err := (&Config{repo: filepath.Join(t.TempDir(), "not-a-repository"), sha: sha, Checks: []Check{{Dir: "."}}}).checkContext(false, "check", nil); err == nil {
 		t.Fatal("a repository with no key was let through")
 	}
 }

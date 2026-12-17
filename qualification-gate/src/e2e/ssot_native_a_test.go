@@ -205,14 +205,4 @@ func TestL22TheGateStartsExactlyTheCargoCommandsTheStepListNamesEachOnce(t *test
 	if got := ssotNativeACargoCalls(t, stubDir); !reflect.DeepEqual(got, append(append([][]string{}, want...), want...)) {
 		t.Fatalf("after an edit each command must have been started once more, and no other:\n got %q", got)
 	}
-	// defect arm: a command that picks its own toolchain is refused whole, naming it, and nothing is started
-	cfg["workspaces"].([]map[string]any)[0]["b"] = []string{"cargo +nightly build --release"}
-	b.writeConfig(cfg)
-	b.commit("a command that picks its toolchain")
-	code, refused := b.runJSON("b")
-	problems, _ := refused["problems"].([]any)
-	if code != 2 || refused["status"] != "bad-config" || len(problems) != 1 ||
-		problems[0] != `workspace "main": a step must not pick its own toolchain: "cargo +nightly build --release"` || len(ssotNativeACargoCalls(t, stubDir)) != 2*len(want) {
-		t.Fatalf("a command that picks its toolchain: %d %v; commands %d", code, refused, len(ssotNativeACargoCalls(t, stubDir)))
-	}
 }

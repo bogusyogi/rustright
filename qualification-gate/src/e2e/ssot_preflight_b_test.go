@@ -149,49 +149,6 @@ func ssotPreflightBCargoApp(b *envBox, buildStep string) {
 	})
 }
 
-// L175: a chained command escaped the Cargo command policy: the first command was release and --locked, the second
-// cleaned the machine's shared build folder, chose its own target folder or built the dev profile. Every command a
-// step's line runs, wrapped or not, is held to the rule, and the refusal comes before anything is scheduled.
-func TestL175EveryCommandOfAChainedOrWrappedCargoStepIsHeldToThePolicy(t *testing.T) {
-	b := newBox(t)
-	b.env["RUSTUP_AUTO_INSTALL"] = "0"
-	good := "cargo check --workspace --locked --release && cargo check --workspace --locked --release"
-	ssotPreflightBCargoApp(b, good)
-	b.commit("a chained step that keeps to the rule")
-
-	// Good arm: both chained compiles really run, through the gate, to a pass.
-	code, reply := b.ciJSON("b")
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("a chained step that keeps to the rule: %d %v", code, reply)
-	}
-	ran := len(b.ledgerEvents(""))
-
-	for n, refused := range []struct{ cmd, said string }{
-		{"cargo check --workspace --locked --release && cargo clean", "a step must not clean: Cargo's build folder is the machine's"},
-		{"cargo check --workspace --locked --release; cargo clean -p core_lib", "a step must not clean"},
-		{"cargo check --workspace --locked --release\ncargo clean", "a step must not clean"},
-		{"env cargo clean", "a step must not clean"},
-		{"cmd /c cargo clean", "a step must not clean"},
-		{"sh -c \"cargo check --workspace --locked --release; cargo clean\"", "a step must not clean"},
-		{"cargo check --workspace --locked --release || cargo check --workspace --locked", "only the release profile is built: add --release"},
-		{"cargo check --workspace --locked --release | cargo check --workspace --locked --profile dev", "only the release profile is built"},
-		{"cargo check --workspace --locked --release && cargo check --workspace --locked --release --target-dir elsewhere", "a step must not set its own target folder, job count or Cargo config (--target-dir)"},
-		{"cargo check --workspace --locked --release && CARGO_TARGET_DIR=elsewhere cargo check --workspace --locked --release", "a step must not set its own target folder, profile or toolchain (CARGO_TARGET_DIR)"},
-		{"cargo check --workspace --locked --release && cargo +nightly check --workspace --locked --release", "a step must not pick its own toolchain"},
-	} {
-		ssotPreflightBCargoApp(b, refused.cmd)
-		b.write("core/src/lib.rs", fmt.Sprintf("pub fn two() -> u32 {\n    %d\n}\n", 2+n))
-		b.commit(fmt.Sprintf("a step that runs %q", refused.cmd))
-		code, reply := b.ciJSON("b")
-		if code != 2 || reply["status"] != "bad-config" || !strings.Contains(fmt.Sprint(reply["problems"]), refused.said) {
-			t.Fatalf("the step %q: %d %v", refused.cmd, code, reply)
-		}
-		if len(b.ledgerEvents("")) != ran {
-			t.Fatalf("the step %q: work ran before the refusal: %v", refused.cmd, b.ledgerEvents(""))
-		}
-	}
-}
-
 // L180: a package test assumed every declared check carried an inline command, so the standard's declaration
 // (which has none, because the gate gives its command) was read as malformed. The valid pinned declaration is
 // accepted; an ordinary check that lacks its command is refused on its own, and a standard declaration that

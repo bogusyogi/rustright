@@ -999,7 +999,7 @@ func doctorRepo(path string) int {
 	}
 	fmt.Printf("%s at %s, steps from %s\n", repo, sha[:12], source)
 	code := exitOK
-	if err := cfg.checkContext("package", nil); err != nil {
+	if err := cfg.checkContext(true, "package", nil); err != nil {
 		fmt.Printf("context: %v\n", err)
 		code = exitFailed
 	}
