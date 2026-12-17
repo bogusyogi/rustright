@@ -203,7 +203,7 @@ func TestScopeSize(t *testing.T) {
 	// v0.6 migration S29: capacity is 80% of the cores (every core on a hosted Linux runner) and the disk floor; the mem_*.go
 	// files, memory prediction and sampling, GATE_CORE_SHARE, GATE_UNKNOWN_MEMORY_SHARE and the refusal witness files are gone
 	// (8493 lines).
-	const limit = 8543
+	const limit = 8431
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

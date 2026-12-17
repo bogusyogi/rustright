@@ -33,7 +33,7 @@ func parseTOML(text string) (map[string]any, error) {
 		if p.s[p.i] == '[' {
 			err = p.header()
 		} else {
-			err = p.keyValue()
+			err = p.pair(p.cur)
 		}
 		if err == nil {
 			err = p.endOfLine()
@@ -143,7 +143,10 @@ func descend(from map[string]any, path []string) (map[string]any, error) {
 
 func (p *tomlParser) header() error {
 	array := strings.HasPrefix(p.s[p.i:], "[[")
-	p.i += 1 + btoi(array)
+	p.i++
+	if array {
+		p.i++
+	}
 	path, err := p.dotted()
 	if err != nil {
 		return err
@@ -185,14 +188,8 @@ func (p *tomlParser) header() error {
 	return err
 }
 
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func (p *tomlParser) keyValue() error {
+// pair reads key = value into a table.
+func (p *tomlParser) pair(into map[string]any) error {
 	path, err := p.dotted()
 	if err != nil {
 		return err
@@ -206,7 +203,7 @@ func (p *tomlParser) keyValue() error {
 	if err != nil {
 		return err
 	}
-	table, err := descend(p.cur, path[:len(path)-1])
+	table, err := descend(into, path[:len(path)-1])
 	if err != nil {
 		return err
 	}
@@ -245,7 +242,10 @@ func (p *tomlParser) str() (string, error) {
 			case '"', '\\':
 				out.WriteByte(e)
 			case 'u', 'U':
-				n := 4 + 4*btoi(e == 'U')
+				n := 4
+				if e == 'U' {
+					n = 8
+				}
 				if p.i+n >= len(p.s) {
 					return "", fmt.Errorf("a short \\%c escape", e)
 				}
@@ -308,27 +308,9 @@ func (p *tomlParser) value() (any, error) {
 				p.i++
 				return table, nil
 			}
-			path, err := p.dotted()
-			if err != nil {
+			if err := p.pair(table); err != nil {
 				return nil, err
 			}
-			p.skip(false)
-			if p.i >= len(p.s) || p.s[p.i] != '=' {
-				return nil, fmt.Errorf("'=' was expected after the key %q", strings.Join(path, "."))
-			}
-			p.i++
-			v, err := p.value()
-			if err != nil {
-				return nil, err
-			}
-			inner, err := descend(table, path[:len(path)-1])
-			if err != nil {
-				return nil, err
-			}
-			if _, twice := inner[path[len(path)-1]]; twice {
-				return nil, fmt.Errorf("the key %q is set twice", strings.Join(path, "."))
-			}
-			inner[path[len(path)-1]] = v
 			p.skip(true)
 			if p.i < len(p.s) && p.s[p.i] == ',' {
 				p.i++

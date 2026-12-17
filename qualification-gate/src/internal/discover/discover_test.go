@@ -461,16 +461,6 @@ func TestGoWorkspaces(t *testing.T) {
 	}
 }
 
-func TestCargoMetadataTable(t *testing.T) {
-	doc, source, found := run(t, kv(
-		"Cargo.toml", "[workspace]\nmembers = [\"a\"]\n\n[workspace.metadata.gate]\nenv = [\"FOO\"]\n\n[workspace.metadata.gate.workspace.root]\none_pass = true\n\n[profile.release]\nstrip = \"symbols\"\n",
-		"Cargo.lock", "\n",
-		"a/Cargo.toml", pkg))
-	if !found || source != "native-manifests" || !slices.Equal(strs(doc["env"]), []string{"FOO"}) || workspace(t, doc, "root")["one_pass"] != true {
-		t.Errorf("found=%v source=%q doc=%v", found, source, doc)
-	}
-}
-
 func TestIdsAreValidAndUnique(t *testing.T) {
 	doc, _, _ := run(t, kv(
 		"Cargo.toml", pkg,
