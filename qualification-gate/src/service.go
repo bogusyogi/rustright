@@ -64,6 +64,27 @@ func dispatchRequest(req M) M {
 	switch str(req, "op") {
 	case "ping":
 		return serviceIdentity()
+	case "fetch":
+		path := either(str(req, "path") != "", str(req, "path"), ".")
+		waitS, ok := num(req, "timeout")
+		timeoutS := either(ok && waitS > 0, int(waitS), 300)
+		if giveBack, ok := req["_place"].(func() func()); ok {
+			defer giveBack()()
+		}
+		reply, code := execFetch(path, str(req, "commit"), stringsOf(req["workspaces"]), timeoutS)
+		reply["exit_code"] = code
+		return reply
+	case "lock":
+		path := either(str(req, "path") != "", str(req, "path"), ".")
+		waitS, ok := num(req, "timeout")
+		timeoutS := either(ok && waitS > 0, int(waitS), 300)
+		offline, _ := req["offline"].(bool)
+		if giveBack, ok := req["_place"].(func() func()); ok {
+			defer giveBack()()
+		}
+		reply, code := execLock(path, stringsOf(req["workspaces"]), offline, timeoutS)
+		reply["exit_code"] = code
+		return reply
 	case "run":
 		path := either(str(req, "path") != "", str(req, "path"), ".")
 		to := either(str(req, "to") != "", str(req, "to"), "check")
