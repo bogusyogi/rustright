@@ -34,8 +34,6 @@ var (
 
 var words = command.Words
 
-var isSHA256 = regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString
-
 func stageIndex(name string) int { return slices.Index(stages, name) }
 
 type Step struct {

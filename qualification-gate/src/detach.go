@@ -5,14 +5,52 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/signal"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// stopping is set once the run is told to stop (an interrupt, or `gate cancel`); steps and waits end when it is.
+var stopping atomic.Bool
+
+func watchStopSignals() {
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, stopSignals()...)
+	go func() {
+		<-ch
+		stopping.Store(true)
+	}()
+}
+
+func stringsOf(v any) []string {
+	out, _ := v.([]string) // as it is before it has been through a file
+	for _, item := range listOf(v) {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 // routes are the verbs that can be detached, each the function that runs it here.
 var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": cmdBuild, "ci": cmdCI, "remote": cmdRemote}
 
 func detachFile(id string) string { return p("runs", id+".json") }
+func stepsOf(id string) string    { return p("runs", id+".steps") }
+
+// endOrphans ends the steps a run started that are still going, when the run itself is gone: each step leads a session of
+// its own, so killing the run alone does not end them. A step is ended only if it is still the process that was
+// recorded, by its start time.
+func endOrphans(id string) {
+	for _, line := range splitLines(readText(stepsOf(id))) {
+		pid, start, _ := strings.Cut(line, " ")
+		if n, err := strconv.Atoi(pid); err == nil && start != "" && leaderStart(n) == start {
+			endGroup(n)
+		}
+	}
+}
 func detachLock(id string) string { return p("runs", id+".lock") }
 
 // runState says how an exit code ends a run.
@@ -95,6 +133,7 @@ func runDetached(id string) (code int) {
 		return exitDown
 	}
 	defer lock.release()
+	stepsFile = stepsOf(id)
 	rec["pid"] = os.Getpid()
 	_ = writeJSON(detachFile(id), rec)
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
@@ -125,8 +164,7 @@ func runStatus(id string) (rec M, ok bool) {
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.
 	if pid, _ := num(rec, "pid"); rec["state"] == "running" && !lockHeld(detachLock(id)) && (pid > 0 || time.Since(started) > 10*time.Second) {
-		_ = settle()
-		_ = testsRunning()
+		endOrphans(id)
 		finishRun(id, "cancelled", exitUsage, "the run's process ended without a result")
 		rec = readJSON(detachFile(id))
 	}
@@ -168,8 +206,7 @@ func cancelRun(id string) int {
 			time.Sleep(200 * time.Millisecond)
 		}
 	}
-	_ = settle()
-	_ = testsRunning()
+	endOrphans(id)
 	finishRun(id, "cancelled", exitUsage, "cancelled by name")
 	fmt.Printf("cancelled run %s\n", id)
 	return exitOK

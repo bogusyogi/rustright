@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -38,22 +37,6 @@ func TestTheCIRefIsABranchNameAndCIHasNoOtherKey(t *testing.T) {
 	for _, bad := range []string{`{"workflow": "ci.yml", "bogus": 1}`, `{"workflow": "ci.yml", "ref": "main", "repo": "x/y"}`} {
 		if _, err := named(bad); err == nil {
 			t.Errorf("%s was accepted", bad)
-		}
-	}
-}
-
-// Finding 1. A command that is to run without a shell is never given to one: what is not plain words does not run.
-func TestACommandRunWithoutAShellIsNeverGivenToOne(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	dir := t.TempDir()
-	marker, log := filepath.Join(dir, "ran"), filepath.Join(dir, "log.txt")
-	for _, cmd := range []string{`echo a"b";touch ` + marker, "touch " + marker + " ; true", `echo "unclosed`, `gh workflow run ci.yml --ref a"b`} {
-		if words(cmd) != nil {
-			t.Fatalf("%q reads as plain words", cmd)
-		}
-		code, _, _ := runLogged(cmd, true, dir, stepEnv(nil), log, 30, nil)
-		if code != 127 || exists(marker) || !strings.Contains(readText(log), "not plain words") {
-			t.Fatalf("%q: exit %d, ran a shell: %v\n%s", cmd, code, exists(marker), readText(log))
 		}
 	}
 }

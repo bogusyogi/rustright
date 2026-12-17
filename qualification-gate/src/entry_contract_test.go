@@ -8,19 +8,15 @@ import (
 	"testing"
 )
 
-// The public routes share one planner. ci-only uses the preflight target and the same dispatch authority as ci.
-func TestPublicRoutesHaveOneLocalAdmissionTarget(t *testing.T) {
-	for _, tc := range []struct {
-		name, target string
-		ci           bool
-	}{{"preflight", "check", false}, {"check", "check", false}, {"compile", "build", false}, {"ci", "build", true}, {"ci-only", "check", true}} {
-		to, ci, ok := normalizeTo(tc.name)
-		if !ok || to != tc.target || ci != tc.ci {
-			t.Errorf("route %s: (%s, %v, %v), want (%s, %v, true)", tc.name, to, ci, ok, tc.target, tc.ci)
+// `gate stored --to` names a stage as the step list does: preflight is the checks, compile is the build.
+func TestStoredStageNames(t *testing.T) {
+	for _, tc := range [][2]string{{"preflight", "check"}, {"compile", "build"}, {"build", "build"}, {"package", "package"}} {
+		if to, ok := normalizeTo(tc[0]); !ok || to != tc[1] {
+			t.Errorf("--to %s: (%s, %v), want (%s, true)", tc[0], to, ok, tc[1])
 		}
 	}
-	if _, _, ok := normalizeTo("CI-only"); ok {
-		t.Fatal("unknown route was admitted")
+	if _, ok := normalizeTo("ci-only"); ok {
+		t.Fatal("unknown stage was admitted")
 	}
 }
 

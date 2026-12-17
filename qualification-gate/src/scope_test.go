@@ -195,7 +195,10 @@ func TestScopeSize(t *testing.T) {
 	// `gate ci`: Stages 1 to 4 in one process), members.go (the member registry, which took out the local-identity guard
 	// and its dep-info sweep) and detach.go (`--detach`, runs for `gate wait`, `status` and `cancel`) are the synchronous
 	// stages that replace the daemons in S27; the limit stays the gate's size plus 100 and is reset by what S27 deletes.
-	const limit = 12015
+	// 17 December 2026, v0.6 migration S27: service.go, the broker's queue, runner and settle, the request files, `gate run`,
+	// `serve`, `broker`, `trim`, `paths`, `verdict-path`, `selfcheck`, `_inspect`, `_runner`, the compatibility verdict and
+	// internal/sourcecheck and selfcheck are gone (9222 lines); the limit is that count plus 50.
+	const limit = 9272
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -238,8 +241,9 @@ func TestScopeCommands(t *testing.T) {
 	// stale Cargo.lock files through the gate service without compiling.
 	// "standard" added on 17 December 2026 (v0.6 migration S8): the app standard's rules, which were the second
 	// program gate-standard, run in the gate itself.
-	want := []string{"_detached", "_inspect", "_runner", "broker", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "preflight", "remote", "run", "selfcheck", "serve",
-		"standard", "standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
+	// v0.6 migration S27: the verbs are the four routes, the lifecycle of a detached run, `stored`, `standard`, the
+	// workspace utilities (`fetch`, `lock`, `doctor`, `standin`) and `version`. `_detached` is how --detach starts a run.
+	want := []string{"_detached", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
@@ -249,7 +253,7 @@ func TestScopeSettings(t *testing.T) {
 	got := found(`"(GATE_[A-Z_]+)"`, sourceFiles(t))
 	want := []string{
 		// read by the services
-		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
+		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB",
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
@@ -291,26 +295,15 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 	for what, pair := range map[string][2]int{
 		// runLogged and capture, after a command has exited or hit its cap
 		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 2},
-		// the broker, for what a dead runner left behind: once for its
-		// build step, once for its test step
-		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
 		// capture uses tree.endAll instead of raw Process.Kill so grandchildren die too
 		"run.go kills a process": {count("run.go", "Process.Kill()"), 0},
-		// the cancel file is looked for in one place, and honoured in one
-		// A second place recorded on 14 December 2026, NOT yet approved by Adrian: the candidate (f2d2868) made
-		// capture ask too, so that gate cancel or a stop ends a tool question that runs long (a rustup install),
-		// and left this count at 1. His to accept or refuse when the candidate is merged.
-		"run.go asks whether the job was cancelled": {count("run.go", "if cancelAsked()"), 2},
-		// and once more by a job waiting for the compile lane (Revision 3), before any step of it has started
-		"broker.go asks whether the job was cancelled": {count("broker.go", "cancelAsked()"), 2},
-		"the cancel file is named in one place":        {count("broker.go", "cancelFile = ") + count("classa.go", "cancelFile") + count("service.go", "cancelFile") + count("setup.go", "cancelFile"), 1},
 	} {
 		if pair[0] != pair[1] {
 			t.Errorf("%s: %d places, expected %d", what, pair[0], pair[1])
 		}
 	}
 	for name, text := range files {
-		if name == "proc_unix.go" || name == "proc_windows.go" || name == "run.go" || name == "broker.go" {
+		if name == "proc_unix.go" || name == "proc_windows.go" || name == "run.go" || name == "detach.go" {
 			continue
 		}
 		for _, needle := range []string{"endGroup(", "endAll(", "Process.Kill", "syscall.Kill", "taskkill", "os.Exit(1)"} {

@@ -210,12 +210,8 @@ func TestStage4CIRunsEveryStageAndTheOneShotIsKept(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "ci.json")); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := s.gate("ci", s.repo, "--to", "build", "--json")
-	if code != 0 || strings.Contains(out, `"dispatch"`) || s.dispatches() != 2 {
-		t.Fatalf("gate ci --to build: %d %s %s (%d dispatches)", code, out, errOut, s.dispatches())
-	}
-	if _, err := os.Stat(filepath.Join(dir, "ci.json")); err == nil {
-		t.Fatal("the one-shot wrote ci.json")
+	if code, _, _ := s.gate("ci", s.repo, "--to", "build"); code != 2 {
+		t.Fatalf("gate ci --to is gone: exit %d", code)
 	}
 }
 

@@ -1,8 +1,8 @@
 name: Consolidated Gate qualification
 # Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
 # commit on the machine that asked (gate.json at the repository's root). A push starts nothing. Each job checks the
-# commit and tree it was given, builds the gate, and runs go vet, the unit tests and its part of the end-to-end
-# tests on Windows and macOS. No other repository is checked out.
+# commit and tree it was given and runs go vet, the unit tests and the end-to-end tests on Linux, macOS and Windows.
+# No other repository is checked out.
 #
 # Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, and Rust 1.100.1.
 # The gate has no dependencies of its own (Go's standard library only).
@@ -26,21 +26,14 @@ env:
   EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
   qualify:
-    name: Qualify (${{ matrix.os }}, tests ${{ matrix.of }})
-    # Every end-to-end test runs once on each system, on several machines at once. The tests are dealt into parts
-    # by their measured weight (`go run ./selfcheck e2e-part k/n`; selfcheck's own test holds that every test is in
-    # exactly one part). The first part of each system also runs go vet and the unit tests.
+    name: Qualify (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, of: 1/3 }
-          - { os: windows-latest, of: 2/3 }
-          - { os: windows-latest, of: 3/3 }
-          - { os: macos-latest, of: 1/1 }
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # G16 (Revision 3, RR-04): at most 60 minutes. The longest job of run 48868601207 took 10.8 minutes.
-    timeout-minutes: 30
+    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -58,20 +51,15 @@ jobs:
         with:
           toolchain: '1.100.1'
           components: clippy, rustfmt
-      - name: The commit the gate passed, and the gate built from it
-        id: gate
+      - name: The commit the gate passed
         run: |
           set -euo pipefail
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; cargo -V
-          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" .)
-          echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
       - name: go vet and the gate's unit tests
-        if: ${{ startsWith(matrix.of, '1/') }}
-        run: cd qualification-gate/src && go vet ./... && go test -v -count=1 -timeout 20m . ./selfcheck ./internal/...
+        run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
@@ -83,9 +71,5 @@ jobs:
           d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
           printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
           cargo fetch --manifest-path "$d/Cargo.toml"
-      - name: This machine's part of the end-to-end tests, with real Cargo
-        run: |
-          set -euo pipefail
-          cd qualification-gate/src
-          pattern=$(go run -buildvcs=false ./selfcheck e2e-part '${{ matrix.of }}')
-          go test -v -count=1 -timeout 45m -run "$pattern" ./e2e
+      - name: The end-to-end tests, with real Cargo
+        run: cd qualification-gate/src && go test -count=1 -timeout 55m ./e2e

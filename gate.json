@@ -24,9 +24,6 @@
           "cmd": "go test -timeout=20m ."
         },
         {
-          "cmd": "go test -timeout=20m ./selfcheck"
-        },
-        {
           "cmd": "go test -timeout=20m ./internal/..."
         },
         {

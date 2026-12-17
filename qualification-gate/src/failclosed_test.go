@@ -54,7 +54,7 @@ func TestSetupFailsWhenDeclaredOutputMissing(t *testing.T) {
 	r.write("a.txt", "hi\n")
 	sha := r.commit()
 	steps := []Step{{Cmd: "echo ok", Reads: []string{"a.txt"}, Outputs: []string{"missing.out"}}}
-	report, ok := setupRun(r.dir, sha, steps, r.dir, t.TempDir(), stepEnv(nil), t.TempDir(), func() float64 { return 30 }, "checks", Context{}, nil, nil)
+	report, ok := setupRun(r.dir, sha, steps, r.dir, t.TempDir(), stepEnv(nil), t.TempDir(), func() float64 { return 30 }, "checks", Context{}, nil)
 	if ok || len(report) != 1 || report[0]["status"] != "fail" || !strings.Contains(str(report[0], "tail"), "declared output") {
 		t.Fatalf("missing setup output should fail closed: ok=%v report=%v", ok, report)
 	}

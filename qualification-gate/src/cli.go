@@ -1,16 +1,13 @@
-// The gate client delegates to the resident service. In one-shot CI mode it drives the broker itself.
+// The gate's command line. Every verb runs in this process: there is no resident service.
 package main
 
 import (
 	"fmt"
-	"gate/internal/sourcecheck"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -46,44 +43,32 @@ const (
 	exitTimeout = 4
 )
 
-const usage = `gate: a small gate and broker. Preflight first, then Class B, then the heavy
-compiles, one workspace at a time.
+const usage = `gate: a small gate. Preflight first, then the compiles one workspace at a time, then the tests.
 
   gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
-                          Stage 0 and 1 in this process: the snapshot and every check, no service
+                          Stage 0 and 1: the snapshot and every check; --dry-run prints the step list only
   gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]
-                          Stages 1 to 3 in this process: preflight, one compile lane, then the tests
+                          Stages 1 to 3: preflight, one compile lane, then the tests
+  gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
+                          Stages 1 to 4: preflight, compile, tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
                           Stage 1 here, then the commit's CI workflow on GitHub, watched to its conclusion
-  gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
-                          check the commit at HEAD, queue what still has to compile up to --to, then tests
-  gate fetch [path] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
-                          download locked Cargo crates and Go modules for the commit's workspaces (no compile)
-  gate lock [path] [--workspace ID]... [--offline] [--json] [--timeout S]
-                          refresh stale Cargo.lock files in the working tree (no compile)
-  gate status [run|job] [--json]   show the services, the queue and recent jobs, or one run or job
-  gate wait <run|job>... [--timeout S]   wait for detached runs and jobs to finish, with the exit code of a run
-  gate cancel <run|job>   stop a detached run, or a job by name, queued or running
-  gate serve              run the gate service (always on)
-  gate broker             run the broker (always on)
-  gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
-                          Stages 1 to 4 in this process: preflight, compile, tests, then CI watched to its conclusion
-  gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
-                          run one request to its end in this process, with its own GATE_HOME
-  gate doctor [repo]      show the setup; with a repository, whether its steps can run here
-  gate paths [--json]     show engine-owned shared compiler and private output/cache paths
-  gate stored [path] [--commit SHA] [--to package] [--workspace ID]
+  gate wait <run_id>... [--timeout S]   wait for detached runs to end, with the exit code of a run
+  gate status <run_id> [--json]         show a detached run
+  gate cancel <run_id>                  stop a detached run and everything it started
+  gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]
                           what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
-  gate trim [--days N]    remove what is older than N days (14): ended jobs, logs,
-                          stored results, and workspaces not built in that time
+  gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]
+                          download locked Cargo crates and Go modules for the commit's workspaces (no compile)
+  gate lock [repo] [--workspace ID]... [--offline] [--json]
+                          refresh stale Cargo.lock files in the working tree (no compile)
+  gate standard [repo]    run the app standard's rules on a repository
+  gate doctor [repo]      the toolchain, the disk and the home this gate needs
   gate standin unblock|status
-                          the compiler stand-in: install it, and refuse or allow
-                          compiles outside the gate
-  gate verdict-path [path]   print the Class A verdict path pattern for Legion
-  gate selfcheck [src]     check gate source without starting a compiler
+                          take the old compiler stand-in out of Cargo's config
   gate version
 
-Exit codes: 0 pass, 1 the code failed, 2 bad request, 3 the gate service is down, 4 timed out.`
+Exit codes: 0 pass, 1 the code failed, 2 refused or bad request, 4 a wait timed out.`
 
 type parsed struct {
 	pos  []string
@@ -172,52 +157,6 @@ func short(v any) string {
 
 func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
-// ask drops a request for the gate service and waits for its reply.
-func ask(req M, timeoutS int) (M, int) { return askWithProgress(req, timeoutS, "") }
-
-func askWithProgress(req M, timeoutS int, stage string) (M, int) {
-	ensureHome()
-	if !alive("gate") {
-		return nil, exitDown
-	}
-	if str(req, "op") == "run" || str(req, "op") == "fetch" || str(req, "op") == "lock" { // the running service must be this same gate, or nothing is scheduled (owner, 12 Dec)
-		pong, code := ask(M{"op": "ping"}, 15)
-		if code == exitTimeout {
-			return M{"error": "The gate service did not answer its identity check in 15 s. No run was submitted."}, code
-		}
-		if code != exitOK {
-			return pong, code
-		}
-		if str(pong, "gate_commit") != gateCommit() || str(pong, "version") != version {
-			return M{"status": "refused", "error": fmt.Sprintf("gate-mismatch: the running gate service is %s %s and this gate is %s %s; nothing was scheduled. Install one gate and restart its service",
-				str(pong, "version"), either(str(pong, "gate_commit") != "", str(pong, "gate_commit"), "(no commit)"), version, gateCommit())}, exitOK
-		}
-	}
-	rid := newID()
-	if err := writeJSON(p("requests", rid+".req.json"), req); err != nil {
-		return M{"error": fmt.Sprintf("Cannot write gate %s request: %v. Nothing was submitted.", str(req, "op"), err)}, exitDown
-	}
-	replyPath := p("requests", rid+".reply.json")
-	started := time.Now()
-	deadline := started.Add(time.Duration(timeoutS) * time.Second)
-	next := started.Add(time.Second)
-	if stage != "" {
-		fmt.Fprintf(os.Stderr, "Submitted request %s. Waiting for the gate service.\n", rid)
-	}
-	for at := started; at.Before(deadline); at = time.Now() {
-		if reply := readJSON(replyPath); reply != nil {
-			remove(replyPath)
-			return reply, exitOK
-		}
-		if stage != "" && !at.Before(next) {
-			fmt.Fprintf(os.Stderr, "Request %s: waiting for --to %s (%s elapsed).\n", rid, stage, at.Sub(started).Round(time.Second))
-			next = at.Add(10 * time.Second)
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	return M{"request": rid}, exitTimeout
-}
-
 func printSteps(steps []M, indent string) {
 	for _, step := range steps {
 		status := str(step, "status")
@@ -251,39 +190,25 @@ func printSteps(steps []M, indent string) {
 	}
 }
 
+// printRun says what Stage 1 found: the commit, where its step list came from, and each check.
 func printRun(reply M) {
-	status := str(reply, "status")
-	if d, ok := reply["dispatch"].(map[string]any); ok { // `gate run --to ci`: the service asked for CI
-		defer sayDispatch(false, str(d, "status"), str(d, "workflow"), str(d, "reason"))
-	}
 	if c := str(reply, "commit"); c != "" {
 		fmt.Printf("commit %s  %s\n", short(c), str(reply, "repo"))
-	}
-	if n, ok := num(reply, "uncommitted"); ok && n > 0 {
-		fmt.Printf("note: %d uncommitted change(s) in the working tree are not part of this run\n", int(n))
 	}
 	if s := str(reply, "steps_from"); s != "" {
 		fmt.Printf("steps from %s\n", s)
 	}
-	switch status {
-	case "error", "no-config", "refused":
-		fmt.Printf("refused: %s\n", str(reply, "error"))
-	case "running", "timeout", "fail":
-		if why := either(str(reply, "reason") != "", str(reply, "reason"), str(reply, "error")); why != "" {
-			fmt.Printf("%s: %s\n", status, why)
-		}
-	case "bad-config":
-		fmt.Println("refused: the step list has problems:")
-		printLines(stringsOf(reply["problems"]))
+	if str(reply, "status") == "fail" {
+		fmt.Println("stopped at preflight: nothing was compiled.")
 	}
-	if classA, ok := either(reply["class_a"] != nil, reply["class_a"], reply["admission"]).(M); ok && classA != nil {
+	if classA, ok := reply["class_a"].(M); ok && classA != nil {
 		c, _ := classA["counts"].(map[string]any)
 		if typed, ok := classA["counts"].(ClassACounts); ok { // inside `gate ci` the counts have not been through JSON
 			c = map[string]any{"total": typed.Total, "cached": typed.Cached, "ran": typed.Ran, "failed": typed.Failed}
 		}
 		n := func(key string) int { v, _ := num(c, key); return int(v) }
 		seconds, _ := num(classA, "seconds")
-		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", either(reply["class_a"] != nil, "Preflight", "Admission"),
+		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", "Preflight",
 			n("total"), n("cached"), n("ran"), n("failed"), seconds)
 		var setup []M
 		for _, s := range objs(classA["setup"]) {
@@ -323,261 +248,43 @@ func printRun(reply M) {
 			}
 		}
 	}
-	if status == "busy" {
-		if e := str(reply, "error"); e != "" {
-			fmt.Printf("refused: %s\n", e)
-		}
-		for _, held := range objs(reply["busy"]) {
-			fmt.Printf("refused: workspace %s already has job %s %s for commit %s. Nothing was queued.\n"+
-				"  Wait for it (gate wait %s), or cancel it and ask again (gate cancel %s).\n",
-				str(held, "workspace"), str(held, "job"), str(held, "state"), short(held["commit"]),
-				str(held, "job"), str(held, "job"))
-		}
-	}
-	if status == "class-a-failed" {
-		fmt.Println("stopped at preflight. Nothing was sent to the broker.")
-	}
-	for _, name := range stringsOf(reply["cached"]) {
-		fmt.Printf("cached: workspace %s (nothing to run)\n", name)
-	}
-	jobs := objs(reply["jobs"])
-	for _, job := range jobs {
-		word := either(truthy(job["new"]), "queued", "already queued")
-		fmt.Printf("%s: job %s  workspace %s  steps: %s\n", word, str(job, "job"),
-			str(job, "workspace"), strings.Join(stringsOf(job["steps"]), " "))
-	}
-	if len(jobs) > 0 && !alive("broker") && !lockHeld(p("state", "broker.lock")) {
-		fmt.Println("warning: the broker is not running, so queued jobs will wait.")
-	}
-	if status == "pass" {
-		fmt.Printf("pass: nothing left to run for --to %s\n", str(reply, "to"))
-	}
 }
 
 func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
-func normalizeTo(to string) (string, bool, bool) {
-	if to == "preflight" || to == "ci-only" {
-		return "check", to == "ci-only", true
+// normalizeTo names a stage as the step list does: "preflight" is the checks, "compile" is the build.
+func normalizeTo(to string) (string, bool) {
+	switch to {
+	case "preflight":
+		return "check", true
+	case "compile":
+		return "build", true
 	}
-	if to == "compile" || to == "ci" {
-		return "build", to == "ci", true
-	}
-	return to, false, stageIndex(to) >= 0
+	return to, stageIndex(to) >= 0
 }
 
-// reportStaleConfig reads the repository's step list, read-only, so a request with a bad flag
-// also names what is wrong with the step list. Nothing runs and no job is made.
-func reportStaleConfig(args []string) {
-	path := "."
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if strings.HasPrefix(a, "--") && a != "--" {
-			if !strings.Contains(a, "=") && slices.Contains([]string{"--to", "--commit", "--workspace", "--timeout"}, a) {
-				i++
-			}
-			continue
-		}
-		path = a
-		break
-	}
-	repo, err := toplevel(path)
-	if err != nil {
-		return
-	}
-	sha, err := headOf(repo)
-	if err != nil {
-		return
-	}
-	if _, _, err := resolveConfig(repo, sha); err != nil {
-		if bad, ok := err.(*ConfigError); ok {
-			for _, problem := range bad.Problems {
-				eprint(problem)
-			}
-		}
-	}
-}
-
-func cmdRun(args []string) int {
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
-		if err != nil {
-			eprint(err.Error())
-		}
-		reportStaleConfig(args)
-		return exitUsage
-	}
-	execTo, wantCI, ok := normalizeTo(a.one("to", "check"))
-	if !ok {
-		eprint("gate run: --to must be one of: " + strings.Join(stages, ", ") + ", preflight, compile, ci, ci-only")
-		return exitUsage
-	}
-	timeout, err := strconv.Atoi(a.one("timeout", "600"))
-	if err != nil {
-		eprint("gate run: --timeout must be a number of seconds")
-		return exitUsage
-	}
-	abs, _ := filepath.Abs(pathArg(a.pos))
-	req := M{"op": "run", "path": abs, "to": either(wantCI, a.one("to", "ci"), execTo), "timeout": timeout, "workspaces": nil, "commit": nil}
-	if ws := a.val["workspace"]; len(ws) > 0 {
-		req["workspaces"] = ws
-	}
-	if c := a.one("commit", ""); c != "" {
-		req["commit"] = c
-	}
-	stage := ""
-	if !a.flag["json"] {
-		stage = a.one("to", "preflight")
-		fmt.Fprintf(os.Stderr, "gate run --to %s: contacting the gate service for %s at %s.\n", stage, abs, a.one("commit", "HEAD"))
-	}
-	reply, code := askWithProgress(req, timeout, stage)
-	if code != exitOK && str(reply, "error") != "" {
-		eprint(str(reply, "error"))
-		return code
-	}
-	switch code {
-	case exitDown:
-		eprint("The gate service is not running, and nothing runs without it. Start it with: gate serve")
-		return exitDown
-	case exitTimeout:
-		eprint(fmt.Sprintf("No answer in %d s. Do not ask again: "+
-			"this request is %s, and `gate status %s` gives its answer.", timeout, str(reply, "request"), str(reply, "request")))
-		return exitTimeout
-	}
-	a.show(reply, printRun)
-	switch str(reply, "status") {
-	case "pass", "queued", "dispatched": // dispatched: CI started; its hosted conclusion is not a pass here
-		return exitOK
-	case "class-a-failed", "fail", "refused", "pending", "unbound":
-		return exitFailed
-	case "timeout", "running": // running: the wait ended, the jobs go on to their deadline
-		return exitTimeout
-	}
-	return exitUsage
-}
-
-func jobState(jobID string) M {
-	// Observe in transition order: queue -> running -> testing -> durable result.
-	state := M{"status": "unknown", "job": jobID}
-	if exists(p("queue", jobID+".json")) {
-		state["status"] = "queued"
-	}
-	for _, lane := range []struct{ state, path string }{{"running", runningFile(jobID)}, {"testing", testingPath(jobID)}} {
-		if job := readJSON(lane.path); job != nil {
-			state = M{"status": lane.state, "job": jobID, "workspace": job["workspace"], "commit": job["commit"], "started": job["started"]}
-		}
-	}
-	if result := readJSON(p("jobs", jobID, "result.json")); result != nil {
-		return result
-	}
-	if state["status"] == "unknown" && isDir(p("jobs", jobID)) {
-		state["status"] = "running" // it was started, and a started job always ends in a result
-	}
-	return state
-}
-
-func printJob(state M) {
-	line := fmt.Sprintf("job %s: %s", str(state, "job"), str(state, "status"))
-	if ws := str(state, "workspace"); ws != "" {
-		line += fmt.Sprintf("  workspace %s  commit %s", ws, short(state["commit"]))
-	}
-	if budget, ok := state["budget"].(map[string]any); ok {
-		if jobs, ok := num(budget, "jobs"); ok {
-			line += fmt.Sprintf("  jobs %d", int(jobs))
-		}
-	}
-	fmt.Println(line)
-	if reason := str(state, "reason"); reason != "" {
-		fmt.Println("  " + reason)
-	}
-	printSteps(objs(state["steps"]), "  ")
-}
-
-func namesIn(dir, suffix string) []string {
-	names, _ := listNames(dir, suffix)
-	return names
-}
-
-func listNames(dir, suffix string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	names := []string{}
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), suffix) {
-			names = append(names, strings.TrimSuffix(e.Name(), suffix))
-		}
-	}
-	sort.Strings(names)
-	return names, err
-}
-
-func up(name string) string { return either(alive(name), "up", "DOWN") }
-
+// cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now.
 func cmdStatus(args []string) int {
 	a, err := parseArgs(args, nil, []string{"json"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate status [run|job] [--json]")
+	if err != nil || len(a.pos) != 1 {
+		eprint("usage: gate status <run_id> [--json]")
 		return exitUsage
 	}
 	ensureHome()
-	if len(a.pos) == 1 {
-		if rec, ok := runStatus(a.pos[0]); ok { // a detached run, not a job of the service
-			a.show(rec, printRunStatus)
-			return exitOK
-		}
-		if reply := readJSON(p("requests", a.pos[0]+".reply.json")); reply != nil {
-			a.show(reply, printRun) // the answer to a request whose asker stopped waiting
-			return exitOK
-		}
-		state := jobState(a.pos[0])
-		if exists(p("requests", a.pos[0]+".req.json")) {
-			state["status"] = "checking"
-		}
-		a.show(state, printJob)
-		return exitOK
+	rec, ok := runStatus(a.pos[0])
+	if !ok {
+		eprint("gate status: no such run: " + a.pos[0])
+		return exitUsage
 	}
-	running, queued, recent := runningJobs(), namesIn(p("queue"), ".json"), []M{}
-	for _, id := range lastN(namesIn(p("jobs"), ""), 5) {
-		recent = append(recent, jobState(id))
-	}
-	if a.flag["json"] { // service: the running service's own identity, for RightKit's door to compare with its pin
-		service := M{}
-		if alive("gate") {
-			if pong, code := ask(M{"op": "ping"}, 10); code == exitOK {
-				service = pong
-			}
-		}
-		brokerIdentity := M{} // as it started; "broker" stays the yes/no it has always been
-		if alive("broker") {
-			if got := readJSON(p("state", "broker.alive")); got != nil {
-				delete(got, "at")
-				brokerIdentity = got
-			}
-		}
-		printJSON(M{"gate": alive("gate"), "broker": alive("broker"), "running": running, "queued": queued, "recent": recent,
-			"service": service, "broker_identity": brokerIdentity, "client": M{"version": version, "gate_commit": gateCommit(), "protocol": gateProtocol}})
-		return exitOK
-	}
-	fmt.Printf("gate service: %s   broker: %s\n", up("gate"), up("broker"))
-	for _, job := range running {
-		if truthy(job["_unreadable"]) {
-			fmt.Printf("running: job %s  (record unreadable)\n", str(job, "id"))
-			continue
-		}
-		fmt.Printf("running: job %s  workspace %s  commit %s\n", str(job, "id"), str(job, "workspace"), short(job["commit"]))
-	}
-	fmt.Printf("queued: %d\n", len(queued))
-	printLines(queued)
-	for _, state := range recent {
-		printJob(state)
-	}
+	a.show(rec, printRunStatus)
 	return exitOK
 }
 
+// cmdWait is `gate wait <run_id>... [--timeout S]`: it ends with the worst exit code of the runs it waited for.
 func cmdWait(args []string) int {
 	a, err := parseArgs(args, []string{"timeout"}, nil)
 	if err != nil || len(a.pos) == 0 {
-		eprint("usage: gate wait <run|job>... [--timeout S]")
+		eprint("usage: gate wait <run_id>... [--timeout S]")
 		return exitUsage
 	}
 	timeout, err := strconv.Atoi(a.one("timeout", strconv.Itoa(4*60*60)))
@@ -592,28 +299,20 @@ func cmdWait(args []string) int {
 	for len(pending) > 0 && time.Now().Before(deadline) {
 		var still []string
 		for _, id := range pending {
-			if rec, ok := runStatus(id); ok { // a detached run ends with the exit code its command gave
-				if rec["state"] == "running" {
-					still = append(still, id)
-					continue
-				}
+			rec, ok := runStatus(id)
+			switch {
+			case !ok:
+				eprint("gate wait: no such run: " + id)
+				worst = max(worst, exitUsage)
+			case rec["state"] == "running":
+				still = append(still, id)
+			default:
 				printRunStatus(rec)
 				code, _ := num(rec, "exit_code")
 				worst = max(worst, int(code))
-				continue
-			}
-			state := jobState(id)
-			if s := str(state, "status"); s == "queued" || s == "running" || s == "testing" || (s != "unknown" && !over(id)) {
-				still = append(still, id)
-				continue
-			}
-			printJob(state)
-			if str(state, "status") != "pass" {
-				worst = exitFailed
 			}
 		}
-		pending = still
-		if len(pending) > 0 {
+		if pending = still; len(pending) > 0 {
 			time.Sleep(200 * time.Millisecond)
 		}
 	}
@@ -624,273 +323,59 @@ func cmdWait(args []string) int {
 	return worst
 }
 
-// cancelQueued takes a job out of the queue and leaves a record, so that a
-// cancelled job is never read as a failed one. False when it was not queued.
-func cancelQueued(id, reason string) bool {
-	job := jobFile(p("queue", id+".json"), id)
-	if !remove(p("queue", id+".json")) {
-		return false
-	}
-	finishJob(job, M{"status": "cancelled", "steps": []M{}, "reason": reason}, nil)
-	return true
-}
-
-// cmdCancel takes a job out of the queue, or stops one that has started.
-// It is the only way a running step ends before its cap, and it happens
-// only when someone asks for that job by name.
+// cmdCancel is `gate cancel <run_id>`: the only way a running step ends before its cap, and only when asked for by name.
 func cmdCancel(args []string) int {
 	if len(args) != 1 {
-		eprint("usage: gate cancel <run|job>")
+		eprint("usage: gate cancel <run_id>")
 		return exitUsage
 	}
 	ensureHome()
-	id := args[0]
-	if _, ok := runStatus(id); ok {
-		return cancelRun(id)
+	if _, ok := runStatus(args[0]); !ok {
+		eprint("gate cancel: no such run: " + args[0])
+		return exitUsage
 	}
-	if cancelQueued(id, "cancelled before it started; nothing ran") {
-		fmt.Printf("cancelled queued job %s\n", id)
-		return exitOK
-	}
-	if s := str(jobState(id), "status"); s != "running" && s != "testing" {
-		fmt.Printf("job %s is not queued or running; nothing to cancel\n", id)
-		return exitFailed
-	}
-	_ = os.WriteFile(p("jobs", id, "cancel"), []byte(fmt.Sprintf("pid=%d\n", os.Getpid())), 0o644)
-	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-		if result := readJSON(p("jobs", id, "result.json")); result != nil {
-			if str(result, "status") == "cancelled" {
-				fmt.Printf("cancelled running job %s; the step in progress was stopped\n", id)
-				return exitOK
-			}
-			fmt.Printf("job %s finished before the cancel reached it: %s\n", id, str(result, "status"))
-			return exitFailed
-		}
-	}
-	fmt.Printf("job %s was asked to stop and has not answered yet\n", id)
-	return exitTimeout
+	return cancelRun(args[0])
 }
 
-// cmdCI runs the same admission and runner on an isolated CI home without
-// launching resident services. The one-shot scheduler shares dispatch/settle
-// and the Cargo jobserver with the resident path.
-func cmdCI(args []string) int {
-	if a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json", "detach"}); err == nil && len(a.val["to"]) == 0 {
-		return cmdStageCI(a, args) // no --to: the stages, here; --to keeps the one-shot below until S27
-	}
-	if os.Getenv("GATE_HOME") == "" {
-		eprint("gate ci needs GATE_HOME set to a folder that is this run's own")
-		return exitUsage
-	}
-	a, err := parseArgs(args, []string{"to", "commit", "workspace", "timeout"}, []string{"json"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID] [--timeout S]")
-		return exitUsage
-	}
-	execTo, wantCI, ok := normalizeTo(a.one("to", "check"))
-	if !ok {
-		return exitUsage
-	}
-	timeout, err := strconv.Atoi(a.one("timeout", "86400"))
-	if err != nil || timeout <= 0 {
-		return exitUsage
-	}
-	ensureHome()
-	gate := &OsLock{path: p("state", "gate.lock")}
-	broker := &OsLock{path: p("state", "broker.lock")}
-	if !gate.acquire() {
-		eprint("gate ci: a gate is already running")
-		return exitDown
-	}
-	defer gate.release()
-	if !broker.acquire() {
-		eprint("gate ci: a broker is already running")
-		return exitDown
-	}
-	defer broker.release()
-	// What a run that was killed left here, with no lock held on it, is closed
-	// out. Only a job some runner still holds leaves the home unfinished.
-	alive := settle()
-	for _, id := range namesIn(p("queue"), ".json") {
-		cancelQueued(id, "left in the queue by a gate ci that ended first; nothing ran")
-	}
-	if len(alive) > 0 || len(testsRunning()) > 0 || len(namesIn(p("queue"), ".json")) > 0 {
-		eprint("gate ci: unfinished jobs in this home")
-		return exitDown
-	}
-	watchStopSignals() // before Class A: a check this process has running is ended with it
-	endOnStop = true
-	if refused := ciRefused(pathArg(a.pos), a.one("commit", ""), a.val["workspace"]); wantCI && refused != nil {
-		if a.flag["json"] {
-			refused["to"] = a.one("to", "ci")
-			refused["final"] = "refused"
-			printJSON(refused)
-		} else {
-			fmt.Printf("refused: %s\nNothing ran: CI could not be started for this commit.\n", str(refused, "error"))
-		}
-		return exitFailed
-	}
-	reply := planRequest(pathArg(a.pos), execTo, a.val["workspace"], a.one("commit", ""), wantCI)
-	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
-	if wantCI {
-		reply["to"] = a.one("to", "ci")
-	}
-	results := []M{}
-	// With --json there is one answer, printed when every job has ended:
-	// "final" is never "queued".
-	final := func(code int, status string) int {
-		if a.flag["json"] {
-			reply["final"], reply["results"] = status, results
-			printJSON(reply)
-		}
-		return code
-	}
-	dispatchCI := func() int {
-		disp := ciDispatch(str(reply, "repo"), str(reply, "commit"), "", a.val["workspace"], replyDeadline(reply))
-		reply["dispatch"] = disp
-		sayDispatch(a.flag["json"], disp.Status, disp.Workflow, disp.Reason)
-		if disp.Status != "dispatched" {
-			reply["status"] = disp.Status
-			return final(exitFailed, disp.Status)
-		}
-		return final(exitOK, "dispatched")
-	}
-	if !a.flag["json"] {
-		printRun(reply)
-	}
-	switch str(reply, "status") {
-	case "pass":
-		if wantCI {
-			return dispatchCI()
-		}
-		return final(exitOK, "pass")
-	case "refused":
-		if d, ok := reply["dispatch"].(M); ok {
-			sayDispatch(a.flag["json"], "refused", str(d, "workflow"), str(d, "reason"))
-			return final(exitFailed, "refused")
-		}
-		return final(exitUsage, "refused")
-	case "class-a-failed", "fail":
-		return final(exitFailed, "fail")
-	case "timeout":
-		return final(exitTimeout, "timeout")
-	case "queued":
-	default:
-		return final(exitUsage, "refused")
-	}
-	pending := map[string]bool{}
-	for _, j := range objs(reply["jobs"]) {
-		pending[str(j, "job")] = true
-	}
-	worst := exitOK
-	cancelled := false
-	for len(pending) > 0 {
-		running := settle()
-		_ = testsRunning()
-		for id := range pending {
-			// Not before its runner has let go and nothing of the job is left
-			// in this home: the next request must find it free.
-			if result := readJSON(p("jobs", id, "result.json")); result != nil && over(id) && !exists(runningFile(id)) && !exists(testingPath(id)) {
-				if results = append(results, result); !a.flag["json"] {
-					printJob(result)
-				}
-				if str(result, "status") != "pass" {
-					worst = exitFailed
-				}
-				delete(pending, id)
-			}
-		}
-		if len(pending) == 0 {
-			break
-		}
-		if !cancelled && (stopping.Load() || time.Now().After(deadline)) {
-			cancelled = true
-			for id := range pending {
-				if !cancelQueued(id, "CI interrupted or timed out") {
-					_ = os.WriteFile(p("jobs", id, "cancel"), []byte("CI interrupted or timed out"), 0600)
-				}
-			}
-		}
-		if !cancelled && dispatch(running) {
-			continue
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if cancelled || reply["status"] == "timeout" {
-		reply["status"] = "timeout"
-		return final(exitTimeout, "timeout")
-	}
-	if worst == exitOK && wantCI {
-		return dispatchCI()
-	}
-	return final(worst, either(worst == exitOK, "pass", "fail"))
-}
-
-// sayDispatch tells a person what the third command did about CI.
-func sayDispatch(quiet bool, status, workflow, reason string) {
-	if !quiet && status != "" {
-		fmt.Println("CI: " + status + "  " + workflow + either(reason != "", "  ("+reason+")", ""))
-	}
-}
-
+// cmdDoctor is `gate doctor [repo]`: what this gate needs of the machine, and with a repository whether its step
+// list can run here. Exit 0 when nothing is missing.
 func cmdDoctor(args []string) int {
-	ensureHome()
+	if len(args) > 1 {
+		eprint("usage: gate doctor [repo]")
+		return exitUsage
+	}
+	code := exitOK
+	say := func(ok bool, what string) {
+		fmt.Printf("%s  %s\n", either(ok, "ok  ", "FAIL"), what)
+		code = either(ok, code, exitFailed)
+	}
+	say(true, fmt.Sprintf("simple-gate %s %s", version, gateCommit()))
+	probe := p("state", ".doctor")
+	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable")
+	why := diskShort()
+	say(why == "", either(why == "", "disk space is over the floor", why))
+	for _, tool := range [][]string{{"git", "--version"}, {"go", "version"}, {"cargo", "--version"}, {"rustc", "--version"}} {
+		c := exec.Command(tool[0], tool[1:]...)
+		quiet(c)
+		out, err := c.Output()
+		say(err == nil, tool[0]+": "+either(err == nil, strings.TrimSpace(string(out)), "not on PATH"))
+	}
+	say(true, fmt.Sprintf("%d cores, %d for Cargo", runtime.NumCPU(), budgetNow()))
 	if len(args) == 1 {
-		return doctorRepo(args[0])
-	}
-	budget := cargoBudget()
-	fmt.Printf("simple-gate %s (Go)\ngate commit: %s\nhome: %s\ngate service: %s\nbroker: %s\ncores: %v   Cargo jobs: %v, one compile at a time on this machine (lane %s, %s)\nbuild folder: %s\n",
-		version, gateCommit(), home(), up("gate"), up("broker"), budget["cores"], budget["budget"], laneLock().path,
-		either(lockHeld(laneLock().path), "compiling now", "free"), buildDir())
-	// The installed program and its digest, to compare with the qualified commit: the install is the build
-	// account's own (DECISIONS.md, 12 December), so this is how a swapped gate is seen.
-	if self, err := os.Executable(); err == nil {
-		raw, _ := os.ReadFile(self)
-		fmt.Printf("gate program: %s sha256 %s\n", self, sha256Hex(raw))
-	}
-	if total, free, ok := memoryMB(); ok {
-		fmt.Printf("memory: %.0f MB of %.0f MB free; a job starts beside running tests above %d%% free\n", free, total, int(memoryFloor*100))
-	}
-	fmt.Printf("step lists: %s in each commit\nstandard check: %s\nprocess ownership: %s\nold compile block in Cargo's config: %s\n",
-		configFile, "the gate's own rules, a row of every step list (gate standard)",
-		ownershipMode(), either(strings.Contains(readText(cargoConfig()), blockBegin), "present (gate standin unblock)", "none"))
-	c := exec.Command("git", "--version")
-	quiet(c)
-	if out, err := c.Output(); err == nil {
-		fmt.Println(strings.TrimSpace(string(out)))
-	} else {
-		fmt.Println("git: NOT FOUND")
-	}
-	cargo, err := exec.LookPath("cargo")
-	fmt.Printf("cargo on this PATH: %s\n", either(err == nil, cargo, "NOT FOUND"))
-	if runtime.GOOS == "windows" {
-		if lld, err := exec.LookPath("lld-link"); err == nil {
-			configured := strings.Contains(strings.ToLower(readText(cargoConfig())), "lld-link")
-			fmt.Printf("windows fast linker: %s (%s)\n", lld, either(configured, "configured in cargo config", "tip: add [target.x86_64-pc-windows-msvc] linker = \"lld-link.exe\""))
-		} else {
-			fmt.Println("windows fast linker: lld-link not on PATH (using MSVC link.exe)")
+		repo, err := toplevel(args[0])
+		if err != nil {
+			eprint("gate doctor: " + err.Error())
+			return exitUsage
+		}
+		sha, _ := headOf(repo)
+		cfg, source, err := resolveConfig(repo, sha)
+		say(err == nil, fmt.Sprintf("%s at %s: step list from %s%s", repo, short(sha), source, either(err == nil, "", ": "+fmt.Sprint(err))))
+		if err == nil {
+			err = cfg.checkContext(true, "package", nil)
+			say(err == nil, "the machine's context for its steps"+either(err == nil, "", ": "+fmt.Sprint(err)))
 		}
 	}
-	if w := os.Getenv("RUSTC_WRAPPER"); w != "" {
-		fmt.Printf("caller RUSTC_WRAPPER: %s (scrubbed from gate steps automatically)\n", w)
-	}
-	if self, err := os.Executable(); err == nil {
-		fmt.Printf("this program: %s\n", self)
-	}
-	return exitOK
-}
-
-func storedPending(rkey, id, sha string) bool {
-	if jobPending(rkey, id, sha) {
-		return true
-	}
-	for _, path := range namesIn(p("state", "testing"), ".json") {
-		job := readJSON(p("state", "testing", path+".json"))
-		if str(job, "repo_key") == rkey && str(job, "workspace") == id && str(job, "commit") == sha {
-			return true
-		}
-	}
-	return false
+	return code
 }
 
 // cmdStored reports verified output digests without building. An explicit selector must match one workspace.
@@ -911,8 +396,8 @@ func cmdStored(args []string) int {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
 	}
-	to, dispatch, ok := normalizeTo(a.one("to", "package"))
-	if !ok || dispatch {
+	to, ok := normalizeTo(a.one("to", "package"))
+	if !ok {
 		return exitUsage
 	}
 	cfg, _, err := resolveConfig(repo, sha)
@@ -921,11 +406,7 @@ func cmdStored(args []string) int {
 		eprint(fmt.Sprintf("gate stored: the step list or the repository cannot be read: %v %v", err, kerr))
 		return exitFailed
 	}
-	verdict := readJSON(p("verdicts", rkey, sha+".json"))
-	classA := either(str(verdict, "commit") == sha && str(verdict, "repoKey") == rkey && str(verdict, "step_list_sha256") == cfg.digest(), str(verdict, "status"), "none")
-	if classA == "pass" && !classAPassed(repo, sha, cfg) {
-		classA = "none"
-	}
+	classA := either(classAPassed(repo, sha, cfg), "pass", "none")
 	tree, _ := treeOf(repo, sha)
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, sha, "preflight"),
 		"build_digest": resultDigest(rkey, sha, "build"), "test_digest": resultDigest(rkey, sha, "test"), "tests_status": "not-required"},
@@ -936,9 +417,6 @@ func cmdStored(args []string) int {
 			continue
 		}
 		kept, missing := []M{}, []string{}
-		if to != "check" && storedPending(rkey, ws.ID, sha) {
-			missing, code, legacy = append(missing, "pending"), exitFailed, "pending"
-		}
 		if to == "check" {
 			spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
 			continue
@@ -1005,92 +483,9 @@ func testsStatus(rkey, sha, tree string, required map[string]bool) string {
 	return either(len(required) > 0, "missing", status)
 }
 
-// doctorRepo is `gate doctor <repo>`: whether the step list at the repository's HEAD can run on this machine,
-// every stage: its context, and the programs its steps name.
-func doctorRepo(path string) int {
-	repo, err := toplevel(path)
-	if err != nil {
-		eprint("gate doctor: " + err.Error())
-		return exitUsage
-	}
-	sha, err := resolveRev(repo, "HEAD")
-	if err != nil {
-		eprint("gate doctor: " + err.Error())
-		return exitUsage
-	}
-	cfg, source, err := resolveConfig(repo, sha)
-	if err != nil {
-		fmt.Printf("%s at %s: the step list cannot be read: %v\n", repo, sha[:12], err)
-		return exitFailed
-	}
-	fmt.Printf("%s at %s, steps from %s\n", repo, sha[:12], source)
-	code := exitOK
-	if err := cfg.checkContext(true, "package", nil); err != nil {
-		fmt.Printf("context: %v\n", err)
-		code = exitFailed
-	}
-	if code == exitOK {
-		fmt.Println("the machine's context can be read")
-	}
-	return code
-}
-
 func repoFromArgs(pos []string) (string, error) {
 	abs, _ := filepath.Abs(pathArg(pos))
 	return toplevel(abs)
-}
-
-// cmdVerdictPath prints the value for Legion's ladder.R0.verdict_file.
-func cmdVerdictPath(args []string) int {
-	ensureHome()
-	repo, err := repoFromArgs(args)
-	var rkey string
-	if err == nil {
-		rkey, err = repoKey(repo)
-	}
-	if err != nil {
-		eprint(fmt.Sprintf("not a git repository: %v", err))
-		return exitUsage
-	}
-	fmt.Println(p("verdicts", rkey, "{commit}.json"))
-	return exitOK
-}
-
-// cmdInspect prints what the gate would decide for a commit, without
-// running anything: the step list in force, its id, and whether Class A has
-// passed. For the owner and for tests.
-func cmdInspect(args []string) int {
-	a, err := parseArgs(args, []string{"commit"}, []string{"steps"})
-	if err != nil {
-		eprint("usage: gate _inspect [--steps] [path] [--commit SHA]")
-		return exitUsage
-	}
-	if a.flag["steps"] {
-		return inspectSteps(a)
-	}
-	ensureHome()
-	repo, err := repoFromArgs(a.pos)
-	if err != nil {
-		eprint(fmt.Sprintf("not a git repository: %v", err))
-		return exitUsage
-	}
-	sha, err := headOf(repo)
-	if rev := a.one("commit", ""); err == nil && rev != "" {
-		sha, err = resolveRev(repo, rev)
-	}
-	if err != nil {
-		eprint(fmt.Sprintf("no such commit: %v", err))
-		return exitUsage
-	}
-	rkey, _ := repoKey(repo)
-	out := M{"repo": repo, "commit": sha, "repo_key": rkey}
-	if cfg, source, err := resolveConfig(repo, sha); err != nil {
-		out["error"] = err.Error()
-	} else {
-		out["steps_from"], out["steps_digest"], out["class_a_passed"] = source, cfg.digest(), classAPassed(repo, sha, cfg)
-	}
-	printJSON(out)
-	return exitOK
 }
 
 // inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for
@@ -1137,7 +532,6 @@ func inspectSteps(a *parsed) int {
 	printJSON(M{"commit": sha, "steps_from": source, "checks": checks, "workspaces": workspaces})
 	return exitOK
 }
-
 func cliMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Println(usage)
@@ -1145,61 +539,37 @@ func cliMain(args []string) int {
 	}
 	rest := args[1:]
 	switch args[0] {
-	case "build":
-		return cmdBuild(rest)
-	case "remote":
-		return cmdRemote(rest)
 	case "preflight":
 		return cmdPreflight(rest)
-	case "run":
-		return cmdRun(rest)
+	case "build":
+		return cmdBuild(rest)
+	case "ci":
+		return cmdCI(rest)
+	case "remote":
+		return cmdRemote(rest)
+	case "wait":
+		return cmdWait(rest)
+	case "status":
+		return cmdStatus(rest)
+	case "cancel":
+		return cmdCancel(rest)
+	case "stored":
+		return cmdStored(rest)
 	case "fetch":
 		return cmdFetch(rest)
 	case "lock":
 		return cmdLock(rest)
-	case "selfcheck":
-		if len(rest) > 1 {
-			return exitUsage
-		}
-		return either(sourcecheck.Check(pathArg(rest), os.Stdout), exitOK, exitFailed)
-	case "status":
-		return cmdStatus(rest)
-	case "wait":
-		return cmdWait(rest)
-	case "cancel":
-		return cmdCancel(rest)
-	case "serve":
-		return serve()
-	case "broker":
-		return brokerServe()
-	case "ci":
-		return cmdCI(rest)
-	case "doctor":
-		return cmdDoctor(rest)
-	case "paths":
-		return cmdPaths(rest)
-	case "stored":
-		return cmdStored(rest)
-	case "trim":
-		return cmdTrim(rest)
 	case "standard":
 		return cmdStandard(rest)
+	case "doctor":
+		return cmdDoctor(rest)
 	case "standin":
 		return cmdStandin(rest)
-	case "verdict-path":
-		return cmdVerdictPath(rest)
-	case "_runner":
-		if len(rest) != 1 {
-			return exitUsage
-		}
-		return runJob(rest[0])
 	case "_detached":
 		if len(rest) != 1 {
 			return exitUsage
 		}
 		return runDetached(rest[0])
-	case "_inspect":
-		return cmdInspect(rest)
 	case "version", "--version", "-V":
 		fmt.Println("simple-gate", version, gateCommit())
 		return exitOK

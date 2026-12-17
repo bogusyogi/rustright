@@ -5,51 +5,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
-
-// Each running job has its own state file and its own lock.
-func runLock(id string) string     { return p("jobs", id, "run.lock") }
-func runningFile(id string) string { return p("state", "running", id+".json") }
-
-// Windows may report a directory read of a regular file as missing. Verify
-// the path separately before treating a missing directory as empty.
-func scanDir(dir string) ([]string, error) {
-	ids, err := listNames(dir, ".json")
-	if os.IsNotExist(err) {
-		if _, statErr := os.Lstat(dir); os.IsNotExist(statErr) {
-			return ids, nil
-		}
-	}
-	return ids, err
-}
-
-func scanLane(lane string) ([]string, error) { return scanDir(p("state", lane)) }
-
-// runningJobs is every job a runner has, or is about to have.
-func runningJobs() []M {
-	ids, err := scanLane("running")
-	if err != nil {
-		return []M{{"_unreadable": true}}
-	}
-	out := []M{}
-	for _, id := range ids {
-		state := readJSON(runningFile(id))
-		out = append(out, either(state != nil && str(state, "id") == id, state, M{"id": id, "_unreadable": true}))
-	}
-	return out
-}
 
 func refuse(reason string) M { return M{"status": "refused", "reason": reason, "steps": []M{}} }
 
@@ -173,7 +138,7 @@ func laneLock() *OsLock {
 func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 	for {
 		held := lock.acquire()
-		if cancelAsked() || endOnStop && stopping.Load() {
+		if endOnStop && stopping.Load() {
 			if held {
 				lock.release()
 			}
@@ -281,25 +246,8 @@ func copyOutputs(target string, step planStep) string {
 	return ""
 }
 
-func testingPath(id string) string { return p("state", "testing", id+".json") }
-func testsLock(id string) string   { return p("jobs", id, "tests.lock") }
-
-// Mark the outputs while trim is excluded. A job stopped while waiting
-// must return before creating a folder, syncing sources or starting setup.
-func markWorkspaceUsed(job M, base, target string) string {
-	retention := &OsLock{path: workspaceRetentionLock()}
-	if why := takeJobLock(retention, job, "the workspace retention lock", 100*time.Millisecond); why != "" {
-		return why
-	}
-	defer retention.release()
-	_ = os.MkdirAll(target, 0o755)
-	used(filepath.Join(target, ".gate-last-built.json"), base)
-	return ""
-}
-
-// execute runs one job. giveBack returns the broker to the next job; it is
-// called before the job's tests run.
-func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
+// execute runs one job: one workspace of one commit, Stage 2 under the compile lane and Stage 3 outside it.
+func execute(job M, jobDir string) M {
 	repo, sha := str(job, "repo"), str(job, "commit")
 	wsID, to := str(job, "workspace"), str(job, "to")
 	if repo == "" || sha == "" || wsID == "" || to == "" || stageIndex(to) < 1 {
@@ -355,18 +303,7 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	base := p("builds", rkey)
 	src := filepath.Join(base, "src")
 	target := outputsDir(rkey, wsID)
-	// Take the trim lock before marking the folder in use, including jobs started during trim (9c854ca, 1.4).
-	// Matches trim.go's lock order (workspace retention before shared build retention).
-	if why := markWorkspaceUsed(job, base, target); why != "" {
-		return refuse(why)
-	}
-	if ws.Kind != "node" && ws.Kind != "go" {
-		pin, why := pinSharedBuild(job)
-		if why != "" {
-			return refuse(why)
-		}
-		defer pin.release()
-	}
+	_ = os.MkdirAll(target, 0o755)
 	var keep []string // what every workspace's setup left in the one copy stays there
 	for i := range cfg.Workspaces {
 		w := &cfg.Workspaces[i]
@@ -378,9 +315,6 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	cwd := filepath.Join(src, filepath.FromSlash(ws.Dir))
 	if !isDir(cwd) {
 		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
-	}
-	if why := waitForProducers(ws, rkey, sha, func() float64 { return capFor(job, ws) }); why != "" {
-		return refuse(why) // the producers' outputs are what this plan is keyed on
 	}
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
 	if err != nil {
@@ -421,7 +355,7 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 	if anyRun {
 		var ok bool
 		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws), notePid,
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws),
 			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
 		for _, entry := range report {
 			if s, timed := num(entry, "seconds"); timed {
@@ -446,16 +380,13 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 			built = append(built, step)
 		}
 	}
-	stopSample := make(chan struct{})
-	sampleStats := make(chan M, 1)
-	go sampleHostMetrics(filepath.Join(jobDir, "metrics.jsonl"), stopSample, sampleStats)
 	func() {
 		compiles := false
 		for _, step := range built {
 			compiles = compiles || step.Run
 		}
 		if !compiles || failed || ws.Kind == "node" || ws.Kind == "go" { // Go takes no compile lane (OD-11)
-			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
+			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src)...)
 			return
 		}
 		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
@@ -464,7 +395,7 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		if why := takeLane(lane, job); why != "" {
 			report = append(report, M{"name": "lane", "status": "fail", "reason": why})
 			failed = true
-			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
+			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target, base, src)...)
 			return
 		}
 		defer lane.release()
@@ -473,37 +404,17 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 			report = append(report, M{"name": "members", "status": "fail", "reason": "member-clash", "tail": why})
 			failed = true
 		}
-		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)
+		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src)...)
 	}()
-	close(stopSample)
-	if stats := <-sampleStats; stats != nil {
-		maps.Copy(budget, stats)
-		// What this workspace's job added to the memory in use: the most seen is what the broker plans with.
-		if grew, ok := num(stats, "grew_mb"); ok {
-			if before, known := num(readJSON(memoryFile(rkey, wsID)), "grew_mb"); !known || grew > before {
-				_ = writeJSON(memoryFile(rkey, wsID), M{"grew_mb": grew, "job": str(job, "id")})
-			}
-		}
-	}
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
-	// The broker's part is over. Tests run without the lease and without
-	// the broker: a test step that tries to compile is refused.
+	// Tests run without the compile lane: a test step that tries to compile is refused.
+	testEnv := env
 	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
-		id := str(job, "id")
-		marker := M{"id": id, "repo": repo, "repo_key": rkey, "commit": sha, "workspace": wsID, "to": to, "started": now(), "runner_pid": os.Getpid()}
-		// Retain the compile lane if the test lane cannot record this job (9c854ca, 1.7).
-		if writeJSON(testingPath(id), marker) == nil {
-			notePid = recordStep(testingPath(id), marker)
-			giveBack()
-		}
-		// G11, D41. Tests share the thread budget and have no compile lease.
-		testEnv := env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
-		report = append(report, runSteps(job, tests, false, cwd, testEnv, jobDir, ws, sha, target, base, src, notePid)...)
-	} else {
-		report = append(report, runSteps(job, tests, failed, cwd, env, jobDir, ws, sha, target, base, src, nil)...)
+		testEnv = env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
+	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target, base, src)...)
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
@@ -521,16 +432,11 @@ func capFor(job M, ws *Workspace) float64 {
 	return max(limit, 0)
 }
 
-// After observing the producer queue, stage verified, passed SHA-256 inputs read-only with the
+// Stage verified, passed SHA-256 inputs read-only with the
 // rightkit.gate-inputs/1 manifest. Refuse committed staging paths, links and junctions.
 func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) ([]inputRef, string) {
 	if left() <= 0 { // never staged after the request's time is over (G16, reviewer O24)
 		return nil, "inputs: the request's deadline has passed: nothing was staged"
-	}
-	for _, in := range ws.Inputs { // the broker starts this job only after them (nextJob): one still queued is a fault
-		if jobPending(rkey, in.Workspace, sha) {
-			return nil, "inputs: a job of " + in.Workspace + " for this commit is still queued: its outputs are not yet stored"
-		}
 	}
 	refs, err := inputRefs(repo, sha, cfg, ws)
 	if err != nil {
@@ -583,43 +489,8 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 	return refs, ""
 }
 
-// waitForProducers holds a job that takes inputs until the jobs of the workspaces that make them are over.
-func waitForProducers(ws *Workspace, rkey, sha string, left func() float64) string {
-	for _, in := range ws.Inputs {
-		for jobPending(rkey, in.Workspace, sha) {
-			if stopping.Load() {
-				return "inputs: stopped waiting for " + in.Workspace
-			}
-			if left() <= 0 {
-				return "inputs: deadline passed waiting for " + in.Workspace
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-	return ""
-}
-
-// jobPending says whether a job of that workspace, for that commit, is queued or running: the queue and the running
-// lane only, never the history of jobs.
-func jobPending(rkey, wsID, sha string) bool {
-	var paths []string
-	for _, id := range namesIn(p("queue"), ".json") {
-		paths = append(paths, p("queue", id+".json"))
-	}
-	for _, id := range namesIn(p("state", "running"), ".json") {
-		paths = append(paths, p("jobs", id, "job.json"))
-	}
-	for _, at := range paths {
-		job := readJSON(at)
-		if str(job, "repo_key") == rkey && str(job, "workspace") == wsID && str(job, "commit") == sha {
-			return true
-		}
-	}
-	return false
-}
-
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
-	ws *Workspace, sha, target, base, src string, notePid registerStep) []M {
+	ws *Workspace, sha, target, base, src string) []M {
 	report := []M{}
 	for n, step := range steps {
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
@@ -681,10 +552,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var seconds float64
 			var timedOut, handled bool
 			if cargo && step.Class == "test" {
-				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), notePid)
+				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
 			}
 			if !handled {
-				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws), notePid)
+				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
@@ -713,7 +584,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					".\nIt was put back. What it built is not a build of the commit, so no pass was stored."
 			}
 			if ok && keep {
-				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, notePid)
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
 				ok = problem == ""
 			}
 			if ok {
@@ -778,524 +649,4 @@ func outcomeOf(result M) string {
 		}
 	}
 	return "infrastructure"
-}
-
-func finishJob(job M, result M, started any) bool {
-	id := str(job, "id")
-	result["outcome"] = outcomeOf(result)
-	result["job"], result["id"] = id, id // "id" is the name the receipt contract reads
-	for _, f := range []string{"repo", "commit", "workspace", "to"} {
-		result[f] = job[f]
-	}
-	if started != nil {
-		result["started"] = started
-	}
-	if rkey, vd := str(job, "repo_key"), str(job, "class_a_sha256"); rkey != "" && vd != "" {
-		result["class_a_verdict"] = p("verdicts", rkey, str(job, "commit"), vd+".json")
-	}
-	ended := now()
-	result["ended"] = ended
-	result["gate_commit"] = gateCommit()
-	addTiming(job, result, ended)
-	keepInterruptedStep(id, result)
-	if str(result, "status") == "cancelled" {
-		if pid, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(readText(p("jobs", id, "cancel")), "pid="))); err == nil {
-			result["cancelled_by_pid"] = pid
-		}
-	}
-	readyMu.Lock()
-	delete(readyAt, id)
-	readyMu.Unlock()
-	written := writeJSON(p("jobs", id, "result.json"), result) == nil
-	logLine("broker", fmt.Sprintf("end %s %s", id, str(result, "status")))
-	return written
-}
-
-// addTiming divides a job's time: queue wait (necessary), ready-but-idle time, and what no step accounts for.
-func addTiming(job, result M, ended float64) {
-	queued, idle := 0.0, 0.0
-	if created, ok := num(job, "created"); ok {
-		if started, ok := num(result, "started"); ok {
-			if ready, ok := num(job, "ready_at"); ok && ready >= created && ready <= started {
-				idle = started - ready
-			}
-			queued = max(0, started-created-idle)
-			worked := 0.0
-			for _, s := range stepList(result["steps"]) {
-				w, _ := num(s, "seconds")
-				worked += w
-			}
-			result["unattributed_seconds"] = round3(max(0, ended-started-worked))
-		} else {
-			queued = max(0, ended-created)
-		}
-	}
-	result["queued_seconds"], result["idle_seconds"] = round3(queued), round3(idle)
-}
-
-func stepList(v any) []M {
-	switch x := v.(type) {
-	case []M:
-		return x
-	case []any:
-		var out []M
-		for _, e := range x {
-			if m, ok := e.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	}
-	return nil
-}
-
-// keepInterruptedStep names the step that was running when an interrupted job's runner died, with its last output.
-func keepInterruptedStep(id string, result M) {
-	if str(result, "status") != "interrupted" || len(stepList(result["steps"])) > 0 {
-		return
-	}
-	if a := readJSON(p("jobs", id, "active.json")); str(a, "name") != "" {
-		result["steps"] = []M{{"name": a["name"], "cmd": a["cmd"], "key": a["key"], "log": a["log"],
-			"status": "interrupted", "tail": logTail(str(a, "log"))}}
-		remove(p("jobs", id, "active.json"))
-	}
-}
-
-func sampleHostMetrics(path string, stop <-chan struct{}, out chan<- M) {
-	f, _ := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if f != nil {
-		defer f.Close()
-	}
-	samples, minFree, peakUsed, firstUsed := 0, -1.0, 0.0, 0.0
-	loads, lastLoad, peakLoad := 0, 0.0, 0.0
-	record := func() {
-		if l, ok := cpuLoad(); ok {
-			loads, lastLoad, peakLoad = loads+1, l, max(peakLoad, l)
-			if f != nil {
-				_, _ = fmt.Fprintf(f, "{\"ts\":%.3f,\"cpu_load\":%.2f}\n", now(), l)
-			}
-		}
-		total, free, ok := memoryMB()
-		if !ok {
-			return
-		}
-		used := total - free
-		firstUsed = either(samples == 0, used, firstUsed)
-		samples, peakUsed, minFree = samples+1, max(peakUsed, used), either(minFree < 0 || free < minFree, free, minFree)
-		if f != nil {
-			_, _ = fmt.Fprintf(f, "{\"ts\":%.3f,\"mem_total_mb\":%.1f,\"mem_free_mb\":%.1f,\"mem_used_mb\":%.1f}\n", now(), total, free, used)
-		}
-	}
-	record()
-	tk := time.NewTicker(time.Second)
-	defer tk.Stop()
-	for {
-		select {
-		case <-stop:
-			stats := either(samples == 0, M(nil), M{"samples": samples, "min_mem_free_mb": round3(minFree), "peak_mem_used_mb": round3(peakUsed),
-				"grew_mb": round3(max(0, peakUsed-firstUsed))})
-			if stats != nil && loads > 0 {
-				stats["cpu_load"], stats["peak_cpu_load"] = round3(lastLoad), round3(peakLoad)
-			}
-			out <- stats
-			return
-		case <-tk.C:
-			record()
-		}
-	}
-}
-
-func over(id string) bool {
-	return isFile(p("jobs", id, "result.json")) && !lockHeld(runLock(id)) && !lockHeld(testsLock(id))
-}
-
-func jobFile(path, id string) M {
-	job := readJSON(path)
-	if job == nil {
-		job = M{}
-	}
-	job["id"] = id
-	return job
-}
-
-// runJob is the runner. It holds its job's lock for as long as the job takes.
-func runJob(jobID string) int {
-	ensureHome()
-	cancelFile = p("jobs", jobID, "cancel")
-	lock := &OsLock{path: runLock(jobID)}
-	deadline := time.Now().Add(10 * time.Second)
-	for !lock.acquire() {
-		if time.Now().After(deadline) {
-			return 3
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	testHold := &OsLock{path: testsLock(jobID)}
-	if !acquireSoon(testHold) {
-		lock.release()
-		return 3
-	}
-	defer testHold.release()
-	jobDir := p("jobs", jobID)
-	job := jobFile(filepath.Join(jobDir, "job.json"), jobID)
-	state := readJSON(runningFile(jobID))
-	if state == nil {
-		state = copyMap(job)
-		state["started"] = now()
-	}
-	state["runner_started"] = true
-	state["runner_pid"] = os.Getpid()
-	_ = writeJSON(runningFile(jobID), state)
-	given := false
-	giveBack := func() {
-		if !given {
-			given = true
-			remove(runningFile(jobID))
-			lock.release()
-		}
-	}
-	notePid := recordStep(runningFile(jobID), state)
-	var result M
-	func() {
-		// a broken job must not leave the lock stuck
-		defer func() {
-			if r := recover(); r != nil {
-				result = M{"status": "fail", "steps": []M{}, "reason": fmt.Sprintf("runner error: %v", r)}
-			}
-		}()
-		result = execute(job, jobDir, notePid, giveBack)
-	}()
-	if cancelAsked() && str(result, "status") != "pass" {
-		result["status"] = "cancelled"
-		prevReason := str(result, "reason")
-		result["reason"] = "cancelled by name while it was running; the step in progress was stopped"
-		if strings.Contains(prevReason, "waited for") { // cancelled at a lock, before any step ran
-			result["reason"] = "cancelled by name while it was running: " + strings.TrimPrefix(prevReason, "cancelled by name while it ") + " before any step"
-		}
-	}
-	if !finishJob(job, result, state["started"]) {
-		lock.release()
-		return 3 // its state file stays, so the broker records the job as interrupted
-	}
-	remove(testingPath(jobID))
-	giveBack()
-	return 0
-}
-
-// Each job owns its workspace through the test stage.
-func held(job M) string { return str(job, "repo_key") + "\x00" + str(job, "workspace") }
-
-func recordStep(path string, state M) registerStep {
-	return func(pid int) error {
-		boot, start := bootID(), leaderStart(pid)
-		if runtime.GOOS == "linux" && (boot == "" || !strings.HasPrefix(start, "ticks:")) {
-			return fmt.Errorf("cannot establish step identity for %d", pid)
-		}
-		state["step_pid"], state["boot"], state["leader_start"] = pid, boot, start
-		return writeJSON(path, state)
-	}
-}
-
-// Only recover a group on this boot when the leader is gone or its recorded start still matches.
-func stepGroup(state M) int {
-	pid, _ := num(state, "step_pid")
-	ours := func() bool {
-		at := leaderStart(int(pid))
-		current, _, _ := strings.Cut(at, "|")
-		recorded, _, _ := strings.Cut(str(state, "leader_start"), "|")
-		return recorded != "" && (current == recorded || at == "" && leaderGone(int(pid)))
-	}
-	return either(pid > 1 && str(state, "boot") != "" && str(state, "boot") == bootID() && groupAlive(int(pid)) && ours(), int(pid), 0)
-}
-
-// testsRunning settles test runs whose runner died, and returns what the tests still running hold: their
-// workspace, and their repository's one copy at their commit ("" when a record cannot be read).
-func testsRunning() map[string]string {
-	ids, err := scanLane("testing")
-	if err != nil {
-		return map[string]string{"": "?"}
-	}
-	busy := map[string]string{}
-	for _, id := range ids {
-		func(id string) {
-			lock := &OsLock{path: testsLock(id)}
-			acquired := lock.acquire()
-			if acquired {
-				defer lock.release()
-			}
-			path := testingPath(id)
-			marker := readJSON(path)
-			if str(marker, "id") != id || str(marker, "repo_key") == "" || str(marker, "workspace") == "" {
-				if _, err := os.Lstat(path); !os.IsNotExist(err) && !(acquired && setAside(path, id, "tests")) {
-					busy[""] = "?"
-				}
-				return
-			}
-			if !acquired {
-				busy[held(marker)], busy[str(marker, "repo_key")] = "yes", str(marker, "commit")
-				return
-			}
-			if !isFile(p("jobs", id, "result.json")) {
-				if pid := stepGroup(marker); pid > 0 {
-					endGroup(pid)
-				}
-				noteUnfinished()
-				if !finishJob(marker, M{"status": "interrupted", "steps": []M{}, "reason": "the runner stopped while this job's tests were running"}, marker["started"]) {
-					busy[held(marker)], busy[str(marker, "repo_key")] = "yes", str(marker, "commit")
-					return
-				}
-			}
-			remove(path)
-		}(id)
-	}
-	return busy
-}
-
-// RR-03. Select the oldest eligible job. Skip workspaces or conflicting checkouts
-// held by tests without blocking jobs behind them.
-func nextJob(running []M) string {
-	busy := testsRunning()
-	if len(running) > 0 || busy[""] != "" {
-		return ""
-	}
-	for _, id := range namesIn(p("queue"), ".json") {
-		path := p("queue", id+".json")
-		job := readJSON(path)
-		rkey := str(job, "repo_key")
-		if commit, inUse := busy[rkey]; job != nil && rkey != "" && (busy[held(job)] != "" || (inUse && commit != str(job, "commit"))) {
-			continue
-		}
-		return path
-	}
-	return ""
-}
-
-func runnerUp(id string) bool {
-	state := readJSON(runningFile(id))
-	return state != nil && truthy(state["runner_started"])
-}
-
-// Move from queued to running without leaving a gap or reviving a cancelled job.
-func claim(path, jobID string, state M) bool {
-	if writeJSON(runningFile(jobID), state) != nil {
-		return false
-	} else if !remove(path) {
-		remove(runningFile(jobID))
-		return false
-	}
-	return true
-}
-
-// readyAt is when a queued job could first have started, so its wait can be told from time spent ready and idle.
-var (
-	readyAt = map[string]float64{}
-	readyMu sync.Mutex
-)
-
-func dispatchJob(path string) {
-	jobID := strings.TrimSuffix(filepath.Base(path), ".json")
-	job := jobFile(path, jobID)
-	jobDir := p("jobs", jobID)
-	readyMu.Lock()
-	ready, ok := readyAt[jobID]
-	delete(readyAt, jobID)
-	readyMu.Unlock()
-	if ok {
-		job["ready_at"] = ready
-	}
-	_ = os.MkdirAll(jobDir, 0o755)
-	started := now()
-	_ = writeJSON(filepath.Join(jobDir, "job.json"), job)
-	state := copyMap(job)
-	state["started"] = started
-	state["runner_started"] = false
-	if !claim(path, jobID, state) {
-		return
-	}
-	commit := str(job, "commit")
-	logLine("broker", fmt.Sprintf("start %s %s %s", jobID, str(job, "workspace"), commit[:min(len(commit), 12)]))
-	resultPath := filepath.Join(jobDir, "result.json")
-	self, err := os.Executable()
-	var gone <-chan struct{}
-	if err == nil {
-		gone, err = spawnDetached([]string{self, "_runner", jobID}, os.Environ())
-	}
-	if err != nil {
-		if finishJob(job, M{"status": "fail", "steps": []M{},
-			"reason": fmt.Sprintf("could not start the runner: %v", err)}, started) {
-			remove(runningFile(jobID))
-		}
-		return
-	}
-	// O2. Continue dispatching while the runner starts and fail it within the 20 seconds allowed by settle.
-	go func() {
-		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
-			if isFile(resultPath) || runnerUp(jobID) {
-				return
-			}
-			select {
-			case <-gone:
-				deadline = time.Now()
-			case <-time.After(50 * time.Millisecond):
-			}
-		}
-		if !isFile(resultPath) && !runnerUp(jobID) {
-			if finishJob(job, M{"status": "fail", "steps": []M{}, "reason": "the runner did not start"}, started) {
-				remove(runningFile(jobID))
-			}
-		}
-	}()
-}
-
-// Dell review 1.8. Under the job lock, quarantine unreadable records older than
-// a minute and mark unfinished jobs interrupted so they stop blocking every workspace.
-func setAside(path, id, lane string) bool {
-	info, err := os.Stat(path)
-	if err == nil && time.Since(info.ModTime()) < time.Minute {
-		return false
-	}
-	if !isFile(p("jobs", id, "result.json")) && !finishJob(jobFile(p("jobs", id, "job.json"), id),
-		M{"status": "interrupted", "steps": []M{}, "reason": "its " + lane + " record could not be read and no runner held it"}, nil) {
-		return false
-	}
-	_ = os.MkdirAll(p("state", "damaged"), 0o755)
-	if os.Rename(path, p("state", "damaged", lane+"-"+id+".json")) != nil {
-		return false
-	}
-	logLine("broker", fmt.Sprintf("set aside %s's unreadable %s record (state/damaged); no runner held it", id, lane))
-	return true
-}
-
-// settle closes out what dead runners left behind, and returns the jobs
-// still running.
-func settle() []M {
-	alive := []M{}
-	for _, state := range runningJobs() {
-		func(state M) {
-			jobID := str(state, "id")
-			started, _ := num(state, "started")
-			if truthy(state["_unreadable"]) {
-				if lock := (&OsLock{path: runLock(jobID)}); jobID == "" || !lock.acquire() {
-					alive = append(alive, state)
-				} else if func() bool { defer lock.release(); return !setAside(runningFile(jobID), jobID, "running") }() {
-					alive = append(alive, state)
-				}
-				return
-			}
-			if !truthy(state["runner_started"]) && now()-started < 20 {
-				alive = append(alive, state)
-				return
-			}
-			lock := &OsLock{path: runLock(jobID)}
-			if !lock.acquire() {
-				alive = append(alive, state)
-				return
-			}
-			defer lock.release()
-			// Re-read under the runner lock so a runner that just claimed or finished is never misread.
-			current := readJSON(runningFile(jobID))
-			if str(current, "id") != jobID {
-				if _, err := os.Lstat(runningFile(jobID)); !os.IsNotExist(err) {
-					alive = append(alive, state)
-				}
-				return
-			}
-			state = current
-			started, _ = num(state, "started")
-			if !truthy(state["runner_started"]) && now()-started < 20 {
-				alive = append(alive, state)
-				return
-			}
-			// Only durable markers prove handover, read under the runner lock.
-			if isFile(p("jobs", jobID, "result.json")) || exists(testingPath(jobID)) {
-				remove(runningFile(jobID))
-				return
-			}
-			// Its runner never started: the broker that was starting it died first.
-			// The job never ran, so it goes back to the queue, once.
-			if state["runner_started"] == false && !truthy(state["requeued"]) && isFile(p("jobs", jobID, "job.json")) {
-				job := jobFile(p("jobs", jobID, "job.json"), jobID)
-				job["requeued"] = true
-				if writeJSON(p("queue", jobID+".json"), job) != nil || !remove(runningFile(jobID)) {
-					alive = append(alive, state)
-				}
-				return
-			}
-			reason := "the runner stopped while this job was running"
-			if pid := stepGroup(state); pid > 0 {
-				endGroup(pid)
-				reason += "; what it left running was ended"
-			}
-			noteUnfinished()
-			if finishJob(state, M{"status": "interrupted", "steps": []M{}, "reason": reason}, state["started"]) {
-				remove(runningFile(jobID))
-			} else {
-				alive = append(alive, state)
-			}
-		}(state)
-	}
-	return alive
-}
-
-// expireQueued ends the queued jobs whose request has used its time (G16): they never start.
-func expireQueued() {
-	for _, id := range namesIn(p("queue"), ".json") {
-		if d, ok := num(readJSON(p("queue", id+".json")), "deadline"); ok && now() >= d {
-			cancelQueued(id, "over-deadline: the request's time (G16) ran out while this job was queued; nothing ran")
-		}
-	}
-}
-
-// RR-03/B2. A lone build may start. Beside tests, keep 20% free after the predicted peak.
-func roomFor(q string) bool {
-	total, free, ok := memoryNow()
-	testing, _ := scanLane("testing")
-	if !ok || len(testing) == 0 {
-		return true
-	}
-	job := readJSON(q)
-	return free-memoryNeed(str(job, "repo_key"), str(job, "workspace"), total) >= memoryFloor*total
-}
-
-// dispatch starts the next job when the lane is free. One dispatcher for resident and one-shot operation.
-func dispatch(running []M) bool {
-	expireQueued()
-	q := nextJob(running) // asked at every pass: it also settles a test runner that died
-	if q == "" {
-		return false
-	}
-	readyMu.Lock()
-	if id := strings.TrimSuffix(filepath.Base(q), ".json"); readyAt[id] == 0 {
-		readyAt[id] = now()
-	}
-	readyMu.Unlock()
-	if !roomFor(q) {
-		return false
-	}
-	dispatchJob(q)
-	return true
-}
-
-func brokerServe() int {
-	ensureHome()
-	lock := &OsLock{path: p("state", "broker.lock")}
-	if !acquireSoon(lock) {
-		eprint("The broker is already running on this machine.")
-		return 3
-	}
-	defer lock.release()
-	watchStopSignals()
-	// Its identity as it started (IF-1), in the shape the service answers a ping with, for RightKit's door.
-	alive := serviceIdentity()
-	alive["at"] = now()
-	_ = writeJSON(p("state", "broker.alive"), alive)
-	logLine("broker", fmt.Sprintf("up pid=%d jobs=%d", os.Getpid(), budgetNow()))
-	for !stopping.Load() {
-		if !dispatch(settle()) {
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-	// Jobs in hand keep running in their runners and write their own results.
-	logLine("broker", "down")
-	return 0
 }

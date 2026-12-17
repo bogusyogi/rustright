@@ -252,40 +252,6 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 }
 
 func classAPassed(repo, sha string, cfg *Config) bool {
-	rkey, err := repoKey(repo)
-	if err != nil {
-		return false
-	}
-	tree, err := treeOf(repo, sha)
-	if err != nil {
-		return false
-	}
-	verdict := readJSON(p("verdicts", rkey, sha+".json"))
-	if str(verdict, "schema") != "rightkit.class-a-verdict/1" || str(verdict, "commit") != sha || str(verdict, "tree") != tree || str(verdict, "repoKey") != rkey || str(verdict, "workspace") != "." || str(verdict, "status") != "pass" || str(verdict, "policyDigest") != cfg.digest() {
-		return false
-	}
-	scans := objs(verdict["scans"])
-	count, ok := num(verdict, "scanCount")
-	if !ok || count != float64(len(scans)) || len(scans) == 0 {
-		return false
-	}
-	ids := map[string]bool{}
-	for _, row := range scans {
-		id := str(row, "id")
-		if id == "" || ids[id] || str(row, "status") != "pass" {
-			return false
-		}
-		ids[id] = true
-	}
-	expected := len(cfg.Checks)
-	if len(ids) != expected {
-		return false
-	}
-	for _, check := range cfg.Checks {
-		if !ids[check.ID] {
-			return false
-		}
-	}
 	planned, err := planChecks(repo, sha, cfg)
 	if err != nil {
 		return false
@@ -295,7 +261,7 @@ func classAPassed(repo, sha string, cfg *Config) bool {
 			return false
 		}
 	}
-	return true
+	return len(planned) > 0
 }
 
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
@@ -389,7 +355,7 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 			}
 			defer giveSlot()
 			limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
-			code, seconds, timedOut := runLogged(cmd, false, cwd, env, log, min(limit, max(deadline-now(), 0.001)), nil)
+			code, seconds, timedOut := runLogged(cmd, false, cwd, env, log, min(limit, max(deadline-now(), 0.001)))
 			got[i] = outcome{code, seconds, timedOut, log}
 		}(i, cmd)
 	}
@@ -465,7 +431,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
 		env = tripwireEnv(env)                                                                                         // a check that tries to compile Rust is refused: Stage 1 compiles nothing
 		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, src, filepath.Join(base, copyOf+"-setup"),
-			env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", ctx, nil,
+			env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", ctx,
 			func() string { return setupCopyProblem(repo, sha, src, index) })
 	}
 	differs := func() []string {
@@ -556,14 +522,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		ordered = append(ordered, results[item.check.ID])
 	}
 	cached, failed, skipped := 0, 0, 0
-	ruleIDs, slowest := make([]string, 0, len(ordered)), make([]SlowCheck, 0, len(ordered))
 	for _, row := range ordered {
-		if id := str(row, "id"); id != "" {
-			ruleIDs = append(ruleIDs, id)
-			if sec, ok := num(row, "seconds"); ok {
-				slowest = append(slowest, SlowCheck{ID: id, Seconds: round3(sec)})
-			}
-		}
 		switch row["status"] {
 		case "cached":
 			cached++
@@ -573,19 +532,8 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 			skipped++
 		}
 	}
-	slices.Sort(ruleIDs)
-	slices.SortFunc(slowest, func(a, b SlowCheck) int {
-		if a.Seconds != b.Seconds {
-			return either(a.Seconds > b.Seconds, -1, 1)
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	if len(slowest) > 3 {
-		slowest = slowest[:3]
-	}
 	elapsed := round3(time.Since(started).Seconds())
 	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
-		"seconds": elapsed, "budget_s": 180.0, "within_budget": elapsed <= 180.0, "slowest": slowest,
-		"rule_ids": ruleIDs, "step_list_sha256": cfg.digest(),
-		"counts": ClassACounts{Total: len(ordered), Cached: cached, Ran: ran, Failed: failed, Skipped: skipped}}, nil
+		"seconds": elapsed,
+		"counts":  ClassACounts{Total: len(ordered), Cached: cached, Ran: ran, Failed: failed, Skipped: skipped}}, nil
 }

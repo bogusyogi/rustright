@@ -13,65 +13,6 @@ import (
 	"time"
 )
 
-func TestStepCannotStartBeforeItsOwnerIsRecorded(t *testing.T) {
-	for _, allow := range []bool{false, true} {
-		path := t.TempDir() + "/started"
-		cmd := exec.Command("/bin/sh", "-c", `printf '%s' "$$" > "$1"`, "step", path)
-		tree := ownTree(cmd)
-		refusal := fmt.Errorf("cannot persist running marker")
-		owner := 0
-		err := tree.start(cmd, func(pid int) error {
-			owner = pid
-			if !allow {
-				return refusal
-			}
-			return nil
-		})
-		if err == nil {
-			err = cmd.Wait()
-		}
-		tree.close()
-		got, readErr := os.ReadFile(path)
-		if !allow {
-			if err != refusal || owner <= 1 || !os.IsNotExist(readErr) {
-				t.Fatalf("workload released without a recorded owner: pid=%d, result=%v, output=%q", owner, err, got)
-			}
-		} else if err != nil || owner <= 1 || string(got) != strconv.Itoa(owner) {
-			t.Fatalf("recorded owner %d differs from the step %q: %v", owner, got, err)
-		}
-	}
-}
-
-// From the review of 9c854ca on the Dell, 11 December 2026 (finding 1.2b). A dead runner's record names the
-// process group its step ran in. A number is given out again, after a restart and within one boot: a group is
-// ended only if it was recorded on this boot and is still led by the process that started then.
-func TestADeadRunnersGroupIsEndedOnlyWhileItIsStillTheGatesOwn(t *testing.T) {
-	c := exec.Command("sleep", "30") // stands for someone else's process that now has the number
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL); _ = c.Wait() }()
-	pid := float64(c.Process.Pid)
-	own := M{"step_pid": pid, "boot": bootID(), "leader_start": leaderStart(c.Process.Pid)}
-	if bootID() == "" || own["leader_start"] == "" {
-		t.Fatalf("this machine gives no boot name or no start time: %q %q", bootID(), own["leader_start"])
-	}
-	if got := stepGroup(own); got != c.Process.Pid {
-		t.Fatalf("a group recorded on this boot and led by the same process is the gate's own: got %d", got)
-	}
-	for what, state := range map[string]M{
-		"recorded on another boot":          {"step_pid": pid, "boot": "another-boot", "leader_start": own["leader_start"]},
-		"led by a process started later":    {"step_pid": pid, "boot": bootID(), "leader_start": "Thu Jan  1 00:00:00 1970"},
-		"recorded by a gate before the fix": {"step_pid": pid},
-		"with no process recorded":          {"boot": bootID()},
-	} {
-		if got := stepGroup(state); got != 0 {
-			t.Fatalf("a group %s would have been ended: %d", what, got)
-		}
-	}
-}
-
 // The Dell review, 1.6: what the gate starts inherits a raised limit on open files, not the one the gate found
 // (macOS gives 256). Go raises its own and hands the old one on unless the program sets it itself.
 func TestWhatTheGateStartsMayOpenManyFiles(t *testing.T) {

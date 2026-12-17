@@ -71,8 +71,19 @@ func (r *stageRun) preflightPassed() bool {
 	return str(doc, "status") == "pass" && str(doc, "commit") == r.sha && str(doc, "tree") == r.tree && classAPassed(r.repo, r.sha, r.cfg)
 }
 
+// runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
+// failed workspace and not a dead gate.
+func runWorkspace(job M) (result M) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = M{"status": "fail", "steps": []M{}, "reason": fmt.Sprintf("the gate stopped on an error: %v", r)}
+		}
+	}()
+	return execute(job, p("jobs", str(job, "id")))
+}
+
 // preflight is Stage 0 and 1: the snapshot, and every check of the commit under the rustc tripwire. A check that
-// passed for the same inputs is not run again. It writes snapshot.json, preflight.json and today's verdict file.
+// passed for the same inputs is not run again. It writes snapshot.json and preflight.json.
 func (r *stageRun) runPreflight() error {
 	started := now()
 	r.cfg.probeOnly, r.cfg.deadline = true, started+stepTimeoutS
@@ -83,9 +94,6 @@ func (r *stageRun) runPreflight() error {
 	classA, err := classARun(r.repo, r.sha, r.cfg, r.rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return refusal{"could not move the check copy to the commit: " + err.Error()}
-	}
-	if _, err := writeVerdict(r.rkey, r.sha, r.tree, r.cfg.digest(), classA); err != nil {
-		return refusal{"could not persist the verdict: " + err.Error()}
 	}
 	checks, pass := []M{}, 0
 	for _, row := range objs(classA["checks"]) {
@@ -244,21 +252,12 @@ func (r *stageRun) selected(only []string) ([]*Workspace, error) {
 // buildAndTest runs each workspace as the runner runs a job, in this process: Stage 2 under the compile lane, then
 // Stage 3 without it. It writes build.json and test.json, and gives the exit code and the document it answers with.
 func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int, M) {
-	verdict, _ := os.ReadFile(p("verdicts", r.rkey, r.sha+".json"))
 	deadline, results, code := now()+stepTimeoutS, map[string]M{}, exitOK
 	for _, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "created": now(), "class_a_sha256": sha256Hex(verdict), "deadline": deadline}
-		if err := writeJSON(p("jobs", id, "job.json"), job); err != nil {
-			results[ws.ID] = refuse("could not record the job: " + err.Error())
-			continue
-		}
-		runJob(id)
-		result := readJSON(p("jobs", id, "result.json"))
-		if result == nil {
-			result = refuse("the runner left no result")
-		}
+			"steps_digest": r.cfg.digest(), "deadline": deadline}
+		result := runWorkspace(job)
 		results[ws.ID] = result
 		if say {
 			fmt.Printf("workspace %s: %s\n", ws.ID, str(result, "status"))
@@ -349,10 +348,11 @@ func cmdRemote(args []string) int {
 	return runCI(a, "remote")
 }
 
-// cmdStageCI is `gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]` with no --to: Stages 1 to 4, here.
+// cmdCI is `gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]`: Stages 1 to 4, here.
 // --workspace narrows the local compile and tests; CI itself is dispatched for the whole commit.
-func cmdStageCI(a *parsed, args []string) int {
-	if len(a.pos) > 1 || len(a.val["timeout"]) > 0 {
+func cmdCI(args []string) int {
+	a, err := parseArgs(args, []string{"commit", "workspace"}, []string{"json", "detach"})
+	if err != nil || len(a.pos) > 1 {
 		eprint("usage: gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]")
 		return exitUsage
 	}

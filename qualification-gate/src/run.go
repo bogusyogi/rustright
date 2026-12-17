@@ -117,18 +117,14 @@ func refusalProblem(path string) string {
 	return ""
 }
 
-// A job runner observes its explicit gate cancel file. One-shot CI also observes interrupts.
-// Both stop the owned process tree, as do timeouts and normal command completion.
-var cancelFile string
+// A run told to stop (an interrupt, or `gate cancel`) ends the owned process tree, as do timeouts and normal command completion.
 var endOnStop bool
 
-func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
-
-// Persist the step owner and any compiler authority before executing workload code.
-type registerStep func(pid int) error
+// stepsFile, in a detached run, lists the steps it started (pid and start time) for endOrphans.
+var stepsFile string
 
 // For a signing step, execute the named program directly to bind its PID.
-func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart registerStep, args ...string) (int, float64, bool) {
+func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, args ...string) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
@@ -159,14 +155,17 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	c.Env = guarded.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
-	if err := tree.start(c, onStart); err != nil {
+	if err := tree.start(c); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		tree.close()
 		return 127, since(), false
 	}
+	if stepsFile != "" {
+		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid)))
+	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
-	finished, cancelled := true, false
+	finished := true
 	limit := time.After(time.Duration(timeoutS * float64(time.Second)))
 	asked := time.NewTicker(300 * time.Millisecond)
 	defer asked.Stop()
@@ -178,10 +177,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 			finished, waiting = false, false
 			fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap\n", int(timeoutS))
 		case <-asked.C:
-			if cancelAsked() {
-				finished, cancelled, waiting = false, true, false
-				fmt.Fprintf(out, "\nstopped: this job was cancelled by name (gate cancel)\n")
-			} else if endOnStop && stopping.Load() {
+			if endOnStop && stopping.Load() {
 				finished, waiting = false, false
 				fmt.Fprintf(out, "\nstopped: the gate was told to stop\n")
 			}
@@ -196,9 +192,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		}
 	}
 	tree.close()
-	if cancelled {
-		return 130, since(), false
-	}
 	if !finished {
 		return 124, since(), true
 	}
@@ -222,7 +215,7 @@ func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	c.Stdout = &out
 	tree := ownTree(c)
 	defer tree.close()
-	if err := tree.start(c, nil); err != nil {
+	if err := tree.start(c); err != nil {
 		return 0, "", false
 	}
 	done := make(chan error, 1)
@@ -240,7 +233,7 @@ wait:
 		case <-timer.C:
 			break wait
 		case <-poll.C:
-			if cancelAsked() || endOnStop && stopping.Load() {
+			if endOnStop && stopping.Load() {
 				break wait
 			}
 		}

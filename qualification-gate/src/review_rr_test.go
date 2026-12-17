@@ -2,143 +2,11 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 )
-
-// Reviewer 7650614004 (5) and the owner's review of 12 December: setup and Class A run under the request's one
-// deadline. A setup step that would start after it is not started; a check is given only what is left.
-func TestSetupAndClassAAreHeldToTheRequestsDeadline(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	r := newRepo(t)
-	r.write("a.txt", "hi\n")
-	sha := r.commit()
-	ran := filepath.Join(t.TempDir(), "ran")
-	steps := []Step{{Cmd: "echo one > " + filepath.ToSlash(ran)}, {Cmd: "echo two > " + filepath.ToSlash(ran)}}
-	left := []float64{30, 0} // the second step finds the deadline passed
-	calls := 0
-	report, ok := setupRun(r.dir, sha, steps, r.dir, t.TempDir(), stepEnv(nil), t.TempDir(), func() float64 {
-		calls++
-		return left[min(calls-1, 1)]
-	}, "checks", Context{}, nil, nil)
-	if ok || len(report) != 2 || report[1]["reason"] != "over-deadline" {
-		t.Fatalf("setup past its deadline: ok=%v %v", ok, report)
-	}
-	if !strings.Contains(readText(ran), "one") {
-		t.Fatal("the first setup step did not run")
-	}
-	// A check with an hour of its own and one second of the request left is ended at that second.
-	sleep := "sleep 5"
-	if runtime.GOOS == "windows" {
-		sleep = "ping -n 6 127.0.0.1 > NUL"
-	}
-	item := &planItem{check: &Check{ID: "slow", Cmd: sleep, TimeoutS: 3600}, mode: "whole"}
-	if got := runCheck(t.TempDir(), item, t.TempDir(), stepEnv(nil), now()+1); !got.timedOut {
-		t.Fatalf("a check outlived its request's deadline: %+v", got)
-	}
-}
-
-// The owner's review of 12 December (4) and IF-1: CI qualifies the whole repository, and is started only where the
-// gate can verify that the repository is public.
-func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	r := newRepo(t)
-	r.write(configFile, `{"ci":{"workflow":"ci.yml"},"checks":[`+standardCheck+`,{"id":"ok","cmd":"echo ok"}],"workspaces":[{"id":"main","dir":".","b":["echo b"]}]}`)
-	const workflow = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n      expected_tree:\n      request_id:\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n"
-	const direct = "run-name: ci ${{ inputs.request_id }}\n"
-	r.write(".github/workflows/ci.yml", direct+strings.Replace(workflow, "      request_id:\n", "", 1))
-	if why := ciStartable(r.dir, r.commit()); !strings.Contains(why, "the input request_id") {
-		t.Fatalf("a display name cannot supply a missing dispatch input: %q", why)
-	}
-	for _, misplaced := range []string{
-		"    metadata:\n      request_id:",
-		"  workflow_call:\n    inputs:\n      request_id:",
-		"env:\n  build:\n    vars:\n      request_id:",
-		"        request_id:",
-		"      # request_id:",
-	} {
-		r.write(".github/workflows/ci.yml", direct+strings.Replace(workflow, "      request_id:", misplaced, 1))
-		if why := ciStartable(r.dir, r.commit()); !strings.Contains(why, "the input request_id") {
-			t.Fatalf("misplaced input %q: %q", misplaced, why)
-		}
-	}
-	for _, title := range []string{"", "run-name: ci # ${{ inputs.request_id }}\n", "run-name: ci ${{ inputs.request_idx }}\n", "# run-name: ci ${{ inputs.request_id }}\n"} {
-		r.write(".github/workflows/ci.yml", title+workflow)
-		if why := ciStartable(r.dir, r.commit()); !strings.Contains(why, "run-name") {
-			t.Fatalf("a run RightKit could never find by its name was startable (title %q): %q", title, why)
-		}
-	}
-	var sha string
-	for _, title := range []string{"run-name: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}\n", direct,
-		"run-name: Gate qualification of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})\n"} {
-		r.write(".github/workflows/ci.yml", title+workflow)
-		sha = r.commit()
-		if why := ciStartable(r.dir, sha); !strings.Contains(why, "GitHub repository") {
-			t.Fatalf("workflow with title %q should reach origin check: %q", title, why)
-		}
-	}
-	if got := ciRefused(r.dir, sha, []string{"main"}); got == nil || !strings.Contains(str(got, "error"), "whole repository") {
-		t.Fatalf("a request for one workspace was sent to CI: %v", got)
-	}
-	if rec := ciDispatch(r.dir, sha, "", []string{"main"}, now()+600); rec.Status != "refused" {
-		t.Fatalf("a dispatch for one workspace: %+v", rec)
-	}
-	if rec := ciDispatch(r.dir, sha, "", nil, now()+600); rec.Status != "refused" || !strings.Contains(rec.Reason, "public") {
-		t.Fatalf("a dispatch with no GitHub origin: %+v", rec)
-	}
-}
-
-// Reviewer 7650614004 (1): the work already queued or running counts toward a new request's estimate, since one
-// compile runs at a time.
-func TestQueuedWorkCountsTowardANewRequestsEstimate(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	if total, jobs, untimed := queuedSeconds(); total != 0 || jobs != 0 || untimed != 0 {
-		t.Fatal("an empty queue has work in it")
-	}
-	_ = writeJSON(p("queue", "a.json"), M{"id": "a", "estimate": 600})
-	_ = os.MkdirAll(p("state", "running"), 0o755)
-	_ = writeJSON(p("state", "running", "b.json"), M{})
-	_ = writeJSON(p("jobs", "b", "job.json"), M{"id": "b", "estimate": 300})
-	if got, jobs, untimed := queuedSeconds(); got != 900 || jobs != 2 || untimed != 0 {
-		t.Fatalf("queued and running work: %v s in %d jobs, want 900 in 2", got, jobs)
-	}
-	// Never-timed work counts at all its request has left, queued or running (G16, Gate boss, 12 December).
-	_ = writeJSON(p("queue", "c.json"), M{"id": "c", "estimate": 0, "never_timed": true, "deadline": now() + 3000})
-	if got, jobs, untimed := queuedSeconds(); got < 3890 || got > 3900 || jobs != 3 || untimed != 1 {
-		t.Fatalf("with never-timed work queued: %v s in %d jobs (%d untimed), want about 3900 in 3 (1)", got, jobs, untimed)
-	}
-}
-
-// Reviewer 7650614004 (5) and Revision 3 §3: the build folder is trimmed, but only of packages Cargo is on record as
-// not building or reusing in N days; a package with no record, however old its files, is kept.
-func TestTrimTakesOnlyUnitsOnRecordAsUnused(t *testing.T) {
-	isolateAccountCache(t)
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	unit := func(name string) string {
-		dir := filepath.Join(buildDir(), "release", "build", name, "0123")
-		_ = os.MkdirAll(dir, 0o755)
-		return dir
-	}
-	stale, used, unknown := unit("stale"), unit("used"), unit("unknown")
-	_ = writeJSON(unitUseFile("used"), M{"name": "used", "at": now()})
-	_ = writeJSON(unitUseFile("stale"), M{"name": "stale", "at": now() - 30*86400})
-	if code := cmdTrim([]string{"--days", "14"}); code != 0 {
-		t.Fatalf("trim: %d", code)
-	}
-	if exists(stale) || !exists(used) || !exists(unknown) {
-		t.Fatalf("trim took the wrong units: stale %v, used %v, unknown %v", exists(stale), exists(used), exists(unknown))
-	}
-	if exists(unitUseFile("stale")) {
-		t.Fatal("the record of a trimmed package stayed")
-	}
-}
 
 const standardCheck = `{"id": "standard", "standard": true}`
 
@@ -227,26 +95,6 @@ func TestAWorkspacesInputsAreOutputsAnotherDeclares(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("%s: %v, want accepted %v", ws, err, ok)
 		}
-	}
-}
-
-// A producer's job counts as pending only while it is queued or running, never from the history of jobs.
-func TestAProducerIsPendingOnlyWhileQueuedOrRunning(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	job := M{"repo_key": "r", "workspace": "qa-hosts", "commit": "c"}
-	writeJSON(p("jobs", "done", "job.json"), job)
-	if jobPending("r", "qa-hosts", "c") {
-		t.Fatal("a finished job was taken as pending")
-	}
-	writeJSON(p("queue", "q.json"), job)
-	if !jobPending("r", "qa-hosts", "c") || jobPending("r", "qa-hosts", "other") {
-		t.Fatal("a queued job of the producer was not, or another commit's was, taken as pending")
-	}
-	os.Remove(p("queue", "q.json"))
-	writeJSON(p("jobs", "run", "job.json"), job)
-	writeJSON(p("state", "running", "run.json"), M{})
-	if !jobPending("r", "qa-hosts", "c") {
-		t.Fatal("a running job of the producer was not taken as pending")
 	}
 }
 

@@ -3,7 +3,6 @@
 package e2e_test
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,15 +29,11 @@ func TestStagesBuildAGoWorkspaceTakesNoCompileLock(t *testing.T) {
 			"tests":     []string{"go test -count=1 ."}}},
 	})
 	sha := b.commit("a Go workspace")
-	_, paths, _ := b.gate("paths", "--json")
-	var where map[string]string
-	if err := json.Unmarshal([]byte(paths), &where); err != nil {
+	laneLock := b.sharedDir("compile-lane.lock")
+	if err := os.MkdirAll(filepath.Dir(laneLock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(where["compile_lane_lock"]), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	lane, err := os.OpenFile(where["compile_lane_lock"], os.O_CREATE|os.O_RDWR, 0o644)
+	lane, err := os.OpenFile(laneLock, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}

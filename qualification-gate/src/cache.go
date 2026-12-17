@@ -76,21 +76,6 @@ func noteSeconds(kind, ident string, seconds float64) {
 	}
 }
 
-// stepSeconds is what a step is estimated at: the longest it has run, or its last pass if that is longer. With
-// ident empty, the longest any step of that stage has run on the machine.
-func stepSeconds(kind, ident string) (float64, bool) {
-	worst, ok := num(readJSON(p("cache", "times", digestOf([]string{strings.TrimSuffix(kind+"/"+ident, "/")})+".json")), "seconds")
-	if last, known := lastSeconds(kind, ident); known && ident != "" {
-		return max(worst, last), true
-	}
-	return worst, ok
-}
-
-// lastSeconds is how long the step took the last time it passed, whatever its inputs were then (G16 estimates).
-func lastSeconds(kind, ident string) (float64, bool) {
-	return num(readJSON(cacheSlot(kind, ident)), "seconds")
-}
-
 // whyMissed says why a step has no stored pass, by comparing it with the
 // last time the same step passed.
 func whyMissed(kind, ident, cmd string, inputs [][2]string, extra any) string {

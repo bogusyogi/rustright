@@ -13,22 +13,6 @@ import (
 	"time"
 )
 
-func askOrRun(req M, timeoutS int, local func() (M, int)) (M, int) {
-	if alive("gate") {
-		res, askCode := ask(req, timeoutS+30)
-		if askCode == exitTimeout {
-			return M{"status": "timeout", "error": either(str(res, "error") != "", str(res, "error"), "timed out waiting for gate service")}, exitTimeout
-		}
-		if askCode != exitDown {
-			if n, ok := num(res, "exit_code"); ok {
-				return res, int(n)
-			}
-			return res, either(str(res, "status") == "pass", exitOK, either(str(res, "status") == "timeout", exitTimeout, exitFailed))
-		}
-	}
-	return local()
-}
-
 func parseTimeoutFlag(raw, cmd string) (int, bool) {
 	if raw == "" {
 		return 300, true
@@ -70,10 +54,7 @@ func cmdFetch(args []string) int {
 		eprint("gate fetch: " + err.Error())
 		return exitUsage
 	}
-	req := M{"op": "fetch", "path": absPath, "commit": a.one("commit", ""), "workspaces": a.val["workspace"], "timeout": timeoutS}
-	reply, code := askOrRun(req, timeoutS, func() (M, int) {
-		return execFetch(absPath, a.one("commit", ""), a.val["workspace"], timeoutS)
-	})
+	reply, code := execFetch(absPath, a.one("commit", ""), a.val["workspace"], timeoutS)
 	return emitSubcmd("fetch", a, reply, code, printFetch)
 }
 
@@ -251,7 +232,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 	if left <= 0 {
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
 	}
-	code, secs, timedOut := runLogged(label, true, cwd, env, logPath, left, nil, argv...)
+	code, secs, timedOut := runLogged(label, true, cwd, env, logPath, left, argv...)
 	row := M{"workspace": ws.ID, "kind": kind, "seconds": round3(secs), "log": logPath}
 	if timedOut {
 		row["status"], row["tail"] = "timeout", logTail(logPath)
@@ -303,10 +284,7 @@ func cmdLock(args []string) int {
 		eprint("gate lock: " + err.Error())
 		return exitUsage
 	}
-	req := M{"op": "lock", "path": absPath, "workspaces": a.val["workspace"], "offline": a.flag["offline"], "timeout": timeoutS}
-	reply, code := askOrRun(req, timeoutS, func() (M, int) {
-		return execLock(absPath, a.val["workspace"], a.flag["offline"], timeoutS)
-	})
+	reply, code := execLock(absPath, a.val["workspace"], a.flag["offline"], timeoutS)
 	return emitSubcmd("lock", a, reply, code, printLock)
 }
 
@@ -387,7 +365,7 @@ func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bo
 		argv = append(argv, "--offline")
 	}
 	logPath := p("logs", "lock", rkey, runID, ws.ID+".log")
-	code, secs, timedOut := runLogged(label, true, filepath.Dir(manifest), base.with("GATE_WORKSPACE", ws.ID), logPath, left, nil, argv...)
+	code, secs, timedOut := runLogged(label, true, filepath.Dir(manifest), base.with("GATE_WORKSPACE", ws.ID), logPath, left, argv...)
 	relLock, _ := filepath.Rel(repo, lockFile)
 	row := M{"workspace": ws.ID, "kind": kind, "lockfile": filepath.ToSlash(relLock), "changed": fileDigest(lockFile) != before, "seconds": round3(secs), "log": logPath}
 	if timedOut {

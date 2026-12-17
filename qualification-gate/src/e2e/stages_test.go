@@ -62,7 +62,7 @@ func checkRows(doc map[string]any) map[string]map[string]any {
 	return rows
 }
 
-// Stage 1 leaves snapshot.json and preflight.json under Legion's key, and today's verdict file beside them; no
+// Stage 1 leaves snapshot.json and preflight.json under Legion's key; no
 // service is running.
 func TestStagesPreflightWritesTheStageFiles(t *testing.T) {
 	b := newBox(t)
@@ -92,8 +92,8 @@ func TestStagesPreflightWritesTheStageFiles(t *testing.T) {
 		snap["repo_key"] != stageKey(t, b) || snap["recorded_at"] == "" {
 		t.Fatalf("snapshot.json: %v", snap)
 	}
-	if verdict := readResult(t, filepath.Join(b.home, "verdicts", stageKey(t, b)), sha); verdict["status"] != "pass" || verdict["commit"] != sha {
-		t.Fatalf("today's verdict file: %v", verdict)
+	if _, err := os.Stat(filepath.Join(b.home, "verdicts")); err == nil {
+		t.Fatalf("the compatibility verdict was written")
 	}
 	if _, err := os.Stat(filepath.Join(b.home, "state", "gate.alive")); err == nil {
 		t.Fatalf("a service was started")
@@ -171,8 +171,8 @@ func TestStagesPreflightDryRunPrintsThePlanAndMakesNoHome(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("dry run: %d", code)
 	}
-	if _, inspected, _ := b.gate("_inspect", "--steps"); plan != inspected || !strings.Contains(plan, `"id": "one"`) {
-		t.Fatalf("the dry run is not the inspected plan:\n%s\n%s", plan, inspected)
+	if !strings.Contains(plan, `"id": "one"`) || !strings.Contains(plan, `"steps_from": "commit: gate.json"`) {
+		t.Fatalf("the dry run is not the plan of the commit:\n%s", plan)
 	}
 	if _, err := os.Stat(b.home); err == nil {
 		t.Fatalf("a dry run made the gate home")

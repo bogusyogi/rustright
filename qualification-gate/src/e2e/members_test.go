@@ -80,12 +80,7 @@ func buildIn(t *testing.T, b *envBox, dir string) {
 
 func memberOf(t *testing.T, b *envBox, name string) map[string]any {
 	t.Helper()
-	var paths map[string]string
-	_, out, _ := b.gate("paths", "--json")
-	if err := json.Unmarshal([]byte(out), &paths); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(paths["members_file"])
+	raw, err := os.ReadFile(b.sharedDir("members.json"))
 	if err != nil {
 		t.Fatalf("no members file: %v", err)
 	}

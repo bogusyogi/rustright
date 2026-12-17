@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,8 +22,7 @@ import (
 // Requests, jobs and replies share the same JSON object representation.
 type M = map[string]any
 
-var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
-	"artifacts", "logs", "state", filepath.Join("state", "testing"), filepath.Join("state", "running")}
+var subdirs = []string{"jobs", "cache", "builds", "artifacts", "logs", "state"}
 
 func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
@@ -258,22 +256,6 @@ func jobsFor(share float64, cores int) int {
 
 func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 
-// memoryFloor is the share of the machine's memory that must be free before
-// a job is started beside tests that are running.
-const memoryFloor = 0.20
-
-// memoryNow is (total, free) memory in MB, as the broker reads it; a test sets it.
-var memoryNow = memoryMB
-
-// unknownNeed is the share of the machine's memory a workspace never measured is taken to need: a quarter, or
-// GATE_UNKNOWN_MEMORY_SHARE (the tests' workspaces are tiny and are about other things).
-func unknownNeed() float64 {
-	if v, err := strconv.ParseFloat(os.Getenv("GATE_UNKNOWN_MEMORY_SHARE"), 64); err == nil && v > 0 && v <= 1 {
-		return v
-	}
-	return 0.25
-}
-
 // Reserve 5 GB by default to protect Cargo from partial writes (Dell review 1.6).
 func diskShort() string {
 	floor := 5120.0
@@ -284,17 +266,6 @@ func diskShort() string {
 		return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space, or run gate trim", free, home(), floor)
 	}
 	return ""
-}
-
-func memoryFile(rkey, ws string) string { return p("state", "memory", rkey, ws+".json") }
-
-// memoryNeed is the most memory a workspace's job has been seen to add to what was in use when it started; a
-// workspace never measured is taken to need a quarter of the machine (the Dell review, 1.6).
-func memoryNeed(rkey, ws string, total float64) float64 {
-	if grew, ok := num(readJSON(memoryFile(rkey, ws)), "grew_mb"); ok {
-		return grew
-	}
-	return unknownNeed() * total
 }
 
 // used marks what a request relied on as used today: gate trim goes by the last use.
@@ -309,13 +280,6 @@ func used(paths ...string) bool {
 // Cargo shares it among its own compiles. No reading lowers, delays or fails a build.
 func cargoBudget() M {
 	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow()}
-}
-
-// alive: is that service running? It holds its OS lock for as long as it lives, however
-// busy it is. The .alive file it writes when it starts says only that it started.
-func alive(name string) bool {
-	lock := p("state", name+".lock")
-	return exists(lock) && lockHeld(lock)
 }
 
 // -- small helpers for JSON objects -------------------------------------------
@@ -353,8 +317,6 @@ func truthy(v any) bool {
 	return true
 }
 
-func copyMap(m M) M { return maps.Clone(m) }
-
 // A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's
 // /var, a link to /private/var, and a Windows short name, a compile into a folder not yet made was taken for one
 // outside the gate's target folder).
@@ -371,5 +333,3 @@ func realPath(path string) string {
 	}
 	return abs
 }
-
-func unitUseFile(name string) string { return sharedPath("unit-use", digestOf([]string{name})+".json") }

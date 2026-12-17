@@ -471,20 +471,21 @@ func (b *envBox) commit(msg string) string {
 	return b.git("rev-parse", "HEAD")
 }
 
-// Query the engine once instead of treating GATE_HOME as the machine cache root.
-func (b *envBox) buildDir() string {
-	b.t.Helper()
-	if b.buildDirectory != "" {
-		return b.buildDirectory
+// sharedDir is a path in the account's shared folder, where the gate keeps the compile lane, the shared build folder and the
+// member registry: os.UserCacheDir of the box's own environment, then "RustRight".
+func (b *envBox) sharedDir(parts ...string) string {
+	root := b.env["XDG_CACHE_HOME"]
+	switch runtime.GOOS {
+	case "darwin":
+		root = filepath.Join(b.env["HOME"], "Library", "Caches")
+	case "windows":
+		root = b.env["LOCALAPPDATA"]
 	}
-	code, out, err := b.gate("paths", "--json")
-	var layout map[string]string
-	if code != 0 || json.Unmarshal([]byte(out), &layout) != nil || !filepath.IsAbs(layout["build_dir"]) {
-		b.t.Fatalf("gate paths did not name its shared intermediate directory: %d %s %s", code, out, err)
-	}
-	b.buildDirectory = layout["build_dir"]
-	return b.buildDirectory
+	return filepath.Join(append([]string{root, "RustRight"}, parts...)...)
 }
+
+// The shared Cargo build folder: one for the account, never GATE_HOME.
+func (b *envBox) buildDir() string { return b.sharedDir("cargo-build") }
 
 func (b *envBox) gate(args ...string) (int, string, string) {
 	return b.gateIn(b.repo, args...)

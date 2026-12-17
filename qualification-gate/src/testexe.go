@@ -244,7 +244,7 @@ func appendLog(path, text string) {
 
 // keepTestExes is what the build step does once Cargo has built the tests: keep the executables, and run the
 // library's doctests while the compile lane is still held. It returns why the step must fail, or "".
-func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64, onStart registerStep) string {
+func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
 	exes, lib, err := readNoRunLog(logPath, cwd)
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
@@ -265,7 +265,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		return ""
 	}
 	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc"), c.sel...), " ")
-	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left(), onStart); code != 0 {
+	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 {
 		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
 	}
 	return ""
@@ -274,7 +274,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 // runTestExes runs a test step as Stage 3: each executable its `cargo test` would run, with the package's folder as
 // the working directory and Cargo's variables set, and neither Cargo nor rustc on PATH. handled is false when no
 // build step of the same selection kept its executables, and the step then runs as written.
-func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64, onStart registerStep) (code int, seconds float64, timedOut, handled bool) {
+func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64) (code int, seconds float64, timedOut, handled bool) {
 	c, ok := parseCargoTest(cmd)
 	if !ok || c.noRun {
 		return 0, 0, false, false
@@ -308,7 +308,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		exeEnv = withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir)
 		exeEnv = withPath(exeEnv, "PATH", noCargoDir())
 		left := timeoutS - time.Since(started).Seconds()
-		c2, _, out := runLogged(strings.Join(args, " "), false, dir, exeEnv, logPath, left, onStart, args...)
+		c2, _, out := runLogged(strings.Join(args, " "), false, dir, exeEnv, logPath, left, args...)
 		if c2 != 0 {
 			code = either(out, 124, 101)
 			if out || !c.fail {
