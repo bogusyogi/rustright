@@ -123,3 +123,43 @@ func TestVersionJSONAndInstallBin(t *testing.T) {
 		t.Fatalf("installed binary missing or empty at %s: %v", dst, err)
 	}
 }
+
+func TestGoWorkspaceResolvesCachedGoToolchainAndDoctorAgrees(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub test")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	bin, modCache := t.TempDir(), t.TempDir()
+	writeStub := func(path, ver string) {
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		body := "#!/bin/sh\nif [ \"$1\" = \"env\" ] && [ \"$2\" = \"GOMODCACHE\" ]; then echo '" + modCache + "'; exit 0; fi\nif [ \"$1\" = \"env\" ]; then echo '" + ver + "'; exit 0; fi\necho 'go version " + ver + "'\n"
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeStub(filepath.Join(bin, "go"), "go1.26.4")
+	cachedGo := filepath.Join(modCache, "golang.org", "toolchain@v0.0.1-go1.27.5."+runtime.GOOS+"-"+runtime.GOARCH, "bin", "go")
+	writeStub(cachedGo, "go1.27.5")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := newRepo(t)
+	r.write("go.mod", "module example.com/m\ngo 1.27.5\n")
+	sha := r.commit()
+	cfg := &Config{repo: r.dir, sha: sha, Workspaces: []Workspace{{ID: "go", Dir: ".", Kind: "go", Toolchain: "go1.27.5"}}}
+	if err := cfg.checkContext(true, "build", nil); err != nil {
+		t.Fatalf("doctor/checkContext rejected cached go1.27.5: %v", err)
+	}
+	env := stepEnv(nil)
+	goBin, why := fetchGoBin("go1.27.5", env, now()+15)
+	if why != "" || goBin != cachedGo {
+		t.Fatalf("fetchGoBin = (%q, %q), want (%q, \"\")", goBin, why, cachedGo)
+	}
+	env["PATH"] = filepath.Dir(goBin) + string(os.PathListSeparator) + env["PATH"]
+	if why := goReady(&cfg.Workspaces[0], r.dir, env, 15); why != "" {
+		t.Fatalf("goReady rejected cached go1.27.5: %s", why)
+	}
+	missing := &Config{repo: r.dir, sha: sha, Workspaces: []Workspace{{ID: "go", Dir: ".", Kind: "go", Toolchain: "go1.99.9"}}}
+	if err := missing.checkContext(true, "build", nil); err == nil {
+		t.Fatal("doctor/checkContext accepted missing go1.99.9")
+	}
+}
