@@ -1095,10 +1095,13 @@ func cmdVerdictPath(args []string) int {
 // running anything: the step list in force, its id, and whether Class A has
 // passed. For the owner and for tests.
 func cmdInspect(args []string) int {
-	a, err := parseArgs(args, []string{"commit"}, nil)
+	a, err := parseArgs(args, []string{"commit"}, []string{"steps", "no-floor"})
 	if err != nil {
-		eprint("usage: gate _inspect [path] [--commit SHA]")
+		eprint("usage: gate _inspect [--steps] [path] [--commit SHA]")
 		return exitUsage
+	}
+	if a.flag["steps"] {
+		return inspectSteps(a)
 	}
 	ensureHome()
 	repo, err := repoFromArgs(a.pos)
@@ -1122,6 +1125,51 @@ func cmdInspect(args []string) int {
 		out["steps_from"], out["steps_digest"], out["class_a_passed"] = source, cfg.digest(), classAPassed(repo, sha, cfg)
 	}
 	printJSON(out)
+	return exitOK
+}
+
+// inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for
+// the same commit. It reads the commit only: no service, no gate home and no floor.json, whose standard command is
+// this machine's and so is left out (the standard check is listed with an empty cmd).
+func inspectSteps(a *parsed) int {
+	repo, err := repoFromArgs(a.pos)
+	if err != nil {
+		eprint(fmt.Sprintf("not a git repository: %v", err))
+		return exitUsage
+	}
+	sha, err := headOf(repo)
+	if rev := a.one("commit", ""); err == nil && rev != "" {
+		sha, err = resolveRev(repo, rev)
+	}
+	if err != nil {
+		eprint(fmt.Sprintf("no such commit: %v", err))
+		return exitUsage
+	}
+	cfg, source, err := resolveConfigFloor(repo, sha, false)
+	if err != nil {
+		printJSON(M{"commit": sha, "error": err.Error()})
+		return exitOK
+	}
+	list := func(in []string) []string { return append([]string{}, in...) }
+	checks, workspaces := []M{}, []M{}
+	for _, c := range cfg.Checks {
+		checks = append(checks, M{"id": c.ID, "kind": c.Kind, "dir": c.Dir, "cmd": c.Cmd, "reads": list(c.Reads), "standard": c.Standard})
+	}
+	for _, w := range cfg.Workspaces {
+		ws := M{"id": w.ID, "kind": w.Kind, "dir": w.Dir, "reads": list(w.Reads)}
+		outputs := []string{}
+		for _, class := range []string{"setup", "b", "build", "test", "package"} {
+			steps := []M{}
+			for _, s := range w.steps(class) {
+				steps = append(steps, M{"cmd": s.Cmd, "reads": list(s.Reads), "outputs": list(s.Outputs)})
+				outputs = append(outputs, s.Outputs...)
+			}
+			ws[either(class == "test", "tests", class)] = steps
+		}
+		ws["outputs"] = outputs
+		workspaces = append(workspaces, ws)
+	}
+	printJSON(M{"commit": sha, "steps_from": source, "checks": checks, "workspaces": workspaces})
 	return exitOK
 }
 
