@@ -4,14 +4,12 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -30,49 +28,7 @@ func ownTree(c *exec.Cmd) *procTree {
 	return &procTree{}
 }
 
-// Start a new session behind a private pipe. Exec preserves the recorded PID,
-// start time and process group. A dead parent closes the pipe without release.
-func (t *procTree) start(c *exec.Cmd, register registerStep) error {
-	if register == nil || c.Err != nil {
-		return c.Start()
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer reader.Close()
-	defer writer.Close()
-	c.ExtraFiles = []*os.File{reader}
-	c.Path, c.Args = self, append([]string{"gate:await-owner", c.Path}, c.Args...)
-	if err := c.Start(); err != nil {
-		return err
-	}
-	if err = register(c.Process.Pid); err == nil {
-		_, err = writer.Write([]byte{1})
-	}
-	if err != nil {
-		writer.Close()
-		_ = c.Wait()
-	}
-	return err
-}
-
-func init() {
-	if os.Args[0] == "gate:await-owner" && len(os.Args) >= 3 {
-		reader := os.NewFile(3, "step start")
-		var token [1]byte
-		if _, err := reader.Read(token[:]); err != nil || token[0] != 1 {
-			os.Exit(127)
-		}
-		reader.Close()
-		fmt.Fprintln(os.Stderr, syscall.Exec(os.Args[1], os.Args[2:], os.Environ()))
-		os.Exit(127)
-	}
-}
+func (t *procTree) start(c *exec.Cmd) error { return c.Start() }
 
 // The executable name in a Linux stat entry can contain spaces and parentheses.
 func procStat(pid int) (string, []string) {
@@ -83,32 +39,6 @@ func procStat(pid int) (string, []string) {
 	}
 	return "", nil
 }
-
-// Stand-ins on macOS take one ps snapshot per invocation, not one per ancestor.
-func procOf(pid int) (int, string) {
-	if name, fields := procStat(pid); len(fields) > 1 {
-		ppid, _ := strconv.Atoi(fields[1])
-		return ppid, name
-	}
-	row := psTable()[pid]
-	n, _ := strconv.Atoi(row[0])
-	return n, row[1]
-}
-
-var psTable = sync.OnceValue(func() map[int][2]string {
-	out, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,comm=").Output()
-	table := map[int][2]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) >= 3 {
-			pid, _ := strconv.Atoi(f[0])
-			table[pid] = [2]string{f[1], strings.Join(f[2:], " ")}
-		}
-	}
-	return table
-})
-
-// A process can only join a group in its own session.
-func inSession(root int) bool { return root > 1 && syscall.Getpgrp() == root }
 
 // Bind process numbers to their start times. An unknown start is zero.
 func started(pid int) int64 {
@@ -183,19 +113,7 @@ func (t *procTree) endAll(c *exec.Cmd, finished bool) {
 
 func (t *procTree) close() {}
 
-func ownsTrees() bool       { return true }
-func ownershipMode() string { return "process group" }
-
-func leaderGone(pid int) bool { return syscall.Kill(pid, 0) == syscall.ESRCH }
-func groupAlive(pid int) bool { return pid > 1 && syscall.Kill(-pid, 0) == nil }
-
-func bootID() string {
-	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
-		return strings.TrimSpace(string(raw))
-	}
-	out, _ := exec.Command("sysctl", "-n", "kern.boottime").Output()
-	return strings.TrimSpace(string(out))
-}
+func ownsTrees() bool { return true }
 
 // Retain the display time but bind Linux ownership to start ticks since boot.
 // Even a missing process listing or a clock change must not alter that identity.
@@ -219,6 +137,19 @@ func endGroup(pid int) {
 	if pid > 1 {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
+}
+
+// stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself.
+func stopRun(pid int) { _ = syscall.Kill(pid, syscall.SIGTERM) }
+
+// killRun ends a detached run's process, the steps it owns in sessions of their own, and what those started.
+func killRun(pid int) {
+	for owned := range detached(pid) {
+		if p, err := os.FindProcess(owned); err == nil {
+			_ = p.Kill()
+		}
+	}
+	endGroup(pid)
 }
 
 func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {

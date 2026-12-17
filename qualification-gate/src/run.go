@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,7 +24,7 @@ var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LAN
 var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
 	"CARGO_MAKEFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTDOC RUSTC_BOOTSTRAP " +
 	"GOCACHE GOMODCACHE GOFLAGS GOTOOLCHAIN GOENV " +
-	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_LEASE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_REFUSAL_WITNESS GATE_EXECUTABLE"))
+	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_TRIPWIRE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_EXECUTABLE"))
 
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
@@ -61,9 +62,9 @@ func stepEnv(declared []string) Env {
 	if !keep["RUSTUP_AUTO_INSTALL"] {
 		env["RUSTUP_AUTO_INSTALL"] = "0"
 	}
-	for name, value := range env {
-		if strings.EqualFold(name, "PATH") && isDir(nativeDir()) {
-			env[name] = nativeDir() + string(os.PathListSeparator) + value // the native stand-ins come first
+	for name, value := range env { // an earlier gate's shims (<home>/bin/native) refuse compiles: no step finds them
+		if strings.EqualFold(name, "PATH") {
+			env[name] = strings.Join(slices.DeleteFunc(filepath.SplitList(value), func(dir string) bool { return strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") }), string(os.PathListSeparator))
 		}
 	}
 	return env
@@ -86,48 +87,14 @@ func (e Env) list() []string {
 	return out
 }
 
-// refusalWitness binds refusals to this command, not to a shared log. The
-// file starts empty and is checked only after the owned process tree ends.
-func refusalWitness(env Env) (Env, string, error) {
-	dir := p("state", "refusals")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, "", err
-	}
-	f, err := os.CreateTemp(dir, "step-")
-	if err != nil {
-		return nil, "", err
-	}
-	path := f.Name()
-	if err := f.Close(); err != nil {
-		remove(path)
-		return nil, "", err
-	}
-	return env.with("GATE_REFUSAL_WITNESS", path), path, nil
-}
-
-func refusalProblem(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "compiler refusal witness unavailable: " + err.Error()
-	}
-	if len(b) != 0 {
-		return "compiler admission refused during this step: " + strings.TrimSpace(string(b))
-	}
-	return ""
-}
-
-// A job runner observes its explicit gate cancel file. One-shot CI also observes interrupts.
-// Both stop the owned process tree, as do timeouts and normal command completion.
-var cancelFile string
+// A run told to stop (an interrupt, or `gate cancel`) ends the owned process tree, as do timeouts and normal command completion.
 var endOnStop bool
 
-func cancelAsked() bool { return cancelFile != "" && exists(cancelFile) }
-
-// Persist the step owner and any compiler authority before executing workload code.
-type registerStep func(pid int) error
+// stepsFile, in a detached run, lists the steps it started (pid and start time) for endOrphans.
+var stepsFile string
 
 // For a signing step, execute the named program directly to bind its PID.
-func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, onStart registerStep, args ...string) (int, float64, bool) {
+func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, args ...string) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
@@ -137,13 +104,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	defer out.Close()
 	fmt.Fprintf(out, "$ %s\n", cmd)
-	guarded, witness, err := refusalWitness(env)
-	if err != nil {
-		fmt.Fprintln(out, err)
-		return 127, since(), false
-	}
-	defer remove(witness)
-	defer os.RemoveAll(witness + ".node")
 	c := shellCommand(cmd)
 	if len(args) > 0 {
 		c = exec.Command(args[0], args[1:]...)
@@ -156,17 +116,20 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		quiet(c)
 	}
 	c.Dir = cwd
-	c.Env = guarded.list()
+	c.Env = env.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
-	if err := tree.start(c, onStart); err != nil {
+	if err := tree.start(c); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		tree.close()
 		return 127, since(), false
 	}
+	if stepsFile != "" {
+		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid)))
+	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
-	finished, cancelled := true, false
+	finished := true
 	limit := time.After(time.Duration(timeoutS * float64(time.Second)))
 	asked := time.NewTicker(300 * time.Millisecond)
 	defer asked.Stop()
@@ -178,10 +141,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 			finished, waiting = false, false
 			fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap\n", int(timeoutS))
 		case <-asked.C:
-			if cancelAsked() {
-				finished, cancelled, waiting = false, true, false
-				fmt.Fprintf(out, "\nstopped: this job was cancelled by name (gate cancel)\n")
-			} else if endOnStop && stopping.Load() {
+			if endOnStop && stopping.Load() {
 				finished, waiting = false, false
 				fmt.Fprintf(out, "\nstopped: the gate was told to stop\n")
 			}
@@ -196,9 +156,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		}
 	}
 	tree.close()
-	if cancelled {
-		return 130, since(), false
-	}
 	if !finished {
 		return 124, since(), true
 	}
@@ -209,14 +166,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	if code < 0 {
 		code = 1 // ended by a signal
 	}
-	if why := refusalProblem(witness); why != "" {
-		fmt.Fprintln(out, why)
-		return 1, since(), false
-	}
-	if lane := env["GATE_LANE"]; code == 0 && (lane == "check" || lane == "test") && !nodeTestsCompleted(cmd, witness+".node") {
-		fmt.Fprintln(out, "gate: required Node tests skipped, missing, empty or incomplete (command exit 0)")
-		return 1, since(), false
-	}
 	return code, since(), false
 }
 
@@ -226,7 +175,7 @@ func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	c.Stdout = &out
 	tree := ownTree(c)
 	defer tree.close()
-	if err := tree.start(c, nil); err != nil {
+	if err := tree.start(c); err != nil {
 		return 0, "", false
 	}
 	done := make(chan error, 1)
@@ -244,7 +193,7 @@ wait:
 		case <-timer.C:
 			break wait
 		case <-poll.C:
-			if cancelAsked() || endOnStop && stopping.Load() {
+			if endOnStop && stopping.Load() {
 				break wait
 			}
 		}

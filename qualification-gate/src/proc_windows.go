@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -43,9 +44,6 @@ var processTable = sync.OnceValue(func() map[int]processRow {
 	}
 	return table
 })
-
-// inSession: Windows has no sessions of this kind; the walk up the tree answers.
-func inSession(int) bool { return false }
 
 // Discard a reused parent PID.
 func olderParent(parent, pid int) int {
@@ -165,7 +163,7 @@ func ownTree(c *exec.Cmd) *procTree {
 }
 
 // Assign the still-suspended step to its job before any child can start.
-func (t *procTree) start(c *exec.Cmd, register registerStep) error {
+func (t *procTree) start(c *exec.Cmd) error {
 	if err := c.Start(); err != nil {
 		return err
 	}
@@ -174,10 +172,7 @@ func (t *procTree) start(c *exec.Cmd, register registerStep) error {
 	if err == nil {
 		ok, _, _ := assignJob.Call(t.job, uintptr(h))
 		status := uintptr(1)
-		if ok != 0 && register != nil {
-			err = register(c.Process.Pid)
-		}
-		if ok != 0 && err == nil {
+		if ok != 0 {
 			status, _, _ = resumeProc.Call(uintptr(h))
 		}
 		_ = syscall.CloseHandle(h)
@@ -212,16 +207,17 @@ func ownsTrees() bool {
 	return ok
 }
 
-func ownershipMode() string {
-	return either(ownsTrees(), "job object", "none: no job object, so jobs are refused")
-}
-
-// The kernel cleans up after a killed runner.
-func leaderGone(pid int) bool    { return false }
-func groupAlive(pid int) bool    { return false }
 func endGroup(pid int)           {}
-func bootID() string             { return "" } // nothing is ended by number here
 func leaderStart(pid int) string { return "" }
+
+// stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
+func stopRun(pid int) { killRun(pid) }
+
+func killRun(pid int) {
+	c := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+	quiet(c)
+	_, _, _ = capture(c, 30*time.Second)
+}
 
 func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	start := func(flags uint32) (*exec.Cmd, error) {

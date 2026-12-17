@@ -13,7 +13,7 @@ import (
 func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
-		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)), true)
+		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)))
 		if err == nil {
 			found[rel] = digestOf(files)
 		}
@@ -100,7 +100,7 @@ func setupKeys(repo, sha string, steps []Step, ownerID string, ctx Context) ([]s
 
 // setupRun returns (report, ok). It stops at the first failing step.
 func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, logDir string,
-	capS func() float64, ownerID string, ctx Context, onStart registerStep, verifyCopy func() string) ([]M, bool) {
+	capS func() float64, ownerID string, ctx Context, verifyCopy func() string) ([]M, bool) {
 	report := []M{}
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	reads, _ := setupKeys(repo, sha, steps, ownerID, Context{})
@@ -126,7 +126,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
 		before := untracked(cwd)
-		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit, onStart)
+		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit)
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		problem := ""
 		if code == 0 {

@@ -182,7 +182,30 @@ func TestScopeSize(t *testing.T) {
 	// one reader for the gate and gate-standard, discovery.go's two-process git reader, bin-only/features/Tauri member discovery).
 	// 17 December 2026, approved by Adrian: `gate fetch` + `gate lock` (fetch.go + service.go routing) download locked
 	// Cargo/Go deps and refresh stale Cargo.lock files in the gate service's cache environment without compiling.
-	const limit = 13000
+	// 17 December 2026, v0.6 migration S1: `_inspect --steps` (the golden step list the migration is checked
+	// against) and the fetch and lock verbs took the last of 13,000. 13,060 until S8 onward takes lines out.
+	// 13,400 since v0.6 migration S8: the standard's rules were a second program this count left out (2,086 lines
+	// of it); the rules kept are now 440 lines of the gate (standard.go), and the floor went (13,369). S9 to S15
+	// take lines out, and S15 sets the limit to what is left. 13,800 while S9 adds testexe.go (330 lines) before S10, S11,
+	// S13 to S15 delete.
+	// 11,319 since v0.6 migration S15: the gate is 11,219 lines after S8 to S15 took out the second standard program,
+	// the compile leases and stand-ins, the host-library, target-evidence and Blueprint paths, the command policy, Go QA
+	// and the audit, and the limit is that count plus 100 (Adrian, Wave 1).
+	// 12,015 since v0.6 migration S20: the gate is 11,915 lines. stages.go (`gate preflight`, `gate build`, `gate remote` and
+	// `gate ci`: Stages 1 to 4 in one process), members.go (the member registry, which took out the local-identity guard
+	// and its dep-info sweep) and detach.go (`--detach`, runs for `gate wait`, `status` and `cancel`) are the synchronous
+	// stages that replace the daemons in S27; the limit stays the gate's size plus 100 and is reset by what S27 deletes.
+	// 17 December 2026, v0.6 migration S27: service.go, the broker's queue, runner and settle, the request files, `gate run`,
+	// `serve`, `broker`, `trim`, `paths`, `verdict-path`, `selfcheck`, `_inspect`, `_runner`, the compatibility verdict and
+	// internal/sourcecheck and selfcheck are gone (9222 lines); the limit is that count plus 50.
+	// v0.6 migration S28: the step list is decoded into typed structs (unknown top-level keys are still refused), and
+	// the preflight runner lost its fnmatch clone, per-file checks and batches, slot semaphore and "why" records (8776 lines).
+	// v0.6 migration S29: capacity is 80% of the cores (every core on a hosted Linux runner) and the disk floor; the mem_*.go
+	// files, memory prediction and sampling, GATE_CORE_SHARE, GATE_UNKNOWN_MEMORY_SHARE and the refusal witness files are gone
+	// (8493 lines).
+	// D3.2: workflowBound and its 60-minute critical-path refusal are gone; the gate watches a started run to its end
+	// (8301 lines; the limit is that count plus 80).
+	const limit = 8381
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -212,20 +235,22 @@ func TestScopeCommands(t *testing.T) {
 	// "enrol" and "verify-receipt" added on 6 December 2026, approved by Adrian
 	// with signed receipts: the owner's enrolment of a machine, and the
 	// offline check of a receipt.
-	// "authorize" added the same day, approved with caller-bound authority
-	// (RR-3): a step's process asks whether it may compile or sign.
+	// "authorize" (RR-3) went with the compile leases in the v0.6 migration, S10.
 	// "trim" added on 7 December 2026, approved by Adrian with RR-8 (DECISIONS.md G5): a way to
 	// trim the gate's home.
 	// "stored" added on 12 December 2026, asked for by Adrian for release (E2): what the gate keeps of a commit's
 	// outputs and their recorded SHA-256, read only.
 	// "paths" recorded on 14 December 2026, NOT yet approved by Adrian: the candidate (f2d2868) added it without an
 	// entry here, so this test failed on every machine. It prints where this gate keeps its home and the account's
-	// shared folders, read only; the e2e, lab and testkit harnesses and RightKit's toolchain and CI-only journeys
+	// shared folders, read only; the e2e harness and RightKit's toolchain and CI-only journeys
 	// ask it. His to accept or refuse when the candidate is merged; refusing it means taking the command out.
 	// "fetch" and "lock" added on 17 December 2026, approved by Adrian: populate local Cargo/Go caches and refresh
 	// stale Cargo.lock files through the gate service without compiling.
-	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "run", "selfcheck", "serve",
-		"standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
+	// "standard" added on 17 December 2026 (v0.6 migration S8): the app standard's rules, which were the second
+	// program gate-standard, run in the gate itself.
+	// v0.6 migration S27: the verbs are the four routes, the lifecycle of a detached run, `stored`, `standard`, the
+	// workspace utilities (`fetch`, `lock`, `doctor`, `standin`) and `version`. `_detached` is how --detach starts a run.
+	want := []string{"_detached", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
@@ -235,13 +260,12 @@ func TestScopeSettings(t *testing.T) {
 	got := found(`"(GATE_[A-Z_]+)"`, sourceFiles(t))
 	want := []string{
 		// read by the services
-		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB", "GATE_UNKNOWN_MEMORY_SHARE",
+		"GATE_HOME", "GATE_DISK_FLOOR_MB",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_LEASE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_WORKSPACE",
+		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
-		"GATE_BUILD_DIR",
-		// GATE_SOURCE_REPO since 13 December (Gate boss): the source repository, given to the standard check alone
-		"GATE_SOURCE_REPO"}
+		"GATE_BUILD_DIR"}
+	// GATE_SOURCE_REPO, given to the pinned standard check alone, went with that program (v0.6 migration S8).
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
@@ -278,26 +302,15 @@ func TestScopeOnlyTheTimeCapStopsAStep(t *testing.T) {
 	for what, pair := range map[string][2]int{
 		// runLogged and capture, after a command has exited or hit its cap
 		"run.go calls tree.endAll": {count("run.go", "tree.endAll("), 2},
-		// the broker, for what a dead runner left behind: once for its
-		// build step, once for its test step
-		"broker.go calls endGroup": {count("broker.go", "endGroup("), 2},
 		// capture uses tree.endAll instead of raw Process.Kill so grandchildren die too
 		"run.go kills a process": {count("run.go", "Process.Kill()"), 0},
-		// the cancel file is looked for in one place, and honoured in one
-		// A second place recorded on 14 December 2026, NOT yet approved by Adrian: the candidate (f2d2868) made
-		// capture ask too, so that gate cancel or a stop ends a tool question that runs long (a rustup install),
-		// and left this count at 1. His to accept or refuse when the candidate is merged.
-		"run.go asks whether the job was cancelled": {count("run.go", "if cancelAsked()"), 2},
-		// and once more by a job waiting for the compile lane (Revision 3), before any step of it has started
-		"broker.go asks whether the job was cancelled": {count("broker.go", "cancelAsked()"), 2},
-		"the cancel file is named in one place":        {count("broker.go", "cancelFile = ") + count("classa.go", "cancelFile") + count("service.go", "cancelFile") + count("setup.go", "cancelFile"), 1},
 	} {
 		if pair[0] != pair[1] {
 			t.Errorf("%s: %d places, expected %d", what, pair[0], pair[1])
 		}
 	}
 	for name, text := range files {
-		if name == "proc_unix.go" || name == "proc_windows.go" || name == "run.go" || name == "broker.go" {
+		if name == "proc_unix.go" || name == "proc_windows.go" || name == "run.go" || name == "detach.go" {
 			continue
 		}
 		for _, needle := range []string{"endGroup(", "endAll(", "Process.Kill", "syscall.Kill", "taskkill", "os.Exit(1)"} {

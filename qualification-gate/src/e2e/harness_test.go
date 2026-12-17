@@ -2,10 +2,7 @@ package e2e_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -31,6 +27,14 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		exeExt = ".exe"
 	}
+	// The machine's live gate keeps shims in <home>/bin/native: no journey may run them, so Cargo and rustc come from rustup.
+	var kept []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.ToSlash(dir) != "" && !strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") {
+			kept = append(kept, dir)
+		}
+	}
+	_ = os.Setenv("PATH", strings.Join(kept, string(os.PathListSeparator)))
 	sweepLeftPrograms()
 	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err != nil {
@@ -124,39 +128,14 @@ type envBox struct {
 	bin            string
 	buildDirectory string
 	env            map[string]string
-	procs          []*exec.Cmd
 }
 
-// The end-to-end tests run at once, as many as the machine has cores: each has a folder, a gate home, a Cargo
-// home and services of its own, and shares nothing with another. A test runs alone only when it measures the
-// machine itself: how many compiles or native tools run at once from one pool, which job starts first, or whether
-// one job compiles while another is held. Another test's work would be inside that measurement. Real Cargo
-// building tiny crates measures nothing of the machine: it counts what was compiled, which is the same however
-// busy the machine is. (Until 11 December every test that wrote a Cargo command ran alone: 46 tests and three
-// minutes of the suite one after another. GATE_E2E_ALONE=1 runs every test alone still.)
-var alone = func() map[string]bool {
-	names := map[string]bool{}
-	for _, name := range strings.Fields(`
-		TestGoTimeoutAfterHost
-		TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
-		TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder
-		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsTakeTurnsInTheOneLane
-		TestOnceTwoFirstBuildsTakeTurnsAndTheSecondReusesTheFirst TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder`) {
-		names[name] = true
-	}
-	return names
-}()
-
+// The end-to-end tests run at once: each has a folder, a gate home and a Cargo home of its own and shares nothing.
 var atOnce sync.Map // the tests already told to run with the others
-
-// runsAlone says whether a test is one of those that measure the machine.
-func runsAlone(t *testing.T) bool {
-	return alone[strings.SplitN(t.Name(), "/", 2)[0]] || os.Getenv("GATE_E2E_ALONE") != ""
-}
 
 func newBox(t *testing.T) *envBox {
 	t.Helper()
-	if _, told := atOnce.LoadOrStore(t.Name(), true); !told && !runsAlone(t) {
+	if _, told := atOnce.LoadOrStore(t.Name(), true); !told && os.Getenv("GATE_E2E_ALONE") == "" {
 		t.Parallel()
 	}
 	// The test's folder is removed here and not by t.TempDir: a runner is a process of its own and may write its
@@ -181,16 +160,6 @@ func newBox(t *testing.T) *envBox {
 			b.env[k] = v
 		}
 	}
-	// A test's gate has a home of its own, so it shares no compile budget with a gate installed on the machine:
-	// on a machine with many cores each would take most of them (the Dell, 11 December: these tests beside a
-	// Membrane build). A test's gate is held to about four compiles unless the test sets its own share or the
-	// machine is small. GATE_E2E_FULL_BUDGET=1 gives the gate's own default back.
-	if n := runtime.NumCPU(); n > 5 && os.Getenv("GATE_E2E_FULL_BUDGET") == "" {
-		b.env["GATE_CORE_SHARE"] = fmt.Sprint(4.01 / float64(n))
-	}
-	// The tests' workspaces are tiny, and only a unit test is about memory: a workspace never measured
-	// is taken to need 2% of the machine here, not a quarter, so a runner short of memory still runs two at once.
-	b.env["GATE_UNKNOWN_MEMORY_SHARE"] = "0.02"
 	// Nor about disk, except one: a test's gate refuses only below 256 MB free, not 5 GB (11 December: a full
 	// run on a machine with 5 GB free had three tests refused by the floor).
 	b.env["GATE_DISK_FLOOR_MB"] = "256"
@@ -198,7 +167,7 @@ func newBox(t *testing.T) *envBox {
 	for _, clear := range []string{
 		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
 		"GATE_REFUSE_COLD", "GATE_ALLOW_COLD",
-		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_REFUSAL_WITNESS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
 	} {
 		delete(b.env, clear)
 	}
@@ -227,12 +196,6 @@ func newBox(t *testing.T) *envBox {
 	_ = os.MkdirAll(b.cargoHome, 0o755)
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
-	b.pinFloor("pass") // every machine pins a floor (mandate §6); a test of the floor pins its own
-	// and has built before: each stage has a time on record, so no test's work is never-timed, which runs only
-	// alone (G16); a test of a machine with no record takes them away (b.timed).
-	for _, stage := range []string{"setup", "b", "build", "test", "package"} {
-		b.timed(stage, 1)
-	}
 
 	b.git("init", "-q")
 	b.git("config", "user.email", "e2e@orthic.local")
@@ -241,8 +204,6 @@ func newBox(t *testing.T) *envBox {
 	b.git("config", "commit.gpgsign", "false") // a machine that signs every commit must not make a test wait on its signer
 	b.git("config", "tag.gpgsign", "false")
 	t.Cleanup(func() {
-		b.stopServices()
-		b.settle()
 		var left error
 		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 			if left = os.RemoveAll(tmp); left == nil || time.Now().After(deadline) {
@@ -254,28 +215,6 @@ func newBox(t *testing.T) *envBox {
 		}
 	})
 	return b
-}
-
-// settle waits, at the end of a test, for the runners it left to end: a runner is its own process, and one that
-// is still writing its job's files makes the removal of the test's folder fail (macOS, 11 December: "directory
-// not empty" after every assertion had passed). A record with no live runner is not waited for.
-func (b *envBox) settle() {
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		live := false
-		for _, lane := range []string{"running", "testing"} {
-			records, _ := filepath.Glob(filepath.Join(b.home, "state", lane, "*.json"))
-			for _, record := range records {
-				var st map[string]any
-				if raw, err := os.ReadFile(record); err == nil && json.Unmarshal(raw, &st) == nil {
-					pid, _ := st["runner_pid"].(float64)
-					live = live || pidAlive(int(pid))
-				}
-			}
-		}
-		if !live {
-			return
-		}
-	}
 }
 
 func (b *envBox) envList() []string {
@@ -363,27 +302,75 @@ func (b *envBox) writeConfig(cfg any) {
 // startableWorkflow is a workflow the gate's `--to ci` can start: on request, with its three inputs.
 const startableWorkflow = "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n"
 
+// meetStandard lays a test's Rust out as the app standard says, where the test did not: the toolchain pin (P2)
+// and the release profile in every Cargo root (P1). The gate runs its standard on every commit; a test of a rule
+// writes the fault itself, and what it wrote is left alone.
+func (b *envBox) meetStandard() {
+	b.t.Helper()
+	var manifests []string
+	_ = filepath.WalkDir(b.repo, func(at string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		switch name := d.Name(); {
+		case d.IsDir() && (name == ".git" || name == "testdata" || name == "fixtures" || name == "vendor" || name == "target"):
+			return filepath.SkipDir
+		case !d.IsDir() && name == "Cargo.toml":
+			manifests = append(manifests, at)
+		}
+		return nil
+	})
+	if len(manifests) == 0 {
+		return
+	}
+	pinned := false
+	for _, name := range []string{"rust-toolchain.toml", "rust-toolchain"} {
+		_, err := os.Stat(filepath.Join(b.repo, name))
+		pinned = pinned || err == nil
+	}
+	if !pinned {
+		b.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+	}
+	for _, at := range manifests {
+		raw, _ := os.ReadFile(at)
+		text, root := string(raw), true
+		for dir := filepath.Dir(filepath.Dir(at)); strings.HasPrefix(dir, b.repo); dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, "Cargo.toml")); err == nil {
+				root = false
+			}
+		}
+		if !(root || strings.Contains(text, "[workspace]")) || strings.Contains(text, "[profile") {
+			continue
+		}
+		if err := os.WriteFile(at, []byte(strings.TrimRight(text, "\n")+"\n\n[profile.release]\nstrip = \"symbols\"\n"), 0o644); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+}
+
 func (b *envBox) commit(msg string) string {
 	b.t.Helper()
+	b.meetStandard()
 	b.git("add", "-A")
 	b.git("commit", "-q", "-m", msg)
 	return b.git("rev-parse", "HEAD")
 }
 
-// Query the engine once instead of treating GATE_HOME as the machine cache root.
-func (b *envBox) buildDir() string {
-	b.t.Helper()
-	if b.buildDirectory != "" {
-		return b.buildDirectory
+// sharedDir is a path in the account's shared folder, where the gate keeps the compile lane, the shared build folder and the
+// member registry: os.UserCacheDir of the box's own environment, then "RustRight".
+func (b *envBox) sharedDir(parts ...string) string {
+	root := b.env["XDG_CACHE_HOME"]
+	switch runtime.GOOS {
+	case "darwin":
+		root = filepath.Join(b.env["HOME"], "Library", "Caches")
+	case "windows":
+		root = b.env["LOCALAPPDATA"]
 	}
-	code, out, err := b.gate("paths", "--json")
-	var layout map[string]string
-	if code != 0 || json.Unmarshal([]byte(out), &layout) != nil || !filepath.IsAbs(layout["build_dir"]) {
-		b.t.Fatalf("gate paths did not name its shared intermediate directory: %d %s %s", code, out, err)
-	}
-	b.buildDirectory = layout["build_dir"]
-	return b.buildDirectory
+	return filepath.Join(append([]string{root, "RustRight"}, parts...)...)
 }
+
+// The shared Cargo build folder: one for the account, never GATE_HOME.
+func (b *envBox) buildDir() string { return b.sharedDir("cargo-build") }
 
 func (b *envBox) gate(args ...string) (int, string, string) {
 	return b.gateIn(b.repo, args...)
@@ -406,125 +393,6 @@ func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
 		}
 	}
 	return code, stdout.String(), stderr.String()
-}
-
-// A concurrent fork can briefly hold a writable descriptor for a just-copied
-// executable (L130). ETXTBSY means the OS never started the service.
-func (b *envBox) launchService(svc string) {
-	b.t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for {
-		c := exec.Command(b.bin, svc)
-		c.Env = b.envList()
-		err := c.Start()
-		if err == nil {
-			b.procs = append(b.procs, c)
-			return
-		}
-		if !errors.Is(err, syscall.ETXTBSY) || time.Now().After(deadline) {
-			b.t.Fatalf("start %s: %v", svc, err)
-		}
-		b.t.Logf("waiting for busy executable before starting %s: %v", svc, err)
-		time.Sleep(25 * time.Millisecond)
-	}
-}
-
-func (b *envBox) startServices() {
-	b.t.Helper()
-	for _, svc := range []string{"serve", "broker"} {
-		b.launchService(svc)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		code, out, _ := b.gate("status", "--json")
-		if code == 0 {
-			var st map[string]any
-			if json.Unmarshal([]byte(out), &st) == nil && st["gate"] == true && st["broker"] == true {
-				return
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	b.t.Fatal("gate serve / broker did not become ready")
-}
-
-// startService starts one of the two services, for a test that needs a request taken while nothing builds.
-func (b *envBox) startService(svc string) {
-	b.t.Helper()
-	b.launchService(svc)
-	key := map[string]string{"serve": "gate", "broker": "broker"}[svc]
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		var st map[string]any
-		if code, out, _ := b.gate("status", "--json"); code == 0 && json.Unmarshal([]byte(out), &st) == nil && st[key] == true {
-			return
-		}
-	}
-	b.t.Fatalf("gate %s did not become ready", svc)
-}
-
-func (b *envBox) stopServices() {
-	for _, p := range b.procs {
-		if p.Process != nil {
-			_ = p.Process.Kill()
-			_, _ = p.Process.Wait()
-		}
-	}
-	b.procs = nil
-}
-
-func (b *envBox) runJSON(to string, extra ...string) (int, map[string]any) {
-	b.t.Helper()
-	args := append([]string{"run", "--to", to, "--json"}, extra...)
-	code, out, errOut := b.gate(args...)
-	var m map[string]any
-	if err := json.Unmarshal([]byte(out), &m); err != nil {
-		b.t.Fatalf("gate %v bad JSON (code %d): %v\nstdout: %s\nstderr: %s", args, code, err, out, errOut)
-	}
-	return code, m
-}
-
-func (b *envBox) ciJSON(to string, extra ...string) (int, map[string]any) {
-	b.t.Helper()
-	args := append([]string{"ci", b.repo, "--to", to, "--json"}, extra...)
-	code, out, errOut := b.gate(args...)
-	var m map[string]any
-	if err := json.Unmarshal([]byte(out), &m); err != nil {
-		b.t.Fatalf("gate %v bad JSON (code %d): %v\nstdout: %s\nstderr: %s", args, code, err, out, errOut)
-	}
-	return code, m
-}
-
-func (b *envBox) waitJobs(reply map[string]any) (int, []map[string]any) {
-	b.t.Helper()
-	jobs, _ := reply["jobs"].([]any)
-	var ids []string
-	for _, j := range jobs {
-		ids = append(ids, j.(map[string]any)["job"].(string))
-	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	args := append([]string{"wait"}, ids...)
-	args = append(args, "--timeout", "120")
-	begun := time.Now()
-	code, out, errOut := b.gate(args...)
-	var results []map[string]any
-	for _, id := range ids {
-		raw, err := os.ReadFile(filepath.Join(b.home, "jobs", id, "result.json"))
-		if err != nil { // say where the job was when the wait gave up: queued, running which step, or gone
-			_, status, statusErr := b.gate("status", id)
-			_, qerr := os.Stat(filepath.Join(b.home, "queue", id+".json"))
-			queued := qerr == nil
-			b.t.Fatalf("no result for %s after %s: the wait exited %d (%s%s); queued=%v; gate status: %s%s",
-				id, time.Since(begun).Round(time.Second), code, strings.TrimSpace(out), strings.TrimSpace(errOut), queued, status, statusErr)
-		}
-		var res map[string]any
-		if err := json.Unmarshal(raw, &res); err != nil {
-			b.t.Fatalf("corrupt result.json for %s: %v", id, err)
-		}
-		results = append(results, res)
-	}
-	return code, results
 }
 
 func (b *envBox) ledgerEvents(kind string) []map[string]any {
@@ -571,35 +439,18 @@ func (b *envBox) held(path string) string {
 	return path
 }
 
-// timed records seconds for a stage on this machine (ident ""), or for one step (ident: repo key/workspace/step),
-// as the gate keeps the longest time it has seen; seconds below zero takes the record away.
-func (b *envBox) timed(stage string, seconds float64, ident ...string) {
-	b.t.Helper()
-	key, _ := json.Marshal([]string{strings.TrimSuffix(stage+"/"+strings.Join(ident, ""), "/")})
-	sum := sha256.Sum256(key)
-	path := filepath.Join(b.home, "cache", "times", hex.EncodeToString(sum[:])+".json")
-	if seconds < 0 {
-		_ = os.Remove(path)
-		return
+// standardProgram is a program run as the second program gate-standard was, with the repository as its one
+// argument: the gate's own `gate standard`, which took its place.
+func standardProgram(t testing.TB, dir string) string {
+	t.Helper()
+	out, text := filepath.Join(dir, "gate-standard"), "#!/bin/sh\nexec \""+gateBin+"\" standard \"$@\"\n"
+	if exeExt != "" {
+		out, text = out+".cmd", "@\""+gateBin+"\" standard %*\r\n"
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"seconds": %g}`, seconds)), 0o644); err != nil {
-		b.t.Fatal(err)
+	if err := os.WriteFile(out, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// pinFloor pins the test step, run with args, as this machine's standard check (<GATE_HOME>/floor.json).
-func (b *envBox) pinFloor(args ...string) {
-	b.t.Helper()
-	raw, err := os.ReadFile(testStepBin)
-	if err != nil {
-		b.t.Fatal(err)
-	}
-	sum := sha256.Sum256(raw)
-	pin, _ := json.Marshal(map[string]any{"cmd": append([]string{testStepBin}, args...), "sha256": []string{hex.EncodeToString(sum[:])}})
-	if err := os.WriteFile(filepath.Join(b.home, "floor.json"), pin, 0o644); err != nil {
-		b.t.Fatal(err)
-	}
+	return out
 }
 
 func q(s string) string { return fmt.Sprintf("%q", s) }
@@ -610,14 +461,4 @@ func stepCmd(args ...string) string {
 		parts = append(parts, q(a))
 	}
 	return strings.Join(parts, " ")
-}
-
-// everyCore is the gate's rule for a machine it may use every core of (cloud in util.go): a GitHub-hosted runner,
-// or Linux that is not WSL. Elsewhere it keeps 80% (D41).
-func everyCore() bool {
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
-	}
-	raw, _ := os.ReadFile("/proc/sys/kernel/osrelease")
-	return runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(string(raw)), "microsoft")
 }

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,8 +22,7 @@ import (
 // Requests, jobs and replies share the same JSON object representation.
 type M = map[string]any
 
-var subdirs = []string{"requests", "queue", "jobs", "cache", "builds", "verdicts",
-	"artifacts", "logs", "state", "leases", "bin", filepath.Join("state", "testing"), filepath.Join("state", "running")}
+var subdirs = []string{"jobs", "cache", "builds", "artifacts", "logs", "state"}
 
 func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
@@ -228,50 +226,12 @@ func logTail(path string) string {
 
 // -- the machine budget -------------------------------------------------------
 
-// D41/R5. Only hosted Actions and native Linux may use every core.
-// Self-hosted runners and WSL on the Dell remain capped at 80%.
-func cloud() bool {
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
-	}
-	return runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(readText(osRelease)), "microsoft")
-}
+// jobsFor is the cores the gate uses: 80% of them, rounded down and never fewer than one; every core on a hosted
+// Linux runner, which is the job's alone.
+func jobsFor(cores int, hosted bool) int { return either(hosted, cores, max(1, cores*8/10)) }
 
-var osRelease = "/proc/sys/kernel/osrelease" // Linux's own name for itself; WSL's says "microsoft"
-
-func coreShare() float64 { return coreShareOn(cloud()) }
-
-func coreShareOn(inCloud bool) float64 {
-	top := either(inCloud, 1.0, 0.8) // never above D41's 80% on Dell or Mac
-	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		v = top
-	}
-	return math.Min(top, math.Max(0.05, v))
-}
-
-// jobsFor is the machine's budget: a share of the cores, 80% by default,
-// rounded down so it is never more than the share. A build gets all of it.
-func jobsFor(share float64, cores int) int {
-	return max(1, int(float64(cores)*share))
-}
-
-func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
-
-// memoryFloor is the share of the machine's memory that must be free before
-// a job is started beside tests that are running.
-const memoryFloor = 0.20
-
-// memoryNow is (total, free) memory in MB, as the broker reads it; a test sets it.
-var memoryNow = memoryMB
-
-// unknownNeed is the share of the machine's memory a workspace never measured is taken to need: a quarter, or
-// GATE_UNKNOWN_MEMORY_SHARE (the tests' workspaces are tiny and are about other things).
-func unknownNeed() float64 {
-	if v, err := strconv.ParseFloat(os.Getenv("GATE_UNKNOWN_MEMORY_SHARE"), 64); err == nil && v > 0 && v <= 1 {
-		return v
-	}
-	return 0.25
+func budgetNow() int {
+	return jobsFor(runtime.NumCPU(), runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true")
 }
 
 // Reserve 5 GB by default to protect Cargo from partial writes (Dell review 1.6).
@@ -281,20 +241,9 @@ func diskShort() string {
 		floor = v
 	}
 	if free, ok := diskFreeMB(home()); ok && free < floor {
-		return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space, or run gate trim", free, home(), floor)
+		return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space and run again", free, home(), floor)
 	}
 	return ""
-}
-
-func memoryFile(rkey, ws string) string { return p("state", "memory", rkey, ws+".json") }
-
-// memoryNeed is the most memory a workspace's job has been seen to add to what was in use when it started; a
-// workspace never measured is taken to need a quarter of the machine (the Dell review, 1.6).
-func memoryNeed(rkey, ws string, total float64) float64 {
-	if grew, ok := num(readJSON(memoryFile(rkey, ws)), "grew_mb"); ok {
-		return grew
-	}
-	return unknownNeed() * total
 }
 
 // used marks what a request relied on as used today: gate trim goes by the last use.
@@ -303,19 +252,6 @@ func used(paths ...string) bool {
 		_ = os.Chtimes(path, time.Now(), time.Now())
 	}
 	return true
-}
-
-// cargoBudget is the jobs number for the one build that runs at a time (RR-03): the machine's share of the cores.
-// Cargo shares it among its own compiles. No reading lowers, delays or fails a build.
-func cargoBudget() M {
-	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow()}
-}
-
-// alive: is that service running? It holds its OS lock for as long as it lives, however
-// busy it is. The .alive file it writes when it starts says only that it started.
-func alive(name string) bool {
-	lock := p("state", name+".lock")
-	return exists(lock) && lockHeld(lock)
 }
 
 // -- small helpers for JSON objects -------------------------------------------
@@ -353,4 +289,19 @@ func truthy(v any) bool {
 	return true
 }
 
-func copyMap(m M) M { return maps.Clone(m) }
+// A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's
+// /var, a link to /private/var, and a Windows short name, a compile into a folder not yet made was taken for one
+// outside the gate's target folder).
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if parent := filepath.Dir(abs); parent != abs {
+		return filepath.Join(realPath(parent), filepath.Base(abs))
+	}
+	return abs
+}

@@ -14,7 +14,7 @@ import (
 func TestCaptureTimeoutEndsDescendants(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "child-ran")
 	start := time.Now()
-	_, _, ok := capture(shellCommand("(sleep 1; printf escaped > "+shellQuote(marker)+") & wait"), 100*time.Millisecond)
+	_, _, ok := capture(shellCommand("(sleep 1; printf escaped > "+"'"+marker+"'"+") & wait"), 100*time.Millisecond)
 	if ok || time.Since(start) > 800*time.Millisecond {
 		t.Errorf("probe did not time out promptly: ok=%v elapsed=%v", ok, time.Since(start))
 	}

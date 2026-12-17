@@ -93,15 +93,11 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 	}
 	source = "native-manifests"
 	var cfg *gateConfig
-	switch text := read("Cargo.toml"); {
-	case hasTOML:
-		source = ".gate.toml"
-		cfg, err = parseGateConfig(read(".gate.toml"))
-	case files["Cargo.toml"] && strings.Contains(text, "metadata.gate"):
-		cfg, err = parseGateConfig(metadataGate(text))
-	default:
-		cfg, err = parseGateConfig("")
+	text := ""
+	if hasTOML {
+		source, text = ".gate.toml", read(".gate.toml")
 	}
+	cfg, err = parseGateConfig(text)
 	if err != nil {
 		return "", "", false, fmt.Errorf("%s: %v", source, err)
 	}
@@ -129,34 +125,6 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		return "", "", false, err
 	}
 	return string(out), source, true, nil
-}
-
-// metadataGate is the [workspace.metadata.gate] tables of a Cargo.toml, written as a .gate.toml.
-func metadataGate(text string) string {
-	const prefix = "workspace.metadata.gate"
-	var out []string
-	in := false
-	for _, line := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "[") {
-			inner := strings.TrimSpace(strings.Trim(t, "[]"))
-			in = inner == prefix || strings.HasPrefix(inner, prefix+".")
-			if in {
-				open, shut := "[", "]"
-				if strings.HasPrefix(t, "[[") {
-					open, shut = "[[", "]]"
-				}
-				if rest := strings.TrimPrefix(strings.TrimPrefix(inner, prefix), "."); rest != "" {
-					out = append(out, open+rest+shut)
-				}
-			}
-			continue
-		}
-		if in {
-			out = append(out, line)
-		}
-	}
-	return strings.Join(out, "\n")
 }
 
 func (f *finder) committed(p string) bool { return f.files[p] || f.dirs[p] }

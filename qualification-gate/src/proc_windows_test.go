@@ -37,24 +37,24 @@ func TestWithNoJobObjectNothingIsStartedAndJobsAreRefused(t *testing.T) {
 	newJob = func() (uintptr, bool) { return 0, false }
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "step.log")
-	code, _, _ := runLogged("echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30, nil)
+	code, _, _ := runLogged("echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30)
 	if code != 127 || exists(filepath.Join(dir, "ran.txt")) {
 		t.Fatalf("with no Job Object the command was run: exit %d, ran.txt there: %v", code, exists(filepath.Join(dir, "ran.txt")))
 	}
 	if log := readText(logPath); !strings.Contains(log, "no Job Object") {
 		t.Fatalf("the log does not say why nothing ran: %q", log)
 	}
-	if ownsTrees() || !strings.HasPrefix(ownershipMode(), "none") {
-		t.Fatalf("the gate says it owns process trees: %q", ownershipMode())
+	if ownsTrees() {
+		t.Fatal("the gate says it owns process trees")
 	}
 	r := newRepo(t)
 	r.write("a.txt", "a\n")
-	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": r.commit(), "workspace": "ws", "to": "b"}, dir, nil, func() {})
+	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": r.commit(), "workspace": "ws", "to": "b"}, dir)
 	if str(result, "status") != "refused" || !strings.Contains(str(result, "reason"), "no-process-ownership") {
 		t.Fatalf("a job was not refused: %v", result)
 	}
 	newJob = real
-	if code, _, _ := runLogged("echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30, nil); code != 0 || !exists(filepath.Join(dir, "ran.txt")) {
+	if code, _, _ := runLogged("echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30); code != 0 || !exists(filepath.Join(dir, "ran.txt")) {
 		t.Fatalf("with a Job Object the command did not run: exit %d", code)
 	}
 }
@@ -70,7 +70,7 @@ func TestACommandThatCannotBePutInItsJobIsEndedAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "step.log")
 	started := time.Now()
-	code, _, _ := runLogged("ping -n 6 127.0.0.1 >nul & echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30, nil)
+	code, _, _ := runLogged("ping -n 6 127.0.0.1 >nul & echo ran> ran.txt", false, dir, stepEnv(nil), logPath, 30)
 	if code != 127 || time.Since(started) > 3*time.Second {
 		t.Fatalf("a command outside any job was left to run: exit %d after %v", code, time.Since(started))
 	}

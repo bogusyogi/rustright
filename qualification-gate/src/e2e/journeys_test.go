@@ -1,0 +1,327 @@
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// The command line: every verb of STAGE-CONTRACTS, its exit codes, and what a bad request is told.
+
+func TestCLIVersionAndHelp(t *testing.T) {
+	b := newBox(t)
+	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.0") {
+		t.Fatalf("version: %d %s", code, out)
+	}
+	code, out, _ := b.gate("help")
+	if code != 0 {
+		t.Fatalf("help: %d", code)
+	}
+	for _, verb := range []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"} {
+		if !strings.Contains(out, "gate "+verb) {
+			t.Errorf("help does not name %q", verb)
+		}
+	}
+}
+
+func TestCLIAnUnknownVerbOrFlagIsRefusedWithExit2(t *testing.T) {
+	b := newBox(t)
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "one", "cmd": stepCmd("pass")}}})
+	b.commit("a repository")
+	for _, args := range [][]string{{"bogus"}, {"serve"}, {"run"}, {"preflight", "--bogus"}, {"build", "--to", "nowhere"}, {"ci", "--to", "build"},
+		{"status"}, {"wait"}, {"cancel"}, {"stored", "--to", "ci"}} {
+		if code, out, _ := b.gate(args...); code != 2 || strings.Contains(out, `"status": "pass"`) {
+			t.Errorf("gate %v: exit %d, not 2 (%s)", args, code, out)
+		}
+	}
+}
+
+func TestCLIARunThatIsNotKnownIsExit2ForStatusWaitAndCancel(t *testing.T) {
+	b := newBox(t)
+	for _, verb := range []string{"status", "wait", "cancel"} {
+		if code, _, errOut := b.gate(verb, "no-such-run"); code != 2 || !strings.Contains(errOut, "no such run") {
+			t.Errorf("gate %s: exit %d, %q", verb, code, errOut)
+		}
+	}
+}
+
+func TestCLIDoctorNamesTheGateAndTheHomeNeedsNoService(t *testing.T) {
+	b := newBox(t)
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "one", "cmd": stepCmd("pass")}}})
+	b.commit("a repository")
+	code, out, errOut := b.gate("doctor")
+	if code != 0 || !strings.Contains(out, "0.6.0") {
+		t.Fatalf("gate doctor: %d %s %s", code, out, errOut)
+	}
+	if exists(filepath.Join(b.home, "state", "gate.alive")) {
+		t.Fatalf("doctor started a service")
+	}
+}
+
+func TestCLIStandinStatusAndUnblockTouchOnlyTheGatesOwnBlock(t *testing.T) {
+	b := newBox(t)
+	config := filepath.Join(b.cargoHome, "config.toml")
+	mine := "[build]\njobs = 3\n"
+	if err := os.WriteFile(config, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := b.gate("standin", "status"); code != 0 || !strings.Contains(out, "none") {
+		t.Fatalf("standin status: %d %s", code, out)
+	}
+	if code, _, _ := b.gate("standin", "unblock"); code != 0 {
+		t.Fatalf("standin unblock: %d", code)
+	}
+	if raw, _ := os.ReadFile(config); string(raw) != mine {
+		t.Fatalf("the user's own Cargo config was changed: %q", raw)
+	}
+	if code, _, _ := b.gate("standin", "bogus"); code != 2 {
+		t.Fatalf("standin bogus: %d", code)
+	}
+}
+
+// The step list: what a commit may say, and what makes it exit 2 before anything runs.
+
+func TestStepListsAreRefusedBeforeAnythingRuns(t *testing.T) {
+	for name, cfg := range map[string]string{
+		"an unknown top-level key":          `{"checks":[{"id":"one","cmd":"x"}],"bogus":1}`,
+		"not JSON":                          `{"checks":`,
+		"a check with no command":           `{"checks":[{"id":"one"}]}`,
+		"a duplicate check id":              `{"checks":[{"id":"a","cmd":"x"},{"id":"a","cmd":"x"}]}`,
+		"a read that leaves the repository": `{"checks":[{"id":"a","cmd":"x","reads":["../outside"]}]}`,
+		"a step longer than an hour":        `{"checks":[{"id":"a","cmd":"x","timeout_s":99999}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			b.write("gate.json", cfg)
+			b.commit("a step list the gate refuses")
+			code, out, errOut := b.gate("preflight", "--json")
+			if code != 2 || strings.Contains(out, `"status": "pass"`) || len(strings.TrimSpace(out+errOut)) == 0 {
+				t.Fatalf("exit %d, not 2: %s %s", code, out, errOut)
+			}
+			if exists(filepath.Join(b.home, "results")) {
+				t.Fatalf("a result was written for a step list that was refused")
+			}
+		})
+	}
+}
+
+func TestStepListGateTOMLRulesAndIsHeldToTheSameKeys(t *testing.T) {
+	b := newBox(t)
+	b.write("Cargo.toml", "[package]\nname = \"toml_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	b.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	b.write("gate.json", `{"checks":[{"id":"from-json","cmd":"x"}]}`)
+	b.write(".gate.toml", "[[check]]\nid = \"from-toml\"\ncmd = '"+stepCmd("pass")+"'\nbogus = 1\n")
+	b.commit("a .gate.toml with a misspelt key")
+	if code, out, _ := b.gate("preflight", "--json"); code != 2 {
+		t.Fatalf("an unknown key in .gate.toml: exit %d %s", code, out)
+	}
+	b.write(".gate.toml", "[[check]]\nid = \"from-toml\"\ncmd = '"+stepCmd("pass")+"'\n")
+	sha := b.commit("a .gate.toml next to a gate.json")
+	code, doc := gateJSON(t, b, "preflight", "--json")
+	rows := checkRows(doc)
+	if code != 0 || rows["from-toml"] == nil || rows["from-json"] != nil ||
+		readResult(t, stageDir(t, b, sha), "snapshot")["steps_from"] != ".gate.toml" {
+		t.Fatalf(".gate.toml next to gate.json: %d %v", code, doc)
+	}
+}
+
+// What a check is: its command, what it reads, and when its answer is kept.
+
+func TestChecksAChangedReadRunsTheCheckAgainAndAnUnreadFileDoesNot(t *testing.T) {
+	b := newBox(t)
+	b.write("src/a.txt", "one\n")
+	b.write("docs/readme.md", "one\n")
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reader", "cmd": stepCmd("check", b.ledger, "reader"), "reads": []string{"src"}}}})
+	b.commit("a check that reads src")
+	run := func(want bool, why string) {
+		t.Helper()
+		code, doc := gateJSON(t, b, "preflight", "--json")
+		if code != 0 || checkRows(doc)["reader"]["cached"] == want {
+			t.Fatalf("%s: %d %v", why, code, checkRows(doc)["reader"])
+		}
+	}
+	run(true, "the first run is not from the store")
+	b.write("docs/readme.md", "two\n")
+	b.commit("an unread file")
+	run(false, "an unread file changed")
+	b.write("src/a.txt", "two\n")
+	b.commit("a read file")
+	run(true, "a read file changed")
+	if ran := len(b.ledgerEvents("check")); ran != 2 {
+		t.Fatalf("the check ran %d times, not 2", ran)
+	}
+}
+
+func TestChecksAFailedCheckIsNotKeptAndRunsAgainOnceFixed(t *testing.T) {
+	b := newBox(t)
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "flaky", "cmd": stepCmd("fail", "1"), "reads": []string{"src"}}}})
+	b.write("src/a.txt", "one\n")
+	b.commit("a failing check")
+	for i := 0; i < 2; i++ {
+		if code, doc := gateJSON(t, b, "preflight", "--json"); code != 1 || checkRows(doc)["flaky"]["cached"] == true {
+			t.Fatalf("run %d of a failing check: %d %v", i, code, doc)
+		}
+	}
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "flaky", "cmd": stepCmd("pass"), "reads": []string{"src"}}}})
+	b.commit("fixed")
+	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("the fixed commit: %d %v", code, doc)
+	}
+}
+
+func TestChecksATimeoutStopsTheCheckAndFailsPreflight(t *testing.T) {
+	b := newBox(t)
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "slow", "cmd": stepCmd("sleep", "30"), "timeout_s": 1}}})
+	b.commit("a check with a one second cap")
+	code, doc := gateJSON(t, b, "preflight", "--json")
+	row := checkRows(doc)["slow"]
+	if code != 1 || row["status"] != "fail" || row["seconds"].(float64) > 20 {
+		t.Fatalf("a check past its cap: %d %v", code, row)
+	}
+}
+
+func TestChecksOnlyTheNamedEnvironmentReachesACheck(t *testing.T) {
+	b := newBox(t)
+	b.env["GATE_E2E_SECRET"], b.env["GATE_E2E_NAMED"] = "hidden", "shown"
+	b.write("gate.json", `{"env":["GATE_E2E_NAMED"],"checks":[{"id":"env","cmd":`+q(stepCmd("envdump", b.ledger, "check", "GATE_E2E_SECRET", "GATE_E2E_NAMED"))+`}]}`)
+	b.commit("a check that dumps its environment")
+	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 0 {
+		t.Fatalf("preflight: %d %v", code, doc)
+	}
+	seen := b.ledgerEvents("env")
+	if len(seen) != 1 {
+		t.Fatalf("the env events: %v", seen)
+	}
+	got := seen[0]["env"].(map[string]any)
+	if got["GATE_E2E_SECRET"] != nil || got["GATE_E2E_NAMED"] != "shown" {
+		t.Fatalf("what the check was given: %v", got)
+	}
+}
+
+func TestChecksOfAnotherSystemAreLeftOut(t *testing.T) {
+	b := newBox(t)
+	other := map[string]string{"linux": "windows", "darwin": "windows", "windows": "linux"}[runtime.GOOS]
+	b.writeConfig(map[string]any{"checks": []map[string]any{
+		{"id": "here", "cmd": stepCmd("pass")},
+		{"id": "elsewhere", "cmd": stepCmd("fail", "1"), "systems": []string{other}}}})
+	b.commit("a check for another system")
+	code, doc := gateJSON(t, b, "preflight", "--json")
+	if code != 0 || checkRows(doc)["elsewhere"] != nil || checkRows(doc)["here"] == nil {
+		t.Fatalf("a check of %s: %d %v", other, code, checkRows(doc))
+	}
+}
+
+func TestChecksRunFromACommitNotFromTheWorkingTree(t *testing.T) {
+	b := newBox(t)
+	b.write("src/a.txt", "committed\n")
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reads", "cmd": stepCmd("check", b.ledger, "reads"), "reads": []string{"src"}}}})
+	sha := b.commit("committed")
+	b.write("src/a.txt", "edited and not committed\n")
+	b.write("src/untracked.txt", "new\n")
+	code, doc := gateJSON(t, b, "preflight", "--json")
+	if code != 0 || doc["commit"] != sha {
+		t.Fatalf("preflight over a dirty tree: %d %v", code, doc)
+	}
+	if code, doc = gateJSON(t, b, "preflight", "--json"); checkRows(doc)["reads"]["cached"] != true {
+		t.Fatalf("an uncommitted edit changed the answer: %d %v", code, doc)
+	}
+}
+
+func TestChecksPreflightNamesAnEarlierCommitAndARepositoryPath(t *testing.T) {
+	b := newBox(t)
+	b.write("src/a.txt", "one\n")
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reads", "cmd": stepCmd("pass"), "reads": []string{"src"}}}})
+	first := b.commit("first")
+	b.write("src/a.txt", "two\n")
+	b.commit("second")
+	code, doc := gateJSON(t, b, "preflight", "--commit", first, "--json")
+	if code != 0 || doc["commit"] != first {
+		t.Fatalf("--commit: %d %v", code, doc)
+	}
+	elsewhere := t.TempDir()
+	if code, doc = func() (int, map[string]any) { return gateJSONIn(t, b, elsewhere, "preflight", b.repo, "--json") }(); code != 0 || doc["commit"] == first {
+		t.Fatalf("a repository path from another folder: %d %v", code, doc)
+	}
+}
+
+func TestChecksAGoFailureOfTheTestStageIsExit1AndKeepsTheRecord(t *testing.T) {
+	b := newBox(t)
+	b.write("go.mod", "module probe\n\ngo 1.21\n")
+	b.write("a.go", "package probe\n")
+	b.write("a_test.go", "package probe\n\nimport \"testing\"\n\nfunc TestBroken(t *testing.T) { t.Fatal(\"broken on purpose\") }\n")
+	b.writeConfig(map[string]any{
+		"workspaces": []map[string]any{{"id": "probe", "dir": ".", "kind": "go", "reads": []string{"go.mod", "a.go", "a_test.go"},
+			"toolchain": goToolchain(t), "tests": []string{"go test ./..."}}}})
+	sha := b.commit("a Go workspace with a failing test")
+	code, doc := gateJSON(t, b, "build", "--json")
+	if code != 1 || doc["status"] != "fail" {
+		t.Fatalf("a failing Go test: %d %v", code, doc)
+	}
+	test := readResult(t, stageDir(t, b, sha), "test")
+	if test["status"] != "fail" || test["counts"].(map[string]any)["fail"] != float64(1) {
+		t.Fatalf("test.json: %v", test)
+	}
+	if code, _, _ := b.gate("stored", "--to", "build"); code != 2 && code != 1 {
+		t.Fatalf("a commit whose tests failed is stored as passing: %d", code)
+	}
+}
+
+func goToolchain(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOVERSION").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A [package] step belongs to Stage 2's last class: `gate build` leaves it alone, `gate build --to package` runs it,
+// and the files it declares are stored in build.json and named by `gate stored --to package`.
+func TestGateBuildToPackage(t *testing.T) {
+	requireCargo(t)
+	b := newBox(t)
+	b.write("Cargo.toml", "[package]\nname = \"pkg_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	b.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	b.write(".gitignore", "target/\n")
+	cargoIn(b, b.repo, "generate-lockfile", "--offline")
+	b.write(".gate.toml", "[workspace.root]\n"+
+		"package = [\n  { cmd = '"+stepCmd("made", "pkg.txt", "packed")+"', outputs = [\"pkg.txt\"] },\n  '"+stepCmd("check", b.ledger, "packaged")+"',\n]\n")
+	sha := b.commit("a Rust workspace with a package step")
+	dir := stageDir(t, b, sha)
+	packaged := func() int { return len(b.ledgerEvents("check")) }
+
+	if code, doc := gateJSON(t, b, "build", ".", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("gate build .: %d %v", code, doc)
+	}
+	if packaged() != 0 {
+		t.Fatalf("gate build . ran the [package] step")
+	}
+	for _, step := range readResult(t, dir, "build")["workspaces"].(map[string]any)["root"].(map[string]any)["steps"].([]any) {
+		if strings.HasPrefix(step.(map[string]any)["name"].(string), "package") {
+			t.Fatalf("build.json lists a package step after gate build .: %v", step)
+		}
+	}
+
+	if code, doc := gateJSON(t, b, "build", ".", "--to", "package", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("gate build . --to package: %d %v", code, doc)
+	}
+	if packaged() != 1 {
+		t.Fatalf("gate build . --to package ran the [package] step %d times, not once", packaged())
+	}
+	var kept map[string]any
+	for _, step := range readResult(t, dir, "build")["workspaces"].(map[string]any)["root"].(map[string]any)["steps"].([]any) {
+		if s := step.(map[string]any); s["name"] == "package:1" {
+			kept, _ = s["sha256"].(map[string]any)
+		}
+	}
+	if kept["pkg.txt"] == nil {
+		t.Fatalf("build.json does not record the declared output pkg.txt: %v", kept)
+	}
+	code, out, _ := b.gate("stored", ".", "--to", "package")
+	if code != 0 || !strings.Contains(out, `"pkg.txt"`) || !strings.Contains(out, `"not_stored": []`) {
+		t.Fatalf("gate stored --to package: %d %s", code, out)
+	}
+}

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,16 +34,6 @@ func TestTheKeyHasNoGateVersionHostOrTimeInIt(t *testing.T) {
 		if other == first {
 			t.Fatalf("a changed %s did not change the key", name)
 		}
-	}
-}
-
-func TestJobsAreEightyPercentOfTheCores(t *testing.T) {
-	var got []int
-	for _, cores := range []int{1, 2, 4, 8, 10, 16, 32} {
-		got = append(got, jobsFor(0.8, cores))
-	}
-	if want := []int{1, 1, 3, 6, 8, 12, 25}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
@@ -99,63 +88,6 @@ func TestClassAAndClassBAreNotOptional(t *testing.T) {
 	}
 }
 
-func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
-	t.Setenv("GATE_CORE_SHARE", "")
-	var got []int
-	for _, cores := range []int{1, 2, 8, 16, 32} {
-		got = append(got, jobsFor(0.8, cores))
-	}
-	if want := []int{1, 1, 6, 12, 25}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("budget: got %v, want %v", got, want)
-	}
-	// 80% is for the Dell and the Mac; in the cloud every core is the gate's
-	for _, c := range []struct {
-		set   string
-		cloud bool
-		want  float64
-	}{{"1", false, 0.8}, {"", false, 0.8}, {"1", true, 1}, {"", true, 1}, {"0.5", true, 0.5}, {"0.5", false, 0.5}, {"NaN", false, 0.8}} {
-		t.Setenv("GATE_CORE_SHARE", c.set)
-		if got := coreShareOn(c.cloud); got != c.want {
-			t.Fatalf("GATE_CORE_SHARE=%q, cloud %v: a share of %v, want %v", c.set, c.cloud, got, c.want)
-		}
-	}
-	t.Setenv("GATE_CORE_SHARE", "")
-	budget := cargoBudget()
-	if budget["jobs"] != budget["budget"] {
-		t.Fatalf("the one build that runs is offered the whole budget: %v", budget)
-	}
-}
-
-func TestCargoConfigIsEditedOnlyWhereItIsSafe(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	added, ok := editConfig("", true)
-	if !ok || !strings.Contains(added, "[build]") || !strings.Contains(added, "rustc-wrapper = ") {
-		t.Fatalf("got %q", added)
-	}
-	if removed, _ := editConfig(added, false); removed != "" {
-		t.Fatalf("got %q", removed)
-	}
-	mine := "[net]\noffline = true\n"
-	both, ok := editConfig(mine, true)
-	if !ok || !strings.HasPrefix(both, mine) {
-		t.Fatalf("got %q", both)
-	}
-	if again, _ := editConfig(both, true); again != both {
-		t.Fatal("adding twice changed the text")
-	}
-	if back, _ := editConfig(both, false); strings.TrimSpace(back) != strings.TrimSpace(mine) {
-		t.Fatalf("got %q", back)
-	}
-	for _, theirs := range []string{"[build]\njobs = 4\n", "build.jobs = 4\n", "[net]\n\n  [build]\n"} {
-		if _, ok := editConfig(theirs, true); ok {
-			t.Fatalf("edited a config that has its own build section: %q", theirs)
-		}
-		if same, _ := editConfig(theirs, false); same != theirs {
-			t.Fatalf("removing changed %q", theirs)
-		}
-	}
-}
-
 func writeLog(t *testing.T, text string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "step.log")
@@ -171,83 +103,6 @@ func cratesOf(found []M) []string {
 		out = append(out, item["crate"].(string))
 	}
 	return out
-}
-
-func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
-	src := filepath.Join(t.TempDir(), "src")
-	for _, dir := range []string{"core", "app", "util", "win"} {
-		_ = os.MkdirAll(filepath.Join(src, "ws", dir), 0o755)
-	}
-	s := filepath.ToSlash(src)
-	seen := parseCargoLog(writeLog(t, strings.ReplaceAll(
-		"       Fresh libc v0.2.1\n"+
-			"       Dirty serde v1.0.0: the env variable FOO changed\n"+
-			"   Compiling serde v1.0.0\n"+
-			"       Dirty core_lib v0.1.0 (SRC/ws/core): the file `core/src/lib.rs` has changed (1.2s after)\n"+
-			"   Compiling core_lib v0.1.0 (SRC/ws/core)\n"+
-			"     Running `rustc --crate-name core_lib --edition=2021 core/src/lib.rs`\n"+
-			"       Dirty app v0.1.0 (SRC/ws/app): the dependency core_lib was rebuilt\n"+
-			"   Compiling app v0.1.0 (SRC/ws/app)\n"+
-			"       Dirty util v0.1.0 (SRC/ws/util): the file `shared/data.txt` has changed\n"+
-			"   Compiling util v0.1.0 (SRC/ws/util)\n"+
-			// Cargo on Windows names the file with backslashes
-			"       Dirty win v0.1.0 (SRC/ws/win): the file `shared\\win.txt` has changed\n"+
-			"   Compiling win v0.1.0 (SRC/ws/win)\n"+
-			"   Compiling lost v0.3.0 (SRC/ws/lost)\n"+
-			"test result: ok. 3 passed\n", "SRC", s)))
-	want := []string{"serde v1.0.0", "core_lib v0.1.0", "app v0.1.0", "util v0.1.0", "win v0.1.0", "lost v0.3.0"}
-	if !reflect.DeepEqual(seen.compiled, want) {
-		t.Fatalf("compiled: %v", seen.compiled)
-	}
-	if !reflect.DeepEqual(seen.fresh, map[string]bool{"libc v0.2.1": true}) {
-		t.Fatalf("fresh: %v", seen.fresh)
-	}
-	touched := map[string]bool{"ws/core/src/lib.rs": true, "ws/shared/data.txt": true, "ws/shared/win.txt": true}
-	found := unexpectedRebuilds(seen, touched, src, "ws")
-	if !reflect.DeepEqual(cratesOf(found), []string{"serde v1.0.0", "lost v0.3.0"}) {
-		t.Fatalf("unexpected: %v", found)
-	}
-	if !strings.Contains(found[0]["reason"].(string), "FOO") || found[1]["reason"] != noReason {
-		t.Fatalf("reasons: %v", found)
-	}
-	// with nothing rewritten, every compile is a surprise except the one
-	// cargo puts down to a rebuilt dependency
-	if found := unexpectedRebuilds(seen, map[string]bool{}, src, "ws"); len(found) != 5 {
-		t.Fatalf("got %d, want 5: %v", len(found), found)
-	}
-}
-
-func TestJournalKnowsWhatWasRewrittenSinceAStepLastPassed(t *testing.T) {
-	base := t.TempDir()
-	steps := []struct {
-		files []string
-		known bool
-		want  int
-	}{{nil, false, 1}, {[]string{}, true, 1}, {[]string{"a.rs"}, true, 2}, {[]string{"b.rs", "a.rs"}, true, 3}}
-	for _, step := range steps {
-		if got := noteSync(base, step.files, step.known); got != step.want {
-			t.Fatalf("noteSync(%v) = %d, want %d", step.files, got, step.want)
-		}
-	}
-	if touched, ok := touchedSince(base, 3); !ok || len(touched) != 0 {
-		t.Fatalf("since 3: %v %v", touched, ok)
-	}
-	if touched, ok := touchedSince(base, 1); !ok || !reflect.DeepEqual(touched, map[string]bool{"a.rs": true, "b.rs": true}) {
-		t.Fatalf("since 1: %v %v", touched, ok)
-	}
-	if _, ok := touchedSince(base, 0); ok {
-		t.Fatal("since 0 should be unknown: everything was rewritten")
-	}
-	if _, ok := touchedSince(base, 9); ok {
-		t.Fatal("since 9 should be unknown")
-	}
-	for path, want := range map[string]bool{"ws/Cargo.lock": true, "ws/Cargo.toml": true,
-		"rust-toolchain.toml": true, "ws/core/Cargo.toml": true, ".cargo/config.toml": true,
-		"ws/core/src/lib.rs": false, "README.md": false} {
-		if got := wholeWorkspace(map[string]bool{path: true}); got != want {
-			t.Fatalf("wholeWorkspace(%s) = %v", path, got)
-		}
-	}
 }
 
 func TestAFailureReportLeavesOutCargoBookkeeping(t *testing.T) {
@@ -484,59 +339,18 @@ func TestIdsComeFromGitAndAMissingPathIsAbsent(t *testing.T) {
 
 // -- the rules this gate changed ---------------------------------------------------
 
-func TestTheStandInTreatsOnlyQuestionsAsQuestions(t *testing.T) {
-	cases := []struct {
-		args    string
-		crate   string
-		compile bool
-	}{
-		{"rustc -vV", "", false},
-		{"rustc --version", "", false},
-		{"rustc --print=sysroot", "", false},
-		{"rustc --print=native-static-libs --crate-type staticlib src/lib.rs", "", true},
-		{"rustc --print link-args src/main.rs", "", true},
-		{"rustc - --crate-name ___ --print=file-names --crate-type bin", "___", false},
-		{"rustc --crate-name app --edition=2021 src/main.rs", "app", true},
-		{"rustc --crate-name app --print=file-names src/main.rs", "app", true},
-		{"rustc main.rs", "", true}, // 0.4.0 let this one through
-		{"clippy-driver rustc --crate-name app src/lib.rs", "app", true},
-	}
-	for _, c := range cases {
-		crate, compile := compileAsked(strings.Fields(c.args))
-		if crate != c.crate || compile != c.compile {
-			t.Errorf("%q: got (%q, %v), want (%q, %v)", c.args, crate, compile, c.crate, c.compile)
-		}
-	}
-}
-
-// The Dell, 11 December 2026, Rust 1.100.1: rustdoc started the stand-in as the compiler of a doctest, with no
-// compiler named first and the source on standard input. The stand-in took every such call for rustdoc's.
-func TestACallThatNamesNoToolIsRustdocsUnlessItsSourceIsStandardInput(t *testing.T) {
-	for args, want := range map[string]string{
-		"--edition=2021 --crate-type bin --error-format json -o /tmp/doctest/rust_out -": "rustc",
-		"--edition=2021 - --crate-name doctest -C opt-level=3":                           "rustc",
-		"--crate-type lib --crate-name core_types --test src/lib.rs -o target/doc":       "rustdoc",
-		"--crate-name app src/lib.rs -o target/doc --error-format=json":                  "rustdoc",
-		"-vV": "rustdoc",
-	} {
-		if got := unnamedTool(strings.Fields(args)); got != want {
-			t.Errorf("%q is %s's, not %s's", args, want, got)
-		}
-	}
-}
-
 func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	t.Setenv("RUSTFLAGS", "--cfg shell")
 	t.Setenv("MAKEFLAGS", "-j99")
 	t.Setenv("GIT_DIR", "/nowhere")
-	t.Setenv("GATE_LEASE", "abc")
+	t.Setenv("GATE_TRIPWIRE", "abc")
 	t.Setenv("CARGO_TARGET_DIR", "/nowhere/target")
 	t.Setenv("GATE_TEST_OTHER", "not declared")
 	t.Setenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", "1")
 	t.Setenv("CC", "some-compiler")
 	env := stepEnv(nil)
 	// Nothing of the caller's shell reaches a step but the machine's own variables.
-	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_LEASE", "CARGO_TARGET_DIR", "GATE_TEST_OTHER", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "CC"} {
+	for _, name := range []string{"RUSTFLAGS", "MAKEFLAGS", "GIT_DIR", "GATE_TRIPWIRE", "CARGO_TARGET_DIR", "GATE_TEST_OTHER", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "CC"} {
 		if _, has := env[name]; has {
 			t.Errorf("%s was passed on", name)
 		}
@@ -547,67 +361,15 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	if env = stepEnv([]string{"gate_test_other"}); env["GATE_TEST_OTHER"] != "not declared" {
 		t.Error("a declared variable was dropped")
 	}
-	env = stepEnv([]string{"RUSTFLAGS", "GATE_LEASE", "CARGO_TARGET_DIR"})
+	env = stepEnv([]string{"RUSTFLAGS", "GATE_TRIPWIRE", "CARGO_TARGET_DIR"})
 	if env["RUSTFLAGS"] != "--cfg shell" {
 		t.Error("a declared variable was dropped")
 	}
-	if _, has := env["GATE_LEASE"]; has {
-		t.Error("declaring GATE_LEASE passed it on; the gate's own variables are never inherited")
+	if _, has := env["GATE_TRIPWIRE"]; has {
+		t.Error("declaring GATE_TRIPWIRE passed it on; the gate's own variables are never inherited")
 	}
 	if _, has := env["CARGO_TARGET_DIR"]; has {
 		t.Error("declaring CARGO_TARGET_DIR passed it on")
-	}
-}
-
-func TestCoreShareRejectsNonFiniteAndCapsAtEightyPercent(t *testing.T) {
-	for _, raw := range []string{"NaN", "Inf", "+Inf", "-Inf", "not-a-number"} {
-		t.Setenv("GATE_CORE_SHARE", raw)
-		if got := coreShareOn(false); got != 0.8 {
-			t.Errorf("local GATE_CORE_SHARE=%q: got %v, want 0.8", raw, got)
-		}
-		if got := coreShareOn(true); got != 1.0 {
-			t.Errorf("cloud GATE_CORE_SHARE=%q: got %v, want 1.0", raw, got)
-		}
-	}
-	t.Setenv("GATE_CORE_SHARE", "1.0")
-	if got := coreShareOn(false); got > 0.8 {
-		t.Errorf("local GATE_CORE_SHARE=1.0 exceeded 0.8: %v", got)
-	}
-	if got := coreShareOn(true); got != 1.0 {
-		t.Errorf("cloud GATE_CORE_SHARE=1.0: got %v, want 1.0", got)
-	}
-	t.Setenv("GATE_CORE_SHARE", "0.5")
-	if got := coreShareOn(true); got != 0.5 {
-		t.Errorf("cloud GATE_CORE_SHARE=0.5: got %v, want 0.5", got)
-	}
-}
-
-func TestPatternsMatchAsTheStepListSays(t *testing.T) {
-	for _, c := range []struct {
-		path, pattern string
-		want          bool
-	}{
-		{"src/a.rs", "*.rs", true}, {"src/deep/a.rs", "*.rs", true}, {"src/a.rs.bak", "*.rs", false},
-		{"src/deep/a.rs", "src/*.rs", true}, {"other/a.rs", "src/*.rs", false},
-		{"a.ts", "*.[jt]s", true}, {"a.cs", "*.[jt]s", false}, {"a.cs", "*.[!jt]s", true},
-		{"Cargo.toml", "Cargo.toml", true}, {"x/Cargo.toml", "Cargo.toml", true}, {"a+b.rs", "a+b.rs", true},
-	} {
-		if got := matchesAny(c.path, []string{c.pattern}); got != c.want {
-			t.Errorf("%s ~ %s: got %v", c.path, c.pattern, got)
-		}
-	}
-}
-
-func TestPerFileRecordKeepsSeveralVersions(t *testing.T) {
-	rec := &fileRecord{Passed: map[string][]string{}}
-	rec.add("a.rs", "v1")
-	rec.add("a.rs", "v2")
-	rec.add("a.rs", "v2")
-	if !rec.has("a.rs", "v1") || !rec.has("a.rs", "v2") || len(rec.Passed["a.rs"]) != 2 {
-		t.Fatalf("got %v", rec.Passed)
-	}
-	if rec.has("b.rs", "v1") {
-		t.Fatal("a pass for one path answered for another")
 	}
 }
 
@@ -648,147 +410,9 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 	}
 }
 
-// SSOT L100: a status probe read a busy broker as silent and refused runs.
-// Here a service whose heartbeat has gone stale is still up while it holds
-// its lock, and a lock file nobody holds does not make it up.
-func TestABusyServiceIsNotReadAsDown(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	if alive("gate") {
-		t.Fatal("up with no heartbeat and no lock")
-	}
-	_ = writeJSON(p("state", "gate.alive"), M{"pid": 1, "at": now() - 3600})
-	_ = os.WriteFile(p("state", "gate.lock"), nil, 0o644)
-	if alive("gate") {
-		t.Fatal("up on a stale heartbeat and a lock file nobody holds")
-	}
-	lock := &OsLock{path: p("state", "gate.lock")}
-	if !lock.acquire() {
-		t.Fatal("could not take the lock")
-	}
-	if !alive("gate") {
-		t.Fatal("a service holding its lock was read as down because its heartbeat was an hour old")
-	}
-	lock.release()
-	if alive("gate") {
-		t.Fatal("still up after the lock was released")
-	}
-}
-
-// Owner ruling (10 Dec 2026): leases gate compile/sign authority only (no
-// pre-compile heuristic stop). Unexpected rebuilds are observed post-step and
-// appended to logs/cache-anomalies.jsonl without failing valid builds.
-func TestTheLeaseLifecycleAndCacheAnomalyLogging(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	name := newLease("job1")
-	bound := setLease(name, M{"id": "job1", "workspace": "ws", "commit": "abc123"}, planStep{Class: "build"})
-	if str(bound, "stage") != "build" || !reflect.DeepEqual(stringsOf(bound["ops"]), []string{"compile"}) {
-		t.Fatalf("unexpected compile lease: %v", bound)
-	}
-	endLease(name)
-	if entries, _ := os.ReadDir(p("leases")); len(entries) != 0 {
-		t.Fatalf("the lease was not removed: %v", entries)
-	}
-}
-
-// RR-3. A lease is bound to the process tree of the step it was given to,
-// to that step's stage and to one operation. Its name alone is nothing.
-func TestALeaseIsBoundToItsStepsProcessTreeAndOperation(t *testing.T) {
-	sessionFirst = false // the walk up the tree is what is held here; the session has its own test
-	defer func() { sessionFirst = true }()
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	name := newLease("job1")
-	t.Setenv("GATE_LEASE", name)
-	bound := setLease(name, M{"id": "job1", "workspace": "ws", "commit": "c"}, planStep{Class: "build"})
-	bound["root"], bound["root_started"] = os.Getpid(), strconv.FormatInt(started(os.Getpid()), 10) // this test stands for the step's command
-	_ = writeJSON(p("leases", name), bound)
-	if lease, why := liveLease("compile"); why != "" || str(lease, "stage") != "build" {
-		t.Fatalf("the step itself was refused: %s", why)
-	}
-	if _, why := liveLease("sign"); !strings.Contains(why, "not allowed to sign") {
-		t.Fatalf("a compile lease was let sign: %q", why)
-	}
-	// The same lease name held by a process outside that step's tree.
-	bound["root"] = os.Getppid() + 1000000
-	_ = writeJSON(p("leases", name), bound)
-	if _, why := liveLease("compile"); !strings.Contains(why, "process tree") {
-		t.Fatalf("a copied lease was let through: %q", why)
-	}
-	// A signing step's lease signs and does not compile. This test stands
-	// for `gate authorize`; the process that started it, for the signer.
-	bound = setLease(name, M{"id": "job1"}, planStep{Class: "package", Signs: []string{"/x", "y"}})
-	bound["root"], bound["root_started"] = os.Getppid(), strconv.FormatInt(started(os.Getppid()), 10)
-	_ = writeJSON(p("leases", name), bound)
-	if _, why := liveLease("sign"); why != "" {
-		t.Fatalf("the signing step was refused: %s", why)
-	}
-	// Anything further down the signer's tree may not sign.
-	if grand, _ := procOf(os.Getppid()); grand > 1 {
-		bound["root"], bound["root_started"] = grand, strconv.FormatInt(started(grand), 10)
-		_ = writeJSON(p("leases", name), bound)
-		if _, why := liveLease("sign"); !strings.Contains(why, "only the sealed signing program") {
-			t.Fatalf("a process the signer started was let sign: %q", why)
-		}
-		bound["root"], bound["root_started"] = os.Getppid(), strconv.FormatInt(started(os.Getppid()), 10)
-		_ = writeJSON(p("leases", name), bound)
-	}
-	if _, why := liveLease("compile"); why == "" {
-		t.Fatal("a signing step's lease was let compile")
-	}
-	endLease(name)
-	if _, why := liveLease("sign"); !strings.Contains(why, "no live lease") {
-		t.Fatalf("an ended lease was let through: %q", why)
-	}
-	// This process's parent is above it in its tree; a stranger is not.
-	if !inTree(os.Getppid()) || inTree(os.Getpid()+1000000) {
-		t.Fatal("ancestry is not read right")
-	}
-}
-
-// Ported guarantees (5 December): only the release profile is built, and an
-// owner list is used only with the owner's signature when a key is installed.
-func TestOnlyTheReleaseProfileIsBuilt(t *testing.T) {
-	for cmd, wanted := range map[string]bool{
-		"cargo build --release":                                   true,
-		"cargo test --workspace --locked -r --no-run":             true,
-		"cargo check --profile release":                           true,
-		"RUSTFLAGS=x cargo clippy --profile=release":              true,
-		"cargo fmt --check":                                       true,
-		"npm run build":                                           true,
-		"cargo build":                                             false,
-		"cargo test --no-run":                                     false,
-		"cargo build --profile dev":                               false,
-		"cargo build --release --target-dir /tmp/x":               false,
-		"cargo build --release -j4":                               false,
-		"cargo +nightly build --release":                          false,
-		"cargo build --release --config x=1":                      false,
-		"cargo --locked build":                                    false,
-		"cargo -Zx build --release":                               false,
-		"CARGO_TARGET_DIR=/x cargo build --release":               false,
-		"CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --release": false,
-		"RUSTUP_TOOLCHAIN=nightly cargo build --release":          false,
-	} {
-		if got := cargoPolicy(cmd); (got == "") != wanted {
-			t.Errorf("%q: %q", cmd, got)
-		}
-	}
-	if _, err := parseConfig(`{"checks": [], "workspaces": [{"id": "w", "b": ["cargo check"]}]}`, configFile); err == nil {
-		t.Fatal("a step list that builds another profile was accepted")
-	}
-	for _, list := range []string{`{"checks": [], "setup": ["cargo build"], "workspaces": []}`,
-		`{"checks": [], "workspaces": [{"id": "w", "setup": ["cargo build"]}]}`} {
-		if _, err := parseConfig(list, configFile); err == nil || !strings.Contains(err.Error(), "release profile") {
-			t.Fatalf("a setup step that builds another profile was accepted: %s %v", list, err)
-		}
-	}
-}
-
-// Rev 5, F3 and G10: the step list is the commit's own gate.json, and nothing on the machine overrides it. Where the
-// machine pins a standard check (floor.json), a list without it, or one that gives it a command or scope of its own,
-// is refused; the gate gives the floor its command and the digests it must have.
-func TestTheStandardCheckFloorAndTheCommitsOwnStepList(t *testing.T) {
+// The step list is the commit's own gate.json, and nothing on the machine overrides it. Every list is held to the
+// gate's standard check: one that names none is given the row, and one that gives it a command or scope is refused.
+func TestTheStandardCheckIsARowOfEveryStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
@@ -796,44 +420,25 @@ func TestTheStandardCheckFloorAndTheCommitsOwnStepList(t *testing.T) {
 		r.write(configFile, body)
 		return resolveConfig(r.dir, r.commit())
 	}
-	// Mandate §6, 12 December: with no floor pinned nothing is admitted, a list naming the standard check or not.
-	if _, _, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`); err == nil {
-		t.Fatal("a list was admitted on a machine that pins no floor")
+	cfg, source, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`)
+	if err != nil || source != "commit: "+configFile || len(cfg.Checks) != 2 || !cfg.Checks[0].Standard || cfg.Checks[0].ID != "standard" || cfg.Checks[0].Cmd != "" {
+		t.Fatalf("a list with no standard check was not given the row: %+v, %v", cfg, err)
 	}
-	if _, _, err := resolve(`{"checks": [{"id": "standard", "standard": true}]}`); err == nil {
-		t.Fatal("a list names the standard check on a machine that pins none")
+	if cfg, _, err = resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}, ` + standardCheck + `]}`); err != nil || len(cfg.Checks) != 2 || !cfg.Checks[1].Standard {
+		t.Fatalf("a list that names the standard check: %+v, %v", cfg, err)
 	}
-	pinTestFloor(t)
-	if _, _, err := resolve(`{"checks": [{"id": "unmigrated", "cmd": "check-custom"}]}`); err == nil {
-		t.Fatal("an unmigrated list, with no standard check, was admitted")
-	}
-	if _, source, err := resolve(`{"checks": [` + standardCheck + `, {"id": "migrated", "cmd": "check-custom"}]}`); err != nil || source != "commit: "+configFile {
-		t.Fatalf("a migrated list on a machine with its floor: %q, %v", source, err)
-	}
-	_ = os.Remove(p("floor.json"))
-	program, _ := os.Executable()
-	raw, _ := os.ReadFile(program)
-	_ = writeJSON(p("floor.json"), M{"cmd": []string{program, "--all"}, "sha256": []string{sha256Hex(raw)}})
-	cfg, _, err := resolve(`{"checks": [{"id": "standard", "standard": true}, {"id": "custom", "cmd": "check-custom"}]}`)
-	if err != nil || !cfg.Checks[0].Standard || !strings.HasSuffix(cfg.Checks[0].Cmd, " --all") || len(cfg.Checks[0].Pins) != 2 || cfg.Checks[0].Pins[1] != sha256Hex(raw) {
-		t.Fatalf("the floor as pinned: %+v, %v", cfg, err)
+	if cfg, _, err = resolve(`{"checks": [{"id": "standard", "cmd": "echo ok"}]}`); err != nil || len(cfg.Checks) != 2 || cfg.Checks[0].ID != "gate-standard" || !cfg.Checks[0].Standard {
+		t.Fatalf("a check of the app's own named standard: %+v, %v", cfg, err)
 	}
 	for name, body := range map[string]string{
-		"missing":        `{"checks": [{"id": "custom1", "cmd": "check-1"}, {"id": "custom2", "cmd": "check-2"}]}`,
-		"renamed":        `{"checks": [{"id": "standard", "cmd": "echo ok"}]}`,
 		"its own cmd":    `{"checks": [{"id": "standard", "standard": true, "cmd": "true"}]}`,
 		"its own scope":  `{"checks": [{"id": "standard", "standard": true, "reads": ["docs"]}]}`,
 		"its own folder": `{"checks": [{"id": "standard", "standard": true, "dir": "app"}]}`,
-		"two floors":     `{"checks": [{"id": "standard", "standard": true}, {"id": "again", "standard": true}]}`,
+		"two rows":       `{"checks": [{"id": "standard", "standard": true}, {"id": "again", "standard": true}]}`,
 	} {
 		if _, _, err := resolve(body); err == nil {
-			t.Errorf("%s: accepted under a pinned floor", name)
+			t.Errorf("%s: accepted", name)
 		}
-	}
-	// nothing on the machine stands in for the commit's list
-	_ = writeJSON(p("owner", filepath.Base(r.dir)+".json"), M{"checks": []M{{"id": "standard", "standard": true}}})
-	if _, _, err := resolve(`{"checks": [{"id": "custom", "cmd": "check-custom"}]}`); err == nil {
-		t.Fatal("a list held on the machine was taken in place of the commit's")
 	}
 }
 
@@ -842,7 +447,6 @@ func TestTheCIWorkflowIsNamedByTheCommitsStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
-	pinTestFloor(t)
 	named := func(ci string) (string, string, error) {
 		r.write(configFile, `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}]`+ci+`}`)
 		return dispatchWorkflow(r.dir, r.commit())
@@ -888,213 +492,7 @@ func TestAStepListLeavesOutWhatIsForAnotherSystem(t *testing.T) {
 	}
 }
 
-// The release-only rule on the compiler call itself, so that a script cannot get round the rule the step list is
-// held to: every intermediate goes into the machine's build folder, in the release profile.
-func TestTheStandInHoldsEveryCompileToTheReleaseProfileAndTheGatesTarget(t *testing.T) {
-	target, build := realPath(t.TempDir()), realPath(t.TempDir())
-	t.Setenv("CARGO_TARGET_DIR", target)
-	t.Setenv("CARGO_BUILD_BUILD_DIR", build)
-	lease := M{"target": target, "build_dir": build}
-	line := func(out string) []string { return []string{"rustc", "--crate-name", "x", "--out-dir", out} }
-	for out, wanted := range map[string]bool{
-		filepath.Join(build, "release", "deps"):                           true,
-		filepath.Join(build, "release", "build", "x-1"):                   true,
-		filepath.Join(build, "x86_64-pc-windows-msvc", "release", "deps"): true,
-		filepath.Join(build, "debug", "deps"):                             false,
-		filepath.Join(target, "release", "deps"):                          false,
-		filepath.Join(target, "x86_64-pc-windows-msvc", "debug", "deps"):  false,
-		filepath.Join(realPath(t.TempDir()), "release", "deps"):           false,
-	} {
-		_ = os.MkdirAll(out, 0o755)
-		if got := offPolicy(line(out), lease, false); (got == "") != wanted {
-			t.Errorf("%s: %q", out, got)
-		}
-	}
-	t.Setenv("CARGO_TARGET_DIR", t.TempDir()) // the step's own: not the gate's target
-	if got := offPolicy(line(filepath.Join(build, "release", "deps")), lease, false); got == "" {
-		t.Fatal("a compile whose Cargo was given its own target folder was let through")
-	}
-	t.Setenv("CARGO_TARGET_DIR", target)
-	if got := offPolicy([]string{"rustc", "-"}, lease, false); got != "" { // a doctest: no output folder of its own
-		t.Fatalf("a compile with no output folder, in the gate's folders, was refused: %q", got)
-	}
-}
-
 // (Owner-key signing removed per Rev 5 Section 5 / G10.)
-
-func TestJobObservationAcrossTransitions(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	id := "transition"
-	queue := p("queue", id+".json")
-	result := p("jobs", id, "result.json")
-	for i := 0; i < 30; i++ {
-		remove(result)
-		if err := writeJSON(queue, M{"id": id}); err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan error, 1)
-		go func() {
-			for _, path := range []string{runningFile(id), testingPath(id), result} {
-				if err := writeJSON(path, M{"id": id, "status": "pass"}); err != nil {
-					done <- err
-					return
-				}
-				switch path {
-				case runningFile(id):
-					remove(queue)
-				case testingPath(id):
-					remove(runningFile(id))
-				case result:
-					remove(testingPath(id))
-				}
-			}
-			done <- nil
-		}()
-		observing := true
-		for observing {
-			if state := jobState(id); str(state, "status") == "unknown" {
-				t.Error("known job became unknown during handover")
-			}
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
-				}
-				observing = false
-			default:
-				time.Sleep(time.Microsecond)
-			}
-		}
-		if str(jobState(id), "status") != "pass" {
-			t.Fatal("durable result not visible")
-		}
-	}
-}
-
-// 6 December 2026, found by the sample workspace on Windows. `gate ci`
-// answered as soon as the result file was there. Its runner writes that file
-// first and lets go last: for some milliseconds more it still held its tests
-// lock and its marker was still in the home, so the same request asked again
-// at once was refused with "unfinished jobs in this home".
-func TestAJobIsOverOnlyWhenItsRunnerHasLetGo(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	id := "0001-job"
-	if over(id) {
-		t.Fatal("a job with no result was called over")
-	}
-	for _, path := range []string{runLock(id), testsLock(id)} {
-		runner := &OsLock{path: path}
-		if !runner.acquire() {
-			t.Fatalf("could not take %s", path)
-		}
-		if err := writeJSON(p("jobs", id, "result.json"), M{"status": "pass", "job": id}); err != nil {
-			t.Fatal(err)
-		}
-		if over(id) {
-			t.Fatalf("the result is written and the runner still holds %s: the job is not over", filepath.Base(path))
-		}
-		if code := cmdWait([]string{id, "--timeout", "1"}); code != exitTimeout {
-			t.Fatalf("gate wait answered %d while the runner still held %s", code, filepath.Base(path))
-		}
-		runner.release()
-		if !over(id) {
-			t.Fatal("the result is written and the runner has let go: the job is over")
-		}
-		if code := cmdWait([]string{id, "--timeout", "1"}); code != exitOK {
-			t.Fatalf("gate wait answered %d for a passed job whose runner has let go", code)
-		}
-	}
-	// A job nobody knows is still answered at once, and not as a pass.
-	if code := cmdWait([]string{"no-such-job", "--timeout", "1"}); code != exitFailed {
-		t.Fatalf("gate wait answered %d for an unknown job", code)
-	}
-	if exists(p("jobs", "no-such-job")) {
-		t.Fatal("asking about an unknown job left a folder for it")
-	}
-}
-
-// 6 December 2026. A runner hands the broker back before its tests by removing
-// its state file and releasing its run lock. Windows refuses to remove a file
-// another process has open, and the removal was not tried again: the file
-// stayed, the broker found it with no lock held and wrote "interrupted" for a
-// job whose tests were still running. Two things hold now. A file that is held
-// for a moment is removed all the same; and a job that has its testing marker
-// has handed back, whatever is left of its running file.
-//
-// The locks alone do not say that. A runner that is killed lets go of its
-// locks one after the other, and for an instant holds only the tests lock:
-// read as "handed back", its job lost its file and never got a result
-// (seen once in nine runs of the suite on Windows).
-func TestALiveRunnerIsNeverSettledAsADeadOne(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	id := "0001-job"
-	runner := &OsLock{path: testsLock(id)} // held by a runner to its end; its run lock is given back
-	if !runner.acquire() {
-		t.Fatal("could not take the tests lock")
-	}
-	_ = writeJSON(testingPath(id), M{"id": id, "started": now()})
-	// The second file is one the runner could not even write its start into.
-	for _, wrote := range []bool{true, false} {
-		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": wrote, "started": now() - 60})
-		if alive := settle(); len(alive) != 0 {
-			t.Fatalf("a job that has handed the broker back still counts as building: %v", alive)
-		}
-		if exists(p("jobs", id, "result.json")) {
-			t.Fatalf("a job whose runner is alive was given a result: %v", readJSON(p("jobs", id, "result.json")))
-		}
-		if exists(runningFile(id)) {
-			t.Fatal("the state file the runner could not remove was left in place")
-		}
-	}
-	// A runner that may still be taking its locks is left alone: its file stays.
-	remove(testingPath(id))
-	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": false, "started": now()})
-	if alive := settle(); len(alive) != 1 || !exists(runningFile(id)) {
-		t.Fatalf("a job whose runner is starting was not left alone: %v", alive)
-	}
-	// A runner killed while building, seen at the instant it still holds its
-	// tests lock: it never handed back, so its job is a dead runner's.
-	_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
-	settle()
-	if got := str(readJSON(p("jobs", id, "result.json")), "status"); got != "interrupted" {
-		t.Fatalf("the job of a runner dying with one lock still held was settled as %q", got)
-	}
-	if exists(runningFile(id)) {
-		t.Fatal("the dead runner's state file was left in place")
-	}
-	runner.release()
-}
-
-// A broker killed between writing a job's running file and starting its
-// runner left a job that never ran; it was recorded as interrupted. It goes
-// back to the queue, once: a runner that cannot start at all is not retried
-// for ever.
-func TestAJobWhoseRunnerNeverStartedIsQueuedAgainOnce(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	id := "0001-job"
-	job := M{"id": id, "workspace": "ws", "to": "b"}
-	_ = writeJSON(p("jobs", id, "job.json"), job)
-	for round, wantQueued := range []bool{true, false} {
-		state := jobFile(p("queue", id+".json"), id)
-		if round == 0 {
-			state = copyMap(job)
-		}
-		state["started"], state["runner_started"] = now()-60, false
-		_ = writeJSON(runningFile(id), state)
-		remove(p("queue", id+".json"))
-		settle()
-		queued := readJSON(p("queue", id+".json"))
-		if (queued != nil) != wantQueued || exists(runningFile(id)) {
-			t.Fatalf("round %d: queued %v, running file left %v", round, queued, exists(runningFile(id)))
-		}
-		if got := str(readJSON(p("jobs", id, "result.json")), "status"); (got == "interrupted") == wantQueued {
-			t.Fatalf("round %d: result %q", round, got)
-		}
-	}
-}
 
 func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
@@ -1194,7 +592,7 @@ func TestMain(m *testing.M) {
 	}
 	// These tests may themselves run as a step of a gate (the gate builds itself through the gate): a compile a
 	// test has refused on purpose is not a refusal in that step, and its lease and lane are not these tests'.
-	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {
+	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_TRIPWIRE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {
 		_ = os.Unsetenv(name)
 	}
 	os.Exit(m.Run())
@@ -1211,57 +609,6 @@ func TestOneFailedReadIsNotAMissingFile(t *testing.T) {
 	go func() { time.Sleep(150 * time.Millisecond); release() }()
 	if got := readJSON(path); str(got, "id") != "j" {
 		t.Fatalf("one failed read made the file look absent: %v", got)
-	}
-}
-
-// A job that was started has a folder. Whatever else cannot be read at the
-// moment, it is not a job the gate has never heard of.
-func TestAStartedJobIsNeverUnknown(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	if got := str(jobState("never-asked-for"), "status"); got != "unknown" {
-		t.Fatalf("a job nobody asked for is %q", got)
-	}
-	if err := os.MkdirAll(p("jobs", "started"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := str(jobState("started"), "status"); got != "running" {
-		t.Fatalf("a started job with no readable state is %q", got)
-	}
-}
-
-// At each handover the old file goes only after the new one is written.
-func TestAJobIsNeverLeftWithoutAFileThatSaysWhereItIs(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	// From the queue to running: the running file cannot be written.
-	queued := p("queue", "a.json")
-	if err := writeJSON(queued, M{"id": "a"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(p("state"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p("state", "running"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dispatchJob(queued)
-	if !exists(queued) {
-		t.Fatal("the job left the queue though its running file could not be written")
-	}
-	if exists(p("jobs", "a", "result.json")) {
-		t.Fatal("a job that is still queued was given a result")
-	}
-	// From running to its result: the result cannot be written.
-	if err := os.Remove(p("state", "running")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(p("jobs", "b", "result.json"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if code := runJob("b"); code != 3 {
-		t.Fatalf("the runner ended with %d though its result could not be written", code)
-	}
-	if !exists(runningFile("b")) {
-		t.Fatal("the running file was removed though no result was written")
 	}
 }
 
@@ -1289,45 +636,6 @@ func TestIdsSortInTheOrderTheyWereMade(t *testing.T) {
 	}
 }
 
-// Recovery must keep its marker when a terminal result cannot be persisted.
-func TestRecoveryRetainsStateUntilResultIsWritten(t *testing.T) {
-	for _, testingLane := range []bool{false, true} {
-		t.Setenv("GATE_HOME", t.TempDir())
-		id := "blocked-result"
-		state := runningFile(id)
-		if testingLane {
-			state = testingPath(id)
-		}
-		job := M{"id": id, "repo_key": "repo", "workspace": "ws", "runner_started": true, "started": now() - 60}
-		if err := writeJSON(state, job); err != nil {
-			t.Fatal(err)
-		}
-		result := p("jobs", id, "result.json")
-		if err := os.MkdirAll(result, 0755); err != nil {
-			t.Fatal(err)
-		}
-		if testingLane {
-			testsRunning()
-		} else {
-			settle()
-		}
-		if !exists(state) {
-			t.Fatalf("state lost despite unwritable result (testing=%v)", testingLane)
-		}
-		if err := os.Remove(result); err != nil {
-			t.Fatal(err)
-		}
-		if testingLane {
-			testsRunning()
-		} else {
-			settle()
-		}
-		if exists(state) || str(readJSON(result), "status") != "interrupted" {
-			t.Fatalf("recovery failed after storage restored (testing=%v)", testingLane)
-		}
-	}
-}
-
 // A step that signs runs without a shell, so its command must mean the same
 // words to the gate as it would to a reader.
 func TestASigningCommandIsPlainWords(t *testing.T) {
@@ -1345,59 +653,6 @@ func TestASigningCommandIsPlainWords(t *testing.T) {
 		if got := words(cmd); strings.Join(got, "\x00") != strings.Join(want, "\x00") || (got == nil) != (want == nil) {
 			t.Errorf("words(%q) = %q, want %q", cmd, got, want)
 		}
-	}
-}
-
-// Two gate homes' stand-ins on one PATH (INSTALL step 7 with `gate ci` makes
-// one) must not take each other for the real tool: each would start the other
-// without end.
-func TestNativeStandInsOfTwoHomesDoNotCallEachOther(t *testing.T) {
-	var dirs []string
-	for _, name := range []string{"a", "b"} {
-		t.Setenv("GATE_HOME", filepath.Join(t.TempDir(), name))
-		_ = os.MkdirAll(p("bin"), 0o755)
-		if err := os.WriteFile(standinInstalled(), []byte("stand-in "+name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := installNative(); err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range []string{"rustc", "node"} {
-			if !isNativeTool(tool) || !isFile(filepath.Join(nativeDir(), tool+exeSuffix)) {
-				t.Errorf("missing required PATH guard for %s", tool)
-			}
-		}
-		dirs = append(dirs, nativeDir())
-	}
-	real := t.TempDir()
-	want := filepath.Join(real, "clang"+exeSuffix)
-	if err := os.WriteFile(want, []byte("the real one"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", strings.Join(append(dirs, real), string(os.PathListSeparator)))
-	if got := realTool("clang"); got != want {
-		t.Fatalf("the real clang is %s, not %s", got, want)
-	}
-	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
-	if got := realTool("clang"); got != "" {
-		t.Fatalf("with no real clang, %s was taken for it", got)
-	}
-}
-
-// Cargo puts a long compiler line in a response file (@file, one argument a
-// line). What is in it is held to the same rules as what is not.
-func TestTheStandInReadsResponseFiles(t *testing.T) {
-	target, build := realPath(t.TempDir()), realPath(t.TempDir())
-	t.Setenv("CARGO_TARGET_DIR", target)
-	t.Setenv("CARGO_BUILD_BUILD_DIR", build)
-	rsp := func(lines ...string) string {
-		path := filepath.Join(t.TempDir(), "args")
-		_ = os.WriteFile(path, []byte(strings.Join(lines, "\r\n")+"\n"), 0o644)
-		return "@" + path
-	}
-	debug := filepath.Join(build, "debug", "deps")
-	if got := offPolicy([]string{"rustc", rsp("--crate-name", "x", "--out-dir", debug)}, M{"target": target, "build_dir": build}, false); !strings.Contains(got, "'debug' profile") {
-		t.Fatalf("a debug compile in a response file was let through: %q", got)
 	}
 }
 
@@ -1432,51 +687,6 @@ func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
 	}
 	if st, err := os.Stat(head); err != nil || !st.ModTime().Equal(old) {
 		t.Fatal("the same commit again rewrote the copy's HEAD")
-	}
-}
-
-// A step that failed leaves no mark to check the next run against. A step that passed is the next run's
-// comparison even when a rebuild in it was noted: the build went on (row 1), so a rebuild that keeps happening is
-// noted every time, not every other time (Gemini's review of b7fa939, finding 3). The anomaly is logged to
-// logs/cache-anomalies.jsonl without failing the build.
-func TestTheAuditNotesARebuildThatKeepsHappeningEveryTime(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	_ = os.MkdirAll(p("logs"), 0o755)
-	base, src := t.TempDir(), t.TempDir()
-	ws := &Workspace{ID: "main", Dir: "ws"}
-	check, build := planStep{Name: "b:1", Class: "b", Cmd: "check"}, planStep{Name: "build:1", Class: "build", Cmd: "build"}
-	compiled := writeLog(t, "   Compiling lost v0.3.0\n")
-	noteSync(base, nil, false)
-	for _, step := range []planStep{check, build} {
-		if found := auditReview(base, src, "/repo", "deadbeef", ws, step, expectation{Note: "first"}, compiled, true, "j"); len(objs(found["unexpected"])) != 0 {
-			t.Fatalf("unexpected anomaly on first pass: %v", found)
-		}
-	}
-	marked := func(step planStep) bool {
-		_, ok := num(readJSON(marksFile(base, ws.ID)), stepIdentity(ws.ID, step))
-		return ok
-	}
-	if !marked(check) || !marked(build) {
-		t.Fatal("a pass leaves a mark")
-	}
-	_ = auditReview(base, src, "/repo", "deadbeef", ws, build, expectation{Note: "first"}, compiled, false, "j")
-	if !marked(check) || marked(build) {
-		t.Fatal("a failed compile keeps its mark")
-	}
-	found := auditReview(base, src, "/repo", "deadbeef", ws, check, expected(base, ws, check), compiled, true, "j")
-	if len(objs(found["unexpected"])) == 0 {
-		t.Fatal("a rebuild nothing accounts for went unnoticed")
-	}
-	if !marked(check) || marked(build) {
-		t.Fatal("a step that passed with a rebuild noted must still be what the next run is compared with")
-	}
-	again := auditReview(base, src, "/repo", "deadbeef", ws, check, expected(base, ws, check), compiled, true, "j")
-	if len(objs(again["unexpected"])) == 0 {
-		t.Fatal("the same unaccounted rebuild in the very next run went unnoticed")
-	}
-	raw := strings.TrimSpace(readText(p("logs", "cache-anomalies.jsonl")))
-	if !strings.Contains(raw, `"lost v0.3.0"`) || !strings.Contains(raw, `"deadbeef"`) || !strings.Contains(raw, `"bogusyogi/rustright"`) || !strings.Contains(raw, `"anomaly_key"`) {
-		t.Fatalf("cache-anomalies.jsonl missing expected record: %q", raw)
 	}
 }
 
@@ -1587,274 +797,6 @@ func TestLinksInAStoredOutputStayLinks(t *testing.T) {
 	}
 }
 
-// A job cancelled between the broker choosing it and starting it is not
-// started, and nothing of it is left saying it runs.
-func TestAJobCancelledAsItIsChosenIsNotStarted(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	path := p("queue", "job-9.json")
-	if claim(path, "job-9", M{}) || exists(runningFile("job-9")) {
-		t.Fatal("a job no longer queued was claimed")
-	}
-	_ = writeJSON(path, M{"id": "job-9"})
-	if !claim(path, "job-9", M{}) || exists(path) || !exists(runningFile("job-9")) {
-		t.Fatal("a queued job was not claimed")
-	}
-}
-
-// A job that could not be queued has no id to wait on.
-func TestAJobThatCannotBeQueuedIsNotGivenAnID(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	_ = os.RemoveAll(p("queue"))
-	_ = os.WriteFile(p("queue"), []byte("not a folder"), 0o644)
-	if id, err := enqueue("repo", "rk", "sha", "ws", "build", "dd", "v", 0, 0, false); err == nil || id != "" {
-		t.Fatalf("got %q, %v", id, err)
-	}
-}
-
-// A test runner that died is settled at the next tick, also while the
-// compile lane has a job: its workspace is not held for ever.
-func TestADeadTestRunnerIsSettledWhileTheMachineIsFull(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	_ = writeJSON(testingPath("job-7"), M{"id": "job-7", "repo_key": "rk", "workspace": "ws"})
-	dispatch([]M{{"id": "job-8"}})
-	if !isFile(p("jobs", "job-7", "result.json")) || exists(testingPath("job-7")) {
-		t.Fatal("the dead test runner was left holding its workspace")
-	}
-}
-
-// Cargo puts a folder it makes beside deps, such as a .dSYM bundle on
-// macOS, there as a link. The target holding that link is still intact.
-func TestALinkCargoMakesBesideDepsKeepsTheTargetIntact(t *testing.T) {
-	root := t.TempDir()
-	bundle := filepath.Join(root, "release", "deps", "app-0123456789abcdef.dSYM", "Contents")
-	_ = os.MkdirAll(bundle, 0o755)
-	if err := os.WriteFile(filepath.Join(bundle, "Info.plist"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(root, "release", "app.dSYM")
-	if err := os.Symlink(filepath.Join("deps", "app-0123456789abcdef.dSYM"), link); err != nil {
-		t.Skip("no links here:", err)
-	}
-	files, err := fileEvidence(root, false)
-	if _, all := targetVoids(root, M{"files": files}); err != nil || all {
-		t.Fatalf("the target Cargo left was read as changed: %v %v", files, err)
-	}
-	_ = os.Remove(link)
-	_ = os.Symlink("elsewhere", link)
-	if _, all := targetVoids(root, M{"files": files}); !all {
-		t.Fatal("a link pointed elsewhere was read as unchanged")
-	}
-}
-
-// A runner that ends while the broker settles keeps its own result: the
-// broker reads the result only after it finds the run lock free, and the
-// runner writes it before letting the lock go.
-func TestARunnerEndingWhileTheBrokerSettlesKeepsItsResult(t *testing.T) {
-	// The runner's handover is two steps, its result renamed into place and its lock released; a settle can fall
-	// between them, or after both and before the runner's record is removed. Each moment is set up as it is and
-	// settled. (Until 11 December a 20-second loop of racing settlers hunted for these moments.)
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	for n, moment := range []struct {
-		what           string
-		held, resulted bool
-	}{
-		{"the result in place, the lock still held", true, true},
-		{"the result in place, the lock released, the record not yet removed", false, true},
-		{"neither yet, the lock held", true, false},
-	} {
-		id := fmt.Sprintf("%05d-job", n)
-		_ = os.MkdirAll(p("jobs", id), 0o755)
-		lock := &OsLock{path: runLock(id)}
-		if !lock.acquire() {
-			t.Fatal("could not take the run lock")
-		}
-		_ = writeJSON(runningFile(id), M{"id": id, "runner_started": true, "started": now() - 60})
-		result := p("jobs", id, "result.json")
-		if moment.resulted {
-			_ = writeJSON(result, M{"status": "pass"})
-		}
-		if !moment.held {
-			lock.release()
-		}
-		settle()
-		if got := str(readJSON(result), "status"); moment.resulted && got != "pass" || !moment.resulted && got != "" {
-			t.Fatalf("%s: the result is %q", moment.what, got)
-		}
-		if moment.held && !exists(runningFile(id)) {
-			t.Fatalf("%s: a runner holding its lock lost its record", moment.what)
-		}
-		if moment.held {
-			lock.release()
-		}
-	}
-}
-
-// Cargo 1.100's profile folder has no deps; its lock file marks it. Its working folder, build, is still not a
-// product, and the files beside it are still the copies Cargo makes.
-func TestAProfileFolderWithoutDepsIsStillCargos(t *testing.T) {
-	root := t.TempDir()
-	for _, rel := range []string{"release/.cargo-lock", "release/app", "release/examples/demo", "release/build/app/0123456789abcdef/out/app-0123456789abcdef", "made/build/report.txt"} {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		if err := os.WriteFile(path, []byte(rel), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files, err := fileEvidence(root, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, in := files["release/build/app/0123456789abcdef/out/app-0123456789abcdef"]; in {
-		t.Errorf("Cargo's working folder was recorded: %v", files)
-	}
-	if files["release/app"] != "a copy Cargo makes" || files["release/examples/demo"] != "a copy Cargo makes" {
-		t.Errorf("Cargo's copies were not read as copies: %v", files)
-	}
-	if got, _ := files["made/build/report.txt"].(string); got == "" || got == "a copy Cargo makes" {
-		t.Errorf("a step's own build folder was read as Cargo's: %v", files)
-	}
-}
-
-// Every build of the gate says 0.5.0. Which commit it was built from is printed by `gate doctor` and `gate
-// version`, and written in every job's result, so an installed gate can be told from main.
-func TestTheGateSaysWhichCommitItWasBuiltFrom(t *testing.T) {
-	saved := commit
-	defer func() { commit = saved }()
-	commit = "0123456789abcdef0123456789abcdef01234567"
-	if gateCommit() != commit {
-		t.Fatalf("the commit set at build time was not used: %s", gateCommit())
-	}
-	commit = ""
-	if got := gateCommit(); got == "" {
-		t.Fatal("a gate built without its commit says nothing")
-	}
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	commit = "fedcba9876543210fedcba9876543210fedcba98"
-	finishJob(M{"id": "job-commit", "repo": "r", "commit": "c", "workspace": "w", "to": "build"}, M{"status": "pass"}, nil)
-	if got := str(readJSON(p("jobs", "job-commit", "result.json")), "gate_commit"); got != commit {
-		t.Fatalf("the result does not say which gate wrote it: %q", got)
-	}
-}
-
-// The Dell review, 1.8: a lane's record that cannot be read kept every workspace waiting until someone deleted
-// it by hand. Once no runner holds its job and it is a minute old, the gate sets it aside and goes on; the job
-// ends as interrupted. A fresh one, or one whose runner is alive, still keeps the workspaces waiting.
-func TestAnUnreadableLaneRecordIsSetAsideOnceNoRunnerHoldsIt(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	old := time.Now().Add(-2 * time.Minute)
-	plant := func(path, id string) {
-		_ = writeJSON(p("jobs", id, "job.json"), M{"id": id, "repo": "r", "repo_key": "k", "commit": "c", "workspace": "w", "to": "build"})
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		_ = os.Chtimes(path, old, old)
-	}
-	plant(testingPath("t-old"), "t-old")
-	if busy := testsRunning(); busy[""] != "" {
-		t.Fatalf("an old unreadable test record no runner holds still keeps every workspace waiting: %v", busy)
-	}
-	if exists(testingPath("t-old")) || !isFile(p("state", "damaged", "tests-t-old.json")) {
-		t.Fatal("the unreadable test record was not set aside")
-	}
-	if got := str(readJSON(p("jobs", "t-old", "result.json")), "status"); got != "interrupted" {
-		t.Fatalf("its job ended %q", got)
-	}
-	plant(runningFile("r-old"), "r-old")
-	if alive := settle(); len(alive) != 0 || exists(runningFile("r-old")) {
-		t.Fatalf("an old unreadable running record no runner holds was kept: %v", alive)
-	}
-	if got := str(readJSON(p("jobs", "r-old", "result.json")), "status"); got != "interrupted" {
-		t.Fatalf("its job ended %q", got)
-	}
-	// A fresh one is not set aside: it may be one being replaced this instant.
-	plant(testingPath("t-new"), "t-new")
-	_ = os.Chtimes(testingPath("t-new"), time.Now(), time.Now())
-	if busy := testsRunning(); busy[""] == "" || !exists(testingPath("t-new")) {
-		t.Fatal("a fresh unreadable test record was set aside")
-	}
-	// One whose runner holds the job's lock is not set aside, however old.
-	_ = os.Chtimes(testingPath("t-new"), old, old)
-	held := &OsLock{path: testsLock("t-new")}
-	if !held.acquire() {
-		t.Fatal("could not hold the tests lock")
-	}
-	defer held.release()
-	if busy := testsRunning(); busy[""] == "" || !exists(testingPath("t-new")) {
-		t.Fatal("an unreadable test record whose runner holds its lock was set aside")
-	}
-}
-
-// The audit of 11 December, R5: "cloud" (every core) was Linux, or GITHUB_ACTIONS set. A self-hosted runner on the
-// Dell or the Mac sets that too, and WSL on the Dell is Linux. Every core is for a GitHub-hosted runner, or Linux
-// that is not WSL; anything else keeps the 80%.
-func TestEveryCoreIsOnlyForAHostedRunnerOrLinuxThatIsNotWSL(t *testing.T) {
-	saved := osRelease
-	defer func() { osRelease = saved }()
-	dir := t.TempDir()
-	plain, wsl := filepath.Join(dir, "plain"), filepath.Join(dir, "wsl")
-	_ = os.WriteFile(plain, []byte("6.8.0-1017-azure\n"), 0o644)
-	_ = os.WriteFile(wsl, []byte("5.15.167.4-microsoft-standard-WSL2\n"), 0o644)
-	for _, c := range []struct {
-		actions, runner, release string
-		want                     bool
-	}{
-		{"true", "github-hosted", plain, true},
-		{"true", "self-hosted", plain, false},
-		{"true", "", plain, false},
-		{"", "", plain, runtime.GOOS == "linux"},
-		{"", "", wsl, false},
-	} {
-		t.Setenv("GITHUB_ACTIONS", c.actions)
-		t.Setenv("RUNNER_ENVIRONMENT", c.runner)
-		osRelease = c.release
-		if got := cloud(); got != c.want {
-			t.Errorf("GITHUB_ACTIONS=%q RUNNER_ENVIRONMENT=%q on %s: every core %v, want %v", c.actions, c.runner, filepath.Base(c.release), got, c.want)
-		}
-	}
-}
-
-// The Dell, 11 December 2026, pulse on Windows: Cargo handed the stand-in a long rustdoc line as one response
-// file, `@...\cargo-argfile.XXXX`. The stand-in read that first word as the program to run and failed every
-// workspace with doctests at its b stage. What the call is for is decided by what the file holds; the original
-// words are passed on, for rustc and rustdoc read the file themselves.
-func TestAResponseFileIsReadBeforeTheToolIsChosen(t *testing.T) {
-	dir := t.TempDir()
-	file := func(name, text string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return "@" + path
-	}
-	doctest := file("doctest", "--edition=2021\r\n--crate-type\r\nbin\r\n-o\r\nrust_out\r\n-\r\n") // as Windows writes it
-	rustdoc := file("rustdoc", "--crate-type\nlib\n--crate-name\nhub\n--test\nsrc/lib.rs\n")
-	probe := file("probe", "-\n--crate-name\n___\n--print=file-names\n")
-	for _, c := range []struct {
-		args           []string
-		tool           string
-		unnamed, asked bool
-	}{
-		{[]string{doctest}, "rustc", true, true},
-		{[]string{rustdoc}, "rustdoc", true, true},
-		{[]string{"--edition=2021", "-"}, "rustc", true, true},
-		{[]string{"/usr/bin/rustc", rustdoc}, "", false, true},
-		{[]string{"/usr/bin/rustc", probe}, "", false, false},               // a probe in a file is still a probe
-		{[]string{"@" + filepath.Join(dir, "gone")}, "rustdoc", true, true}, // never a program to run
-	} {
-		tool, unnamed := unnamedCall(c.args)
-		if _, asked := compileAsked(expanded(c.args)); tool != c.tool || unnamed != c.unnamed || asked != c.asked {
-			t.Errorf("%v: (%q, %v, compile %v), want (%q, %v, compile %v)", c.args, tool, unnamed, asked, c.tool, c.unnamed, c.asked)
-		}
-	}
-}
-
 // G2: a workspace's setup outputs may be above its folder, never outside the repository; no other step's may.
 func TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository(t *testing.T) {
 	list := func(out string) string {
@@ -1874,24 +816,6 @@ func TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository(t *testing.T)
 	}
 }
 
-// G3: the programs a step command starts by name.
-func TestTheProgramsAStepNames(t *testing.T) {
-	for cmd, want := range map[string]string{
-		"cargo deny check": "cargo cargo-deny",
-		"cargo +1.100.1 clippy --workspace -- -D warnings":                 "cargo",
-		"cd frontend && npm ci && npm run build":                           "npm npm",
-		"RUSTFLAGS=-Dwarnings cargo nextest run | tee x":                   "cargo cargo-nextest tee",
-		"./scripts/check.sh && ruff check .":                               "ruff",
-		`"C:\tools\x.exe" --y; echo done`:                                  "",
-		"cargo.exe tauri build":                                            "cargo.exe cargo-tauri",
-		`node -e "const a=1; if(a||b) process.exit(1); x | y" && npm test`: "node npm",
-	} {
-		if got := strings.Join(programsOf(cmd), " "); got != want {
-			t.Errorf("%q names %q, not %q", cmd, got, want)
-		}
-	}
-}
-
 // CI, 11 December: a folder not made yet under a linked folder (macOS's /var) resolves through the link.
 func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	real := t.TempDir()
@@ -1905,119 +829,14 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	}
 }
 
-// rustright#1: the old system's cargo.cmd, first on the Dell's PATH, took a gate step's builds to a broker that no
-// longer existed. A cargo that is not Cargo's own is named, by gate doctor and before a request runs.
-func TestACargoThatIsNotCargosOwnIsNamed(t *testing.T) {
-	own, other := t.TempDir(), t.TempDir()
-	program, script := filepath.Join(own, "cargo"), filepath.Join(other, "cargo.cmd")
-	if runtime.GOOS == "windows" {
-		program += ".exe"
-	} else {
-		t.Setenv("PATHEXT", "") // only Windows starts a .cmd by its bare name
-	}
-	_ = os.WriteFile(program, []byte("MZ: a program"), 0o755)
-	_ = os.WriteFile(script, []byte("@echo off\r\nold-broker cargo %*\r\n"), 0o755)
-	_ = os.WriteFile(filepath.Join(other, "cargo"), []byte("#!/bin/sh\nexec rustup run stable cargo \"$@\"\n"), 0o755)
-	for found, want := range map[[2]string]bool{{`C:\\old\\cargo.cmd`, "windows"}: true, {`C:\\old\\cargo.BAT`, "windows"}: true,
-		{`C:\\Users\\me\\.cargo\\bin\\cargo.exe`, "windows"}: false, {"/opt/homebrew/opt/rustup/bin/cargo", "darwin"}: false} {
-		if isShim(found[0], found[1]) != want {
-			t.Errorf("%s on %s taken for a shim: %v", found[0], found[1], !want)
+// Capacity is 80% of the cores, rounded down and never below one; a hosted Linux runner gives every core.
+func TestCapacityIsEightyPercentOfTheCoresAndEveryCoreWhenHosted(t *testing.T) {
+	for cores, want := range map[int]int{1: 1, 2: 1, 4: 3, 8: 6, 10: 8, 12: 9, 16: 12} {
+		if got := jobsFor(cores, false); got != want {
+			t.Errorf("%d cores: %d jobs, want %d", cores, got, want)
 		}
-	}
-	t.Setenv("PATH", own+string(os.PathListSeparator)+other)
-	if shim := cargoShim(); shim != "" {
-		t.Fatalf("Cargo's own was named: %s", shim)
-	}
-	t.Setenv("PATH", other+string(os.PathListSeparator)+own)
-	shim := cargoShim()
-	if runtime.GOOS != "windows" {
-		if shim != "" { // Homebrew's rustup is a script first on the PATH, and Cargo's own
-			t.Fatalf("a script cargo outside Windows was named: %s", shim)
+		if got := jobsFor(cores, true); got != cores {
+			t.Errorf("%d cores on a hosted runner: %d jobs, want every core", cores, got)
 		}
-		return
-	}
-	if !strings.Contains(shim, "not Cargo's own") {
-		t.Fatalf("another cargo first on the PATH: %q", shim)
-	}
-	cfg := &Config{Workspaces: []Workspace{{ID: "w", B: []Step{{Cmd: "cargo build --release --locked"}}}}}
-	if missing := cfg.missingPrograms("b", nil); len(missing) != 1 || !strings.Contains(missing[0], "not Cargo's own") {
-		t.Fatalf("a request that runs cargo, with another first on the PATH: %v", missing)
-	}
-}
-
-// O5, 11 December: a per-file check's batches ran one after another in one slot. They run at once, each in a slot.
-func TestAPerFileChecksBatchesRunAtOnce(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the batch command is a POSIX shell's")
-	}
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	if budgetNow() < 2 {
-		t.Skip("a budget of one runs one batch at a time")
-	}
-	src := t.TempDir()
-	var todo []string
-	for n := 0; n < 250; n++ { // three batches of at most a hundred
-		todo = append(todo, fmt.Sprintf("f%03d", n))
-	}
-	cmd := `touch r.$$; sleep 0.5; ls r.* | wc -l > c.$$; rm r.$$; true`
-	item := &planItem{check: &Check{ID: "per-file", Cmd: cmd, TimeoutS: 60}, mode: "files", todo: todo}
-	if got := runCheck(src, item, t.TempDir(), stepEnv(nil), now()+stepTimeoutS); got.code != 0 {
-		t.Fatalf("the check: %+v", got)
-	}
-	counts, _ := filepath.Glob(filepath.Join(src, "c.*"))
-	most := 0
-	for _, c := range counts {
-		n, _ := strconv.Atoi(strings.TrimSpace(readText(c)))
-		most = max(most, n)
-	}
-	if len(counts) != 3 || most < 2 {
-		t.Fatalf("%d batches, at most %d at once", len(counts), most)
-	}
-}
-
-// Cargo 1.100 puts the compiler note in the shared build folder. Older
-// targets can still contain it. Ignore precisely the root note when taking
-// a target stamp, without dropping nested products or any sealed output.
-func TestCompilerNoteIsNotATargetProduct(t *testing.T) {
-	root := t.TempDir()
-	for _, rel := range []string{".rustc_info.json", "bundle/.rustc_info.json"} {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(rel), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files, err := fileEvidence(root, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := files[".rustc_info.json"]; ok {
-		t.Fatal("the compiler note was recorded as a target product")
-	}
-	if len(files) != 1 || files["bundle/.rustc_info.json"] == nil {
-		t.Fatalf("lost a nested output: %v", files)
-	}
-	sealed := outputSums(root)
-	if len(sealed) != 2 || sealed[".rustc_info.json"] == nil || sealed["bundle/.rustc_info.json"] == nil {
-		t.Fatalf("sealed evidence dropped a file: %v", sealed)
-	}
-}
-
-// Admission checks the pin first. Independently hold the second check at
-// execution time, when a program could have changed after admission.
-func TestFloorIsRecheckedAtExecution(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("GATE_HOME", root)
-	path := filepath.Join(root, "checker")
-	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	c := &Check{ID: "standard", Standard: true, Cmd: "go version", Pins: []string{path, sha256Hex([]byte("before"))}}
-	o := runCheck(root, &planItem{check: c}, root, Env{}, 0)
-	if o.code != 126 || !strings.Contains(readText(o.logPath), "is not the standard check floor.json pins") {
-		t.Fatalf("the check did not reject a changed floor before execution: %v", o)
 	}
 }

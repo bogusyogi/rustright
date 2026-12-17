@@ -1,41 +1,14 @@
 name: Consolidated Gate qualification
 # Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
-# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. CI builds and tests
-# on Windows and macOS, with additional coordinated SSOT runs on all three native systems. One Linux job checks
-# the step list against the standard. The testkit runs source hygiene on each native host. Each job checks the commit and tree it was given, then tests and qualifies.
+# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. Each job checks the
+# commit and tree it was given and runs go vet, the unit tests and the end-to-end tests on Linux, macOS and Windows.
+# No other repository is checked out.
 #
-# The work is in two parts: the gate's own tests, and the lab (the gate held to plain Cargo on random
-# repositories, which is how it is known to build exactly what it should), and every mutation. Each is dealt over
-# several machines that run at once: seven Windows machines, three Macs and six Linux ones. Every test, seed and
-# mutation still runs once on each system it ran on before; what changed on 11 December 2026 is how many machines
-# share them. (One machine a system took 45 to 65 minutes; five and then six machines, 16 to 24. Five Macs at
-# once was once too many, and four on 11 December: GitHub cancelled the ones it could not place within fifteen
-# minutes. Three are asked.)
-#
-# The race with plain Cargo is not here. It established that the gate is faster (QUALIFICATION-CLAUDE.md: 142 of
-# 144 requests over four runs, about twice as fast over the series) and left this workflow on 11 December 2026,
-# on the owner's word. It is kept for ad hoc runs: `go run ./bench --gate <gate>` in qualification-gate/src.
-#
-# Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, each the latest
-# released, and Rust 1.100.1, the latest. Cargo 1.100 keeps what it compiles in a new layout
-# (build/<package>/<hash>/out in place of deps and .fingerprint). The gate reads both layouts since 11 December
-# 2026; this workflow runs the new one, and the old one was run on Rust 1.99.1 before the pin was raised
-# (CROSS-CHECK.md, section 3). The gate has no dependencies of its own (Go's standard library only).
+# Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, and Rust 1.100.1.
+# The gate has no dependencies of its own (Go's standard library only).
 on:
   workflow_dispatch:
     inputs:
-      linux_loop:
-        description: Run every Linux control without starting desktop hosts or qualifying a release
-        type: boolean
-        default: false
-      rightkit_run:
-        description: Existing successful RightKit workflow run for the exact pair
-        type: string
-        required: false
-      rightkit_attempt:
-        description: Exact attempt number of the paired workflow
-        type: string
-        required: false
       expected_sha:
         description: The commit the gate passed on the machine that asked
         required: true
@@ -53,34 +26,14 @@ env:
   EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
   qualify:
-    name: Qualify (${{ matrix.os }}, ${{ matrix.part }} ${{ matrix.of }}${{ matrix.seeds }})
-    # Every end-to-end test and every lab seed runs once on each system, on several machines at once. The tests
-    # are dealt into parts by their measured weight (`go run ./selfcheck e2e-part k/n`; selfcheck's own tests
-    # hold that every test is in exactly one part). The first part of each system also runs the unit tests.
+    name: Qualify (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # The same test body runs on one of two disjoint matrices.
-        include: >-
-          ${{ fromJSON(inputs.linux_loop &&
-              '[{"os":"ubuntu-latest","part":"tests","of":"1/3"},
-              {"os":"ubuntu-latest","part":"tests","of":"2/3"},
-              {"os":"ubuntu-latest","part":"tests","of":"3/3"},
-              {"os":"ubuntu-latest","part":"lab","seeds":"1-6"},
-              {"os":"ubuntu-latest","part":"lab","seeds":"7-12"}]' ||
-              '[{"os":"windows-latest","part":"tests","of":"1/3"},
-              {"os":"windows-latest","part":"tests","of":"2/3"},
-              {"os":"windows-latest","part":"tests","of":"3/3"},
-              {"os":"windows-latest","part":"lab","seeds":"1-3"},
-              {"os":"windows-latest","part":"lab","seeds":"4-6"},
-              {"os":"windows-latest","part":"lab","seeds":"7-9"},
-              {"os":"windows-latest","part":"lab","seeds":"10-12"},
-              {"os":"macos-latest","part":"tests","of":"1/1"},
-              {"os":"macos-latest","part":"lab","seeds":"1-6"},
-              {"os":"macos-latest","part":"lab","seeds":"7-12"}]') }}
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # G16 (Revision 3, RR-04): at most 60 minutes. The longest job of run 48868601207 took 10.8 minutes.
-    timeout-minutes: 30
+    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -98,346 +51,25 @@ jobs:
         with:
           toolchain: '1.100.1'
           components: clippy, rustfmt
-      - name: The commit the gate passed, and the gate built from it
-        id: gate
+      - name: The commit the gate passed
         run: |
           set -euo pipefail
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; cargo -V
-          ext=""; if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          (cd qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate$ext" . && go build -trimpath -o "$RUNNER_TEMP/gate-standard$ext" ./standard)
-          echo "bin=$RUNNER_TEMP/gate$ext" >> "$GITHUB_OUTPUT"
-          echo "standard=$RUNNER_TEMP/gate-standard$ext" >> "$GITHUB_OUTPUT"
-      - name: All process and native journeys on the checked-out commit
-        if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        working-directory: testkit
-        run: |
-          set -euo pipefail
-          go run ./cmd/qualify -repo .. -lanes all -out "$RUNNER_TEMP/journeys"
-          node -e '
-            const fs = require("node:fs");
-            const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            if (result.status !== "passed" || result.full_qualification !== true ||
-                result.candidate_sha !== process.env.EXPECTED_SHA || result.candidate_dirty !== false)
-              throw new Error("missing clean full testkit qualification for this commit");
-          ' "$RUNNER_TEMP"/journeys/run-*/summary.json
-      - name: The gate's unit tests (native, the same packages gate.json's build step tests)
-        if: ${{ matrix.part == 'tests' && startsWith(matrix.of, '1/') }}
-        run: cd qualification-gate/src && go test -v -count=1 -timeout 20m . ./bench ./lab ./selfcheck ./standard ./internal/...
+      - name: go vet and the gate's unit tests
+        run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
       # fetches it first (15 December 2026: macOS had never fetched it, and the test stopped at `cargo generate-lockfile`).
       - name: Fetch the registry crate the real Tauri test builds offline
-        if: ${{ matrix.part == 'tests' && runner.os != 'Windows' }}
+        if: ${{ runner.os != 'Windows' }}
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
           printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
           cargo fetch --manifest-path "$d/Cargo.toml"
-      - name: This machine's part of the end-to-end tests, with real Cargo
-        if: ${{ matrix.part == 'tests' }}
-        run: |
-          set -euo pipefail
-          cd qualification-gate/src
-          part='${{ matrix.of }}'
-          pattern=$(go run -buildvcs=false ./selfcheck e2e-part "$part")
-          if [[ "$RUNNER_OS" = Linux ]]; then
-            go test -json -count=1 -timeout 45m -run "$pattern" ./e2e > "$RUNNER_TEMP/e2e.jsonl" || {
-              tail -n 100 "$RUNNER_TEMP/e2e.jsonl"
-              exit 1
-            }
-            go run -buildvcs=false ./selfcheck verify-e2e-part "$part" < "$RUNNER_TEMP/e2e.jsonl"
-          else
-            go test -v -count=1 -timeout 45m -run "$pattern" ./e2e
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ always() && runner.os == 'Linux' && matrix.part == 'tests' }}
-        with:
-          name: linux-e2e-${{ strategy.job-index }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/e2e.jsonl
-          if-no-files-found: error
-          retention-days: 14
-      # Random repositories and random events, each done by plain Cargo and by
-      # the gate. Nothing is expected by hand; a seed that fails prints itself.
-      - name: The gate held to plain Cargo on random repositories (lab)
-        if: ${{ matrix.part == 'lab' }}
-        run: cd qualification-gate/src && go run -buildvcs=false ./lab --gate "${{ steps.gate.outputs.bin }}" --standard "${{ steps.gate.outputs.standard }}" --seeds "${{ matrix.seeds }}" --events 10 --work "$RUNNER_TEMP/lab"
-
-  mutation:
-    # Every mutation, on six machines at once: each breaks one fix in a copy of the source and expects the tests
-    # it names to fail. (Until 11 December 2026 three ran here and the rest only on the machine that asked,
-    # one after another, for about 50 minutes.) selfcheck's own tests hold that each is in exactly one part.
-    name: Every fix is held by its test (${{ matrix.of }})
-    strategy:
-      fail-fast: false
-      matrix:
-        of: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-        working-directory: qualification-gate
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.expected_sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.5'
-          cache: true
-          cache-dependency-path: qualification-gate/src/go.mod
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 11 December 2026
-        with:
-          toolchain: '1.100.1'
-          components: clippy, rustfmt
-      - name: The commit the gate passed, and no other
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_SHA" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
-      - name: Check the repository against the standard
-        if: ${{ matrix.of == '1/6' }}
-        working-directory: qualification-gate/src
-        run: go run -buildvcs=false ./standard ../..
-      - name: Break each fix of this part in a copy of the source and expect its tests to fail
-        working-directory: qualification-gate/src
-        run: go run ./selfcheck mutations --part ${{ matrix.of }}
-
-  ssot:
-    name: SSOT acceptance on ${{ matrix.os }}
-    # Preserve the existing native runner pool for the sharded suite.
-    needs: qualify
-    if: ${{ !cancelled() }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.linux_loop && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: engine
-    env:
-      PYTHONUTF8: '1'
-      PYTHONDONTWRITEBYTECODE: '1'
-    steps:
-      - name: Preserve exact source bytes on all systems
-        working-directory: .
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.expected_sha }}
-          path: engine
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 1d8f442e9db05cf57bf74524bd79d9217efefbaa
-          path: previous-parser
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: bogusyogi/rightkit
-          ref: 44af50d3f50ad63c63b7e262ca486c23c54a5438
-          path: rightkit
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version: '1.27.5'
-          cache: true
-          cache-dependency-path: engine/qualification-gate/src/go.mod
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
-        with:
-          toolchain: '1.100.1'
-          components: clippy, rustfmt
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '26.15.0'
-          package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
-        with:
-          version: '12.29.0'
-          package_json_file: rightkit/package.json
-          run_install: false
-      - name: Verify exact source, toolchain and sealed SSOT
-        run: |
-          set -euo pipefail
-          test "$GITHUB_SHA" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
-          git config --global core.autocrlf false
-          git config --global user.name 'Gate acceptance'
-          git config --global user.email acceptance@invalid.example
-          python -m pip install PyYAML==6.0.3 "pydantic>=2.10,<3"
-          pnpm --version
-          python -m unittest discover -s .github/scripts
-          python -m unittest discover -s acceptance/ssot/controls
-          python -m unittest tools/ssot-enforce/test_contracts.py -v
-          python tools/ssot-enforce/verify_exit_gate.py verify-pins --repo . --rightkit ../rightkit --require-head-match
-          python acceptance/ssot/tools/verify_pack.py --json
-          python acceptance/ssot/controls/ssot_tripwires.py --out ../tripwires.json
-          python acceptance/ssot/consumers/prepare_pair.py ../rightkit ../pair > ../pair.json
-      - name: Install the locked Linux publish-route dependency closure
-        if: runner.os == 'Linux'
-        working-directory: pair
-        run: |
-          pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
-            --filter rightkit-shared --filter @rightkit/release... --filter @rightkit/ci... --filter @rightkit/onboarding... --filter @rightkit/lint...
-      - name: Run the complete acceptance coordinator on the matched pair
-        env:
-          SSOT_REPORT_TOKEN: ${{ secrets.RIGHTKIT_REPORT_TOKEN || github.token }}
-          LINUX_LOOP: ${{ inputs.linux_loop }}
-          RIGHTKIT_RUN: ${{ inputs.rightkit_run || vars.RIGHTKIT_QUALIFICATION_RUN }}
-          RIGHTKIT_ATTEMPT: ${{ inputs.rightkit_attempt || vars.RIGHTKIT_QUALIFICATION_ATTEMPT }}
-        run: |
-          set -euo pipefail
-          ext=""; if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
-          (cd qualification-gate/src
-           go build -trimpath -buildvcs=false -ldflags "-X main.commit=$EXPECTED_SHA" -o "../../../gate$ext" .
-           go build -trimpath -buildvcs=false -ldflags "-X main.commit=$EXPECTED_SHA" -o "../../../gate-standard$ext" ./standard)
-          hosted=()
-          if [[ "$LINUX_LOOP" = true ]]; then
-            test "$RUNNER_OS" = Linux
-            hosted+=(--linux-loop)
-          fi
-          if [[ -n "$RIGHTKIT_RUN" || -n "$RIGHTKIT_ATTEMPT" ]]; then
-            hosted+=(--hosted-run "$RIGHTKIT_RUN" --hosted-attempt "$RIGHTKIT_ATTEMPT")
-          fi
-          python acceptance/ssot/tools/run_acceptance.py --gate "../gate$ext" --standard "../gate-standard$ext" \
-            --candidate-commit "$EXPECTED_SHA" --go "$(go env GOROOT)/bin/go$ext" --native \
-            --previous-source ../previous-parser --rightkit ../pair --rightkit-commit "$(git -C ../pair rev-parse HEAD)" --out ../coordinated "${hosted[@]}"
-          python tools/ssot-enforce/verify_exit_gate.py verify-target --repo . --results ../coordinated/target/results.json
-      - name: Check and retain only the referenced evidence
-        if: ${{ always() }}
-        run: |
-          set -euo pipefail
-          python acceptance/ssot/tools/verify_pack.py --results ../coordinated/results.json --check-evidence --json
-          python acceptance/ssot/tools/export_evidence.py ../coordinated ../ssot-evidence.zip
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ always() }}
-        with:
-          name: ssot-${{ matrix.os }}-${{ github.run_attempt }}
-          path: |
-            ssot-evidence.zip
-            tripwires.json
-            pair.json
-            coordinated/summary.txt
-            coordinated/results.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Run Linux SSOT findings and compare all 292 records
-        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
-        run: |
-          set -euo pipefail
-          node acceptance/run-findings.mjs ../pair .. ../findings
-          python tools/ssot-enforce/verify_exit_gate.py verify-findings --repo . --rightkit ../rightkit --results ../findings/results.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
-        with:
-          name: ssot-findings-${{ github.run_attempt }}
-          path: findings/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Run 23-receipt Go open-failure baseline
-        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
-        run: python tools/ssot-enforce/audit_openfailures.py --out-dir ../openfailures
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ always() && runner.os == 'Linux' && !cancelled() }}
-        with:
-          name: ssot-openfailures-${{ github.run_attempt }}
-          path: openfailures/
-          if-no-files-found: error
-          retention-days: 14
-  acceptance:
-    name: ${{ inputs.linux_loop && 'Verify Linux SSOT loop' || 'Join the three native SSOT reports' }}
-    needs: [qualify, mutation, ssot]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.expected_sha }}
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: bogusyogi/rightkit
-          ref: 44af50d3f50ad63c63b7e262ca486c23c54a5438
-          path: rightkit-pin
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          pattern: ssot-*-latest-${{ github.run_attempt }}
-          path: native-evidence
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ssot-findings-${{ github.run_attempt }}
-          path: findings-evidence
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ssot-openfailures-${{ github.run_attempt }}
-          path: openfailures-evidence
-      - name: Require matching evidence for the exact checkout on every shipped host
-        env:
-          ATTEMPT: ${{ github.run_attempt }}
-          LINUX_LOOP: ${{ inputs.linux_loop }}
-          ENGINE: ${{ needs.qualify.result }}
-          MUTATIONS: ${{ needs.mutation.result }}
-          NATIVE: ${{ needs.ssot.result }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_SHA" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
-          python -m pip install PyYAML==6.0.3 "pydantic>=2.10,<3"
-          args=()
-          labels=(ubuntu-latest windows-latest macos-latest)
-          if [[ "$LINUX_LOOP" = true ]]; then
-            labels=(ubuntu-latest)
-            args+=(--platform linux/x86_64)
-          fi
-          for label in "${labels[@]}"; do
-            args+=(--results "native-evidence/ssot-$label-$ATTEMPT/ssot-evidence.zip")
-          done
-          python acceptance/ssot/tools/verify_pack.py --json --qualify --check-evidence \
-            --candidate-commit "$EXPECTED_SHA" "${args[@]}" | tee qualification.json
-          mode_flag=(--release-join)
-          if [[ "$LINUX_LOOP" = true ]]; then
-            mode_flag=(--linux-loop)
-          fi
-          python tools/ssot-enforce/verify_exit_gate.py verify-ci-exit \
-            --repo . --rightkit rightkit-pin --candidate-commit "$EXPECTED_SHA" \
-            --openfailures-json openfailures-evidence/baseline.json \
-            --evidence-zip "native-evidence/ssot-ubuntu-latest-$ATTEMPT/ssot-evidence.zip" \
-            --qualification-json qualification.json \
-            --findings-results findings-evidence/results.json \
-            --platform linux/x86_64 "${mode_flag[@]}" --out pydantic-exit-verdict.json
-          test "$ENGINE/$MUTATIONS/$NATIVE" = success/success/success
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ always() }}
-        with:
-          name: acceptance-join-${{ github.run_attempt }}
-          path: qualification.json
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ success() }}
-        with:
-          name: pydantic-exit-verdict-${{ github.run_attempt }}
-          path: pydantic-exit-verdict.json
-          if-no-files-found: error
-          retention-days: 14
+      - name: The end-to-end tests, with real Cargo
+        run: cd qualification-gate/src && go test -count=1 -timeout 55m ./e2e

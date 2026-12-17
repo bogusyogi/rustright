@@ -1,0 +1,510 @@
+// The app standard's repository rules, without compiling: `gate standard [repo]`, and the `standard` preflight row,
+// which the gate runs in-process over the commit. It reads committed files only and names each rule broken.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"gate/internal/discover"
+)
+
+var (
+	stdCompiles  = regexp.MustCompile(`\bcargo\s+(build|test|clippy|check|doc|rustc)\b`)
+	stdCargoMeta = regexp.MustCompile(`(?i)\bcargo(\.exe)?\s+(\+\S+\s+)?metadata\b`)
+	stdProfile   = regexp.MustCompile(`^\[\s*profile\s*(?:\.\s*([^\]]+?)\s*)?\]\s*(?:#.*)?$`)
+	stdWrapper   = regexp.MustCompile(`(?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER`)
+	stdVendored  = regexp.MustCompile(`directory\s*=\s*"([^"]+)"`)
+	stdGit       = regexp.MustCompile(`rerun-if-changed=[^"\n]*\.git\b|\bgit\b["',\s]+["']?(rev-parse|describe|log)|GATE_COMMIT|Command::new\(\s*"git"`)
+	stdChannel   = regexp.MustCompile(`(?m)^\s*channel\s*=\s*"([^"]*)"`)
+	stdParts     = regexp.MustCompile(`(?ms)^\s*components\s*=\s*\[([^\]]*)\]`)
+	stdFlags     = regexp.MustCompile(`(?m)^\s*(rustflags|rustdocflags)\s*=|^\s*\[profile[.\]]`)
+	stdRerun     = regexp.MustCompile(`cargo::?rerun-if-changed=([^"{}\s)]+|\{[A-Za-z_][A-Za-z0-9_]*\})`)
+	stdConst     = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*"([^"]+)"`)
+	stdFetches   = regexp.MustCompile(`\b(?:reqwest|ureq|attohttpc|curl|hyper)::|Command::new\(\s*"(?:curl|wget)(?:\.exe)?"`)
+	stdWrites    = regexp.MustCompile(`\bfs::(?:write|copy|create_dir_all|rename)\b|\bFile::create\b|\bOpenOptions\b`)
+	stdTarget    = regexp.MustCompile(`\btarget[/\\]+release\b`)
+	// R4: an OS signing, notarization or installer builder run directly; @rightkit/release owns them.
+	stdBespoke    = regexp.MustCompile(`(?i)\bsigntool(\.exe)?\b|\bAzure\.CodeSigning\b|\bxcrun\s+notarytool\b|\bmakensis(\.exe)?\b|\bhdiutil\s+create\b`)
+	stdNotScripts = regexp.MustCompile(`(^|/)docs/|\.test\.[a-z]+$|_test\.[a-z]+$|(^|/)tests?/`)
+	// Settings that only say what Cargo's release profile already is: they change nothing.
+	stdDefaults = map[string]bool{`panic = "unwind"`: true, "opt-level = 3": true, "lto = false": true, "codegen-units = 16": true,
+		"debug = false": true, "debug = 0": true, "incremental = false": true, "overflow-checks = false": true, "debug-assertions = false": true}
+	stdScripted = map[string]bool{".sh": true, ".bash": true, ".ps1": true, ".psm1": true, ".cmd": true, ".bat": true,
+		".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".py": true, ".rs": true, ".yml": true, ".yaml": true, ".json": true}
+)
+
+// standardRulesID is in the row's cache key: raise it when a rule changes what passes.
+const standardRulesID = "gate-standard/1"
+
+const (
+	stdRelease   = `strip = "symbols"` // P1: the release profile's one setting of its own
+	stdToolchain = "1.100.1"           // P2: the one toolchain every app pins
+)
+
+// isFixturePath reports paths inside testdata/fixture/vendor folders that the gate never builds (as discover.go).
+func isFixturePath(rel string) bool {
+	for _, part := range strings.Split(path.Clean(rel), "/") {
+		switch part {
+		case "testdata", "fixtures", "probes", "third_party", "vendor", "dogfood":
+			return true
+		}
+	}
+	return false
+}
+
+func stdSorted(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// stdProfiles is the lines of every [profile.*] table of a Cargo.toml, by the table's name.
+func stdProfiles(text string) map[string][]string {
+	found, name, bare := map[string][]string{}, "", false
+	table := func(n string) {
+		if _, again := found[n]; !again {
+			found[n] = []string{}
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			name, bare = "", false
+			if m := stdProfile.FindStringSubmatch(line); m != nil {
+				if bare = m[1] == ""; !bare { // a bare [profile] holds its profiles as dotted keys
+					name = strings.ReplaceAll(m[1], " ", "")
+					table(name)
+				}
+			}
+		} else if line != "" && !strings.HasPrefix(line, "#") {
+			if bare {
+				key, value, _ := strings.Cut(line, "=")
+				if sub, rest, dotted := strings.Cut(strings.TrimSpace(key), "."); dotted {
+					sub = strings.Trim(strings.TrimSpace(sub), `"'`)
+					table(sub)
+					found[sub] = append(found[sub], strings.Join(strings.Fields(strings.TrimSpace(rest)+" = "+strings.TrimSpace(value)), " "))
+				}
+			} else if name != "" {
+				found[name] = append(found[name], strings.Join(strings.Fields(line), " "))
+			}
+		}
+	}
+	return found
+}
+
+// stdCode says whether a line of code, not a comment, matches: a comment or a detector's message is no lookup.
+func stdCode(text string, re *regexp.Regexp) bool {
+	inBlock := false
+	for _, line := range strings.Split(text, "\n") {
+		code := strings.TrimSpace(line)
+		for inBlock || strings.HasPrefix(code, "/*") {
+			if !inBlock {
+				code = code[2:]
+			}
+			_, rest, closed := strings.Cut(code, "*/")
+			inBlock = !closed
+			code = strings.TrimSpace(rest)
+			if !closed {
+				break
+			}
+		}
+		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") || strings.HasPrefix(code, "::") || strings.HasPrefix(strings.ToLower(code), "rem ") {
+			continue
+		}
+		for _, name := range []string{"CARGO_TARGET_DIR", "GATE_TARGET_DIR"} {
+			code = strings.ReplaceAll(code, "hardcodes target/release instead of reading "+name, "")
+		}
+		if re.MatchString(code) {
+			return true
+		}
+	}
+	return false
+}
+
+type stdSteps struct {
+	Checks []struct {
+		ID, Cmd string
+	}
+	Workspaces []struct {
+		ID, Kind, Dir            string
+		Setup, B, Build, Package []json.RawMessage
+		Tests                    []json.RawMessage
+	}
+}
+
+// stdStep reads a step written as a command, or as a table with the command and what it makes.
+func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
+	if json.Unmarshal(raw, &cmd) == nil {
+		return cmd, nil
+	}
+	var table struct {
+		Cmd     string
+		Outputs []string
+	}
+	_ = json.Unmarshal(raw, &table)
+	return table.Cmd, table.Outputs
+}
+
+// standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
+// they are, for a path Cargo's configuration names.
+func standardRules(repo string, files map[string]bool, read func(string) string) ([]string, error) {
+	name, text := configFile, read(configFile)
+	if !files[configFile] || files[".gate.toml"] { // OD-03: the step list the gate makes from the manifests
+		plan, source, found, err := discover.Discover(files, read)
+		if err != nil {
+			return nil, err
+		}
+		if name, text = source, plan; !found {
+			text = "{}"
+		}
+	}
+	var steps stdSteps
+	if err := json.Unmarshal([]byte(text), &steps); err != nil {
+		return nil, fmt.Errorf("%s: %v", name, err)
+	}
+	var broken []string
+	said := map[string]bool{}
+	say := func(rule, format string, args ...any) {
+		if line := rule + " " + fmt.Sprintf(format, args...); !said[line] {
+			said[line] = true
+			broken = append(broken, line)
+		}
+	}
+	all := stdSorted(files)
+	committed := func(p string) bool {
+		p = strings.Trim(path.Clean(p), "/")
+		return files[p] || slices.ContainsFunc(all, func(f string) bool { return strings.HasPrefix(f, p+"/") })
+	}
+
+	// R1: a lock check resolves the whole graph offline, and stands alone.
+	for _, c := range steps.Checks {
+		if strings.HasPrefix(c.ID, "lock-") || strings.HasSuffix(c.ID, "-lock") || c.ID == "lock" {
+			cmd := strings.NewReplacer("\"", "", "'", "").Replace(c.Cmd)
+			words := strings.Fields(cmd)
+			frozen := slices.Contains(words, "--frozen") || slices.Contains(words, "--locked") && slices.Contains(words, "--offline")
+			if stdCargoMeta.MatchString(cmd) && (strings.ContainsAny(cmd, "&|;\r\n") || strings.Contains(cmd, "--no-deps") || !frozen) {
+				say("R1", "check %s: resolve dependencies with cargo metadata --locked --offline --format-version 1", c.ID)
+			}
+		}
+	}
+	manifests := map[string]string{} // the Cargo roots the step list's workspaces compile
+	var made []string                // what setup steps make, from the repository's root
+	for _, ws := range steps.Workspaces {
+		base := strings.Trim(path.Clean("/"+ws.Dir), "/")
+		for _, raw := range ws.Setup {
+			_, outputs := stdStep(raw)
+			for _, out := range outputs {
+				made = append(made, path.Join(base, out))
+			}
+		}
+		// P4: --all-features turns on every optional dependency, and the crates they share are built twice.
+		for _, raw := range append(append(append(append([]json.RawMessage{}, ws.B...), ws.Build...), ws.Package...), ws.Tests...) {
+			if cmd, _ := stdStep(raw); stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
+				say("P4", "workspace %s: %q compiles with --all-features; name the features it needs", ws.ID, cmd)
+			}
+		}
+		if ws.Kind == "node" || ws.Kind == "go" {
+			continue
+		}
+		locked, cargo := false, false
+		for _, rel := range all {
+			inner := rel
+			if base != "" {
+				if !strings.HasPrefix(rel, base+"/") {
+					continue
+				}
+				inner = rel[len(base)+1:]
+			}
+			if strings.Count(inner, "/") > 1 {
+				continue
+			}
+			// a Cargo root: the manifest at the workspace's folder, or, with none there, a workspace's manifest one below
+			if inner == "Cargo.toml" || path.Base(inner) == "Cargo.toml" && strings.Contains(read(rel), "[workspace]") && !files[path.Join(base, "Cargo.toml")] {
+				manifests[rel] = read(rel)
+			}
+			cargo = cargo || strings.HasSuffix(inner, "Cargo.toml")
+			locked = locked || strings.HasSuffix(inner, "Cargo.lock")
+		}
+		if cargo && !locked {
+			say("R1", "workspace %s: no Cargo.lock committed in its folder", ws.ID)
+		}
+	}
+
+	// P1, P5: one release profile in every Cargo root the workspaces compile, and no other profile.
+	for _, rel := range stdSorted(setOfKeys(manifests)) {
+		tables := stdProfiles(manifests[rel])
+		for _, name := range stdSorted(setOfKeys(tables)) {
+			var own []string
+			for _, line := range tables[name] {
+				if !stdDefaults[line] && !(name == "release" && line == stdRelease) {
+					own = append(own, line)
+				}
+			}
+			sort.Strings(own)
+			if name != "release" && !strings.HasPrefix(name, "release.package") {
+				say("P5", "%s: [profile.%s] is not allowed: release only (D7)", rel, name)
+			} else if len(own) > 0 {
+				say("P1", "%s: [profile.%s] sets %s; the standard is `[profile.release]` with %s and nothing else", rel, name, strings.Join(own, ", "), stdRelease)
+			}
+		}
+		if !slices.Contains(tables["release"], stdRelease) {
+			say("P1", "%s has no `[profile.release]` with %s: every workspace of every app has it", rel, stdRelease)
+		}
+	}
+
+	rust, pinned := len(manifests) > 0, false
+	var locks, pending []string // #35: the lock files, and the manifests whose packages they may name
+	for _, rel := range all {
+		if isFixturePath(rel) {
+			continue
+		}
+		body, base := "", path.Base(rel)
+		isConfig := strings.HasSuffix(rel, ".cargo/config.toml") || strings.HasSuffix(rel, ".cargo/config")
+		isWorkflow := strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml"))
+		script := stdScripted[path.Ext(rel)] && !stdNotScripts.MatchString(rel)
+		if isConfig || isWorkflow || script || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs" {
+			body = read(rel)
+		}
+		switch {
+		case isConfig:
+			// P6, P3: no compiler flags or profile in Cargo's configuration, and no registry vendored in the repository.
+			if stdFlags.MatchString(body) {
+				say("P6", "%s sets compiler flags or a profile: what is compiled is the release profile and nothing else", rel)
+			}
+			for _, m := range stdVendored.FindAllStringSubmatch(body, -1) {
+				where := filepath.Clean(filepath.FromSlash(m[1])) // taken from the folder that holds .cargo
+				if !filepath.IsAbs(where) {
+					where = filepath.Join(repo, filepath.Dir(filepath.Dir(filepath.FromSlash(rel))), where)
+				}
+				if where == repo || strings.HasPrefix(where, repo+string(filepath.Separator)) {
+					say("P3", "%s: dependencies are vendored inside the repository (%s)", rel, m[1])
+				}
+			}
+		case base == "rust-toolchain":
+			pinned = true
+			say("P2", "%s: the pin is rust-toolchain.toml, which names the components too", rel)
+		case base == "rust-toolchain.toml":
+			// P2: the toolchain is pinned, to the one every app uses, with rustfmt and clippy.
+			pinned = true
+			channel, listed := "", ""
+			if m := stdChannel.FindStringSubmatch(body); m != nil {
+				channel = m[1]
+			}
+			if channel != stdToolchain {
+				say("P2", "%s pins %q: every app pins %s", rel, channel, stdToolchain)
+			}
+			if m := stdParts.FindStringSubmatch(body); m != nil {
+				listed = m[1]
+			}
+			for _, need := range []string{"rustfmt", "clippy"} {
+				if !strings.Contains(listed, `"`+need+`"`) {
+					say("P2", "%s does not list the component %s", rel, need)
+				}
+			}
+		case base == "Cargo.toml":
+			rust = true
+			pending = append(pending, rel)
+		case base == "Cargo.lock":
+			locks = append(locks, rel)
+		}
+		// W1: no sccache or other compiler wrapper in Cargo's configuration or a workflow.
+		if (isConfig || isWorkflow) && stdWrapper.MatchString(body) {
+			say("W1", "%s names a compiler wrapper or sccache", rel)
+		}
+		if base == "build.rs" {
+			stdBuildScript(rel, body, made, committed, say)
+		}
+		// R3: nothing names Cargo's own build folder: what a build made is elsewhere.
+		data := path.Ext(rel) == ".json" && base != "package.json" && !strings.HasPrefix(base, "tauri")
+		if script && !data && stdCode(body, stdTarget) {
+			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", rel)
+		}
+		// R4: signing, notarization and installers are @rightkit/release's; RightKit and the gate itself are their home.
+		if script && path.Ext(rel) != ".json" && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+			if stdCode(body, stdBespoke) {
+				say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
+			}
+		}
+	}
+	if rust && !pinned {
+		say("P2", "no rust-toolchain.toml committed")
+	}
+	if stdWrapper.MatchString(text) || stdWrapper.MatchString(read(".gate.toml")) {
+		say("W1", "%s names a compiler wrapper or sccache", name)
+	}
+	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages
+	// are its manifests outside fixture folders and every crate those reach by path (a patched crate in vendor/).
+	// A path that leaves the repository names packages the commit cannot show, so nothing is said then.
+	names, outside, seen := map[string]bool{}, false, map[string]bool{}
+	for i := 0; i < len(pending); i++ {
+		if rel := pending[i]; !seen[rel] {
+			seen[rel] = true
+			name, leaves, reached := stdManifest(read(rel), path.Dir(rel), files)
+			names[name], outside = true, outside || leaves
+			pending = append(pending, reached...)
+		}
+	}
+	for _, lock := range locks {
+		for _, block := range strings.Split(read(lock), "[[package]]")[1:] {
+			if m := stdLockName.FindStringSubmatch(block); !outside && m != nil && !strings.Contains(block, "\nsource = ") && !names[m[1]] {
+				say("R1", "%s: orphaned local package %s remains in Cargo.lock after its Cargo.toml was removed; refresh Cargo.lock", lock, m[1])
+			}
+		}
+	}
+	return broken, nil
+}
+
+var stdLockName = regexp.MustCompile(`(?m)^name = "([^"]+)"`)
+
+func setOfKeys[V any](m map[string]V) map[string]bool {
+	out := map[string]bool{}
+	for k := range m {
+		out[k] = true
+	}
+	return out
+}
+
+// stdManifest is the package a Cargo.toml in dir names, the committed manifests its paths reach, and whether a
+// path in it leaves the commit's files.
+func stdManifest(text, dir string, files map[string]bool) (name string, leaves bool, reached []string) {
+	doc, err := discover.ParseTOML(text)
+	if err != nil {
+		return "", true, nil
+	}
+	if pkg, ok := doc["package"].(map[string]any); ok {
+		name, _ = pkg["name"].(string)
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			if p, ok := t["path"].(string); ok && !strings.HasSuffix(p, ".rs") {
+				if to := path.Join(dir, filepath.ToSlash(p), "Cargo.toml"); files[to] {
+					reached = append(reached, to)
+				} else {
+					leaves = true
+				}
+			}
+			for _, inner := range t {
+				walk(inner)
+			}
+		case []any:
+			for _, inner := range t {
+				walk(inner)
+			}
+		}
+	}
+	walk(doc)
+	return name, leaves, reached
+}
+
+// stdBuildScript: B1, no build script watches or reads the commit; B2, none downloads, writes outside OUT_DIR, or
+// watches a file the commit does not have and no setup step makes.
+func stdBuildScript(rel, text string, made []string, committed func(string) bool, say func(rule, format string, args ...any)) {
+	if stdGit.MatchString(text) {
+		say("B1", "%s watches or reads the commit", rel)
+	}
+	consts := map[string]string{}
+	for _, c := range stdConst.FindAllStringSubmatch(text, -1) {
+		consts[c[1]] = c[2]
+	}
+	for _, m := range stdRerun.FindAllStringSubmatch(text, -1) {
+		watched := m[1]
+		if strings.HasPrefix(watched, "{") { // a constant of the script's
+			if watched = consts[strings.Trim(watched, "{}")]; watched == "" {
+				continue
+			}
+		}
+		target := path.Join(path.Dir(rel), watched)
+		generated := slices.ContainsFunc(made, func(m string) bool { return target == m || strings.HasPrefix(target, m+"/") })
+		if target != ".git" && !strings.HasPrefix(target, ".git/") && !strings.HasPrefix(target, "../") && !committed(target) && !generated {
+			say("B2", "%s watches %s, which the commit does not have: the crate compiles again on every build", rel, target)
+		}
+	}
+	if stdFetches.MatchString(text) {
+		say("B2", "%s downloads: a build reads only the commit and its locked dependencies", rel)
+	}
+	if stdWrites.MatchString(text) && !strings.Contains(text, "OUT_DIR") {
+		say("B2", "%s writes files and never names OUT_DIR: it writes into the source", rel)
+	}
+}
+
+// standardCommit holds a commit to the standard, read through git: what the `standard` row runs.
+func standardCommit(repo, sha string) ([]string, error) {
+	files, blobs, err := commitFiles(repo, sha)
+	if err != nil {
+		return nil, err
+	}
+	reader := &blobReader{repo: repo, blobs: blobs, cache: map[string]string{}}
+	defer reader.close()
+	broken, err := standardRules(realPath(repo), files, reader.read)
+	if err == nil && reader.err != nil {
+		err = fmt.Errorf("could not read the commit's files: %v", reader.err)
+	}
+	return broken, err
+}
+
+// standardRow runs the standard as a preflight row: its lines in the row's log, exit 1 for a rule broken.
+func standardRow(repo, sha, logPath string) outcome {
+	began := time.Now()
+	broken, err := standardCommit(repo, sha)
+	text, code := "app standard: met\n", 0
+	if err != nil {
+		text, code = "gate standard: "+err.Error()+"\n", 2
+	} else if len(broken) > 0 {
+		text, code = strings.Join(broken, "\n")+fmt.Sprintf("\napp standard: %d rule(s) broken\n", len(broken)), 1
+	}
+	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
+	_ = os.WriteFile(logPath, []byte(text), 0o644)
+	return outcome{code, time.Since(began).Seconds(), false, logPath}
+}
+
+// cmdStandard is `gate standard [repo]`: the tracked files of the folder as they are now, so a change is checked
+// before it is committed.
+func cmdStandard(args []string) int {
+	repo, err := repoFromArgs(args)
+	if err != nil {
+		eprint(fmt.Sprintf("gate standard: not a git repository: %v", err))
+		return exitUsage
+	}
+	listing, err := gitRun(repo, nil, "", "ls-files", "-z")
+	if err != nil {
+		eprint(fmt.Sprintf("gate standard: git ls-files in %s: %v", repo, err))
+		return exitUsage
+	}
+	files := map[string]bool{}
+	for _, name := range strings.Split(listing, "\x00") {
+		if name != "" {
+			files[name] = true
+		}
+	}
+	broken, err := standardRules(realPath(repo), files, func(rel string) string {
+		raw, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
+		return string(raw)
+	})
+	if err != nil {
+		eprint("gate standard: " + err.Error())
+		return exitUsage
+	}
+	for _, line := range broken {
+		fmt.Println(line)
+	}
+	if len(broken) > 0 {
+		fmt.Printf("app standard: %d rule(s) broken\n", len(broken))
+		return exitFailed
+	}
+	fmt.Println("app standard: met")
+	return exitOK
+}

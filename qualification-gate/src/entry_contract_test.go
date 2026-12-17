@@ -3,24 +3,20 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-// The public routes share one planner. ci-only uses the preflight target and the same dispatch authority as ci.
-func TestPublicRoutesHaveOneLocalAdmissionTarget(t *testing.T) {
-	for _, tc := range []struct {
-		name, target string
-		ci           bool
-	}{{"preflight", "check", false}, {"check", "check", false}, {"compile", "build", false}, {"ci", "build", true}, {"ci-only", "check", true}} {
-		to, ci, ok := normalizeTo(tc.name)
-		if !ok || to != tc.target || ci != tc.ci {
-			t.Errorf("route %s: (%s, %v, %v), want (%s, %v, true)", tc.name, to, ci, ok, tc.target, tc.ci)
+// `gate stored --to` names a stage as the step list does: preflight is the checks, compile is the build.
+func TestStoredStageNames(t *testing.T) {
+	for _, tc := range [][2]string{{"preflight", "check"}, {"compile", "build"}, {"build", "build"}, {"package", "package"}} {
+		if to, ok := normalizeTo(tc[0]); !ok || to != tc[1] {
+			t.Errorf("--to %s: (%s, %v), want (%s, true)", tc[0], to, ok, tc[1])
 		}
 	}
-	if _, _, ok := normalizeTo("CI-only"); ok {
-		t.Fatal("unknown route was admitted")
+	if _, ok := normalizeTo("ci-only"); ok {
+		t.Fatal("unknown stage was admitted")
 	}
 }
 
@@ -49,7 +45,7 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 		to   string
 		only []string
 	}{{"check", nil}, {"build", []string{"node"}}} {
-		if err := cfg.checkContext(request.to, request.only); err != nil {
+		if err := cfg.checkContext(true, request.to, request.only); err != nil {
 			t.Fatalf("unselected Rust blocked %s %v: %v", request.to, request.only, err)
 		}
 	}
@@ -57,54 +53,41 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 	if ctx.Kind != "node" || ctx.Repo == "" || len(ctx.Toolchain) != 0 || ctx.Cargo != "" || len(ctx.Go) != 0 {
 		t.Fatalf("Node context lost source identity or acquired a workload toolchain: %#v", ctx)
 	}
-	if err := cfg.checkContext("build", []string{"rust"}); err == nil || !strings.Contains(err.Error(), "toolchain") {
+	if err := cfg.checkContext(true, "build", []string{"rust"}); err == nil || !strings.Contains(err.Error(), "toolchain") {
 		t.Fatalf("declared Cargo context silently bypassed its toolchain: %v", err)
 	}
 }
 
-func TestNodeCapabilityHasNoHiddenCompilerAuthority(t *testing.T) {
+// S13: Stage 1 asks no compiler anything; Stage 2's key holds rustc -vV and cargo -V (and Go's `go version`).
+func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in compilers are shell scripts")
+	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	for _, kind := range []string{"", "cargo", "node"} {
-		step := planStep{Class: "build", Extra: Extra{Context: Context{Kind: kind}}}
-		lease := setLease(kind+"-lease", M{"id": "job", "workspace": "app", "commit": "commit"}, step)
-		ops := lease["ops"].([]string)
-		if slices.Contains(ops, "compile") != (kind != "node") {
-			t.Fatalf("%q capability grants wrong authority: %v", kind, lease)
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "asked")
+	for tool, say := range map[string]string{"rustc": "rustc 1.99.0", "cargo": "cargo 1.99.0"} {
+		script := "#!/bin/sh\necho " + tool + " >> " + log + "\necho '" + say + "'\n"
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
-	for ws, accepted := range map[string]bool{
-		`{"id":"web","kind":"node","tests":["node --test test.mjs"]}`:   true,
-		`{"id":"web","kind":"node"}`:                                    false,
-		`{"id":"rust","kind":"cargo","tests":["node --test test.mjs"]}`: false,
-		`{"id":"web","kind":"unknown","b":["node build.mjs"]}`:          false,
-	} {
-		_, err := parseConfig(`{"checks":[`+standardCheck+`],"workspaces":[`+ws+`]}`, "gate.json")
-		if (err == nil) != accepted {
-			t.Errorf("%s: accepted %v, want %v: %v", ws, err == nil, accepted, err)
-		}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := &Config{repo: r.dir, sha: sha, Checks: []Check{{ID: "c", Dir: "."}}, Workspaces: []Workspace{{ID: "rust", Dir: ".", Kind: "cargo"}}}
+	if err := cfg.checkContext(false, "build", nil); err != nil {
+		t.Fatal(err)
 	}
-	caller := filepath.Join(t.TempDir(), "not-the-gate")
-	t.Setenv("GATE_EXECUTABLE", caller)
-	if got := stepEnv([]string{"GATE_EXECUTABLE"})["GATE_EXECUTABLE"]; got == "" || got == caller {
-		t.Fatalf("prebuilt checker executable is caller-controlled: %q", got)
+	if ctx := cfg.contextOfCheck(&cfg.Checks[0]); len(ctx.Toolchain) != 0 || ctx.Cargo != "" {
+		t.Fatalf("Stage 1 context holds a compiler: %#v", ctx)
 	}
-}
-
-func TestGoDriverReadOnlyCommandsCannotCompile(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want bool
-	}{
-		{[]string{"version"}, true}, {[]string{"env", "GOVERSION"}, true},
-		{[]string{"-C", "module", "env", "GOVERSION"}, true}, {[]string{"tool", "compile", "-V=full"}, true},
-		{[]string{"tool", "compile", "-o", "out.a", "input.go"}, false},
-		{[]string{"tool", "project-analyzer", "-V=full"}, false},
-		{[]string{"build", "-toolexec=unprotected", "./..."}, false}, {[]string{"run", "check.go"}, false},
-		{[]string{"vet", "./..."}, false}, {[]string{"env", "-w", "GOFLAGS="}, false},
-	} {
-		if got := goReadOnly(tc.args); got != tc.want {
-			t.Errorf("Go driver %v read-only %v, want %v", tc.args, got, tc.want)
-		}
+	if asked, _ := os.ReadFile(log); len(asked) != 0 {
+		t.Fatalf("Stage 1 ran a compiler: %q", asked)
+	}
+	ctx := cfg.workspaceContext(&cfg.Workspaces[0])
+	if len(ctx.Toolchain) != 3 || !strings.Contains(ctx.Toolchain[1], "rustc 1.99.0") || !strings.Contains(ctx.Toolchain[2], "cargo 1.99.0") {
+		t.Fatalf("Stage 2 context lost rustc -vV or cargo -V: %#v", ctx.Toolchain)
 	}
 }

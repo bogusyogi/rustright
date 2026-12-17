@@ -26,22 +26,3 @@ func Words(cmd string) []string {
 	}
 	return out
 }
-
-// GoQA returns the admitted Go operation. Only test can satisfy the test requirement.
-func GoQA(cmd string) string {
-	w := Words(cmd)
-	if len(w) < 2 || w[0] != "go" || w[1] != "test" && w[1] != "vet" {
-		return ""
-	}
-	for _, a := range w[2:] {
-		if !strings.HasPrefix(a, "-") {
-			continue
-		}
-		flag, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		switch flag {
-		case "c", "o", "exec", "toolexec", "vettool":
-			return ""
-		}
-	}
-	return w[1]
-}
