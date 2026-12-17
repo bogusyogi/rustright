@@ -2,10 +2,7 @@ package e2e_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -132,86 +128,14 @@ type envBox struct {
 	bin            string
 	buildDirectory string
 	env            map[string]string
-	procs          []*exec.Cmd
 }
 
-// The end-to-end tests run at once, as many as the machine has cores: each has a folder, a gate home, a Cargo
-// home and services of its own, and shares nothing with another. A test runs alone only when it measures the
-// machine itself: how many compiles or native tools run at once from one pool, which job starts first, or whether
-// one job compiles while another is held. Another test's work would be inside that measurement. Real Cargo
-// building tiny crates measures nothing of the machine: it counts what was compiled, which is the same however
-// busy the machine is. (Until 11 December every test that wrote a Cargo command ran alone: 46 tests and three
-// minutes of the suite one after another. GATE_E2E_ALONE=1 runs every test alone still.)
-var alone = func() map[string]bool {
-	names := map[string]bool{}
-	for _, name := range strings.Fields(`
-		TestGoTimeoutAfterHost
-		TestSampleTestsHoldUpNoOtherCompileAndTheTwoWorkspacesBuildAtOnce
-		TestFive5WorkspacesCompileOneAtATimeInOneBuildFolder
-		TestNativeAToolRunsOnABudgetOfOne TestNativeToolsOfTwoJobsTakeTurnsInTheOneLane
-		TestOnceTwoFirstBuildsTakeTurnsAndTheSecondReusesTheFirst TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder`) {
-		names[name] = true
-	}
-	return names
-}()
-
+// The end-to-end tests run at once: each has a folder, a gate home and a Cargo home of its own and shares nothing.
 var atOnce sync.Map // the tests already told to run with the others
 
-// runsAlone says whether a test is one of those that measure the machine.
-func runsAlone(t *testing.T) bool {
-	return alone[strings.SplitN(t.Name(), "/", 2)[0]] || os.Getenv("GATE_E2E_ALONE") != ""
-}
-
-// leftForS34 is the journeys the v0.6 migration left without their ground, each with why. They are skipped, by
-// name, until S34 rewrites the suite as stage-contract journeys; a journey whose mechanism a slice deletes is
-// deleted with it and is not listed here.
-var leftForS34 = map[string]string{}
-
-func init() {
-	for why, names := range map[string]string{
-		// S8: the gate runs its real standard on every commit, where these boxes pinned a test step that passed.
-		"its fixture breaks a rule the standard keeps (P1/P2/P6/R1/B1/B2/W1), so the commit is refused in preflight": `
-			TestAnnexLR19N2AnEqualCountOfRecompiledCratesWithTheWrongIdentityIsNamed
-			TestConsolidationTwoRealBuildsTakeTurnsInOneBuildFolder
-			TestFixesStepsDoNotInheritCompilerSettingsUnlessDeclared
-			TestIdentityAChangedToolchainFileRunsTheStepsBelowItAgain
-			TestL119ADebugBundleLinkBesideTheBinariesDoesNotRerunTheBuild
-			TestL149ARealCargoResponseFileIsReadAndHeldToTheRules
-			TestL150AnAllowedMissingToolchainRequestedAtOnceIsInstalledOnceAndNoStepInstallsOne
-			TestL150AnInstallationCutShortIsRecoveredOnceUnderTheLockAndNoStepInstallsOne
-			TestL153AnOffPolicyArgumentInsideAResponseFileIsRefusedWithItsOwnReason
-			TestL153ARustdocLineLongerThanTheOSTakesReachesTheRealRustdocAsAResponseFileWithEveryArgument
-			TestL193AnInterruptedInstallationIsRecoveredByExactlyOneInstallerUnderTheLock
-			TestL193TwoConsumersOfOneMissingToolchainPinHaveExactlyOneInstaller
-			TestL200TwelveLockChecksThatSkipResolutionAreRefusedAndTheResolvingOnesRun
-			TestL31ANestedCargoWorkspaceIsBuiltFromItsFolderAndGuardedByItsRoot
-			TestRebuildsABuildScriptNamingDotGitHeadByPathRebuildsOnlyOnANewCommit
-			TestStandInACommentInADependencyRebuildsItsDependentsInAnIncrementalBuild
-			TestStandInDebugInfoSplitOutOfTheBinariesDoesNotRerunTheBuild
-			TestACompileGoesOnWhileAnotherRepositorysCargoTestRuns`,
-		"it counts the checks, cache keys or git calls of a request, and the standard is now a row that reads the whole commit": `
-			TestL196GitProcessStartsPerRequestDoNotGrowWithDeclaredInputsOrRepeats
-			TestL94AStoreMadeUnderAnyEarlierKeySchemeIsASafeMissForChecksAndStepsAlike
-			TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself
-			TestSetupRerunsOnlyWhenWhatItReadsChanges`,
-		"it asserts the local-identity refusal of a second checkout of one package, which the member registry (S18) replaced by evicting its units once": `
-			TestL131AReleaseProfileVerificationOfTheUnpackedPackageCompilesOnlyItsOwnUnit
-			TestL194TheRepositoryAndTheHomeBelowALinkAreTheSameForEveryCaller`,
-		"it builds an installed gate of an earlier commit, which wants the floor.json this gate no longer writes": `
-			TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInstalledGateIsLeftIntact`,
-	} {
-		for _, name := range strings.Fields(names) {
-			leftForS34[name] = why
-		}
-	}
-}
-
 func newBox(t *testing.T) *envBox {
-	if why := leftForS34[t.Name()]; why != "" {
-		t.Skip("left for S34: " + why)
-	}
 	t.Helper()
-	if _, told := atOnce.LoadOrStore(t.Name(), true); !told && !runsAlone(t) {
+	if _, told := atOnce.LoadOrStore(t.Name(), true); !told && os.Getenv("GATE_E2E_ALONE") == "" {
 		t.Parallel()
 	}
 	// The test's folder is removed here and not by t.TempDir: a runner is a process of its own and may write its
@@ -272,11 +196,6 @@ func newBox(t *testing.T) *envBox {
 	_ = os.MkdirAll(b.cargoHome, 0o755)
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
-	// and has built before: each stage has a time on record, so no test's work is never-timed, which runs only
-	// alone (G16); a test of a machine with no record takes them away (b.timed).
-	for _, stage := range []string{"setup", "b", "build", "test", "package"} {
-		b.timed(stage, 1)
-	}
 
 	b.git("init", "-q")
 	b.git("config", "user.email", "e2e@orthic.local")
@@ -285,8 +204,6 @@ func newBox(t *testing.T) *envBox {
 	b.git("config", "commit.gpgsign", "false") // a machine that signs every commit must not make a test wait on its signer
 	b.git("config", "tag.gpgsign", "false")
 	t.Cleanup(func() {
-		b.stopServices()
-		b.settle()
 		var left error
 		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 			if left = os.RemoveAll(tmp); left == nil || time.Now().After(deadline) {
@@ -298,28 +215,6 @@ func newBox(t *testing.T) *envBox {
 		}
 	})
 	return b
-}
-
-// settle waits, at the end of a test, for the runners it left to end: a runner is its own process, and one that
-// is still writing its job's files makes the removal of the test's folder fail (macOS, 11 December: "directory
-// not empty" after every assertion had passed). A record with no live runner is not waited for.
-func (b *envBox) settle() {
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		live := false
-		for _, lane := range []string{"running", "testing"} {
-			records, _ := filepath.Glob(filepath.Join(b.home, "state", lane, "*.json"))
-			for _, record := range records {
-				var st map[string]any
-				if raw, err := os.ReadFile(record); err == nil && json.Unmarshal(raw, &st) == nil {
-					pid, _ := st["runner_pid"].(float64)
-					live = live || pidAlive(int(pid))
-				}
-			}
-		}
-		if !live {
-			return
-		}
-	}
 }
 
 func (b *envBox) envList() []string {
@@ -500,125 +395,6 @@ func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-// A concurrent fork can briefly hold a writable descriptor for a just-copied
-// executable (L130). ETXTBSY means the OS never started the service.
-func (b *envBox) launchService(svc string) {
-	b.t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for {
-		c := exec.Command(b.bin, svc)
-		c.Env = b.envList()
-		err := c.Start()
-		if err == nil {
-			b.procs = append(b.procs, c)
-			return
-		}
-		if !errors.Is(err, syscall.ETXTBSY) || time.Now().After(deadline) {
-			b.t.Fatalf("start %s: %v", svc, err)
-		}
-		b.t.Logf("waiting for busy executable before starting %s: %v", svc, err)
-		time.Sleep(25 * time.Millisecond)
-	}
-}
-
-func (b *envBox) startServices() {
-	b.t.Helper()
-	for _, svc := range []string{"serve", "broker"} {
-		b.launchService(svc)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		code, out, _ := b.gate("status", "--json")
-		if code == 0 {
-			var st map[string]any
-			if json.Unmarshal([]byte(out), &st) == nil && st["gate"] == true && st["broker"] == true {
-				return
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	b.t.Fatal("gate serve / broker did not become ready")
-}
-
-// startService starts one of the two services, for a test that needs a request taken while nothing builds.
-func (b *envBox) startService(svc string) {
-	b.t.Helper()
-	b.launchService(svc)
-	key := map[string]string{"serve": "gate", "broker": "broker"}[svc]
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		var st map[string]any
-		if code, out, _ := b.gate("status", "--json"); code == 0 && json.Unmarshal([]byte(out), &st) == nil && st[key] == true {
-			return
-		}
-	}
-	b.t.Fatalf("gate %s did not become ready", svc)
-}
-
-func (b *envBox) stopServices() {
-	for _, p := range b.procs {
-		if p.Process != nil {
-			_ = p.Process.Kill()
-			_, _ = p.Process.Wait()
-		}
-	}
-	b.procs = nil
-}
-
-func (b *envBox) runJSON(to string, extra ...string) (int, map[string]any) {
-	b.t.Helper()
-	args := append([]string{"run", "--to", to, "--json"}, extra...)
-	code, out, errOut := b.gate(args...)
-	var m map[string]any
-	if err := json.Unmarshal([]byte(out), &m); err != nil {
-		b.t.Fatalf("gate %v bad JSON (code %d): %v\nstdout: %s\nstderr: %s", args, code, err, out, errOut)
-	}
-	return code, m
-}
-
-func (b *envBox) ciJSON(to string, extra ...string) (int, map[string]any) {
-	b.t.Helper()
-	args := append([]string{"ci", b.repo, "--to", to, "--json"}, extra...)
-	code, out, errOut := b.gate(args...)
-	var m map[string]any
-	if err := json.Unmarshal([]byte(out), &m); err != nil {
-		b.t.Fatalf("gate %v bad JSON (code %d): %v\nstdout: %s\nstderr: %s", args, code, err, out, errOut)
-	}
-	return code, m
-}
-
-func (b *envBox) waitJobs(reply map[string]any) (int, []map[string]any) {
-	b.t.Helper()
-	jobs, _ := reply["jobs"].([]any)
-	var ids []string
-	for _, j := range jobs {
-		ids = append(ids, j.(map[string]any)["job"].(string))
-	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	args := append([]string{"wait"}, ids...)
-	args = append(args, "--timeout", "120")
-	begun := time.Now()
-	code, out, errOut := b.gate(args...)
-	var results []map[string]any
-	for _, id := range ids {
-		raw, err := os.ReadFile(filepath.Join(b.home, "jobs", id, "result.json"))
-		if err != nil { // say where the job was when the wait gave up: queued, running which step, or gone
-			_, status, statusErr := b.gate("status", id)
-			_, qerr := os.Stat(filepath.Join(b.home, "queue", id+".json"))
-			queued := qerr == nil
-			b.t.Fatalf("no result for %s after %s: the wait exited %d (%s%s); queued=%v; gate status: %s%s",
-				id, time.Since(begun).Round(time.Second), code, strings.TrimSpace(out), strings.TrimSpace(errOut), queued, status, statusErr)
-		}
-		var res map[string]any
-		if err := json.Unmarshal(raw, &res); err != nil {
-			b.t.Fatalf("corrupt result.json for %s: %v", id, err)
-		}
-		results = append(results, res)
-	}
-	return code, results
-}
-
 func (b *envBox) ledgerEvents(kind string) []map[string]any {
 	b.t.Helper()
 	raw, _ := os.ReadFile(b.ledger)
@@ -663,23 +439,6 @@ func (b *envBox) held(path string) string {
 	return path
 }
 
-// timed records seconds for a stage on this machine (ident ""), or for one step (ident: repo key/workspace/step),
-// as the gate keeps the longest time it has seen; seconds below zero takes the record away.
-func (b *envBox) timed(stage string, seconds float64, ident ...string) {
-	b.t.Helper()
-	key, _ := json.Marshal([]string{strings.TrimSuffix(stage+"/"+strings.Join(ident, ""), "/")})
-	sum := sha256.Sum256(key)
-	path := filepath.Join(b.home, "cache", "times", hex.EncodeToString(sum[:])+".json")
-	if seconds < 0 {
-		_ = os.Remove(path)
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"seconds": %g}`, seconds)), 0o644); err != nil {
-		b.t.Fatal(err)
-	}
-}
-
 // standardProgram is a program run as the second program gate-standard was, with the repository as its one
 // argument: the gate's own `gate standard`, which took its place.
 func standardProgram(t testing.TB, dir string) string {
@@ -702,14 +461,4 @@ func stepCmd(args ...string) string {
 		parts = append(parts, q(a))
 	}
 	return strings.Join(parts, " ")
-}
-
-// everyCore is the gate's rule for a machine it may use every core of (cloud in util.go): a GitHub-hosted runner,
-// or Linux that is not WSL. Elsewhere it keeps 80% (D41).
-func everyCore() bool {
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
-	}
-	raw, _ := os.ReadFile("/proc/sys/kernel/osrelease")
-	return runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(string(raw)), "microsoft")
 }

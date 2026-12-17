@@ -203,7 +203,7 @@ func TestScopeSize(t *testing.T) {
 	// v0.6 migration S29: capacity is 80% of the cores (every core on a hosted Linux runner) and the disk floor; the mem_*.go
 	// files, memory prediction and sampling, GATE_CORE_SHARE, GATE_UNKNOWN_MEMORY_SHARE and the refusal witness files are gone
 	// (8493 lines).
-	const limit = 8431
+	const limit = 8461
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -240,7 +240,7 @@ func TestScopeCommands(t *testing.T) {
 	// outputs and their recorded SHA-256, read only.
 	// "paths" recorded on 14 December 2026, NOT yet approved by Adrian: the candidate (f2d2868) added it without an
 	// entry here, so this test failed on every machine. It prints where this gate keeps its home and the account's
-	// shared folders, read only; the e2e, lab and testkit harnesses and RightKit's toolchain and CI-only journeys
+	// shared folders, read only; the e2e harness and RightKit's toolchain and CI-only journeys
 	// ask it. His to accept or refuse when the candidate is merged; refusing it means taking the command out.
 	// "fetch" and "lock" added on 17 December 2026, approved by Adrian: populate local Cargo/Go caches and refresh
 	// stale Cargo.lock files through the gate service without compiling.

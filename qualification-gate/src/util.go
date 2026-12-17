@@ -241,7 +241,7 @@ func diskShort() string {
 		floor = v
 	}
 	if free, ok := diskFreeMB(home()); ok && free < floor {
-		return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space, or run gate trim", free, home(), floor)
+		return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space and run again", free, home(), floor)
 	}
 	return ""
 }

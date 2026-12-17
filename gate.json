@@ -30,25 +30,6 @@
           "cmd": "go test -timeout=45m -tags=gate_managed ./e2e"
         }
       ]
-    },
-    {
-      "id": "gate-journeys",
-      "dir": "testkit",
-      "kind": "go",
-      "toolchain": "go1.27.5",
-      "timeout_s": 1200,
-      "reads": [
-        "testkit",
-        "qualification-gate/src"
-      ],
-      "tests": [
-        {
-          "cmd": "go vet ./..."
-        },
-        {
-          "cmd": "go test -count=1 -timeout=15m -skip=TestNativeCargo ."
-        }
-      ]
     }
   ],
   "ci": {

@@ -46,7 +46,12 @@ func readResult(t *testing.T, dir, name string) map[string]any {
 
 func gateJSON(t *testing.T, b *envBox, args ...string) (int, map[string]any) {
 	t.Helper()
-	code, out, errOut := b.gate(args...)
+	return gateJSONIn(t, b, b.repo, args...)
+}
+
+func gateJSONIn(t *testing.T, b *envBox, dir string, args ...string) (int, map[string]any) {
+	t.Helper()
+	code, out, errOut := b.gateIn(dir, args...)
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatalf("gate %v: not JSON (exit %d): %v\nstdout: %s\nstderr: %s", args, code, err, out, errOut)

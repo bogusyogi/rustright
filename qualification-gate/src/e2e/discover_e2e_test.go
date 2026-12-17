@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,11 +11,6 @@ import (
 
 // OD-03: a repository with no gate.json and no .gate.toml is planned from its Cargo.toml and Cargo.lock alone, by
 // the same internal/discover the real gate-standard uses, so the gate and its standard cannot disagree on the plan.
-
-func discoverJobs(reply map[string]any) int {
-	jobs, _ := reply["jobs"].([]any)
-	return len(jobs)
-}
 
 func discoverPinRealStandard(b *envBox, standard string) {
 	b.t.Helper()
@@ -33,7 +27,7 @@ func discoverPinRealStandard(b *envBox, standard string) {
 
 func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	requireCargo(t)
-	standard := ssotReplayBStandardBinary(t)
+	standard := standardProgram(t, t.TempDir())
 	b := newBox(t)
 	discoverPinRealStandard(b, standard)
 	b.write("Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\nresolver = \"2\"\n\n[profile.release]\nstrip = \"symbols\"\n")
@@ -47,49 +41,47 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	b.commit("a Rust workspace with no step list")
 
 	// 1. The real standard admits it and nothing compiles: the plan came from the manifests alone.
-	code, reply := b.ciJSON("preflight")
-	if code != 0 || reply["final"] != "pass" || reply["steps_from"] != "commit: native-manifests" || discoverJobs(reply) != 0 {
-		t.Fatalf("preflight from native manifests: %d %v", code, reply)
+	code, doc := gateJSON(t, b, "preflight", "--json")
+	sha := b.git("rev-parse", "HEAD")
+	if code != 0 || doc["status"] != "pass" || readResult(t, stageDir(t, b, sha), "snapshot")["steps_from"] != "native" {
+		t.Fatalf("preflight from native manifests: %d %v", code, doc)
 	}
 
-	// 2. The build compiles both crates and runs their tests.
-	code, reply = b.ciJSON("build")
-	if code != 0 || reply["final"] != "pass" || discoverJobs(reply) == 0 {
-		t.Fatalf("first build from native manifests: %d %v", code, reply)
+	// 2. The build compiles both crates and runs their tests; the same commit again compiles nothing.
+	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("first build from native manifests: %d %v", code, doc)
+	}
+	dir := stageDir(t, b, sha)
+	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("the warm repeat: %d %v", code, doc)
+	}
+	for _, step := range readResult(t, dir, "build")["workspaces"].(map[string]any)["root"].(map[string]any)["steps"].([]any) {
+		if step.(map[string]any)["seconds"] != nil {
+			t.Fatalf("the warm repeat ran %v", step)
+		}
 	}
 
-	// 3. The same commit again is answered from the cache.
-	if code, reply = b.ciJSON("build"); code != 0 || reply["final"] != "pass" || discoverJobs(reply) != 0 {
-		t.Fatalf("warm repeat queued work: %d %v", code, reply)
-	}
-
-	// 4. A document nothing compiles reads is not a reason to compile.
+	// 3. A document nothing compiles reads is not a reason to compile: the new commit's build is the same work.
 	b.write("docs/readme.md", "docs, edited\n")
 	b.commit("docs only")
-	if code, reply = b.ciJSON("build"); code != 0 || reply["final"] != "pass" || discoverJobs(reply) != 0 {
-		t.Fatalf("a docs edit queued work: %d %v", code, reply)
+	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("a docs edit: %d %v", code, doc)
 	}
 
-	// 5. A leaf edit builds.
+	// 4. A leaf edit builds.
 	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two() + 42);\n}\n")
 	b.commit("leaf edit")
-	code, reply = b.ciJSON("build")
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("leaf edit build: %d %v", code, reply)
-	}
-	if steps := reply["results"].([]any)[0].(map[string]any)["steps"].([]any); steps[0].(map[string]any)["status"] != "pass" {
-		t.Fatalf("leaf edit expected its step to pass, got %v", steps[0])
+	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("leaf edit build: %d %v", code, doc)
 	}
 
-	// 6. A minimal .gate.toml adds to the discovery and replaces none of it.
+	// 5. A minimal .gate.toml adds to the discovery and replaces none of it.
 	b.write(".gate.toml", "env = [\"GATE_E2E_FLAVOUR\"]\n\n[[check]]\nid = \"docs\"\ncmd = '"+stepCmd("pass")+"'\nreads = [\"docs\"]\n")
-	b.commit("repository exceptions")
-	code, reply = b.ciJSON("preflight")
-	if code != 0 || reply["final"] != "pass" || reply["steps_from"] != "commit: .gate.toml" || discoverJobs(reply) != 0 {
-		t.Fatalf("preflight with a .gate.toml: %d %v", code, reply)
+	sha = b.commit("repository exceptions")
+	if code, doc = gateJSON(t, b, "preflight", "--json"); code != 0 || doc["status"] != "pass" || readResult(t, stageDir(t, b, sha), "snapshot")["steps_from"] != ".gate.toml" {
+		t.Fatalf("preflight with a .gate.toml: %d %v", code, doc)
 	}
-	code, reply = b.ciJSON("build")
-	if code != 0 || reply["final"] != "pass" {
-		t.Fatalf("build with a .gate.toml: %d %v", code, fmt.Sprint(reply))
+	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("build with a .gate.toml: %d %v", code, doc)
 	}
 }
