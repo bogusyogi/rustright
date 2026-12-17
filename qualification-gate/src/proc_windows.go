@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -219,6 +220,15 @@ func groupAlive(pid int) bool    { return false }
 func endGroup(pid int)           {}
 func bootID() string             { return "" } // nothing is ended by number here
 func leaderStart(pid int) string { return "" }
+
+// stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
+func stopRun(pid int) { killRun(pid) }
+
+func killRun(pid int) {
+	c := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+	quiet(c)
+	_, _, _ = capture(c, 30*time.Second)
+}
 
 func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	start := func(flags uint32) (*exec.Cmd, error) {

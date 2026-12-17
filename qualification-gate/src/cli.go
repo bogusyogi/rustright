@@ -49,9 +49,9 @@ const (
 const usage = `gate: a small gate and broker. Preflight first, then Class B, then the heavy
 compiles, one workspace at a time.
 
-  gate preflight [repo] [--commit SHA] [--dry-run] [--json]
+  gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
                           Stage 0 and 1 in this process: the snapshot and every check, no service
-  gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--json]
+  gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]
                           Stages 1 to 3 in this process: preflight, one compile lane, then the tests
   gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
@@ -59,9 +59,9 @@ compiles, one workspace at a time.
                           download locked Cargo crates and Go modules for the commit's workspaces (no compile)
   gate lock [path] [--workspace ID]... [--offline] [--json] [--timeout S]
                           refresh stale Cargo.lock files in the working tree (no compile)
-  gate status [job] [--json]   show the services, the queue and recent jobs, or one job
-  gate wait <job>... [--timeout S]   wait for jobs to finish
-  gate cancel <job>       stop a job by name, queued or running
+  gate status [run|job] [--json]   show the services, the queue and recent jobs, or one run or job
+  gate wait <run|job>... [--timeout S]   wait for detached runs and jobs to finish, with the exit code of a run
+  gate cancel <run|job>   stop a detached run, or a job by name, queued or running
   gate serve              run the gate service (always on)
   gate broker             run the broker (always on)
   gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
@@ -512,11 +512,15 @@ func up(name string) string { return either(alive(name), "up", "DOWN") }
 func cmdStatus(args []string) int {
 	a, err := parseArgs(args, nil, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate status [job] [--json]")
+		eprint("usage: gate status [run|job] [--json]")
 		return exitUsage
 	}
 	ensureHome()
 	if len(a.pos) == 1 {
+		if rec, ok := runStatus(a.pos[0]); ok { // a detached run, not a job of the service
+			a.show(rec, printRunStatus)
+			return exitOK
+		}
 		if reply := readJSON(p("requests", a.pos[0]+".reply.json")); reply != nil {
 			a.show(reply, printRun) // the answer to a request whose asker stopped waiting
 			return exitOK
@@ -569,7 +573,7 @@ func cmdStatus(args []string) int {
 func cmdWait(args []string) int {
 	a, err := parseArgs(args, []string{"timeout"}, nil)
 	if err != nil || len(a.pos) == 0 {
-		eprint("usage: gate wait <job>... [--timeout S]")
+		eprint("usage: gate wait <run|job>... [--timeout S]")
 		return exitUsage
 	}
 	timeout, err := strconv.Atoi(a.one("timeout", strconv.Itoa(4*60*60)))
@@ -584,6 +588,16 @@ func cmdWait(args []string) int {
 	for len(pending) > 0 && time.Now().Before(deadline) {
 		var still []string
 		for _, id := range pending {
+			if rec, ok := runStatus(id); ok { // a detached run ends with the exit code its command gave
+				if rec["state"] == "running" {
+					still = append(still, id)
+					continue
+				}
+				printRunStatus(rec)
+				code, _ := num(rec, "exit_code")
+				worst = max(worst, int(code))
+				continue
+			}
 			state := jobState(id)
 			if s := str(state, "status"); s == "queued" || s == "running" || s == "testing" || (s != "unknown" && !over(id)) {
 				still = append(still, id)
@@ -622,11 +636,14 @@ func cancelQueued(id, reason string) bool {
 // only when someone asks for that job by name.
 func cmdCancel(args []string) int {
 	if len(args) != 1 {
-		eprint("usage: gate cancel <job>")
+		eprint("usage: gate cancel <run|job>")
 		return exitUsage
 	}
 	ensureHome()
 	id := args[0]
+	if _, ok := runStatus(id); ok {
+		return cancelRun(id)
+	}
 	if cancelQueued(id, "cancelled before it started; nothing ran") {
 		fmt.Printf("cancelled queued job %s\n", id)
 		return exitOK
@@ -1167,6 +1184,11 @@ func cliMain(args []string) int {
 			return exitUsage
 		}
 		return runJob(rest[0])
+	case "_detached":
+		if len(rest) != 1 {
+			return exitUsage
+		}
+		return runDetached(rest[0])
 	case "_inspect":
 		return cmdInspect(rest)
 	case "version", "--version", "-V":

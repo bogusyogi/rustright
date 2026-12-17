@@ -123,10 +123,13 @@ func refused(a *parsed, err error) int {
 // cmdPreflight is `gate preflight [repo] [--commit SHA] [--dry-run] [--json]`: Stage 0 and 1, here, never through
 // a service. --dry-run prints the step list the commit resolves to and touches no home.
 func cmdPreflight(args []string) int {
-	a, err := parseArgs(args, []string{"commit"}, []string{"dry-run", "json"})
+	a, err := parseArgs(args, []string{"commit"}, []string{"dry-run", "json", "detach"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate preflight [repo] [--commit SHA] [--dry-run] [--json]")
+		eprint("usage: gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]")
 		return exitUsage
+	}
+	if a.flag["detach"] {
+		return detachRun("preflight", a, args)
 	}
 	if a.flag["dry-run"] {
 		return inspectSteps(a)
@@ -171,10 +174,13 @@ func (r *stageRun) reportPreflight(a *parsed) int {
 // cmdBuild is `gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--json]`: Stages 1 to 3 here.
 // It exits 0 only when preflight.json, build.json and test.json all say pass.
 func cmdBuild(args []string) int {
-	a, err := parseArgs(args, []string{"commit", "workspace", "to"}, []string{"json"})
+	a, err := parseArgs(args, []string{"commit", "workspace", "to"}, []string{"json", "detach"})
 	if to := a.one("to", "build"); err != nil || len(a.pos) > 1 || to != "build" && to != "package" {
-		eprint("usage: gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--json]")
+		eprint("usage: gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]")
 		return exitUsage
+	}
+	if a.flag["detach"] {
+		return detachRun("build", a, args)
 	}
 	ensureHome()
 	watchStopSignals()

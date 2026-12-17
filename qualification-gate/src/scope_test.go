@@ -191,11 +191,11 @@ func TestScopeSize(t *testing.T) {
 	// 11,319 since v0.6 migration S15: the gate is 11,219 lines after S8 to S15 took out the second standard program,
 	// the compile leases and stand-ins, the host-library, target-evidence and Blueprint paths, the command policy, Go QA
 	// and the audit, and the limit is that count plus 100 (Adrian, Wave 1).
-	// 11,618 since v0.6 migration S18: the gate is 11,518 lines. stages.go (`gate preflight`, `gate build`: Stages 1 to 3 in
-	// one process) and members.go (the member registry, which took out the local-identity guard and its dep-info
-	// sweep) are the first of the synchronous stages that replace the daemons in S27; the limit stays the gate's size
-	// plus 100 and is reset by what S27 deletes.
-	const limit = 11618
+	// 11,842 since v0.6 migration S19: the gate is 11,742 lines. stages.go (`gate preflight`, `gate build`: Stages 1 to 3
+	// in one process), members.go (the member registry, which took out the local-identity guard and its dep-info sweep)
+	// and detach.go (`--detach`, runs for `gate wait`, `status` and `cancel`) are the synchronous stages that replace
+	// the daemons in S27; the limit stays the gate's size plus 100 and is reset by what S27 deletes.
+	const limit = 11842
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -238,7 +238,7 @@ func TestScopeCommands(t *testing.T) {
 	// stale Cargo.lock files through the gate service without compiling.
 	// "standard" added on 17 December 2026 (v0.6 migration S8): the app standard's rules, which were the second
 	// program gate-standard, run in the gate itself.
-	want := []string{"_inspect", "_runner", "broker", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "preflight", "run", "selfcheck", "serve",
+	want := []string{"_detached", "_inspect", "_runner", "broker", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "preflight", "run", "selfcheck", "serve",
 		"standard", "standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)

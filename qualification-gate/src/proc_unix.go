@@ -194,6 +194,19 @@ func endGroup(pid int) {
 	}
 }
 
+// stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself.
+func stopRun(pid int) { _ = syscall.Kill(pid, syscall.SIGTERM) }
+
+// killRun ends a detached run's process, the steps it owns in sessions of their own, and what those started.
+func killRun(pid int) {
+	for owned := range detached(pid) {
+		if p, err := os.FindProcess(owned); err == nil {
+			_ = p.Kill()
+		}
+	}
+	endGroup(pid)
+}
+
 func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Env = env
