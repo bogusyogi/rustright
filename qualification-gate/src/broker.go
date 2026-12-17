@@ -118,7 +118,11 @@ func goReady(ws *Workspace, cwd string, env Env, left float64) string {
 	if left <= 0 {
 		return "workspace " + ws.ID + ": the request's deadline has passed"
 	}
-	c := exec.Command("go", "env", "GOVERSION")
+	goBin, why := fetchGoBin(ws.Toolchain, env, now()+left)
+	if why != "" {
+		return fmt.Sprintf("workspace %s: %s", ws.ID, why)
+	}
+	c := exec.Command(goBin, "env", "GOVERSION")
 	c.Dir, c.Env = cwd, env.list()
 	quiet(c)
 	if code, out, _ := capture(c, time.Duration(min(left, 30)*float64(time.Second))); code != 0 || strings.TrimSpace(out) != ws.Toolchain {
@@ -332,6 +336,9 @@ func execute(job M, jobDir string) M {
 			if value := os.Getenv(key); value != "" {
 				env[key] = value
 			}
+		}
+		if goBin, why := fetchGoBin(ws.Toolchain, env, now()+capFor(job, ws)); why == "" && goBin != "" {
+			env["PATH"] = filepath.Dir(goBin) + string(os.PathListSeparator) + env["PATH"]
 		}
 		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
 			return refuse(why)

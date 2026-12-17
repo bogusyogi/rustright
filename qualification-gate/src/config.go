@@ -603,6 +603,12 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 	}
 	for i := range c.Workspaces { // a Go workspace's pass holds for the go it ran with, never another
 		if ws := &c.Workspaces[i]; tools && kind != "node" && ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
+			if _, why := fetchGoBin(ws.Toolchain, stepEnv(c.Env), max(c.deadline, now()+15)); why != "" && !c.probeOnly {
+				if c.ctxErr == nil {
+					c.ctxErr = map[string]error{}
+				}
+				c.ctxErr[key] = errors.New(why)
+			}
 			ctx.Go = c.goIdentity(ws.Toolchain, where, env)
 		}
 	}
@@ -626,9 +632,13 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 // goIdentity is the go a step runs (its pin, what it says it is, where it lives and `go version`): what a pass that
 // ran Go holds for. The caller holds ctxMu.
 func (c *Config) goIdentity(pin, where string, env []string) []string {
+	bin := "go"
+	if goBin, why := fetchGoBin(pin, stepEnv(c.Env), max(c.deadline, now()+15)); why == "" && goBin != "" {
+		bin = goBin
+	}
 	local := append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")
-	return []string{pin, c.fingerprint(exec.Command("go", "env", "GOVERSION", "GOROOT"), where, local),
-		c.fingerprint(exec.Command("go", "version"), where, local)}
+	return []string{pin, c.fingerprint(exec.Command(bin, "env", "GOVERSION", "GOROOT"), where, local),
+		c.fingerprint(exec.Command(bin, "version"), where, local)}
 }
 
 // contextOfCheck is a check's context (Stage 1: no compiler is asked). The standard check is keyed on its pins alone.

@@ -205,7 +205,9 @@ func TestScopeSize(t *testing.T) {
 	// (8493 lines).
 	// D3.2: workflowBound and its 60-minute critical-path refusal are gone; the gate watches a started run to its end
 	// (8301 lines; the limit is that count plus 80).
-	const limit = 8381
+	// v0.6.2–0.6.3: `gate version --json --install-bin` for @rightkit/release direct-release bootstrap health/activation
+	// and unified `fetchGoBin` resolution across `gate doctor`, `workspaceContext`, and `goReady` (8410).
+	const limit = 8410
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
