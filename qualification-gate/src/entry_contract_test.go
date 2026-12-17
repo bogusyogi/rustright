@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -125,21 +126,29 @@ func TestVersionJSONAndInstallBin(t *testing.T) {
 }
 
 func TestGoWorkspaceResolvesCachedGoToolchainAndDoctorAgrees(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell stub test")
-	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	bin, modCache := t.TempDir(), t.TempDir()
+	realGo := realTool("go")
+	if realGo == "" {
+		t.Fatal("go not installed on test host")
+	}
+	bin, modCache, srcDir := t.TempDir(), t.TempDir(), t.TempDir()
 	writeStub := func(path, ver string) {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		body := "#!/bin/sh\nif [ \"$1\" = \"env\" ] && [ \"$2\" = \"GOMODCACHE\" ]; then echo '" + modCache + "'; exit 0; fi\nif [ \"$1\" = \"env\" ]; then echo '" + ver + "'; exit 0; fi\necho 'go version " + ver + "'\n"
-		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		src := filepath.Join(srcDir, strings.ReplaceAll(ver, ".", "_")+".go")
+		code := "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n" +
+			"if len(os.Args) > 2 && os.Args[1] == \"env\" && os.Args[2] == \"GOMODCACHE\" { fmt.Println(" + fmtQuote(modCache) + "); return }\n" +
+			"if len(os.Args) > 1 && os.Args[1] == \"env\" { fmt.Println(" + fmtQuote(ver) + "); return }\n" +
+			"fmt.Println(\"go version " + ver + "\")\n}\n"
+		if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if out, err := exec.Command(realGo, "build", "-o", path, src).CombinedOutput(); err != nil {
+			t.Fatalf("build stub %s: %v\n%s", path, err, out)
+		}
 	}
-	writeStub(filepath.Join(bin, "go"), "go1.26.4")
-	cachedGo := filepath.Join(modCache, "golang.org", "toolchain@v0.0.1-go1.27.5."+runtime.GOOS+"-"+runtime.GOARCH, "bin", "go")
+	writeStub(filepath.Join(bin, "go"+exeSuffix), "go1.26.4")
+	cachedGo := filepath.Join(modCache, "golang.org", "toolchain@v0.0.1-go1.27.5."+runtime.GOOS+"-"+runtime.GOARCH, "bin", "go"+exeSuffix)
 	writeStub(cachedGo, "go1.27.5")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	r := newRepo(t)
@@ -162,4 +171,8 @@ func TestGoWorkspaceResolvesCachedGoToolchainAndDoctorAgrees(t *testing.T) {
 	if err := missing.checkContext(true, "build", nil); err == nil {
 		t.Fatal("doctor/checkContext accepted missing go1.99.9")
 	}
+}
+
+func fmtQuote(s string) string {
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
 }
