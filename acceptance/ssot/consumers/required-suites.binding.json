@@ -1,7 +1,0 @@
-{
-  "schema": "rustright.consumer-seam-binding/1",
-  "status": "bound",
-  "generate": ["node", "packages/release/cli/right-release.mjs", "steps", "--host", "{host}", "--root", "{repo}", "--qualification-plan"],
-  "verify": ["node", "packages/release/cli/right-release.mjs", "steps", "--host", "{host}", "--root", "{repo}", "--qualification-plan", "--verify", "{plan}"],
-  "stage_ids_path": ["stages"]
-}

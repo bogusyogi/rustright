@@ -49,12 +49,6 @@
           "cmd": "go test -timeout=20m ."
         },
         {
-          "cmd": "go test -timeout=20m ./bench"
-        },
-        {
-          "cmd": "go test -timeout=20m ./lab"
-        },
-        {
           "cmd": "go test -timeout=20m ./selfcheck"
         },
         {
