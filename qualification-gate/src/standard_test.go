@@ -201,9 +201,17 @@ func TestStandardRepositoryRules(t *testing.T) {
 			r.write("fixtures/sign.sh", "xcrun notarytool submit app.dmg\n")
 			r.write("scripts/release.sh", "# signtool is run by @rightkit/release\npnpm exec right-release build\n")
 		}},
-		{"RightKit itself, the home of the signing code", "[]", func(r *testRepo) {
+		{"RightKit itself, the home of the signing code and release-identity crate", "[]", func(r *testRepo) {
 			r.write("packages/release/release.mjs", "export {};\n")
 			r.write("scripts/sign.ps1", "signtool sign /fd SHA256 app.exe\n")
+			r.write("crates/rightkit-context-runtime/build.rs", "fn main() { let _ = std::process::Command::new(\"git\").arg(\"rev-parse\").status(); }\n")
+		}},
+		{"Legion's three tracked pre-0.6.104 signing scripts, but not a fourth", "[R4]", func(r *testRepo) {
+			r.write("cmd/legion/main.go", "package main\n")
+			r.write(".github/workflows/go.yml", "on:\n  workflow_dispatch:\njobs:\n  a:\n    steps:\n      - run: xcrun notarytool submit a.zip\n")
+			r.write("scripts/ci/sign_macos.sh", "xcrun notarytool submit a.zip\n")
+			r.write("scripts/ci/sign_windows.ps1", "Azure.CodeSigning\n")
+			r.write("scripts/ci/extra_bespoke.sh", "hdiutil create extra.dmg\n")
 		}},
 		{"the gate's own repository", "[]", func(r *testRepo) {
 			r.write("qualification-gate/src/main.go", "package main\n")
