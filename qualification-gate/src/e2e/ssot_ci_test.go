@@ -14,7 +14,7 @@ import (
 
 // The cache fields RightKit's rendered workflow saves and restores: every one is a path `gate paths --json` reports.
 // A restore of exactly these onto a runner with an empty gate home is what a hosted cache hit does.
-var ssotCiCacheFields = []string{"cache_dir", "artifacts_dir", "builds_dir", "build_dir", "local_identities_file", "unit_use_dir"}
+var ssotCiCacheFields = []string{"cache_dir", "artifacts_dir", "builds_dir", "build_dir", "members_file", "unit_use_dir"}
 
 func ssotCiNeedCargo(t *testing.T) {
 	t.Helper()
@@ -256,7 +256,7 @@ func TestL133L135L136L142L189ARestoredGateHomeMakesTheNextRunnerReuseCompilerUni
 	edit(3)
 	ssotCiFresh(t, layout)
 	ssotCiRestore(t, layout, snapshotB)
-	for _, field := range []string{"build_dir", "unit_use_dir", "local_identities_file"} {
+	for _, field := range []string{"build_dir", "unit_use_dir", "members_file"} {
 		if err := os.RemoveAll(layout[field]); err != nil {
 			t.Fatal(err)
 		}

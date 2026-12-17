@@ -95,7 +95,7 @@ func cmdPaths(args []string) int {
 	paths := M{
 		"home": home(), "build_dir": buildDir(), "shared_root": sharedPath(),
 		"cache_dir": p("cache"), "artifacts_dir": p("artifacts"), "builds_dir": p("builds"),
-		"local_identities_file": identitiesFile(), "unit_use_dir": sharedPath("unit-use"),
+		"members_file": membersFile(), "unit_use_dir": sharedPath("unit-use"),
 		"compile_lane_lock": laneLock().path, "shared_retention_lock": sharedRetentionLock(),
 		"shared_usage_dir":       sharedUseDir(),
 		"toolchain_requests_dir": sharedPath("toolchains"),
@@ -106,7 +106,7 @@ func cmdPaths(args []string) int {
 	if len(args) == 1 {
 		printJSON(paths)
 	} else {
-		for _, key := range []string{"home", "build_dir", "cache_dir", "artifacts_dir", "builds_dir", "local_identities_file", "unit_use_dir", "compile_lane_lock"} {
+		for _, key := range []string{"home", "build_dir", "cache_dir", "artifacts_dir", "builds_dir", "members_file", "unit_use_dir", "compile_lane_lock"} {
 			fmt.Printf("%s: %s\n", key, paths[key])
 		}
 	}

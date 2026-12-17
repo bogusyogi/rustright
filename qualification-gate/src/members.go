@@ -1,0 +1,93 @@
+// The member registry: which checkout each local Cargo package in the machine's one build folder is built from.
+// Cargo gives two packages of one name the same units there, so a name that moves to another checkout has its
+// units taken out once, under the compile lane, before the new checkout compiles. Stage 1 reads the manifests
+// from the commit, as text; no cargo runs to find the members, and none runs under the lane to ask for them.
+package main
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"gate/internal/discover"
+)
+
+func membersFile() string { return sharedPath("members.json") }
+
+// packageMembers is the package name of each Cargo.toml the commit has inside the workspace's folder, with the
+// folder it is in, relative to the repository. A name two manifests give is left out: Cargo refuses it in one
+// workspace, and a fixture's copy of a crate would otherwise move the real one back and forth.
+func packageMembers(repo, sha string, ws *Workspace) map[string]string {
+	found, twice := map[string]string{}, map[string]bool{}
+	files, _, err := commitFiles(repo, sha)
+	if err != nil {
+		return found
+	}
+	dir := cleanOrDot(ws.Dir)
+	for rel := range files {
+		at := path.Dir(rel)
+		if path.Base(rel) != "Cargo.toml" || dir != "." && at != dir && !strings.HasPrefix(at, dir+"/") {
+			continue
+		}
+		text, _ := readCommitFile(repo, sha, rel)
+		doc, err := discover.ParseTOML(text)
+		if err != nil {
+			continue
+		}
+		if pkg, _ := doc["package"].(map[string]any); pkg != nil {
+			if name, _ := pkg["name"].(string); name != "" {
+				twice[name], found[name] = found[name] != "", at
+			}
+		}
+	}
+	for name := range twice {
+		if twice[name] {
+			delete(found, name)
+		}
+	}
+	return found
+}
+
+// claimMembers records each package as built from this repository's folder. One recorded from another checkout is
+// reassigned: its units leave the build folder first, once, and the record changes only when they have. Run under
+// the compile lane. Gives why it could not, or "".
+func claimMembers(rkey string, members map[string]string) string {
+	known, changed := readJSON(membersFile()), false
+	if known == nil {
+		known = M{}
+	}
+	for name, dir := range members {
+		want := M{"repo_key": rkey, "rel_dir": dir}
+		was, _ := known[name].(map[string]any)
+		if was != nil && was["repo_key"] == rkey && was["rel_dir"] == dir {
+			continue
+		}
+		if was != nil {
+			if err := evictUnits(name); err != nil {
+				return fmt.Sprintf("member-clash: %s moved from %v %v to %s %s, and its old units could not be removed: %v", name, was["repo_key"], was["rel_dir"], rkey, dir, err)
+			}
+		}
+		known[name], changed = want, true
+	}
+	if changed {
+		if err := writeJSON(membersFile(), known); err != nil {
+			return "could not record the local packages: " + err.Error()
+		}
+	}
+	return ""
+}
+
+// evictUnits takes a package's units out of the shared build folder. Cargo 1.100 keeps each in build/<name>/<hash>,
+// under the profile, and under the target triple when there is one. Registry crates and other names are left alone.
+func evictUnits(name string) error {
+	units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", name, "*"))
+	more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", name, "*"))
+	for _, unit := range append(units, more...) {
+		if err := os.RemoveAll(unit); err != nil {
+			return err
+		}
+	}
+	return nil
+}

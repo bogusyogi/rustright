@@ -194,6 +194,9 @@ func init() {
 			TestL94AStoreMadeUnderAnyEarlierKeySchemeIsASafeMissForChecksAndStepsAlike
 			TestL94AStoreTheKeysNoLongerMatchIsASafeMissThatExplainsItself
 			TestSetupRerunsOnlyWhenWhatItReadsChanges`,
+		"it asserts the local-identity refusal of a second checkout of one package, which the member registry (S18) replaced by evicting its units once": `
+			TestL131AReleaseProfileVerificationOfTheUnpackedPackageCompilesOnlyItsOwnUnit
+			TestL194TheRepositoryAndTheHomeBelowALinkAreTheSameForEveryCaller`,
 		"it builds an installed gate of an earlier commit, which wants the floor.json this gate no longer writes": `
 			TestL1L99L178ACandidateParserQualifiesWhatTheInstalledGateRefusesAndTheInstalledGateIsLeftIntact`,
 	} {

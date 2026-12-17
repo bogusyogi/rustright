@@ -75,52 +75,6 @@ func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
 	}
 }
 
-// RR-02, cargo#12516: one local package identity, one source. The same folder is fine; another folder that still
-// exists is refused; when the first is gone, the package's units leave the build folder before the new one is kept.
-func TestALocalPackageIdentityHasOneSource(t *testing.T) {
-	isolateAccountCache(t)
-	t.Setenv("GATE_HOME", t.TempDir())
-	ensureHome()
-	one, two := t.TempDir(), t.TempDir()
-	known := M{}
-	const id = "app@0.1.0 at ."
-	if moved, why := ownIdentity(known, "app", id, one); !moved || why != "" {
-		t.Fatalf("the first source was not recorded: %v %q", moved, why)
-	}
-	if moved, why := ownIdentity(known, "app", id, one); moved || why != "" {
-		t.Fatalf("the same source again: %v %q", moved, why)
-	}
-	if _, why := ownIdentity(known, "app", id, two); !strings.HasPrefix(why, "local-identity") || str(known, id) != one {
-		t.Fatalf("a second source of the same identity was not refused: %q", why)
-	}
-	units := filepath.Join(buildDir(), "release", "build", "app", "0123abcd")
-	registry := filepath.Join(buildDir(), "release", "build", "app", "89abcdef") // a registry crate of the same name
-	other := filepath.Join(buildDir(), "release", "build", "serde", "4567ef01")
-	for dir, read := range map[string]string{units: filepath.Join(one, "src", "lib.rs"), registry: "/registry/app-1.0.0/src/lib.rs", other: "/registry/serde/src/lib.rs"} {
-		_ = os.MkdirAll(filepath.Join(dir, "deps"), 0o755)
-		_ = os.WriteFile(filepath.Join(dir, "deps", "x.d"), []byte("x.rlib: "+strings.ReplaceAll(read, " ", `\ `)+"\n"), 0o644)
-	}
-	_ = os.RemoveAll(one) // the first is retired
-	if moved, why := ownIdentity(known, "app", id, two); !moved || why != "" || str(known, id) != two {
-		t.Fatalf("a moved package was not taken over: %v %q", moved, why)
-	}
-	if exists(units) || !exists(other) || !exists(registry) {
-		t.Fatal("the moved package's units were not removed, or another source's were (reviewer 7650614004 (2))")
-	}
-	// A unit whose dep-info names no source cannot be placed: the package is not reassigned (reviewer 7655098027).
-	three := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(buildDir(), "release", "build", "app", "cafe0000"), 0o755)
-	_ = os.RemoveAll(two)
-	if moved, why := ownIdentity(known, "app", id, three); moved || !strings.Contains(why, "cannot be told apart") || str(known, id) != two {
-		t.Fatalf("a unit with no dep-info let the package move: %v %q", moved, why)
-	}
-	for v, want := range map[string]bool{"cargo 1.100.1 (3acc79c0c 2026-11-05)": true, "cargo 1.97.0 (x)": false, "cargo 2.0.0": true, "": false} {
-		if cargoAtLeast(v, 100) != want {
-			t.Errorf("cargoAtLeast(%q)", v)
-		}
-	}
-}
-
 // RR-04 (G16): a request is estimated from each step's longest time, or the longest of its stage elsewhere in the
 // repository, then on the machine; a step with none is named. Every step is held to the request's deadline.
 func TestARequestIsEstimatedAndHeldToItsDeadline(t *testing.T) {

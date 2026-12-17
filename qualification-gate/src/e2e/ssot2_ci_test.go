@@ -255,7 +255,7 @@ func ssot2CiRunnerPhase(t *testing.T, phase int, root, stageIn, stageOut string)
 		// private paths and missed the shared build folder). The next edit compiles the registry crates again: not warm.
 		ssot2CiEdit(b, 3)
 		restore()
-		for _, field := range []string{"build_dir", "unit_use_dir", "local_identities_file"} {
+		for _, field := range []string{"build_dir", "unit_use_dir", "members_file"} {
 			if err := os.RemoveAll(layout[field]); err != nil {
 				t.Fatal(err)
 			}

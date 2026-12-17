@@ -2,7 +2,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -195,175 +194,6 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 
 func takeLane(lane *OsLock, job M) string {
 	return takeJobLock(lane, job, "the machine's compile lane", 200*time.Millisecond)
-}
-
-func identitiesFile() string { return sharedPath("local-identities.json") }
-
-// Under the compile lock and deadline, reject duplicate live Cargo identities and retire old ones (cargo#12516, #17312).
-func localIdentities(env Env, roots []string, left func() float64) string {
-	known := readJSON(identitiesFile())
-	if known == nil {
-		known = M{}
-	}
-	changed := false
-	for _, root := range roots {
-		// Below Cargo 1.100 a unit is not one folder, so a moved package's units cannot be taken out alone, and a
-		// path unit checked by mtime could be taken from the other source: the shared folder is refused there.
-		v := exec.Command("cargo", "--version")
-		v.Dir, v.Env = root, env.list()
-		if left() < 1 {
-			return "over-deadline: the request's time (G16) ran out while the local packages were being read"
-		}
-		if code, out, ok := capture(v, time.Duration(min(60, left())*float64(time.Second))); !ok || code != 0 || !cargoAtLeast(out, 100) {
-			return "local-identity: the shared build folder needs Cargo 1.100 or later; " + root + " has " + either(strings.TrimSpace(out) != "", strings.TrimSpace(out), "no answer from cargo --version")
-		}
-		c := exec.Command("cargo", "metadata", "--format-version", "1", "--locked")
-		c.Dir, c.Env = root, env.list()
-		code, out, ok := capture(c, time.Duration(min(120, left())*float64(time.Second)))
-		if !ok || code != 0 {
-			return "could not read the packages of " + root + " (cargo metadata --locked)"
-		}
-		var meta struct {
-			Root     string `json:"workspace_root"`
-			Packages []struct {
-				Name     string  `json:"name"`
-				Version  string  `json:"version"`
-				Manifest string  `json:"manifest_path"`
-				Source   *string `json:"source"`
-			} `json:"packages"`
-		}
-		if json.Unmarshal([]byte(out), &meta) != nil {
-			return "cargo metadata gave no package list for " + root
-		}
-		for _, pkg := range meta.Packages {
-			if pkg.Source != nil {
-				continue
-			}
-			dir := realPath(filepath.Dir(pkg.Manifest))
-			rel, _ := filepath.Rel(realPath(meta.Root), dir)
-			moved, why := ownIdentity(known, pkg.Name, pkg.Name+"@"+pkg.Version+" at "+filepath.ToSlash(rel), dir)
-			if why != "" {
-				return why
-			}
-			changed = changed || moved
-		}
-	}
-	if changed {
-		if err := writeJSON(identitiesFile(), known); err != nil {
-			return "could not record the local packages: " + err.Error()
-		}
-	}
-	return ""
-}
-
-// ownIdentity records that a local package identity is built from dir. Another folder that still exists is refused;
-// one that is gone has that package's units taken out of the build folder first. True when the record changed.
-func ownIdentity(known M, name, id, dir string) (bool, string) {
-	was := str(known, id)
-	if was == dir {
-		return false, ""
-	}
-	if was != "" {
-		if exists(was) {
-			return false, fmt.Sprintf("local-identity: %s is built from %s and from %s; Cargo would give both the same units in the shared build folder. Rename or version one of them", id, was, dir)
-		}
-		// Only the units built from the old folder: Cargo 1.100 keeps each in build/<name>/<hash>, and its dep-info
-		// names the source files it read. A registry crate or another version of that name is left alone.
-		units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", name, "*"))
-		more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", name, "*"))
-		for _, u := range append(units, more...) {
-			reads, known := unitReads(u, was)
-			if !known { // fail closed (reviewer 7655098027): a unit that cannot be placed may be the old source's
-				return false, fmt.Sprintf("local-identity: %s moved from %s to %s, and unit %s names no source it read, so it cannot be told apart from the old one's; nothing was reassigned", id, was, dir, u)
-			} else if !reads {
-				continue
-			}
-			if err := os.RemoveAll(u); err != nil {
-				return false, fmt.Sprintf("local-identity: %s moved from %s to %s, and its old units could not be removed: %v", id, was, dir, err)
-			}
-		}
-	}
-	known[id] = dir
-	return true, ""
-}
-
-// cargoAtLeast: does `cargo --version` say at least 1.minor?
-func cargoAtLeast(version string, minor int) bool {
-	var major, got int
-	_, err := fmt.Sscanf(strings.TrimPrefix(strings.TrimSpace(version), "cargo "), "%d.%d", &major, &got)
-	return err == nil && (major > 1 || major == 1 && got >= minor)
-}
-
-// rustc quotes spaces in dep-info prerequisites. Split before converting Windows separators.
-var depWord = regexp.MustCompile(`(?:\\ |[^ \t\r\n])+`)
-var depDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-
-func depPath(s string) string {
-	if depDrive.MatchString(s) {
-		s = strings.ReplaceAll(s, `\`, "/")
-	}
-	return path.Clean(filepath.ToSlash(s))
-}
-
-// unitReads: does a unit's dep-info (*.d) name a file under dir? known is false when no dep-info of the unit could
-// be read with an absolute source path in it: then whose unit it is cannot be told.
-func unitReads(unit, dir string) (reads, known bool) {
-	prefix := depPath(dir) + "/"
-	_ = filepath.WalkDir(unit, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".d") {
-			return nil
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		// Outputs, phony targets and env-dep comments are not evidence about the source.
-		text := strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(string(raw))
-		for _, line := range strings.Split(text, "\n") {
-			_, deps, ok := strings.Cut(line, ": ")
-			if !ok || strings.HasPrefix(strings.TrimSpace(line), "#") {
-				continue
-			}
-			for _, word := range depWord.FindAllString(deps, -1) {
-				src := depPath(strings.ReplaceAll(word, `\ `, " "))
-				if !strings.HasPrefix(src, "/") && !depDrive.MatchString(src) {
-					continue
-				}
-				known = true
-				if strings.HasPrefix(src, prefix) {
-					reads = true
-					return filepath.SkipAll
-				}
-			}
-		}
-		return nil
-	})
-	return reads, known
-}
-
-// cargoRoots are the folders of the workspace holding a Cargo.lock in the commit: each is a Cargo workspace's root.
-func cargoRoots(repo, sha, src, dir string) []string {
-	base := strings.TrimPrefix(path.Clean("/"+dir), "/")
-	names, _ := gitRun(repo, nil, "", "ls-tree", "-r", "--name-only", sha, "--", either(base == "", ".", base))
-	var roots []string
-	for _, name := range strings.Split(names, "\n") {
-		if path.Base(name) == "Cargo.lock" {
-			roots = append(roots, filepath.Join(src, filepath.FromSlash(path.Dir(name))))
-		}
-	}
-	// The Cargo workspace a workspace sits below is guarded too, even when the folder has a lock of its own (an app
-	// with its own fixture lock under a root, reviewer 7655098027): the nearest ancestor lock is always a root.
-	for d := base; d != "" && d != "."; {
-		d = path.Dir(d)
-		if _, ok := readCommitFile(repo, sha, path.Join(d, "Cargo.lock")); ok {
-			roots = append(roots, filepath.Join(src, filepath.FromSlash(d)))
-			break
-		}
-		if d == "." || d == "/" {
-			break
-		}
-	}
-	return roots
 }
 
 // clearOutputs removes declared outputs from the target, refusing any path that leaves it through a link.
@@ -639,8 +469,8 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		}
 		defer lane.release()
 		clearUnfinished()
-		if why := localIdentities(env.with("GATE_LANE", "setup"), cargoRoots(repo, sha, src, ws.Dir), func() float64 { return capFor(job, ws) }); why != "" {
-			report = append(report, M{"name": "identity", "status": "fail", "reason": "local-identity", "tail": why})
+		if why := claimMembers(rkey, packageMembers(repo, sha, ws)); why != "" {
+			report = append(report, M{"name": "members", "status": "fail", "reason": "member-clash", "tail": why})
 			failed = true
 		}
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src, notePid)...)

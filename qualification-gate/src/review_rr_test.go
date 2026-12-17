@@ -93,26 +93,6 @@ func TestCIIsRefusedForAPartOrAnUnverifiableOrigin(t *testing.T) {
 	}
 }
 
-// Reviewer 7650614004 (2): a workspace below its Cargo workspace's root is guarded by that root, not skipped.
-func TestAWorkspaceBelowItsCargoRootIsGuarded(t *testing.T) {
-	r := newRepo(t)
-	r.write("Cargo.lock", "# root\n")
-	r.write("crates/app/src.txt", "x\n")
-	sha := r.commit()
-	src := t.TempDir()
-	if roots := cargoRoots(r.dir, sha, src, "crates/app"); len(roots) != 1 || roots[0] != src {
-		t.Fatalf("roots of a nested workspace: %v", roots)
-	}
-	r.write("crates/app/Cargo.lock", "# the app's own\n") // reviewer 7655098027: its own lock does not hide the root
-	sha = r.commit()
-	if roots := cargoRoots(r.dir, sha, src, "crates/app"); len(roots) != 2 {
-		t.Fatalf("a nested workspace with its own lock: %v", roots)
-	}
-	if roots := cargoRoots(r.dir, sha, src, "."); len(roots) != 2 {
-		t.Fatalf("roots at the top: %v", roots)
-	}
-}
-
 // Reviewer 7650614004 (1): the work already queued or running counts toward a new request's estimate, since one
 // compile runs at a time.
 func TestQueuedWorkCountsTowardANewRequestsEstimate(t *testing.T) {

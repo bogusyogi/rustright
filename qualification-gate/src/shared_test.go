@@ -20,7 +20,7 @@ func TestSharedCompilerDirectoryAcrossGateHomes(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	build, identities, use := buildDir(), identitiesFile(), unitUseFile("shared")
+	build, members, use := buildDir(), membersFile(), unitUseFile("shared")
 	lane, maintenance, users := laneLock().path, sharedRetentionLock(), sharedUseDir()
 	private := outputsDir("repo", "app")
 	if !filepath.IsAbs(build) || strings.HasPrefix(build, home()+string(os.PathSeparator)) {
@@ -40,7 +40,7 @@ func TestSharedCompilerDirectoryAcrossGateHomes(t *testing.T) {
 	defer pin.release()
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	if buildDir() != build || identitiesFile() != identities || unitUseFile("shared") != use ||
+	if buildDir() != build || membersFile() != members || unitUseFile("shared") != use ||
 		laneLock().path != lane || sharedRetentionLock() != maintenance || sharedUseDir() != users {
 		t.Fatal("another gate home chose another compiler directory or ownership record")
 	}
