@@ -113,3 +113,13 @@ func TestEveryVerbHelpDoesNotPanic(t *testing.T) {
 		t.Errorf("a nil parsed gave %q", got)
 	}
 }
+
+func TestVersionJSONAndInstallBin(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "bin", "gate")
+	if code := cliMain([]string{"version", "--json", "--install-bin", "--to", dst}); code != exitOK {
+		t.Fatalf("gate version --json --install-bin: exit %d, want 0", code)
+	}
+	if st, err := os.Stat(dst); err != nil || st.Size() == 0 {
+		t.Fatalf("installed binary missing or empty at %s: %v", dst, err)
+	}
+}

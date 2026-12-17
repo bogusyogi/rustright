@@ -1,64 +1,67 @@
-# RustRight
+# RustRight (`gate` 0.6.2)
 
-RustRight is the gate that every build goes through. It is one program,
-written in Go with the standard library only.
+RustRight is the local build gate and compile queue for Rust, Go, and Node/Tauri repositories. It is a single Go binary (`gate`) using only the Go standard library — **zero daemons, zero compiler shims, zero `gate.json` files, and zero signing inside the gate**.
 
-It was rewritten from scratch in December 2026. The previous Rust broker and
-its tooling were removed from this repository on 6 December 2026. They remain
-in this repository's history at commit `ca84ba6`, and nothing here depends on
-them.
+**Status: Production (`v0.6.2`).**
 
-**Status: in qualification. Not in production.** See the handoff.
+## Install & Update (One Command)
 
-See the [SSOT acceptance pack](acceptance/README.md) for the archived failures, executable controls, Linux workflow and evidence verifier.
+Install or update `gate` directly from GitHub Releases (packaged via `@rightkit/release direct-release` with atomic versioned swap, health verification, rollback, and host `PATH` binary placement):
 
-## What it does
-
-- Runs the cheap checks first. Nothing compiles until the checks that compile
-  nothing have passed on the exact commit.
-- Builds the exact commit you name, in its own copy. It never builds a
-  developer's working folder.
-- Reuses every result that is still valid, and keeps one permanent build
-  folder per workspace so Cargo reuses its own work.
-- Runs one job per workspace at a time, and different workspaces side by side
-  while the machine has cores and memory for them.
-- Refuses any compile that did not come through it.
-
-## Where things are
-
-| Path | What it is |
-| --- | --- |
-| `qualification-gate/src/` | The gate. Under 7,100 lines of Go (`TestScopeSize`), standard library only. |
-| `qualification-gate/src/e2e/` | Native Go black-box acceptance, real Cargo, sample-app, fixture-app, ownership/recovery, Rev 5, and A13 mutation tests. Zero Python required. |
-| `qualification-gate/sample-app/` | Two Rust workspaces (33 crates) shaped like RightKit's and CodeRight's, qualified cold, warm, stray-file, and leaf-edit through the gate. |
-| `qualification-gate/fixture-app/` | Production-shaped Tauri + RightKit qualification fixture (`A26`). |
-| `qualification-gate/ARCHITECTURE.md` | How it is built and why. |
-| `qualification-gate/HANDOFF.md` | What is required of it, what is proven, and what work remains. |
-| `qualification-gate/DECISIONS.md` | The owner's decisions that bind the gate, quoted with their dates. |
-| `qualification-gate/LINE-AUDIT.md` | Each source file's size, what can be cut, and what the work still to come costs against the cap. |
-| `.github/workflows/` | The qualification run on Linux, Windows and macOS. |
-
-## Build and test
-
+**macOS (`arm64` / `x86_64`) & Linux (`x86_64` / `arm64`):**
+```sh
+curl -fsSL https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh
 ```
+*(Installs under `~/Library/Application Support/RustRight/release` on macOS or `~/.local/share/RustRight/release` on Linux, verifies Apple Developer ID `6KLGD3LLKF` / signed release manifest + SHA-256, and activates `~/Library/RustRight/bin/gate` on macOS or `~/.local/bin/gate` on Linux.)*
+
+**Windows (`x86_64`, PowerShell):**
+```powershell
+irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 | iex
+```
+*(Verifies Microsoft Artifact Signing catalog + Authenticode signature + SHA-256, installs under `%LOCALAPPDATA%\RustRight\release`, and activates `%LOCALAPPDATA%\RustRight\bin\gate.exe`.)*
+
+To pin a specific tag in place of `latest`:
+`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.2/install.sh | sh -s -- --version 0.6.2`
+
+## What It Does (Four Stages)
+
+1. **Stage 0 & 1 (`gate preflight`):** Reads the exact Git commit (never the dirty working tree), discovers workspaces natively from `Cargo.toml`, `go.mod`, and `package.json` plus optional `.gate.toml` overrides (`gate.json` is retired and refused), runs `gate standard`, and executes compile-free Class A checks with a `GATE_TRIPWIRE` guard ensuring zero compilers run during preflight.
+2. **Stage 2 (`gate build` — compile lane):** Holds one account-wide file lock (`compile.lock`) at ~80% CPU capacity (`max(1, floor(0.8 * cores))`), sharing one warm `CARGO_BUILD_BUILD_DIR` while isolating per-workspace `CARGO_TARGET_DIR` and compiling Rust tests with `--no-run`.
+3. **Stage 3 (`gate build` — test execution):** Releases the compile lock immediately and runs compiled test binaries and Go tests outside the compile lane.
+4. **Stage 4 (`gate ci` / `gate remote`):** Dispatches and watches the commit-bound GitHub Actions workflow to conclusion.
+
+## Commands
+
+```sh
+gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
+gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]
+gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
+gate remote [repo] [--commit SHA] [--detach] [--json]
+gate lock [repo] [--workspace ID]... [--offline] [--json]
+gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]
+gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]
+gate standard [repo]
+gate doctor [repo]
+gate wait <run_id>... [--timeout S]
+gate status <run_id> [--json]
+gate cancel <run_id>
+gate version [--json] [--install-bin [--to PATH]]
+```
+
+## Where Things Are
+
+| Path | Description |
+| --- | --- |
+| `qualification-gate/src/` | The `gate` Go binary (~8,330 non-test lines, Go stdlib only, pinned by `scope_test.go`). |
+| `qualification-gate/src/internal/discover/` | Native compile-free manifest discovery + `.gate.toml` loader. |
+| `qualification-gate/src/e2e/` | Black-box Go E2E suite against real Git repos and real Cargo. |
+| `qualification-gate/ARCHITECTURE.md` | Four-stage architecture, cache keys, capacity, and storage layout. |
+| `right-release.config.mjs` | Declarative `@rightkit/release` `direct-release` packaging & bootstrap contract. |
+
+## Build & Test From Source
+
+```sh
 cd qualification-gate/src
 go build -trimpath -o gate .
-go vet ./... && go test -race -count=1 ./...
+go vet ./... && go test -count=1 . ./internal/...
 ```
-
-The full unit + black-box acceptance + Cargo qualification suite needs Go, Git and a Rust toolchain (no Python required).
-
-## Use
-
-```
-gate serve                      # the gate service, always on
-gate broker                     # the broker, always on
-gate run --to check             # the cheap checks on the commit at HEAD
-gate run --to compile           # checks, then queue what still has to compile (alias: --to build)
-gate run --to ci                # linear Class A -> compile -> gate-internal CI dispatch
-gate status [job]               # the queue and recent jobs, or one job
-gate cancel <job>               # stop a job by name
-gate ci <path> --to compile --commit <sha> # the same pipeline in one process, for hosted CI
-```
-
-`gate help` lists every command and the exit codes.

@@ -15,7 +15,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.1"
+var version = "0.6.2"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build says "0.6.1", so this is how one installed gate is told from another.
@@ -67,7 +67,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
   gate doctor [repo]      the toolchain, the disk and the home this gate needs
   gate standin unblock|status
                           take the old compiler stand-in out of Cargo's config
-  gate version
+  gate version [--json] [--install-bin [--to PATH]]
 
 Exit codes: 0 pass, 1 the code failed, 2 refused or bad request, 4 a wait timed out.`
 
@@ -523,6 +523,60 @@ func inspectSteps(a *parsed) int {
 	return exitOK
 }
 
+func defaultHostBin() string {
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home, "Library", "RustRight", "bin", "gate")
+	case "windows":
+		base := os.Getenv("LOCALAPPDATA")
+		if base == "" {
+			base = filepath.Join(home, "AppData", "Local")
+		}
+		return filepath.Join(base, "RustRight", "bin", "gate.exe")
+	default:
+		return filepath.Join(home, ".local", "bin", "gate")
+	}
+}
+
+func cmdVersion(rest []string) int {
+	a, err := parseArgs(rest, []string{"to"}, []string{"json", "install-bin"})
+	if err != nil || len(a.pos) > 0 {
+		eprint(either(err != nil, fmt.Sprint(err), "usage: gate version [--json] [--install-bin [--to PATH]]"))
+		return exitUsage
+	}
+	if a.flag["install-bin"] {
+		exe, err := os.Executable()
+		if err == nil {
+			var raw []byte
+			if raw, err = os.ReadFile(exe); err == nil {
+				dst := a.one("to", defaultHostBin())
+				if err = os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
+					tmp := fmt.Sprintf("%s.tmp.%d", dst, os.Getpid())
+					if err = os.WriteFile(tmp, raw, 0o755); err == nil {
+						if runtime.GOOS == "windows" {
+							_ = os.Remove(dst + ".old")
+							_ = os.Rename(dst, dst+".old")
+						}
+						err = os.Rename(tmp, dst)
+						_ = os.Remove(tmp)
+					}
+				}
+			}
+		}
+		if err != nil {
+			eprint(fmt.Sprintf("gate: install-bin: %v", err))
+			return exitFailed
+		}
+	}
+	if a.flag["json"] {
+		printJSON(M{"kind": "gate-version", "status": "complete", "version": version, "commit": gateCommit()})
+		return exitOK
+	}
+	fmt.Println("simple-gate", version, gateCommit())
+	return exitOK
+}
+
 var verbs = []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 
 func cliMain(args []string) int {
@@ -568,8 +622,7 @@ func cliMain(args []string) int {
 		}
 		return runDetached(rest[0])
 	case "version", "--version", "-V":
-		fmt.Println("simple-gate", version, gateCommit())
-		return exitOK
+		return cmdVersion(rest)
 	case "help", "--help", "-h":
 		fmt.Println(usage)
 		return exitOK

@@ -1,4 +1,4 @@
-# How the gate is built (0.6.0)
+# How the gate is built (0.6.2)
 
 The gate is one Go binary with no dependency outside the standard library. Every verb runs in the process that was
 started: there is no resident service, no broker, no queue, no runner process and no compiler stand-in. A run that must
@@ -23,8 +23,8 @@ timed out. Dispatching a workflow is never a pass; only the watched conclusion i
 
 ## Step lists
 
-A commit's step list is, in this order of precedence, its `.gate.toml`, its `gate.json`, or what `internal/discover`
-finds in its manifests (`steps_from` in `snapshot.json`: `.gate.toml`, `gate.json`, `native`). A list has `checks` and
+A commit's step list is its `.gate.toml` merged with what `internal/discover` finds in its manifests (`steps_from` in
+`snapshot.json`: `.gate.toml`, `native`; `gate.json` is retired and refused since 0.6.1). A list has `checks` and
 `workspaces`; a workspace has `setup`, `b`, `build`, `package` and `tests`. The list is decoded into typed structs and an
 unknown top-level key is refused. Items name `systems` they are for; the rest are left out on other systems.
 
