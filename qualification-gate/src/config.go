@@ -505,16 +505,8 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	guarded = guarded.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint")
 	guarded = tripwireEnv(guarded)
 	// A fingerprint is a version question, never permission to compile while planning preflight.
-	// Preserve a refusal even when a shell script ignores its child's failure.
-	guarded, witness, err := refusalWitness(guarded)
-	if err != nil {
-		return "error:" + err.Error()
-	}
-	defer remove(witness)
 	env = guarded.list()
 	sorted := slices.Clone(env)
-	// The per-command refusal file is transient and not part of this request's fingerprint memo key.
-	sorted = slices.DeleteFunc(sorted, func(kv string) bool { return strings.HasPrefix(kv, "GATE_REFUSAL_WITNESS=") })
 	slices.Sort(sorted)
 	id := digestOf([]any{cmd.Args, where, sorted})
 	if known, ok := c.said[id]; ok {
@@ -524,9 +516,6 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	cmd.Dir, cmd.Env = where, env
 	if code, out, ok := capture(cmd, 30*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
-	}
-	if why := refusalProblem(witness); why != "" {
-		value = "error:" + why
 	}
 	// An in-place replacement can report exactly the same rustc version.
 	if cmd.Args[0] == "rustc" && strings.HasPrefix(value, "0:") {

@@ -226,35 +226,13 @@ func logTail(path string) string {
 
 // -- the machine budget -------------------------------------------------------
 
-// D41/R5. Only hosted Actions and native Linux may use every core.
-// Self-hosted runners and WSL on the Dell remain capped at 80%.
-func cloud() bool {
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		return os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted"
-	}
-	return runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(readText(osRelease)), "microsoft")
+// jobsFor is the cores the gate uses: 80% of them, rounded down and never fewer than one; every core on a hosted
+// Linux runner, which is the job's alone.
+func jobsFor(cores int, hosted bool) int { return either(hosted, cores, max(1, cores*8/10)) }
+
+func budgetNow() int {
+	return jobsFor(runtime.NumCPU(), runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true")
 }
-
-var osRelease = "/proc/sys/kernel/osrelease" // Linux's own name for itself; WSL's says "microsoft"
-
-func coreShare() float64 { return coreShareOn(cloud()) }
-
-func coreShareOn(inCloud bool) float64 {
-	top := either(inCloud, 1.0, 0.8) // never above D41's 80% on Dell or Mac
-	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("GATE_CORE_SHARE")), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		v = top
-	}
-	return math.Min(top, math.Max(0.05, v))
-}
-
-// jobsFor is the machine's budget: a share of the cores, 80% by default,
-// rounded down so it is never more than the share. A build gets all of it.
-func jobsFor(share float64, cores int) int {
-	return max(1, int(float64(cores)*share))
-}
-
-func budgetNow() int { return jobsFor(coreShare(), runtime.NumCPU()) }
 
 // Reserve 5 GB by default to protect Cargo from partial writes (Dell review 1.6).
 func diskShort() string {
@@ -274,12 +252,6 @@ func used(paths ...string) bool {
 		_ = os.Chtimes(path, time.Now(), time.Now())
 	}
 	return true
-}
-
-// cargoBudget is the jobs number for the one build that runs at a time (RR-03): the machine's share of the cores.
-// Cargo shares it among its own compiles. No reading lowers, delays or fails a build.
-func cargoBudget() M {
-	return M{"cores": runtime.NumCPU(), "budget": budgetNow(), "jobs": budgetNow()}
 }
 
 // -- small helpers for JSON objects -------------------------------------------

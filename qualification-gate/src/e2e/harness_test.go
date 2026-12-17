@@ -236,16 +236,6 @@ func newBox(t *testing.T) *envBox {
 			b.env[k] = v
 		}
 	}
-	// A test's gate has a home of its own, so it shares no compile budget with a gate installed on the machine:
-	// on a machine with many cores each would take most of them (the Dell, 11 December: these tests beside a
-	// Membrane build). A test's gate is held to about four compiles unless the test sets its own share or the
-	// machine is small. GATE_E2E_FULL_BUDGET=1 gives the gate's own default back.
-	if n := runtime.NumCPU(); n > 5 && os.Getenv("GATE_E2E_FULL_BUDGET") == "" {
-		b.env["GATE_CORE_SHARE"] = fmt.Sprint(4.01 / float64(n))
-	}
-	// The tests' workspaces are tiny, and only a unit test is about memory: a workspace never measured
-	// is taken to need 2% of the machine here, not a quarter, so a runner short of memory still runs two at once.
-	b.env["GATE_UNKNOWN_MEMORY_SHARE"] = "0.02"
 	// Nor about disk, except one: a test's gate refuses only below 256 MB free, not 5 GB (11 December: a full
 	// run on a machine with 5 GB free had three tests refused by the floor).
 	b.env["GATE_DISK_FLOOR_MB"] = "256"
@@ -253,7 +243,7 @@ func newBox(t *testing.T) *envBox {
 	for _, clear := range []string{
 		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
 		"GATE_REFUSE_COLD", "GATE_ALLOW_COLD",
-		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_REFUSAL_WITNESS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
 	} {
 		delete(b.env, clear)
 	}

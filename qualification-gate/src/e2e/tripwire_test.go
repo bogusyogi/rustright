@@ -23,18 +23,16 @@ func TestTripwireRefusesCompileInPreflight(t *testing.T) {
 		{"id": "version", "cmd": "rustc -vV", "reads": reads},
 	}})
 	b.commit("checks that build and checks that ask")
-	b.startServices()
-	_, reply := b.runJSON("check")
-	checks, _ := classA(reply)
-	status := map[string]string{}
-	var tail string
-	for _, c := range checks {
-		status[c["id"].(string)] = c["status"].(string)
-		if c["id"] == "builds" {
-			tail, _ = c["tail"].(string)
+	code, doc := gateJSON(t, b, "preflight", "--json")
+	status, tail := map[string]string{}, ""
+	for _, c := range doc["checks"].([]any) {
+		row := c.(map[string]any)
+		status[row["id"].(string)] = row["status"].(string)
+		if row["id"] == "builds" {
+			tail = readText(t, row["log"].(string))
 		}
 	}
-	if status["builds"] != "fail" || !strings.Contains(tail, "preflight compiles no Rust") || status["metadata"] != "pass" || status["version"] != "pass" {
+	if code != 1 || status["builds"] != "fail" || !strings.Contains(tail, "preflight compiles no Rust") || status["metadata"] != "pass" || status["version"] != "pass" {
 		t.Fatalf("the tripwire: %v\n%s", status, tail)
 	}
 }
@@ -57,10 +55,8 @@ func TestTripwireStageTwoBypassesAStaleCargoWrapper(t *testing.T) {
 			"b": []string{"cargo build --release --locked --offline"}}},
 	})
 	b.commit("a crate, and a stale wrapper block in Cargo's config")
-	b.startServices()
-	_, reply := b.runJSON("b", "--workspace", "app")
-	if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" {
-		t.Fatalf("a stale wrapper stopped the build: %d %v", code, results)
+	if code, doc := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("a stale wrapper stopped the build: %d %v", code, doc)
 	}
 	if code, out, _ := b.gate("standin", "unblock"); code != 0 || !strings.Contains(out, "removed") {
 		t.Fatalf("gate standin unblock: %d %s", code, out)

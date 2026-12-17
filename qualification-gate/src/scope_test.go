@@ -200,7 +200,10 @@ func TestScopeSize(t *testing.T) {
 	// internal/sourcecheck and selfcheck are gone (9222 lines); the limit is that count plus 50.
 	// v0.6 migration S28: the step list is decoded into typed structs (unknown top-level keys are still refused), and
 	// the preflight runner lost its fnmatch clone, per-file checks and batches, slot semaphore and "why" records (8776 lines).
-	const limit = 8826
+	// v0.6 migration S29: capacity is 80% of the cores (every core on a hosted Linux runner) and the disk floor; the mem_*.go
+	// files, memory prediction and sampling, GATE_CORE_SHARE, GATE_UNKNOWN_MEMORY_SHARE and the refusal witness files are gone
+	// (8493 lines).
+	const limit = 8543
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -255,9 +258,9 @@ func TestScopeSettings(t *testing.T) {
 	got := found(`"(GATE_[A-Z_]+)"`, sourceFiles(t))
 	want := []string{
 		// read by the services
-		"GATE_CORE_SHARE", "GATE_HOME", "GATE_DISK_FLOOR_MB",
+		"GATE_HOME", "GATE_DISK_FLOOR_MB",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_REFUSAL_WITNESS", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
+		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
 		"GATE_BUILD_DIR"}
 	// GATE_SOURCE_REPO, given to the pinned standard check alone, went with that program (v0.6 migration S8).

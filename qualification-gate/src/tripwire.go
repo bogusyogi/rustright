@@ -45,7 +45,6 @@ func tripwireMain(args []string) int {
 		}
 	}
 	if !probe || crate != "" && crate != "___" {
-		recordRefusal("compile in preflight: " + crate)
 		fmt.Fprintln(os.Stderr, "gate: preflight compiles no Rust (crate "+crate+"): a check or setup step must not build. Move the command to a workspace's 'b' or 'build' step.")
 		return 1
 	}
@@ -63,16 +62,6 @@ func tripwireMain(args []string) int {
 		return 1
 	}
 	return 0
-}
-
-// recordRefusal tells the step's runner a refusal happened, even if the script around the compiler ignores its failure.
-func recordRefusal(reason string) {
-	if path := os.Getenv("GATE_REFUSAL_WITNESS"); path != "" {
-		if f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600); err == nil {
-			_, _ = fmt.Fprintln(f, reason)
-			_ = f.Close()
-		}
-	}
 }
 
 // expanded is the compiler's arguments with each response file (@file) read in, one argument a line.

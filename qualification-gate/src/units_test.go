@@ -37,16 +37,6 @@ func TestTheKeyHasNoGateVersionHostOrTimeInIt(t *testing.T) {
 	}
 }
 
-func TestJobsAreEightyPercentOfTheCores(t *testing.T) {
-	var got []int
-	for _, cores := range []int{1, 2, 4, 8, 10, 16, 32} {
-		got = append(got, jobsFor(0.8, cores))
-	}
-	if want := []int{1, 1, 3, 6, 8, 12, 25}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-}
-
 func problemsOf(t *testing.T, text string) []string {
 	t.Helper()
 	_, err := parseConfig(text, configFile)
@@ -95,33 +85,6 @@ func TestClassAAndClassBAreNotOptional(t *testing.T) {
 		if joined := strings.Join(problemsOf(t, text), "; "); !strings.Contains(joined, needle) {
 			t.Fatalf("%s: %q not in %q", text, needle, joined)
 		}
-	}
-}
-
-func TestTheBudgetIsAShareOfTheCoresAndNothingIsMeasured(t *testing.T) {
-	t.Setenv("GATE_CORE_SHARE", "")
-	var got []int
-	for _, cores := range []int{1, 2, 8, 16, 32} {
-		got = append(got, jobsFor(0.8, cores))
-	}
-	if want := []int{1, 1, 6, 12, 25}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("budget: got %v, want %v", got, want)
-	}
-	// 80% is for the Dell and the Mac; in the cloud every core is the gate's
-	for _, c := range []struct {
-		set   string
-		cloud bool
-		want  float64
-	}{{"1", false, 0.8}, {"", false, 0.8}, {"1", true, 1}, {"", true, 1}, {"0.5", true, 0.5}, {"0.5", false, 0.5}, {"NaN", false, 0.8}} {
-		t.Setenv("GATE_CORE_SHARE", c.set)
-		if got := coreShareOn(c.cloud); got != c.want {
-			t.Fatalf("GATE_CORE_SHARE=%q, cloud %v: a share of %v, want %v", c.set, c.cloud, got, c.want)
-		}
-	}
-	t.Setenv("GATE_CORE_SHARE", "")
-	budget := cargoBudget()
-	if budget["jobs"] != budget["budget"] {
-		t.Fatalf("the one build that runs is offered the whole budget: %v", budget)
 	}
 }
 
@@ -407,29 +370,6 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	}
 	if _, has := env["CARGO_TARGET_DIR"]; has {
 		t.Error("declaring CARGO_TARGET_DIR passed it on")
-	}
-}
-
-func TestCoreShareRejectsNonFiniteAndCapsAtEightyPercent(t *testing.T) {
-	for _, raw := range []string{"NaN", "Inf", "+Inf", "-Inf", "not-a-number"} {
-		t.Setenv("GATE_CORE_SHARE", raw)
-		if got := coreShareOn(false); got != 0.8 {
-			t.Errorf("local GATE_CORE_SHARE=%q: got %v, want 0.8", raw, got)
-		}
-		if got := coreShareOn(true); got != 1.0 {
-			t.Errorf("cloud GATE_CORE_SHARE=%q: got %v, want 1.0", raw, got)
-		}
-	}
-	t.Setenv("GATE_CORE_SHARE", "1.0")
-	if got := coreShareOn(false); got > 0.8 {
-		t.Errorf("local GATE_CORE_SHARE=1.0 exceeded 0.8: %v", got)
-	}
-	if got := coreShareOn(true); got != 1.0 {
-		t.Errorf("cloud GATE_CORE_SHARE=1.0: got %v, want 1.0", got)
-	}
-	t.Setenv("GATE_CORE_SHARE", "0.5")
-	if got := coreShareOn(true); got != 0.5 {
-		t.Errorf("cloud GATE_CORE_SHARE=0.5: got %v, want 0.5", got)
 	}
 }
 
@@ -857,35 +797,6 @@ func TestLinksInAStoredOutputStayLinks(t *testing.T) {
 	}
 }
 
-// The audit of 11 December, R5: "cloud" (every core) was Linux, or GITHUB_ACTIONS set. A self-hosted runner on the
-// Dell or the Mac sets that too, and WSL on the Dell is Linux. Every core is for a GitHub-hosted runner, or Linux
-// that is not WSL; anything else keeps the 80%.
-func TestEveryCoreIsOnlyForAHostedRunnerOrLinuxThatIsNotWSL(t *testing.T) {
-	saved := osRelease
-	defer func() { osRelease = saved }()
-	dir := t.TempDir()
-	plain, wsl := filepath.Join(dir, "plain"), filepath.Join(dir, "wsl")
-	_ = os.WriteFile(plain, []byte("6.8.0-1017-azure\n"), 0o644)
-	_ = os.WriteFile(wsl, []byte("5.15.167.4-microsoft-standard-WSL2\n"), 0o644)
-	for _, c := range []struct {
-		actions, runner, release string
-		want                     bool
-	}{
-		{"true", "github-hosted", plain, true},
-		{"true", "self-hosted", plain, false},
-		{"true", "", plain, false},
-		{"", "", plain, runtime.GOOS == "linux"},
-		{"", "", wsl, false},
-	} {
-		t.Setenv("GITHUB_ACTIONS", c.actions)
-		t.Setenv("RUNNER_ENVIRONMENT", c.runner)
-		osRelease = c.release
-		if got := cloud(); got != c.want {
-			t.Errorf("GITHUB_ACTIONS=%q RUNNER_ENVIRONMENT=%q on %s: every core %v, want %v", c.actions, c.runner, filepath.Base(c.release), got, c.want)
-		}
-	}
-}
-
 // G2: a workspace's setup outputs may be above its folder, never outside the repository; no other step's may.
 func TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository(t *testing.T) {
 	list := func(out string) string {
@@ -915,5 +826,17 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(real)
 	if got := realPath(filepath.Join(link, "debug", "deps")); got != filepath.Join(want, "debug", "deps") {
 		t.Fatalf("a folder not made yet under a link: %s", got)
+	}
+}
+
+// Capacity is 80% of the cores, rounded down and never below one; a hosted Linux runner gives every core.
+func TestCapacityIsEightyPercentOfTheCoresAndEveryCoreWhenHosted(t *testing.T) {
+	for cores, want := range map[int]int{1: 1, 2: 1, 4: 3, 8: 6, 10: 8, 12: 9, 16: 12} {
+		if got := jobsFor(cores, false); got != want {
+			t.Errorf("%d cores: %d jobs, want %d", cores, got, want)
+		}
+		if got := jobsFor(cores, true); got != cores {
+			t.Errorf("%d cores on a hosted runner: %d jobs, want every core", cores, got)
+		}
 	}
 }

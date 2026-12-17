@@ -320,8 +320,7 @@ func execute(job M, jobDir string) M {
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}
-	budget := cargoBudget()
-	jobs := strconv.Itoa(budget["jobs"].(int))
+	jobs := strconv.Itoa(budgetNow())
 	env := stepEnv(cfg.Env).with(
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
@@ -413,7 +412,7 @@ func execute(job M, jobDir string) M {
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
-	return M{"status": either(failed, "fail", "pass"), "steps": report, "budget": budget, "target": target, "snapshot": src,
+	return M{"status": either(failed, "fail", "pass"), "steps": report, "target": target, "snapshot": src,
 		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
 

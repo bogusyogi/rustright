@@ -24,7 +24,7 @@ var machineEnv = setOf(strings.Fields("PATH HOME USER LOGNAME USERNAME SHELL LAN
 var ownEnv = setOf(strings.Fields("CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR CARGO_BUILD_JOBS CARGO_TERM_VERBOSE CARGO_TERM_COLOR " +
 	"CARGO_MAKEFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTDOC RUSTC_BOOTSTRAP " +
 	"GOCACHE GOMODCACHE GOFLAGS GOTOOLCHAIN GOENV " +
-	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_TRIPWIRE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_REFUSAL_WITNESS GATE_EXECUTABLE"))
+	"GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GATE_TRIPWIRE GATE_JOBS GATE_LANE GATE_COMMIT GATE_WORKSPACE GATE_TARGET_DIR GATE_BUILD_DIR GATE_EXECUTABLE"))
 
 // Env is a step's environment. Names are matched as the platform does.
 type Env map[string]string
@@ -87,36 +87,6 @@ func (e Env) list() []string {
 	return out
 }
 
-// refusalWitness binds refusals to this command, not to a shared log. The
-// file starts empty and is checked only after the owned process tree ends.
-func refusalWitness(env Env) (Env, string, error) {
-	dir := p("state", "refusals")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, "", err
-	}
-	f, err := os.CreateTemp(dir, "step-")
-	if err != nil {
-		return nil, "", err
-	}
-	path := f.Name()
-	if err := f.Close(); err != nil {
-		remove(path)
-		return nil, "", err
-	}
-	return env.with("GATE_REFUSAL_WITNESS", path), path, nil
-}
-
-func refusalProblem(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "compiler refusal witness unavailable: " + err.Error()
-	}
-	if len(b) != 0 {
-		return "compiler admission refused during this step: " + strings.TrimSpace(string(b))
-	}
-	return ""
-}
-
 // A run told to stop (an interrupt, or `gate cancel`) ends the owned process tree, as do timeouts and normal command completion.
 var endOnStop bool
 
@@ -134,12 +104,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	defer out.Close()
 	fmt.Fprintf(out, "$ %s\n", cmd)
-	guarded, witness, err := refusalWitness(env)
-	if err != nil {
-		fmt.Fprintln(out, err)
-		return 127, since(), false
-	}
-	defer remove(witness)
 	c := shellCommand(cmd)
 	if len(args) > 0 {
 		c = exec.Command(args[0], args[1:]...)
@@ -152,7 +116,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		quiet(c)
 	}
 	c.Dir = cwd
-	c.Env = guarded.list()
+	c.Env = env.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
 	if err := tree.start(c); err != nil {
@@ -201,10 +165,6 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	if code < 0 {
 		code = 1 // ended by a signal
-	}
-	if why := refusalProblem(witness); why != "" {
-		fmt.Fprintln(out, why)
-		return 1, since(), false
 	}
 	return code, since(), false
 }
