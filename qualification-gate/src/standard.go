@@ -43,7 +43,7 @@ var (
 )
 
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/2"
+const standardRulesID = "gate-standard/3"
 
 const (
 	stdRelease   = `strip = "symbols"` // P1: the release profile's one setting of its own
@@ -341,7 +341,8 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		// R4: signing, notarization and installers are @rightkit/release's; RightKit and the gate itself are their home.
 		// Legion's three pre-0.6.104 signing scripts are grandfathered only until its direct-release migration (BUILD-PACKAGING-STANDARD §5).
 		legionLegacySign := files["cmd/legion/main.go"] && (rel == ".github/workflows/go.yml" || rel == "scripts/ci/sign_macos.sh" || rel == "scripts/ci/sign_windows.ps1")
-		if script && !legionLegacySign && path.Ext(rel) != ".json" && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+		swiftRightLegacySign := files["packages/SwiftRightBridge/guard/rightkit-pin.json"] && (rel == ".github/workflows/release-candidate.yml" || rel == "scripts/release/finalize.mjs" || strings.HasPrefix(rel, "qualification/") || strings.HasPrefix(rel, "factory/"))
+		if script && !legionLegacySign && !swiftRightLegacySign && path.Ext(rel) != ".json" && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
 			if stdCode(body, stdBespoke) {
 				say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
 			}
