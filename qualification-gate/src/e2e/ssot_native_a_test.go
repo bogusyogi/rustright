@@ -245,10 +245,9 @@ func TestL22TheGateStartsExactlyTheCargoCommandsTheStepListNamesEachOnce(t *test
 	b.startServices()
 	want := [][]string{
 		{"clippy", "--workspace", "--all-targets", "--locked", "--release", "--", "-D", "warnings"},
-		{"test", "--workspace", "--locked", "--release", "--no-run"},
+		{"test", "--workspace", "--locked", "--release", "--no-run", "--message-format=json-diagnostic-rendered-ansi"},
 		{"build", "--workspace", "--locked", "--release"},
-		{"test", "--workspace", "--locked", "--release", "--lib", "--bins", "--tests"},
-	}
+	} // the test step runs the executables the build kept, and starts no Cargo (S9)
 	_, reply := b.runJSON("build")
 	if code, results := b.waitJobs(reply); code != 0 || results[0]["status"] != "pass" {
 		t.Fatalf("the first request: %d %v", code, results)

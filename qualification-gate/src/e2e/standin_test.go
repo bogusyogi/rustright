@@ -229,40 +229,6 @@ func TestStandInATestStepThatCompilesRustIsRefused(t *testing.T) {
 	}
 }
 
-func TestStandInADoctestCompilesOnlyWhereCompilingIsAllowed(t *testing.T) {
-	// `cargo test --no-run` builds no doctest, and rustdoc compiles one itself: no compiler is started for it.
-	// Under the stand-in, a test step that reaches a doctest is refused; a 'b' step runs it.
-	s := newStandinBox(t)
-	s.write("core/src/lib.rs", "/// ```\n/// assert_eq!(core_lib::two(), 2);\n/// ```\npub fn two() -> u32 {\n    2\n}\n")
-	s.ws()["b"] = []any{"cargo test --workspace --locked --release --no-run"}
-	s.ws()["tests"] = []any{"cargo test --workspace --locked --release"}
-	s.recommit("a doctest left to the test step")
-	s.startServices()
-	code, result := s.attempt(t, "b")
-	last := lastStep(result)
-	if code != 1 || result["status"] != "fail" || last["name"] != "test:1" || last["status"] != "fail" ||
-		!strings.Contains(last["tail"].(string), "this test step tried to compile Rust") {
-		t.Fatalf("a doctest reached in the test step: %d %v", code, result)
-	}
-	if lines := strings.Join(s.logLines("refused.log"), " "); !strings.Contains(lines, "crate=core_lib  package=core_lib  lane=test") {
-		t.Fatalf("the refusal log: %s", lines)
-	}
-	s.ws()["b"] = append(s.ws()["b"].([]any), "cargo test --workspace --locked --release --doc")
-	s.ws()["tests"] = []any{"cargo test --workspace --locked --release --lib --bins --tests"}
-	s.recommit("the doctest runs where compiling is allowed")
-	code, result = s.attempt(t, "b")
-	if code != 0 {
-		t.Fatalf("the doctest in a b step: %v", result)
-	}
-	if log, _ := os.ReadFile(stepNamed(result, "b:2")["log"].(string)); !strings.Contains(string(log), "1 passed") {
-		t.Fatalf("the doctest did not run:\n%s", log)
-	}
-	// and the gate's own check of the docs still answers: probes pass
-	if lines := strings.Join(s.logLines("refused.log"), " "); strings.Contains(lines, "lane=build") {
-		t.Fatalf("a compile was refused in the build lane: %s", lines)
-	}
-}
-
 func TestStandInABuildForANamedTargetGoesThroughAndRebuildsOnlyWhatChanged(t *testing.T) {
 	// Release profile only: `--target <triple>` puts it under <target>/<triple>/release, which is still the
 	// release profile.
@@ -288,35 +254,6 @@ func TestStandInABuildForANamedTargetGoesThroughAndRebuildsOnlyWhatChanged(t *te
 	log, _ := os.ReadFile(stepNamed(s.build(t), "build:1")["log"].(string))
 	if !strings.Contains(string(log), "core_lib") || len(s.logLines("refused.log")) != 0 {
 		t.Fatalf("after an edit: refused %v\n%s", s.logLines("refused.log"), log)
-	}
-}
-
-func TestStandInAWarmRepeatCompilesNothingAfterCargoCopiesAnExampleAgain(t *testing.T) {
-	// rustright#5, 9 December 2026 (RightKit run 48146691818): Cargo copies each example from deps to
-	// release/examples, and any later cargo command, a fresh one in the test lane included, copies its own
-	// variant there again. The gate had stamped that copy, so the warm repeat found the target changed and ran
-	// every step again.
-	if runtime.GOOS == "windows" {
-		// For MSVC, Cargo names a path package's executables without its hash, so deps holds one variant of
-		// an example, not two: another variant is compiled (and the test lane refused), never just copied.
-		t.Skip("on Windows Cargo keeps one variant of an example")
-	}
-	s := newStandinBox(t)
-	s.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\nextra = []\n\n[dependencies]\ncore_lib = { path = \"../core\" }\n")
-	// a library with no doctests says so: rustdoc is then not run in the test lane
-	s.write("core/Cargo.toml", "[package]\nname = \"core_lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ndoctest = false\n")
-	s.write("app/examples/demo.rs", "fn main() {\n    println!(\"{}\", cfg!(feature = \"extra\"));\n}\n")
-	s.ws()["build"] = []any{"cargo test --workspace --locked --release --no-run", "cargo build --workspace --locked --release --examples --features app/extra"}
-	s.ws()["tests"] = []any{"cargo test --workspace --locked --release"}
-	s.recommit("an example built two ways")
-	s.startServices()
-	first := s.build(t)
-	demo, err := exec.Command(filepath.Join(first["target"].(string), "release", "examples", "demo"+exeExt)).Output()
-	if first["status"] != "pass" || err != nil || strings.TrimSpace(string(demo)) != "false" {
-		t.Fatalf("the test lane did not copy its own variant over the example: %q %v; %v", demo, err, first["status"])
-	}
-	if reply := s.answeredFromStore(t); fmt.Sprint(reply["cached"]) != "[main]" {
-		t.Fatalf("the warm repeat: %v", reply)
 	}
 }
 

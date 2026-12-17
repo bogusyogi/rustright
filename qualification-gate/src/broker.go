@@ -906,7 +906,20 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			activePath := p("jobs", str(job, "id"), "active.json")
 			_ = writeJSON(activePath, M{"name": step.Name, "cmd": step.Cmd, "key": step.Key, "log": logPath})
-			code, seconds, timedOut := runLogged(step.Cmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), bindStep(lease, bound, notePid), argv...)
+			cargo := ws.Kind != "go" && ws.Kind != "node"
+			runCmd, built, keep := step.Cmd, cargoTest{}, false
+			if cargo && step.Class != "test" {
+				runCmd, built, keep = noRunCommand(step.Cmd)
+			}
+			var code int
+			var seconds float64
+			var timedOut, handled bool
+			if cargo && step.Class == "test" {
+				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), notePid)
+			}
+			if !handled {
+				code, seconds, timedOut = runLogged(runCmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), bindStep(lease, bound, notePid), argv...)
+			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
@@ -941,6 +954,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				if _, err := buildinfo.ReadFile(filepath.Join(target, step.Outputs[0])); err != nil {
 					ok, problem = false, "missing Go executable: "+err.Error()
 				}
+			}
+			if ok && keep {
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, bindStep(lease, bound, notePid))
+				ok = problem == ""
 			}
 			if ok {
 				problem = copyOutputs(target, step)

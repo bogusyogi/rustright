@@ -186,8 +186,9 @@ func TestScopeSize(t *testing.T) {
 	// against) and the fetch and lock verbs took the last of 13,000. 13,060 until S8 onward takes lines out.
 	// 13,400 since v0.6 migration S8: the standard's rules were a second program this count left out (2,086 lines
 	// of it); the rules kept are now 440 lines of the gate (standard.go), and the floor went (13,369). S9 to S15
-	// take lines out, and S15 sets the limit to what is left.
-	const limit = 13400
+	// take lines out, and S15 sets the limit to what is left. 13,800 while S9 adds testexe.go (330 lines) before S10, S11,
+	// S13 to S15 delete.
+	const limit = 13800
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

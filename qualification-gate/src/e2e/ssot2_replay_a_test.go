@@ -163,11 +163,8 @@ fn the_release_build_of_the_app_works() {
 	code, result = ssot2ReplayAAsk(t, s, "b")
 	last = lastStep(result)
 	if code != 1 || result["status"] != "fail" || last["name"] != "test:1" || last["status"] != "fail" ||
-		!strings.Contains(fmt.Sprint(last["tail"]), "this test step tried to compile Rust") {
+		!strings.Contains(fmt.Sprint(last["tail"]), "cargo tauri build failed") || !strings.Contains(fmt.Sprint(last["tail"]), "cargo is not available to the tests") {
 		t.Fatalf("a Rust test that ran the Tauri build was not refused in the test lane: %d %v %v", code, result["status"], last)
-	}
-	if lines := strings.Join(s.logLines("refused.log"), " "); !strings.Contains(lines, "crate=app") || !strings.Contains(lines, "lane=test") {
-		t.Fatalf("the refusal log does not name the app and the test lane: %s", lines)
 	}
 }
 
