@@ -277,3 +277,51 @@ func goToolchain(t *testing.T) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+// A [package] step belongs to Stage 2's last class: `gate build` leaves it alone, `gate build --to package` runs it,
+// and the files it declares are stored in build.json and named by `gate stored --to package`.
+func TestGateBuildToPackage(t *testing.T) {
+	requireCargo(t)
+	b := newBox(t)
+	b.write("Cargo.toml", "[package]\nname = \"pkg_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	b.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	b.write(".gitignore", "target/\n")
+	cargoIn(b, b.repo, "generate-lockfile", "--offline")
+	b.write(".gate.toml", "[workspace.root]\n"+
+		"package = [\n  { cmd = '"+stepCmd("made", "pkg.txt", "packed")+"', outputs = [\"pkg.txt\"] },\n  '"+stepCmd("check", b.ledger, "packaged")+"',\n]\n")
+	sha := b.commit("a Rust workspace with a package step")
+	dir := stageDir(t, b, sha)
+	packaged := func() int { return len(b.ledgerEvents("check")) }
+
+	if code, doc := gateJSON(t, b, "build", ".", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("gate build .: %d %v", code, doc)
+	}
+	if packaged() != 0 {
+		t.Fatalf("gate build . ran the [package] step")
+	}
+	for _, step := range readResult(t, dir, "build")["workspaces"].(map[string]any)["root"].(map[string]any)["steps"].([]any) {
+		if strings.HasPrefix(step.(map[string]any)["name"].(string), "package") {
+			t.Fatalf("build.json lists a package step after gate build .: %v", step)
+		}
+	}
+
+	if code, doc := gateJSON(t, b, "build", ".", "--to", "package", "--json"); code != 0 || doc["status"] != "pass" {
+		t.Fatalf("gate build . --to package: %d %v", code, doc)
+	}
+	if packaged() != 1 {
+		t.Fatalf("gate build . --to package ran the [package] step %d times, not once", packaged())
+	}
+	var kept map[string]any
+	for _, step := range readResult(t, dir, "build")["workspaces"].(map[string]any)["root"].(map[string]any)["steps"].([]any) {
+		if s := step.(map[string]any); s["name"] == "package:1" {
+			kept, _ = s["sha256"].(map[string]any)
+		}
+	}
+	if kept["pkg.txt"] == nil {
+		t.Fatalf("build.json does not record the declared output pkg.txt: %v", kept)
+	}
+	code, out, _ := b.gate("stored", ".", "--to", "package")
+	if code != 0 || !strings.Contains(out, `"pkg.txt"`) || !strings.Contains(out, `"not_stored": []`) {
+		t.Fatalf("gate stored --to package: %d %s", code, out)
+	}
+}

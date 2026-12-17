@@ -22,7 +22,6 @@ permissions:
 jobs:
   compile:
     runs-on: ubuntu-24.04
-    # workflowBound recognizes only the exact same-revision call to this job.
     timeout-minutes: 60
     env:
       EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -85,6 +84,5 @@ jobs:
             go build -trimpath -buildvcs=false -ldflags "-X main.commit=$ENGINE_SHA" -o "$gate" .
           )
           jq -e --arg name "$CALLER" '.ci.workflow == $name' app/gate.json
-          "$gate" standin install
-          "$gate" ci app --to compile --timeout 3000 --json
-          "$gate" stored app --to compile
+          "$gate" ci app --json
+          "$gate" stored app --to build
