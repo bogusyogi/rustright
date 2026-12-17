@@ -13,20 +13,56 @@ import (
 	"time"
 )
 
+func askOrRun(req M, timeoutS int, local func() (M, int)) (M, int) {
+	if alive("gate") {
+		res, askCode := ask(req, timeoutS+30)
+		if askCode == exitTimeout {
+			return M{"status": "timeout", "error": either(str(res, "error") != "", str(res, "error"), "timed out waiting for gate service")}, exitTimeout
+		}
+		if askCode != exitDown {
+			if n, ok := num(res, "exit_code"); ok {
+				return res, int(n)
+			}
+			return res, either(str(res, "status") == "pass", exitOK, either(str(res, "status") == "timeout", exitTimeout, exitFailed))
+		}
+	}
+	return local()
+}
+
+func parseTimeoutFlag(raw, cmd string) (int, bool) {
+	if raw == "" {
+		return 300, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > stepTimeoutS {
+		eprint(fmt.Sprintf("gate %s: --timeout must be 1..%d seconds", cmd, stepTimeoutS))
+		return 0, false
+	}
+	return n, true
+}
+
+func emitSubcmd(cmd string, a *parsed, reply M, code int, text func(M)) int {
+	if msg := str(reply, "error"); msg != "" {
+		if a.flag["json"] {
+			printJSON(reply)
+		} else {
+			eprint("gate " + cmd + ": " + msg)
+		}
+		return code
+	}
+	a.show(reply, text)
+	return code
+}
+
 func cmdFetch(args []string) int {
 	a, err := parseArgs(args, []string{"commit", "workspace", "timeout"}, []string{"json"})
 	if err != nil || len(a.pos) > 1 {
 		eprint("usage: gate fetch [path] [--commit SHA] [--workspace ID]... [--json] [--timeout S]")
 		return exitUsage
 	}
-	timeoutS := 300
-	if raw := a.one("timeout", ""); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > stepTimeoutS {
-			eprint(fmt.Sprintf("gate fetch: --timeout must be 1..%d seconds", stepTimeoutS))
-			return exitUsage
-		}
-		timeoutS = n
+	timeoutS, ok := parseTimeoutFlag(a.one("timeout", ""), "fetch")
+	if !ok {
+		return exitUsage
 	}
 	ensureHome()
 	absPath, err := filepath.Abs(pathArg(a.pos))
@@ -34,41 +70,11 @@ func cmdFetch(args []string) int {
 		eprint("gate fetch: " + err.Error())
 		return exitUsage
 	}
-	var reply M
-	var code int
-	if alive("gate") {
-		req := M{"op": "fetch", "path": absPath, "commit": a.one("commit", ""), "workspaces": a.val["workspace"], "timeout": timeoutS}
-		res, askCode := ask(req, timeoutS+30)
-		if askCode == exitTimeout {
-			eprint("gate fetch: " + either(str(res, "error") != "", str(res, "error"), "timed out waiting for gate service"))
-			return exitTimeout
-		}
-		if askCode != exitDown {
-			reply = res
-			if n, ok := num(res, "exit_code"); ok {
-				code = int(n)
-			} else if str(res, "status") == "pass" {
-				code = exitOK
-			} else if str(res, "status") == "timeout" {
-				code = exitTimeout
-			} else {
-				code = exitFailed
-			}
-		}
-	}
-	if reply == nil {
-		reply, code = execFetch(absPath, a.one("commit", ""), a.val["workspace"], timeoutS)
-	}
-	if msg := str(reply, "error"); msg != "" {
-		if a.flag["json"] {
-			printJSON(reply)
-		} else {
-			eprint("gate fetch: " + msg)
-		}
-		return code
-	}
-	a.show(reply, printFetch)
-	return code
+	req := M{"op": "fetch", "path": absPath, "commit": a.one("commit", ""), "workspaces": a.val["workspace"], "timeout": timeoutS}
+	reply, code := askOrRun(req, timeoutS, func() (M, int) {
+		return execFetch(absPath, a.one("commit", ""), a.val["workspace"], timeoutS)
+	})
+	return emitSubcmd("fetch", a, reply, code, printFetch)
 }
 
 func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
@@ -276,6 +282,141 @@ func printFetch(reply M) {
 	for _, row := range objs(reply["workspaces"]) {
 		sec, _ := num(row, "seconds")
 		fmt.Printf("  %-26s %-5s %-7s %.2fs\n", str(row, "workspace"), str(row, "kind"), str(row, "status"), sec)
+		if str(row, "status") != "pass" && str(row, "status") != "skipped" {
+			if t := str(row, "tail"); t != "" {
+				printLines(lastN(splitLines(t), 12))
+			}
+		}
+	}
+}
+
+func cmdLock(args []string) int {
+	a, err := parseArgs(args, []string{"workspace", "timeout"}, []string{"offline", "json"})
+	if err != nil || len(a.pos) > 1 {
+		eprint("usage: gate lock [path] [--workspace ID]... [--offline] [--json] [--timeout S]")
+		return exitUsage
+	}
+	timeoutS, ok := parseTimeoutFlag(a.one("timeout", ""), "lock")
+	if !ok {
+		return exitUsage
+	}
+	ensureHome()
+	absPath, err := filepath.Abs(pathArg(a.pos))
+	if err != nil {
+		eprint("gate lock: " + err.Error())
+		return exitUsage
+	}
+	req := M{"op": "lock", "path": absPath, "workspaces": a.val["workspace"], "offline": a.flag["offline"], "timeout": timeoutS}
+	reply, code := askOrRun(req, timeoutS, func() (M, int) {
+		return execLock(absPath, a.val["workspace"], a.flag["offline"], timeoutS)
+	})
+	return emitSubcmd("lock", a, reply, code, printLock)
+}
+
+func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
+	ensureHome()
+	if err := ensureCompilerGuards(); err != nil {
+		return M{"status": "error", "error": err.Error()}, exitFailed
+	}
+	repo, err := toplevel(path)
+	if err != nil {
+		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
+	}
+	sha, err := headOf(repo)
+	if err != nil {
+		return M{"status": "error", "error": "cannot read HEAD: " + err.Error()}, exitUsage
+	}
+	cfg, source, err := resolveConfig(repo, sha)
+	rkey, kerr := repoKey(repo)
+	if err != nil || kerr != nil {
+		return M{"status": "error", "error": fmt.Sprintf("cannot read step list: %v %v", err, kerr)}, exitFailed
+	}
+	selected, err := selectWorkspaces(cfg, want, sha)
+	if err != nil {
+		return M{"status": "error", "error": err.Error()}, exitUsage
+	}
+	reply := M{"repo": repo, "commit": sha, "steps_from": source, "offline": offline, "status": "pass", "workspaces": []M{}}
+	if len(selected) == 0 {
+		return reply, exitOK
+	}
+	lock := &OsLock{path: p("builds", rkey, "lock.lock")}
+	if !acquireSoon(lock) {
+		return M{"status": "error", "error": "another lock refresh is already running for this repository"}, exitFailed
+	}
+	defer lock.release()
+	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "lock",
+		"RUSTC_WRAPPER", standinInstalled(), "RUSTDOC", standinInstalled(), "CARGO_TERM_COLOR", "never")
+	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
+	results, code := []M{}, exitOK
+	for _, ws := range selected {
+		row, exitCode := lockWorkspace(repo, rkey, runID, ws, base, offline, deadline)
+		results = append(results, row)
+		if exitCode == exitTimeout {
+			if code == exitOK {
+				reply["status"], code = "timeout", exitTimeout
+			}
+			break
+		}
+		if exitCode != exitOK {
+			reply["status"], code = "fail", exitFailed
+		}
+	}
+	reply["workspaces"] = results
+	return reply, code
+}
+
+func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bool, deadline float64) (M, int) {
+	kind := either(ws.Kind != "", ws.Kind, "cargo")
+	if kind != "cargo" {
+		return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": kind + " workspace uses no Cargo.lock"}, exitOK
+	}
+	left := deadline - now()
+	if left <= 0 {
+		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "lock deadline reached"}, exitTimeout
+	}
+	manifest := cargoManifest(repo, ws.Dir)
+	if manifest == "" {
+		return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "no Cargo.toml found for workspace " + ws.ID}, exitFailed
+	}
+	realCargo := realTool("cargo")
+	if realCargo == "" {
+		return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "cargo is not installed on this machine"}, exitFailed
+	}
+	lockFile := filepath.Join(filepath.Dir(manifest), "Cargo.lock")
+	before := fileDigest(lockFile)
+	label, argv := "cargo generate-lockfile", []string{realCargo, "generate-lockfile", "--manifest-path", manifest}
+	if isFile(lockFile) {
+		label, argv = "cargo update --workspace", []string{realCargo, "update", "--workspace", "--manifest-path", manifest}
+	}
+	if offline {
+		label += " --offline"
+		argv = append(argv, "--offline")
+	}
+	logPath := p("logs", "lock", rkey, runID, ws.ID+".log")
+	code, secs, timedOut := runLogged(label, true, filepath.Dir(manifest), base.with("GATE_WORKSPACE", ws.ID), logPath, left, nil, argv...)
+	relLock, _ := filepath.Rel(repo, lockFile)
+	row := M{"workspace": ws.ID, "kind": kind, "lockfile": filepath.ToSlash(relLock), "changed": fileDigest(lockFile) != before, "seconds": round3(secs), "log": logPath}
+	if timedOut {
+		row["status"], row["tail"] = "timeout", logTail(logPath)
+		return row, exitTimeout
+	}
+	if code != 0 {
+		row["status"], row["exit"], row["tail"] = "fail", code, logTail(logPath)
+		return row, exitFailed
+	}
+	row["status"] = "pass"
+	return row, exitOK
+}
+
+func printLock(reply M) {
+	fmt.Printf("lock %s (%s): %s\n", short(reply["commit"]), str(reply, "steps_from"), str(reply, "status"))
+	for _, row := range objs(reply["workspaces"]) {
+		sec, _ := num(row, "seconds")
+		note := ""
+		if ch, ok := row["changed"].(bool); ok {
+			note = either(ch, " [updated]", " [unchanged]")
+		}
+		fmt.Printf("  %-26s %-5s %-7s %.2fs%s\n", str(row, "workspace"), str(row, "kind"), str(row, "status"), sec, note)
 		if str(row, "status") != "pass" && str(row, "status") != "skipped" {
 			if t := str(row, "tail"); t != "" {
 				printLines(lastN(splitLines(t), 12))

@@ -180,9 +180,9 @@ func TestScopeSize(t *testing.T) {
 	// 15 December (OD-16 / A3): raised from 10450 to 11200 after fixing the 23 SSOT open-failure findings.
 	// OD-03 / OD-16: raised from 11200 to 12650 for compile-free native manifest discovery (internal/discover and its
 	// one reader for the gate and gate-standard, discovery.go's two-process git reader, bin-only/features/Tauri member discovery).
-	// 17 December 2026, approved by Adrian: `gate fetch` (fetch.go + service.go routing) downloads locked Cargo crates
-	// and Go modules in the gate service's cache environment without compiling (12543 to 12850).
-	const limit = 12860
+	// 17 December 2026, approved by Adrian: `gate fetch` + `gate lock` (fetch.go + service.go routing) download locked
+	// Cargo/Go deps and refresh stale Cargo.lock files in the gate service's cache environment without compiling.
+	const limit = 13000
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -222,9 +222,9 @@ func TestScopeCommands(t *testing.T) {
 	// entry here, so this test failed on every machine. It prints where this gate keeps its home and the account's
 	// shared folders, read only; the e2e, lab and testkit harnesses and RightKit's toolchain and CI-only journeys
 	// ask it. His to accept or refuse when the candidate is merged; refusing it means taking the command out.
-	// "fetch" added on 17 December 2026, approved by Adrian: populate local Cargo and Go module caches from a commit's
-	// lockfiles without compiling, unblocking offline `lock-*` and `GOPROXY=off` Go QA.
-	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "fetch", "help", "paths", "run", "selfcheck", "serve",
+	// "fetch" and "lock" added on 17 December 2026, approved by Adrian: populate local Cargo/Go caches and refresh
+	// stale Cargo.lock files through the gate service without compiling.
+	want := []string{"_inspect", "_runner", "authorize", "broker", "cancel", "ci", "doctor", "fetch", "help", "lock", "paths", "run", "selfcheck", "serve",
 		"standin", "status", "stored", "trim", "verdict-path", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
