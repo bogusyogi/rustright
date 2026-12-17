@@ -448,8 +448,6 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	if _, why := remoteSource(r.repo, r.sha); why != "" { // visibility is read again, as late as it can be
 		return stop("%s", why)
 	}
-	text, _ := readCommitFile(r.repo, r.sha, ".github/workflows/"+wf)
-	bound, _ := workflowBound(text)
 	id := newID()
 	answer, code, answered := ghDispatch(slug, wf, ref, id, r.sha, r.tree)
 	var started struct {
@@ -464,7 +462,7 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		return stop("GitHub's dispatch answer names no workflow run, so there is none to watch")
 	}
 	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
-	deadline := time.Now().Add(time.Duration(either(bound > 0, bound, 60)+5) * time.Minute)
+	deadline := time.Now().Add(6 * time.Hour)
 	failures := 0
 	for delay := time.Second; ; delay = min(delay*2, 15*time.Second) {
 		out, code, ok := ghCall(30*time.Second, "api", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),

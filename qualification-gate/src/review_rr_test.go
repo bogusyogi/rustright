@@ -78,20 +78,6 @@ func TestAWorkspacesInputsAreOutputsAnotherDeclares(t *testing.T) {
 	}
 }
 
-// Mandate RR-04 (Pi's review of 64d95f0e): hosted CI keeps native timeout-minutes of 60 or less on every job, and
-// the gate records the workflow's critical path by those limits; it runs no remote cancellation of its own.
-func TestAWorkflowIsStartedOnlyWithNativeLimitsAndItsBoundIsKnown(t *testing.T) {
-	const w = "jobs:\n  plan:\n    timeout-minutes: 4\n  build:\n    needs: [plan]\n    timeout-minutes: ${{ inputs.x && 20 || 60 }}\n  sum:\n    needs:\n      - build\n      - plan\n    timeout-minutes: 5 # minutes\n"
-	if bound, why := workflowBound(w); why != "" || bound != 69 {
-		t.Fatalf("the bound of plan 4, build 60, sum 5 in a chain: %d %q", bound, why)
-	}
-	for _, bad := range []string{"jobs:\n  a:\n    runs-on: x\n", "jobs:\n  a:\n    timeout-minutes: 61\n", "jobs: {}\n", "jobs:\n  a:\n    steps:\n      - timeout-minutes: 5\n"} {
-		if _, why := workflowBound(bad); why == "" {
-			t.Errorf("startable without native limits: %q", bad)
-		}
-	}
-}
-
 func TestGoQARequiresRunnableTests(t *testing.T) {
 	other := "windows"
 	if runtime.GOOS == "windows" {

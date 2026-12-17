@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -79,11 +77,6 @@ func ciStartable(repo, sha string) string {
 	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
 	}
-	if bound, why := workflowBound(text); why != "" {
-		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
-	} else if bound > 60 {
-		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: workflow critical path is %d minutes, over the 60-minute request limit", wf, bound)
-	}
 	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
 		indent := strings.Repeat("  ", level)
@@ -108,77 +101,6 @@ func ciStartable(repo, sha string) string {
 		return "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one"
 	}
 	return ""
-}
-
-// workflowBound is a workflow's critical path by its jobs' native limits, in minutes: the longest chain of needs,
-// each job at its timeout-minutes (an expression at its largest number). Every job must declare one, of at most 60
-// (mandate RR-04: hosted CI keeps native timeout-minutes of 60 or less; the gate adds no remote cancellation).
-func workflowBound(text string) (int, string) {
-	limit, needs, job, inJobs, listing := map[string]int{}, map[string][]string{}, "", false, false
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
-		code, _, _ := strings.Cut(line, " #")
-		switch m := regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*$`).FindStringSubmatch(code); {
-		case strings.TrimSpace(code) == "jobs:" && !strings.HasPrefix(code, " "):
-			inJobs = true
-		case inJobs && code != "" && !strings.HasPrefix(code, " "):
-			inJobs = false
-		case !inJobs:
-		case m != nil:
-			job, listing, limit[m[1]] = m[1], false, -1
-		case job == "":
-		case strings.HasPrefix(code, "    uses: ") && code == "    uses: bogusyogi/rustright/.github/workflows/gate-reusable.yml@"+gateCommit() && regexp.MustCompile(`@[0-9a-f]{40}$`).MatchString(code):
-			limit[job] = 60 // Reusable jobs set timeout-minutes in the called workflow at this same revision.
-		case strings.HasPrefix(code, "    timeout-minutes:"):
-			limit[job] = 0
-			for _, n := range regexp.MustCompile(`\d+`).FindAllString(code, -1) {
-				v, _ := strconv.Atoi(n)
-				limit[job] = max(limit[job], v)
-			}
-		case strings.HasPrefix(code, "    needs:"):
-			list := strings.Trim(strings.TrimSpace(strings.TrimPrefix(code, "    needs:")), "[]")
-			for _, n := range strings.Split(list, ",") {
-				if n = strings.TrimSpace(n); n != "" {
-					needs[job] = append(needs[job], n)
-				}
-			}
-			listing = list == ""
-		case listing && strings.HasPrefix(code, "      - "):
-			needs[job] = append(needs[job], strings.TrimSpace(strings.TrimPrefix(code, "      - ")))
-		case strings.HasPrefix(code, "    ") && !strings.HasPrefix(code, "     "):
-			listing = false
-		}
-	}
-	var names []string
-	for name := range limit {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if limit[name] <= 0 || limit[name] > 60 {
-			return 0, fmt.Sprintf("job %s has no native timeout-minutes of 60 or less", name)
-		}
-	}
-	path := map[string]int{}
-	var longest func(name string, depth int) int
-	longest = func(name string, depth int) int {
-		if v, ok := path[name]; ok || depth > len(limit) {
-			return v
-		}
-		before := 0
-		for _, n := range needs[name] {
-			before = max(before, longest(n, depth+1))
-		}
-		path[name] = limit[name] + before
-		return path[name]
-	}
-	bound := 0
-	for _, name := range names {
-		bound = max(bound, longest(name, 0))
-	}
-	if len(names) == 0 {
-		return bound, "it has no jobs"
-	}
-	return bound, ""
 }
 
 // Check after Class A and again immediately before dispatch in case visibility changed.

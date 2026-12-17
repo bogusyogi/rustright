@@ -203,7 +203,9 @@ func TestScopeSize(t *testing.T) {
 	// v0.6 migration S29: capacity is 80% of the cores (every core on a hosted Linux runner) and the disk floor; the mem_*.go
 	// files, memory prediction and sampling, GATE_CORE_SHARE, GATE_UNKNOWN_MEMORY_SHARE and the refusal witness files are gone
 	// (8493 lines).
-	const limit = 8461
+	// D3.2: workflowBound and its 60-minute critical-path refusal are gone; the gate watches a started run to its end
+	// (8301 lines; the limit is that count plus 80).
+	const limit = 8381
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
