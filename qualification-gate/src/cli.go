@@ -66,7 +66,7 @@ compiles, one workspace at a time.
   gate cancel <run|job>   stop a detached run, or a job by name, queued or running
   gate serve              run the gate service (always on)
   gate broker             run the broker (always on)
-  gate ci [repo] [--commit SHA] [--detach] [--json]
+  gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
                           Stages 1 to 4 in this process: preflight, compile, tests, then CI watched to its conclusion
   gate ci [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           run one request to its end in this process, with its own GATE_HOME

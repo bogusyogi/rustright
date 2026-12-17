@@ -195,14 +195,23 @@ func TestStage4CIRunsEveryStageAndTheOneShotIsKept(t *testing.T) {
 	if s.startRefs() != 0 || s.dispatches() != 1 {
 		t.Fatalf("gate ci: %d dispatches, %d start bindings", s.dispatches(), s.startRefs())
 	}
-	if code, doc := gateJSON(t, s.envBox, "ci", "--workspace", "ws", "--json"); code != 2 || !strings.Contains(doc["error"].(string), "whole repository") {
-		t.Fatalf("gate ci for one workspace: %d %v", code, doc)
+	if code, doc := gateJSON(t, s.envBox, "ci", "--workspace", "ws", "--json"); code != 0 || doc["status"] != "pass" || s.dispatches() != 2 {
+		t.Fatalf("gate ci for one workspace: %d %v (%d dispatches)", code, doc, s.dispatches())
+	}
+	if built := readResult(t, dir, "build")["workspaces"].(map[string]any); len(built) != 1 || built["ws"] == nil {
+		t.Fatalf("the selected workspace's build: %v", built)
+	}
+	if code, doc := gateJSON(t, s.envBox, "ci", "--workspace", "nope", "--json"); code != 2 || !strings.Contains(doc["error"].(string), "unknown workspace") || s.dispatches() != 2 {
+		t.Fatalf("gate ci for an unknown workspace: %d %v", code, doc)
+	}
+	if code, _, _ := s.gate("remote", "--workspace", "ws"); code != 2 {
+		t.Fatalf("gate remote takes no --workspace: exit %d", code)
 	}
 	if err := os.Remove(filepath.Join(dir, "ci.json")); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errOut := s.gate("ci", s.repo, "--to", "build", "--json")
-	if code != 0 || strings.Contains(out, `"dispatch"`) || s.dispatches() != 1 {
+	if code != 0 || strings.Contains(out, `"dispatch"`) || s.dispatches() != 2 {
 		t.Fatalf("gate ci --to build: %d %s %s (%d dispatches)", code, out, errOut, s.dispatches())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ci.json")); err == nil {

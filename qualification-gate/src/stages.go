@@ -349,14 +349,12 @@ func cmdRemote(args []string) int {
 	return runCI(a, "remote")
 }
 
-// cmdStageCI is `gate ci [repo] [--commit SHA] [--detach] [--json]` with no --to: Stages 1 to 4, here.
+// cmdStageCI is `gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]` with no --to: Stages 1 to 4, here.
+// --workspace narrows the local compile and tests; CI itself is dispatched for the whole commit.
 func cmdStageCI(a *parsed, args []string) int {
 	if len(a.pos) > 1 || len(a.val["timeout"]) > 0 {
-		eprint("usage: gate ci [repo] [--commit SHA] [--detach] [--json]")
+		eprint("usage: gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]")
 		return exitUsage
-	}
-	if len(a.val["workspace"]) > 0 {
-		return refused(a, refusal{"CI qualifies the whole repository: drop --workspace, or ask for gate build"})
 	}
 	if a.flag["detach"] {
 		return detachRun("ci", a, args)
@@ -371,6 +369,10 @@ func runCI(a *parsed, route string) int {
 	watchStopSignals()
 	endOnStop = true
 	run, err := openRun(a)
+	if err != nil {
+		return refused(a, err)
+	}
+	selected, err := run.selected(a.val["workspace"]) // gate remote takes no --workspace, so this is every workspace there
 	if err != nil {
 		return refused(a, err)
 	}
@@ -397,7 +399,6 @@ func runCI(a *parsed, route string) int {
 	}
 	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.sha, "preflight")}
 	if route == "ci" {
-		selected, _ := run.selected(nil)
 		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
 		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
 		if code != exitOK {
