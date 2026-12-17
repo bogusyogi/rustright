@@ -354,3 +354,22 @@ func truthy(v any) bool {
 }
 
 func copyMap(m M) M { return maps.Clone(m) }
+
+// A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's
+// /var, a link to /private/var, and a Windows short name, a compile into a folder not yet made was taken for one
+// outside the gate's target folder).
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if parent := filepath.Dir(abs); parent != abs {
+		return filepath.Join(realPath(parent), filepath.Base(abs))
+	}
+	return abs
+}
+
+func unitUseFile(name string) string { return sharedPath("unit-use", digestOf([]string{name})+".json") }

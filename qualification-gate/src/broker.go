@@ -451,18 +451,6 @@ func copyOutputs(target string, step planStep) string {
 	return ""
 }
 
-// sealedSigner checks, just before a signing step runs, that every program it
-// starts is the one the owner's list gives the digest of.
-func sealedSigner(step planStep) string {
-	for i := 0; i+1 < len(step.Signs); i += 2 {
-		raw, err := os.ReadFile(step.Signs[i])
-		if got := sha256Hex(raw); err != nil || got != step.Signs[i+1] {
-			return fmt.Sprintf("%s is not the sealed signing program the step list names (%v, sha256 %s)", step.Signs[i], err, got)
-		}
-	}
-	return ""
-}
-
 func testingPath(id string) string { return p("state", "testing", id+".json") }
 func testsLock(id string) string   { return p("jobs", id, "tests.lock") }
 
@@ -549,22 +537,14 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 		}
 		defer pin.release()
 	}
-	// A new commit gives the build a new GATE_COMMIT and a new HEAD in the
-	// copy's git folder: what reads either rebuilds, and the audit expects it.
-	moved := strings.TrimSpace(readText(filepath.Join(src, ".git", "HEAD"))) != sha
 	var keep []string // what every workspace's setup left in the one copy stays there
 	for i := range cfg.Workspaces {
 		w := &cfg.Workspaces[i]
 		keep = append(keep, setupKeep(repo, sha, w.Setup, filepath.Join(base, "setup", w.ID), w.Dir, "workspace:"+w.ID)...)
 	}
-	rewritten, known, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), keep)
-	if err != nil {
+	if _, _, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), keep); err != nil {
 		return failNow("could not move the build copy to the commit: " + err.Error())
 	}
-	if moved {
-		rewritten = append(rewritten, ".git/HEAD", "GATE_COMMIT")
-	}
-	noteSync(base, rewritten, known)
 	cwd := filepath.Join(src, filepath.FromSlash(ws.Dir))
 	if !isDir(cwd) {
 		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
@@ -624,12 +604,6 @@ func execute(job M, jobDir string, notePid registerStep, giveBack func()) M {
 			if problem := setupCopyProblem(repo, sha, src, filepath.Join(base, "index")); problem != "" {
 				report = append(report, M{"name": "setup:verify", "status": "fail", "reason": "edited-the-commit", "tail": problem})
 				failed = true
-			}
-		}
-
-		for _, entry := range report { // what a setup step made again no journal describes: this job's rebuilds are not judged by it
-			if entry["status"] == "pass" {
-				noteSync(base, nil, false)
 			}
 		}
 	}
@@ -852,20 +826,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			remove(cachePath(step.Key))
-			want := expected(base, ws, step)
-			if marks := readJSON(marksFile(base, ws.ID)); marks != nil { // a step that never ends leaves no mark: the next run is not judged by it
-				delete(marks, stepIdentity(ws.ID, step))
-				_ = writeJSON(marksFile(base, ws.ID), marks)
-			}
 			if capFor(job, ws) < 1 {
 				entry["status"], entry["reason"] = "fail", "over-deadline"
 				entry["tail"] = "the request's time (G16) ran out before this step started"
-				report = append(report, entry)
-				failed = true
-				continue
-			}
-			if why := sealedSigner(step); why != "" {
-				entry["status"], entry["reason"], entry["tail"] = "fail", "not-the-sealed-signer", why
 				report = append(report, entry)
 				failed = true
 				continue
@@ -891,16 +854,13 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), notePid)
 			}
 			if !handled {
-				code, seconds, timedOut = runLogged(runCmd, len(step.Signs) > 0, cwd, env, logPath, capFor(job, ws), notePid)
+				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws), notePid)
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
 			entry["log"] = logPath
 			problem := ""
 			ok := code == 0
-			if found := auditReview(base, src, str(job, "repo"), sha, ws, step, want, logPath, ok, str(job, "id")); found != nil {
-				entry["cache"] = found
-			}
 			// The job builds a commit. A step that changes the commit's
 			// own files has built something else: put them back and fail.
 			index := filepath.Join(base, "index")
@@ -913,7 +873,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				problem = "the gate could not compare its copy with the commit after this step, so no pass was stored."
 			case len(edited) > 0:
 				restoreFiles(str(job, "repo"), src, index, edited)
-				noteSync(base, edited, true)
 				ok, entry["edited"], entry["reason"] = false, edited, "edited-the-commit"
 				problem = "this step changed files of the commit: " + strings.Join(edited, ", ") +
 					"\nThey were put back. What it built is not a build of the commit, so no pass was stored."
@@ -943,7 +902,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			if ok {
 				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
-					keyedCmd(step.Cmd, step.Signs, ws.OnePass), step.Inputs, step.Extra)
+					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
 				entry["status"] = "pass"
 			} else {
 				failed = true

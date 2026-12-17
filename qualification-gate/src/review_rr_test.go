@@ -147,7 +147,7 @@ func TestTrimTakesOnlyUnitsOnRecordAsUnused(t *testing.T) {
 		return dir
 	}
 	stale, used, unknown := unit("stale"), unit("used"), unit("unknown")
-	noteUse(cargoSeen{fresh: map[string]bool{"used v1.0.0": true}, compiled: []string{"stale v0.1.0"}})
+	_ = writeJSON(unitUseFile("used"), M{"name": "used", "at": now()})
 	_ = writeJSON(unitUseFile("stale"), M{"name": "stale", "at": now() - 30*86400})
 	if code := cmdTrim([]string{"--days", "14"}); code != 0 {
 		t.Fatalf("trim: %d", code)

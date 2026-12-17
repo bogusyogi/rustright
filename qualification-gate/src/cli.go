@@ -559,15 +559,6 @@ func cmdStatus(args []string) int {
 	for _, state := range recent {
 		printJob(state)
 	}
-	for _, note := range []struct {
-		label string
-		fn    func() (int, []string)
-	}{{"unexpected rebuilds recorded", auditAlerts}} {
-		if count, lines := note.fn(); count > 0 {
-			fmt.Printf("%s: %d. Latest:\n", note.label, count)
-			printLines(lines)
-		}
-	}
 	return exitOK
 }
 

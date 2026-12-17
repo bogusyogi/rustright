@@ -180,7 +180,7 @@ func TestAMissIsExplainedFromTheSameStepOnly(t *testing.T) {
 	if why := whyMissed("build", stepIdent("two", "app", "build:1"), "cargo build --release", inputs, Extra{}); why != "first run of this step" {
 		t.Fatalf("another repository's record answered: %q", why)
 	}
-	if why := whyMissed("build", stepIdent("one", "app", "build:1"), keyedCmd("cargo build --release", nil, true), inputs, Extra{}); why != "its command changed" {
+	if why := whyMissed("build", stepIdent("one", "app", "build:1"), keyedCmd("cargo build --release", true), inputs, Extra{}); why != "its command changed" {
 		t.Fatalf("one pass turned on was not named: %q", why)
 	}
 	if s, ok := lastSeconds("build", stepIdent("one", "app", "build:1")); !ok || s != 12 {

@@ -24,7 +24,6 @@ type planStep struct {
 	Class   string
 	Cmd     string
 	Outputs []string
-	Signs   []string
 	Key     string
 	Inputs  [][2]string
 	Extra   Extra
@@ -98,7 +97,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	var builds, built []string
 	for _, class := range classes[:2] {
 		for _, step := range ws.steps(class) {
-			builds = append(builds, keyedCmd(step.Cmd, step.Signs, ws.OnePass))
+			builds = append(builds, keyedCmd(step.Cmd, ws.OnePass))
 			built = append(built, readsOf(step)...)
 		}
 	}
@@ -123,7 +122,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				}
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
-			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, step.Signs, ws.OnePass), inputs, extra)
+			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build
 			// for this key (whichever commit was built there since), and its
@@ -136,13 +135,13 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// a test's deleted or altered output was answered as stored).
 			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
-				Outputs: step.Outputs, Signs: step.Signs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
+				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
 			switch {
 			case hit:
 			case passed:
 				entry.Why = either(setupOK, "its stored output is missing or no longer what was stored", "what a setup step left is missing or changed")
 			default:
-				entry.Why = whyMissed(class, stepIdent(rkey, ws.ID, entry.Name), keyedCmd(step.Cmd, step.Signs, ws.OnePass), inputs, extra)
+				entry.Why = whyMissed(class, stepIdent(rkey, ws.ID, entry.Name), keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
 			}
 			steps = append(steps, entry)
 		}
@@ -152,8 +151,8 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 
 // keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass
 // (clippy as the compiler) when the workspace asks for it.
-func keyedCmd(cmd string, signs []string, onePass bool) string {
-	return strings.Join(append([]string{cmd}, signs...), "\x00") + either(onePass, "\x00one-pass", "")
+func keyedCmd(cmd string, onePass bool) string {
+	return cmd + either(onePass, "\x00one-pass", "")
 }
 
 // outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's. (The gate before RR-02

@@ -42,8 +42,6 @@ type Step struct {
 	Cmd     string   `json:"cmd"`
 	Outputs []string `json:"outputs"`
 	Reads   []string `json:"reads,omitempty"`
-	// Signs pins the signing program or interpreter and script by path and SHA-256.
-	Signs []string `json:"signs,omitempty"`
 }
 
 // WorkspaceInput is one stored output of another workspace: its id, and the output as that workspace declares it.
@@ -317,28 +315,8 @@ func parseSteps(raw any, where string, problems *[]string) []Step {
 			}
 		}
 		step := Step{Cmd: strings.TrimSpace(cmd), Outputs: outputs}
-		// 'signs' pins every program the step starts: the sealed program, or an
-		// interpreter and then the sealed script it runs, each by its digest.
-		if raw, given := obj["signs"]; given {
-			pins, _ := raw.([]any)
-			if one, ok := raw.(map[string]any); ok {
-				pins = []any{one}
-			}
-			w := words(step.Cmd)
-			for n, pin := range pins {
-				m, _ := pin.(map[string]any)
-				program, _ := m["program"].(string)
-				sum, _ := m["sha256"].(string)
-				if !strings.HasSuffix(where, ".package") || n > 1 || !filepath.IsAbs(program) || !isSHA256(sum) {
-					*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is a package step's {\"program\": absolute path, \"sha256\": its digest}, or two: an interpreter, then its script", where, i))
-				} else if w == nil || len(w) <= n || w[n] != program {
-					*problems = append(*problems, fmt.Sprintf("%s[%d]: a step that signs is run without a shell: plain words, \"double quotes\" around a word with spaces, and the programs 'signs' pins as its first words, in order", where, i))
-				}
-				step.Signs = append(step.Signs, program, sum)
-			}
-			if len(pins) == 0 {
-				*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' pins no program", where, i))
-			}
+		if _, given := obj["signs"]; given { // the gate no longer pins a step's programs: say so, never ignore a pin
+			*problems = append(*problems, fmt.Sprintf("%s[%d]: 'signs' is no longer supported: the gate does not pin the programs a step starts", where, i))
 		}
 		if reads, given := obj["reads"]; given || strings.HasSuffix(where, "setup") { // else the workspace's
 			step.Reads = parseReads(reads, fmt.Sprintf("%s[%d]", where, i), problems)

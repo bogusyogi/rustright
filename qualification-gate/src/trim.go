@@ -138,7 +138,7 @@ func cmdTrim(args []string) int {
 			}
 		}
 		if src := filepath.Join(repo, "src"); len(in(filepath.Join(repo, "out"))) == 0 && exists(src) && older(repo) && older(src) {
-			for _, part := range []string{"src", "index", "setup", "audit", "sync.json"} {
+			for _, part := range []string{"src", "index", "setup"} {
 				erase(filepath.Join(repo, part), os.RemoveAll)
 			}
 			removed++

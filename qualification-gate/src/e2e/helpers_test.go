@@ -102,3 +102,10 @@ func (s *standinBox) answeredFromStore(t *testing.T) map[string]any {
 	}
 	return reply
 }
+
+func problemsOf(reply map[string]any) (out []string) {
+	for _, p := range reply["problems"].([]any) {
+		out = append(out, p.(string))
+	}
+	return out
+}

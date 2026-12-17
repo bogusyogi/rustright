@@ -60,18 +60,6 @@ func TestSetupFailsWhenDeclaredOutputMissing(t *testing.T) {
 	}
 }
 
-func TestNoteAnomalyWritesGitHubStepSummaryInActions(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	t.Setenv("GITHUB_ACTIONS", "true")
-	summary := t.TempDir() + "/summary.md"
-	t.Setenv("GITHUB_STEP_SUMMARY", summary)
-	noteAnomalyGitHub(t.TempDir(), "deadbeef123456", "main", "build:1", "job1", "0123456789abcdef", []M{{"crate": "foo v1.0.0", "reason": "mystery"}})
-	got := readText(summary)
-	if !strings.Contains(got, "Gate cache anomaly") || !strings.Contains(got, "foo v1.0.0") || !strings.Contains(got, "0123456789abcdef") {
-		t.Fatalf("GITHUB_STEP_SUMMARY missing anomaly line: %q", got)
-	}
-}
-
 // rustright#15, B11 review, finding 1: what a tool answered was kept for the life of the process, and the gate's
 // service lives for days. A tool updated in place between two requests was still the old one to the service.
 // Each request asks again; within one request a question is asked once.

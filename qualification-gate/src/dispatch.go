@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,7 +16,6 @@ import (
 
 const (
 	ciDispatchTimeoutS = 120.0
-	anomalyIssueRepo   = "bogusyogi/rustright"
 )
 
 var (
@@ -445,40 +443,4 @@ func ciDispatch(repo, sha, tree string, workspaces []string, deadline float64) D
 	rec.Seconds, rec.WrittenAt = round3(now()-started), now()
 	_ = writeJSON(recordPath, rec)
 	return rec
-}
-
-// noteAnomalyGitHub logs unexplained rebuilds to $GITHUB_STEP_SUMMARY (GHA) or
-// one rolling issue in bogusyogi/rustright (best-effort, never fails a build).
-func noteAnomalyGitHub(repo, sha, wsID, stepName, jobID, anomalyKey string, surprises []M) {
-	origin, _ := gitLine(repo, "remote", "get-url", "origin")
-	m := githubSlug.FindStringSubmatch(origin)
-	name := filepath.Base(repo)
-	if m != nil {
-		name = m[1]
-	}
-	crates := make([]string, 0, len(surprises))
-	for _, s := range surprises {
-		crates = append(crates, fmt.Sprintf("%s (%s)", str(s, "crate"), str(s, "reason")))
-	}
-	line := fmt.Sprintf("`%s` `%s` workspace `%s` step `%s` on %s job `%s` key `%s`: %s",
-		name, sha[:min(len(sha), 12)], wsID, stepName, runtime.GOOS, jobID, anomalyKey, strings.Join(crates, "; "))
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		if summary := os.Getenv("GITHUB_STEP_SUMMARY"); summary != "" {
-			appendLine(summary, "- **Gate cache anomaly:** "+line)
-		}
-		return
-	}
-	if m == nil {
-		return
-	}
-	known := p("state", "anomaly-issue.json")
-	if n := str(readJSON(known), "number"); n != "" {
-		if _, err := ghRun("api", "repos/"+anomalyIssueRepo+"/issues/"+n+"/comments", "-f", "body="+line); err == nil {
-			return
-		}
-	}
-	if n, err := ghRun("api", "repos/"+anomalyIssueRepo+"/issues", "-f", "title=Gate: unexpected Cargo rebuild anomalies",
-		"-f", "body=Observed unexplained Cargo rebuilds (logged without failing builds).\n\n"+line, "--jq", ".number"); err == nil && n != "" {
-		_ = writeJSON(known, M{"number": n, "repo": anomalyIssueRepo})
-	}
 }

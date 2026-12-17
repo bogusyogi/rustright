@@ -526,7 +526,7 @@ func TestL177ARunningStepIsEndedAtTheRequestsHorizonAndNothingIsLeftBehind(t *te
 }
 
 // L195, the other half of the trim: the last private output of a repository expires after a shared hit, and the
-// checkout and the repository's control files (index, setup, audit, sync.json) stay; only when the checkout itself
+// checkout and the repository's control files (index, setup) stay; only when the checkout itself
 // has been idle for the whole period does the trim take it with every one of those control files.
 func TestL195ACheckoutAndItsControlFilesGoOnlyWhenTheRepositoryIsIdleAndStayWhileItsOutputExpires(t *testing.T) {
 	b := newBox(t)
@@ -547,15 +547,14 @@ func TestL195ACheckoutAndItsControlFilesGoOnlyWhenTheRepositoryIsIdleAndStayWhil
 		t.Fatalf("the gate's copies: %v", repos)
 	}
 	repo := repos[0]
-	// What the trim of an idle repository removes is src, index, setup, audit and sync.json; "audit" holds a step's
-	// mark only while a step has not ended, so it is there or not as the build left it.
+	// What the trim of an idle repository removes is src, index and setup.
 	var parts []string
-	for _, part := range []string{"src", "index", "setup", "audit", "sync.json"} {
+	for _, part := range []string{"src", "index", "setup"} {
 		if exists(filepath.Join(repo, part)) {
 			parts = append(parts, part)
 		}
 	}
-	for _, need := range []string{"src", "index", "setup", "sync.json"} {
+	for _, need := range []string{"src", "index", "setup"} {
 		if !exists(filepath.Join(repo, need)) {
 			t.Fatalf("a built repository has no %s in %s (has %v)", need, repo, parts)
 		}

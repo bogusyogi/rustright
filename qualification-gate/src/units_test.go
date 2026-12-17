@@ -143,83 +143,6 @@ func cratesOf(found []M) []string {
 	return out
 }
 
-func TestAuditNamesOnlyTheRebuildsNothingAccountsFor(t *testing.T) {
-	src := filepath.Join(t.TempDir(), "src")
-	for _, dir := range []string{"core", "app", "util", "win"} {
-		_ = os.MkdirAll(filepath.Join(src, "ws", dir), 0o755)
-	}
-	s := filepath.ToSlash(src)
-	seen := parseCargoLog(writeLog(t, strings.ReplaceAll(
-		"       Fresh libc v0.2.1\n"+
-			"       Dirty serde v1.0.0: the env variable FOO changed\n"+
-			"   Compiling serde v1.0.0\n"+
-			"       Dirty core_lib v0.1.0 (SRC/ws/core): the file `core/src/lib.rs` has changed (1.2s after)\n"+
-			"   Compiling core_lib v0.1.0 (SRC/ws/core)\n"+
-			"     Running `rustc --crate-name core_lib --edition=2021 core/src/lib.rs`\n"+
-			"       Dirty app v0.1.0 (SRC/ws/app): the dependency core_lib was rebuilt\n"+
-			"   Compiling app v0.1.0 (SRC/ws/app)\n"+
-			"       Dirty util v0.1.0 (SRC/ws/util): the file `shared/data.txt` has changed\n"+
-			"   Compiling util v0.1.0 (SRC/ws/util)\n"+
-			// Cargo on Windows names the file with backslashes
-			"       Dirty win v0.1.0 (SRC/ws/win): the file `shared\\win.txt` has changed\n"+
-			"   Compiling win v0.1.0 (SRC/ws/win)\n"+
-			"   Compiling lost v0.3.0 (SRC/ws/lost)\n"+
-			"test result: ok. 3 passed\n", "SRC", s)))
-	want := []string{"serde v1.0.0", "core_lib v0.1.0", "app v0.1.0", "util v0.1.0", "win v0.1.0", "lost v0.3.0"}
-	if !reflect.DeepEqual(seen.compiled, want) {
-		t.Fatalf("compiled: %v", seen.compiled)
-	}
-	if !reflect.DeepEqual(seen.fresh, map[string]bool{"libc v0.2.1": true}) {
-		t.Fatalf("fresh: %v", seen.fresh)
-	}
-	touched := map[string]bool{"ws/core/src/lib.rs": true, "ws/shared/data.txt": true, "ws/shared/win.txt": true}
-	found := unexpectedRebuilds(seen, touched, src, "ws")
-	if !reflect.DeepEqual(cratesOf(found), []string{"serde v1.0.0", "lost v0.3.0"}) {
-		t.Fatalf("unexpected: %v", found)
-	}
-	if !strings.Contains(found[0]["reason"].(string), "FOO") || found[1]["reason"] != noReason {
-		t.Fatalf("reasons: %v", found)
-	}
-	// with nothing rewritten, every compile is a surprise except the one
-	// cargo puts down to a rebuilt dependency
-	if found := unexpectedRebuilds(seen, map[string]bool{}, src, "ws"); len(found) != 5 {
-		t.Fatalf("got %d, want 5: %v", len(found), found)
-	}
-}
-
-func TestJournalKnowsWhatWasRewrittenSinceAStepLastPassed(t *testing.T) {
-	base := t.TempDir()
-	steps := []struct {
-		files []string
-		known bool
-		want  int
-	}{{nil, false, 1}, {[]string{}, true, 1}, {[]string{"a.rs"}, true, 2}, {[]string{"b.rs", "a.rs"}, true, 3}}
-	for _, step := range steps {
-		if got := noteSync(base, step.files, step.known); got != step.want {
-			t.Fatalf("noteSync(%v) = %d, want %d", step.files, got, step.want)
-		}
-	}
-	if touched, ok := touchedSince(base, 3); !ok || len(touched) != 0 {
-		t.Fatalf("since 3: %v %v", touched, ok)
-	}
-	if touched, ok := touchedSince(base, 1); !ok || !reflect.DeepEqual(touched, map[string]bool{"a.rs": true, "b.rs": true}) {
-		t.Fatalf("since 1: %v %v", touched, ok)
-	}
-	if _, ok := touchedSince(base, 0); ok {
-		t.Fatal("since 0 should be unknown: everything was rewritten")
-	}
-	if _, ok := touchedSince(base, 9); ok {
-		t.Fatal("since 9 should be unknown")
-	}
-	for path, want := range map[string]bool{"ws/Cargo.lock": true, "ws/Cargo.toml": true,
-		"rust-toolchain.toml": true, "ws/core/Cargo.toml": true, ".cargo/config.toml": true,
-		"ws/core/src/lib.rs": false, "README.md": false} {
-		if got := wholeWorkspace(map[string]bool{path: true}); got != want {
-			t.Fatalf("wholeWorkspace(%s) = %v", path, got)
-		}
-	}
-}
-
 func TestAFailureReportLeavesOutCargoBookkeeping(t *testing.T) {
 	text := logTail(writeLog(t,
 		"       Fresh libc v0.2.1\n"+
@@ -1145,51 +1068,6 @@ func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
 	}
 	if st, err := os.Stat(head); err != nil || !st.ModTime().Equal(old) {
 		t.Fatal("the same commit again rewrote the copy's HEAD")
-	}
-}
-
-// A step that failed leaves no mark to check the next run against. A step that passed is the next run's
-// comparison even when a rebuild in it was noted: the build went on (row 1), so a rebuild that keeps happening is
-// noted every time, not every other time (Gemini's review of b7fa939, finding 3). The anomaly is logged to
-// logs/cache-anomalies.jsonl without failing the build.
-func TestTheAuditNotesARebuildThatKeepsHappeningEveryTime(t *testing.T) {
-	t.Setenv("GATE_HOME", t.TempDir())
-	_ = os.MkdirAll(p("logs"), 0o755)
-	base, src := t.TempDir(), t.TempDir()
-	ws := &Workspace{ID: "main", Dir: "ws"}
-	check, build := planStep{Name: "b:1", Class: "b", Cmd: "check"}, planStep{Name: "build:1", Class: "build", Cmd: "build"}
-	compiled := writeLog(t, "   Compiling lost v0.3.0\n")
-	noteSync(base, nil, false)
-	for _, step := range []planStep{check, build} {
-		if found := auditReview(base, src, "/repo", "deadbeef", ws, step, expectation{Note: "first"}, compiled, true, "j"); len(objs(found["unexpected"])) != 0 {
-			t.Fatalf("unexpected anomaly on first pass: %v", found)
-		}
-	}
-	marked := func(step planStep) bool {
-		_, ok := num(readJSON(marksFile(base, ws.ID)), stepIdentity(ws.ID, step))
-		return ok
-	}
-	if !marked(check) || !marked(build) {
-		t.Fatal("a pass leaves a mark")
-	}
-	_ = auditReview(base, src, "/repo", "deadbeef", ws, build, expectation{Note: "first"}, compiled, false, "j")
-	if !marked(check) || marked(build) {
-		t.Fatal("a failed compile keeps its mark")
-	}
-	found := auditReview(base, src, "/repo", "deadbeef", ws, check, expected(base, ws, check), compiled, true, "j")
-	if len(objs(found["unexpected"])) == 0 {
-		t.Fatal("a rebuild nothing accounts for went unnoticed")
-	}
-	if !marked(check) || marked(build) {
-		t.Fatal("a step that passed with a rebuild noted must still be what the next run is compared with")
-	}
-	again := auditReview(base, src, "/repo", "deadbeef", ws, check, expected(base, ws, check), compiled, true, "j")
-	if len(objs(again["unexpected"])) == 0 {
-		t.Fatal("the same unaccounted rebuild in the very next run went unnoticed")
-	}
-	raw := strings.TrimSpace(readText(p("logs", "cache-anomalies.jsonl")))
-	if !strings.Contains(raw, `"lost v0.3.0"`) || !strings.Contains(raw, `"deadbeef"`) || !strings.Contains(raw, `"bogusyogi/rustright"`) || !strings.Contains(raw, `"anomaly_key"`) {
-		t.Fatalf("cache-anomalies.jsonl missing expected record: %q", raw)
 	}
 }
 

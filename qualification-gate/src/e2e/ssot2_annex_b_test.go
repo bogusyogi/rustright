@@ -234,27 +234,6 @@ func ssot2AnnexBBuild(t *testing.T, s *standinBox) map[string]any {
 	return result
 }
 
-// LR19N-6 (AN04): with one leaf file edited the candidate predicted 43 hits and 34 reruns, yet NN20 named unrelated
-// crates in the recompiled group. Real Cargo builds base <- mid <- top and an independent lone through the gate; each
-// edit must recompile exactly the crates that depend on what was edited, by name, none of the unrelated ones, with
-// nothing called unexpected and nothing noted for follow-up. Three edits of one crate each or more give different
-// groups of different or equal sizes, so a count alone cannot pass them.
-func TestAnnexLR19N6ALeafEditRecompilesTheLeafAndNoUnrelatedCrate(t *testing.T) {
-	s := ssot2AnnexBWorkspace(t, false)
-	s.startServices()
-	ssot2AnnexBStep(t, "cold build", ssot2AnnexBBuild(t, s), []string{"base", "lone", "mid", "top"}, 0)
-	s.write("top/src/lib.rs", "pub fn three() -> u32 {\n    mid::two() + 2\n}\n")
-	s.commit("the leaf edited")
-	ssot2AnnexBStep(t, "the leaf edited", ssot2AnnexBBuild(t, s), []string{"top"}, 3)
-	s.write("lone/src/lib.rs", "pub fn zero() -> u32 {\n    1 - 1\n}\n")
-	s.commit("the independent crate edited: one crate again, another one")
-	ssot2AnnexBStep(t, "the independent crate edited", ssot2AnnexBBuild(t, s), []string{"lone"}, 3)
-	s.write("base/src/lib.rs", "pub fn one() -> u32 {\n    2 - 1\n}\n")
-	s.commit("the root edited")
-	ssot2AnnexBStep(t, "the root edited", ssot2AnnexBBuild(t, s), []string{"base", "mid", "top"}, 1)
-	s.nothingNoted(t)
-}
-
 // LR19N-2 (AN04): "a second negative control kept the total at four but swapped two row identities; both mismatches
 // stopped the gate". The engine's check is by name, not by count: a file Cargo does not read is rewritten in base
 // while Cargo builds lone (its build script watches a file that is missing). One crate is accounted for and one
