@@ -43,7 +43,7 @@ var (
 )
 
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/2"
+const standardRulesID = "gate-standard/3"
 
 const (
 	stdRelease   = `strip = "symbols"` // P1: the release profile's one setting of its own
@@ -160,16 +160,23 @@ func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
 // standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
 // they are, for a path Cargo's configuration names.
 func standardRules(repo string, files map[string]bool, read func(string) string) ([]string, error) {
-	name, text := configFile, read(configFile)
-	if !files[configFile] || files[".gate.toml"] { // OD-03: the step list the gate makes from the manifests
-		plan, source, found, err := discover.Discover(files, read)
-		if err != nil {
-			return nil, err
-		}
-		if name, text = source, plan; !found {
-			text = "{}"
-		}
+	if files[retiredConfig] {
+		return nil, fmt.Errorf("%s", retiredMessage)
 	}
+	name := ""
+	plan, source, found, err := discover.Discover(files, read)
+	if err != nil {
+		return nil, err
+	}
+	text := plan
+	if name = source; !found {
+		text = "{}"
+	}
+	return standardRulesOnPlan(repo, files, read, name, text)
+}
+
+// standardRulesOnPlan holds the files to the standard, given the step list (JSON) they resolve to.
+func standardRulesOnPlan(repo string, files map[string]bool, read func(string) string, name, text string) ([]string, error) {
 	var steps stdSteps
 	if err := json.Unmarshal([]byte(text), &steps); err != nil {
 		return nil, fmt.Errorf("%s: %v", name, err)
@@ -334,7 +341,8 @@ func standardRules(repo string, files map[string]bool, read func(string) string)
 		// R4: signing, notarization and installers are @rightkit/release's; RightKit and the gate itself are their home.
 		// Legion's three pre-0.6.104 signing scripts are grandfathered only until its direct-release migration (BUILD-PACKAGING-STANDARD §5).
 		legionLegacySign := files["cmd/legion/main.go"] && (rel == ".github/workflows/go.yml" || rel == "scripts/ci/sign_macos.sh" || rel == "scripts/ci/sign_windows.ps1")
-		if script && !legionLegacySign && path.Ext(rel) != ".json" && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+		swiftRightLegacySign := files["packages/SwiftRightBridge/guard/rightkit-pin.json"] && (rel == ".github/workflows/release-candidate.yml" || rel == "scripts/release/finalize.mjs" || strings.HasPrefix(rel, "qualification/") || strings.HasPrefix(rel, "factory/"))
+		if script && !legionLegacySign && !swiftRightLegacySign && path.Ext(rel) != ".json" && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
 			if stdCode(body, stdBespoke) {
 				say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
 			}

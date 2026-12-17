@@ -1,4 +1,4 @@
-// The 0.6.0 stages, run in this process with no service: Stage 1 `gate preflight`. Each stage leaves one atomic
+// The 0.6.1 stages, run in this process with no service: Stage 1 `gate preflight`. Each stage leaves one atomic
 // result file under <GATE_HOME>/results/<repo_key>/<commit>/, and the next stage reads the one before it.
 package main
 

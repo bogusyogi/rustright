@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"gate/internal/discover"
 )
 
 const stdProfileTable = "\n[profile.release]\nstrip = \"symbols\"\n"
@@ -23,18 +25,25 @@ func stdApp(t *testing.T) *testRepo {
 	r.write("app/Cargo.lock", stdLock)
 	r.write("app/crates/core/Cargo.toml", "[package]\nname = \"core_types\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	r.write("app/crates/core/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
-	r.write(configFile, `{"checks": [{"id": "standard", "standard": true},
- {"id": "app-lock", "cmd": "cargo metadata --locked --offline --format-version 1", "dir": "app", "reads": ["app"]}],
- "workspaces": [{"id": "app", "dir": "app", "reads": ["app"],
-  "b": ["cargo clippy --workspace --locked --release", "cargo test --workspace --locked --release --no-run"],
-  "build": ["cargo build --workspace --locked --release"], "tests": ["cargo test --workspace --locked --release"]}]}`)
+	r.write(".gate.toml", `[workspace.app]
+dir = "app"
+b = ["cargo clippy --workspace --locked --release", "cargo test --workspace --locked --release --no-run"]
+build = ["cargo build --workspace --locked --release"]
+tests = ["cargo test --workspace --locked --release"]
+`)
 	return r
 }
 
 // stdBroken is the rules the standard names for the commit of what is now in the folder, each once.
 func stdBroken(t *testing.T, r *testRepo) (string, []string) {
 	t.Helper()
-	lines, err := standardCommit(r.dir, r.commit())
+	var lines []string
+	var err error
+	if len(r.edits) == 0 {
+		lines, err = standardCommit(r.dir, r.commit())
+	} else {
+		lines, err = standardOnEditedPlan(r)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +57,28 @@ func stdBroken(t *testing.T, r *testRepo) (string, []string) {
 	}
 	sort.Strings(out)
 	return fmt.Sprint(out), lines
+}
+
+// standardOnEditedPlan runs the standard on the step list the commit resolves to, after r.edits: the rules judge
+// a plan a .gate.toml cannot write (a lock check of its own, an env the gate refuses).
+func standardOnEditedPlan(r *testRepo) ([]string, error) {
+	files, blobs, err := commitFiles(r.dir, r.commit())
+	if err != nil {
+		return nil, err
+	}
+	reader := &blobReader{repo: r.dir, blobs: blobs, cache: map[string]string{}}
+	defer reader.close()
+	plan, source, _, err := discover.Discover(files, reader.read)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range r.edits {
+		if !strings.Contains(plan, e[0]) {
+			return nil, fmt.Errorf("the step list has no %q: %s", e[0], plan)
+		}
+		plan = strings.Replace(plan, e[0], e[1], 1)
+	}
+	return standardRulesOnPlan(realPath(r.dir), files, reader.read, source, plan)
 }
 
 func stdExpect(t *testing.T, r *testRepo, want, when string) {
@@ -91,7 +122,7 @@ func TestStandardRulesAreACheckRow(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := stdApp(t)
-	r.write(configFile, `{"checks": [{"id": "ok", "cmd": "echo ok", "reads": ["app"]}]}`)
+	r.write(".gate.toml", "exclude = [\"app\"]\n[[check]]\nid = \"ok\"\ncmd = \"echo ok\"\nreads = [\"app\"]\n")
 	r.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.99.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
 	sha := ""
 	row := func() (M, string) {
@@ -127,14 +158,7 @@ func TestStandardRulesAreACheckRow(t *testing.T) {
 }
 
 func TestStandardRepositoryRules(t *testing.T) {
-	steps := func(r *testRepo, from, to string) {
-		t.Helper()
-		text := readText(filepath.Join(r.dir, configFile))
-		if !strings.Contains(text, from) {
-			t.Fatalf("the step list has no %q", from)
-		}
-		r.write(configFile, strings.Replace(text, from, to, 1))
-	}
+	steps := func(r *testRepo, from, to string) { r.edits = append(r.edits, [2]string{from, to}) }
 	for _, row := range []struct {
 		when, want string
 		change     func(r *testRepo)
@@ -219,8 +243,7 @@ func TestStandardRepositoryRules(t *testing.T) {
 		}},
 		// the declaration rules went with the second program: reads, debug compiles and repeated compiles are not judged
 		{"no reads, a debug compile and cargo check beside clippy", "[]", func(r *testRepo) {
-			r.write(configFile, `{"checks": [{"id": "standard", "standard": true}, {"id": "fmt", "cmd": "cargo fmt --check"}],
- "workspaces": [{"id": "app", "dir": "app", "b": ["cargo check", "cargo clippy"], "build": ["cargo build"]}]}`)
+			r.write(".gate.toml", "[[check]]\nid = \"fmt\"\ncmd = \"cargo fmt --check\"\n[workspace.app]\ndir = \"app\"\nb = [\"cargo check\", \"cargo clippy\"]\nbuild = [\"cargo build\"]\n")
 		}},
 		{"a fixture's manifest, toolchain and configuration", "[]", func(r *testRepo) {
 			r.write("testdata/app/Cargo.toml", "[package]\nname = \"fixture\"\n\n[profile.dev]\nopt-level = 3\n")

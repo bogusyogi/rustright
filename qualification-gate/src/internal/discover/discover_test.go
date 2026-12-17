@@ -409,17 +409,7 @@ func TestBadGateTOMLIsRefused(t *testing.T) {
 	}
 }
 
-func TestLegacyGateJSONAndToyRepositoriesAreNotFound(t *testing.T) {
-	legacy := kv("gate.json", "{}", "Cargo.toml", pkg, "Cargo.lock", "\n")
-	set, read := repo(legacy)
-	if _, _, found, err := Discover(set, read); found || err != nil {
-		t.Errorf("legacy gate.json: found=%v err=%v", found, err)
-	}
-	legacy[".gate.toml"] = "env = []\n"
-	set, read = repo(legacy)
-	if _, source, found, err := Discover(set, read); !found || err != nil || source != ".gate.toml" {
-		t.Errorf("gate.json with .gate.toml: found=%v err=%v source=%q", found, err, source)
-	}
+func TestToyRepositoriesAreNotFound(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"empty":        {},
 		"docs only":    kv("README.md", "x\n"),
@@ -528,6 +518,65 @@ func TestTauriSkipsGateWrapperBuildScript(t *testing.T) {
 		cmd := setup[1].(map[string]any)["cmd"].(string)
 		if cmd != "pnpm --dir .. exec vite build" {
 			t.Errorf("%q: setup[1].cmd = %q, want vite build (never recurse into a gate wrapper)", script, cmd)
+		}
+	}
+}
+
+func TestSetupReadsCommitSharedIDsAndSharedDir(t *testing.T) {
+	cfg := `setup = ["echo hi", { cmd = "gen", outputs = ["out"], reads = ["a"], systems = ["linux"] }]
+[[check]]
+id = "c"
+cmd = "one"
+reads_commit = true
+systems = ["macos", "linux"]
+[[check]]
+id = "c"
+cmd = "two"
+systems = ["windows"]
+[workspace.host-tools]
+dir = "."
+kind = "cargo"
+tests = ["cargo test -p host-tools"]
+`
+	doc, _, found := run(t, kv("Cargo.toml", pkg, "Cargo.lock", "\n", ".gate.toml", cfg))
+	if !found {
+		t.Fatal("not found")
+	}
+	if got := strs(doc["setup"]); !slices.Equal(got, []string{"echo hi", "gen"}) {
+		t.Errorf("setup = %v", got)
+	}
+	n := 0
+	for _, c := range doc["checks"].([]any) {
+		m := c.(map[string]any)
+		if m["id"] == "c" {
+			n++
+		}
+		if m["cmd"] == "one" && m["reads_commit"] != true {
+			t.Errorf("reads_commit missing: %v", m)
+		}
+	}
+	if n != 2 {
+		t.Errorf("shared-id checks = %d, want 2", n)
+	}
+	fmtN := 0
+	for _, c := range doc["checks"].([]any) {
+		if id, _ := c.(map[string]any)["id"].(string); strings.HasPrefix(id, "fmt-") || strings.HasPrefix(id, "lock-") {
+			fmtN++
+		}
+	}
+	if fmtN != 2 {
+		t.Errorf("fmt/lock checks = %d, want 2 (only root's)", fmtN)
+	}
+	workspace(t, doc, "host-tools")
+
+	for _, bad := range []string{
+		"[[check]]\nid=\"c\"\ncmd=\"x\"\nsystems=[\"macos\"]\n[[check]]\nid=\"c\"\ncmd=\"y\"\nsystems=[\"macos\",\"windows\"]\n",
+		"[[check]]\nid=\"c\"\ncmd=\"x\"\n[[check]]\nid=\"c\"\ncmd=\"y\"\nsystems=[\"windows\"]\n",
+		"[workspace.second]\ndir = \".\"\n",
+	} {
+		set, read := repo(kv("Cargo.toml", pkg, "Cargo.lock", "\n", ".gate.toml", bad))
+		if _, _, _, err := Discover(set, read); err == nil {
+			t.Errorf("%q was accepted", bad)
 		}
 	}
 }

@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	configFile    = "gate.json"
-	checkTimeoutS = 600
-	stepTimeoutS  = 60 * 60 // G16: no step runs longer than 60 minutes; a list that asks for more is refused
+	retiredConfig  = "gate.json"
+	retiredMessage = "gate.json is retired; move overrides to .gate.toml"
+	checkTimeoutS  = 600
+	stepTimeoutS   = 60 * 60 // G16: no step runs longer than 60 minutes; a list that asks for more is refused
 )
 
 var (
@@ -844,20 +845,19 @@ func (c *Config) checkContext(stage2 bool, to string, only []string) error {
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard
 // check is given the row.
 func resolveConfig(repo, sha string) (*Config, string, error) {
-	text, label, ok := "", configFile, false
-	// OD-03: a commit with .gate.toml, or with no gate.json, takes its step list from its native manifests. A commit
-	// with gate.json and no .gate.toml runs that gate.json as it always did.
-	if files, blobs, err := commitFiles(repo, sha); err == nil && (files[".gate.toml"] || !files[configFile]) {
-		plan, source, found, err := discoverPlan(repo, files, blobs)
-		if err != nil {
-			return nil, "", &ConfigError{[]string{err.Error()}} // a bad .gate.toml is a bad step list, as a bad gate.json is
-		}
-		text, label, ok = plan, source, found
-	} else {
-		text, ok = readCommitFile(repo, sha, configFile)
+	files, blobs, err := commitFiles(repo, sha)
+	if err != nil {
+		return nil, "", fmt.Errorf("could not list the commit's files: %v", err)
 	}
-	if !ok {
-		return nil, "", fmt.Errorf("no %s in the commit", configFile)
+	if files[retiredConfig] {
+		return nil, "", &ConfigError{[]string{retiredMessage}}
+	}
+	text, label, found, err := discoverPlan(repo, files, blobs)
+	if err != nil {
+		return nil, "", &ConfigError{[]string{err.Error()}}
+	}
+	if !found {
+		return nil, "", fmt.Errorf("no step list in the commit: it has no native manifest and no .gate.toml")
 	}
 	cfg, err := parseConfig(text, label)
 	if err == nil && cfg.standardCheck() == nil {

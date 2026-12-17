@@ -17,12 +17,12 @@ func TestTheCIRefIsABranchNameAndCIHasNoOtherKey(t *testing.T) {
 	ensureHome()
 	r := newRepo(t)
 	named := func(ci string) (string, error) {
-		r.write(configFile, `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}], "ci": `+ci+`}`)
+		r.write(".gate.toml", "[[check]]\nid = \"a\"\ncmd = \"true\"\n[ci]\n"+ci)
 		_, ref, err := dispatchWorkflow(r.dir, r.commit())
 		return ref, err
 	}
 	for _, good := range []string{"main", "qualification/claude", "release-1.2", "v1_0"} {
-		if ref, err := named(`{"workflow": "ci.yml", "ref": "` + good + `"}`); err != nil || ref != good {
+		if ref, err := named("workflow = \"ci.yml\"\nref = \"" + good + "\"\n"); err != nil || ref != good {
 			t.Errorf("the branch %q: %q, %v", good, ref, err)
 		}
 	}
@@ -30,11 +30,11 @@ func TestTheCIRefIsABranchNameAndCIHasNoOtherKey(t *testing.T) {
 		if bad == "" {
 			continue // no ref at all is "main"
 		}
-		if ref, err := named(`{"workflow": "ci.yml", "ref": "` + bad + `"}`); err == nil {
+		if ref, err := named("workflow = \"ci.yml\"\nref = \"" + bad + "\"\n"); err == nil {
 			t.Errorf("the ref %q was accepted as %q", bad, ref)
 		}
 	}
-	for _, bad := range []string{`{"workflow": "ci.yml", "bogus": 1}`, `{"workflow": "ci.yml", "ref": "main", "repo": "x/y"}`} {
+	for _, bad := range []string{"workflow = \"ci.yml\"\nbogus = 1\n", "workflow = \"ci.yml\"\nref = \"main\"\nrepo = \"x/y\"\n"} {
 		if _, err := named(bad); err == nil {
 			t.Errorf("%s was accepted", bad)
 		}
