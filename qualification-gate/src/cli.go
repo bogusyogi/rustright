@@ -49,6 +49,8 @@ const (
 const usage = `gate: a small gate and broker. Preflight first, then Class B, then the heavy
 compiles, one workspace at a time.
 
+  gate preflight [repo] [--commit SHA] [--dry-run] [--json]
+                          Stage 0 and 1 in this process: the snapshot and every check, no service
   gate run [path] [--to preflight|b|compile|build|package|ci|ci-only] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
                           check the commit at HEAD, queue what still has to compile up to --to, then tests
   gate fetch [path] [--commit SHA] [--workspace ID]... [--json] [--timeout S]
@@ -1078,6 +1080,8 @@ func cliMain(args []string) int {
 	}
 	rest := args[1:]
 	switch args[0] {
+	case "preflight":
+		return cmdPreflight(rest)
 	case "run":
 		return cmdRun(rest)
 	case "fetch":
