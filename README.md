@@ -63,7 +63,8 @@ Every crate of a Cargo workspace is its own gate workspace, named by its package
 It runs in its Cargo workspace with `-p <crate>` and is keyed on the crate, what it reaches by path, and the workspace's
 `Cargo.toml`, `Cargo.lock` and tool configs, so a change to one crate builds and tests that crate and the crates that
 depend on it, never the rest. A package at the Cargo workspace's own root keeps the folder's id (`root` at the
-repository root). `gate fetch` and `gate lock` run once for each `Cargo.lock`.
+repository root). `gate fetch` and `gate lock` run once for each `Cargo.lock`. `doc_tests = true` at the top of
+`.gate.toml` adds each library crate's `cargo test -p <crate> --doc` to its compile.
 
 ## Where Things Are
 

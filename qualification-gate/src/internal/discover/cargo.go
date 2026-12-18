@@ -123,6 +123,9 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		if over.onePass {
 			b = wrap(noRunCmd)
 		}
+		if f.cfg.docTests && hasLib && !harness { // doc tests compile as they run, so they run in the compile stage
+			b = append(b, wrap("cargo test"+sel+" --locked --release --doc")...)
+		}
 		if !harness { // a harness is compiled here and run against the installed app elsewhere
 			tests = wrap("cargo test" + sel + " --locked --release --no-fail-fast " + targets)
 		}

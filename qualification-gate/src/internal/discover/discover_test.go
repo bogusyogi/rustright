@@ -418,6 +418,18 @@ func TestOverrideOfACargoWorkspaceWithNoPackageNamesItsCrates(t *testing.T) {
 	}
 }
 
+func TestDocTestsRunWithEachLibraryCratesCompile(t *testing.T) {
+	files := rustRepo()
+	files[".gate.toml"] = "doc_tests = true\n"
+	doc, _, _ := run(t, files)
+	if b := strs(workspace(t, doc, "rk-core")["b"]); len(b) != 3 || b[2] != "cargo test -p rk-core --locked --release --doc" {
+		t.Errorf("a library crate's b = %v", b)
+	}
+	if b := strs(workspace(t, doc, "app")["b"]); len(b) != 2 {
+		t.Errorf("a binary crate has doc tests: %v", b)
+	}
+}
+
 func TestBadGateTOMLIsRefused(t *testing.T) {
 	for _, bad := range [][2]string{
 		{"bogus = 1\n", `unknown key "bogus"`},
