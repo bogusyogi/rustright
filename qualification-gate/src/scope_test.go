@@ -208,8 +208,8 @@ func TestScopeSize(t *testing.T) {
 	// v0.6.2–0.6.3: `gate version --json --install-bin` for @rightkit/release direct-release bootstrap health/activation
 	// and unified `fetchGoBin` resolution across `gate doctor`, `workspaceContext`, and `goReady` (8410).
 	// v0.6.5, Adrian 18 December 2026: build and ci build only the workspaces named, and every crate of a Cargo workspace
-	// is its own workspace (-p, keyed on the crate and what it reaches), fetched and locked once per Cargo.lock; doc_tests opts library crates into doc tests (8511).
-	const limit = 8511
+	// is its own workspace (-p, keyed on the crate and what it reaches), fetched and locked once per Cargo.lock; doc_tests opts library crates into doc tests; steps at a crate-less root read all its crates (8516).
+	const limit = 8516
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
