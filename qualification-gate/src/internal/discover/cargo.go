@@ -14,16 +14,18 @@ var toolConfigs = []string{"rust-toolchain.toml", "clippy.toml", ".clippy.toml",
 // cargoWorkspace fills one crate of the Cargo workspace at ws.Dir: what it compiles (the crate and what it reaches by
 // path, the workspace manifest's [patch] and dependency paths too), what each reads, and its Tauri frontend. Its steps
 // name the crate (-p), so a change to one crate builds and tests it alone. It returns what fmt and the lock check read.
-func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads, lockReads []string, err error) {
+// fmtReads is what `cargo fmt -p` reads for the crate: its own files and the format and Cargo configuration, not its
+// path dependencies, which their own check formats; pkg is the crate's package name, "" for a crate-less folder.
+func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads, lockReads []string, pkg string, err error) {
 	dir := ws.Dir
 	if !f.files[path.Join(dir, "Cargo.toml")] {
-		return nil, nil, fmt.Errorf("there is no Cargo.toml in %s", dir)
+		return nil, nil, "", fmt.Errorf("there is no Cargo.toml in %s", dir)
 	}
 	queue, seen := []string{crate}, map[string]bool{crate: true}
 	var visited []string
 	own := tomlText(f.read(path.Join(crate, "Cargo.toml")))
-	pkg, isPkg := section(own, "package")
-	name := either(isPkg, packageName(pkg), "")
+	pkgSection, isPkg := section(own, "package")
+	name := either(isPkg, packageName(pkgSection), "")
 	hasLib := f.files[path.Join(crate, "src/lib.rs")] || strings.Contains(own, "[lib]")
 	if crate == dir && !isPkg { // steps .gate.toml gives a crate-less workspace's folder may compile any of its crates
 		for _, member := range f.packages(dir) {
@@ -31,6 +33,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		}
 	}
 	reads, lock := []string{}, []string{path.Join(dir, "Cargo.toml")}
+	ownLen := 0         // reads[:ownLen] are the crate's own
 	extra := []string{} // what a source file or a build script names beyond its crate
 	has := func(p string) bool { return f.committed(p) }
 	for len(queue) > 0 {
@@ -70,7 +73,11 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 			}
 		}
 		extra = append(extra, f.named(cur)...)
+		if cur == crate {
+			ownLen = len(reads)
+		}
 	}
+	configs := len(reads)
 	for _, d := range []string{dir, "."} {
 		names := toolConfigs
 		if d == dir {
@@ -88,11 +95,11 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 			reads = append(reads, path.Join(d, ".cargo"))
 		}
 	}
-	fmtReads = collapse(append([]string{}, reads...))
+	fmtReads = collapse(append(append([]string{}, reads[:ownLen]...), reads[configs:]...))
 	reads = append(reads, extra...)
 	setup, more, err := f.tauri(ws, over, visited)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	reads = collapse(append(append(reads, more...), over.extraReads...))
 	ws.Reads, ws.OnePass = reads, over.onePass
@@ -140,7 +147,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	if len(ws.Setup) == 0 {
 		ws.Setup = nil
 	}
-	return fmtReads, collapse(lock), nil
+	return fmtReads, collapse(lock), name, nil
 }
 
 // named is what a crate's sources and build script name beyond it, scanned once for all the crates that reach it.
