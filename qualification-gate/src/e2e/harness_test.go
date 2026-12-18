@@ -166,7 +166,7 @@ func newBox(t *testing.T) *envBox {
 	b.env["GATE_DISK_FLOOR_MB"] = "256"
 	// Isolate from any live host Gate / Cargo configuration on the machine.
 	for _, clear := range []string{
-		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
+		"GATE_HOME", "GATE_CACHE_DIR", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
 		"GATE_REFUSE_COLD", "GATE_ALLOW_COLD",
 		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
 	} {

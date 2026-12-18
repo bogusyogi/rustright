@@ -14,6 +14,37 @@ func isolateAccountCache(t *testing.T) {
 	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
 		t.Setenv(name, root)
 	}
+	t.Setenv("GATE_CACHE_DIR", "")
+}
+
+// GATE_CACHE_DIR is the machine's one shared folder: a session with another $HOME (a Claude profile) or another
+// GATE_HOME finds the same one, and a relative value is refused rather than resolved against a working directory.
+func TestGateCacheDirIsOneFolderWhateverTheHome(t *testing.T) {
+	isolateAccountCache(t)
+	fallback := sharedPath("cargo-build")
+	if filepath.Base(filepath.Dir(fallback)) != "RustRight" {
+		t.Fatalf("without GATE_CACHE_DIR the shared folder is RustRight in the account cache folder, got %q", fallback)
+	}
+	machine := t.TempDir()
+	t.Setenv("GATE_CACHE_DIR", machine)
+	first := sharedPath("cargo-build")
+	if first != filepath.Join(machine, "cargo-build") {
+		t.Fatalf("GATE_CACHE_DIR was not the shared folder: %q", first)
+	}
+	other := t.TempDir()
+	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "GATE_HOME"} {
+		t.Setenv(name, other)
+	}
+	if again := sharedPath("cargo-build"); again != first {
+		t.Fatalf("another HOME split the machine's shared folder: %q then %q", first, again)
+	}
+	t.Setenv("GATE_CACHE_DIR", "relative/cache")
+	if _, err := sharedRoot(); err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+		t.Fatalf("a relative GATE_CACHE_DIR was accepted: %v", err)
+	}
+	if got := sharedPath("cargo-build"); !strings.HasPrefix(got, os.DevNull) {
+		t.Fatalf("a refused shared folder still resolved to a usable path: %q", got)
+	}
 }
 
 func TestRustupOwnershipAndDeadlineSurviveAnotherGateHome(t *testing.T) {

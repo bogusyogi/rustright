@@ -15,7 +15,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.3"
+var version = "0.6.4"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -342,6 +342,8 @@ func cmdDoctor(args []string) int {
 	say(true, fmt.Sprintf("simple-gate %s %s", version, gateCommit()))
 	probe := p("state", ".doctor")
 	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable")
+	shared, sharedWhy := sharedRoot()
+	say(sharedWhy == nil, either(sharedWhy == nil, "shared cache "+shared+either(os.Getenv("GATE_CACHE_DIR") != "", " (GATE_CACHE_DIR)", " (account cache folder; set GATE_CACHE_DIR for one per machine)"), fmt.Sprint(sharedWhy)))
 	why := diskShort()
 	say(why == "", either(why == "", "disk space is over the floor", why))
 	for _, tool := range [][]string{{"git", "--version"}, {"go", "version"}, {"cargo", "--version"}, {"rustc", "--version"}} {

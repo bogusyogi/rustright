@@ -240,8 +240,11 @@ func diskShort() string {
 	if v, err := strconv.ParseFloat(os.Getenv("GATE_DISK_FLOOR_MB"), 64); err == nil && v >= 0 {
 		floor = v
 	}
-	if free, ok := diskFreeMB(home()); ok && free < floor {
-		return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space and run again", free, home(), floor)
+	shared, _ := sharedRoot() // builds write to both, which may be on two disks
+	for _, place := range []string{home(), shared} {
+		if free, ok := diskFreeMB(place); ok && free < floor {
+			return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space and run again", free, place, floor)
+		}
 	}
 	return ""
 }
