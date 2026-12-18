@@ -23,6 +23,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # Go's build and test cache, keyed on the gate module, so an unchanged package is not recompiled or retested.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: qualification-gate/src/go.mod
       - name: Verify unit tests and cross-compile all 5 platform binaries
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
