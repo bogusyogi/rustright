@@ -150,14 +150,14 @@ func TestPureRustWorkspaceNeedsNoGateJSON(t *testing.T) {
 	if got := strs(ws["tests"]); len(got) != 1 || !strings.Contains(got[0], "--no-fail-fast") {
 		t.Errorf("tests = %v", got)
 	}
-	if ids := checkIDs(doc); !slices.Equal(ids, []string{"standard", "fmt-root", "lock-root"}) {
+	if ids := checkIDs(doc); !slices.Equal(ids, []string{"standard", "fmt-app", "fmt-rk-core", "fmt-rk-log", "lock-root"}) {
 		t.Errorf("checks = %v", ids)
 	}
 	if c := checkOf(t, doc, "standard"); c["standard"] != true || len(c) != 2 {
 		t.Errorf("the standard check is %v", c)
 	}
-	fmtReads, lockReads := strs(checkOf(t, doc, "fmt-root")["reads"]), strs(checkOf(t, doc, "lock-root")["reads"])
-	wantIn(t, "fmt reads", fmtReads, "app", "core", "crates/log", "rust-toolchain.toml")
+	fmtReads, lockReads := strs(checkOf(t, doc, "fmt-rk-core")["reads"]), strs(checkOf(t, doc, "lock-root")["reads"])
+	wantIn(t, "fmt reads", fmtReads, "core", "rust-toolchain.toml")
 	wantOut(t, "fmt reads", fmtReads, "docs", ".")
 	wantIn(t, "lock reads", lockReads, "Cargo.toml", "Cargo.lock", "app/Cargo.toml", "core/Cargo.toml", "rust-toolchain.toml")
 	if cmd := checkOf(t, doc, "lock-root")["cmd"]; cmd != "cargo metadata --locked --offline --format-version 1" {
@@ -343,7 +343,7 @@ extra_tests = [{ cmd = "cargo test --doc --locked --release", reads = ["core"], 
 	if ci := doc["ci"].(map[string]any); ci["workflow"] != "ci.yml" || ci["ref"] != "main" {
 		t.Errorf("ci = %v", ci)
 	}
-	if ids := checkIDs(doc); !slices.Equal(ids, []string{"standard", "fmt-root", "lock-root", "docs"}) {
+	if ids := checkIDs(doc); !slices.Equal(ids, []string{"standard", "fmt-core", "lock-root", "docs"}) {
 		t.Errorf("checks = %v", ids)
 	}
 	if n := len(doc["workspaces"].([]any)); n != 1 {
@@ -353,7 +353,7 @@ extra_tests = [{ cmd = "cargo test --doc --locked --release", reads = ["core"], 
 	if got := strs(ws["b"]); len(got) != 1 || !strings.Contains(got[0], "--no-run") || ws["one_pass"] != true || ws["timeout_s"] != float64(1800) {
 		t.Errorf("one_pass: b = %v ws = %v", got, ws)
 	}
-	if !slices.Equal(strs(ws["systems"]), []string{"macos", "linux"}) || !slices.Equal(strs(checkOf(t, doc, "fmt-root")["systems"]), []string{"macos", "linux"}) {
+	if !slices.Equal(strs(ws["systems"]), []string{"macos", "linux"}) || !slices.Equal(strs(checkOf(t, doc, "fmt-core")["systems"]), []string{"macos", "linux"}) {
 		t.Errorf("systems = %v", ws["systems"])
 	}
 	wantIn(t, "reads", strs(ws["reads"]), "assets", "core")
@@ -627,4 +627,23 @@ tests = ["cargo test -p host-tools"]
 			t.Errorf("%q was accepted", bad)
 		}
 	}
+}
+
+// cargo fmt --all over a large workspace passes every file on one command line, past Windows' limit (os error 206):
+// each crate gets its own fmt check, reading its own files and the shared configuration, never its path dependencies.
+func TestEachCrateHasItsOwnFormatCheck(t *testing.T) {
+	doc, _, _ := run(t, rustRepo())
+	if ids := checkIDs(doc); !slices.Equal(ids, []string{"standard", "fmt-app", "fmt-rk-core", "fmt-rk-log", "lock-root"}) {
+		t.Fatalf("checks = %v", ids)
+	}
+	app := checkOf(t, doc, "fmt-app")
+	if app["cmd"] != "cargo fmt -p app -- --check" {
+		t.Fatalf("fmt-app cmd = %v", app["cmd"])
+	}
+	reads := strs(app["reads"])
+	wantIn(t, "fmt-app reads", reads, "app", "Cargo.toml", "rust-toolchain.toml")
+	if slices.Contains(reads, "core") {
+		t.Fatalf("fmt-app reads its path dependency core, which fmt-rk-core formats: %v", reads)
+	}
+	wantIn(t, "lock-root reads", strs(checkOf(t, doc, "lock-root")["reads"]), "app/Cargo.toml", "core/Cargo.toml", "crates/log/Cargo.toml")
 }

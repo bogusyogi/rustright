@@ -1,8 +1,8 @@
-# RustRight (`gate` 0.6.5)
+# RustRight (`gate` 0.6.6)
 
 RustRight is the local build gate and compile queue for Rust, Go, and Node/Tauri repositories. It is a single Go binary (`gate`) using only the Go standard library — **zero daemons, zero compiler shims, zero `gate.json` files, and zero signing inside the gate**.
 
-**Status: Production (`v0.6.5`).**
+**Status: Production (`v0.6.6`).**
 
 ## Install & Update (One Command)
 
@@ -21,7 +21,7 @@ irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 
 *(Verifies Microsoft Artifact Signing catalog + Authenticode signature + SHA-256, installs under `%LOCALAPPDATA%\RustRight\release`, and activates `%LOCALAPPDATA%\RustRight\bin\gate.exe`.)*
 
 To pin a specific tag in place of `latest`:
-`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.5/install.sh | sh -s -- --version 0.6.5 --non-interactive`
+`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.6/install.sh | sh -s -- --version 0.6.6 --non-interactive`
 
 ## What It Does (Four Stages)
 
@@ -60,6 +60,8 @@ gate version [--json] [--install-bin [--to PATH]]
 refuses and lists the repository's workspaces. There is no build-all; to build every workspace, name every one.
 
 Every crate of a Cargo workspace is its own gate workspace, named by its package (`gate build . --workspace rightkit-fs`).
+Its preflight format check is its own too (`fmt-<crate>`: `cargo fmt -p <crate> -- --check`, since 0.6.6), so a large
+workspace stays under Windows' command-line limit; the lock check stays one per `Cargo.lock`.
 It runs in its Cargo workspace with `-p <crate>` and is keyed on the crate, what it reaches by path, and the workspace's
 `Cargo.toml`, `Cargo.lock` and tool configs, so a change to one crate builds and tests that crate and the crates that
 depend on it, never the rest. A package at the Cargo workspace's own root keeps the folder's id (`root` at the

@@ -209,7 +209,9 @@ func TestScopeSize(t *testing.T) {
 	// and unified `fetchGoBin` resolution across `gate doctor`, `workspaceContext`, and `goReady` (8410).
 	// v0.6.5, Adrian 18 December 2026: build and ci build only the workspaces named, and every crate of a Cargo workspace
 	// is its own workspace (-p, keyed on the crate and what it reaches), fetched and locked once per Cargo.lock; doc_tests opts library crates into doc tests; steps at a crate-less root read all its crates (8516).
-	const limit = 8516
+	// v0.6.6: one fmt check per crate (cargo fmt -p), since cargo fmt --all over a large workspace passes Windows'
+	// command-line limit (os error 206) (8526).
+	const limit = 8526
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -379,7 +379,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	sort.Strings(order)
 	var workspaces []outWS
 	var checks []outCheck
-	fmtOf, lockOf, systemsOf := map[string][]string{}, map[string][]string{}, map[string][]string{}
+	lockOf, systemsOf := map[string][]string{}, map[string][]string{}
 	for _, id := range order {
 		a := autos[id]
 		over := f.cfg.ws[id]
@@ -403,9 +403,15 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		default:
 			a.ws.Kind = ""
 			var fmtReads, lockReads []string
-			fmtReads, lockReads, err = f.cargoWorkspace(&a.ws, over, either(a.crate != "", a.crate, a.ws.Dir))
-			if a.crate != "" { // one fmt and one lock check for each Cargo workspace, reading all of its crates
-				fmtOf[a.ws.Dir], lockOf[a.ws.Dir] = append(fmtOf[a.ws.Dir], fmtReads...), append(lockOf[a.ws.Dir], lockReads...)
+			var pkg string
+			fmtReads, lockReads, pkg, err = f.cargoWorkspace(&a.ws, over, either(a.crate != "", a.crate, a.ws.Dir))
+			if err == nil && a.crate != "" && pkg != "" {
+				// One fmt check per crate: `cargo fmt --all` over a large workspace passes every file on one command line,
+				// past Windows' limit (os error 206), and one crate's change reran the format check of all of them.
+				checks = append(checks, outCheck{ID: "fmt-" + id, Cmd: "cargo fmt -p " + pkg + " -- --check", Dir: dirOf(a.ws.Dir), Reads: fmtReads, Systems: over.systems})
+			}
+			if a.crate != "" { // one lock check for each Cargo workspace, reading all of its crates
+				lockOf[a.ws.Dir] = append(lockOf[a.ws.Dir], lockReads...)
 				if a.crate == a.ws.Dir || systemsOf[a.ws.Dir] == nil {
 					systemsOf[a.ws.Dir] = over.systems
 				}
@@ -417,11 +423,8 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		a.ws.Systems, a.ws.TimeoutS = over.systems, over.timeoutS
 		workspaces = append(workspaces, a.ws)
 	}
-	for _, dir := range sortedKeys(fmtOf) {
-		id, systems := cargoID(dir), systemsOf[dir]
-		checks = append(checks,
-			outCheck{ID: "fmt-" + id, Cmd: "cargo fmt --all -- --check", Dir: dirOf(dir), Reads: collapse(fmtOf[dir]), Systems: systems},
-			outCheck{ID: "lock-" + id, Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(dir), Reads: collapse(lockOf[dir]), Systems: systems})
+	for _, dir := range sortedKeys(lockOf) {
+		checks = append(checks, outCheck{ID: "lock-" + cargoID(dir), Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(dir), Reads: collapse(lockOf[dir]), Systems: systemsOf[dir]})
 	}
 	if workspaces == nil {
 		workspaces = []outWS{}
