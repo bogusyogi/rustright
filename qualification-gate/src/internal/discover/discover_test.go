@@ -418,6 +418,13 @@ func TestOverrideOfACargoWorkspaceWithNoPackageNamesItsCrates(t *testing.T) {
 	}
 }
 
+func TestStepsAtACratelessWorkspaceReadAllItsCrates(t *testing.T) {
+	files := rustRepo()
+	files[".gate.toml"] = "[workspace.tools]\ndir = \".\"\nkind = \"cargo\"\nbuild = [\"cargo build -p app\"]\n"
+	doc, _, _ := run(t, files)
+	wantIn(t, "tools reads", strs(workspace(t, doc, "tools")["reads"]), "app", "core", "crates/log")
+}
+
 func TestDocTestsRunWithEachLibraryCratesCompile(t *testing.T) {
 	files := rustRepo()
 	files[".gate.toml"] = "doc_tests = true\n"

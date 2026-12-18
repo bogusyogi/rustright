@@ -25,6 +25,11 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	pkg, isPkg := section(own, "package")
 	name := either(isPkg, packageName(pkg), "")
 	hasLib := f.files[path.Join(crate, "src/lib.rs")] || strings.Contains(own, "[lib]")
+	if crate == dir && !isPkg { // steps .gate.toml gives a crate-less workspace's folder may compile any of its crates
+		for _, member := range f.packages(dir) {
+			seen[member[0]], queue = true, append(queue, member[0])
+		}
+	}
 	reads, lock := []string{}, []string{path.Join(dir, "Cargo.toml")}
 	extra := []string{} // what a source file or a build script names beyond its crate
 	has := func(p string) bool { return f.committed(p) }
