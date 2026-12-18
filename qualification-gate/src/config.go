@@ -690,7 +690,7 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 				if why != nil {
 					return "", "", why
 				}
-				if _, why = sharedCacheRoot(); why != nil {
+				if _, why = sharedRoot(); why != nil {
 					return "", "", why
 				}
 				where = sharedPath("toolchains", digestOf([]string{root, name, text})[:32])

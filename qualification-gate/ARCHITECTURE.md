@@ -1,4 +1,4 @@
-# How the gate is built (0.6.3)
+# How the gate is built (0.6.4)
 
 The gate is one Go binary with no dependency outside the standard library. Every verb runs in the process that was
 started: there is no resident service, no broker, no queue, no runner process and no compiler stand-in. A run that must
@@ -53,8 +53,12 @@ its recorded steps are ended. `gate wait` relays the run's exit code, or 4 on a 
 
 ## What the gate writes
 
-Everything is under `GATE_HOME` (by default `.simple-gate` in the user's home folder), except the compile lane and the
-shared Cargo build folder, which are the user account's.
+Everything is under `GATE_HOME` (by default `.simple-gate` in the user's home folder), except the compile lane, the
+shared Cargo build folder (`cargo-build/`) and the member registry, which are the machine's: one folder for every gate on
+it, named by `GATE_CACHE_DIR`. Set `GATE_CACHE_DIR` once in the account's environment, beside `GATE_HOME`: without it the
+folder is `RustRight` in the account's cache folder, which follows `$HOME`, so a session that overrides `$HOME` (a
+Claude profile) would get a second cache. A relative `GATE_CACHE_DIR` is refused. `gate doctor` prints the folder in use,
+and the disk floor is checked on the disks of both `GATE_HOME` and the shared folder.
 
 | Folder | Holds |
 | --- | --- |

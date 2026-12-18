@@ -137,7 +137,7 @@ func TestGoWorkspaceResolvesCachedGoToolchainAndDoctorAgrees(t *testing.T) {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
 		src := filepath.Join(srcDir, strings.ReplaceAll(ver, ".", "_")+".go")
 		code := "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n" +
-			"if len(os.Args) > 2 && os.Args[1] == \"env\" && os.Args[2] == \"GOMODCACHE\" { fmt.Println(" + fmtQuote(modCache) + "); return }\n" +
+			"if len(os.Args) > 2 && os.Args[1] == \"env\" && os.Args[2] == \"GOMODCACHE\" { if v := os.Getenv(\"GOMODCACHE\"); v != \"\" { fmt.Println(v); return }; fmt.Println(" + fmtQuote(modCache) + "); return }\n" +
 			"if len(os.Args) > 1 && os.Args[1] == \"env\" { fmt.Println(" + fmtQuote(ver) + "); return }\n" +
 			"fmt.Println(\"go version " + ver + "\")\n}\n"
 		if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
@@ -163,6 +163,12 @@ func TestGoWorkspaceResolvesCachedGoToolchainAndDoctorAgrees(t *testing.T) {
 	if why != "" || goBin != cachedGo {
 		t.Fatalf("fetchGoBin = (%q, %q), want (%q, \"\")", goBin, why, cachedGo)
 	}
+	// gate build names the gate's own module cache (goEnv), which holds no toolchain: the one Go's automatic switch
+	// downloaded into the default cache must still be found (Legion, 18 December: doctor ok, build refused).
+	buildEnv := stepEnv(nil).with(goEnv("1")...)
+	if goBin, why := fetchGoBin("go1.27.5", buildEnv, now()+15); why != "" || goBin != cachedGo {
+		t.Fatalf("under build's GOMODCACHE fetchGoBin = (%q, %q), want (%q, \"\")", goBin, why, cachedGo)
+	}
 	env["PATH"] = filepath.Dir(goBin) + string(os.PathListSeparator) + env["PATH"]
 	if why := goReady(&cfg.Workspaces[0], r.dir, env, 15); why != "" {
 		t.Fatalf("goReady rejected cached go1.27.5: %s", why)
@@ -175,4 +181,43 @@ func TestGoWorkspaceResolvesCachedGoToolchainAndDoctorAgrees(t *testing.T) {
 
 func fmtQuote(s string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
+}
+
+// gate fetch downloads Go modules into the cache gate build reads with GOPROXY=off (GATE_HOME/go-mod), not Go's default
+// one (Legion, 18 December: fetch passed in 0.02 s, then build found no module).
+func TestGoFetchDownloadsIntoTheModuleCacheBuildReads(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	realGo := realTool("go")
+	if realGo == "" {
+		t.Fatal("go not installed on test host")
+	}
+	bin, srcDir := t.TempDir(), t.TempDir()
+	record := filepath.Join(t.TempDir(), "gomodcache")
+	src := filepath.Join(srcDir, "stub.go")
+	code := "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n" +
+		"if len(os.Args) > 2 && os.Args[1] == \"env\" && os.Args[2] == \"GOMODCACHE\" { fmt.Println(os.Getenv(\"GOMODCACHE\")); return }\n" +
+		"if len(os.Args) > 1 && os.Args[1] == \"env\" { fmt.Println(\"go1.27.5\"); return }\n" +
+		"if len(os.Args) > 1 && os.Args[1] == \"mod\" { _ = os.WriteFile(" + fmtQuote(record) + ", []byte(os.Getenv(\"GOMODCACHE\")), 0o600); return }\n" +
+		"fmt.Println(\"go version go1.27.5\")\n}\n"
+	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(realGo, "build", "-o", filepath.Join(bin, "go"+exeSuffix), src).CombinedOutput(); err != nil {
+		t.Fatalf("build stub: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GOMODCACHE", "")
+	t.Setenv("GOCACHE", "")
+	r := newRepo(t)
+	r.write("go.mod", "module example.com/m\n\ngo 1.27.5\n")
+	r.write("m_test.go", "package m\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n")
+	r.commit()
+	reply, exit := execFetch(r.dir, "", nil, 60)
+	if exit != exitOK {
+		t.Fatalf("gate fetch: exit %d: %v", exit, reply)
+	}
+	if got := readText(record); got != p("go-mod") {
+		t.Fatalf("go mod download ran with GOMODCACHE %q, want the gate's %q", got, p("go-mod"))
+	}
 }

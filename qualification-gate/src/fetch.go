@@ -149,20 +149,20 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	if realGo == "" {
 		return "", "go is not installed on this machine"
 	}
-	probe := func(bin string, args ...string) string {
+	probe := func(in Env, bin string, args ...string) string {
 		left := deadline - now()
 		if left <= 0 {
 			return ""
 		}
 		c := exec.Command(bin, args...)
-		c.Env = env.with("GOTOOLCHAIN", "local").list()
+		c.Env = in.with("GOTOOLCHAIN", "local").list()
 		quiet(c)
 		if code, out, ok := capture(c, time.Duration(min(left, 15)*float64(time.Second))); ok && code == 0 {
 			return strings.TrimSpace(out)
 		}
 		return ""
 	}
-	got := probe(realGo, "env", "GOVERSION")
+	got := probe(env, realGo, "env", "GOVERSION")
 	if toolchain == "" || got == toolchain {
 		return realGo, ""
 	}
@@ -171,12 +171,14 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	if v := env["GOMODCACHE"]; v != "" {
 		roots = append(roots, v)
 	}
-	if d := probe(realGo, "env", "GOMODCACHE"); d != "" && !slices.Contains(roots, d) {
-		roots = append(roots, d)
+	for _, in := range []Env{env, env.with("GOMODCACHE", "")} { // and Go's default, where its toolchain switch downloads
+		if d := probe(in, realGo, "env", "GOMODCACHE"); d != "" && !slices.Contains(roots, d) {
+			roots = append(roots, d)
+		}
 	}
 	rel := filepath.Join("golang.org", "toolchain@v0.0.1-"+toolchain+"."+runtime.GOOS+"-"+runtime.GOARCH, "bin", "go"+exeSuffix)
 	for _, root := range roots {
-		if cand := filepath.Join(root, rel); isFile(cand) && probe(cand, "env", "GOVERSION") == toolchain {
+		if cand := filepath.Join(root, rel); isFile(cand) && probe(env, cand, "env", "GOVERSION") == toolchain {
 			return cand, ""
 		}
 	}
@@ -214,6 +216,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 		if !isFile(filepath.Join(cwd, "go.mod")) {
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "no go.mod found for workspace " + ws.ID}, exitFailed
 		}
+		env = env.with("GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod")) // the cache build reads with GOPROXY=off
 		for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPROXY", "GOSUMDB", "GONOSUMDB", "GOPRIVATE"} {
 			if v := os.Getenv(k); v != "" {
 				env[k] = v
