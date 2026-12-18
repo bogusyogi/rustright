@@ -180,12 +180,12 @@ func (r *stageRun) reportPreflight(a *parsed) int {
 	return either(r.preflight["status"] == "pass", exitOK, exitFailed)
 }
 
-// cmdBuild is `gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--json]`: Stages 1 to 3 here.
+// cmdBuild is `gate build [repo] [--commit SHA] --workspace ID... [--to package] [--json]`: Stages 1 to 3 here.
 // It exits 0 only when preflight.json, build.json and test.json all say pass.
 func cmdBuild(args []string) int {
 	a, err := parseArgs(args, []string{"commit", "workspace", "to"}, []string{"json", "detach"})
 	if to := a.one("to", "build"); err != nil || len(a.pos) > 1 || to != "build" && to != "package" {
-		eprint("usage: gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]")
+		eprint("usage: gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]")
 		return exitUsage
 	}
 	if a.flag["detach"] {
@@ -198,7 +198,7 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	selected, err := run.selected(a.val["workspace"])
+	selected, err := run.selected(a.val["workspace"], false)
 	if err != nil {
 		return refused(a, err)
 	}
@@ -222,10 +222,17 @@ func cmdBuild(args []string) int {
 	return code
 }
 
-// selected is the workspaces a request names, or all of them, in the order their outputs are needed.
-func (r *stageRun) selected(only []string) ([]*Workspace, error) {
+// selected is the named workspaces in output order; naming none is refused, except for gate remote (every: CI runs all).
+func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 	if len(setOf(only)) != len(only) {
 		return nil, refusal{"duplicate workspace selector"}
+	}
+	if len(only) == 0 && !every && len(r.cfg.Workspaces) > 0 {
+		ids := make([]string, len(r.cfg.Workspaces))
+		for i, ws := range r.cfg.Workspaces {
+			ids[i] = ws.ID
+		}
+		return nil, refusal{"name each workspace to build with --workspace ID; nothing is built unless named (to build all, name all): " + strings.Join(ids, ", ")}
 	}
 	for _, id := range only {
 		if r.cfg.workspace(id) == nil {
@@ -348,12 +355,12 @@ func cmdRemote(args []string) int {
 	return runCI(a, "remote")
 }
 
-// cmdCI is `gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]`: Stages 1 to 4, here.
-// --workspace narrows the local compile and tests; CI itself is dispatched for the whole commit.
+// cmdCI is `gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]`: Stages 1 to 4, here. The local compile
+// and tests are of the named workspaces only; CI itself is dispatched for the whole commit.
 func cmdCI(args []string) int {
 	a, err := parseArgs(args, []string{"commit", "workspace"}, []string{"json", "detach"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]")
+		eprint("usage: gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]")
 		return exitUsage
 	}
 	if a.flag["detach"] {
@@ -372,7 +379,7 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	selected, err := run.selected(a.val["workspace"]) // gate remote takes no --workspace, so this is every workspace there
+	selected, err := run.selected(a.val["workspace"], route == "remote") // remote takes no --workspace: CI runs every workspace
 	if err != nil {
 		return refused(a, err)
 	}

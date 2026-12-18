@@ -207,7 +207,9 @@ func TestScopeSize(t *testing.T) {
 	// (8301 lines; the limit is that count plus 80).
 	// v0.6.2–0.6.3: `gate version --json --install-bin` for @rightkit/release direct-release bootstrap health/activation
 	// and unified `fetchGoBin` resolution across `gate doctor`, `workspaceContext`, and `goReady` (8410).
-	const limit = 8410
+	// v0.6.5, Adrian 18 December 2026: build and ci build only the workspaces named, and every crate of a Cargo workspace
+	// is its own workspace (-p, keyed on the crate and what it reaches), fetched and locked once per Cargo.lock; doc_tests opts library crates into doc tests (8511).
+	const limit = 8511
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

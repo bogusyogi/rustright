@@ -15,7 +15,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.4"
+var version = "0.6.5"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -48,10 +48,10 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
 
   gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
                           Stage 0 and 1: the snapshot and every check; --dry-run prints the step list only
-  gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]
-                          Stages 1 to 3: preflight, one compile lane, then the tests
-  gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
-                          Stages 1 to 4: preflight, compile, tests, then CI watched to its conclusion
+  gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
+                          Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all)
+  gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
+                          Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
                           Stage 1 here, then the commit's CI workflow on GitHub, watched to its conclusion
   gate wait <run_id>... [--timeout S]   wait for detached runs to end, with the exit code of a run

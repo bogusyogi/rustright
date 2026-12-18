@@ -1,4 +1,4 @@
-# How the gate is built (0.6.4)
+# How the gate is built (0.6.5)
 
 The gate is one Go binary with no dependency outside the standard library. Every verb runs in the process that was
 started: there is no resident service, no broker, no queue, no runner process and no compiler stand-in. A run that must
@@ -12,7 +12,7 @@ recorded verification evidence.
 | --- | --- | --- | --- |
 | 0 | `gate preflight` | Reads the commit (never the working tree), finds its step list, records the snapshot. | `snapshot.json` |
 | 1 | `gate preflight` | Runs every check that compiles nothing; a check that tries to compile fails. Passes are cached. | `preflight.json` |
-| 2 | `gate build` | Needs a passing preflight. Compiles one workspace at a time (the compile lane is a lock of the user account's cache folder); `--to package` also runs the `package` steps. | `build.json` |
+| 2 | `gate build` | Needs a passing preflight and builds only the workspaces named with `--workspace` (none named is refused, listing them; to build all, name all). Compiles one workspace at a time (the compile lane is a lock of the user account's cache folder); `--to package` also runs the `package` steps. | `build.json` |
 | 3 | `gate build` | Runs the tests from what Stage 2 kept; Go workspaces take no compile lane. | `test.json` |
 | 4 | `gate ci`, `gate remote` | `ci` is Stages 1 to 3 and then the commit's CI workflow, watched to its conclusion; `remote` is Stage 1 and the workflow. | `ci.json` |
 

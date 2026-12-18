@@ -620,8 +620,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 	return report
 }
 
-// -- the runner: one process per job ------------------------------------------
-
 // Match pkg-config only inside Cargo build-script stderr. A compiler diagnostic can quote the same text.
 var missingSystemLibrary = regexp.MustCompile("(?m)^[ \\t]+The system library `[^`\\r\\n]+` required by crate `[^`\\r\\n]+` was not found\\.\\r?$")
 

@@ -42,7 +42,7 @@ func TestStage3RunsNoCargo(t *testing.T) {
 	requireCargo(t)
 	b := newBox(t)
 	stage3Repo(b, "assert_eq!(stage3::one(), 1);")
-	code, doc := gateJSON(t, b, "build", "--json")
+	code, doc := gateJSON(t, b, "build", "--workspace", "app", "--json")
 	if code != 0 || doc["status"] != "pass" {
 		t.Fatalf("the build and the tests: %d %v", code, doc)
 	}
@@ -57,7 +57,7 @@ func TestStage3AFailingDoctestFailsTheBuildStep(t *testing.T) {
 	requireCargo(t)
 	b := newBox(t)
 	stage3Repo(b, "assert_eq!(stage3::one(), 2);")
-	code, out, _ := b.gate("build")
+	code, out, _ := b.gate("build", "--workspace", "app")
 	if code != 1 || !strings.Contains(out, "fail     b:1") || !strings.Contains(out, "doctest failed") || !strings.Contains(out, "not-run  test:1") {
 		t.Fatalf("a failing doctest: %d\n%s", code, out)
 	}

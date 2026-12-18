@@ -103,14 +103,20 @@ func wantOut(t *testing.T, what string, list []string, not ...string) {
 
 const pkg = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n"
 
+// named is a crate's manifest: in one Cargo workspace every package has its own name, and it is the crate's workspace id.
+func named(name string) string { return strings.Replace(pkg, `"x"`, `"`+name+`"`, 1) }
+
 func rustRepo() map[string]string {
 	return kv(
-		"Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\n",
+		"Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\", \"crates/*\"]\nexclude = [\"crates/ffi\"]\n",
 		"Cargo.lock", "# lock\n",
 		"rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n",
-		"core/Cargo.toml", pkg,
+		"core/Cargo.toml", named("rk-core"),
 		"core/src/lib.rs", "pub fn f() {}\n",
-		"app/Cargo.toml", pkg+"[dependencies]\ncore = { path = \"../core\" }\n",
+		"crates/log/Cargo.toml", named("rk-log"),
+		"crates/log/src/lib.rs", "\n",
+		"crates/ffi/Cargo.toml", named("rk-ffi"),
+		"app/Cargo.toml", named("app")+"[dependencies]\ncore = { path = \"../core\" }\n",
 		"app/src/main.rs", "fn main() {}\n",
 		"docs/readme.md", "docs\n")
 }
@@ -120,14 +126,25 @@ func TestPureRustWorkspaceNeedsNoGateJSON(t *testing.T) {
 	if !found || source != "native-manifests" {
 		t.Fatalf("found=%v source=%q", found, source)
 	}
-	ws := workspace(t, doc, "root")
+	// One gate workspace for each crate, named by its package; the virtual root is none, and Cargo's exclude is honoured.
+	var ids []string
+	for _, w := range doc["workspaces"].([]any) {
+		ids = append(ids, w.(map[string]any)["id"].(string))
+	}
+	if !slices.Equal(ids, []string{"app", "rk-core", "rk-log"}) {
+		t.Fatalf("workspaces = %v", ids)
+	}
+	ws := workspace(t, doc, "app")
 	reads := strs(ws["reads"])
 	wantIn(t, "reads", reads, "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app", "core")
-	wantOut(t, "reads", reads, ".", "", "docs")
-	if got := strs(ws["b"]); len(got) != 2 || !strings.Contains(got[0], "clippy") || !strings.Contains(got[1], "--no-run") {
+	wantOut(t, "reads", reads, ".", "", "docs", "crates/log", "crates")
+	if core := strs(workspace(t, doc, "rk-core")["reads"]); slices.Contains(core, "app") || !slices.Contains(core, "core") {
+		t.Errorf("rk-core reads %v: a crate is keyed on itself and what it reaches, never on a crate that uses it", core)
+	}
+	if got := strs(ws["b"]); len(got) != 2 || !strings.Contains(got[0], "cargo clippy -p app --all-targets --no-deps") || !strings.Contains(got[1], "cargo test -p app --locked --release --no-run") {
 		t.Errorf("b = %v", got)
 	}
-	if got := strs(ws["build"]); len(got) != 1 || got[0] != "cargo build --workspace --locked --release" {
+	if got := strs(ws["build"]); len(got) != 1 || got[0] != "cargo build -p app --locked --release" {
 		t.Errorf("build = %v", got)
 	}
 	if got := strs(ws["tests"]); len(got) != 1 || !strings.Contains(got[0], "--no-fail-fast") {
@@ -140,7 +157,7 @@ func TestPureRustWorkspaceNeedsNoGateJSON(t *testing.T) {
 		t.Errorf("the standard check is %v", c)
 	}
 	fmtReads, lockReads := strs(checkOf(t, doc, "fmt-root")["reads"]), strs(checkOf(t, doc, "lock-root")["reads"])
-	wantIn(t, "fmt reads", fmtReads, "app", "core", "rust-toolchain.toml")
+	wantIn(t, "fmt reads", fmtReads, "app", "core", "crates/log", "rust-toolchain.toml")
 	wantOut(t, "fmt reads", fmtReads, "docs", ".")
 	wantIn(t, "lock reads", lockReads, "Cargo.toml", "Cargo.lock", "app/Cargo.toml", "core/Cargo.toml", "rust-toolchain.toml")
 	if cmd := checkOf(t, doc, "lock-root")["cmd"]; cmd != "cargo metadata --locked --offline --format-version 1" {
@@ -202,13 +219,16 @@ func TestTauriFrontendAtTheWorkspace(t *testing.T) {
 		"tauri-app-next/index.html", "\n",
 		"tauri-app-next/vite.config.ts", "\n",
 		"tauri-app-next/src/App.tsx", "\n",
-		"tauri-app-next/src-tauri/Cargo.toml", pkg,
+		"tauri-app-next/src-tauri/Cargo.toml", named("hr-app"),
 		"tauri-app-next/src-tauri/src/main.rs", "fn main() {}\n",
 		"tauri-app-next/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
 		"tauri-app-next/qa-e2e/Cargo.toml", pkg,
 		"tauri-app-next/qa-e2e/Cargo.lock", "\n",
 		"tauri-app-next/qa-e2e/src/main.rs", "fn main() {}\n"))
-	ws := workspace(t, doc, "tauri-app-next")
+	ws := workspace(t, doc, "hr-app")
+	if ws["dir"] != "tauri-app-next" {
+		t.Fatalf("dir = %v: a crate runs in its Cargo workspace", ws["dir"])
+	}
 	setup := ws["setup"].([]any)
 	install, build := setup[0].(map[string]any), setup[1].(map[string]any)
 	if install["cmd"] != "pnpm install --frozen-lockfile" || !slices.Equal(strs(install["outputs"]), []string{"node_modules"}) {
@@ -245,7 +265,7 @@ func TestPathDependenciesIncludesAndBuildScripts(t *testing.T) {
 	doc, _, _ := run(t, kv(
 		"Cargo.toml", "[workspace]\nmembers = [\"app\"]\n",
 		"Cargo.lock", "\n",
-		"app/Cargo.toml", pkg+"[dependencies]\nutil = { path = \"../shared/util\" } # comment with \"quotes\"\n",
+		"app/Cargo.toml", named("app")+"[dependencies]\nutil = { path = \"../shared/util\" } # comment with \"quotes\"\n",
 		"app/build.rs", "fn main() { println!(\"cargo:rerun-if-changed=../proto/api.proto\"); println!(\"cargo::rerun-if-changed=.git/HEAD\"); println!(\"cargo:rerun-if-changed=gone.txt\"); }\n",
 		"app/src/main.rs", "const B: &str = include_str!(\"../../assets/banner.txt\");\n",
 		"shared/util/Cargo.toml", pkg,
@@ -253,7 +273,7 @@ func TestPathDependenciesIncludesAndBuildScripts(t *testing.T) {
 		"shared/other/Cargo.toml", pkg,
 		"assets/banner.txt", "hi\n",
 		"proto/api.proto", "x\n"))
-	ws := workspace(t, doc, "root")
+	ws := workspace(t, doc, "app")
 	reads := strs(ws["reads"])
 	wantIn(t, "reads", reads, "app", "shared/util", "assets/banner.txt", "proto/api.proto")
 	wantOut(t, "reads", reads, "shared", "shared/other", ".git/HEAD", "app/gone.txt", "gone.txt")
@@ -278,7 +298,7 @@ func TestGateTOMLOverrides(t *testing.T) {
 	doc, source, found := run(t, kv(
 		"Cargo.toml", "[workspace]\nmembers = [\"core\"]\n",
 		"Cargo.lock", "\n",
-		"core/Cargo.toml", pkg,
+		"core/Cargo.toml", named("core"),
 		"core/src/lib.rs", "\n",
 		"tools/Cargo.toml", pkg,
 		"tools/Cargo.lock", "\n",
@@ -304,7 +324,7 @@ id = "docs"
 cmd = "sh scripts/docs.sh"
 reads = ["docs", "scripts"]
 
-[workspace.root]
+[workspace.core]
 one_pass = true
 timeout_s = 1800
 systems = ["macos", "linux"]
@@ -329,7 +349,7 @@ extra_tests = [{ cmd = "cargo test --doc --locked --release", reads = ["core"], 
 	if n := len(doc["workspaces"].([]any)); n != 1 {
 		t.Errorf("%d workspaces: tools is excluded and Go is off", n)
 	}
-	ws := workspace(t, doc, "root")
+	ws := workspace(t, doc, "core")
 	if got := strs(ws["b"]); len(got) != 1 || !strings.Contains(got[0], "--no-run") || ws["one_pass"] != true || ws["timeout_s"] != float64(1800) {
 		t.Errorf("one_pass: b = %v ws = %v", got, ws)
 	}
@@ -386,6 +406,27 @@ func TestForbiddenEnvIsRefused(t *testing.T) {
 		if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("env %s: err = %v", name, err)
 		}
+	}
+}
+
+func TestOverrideOfACargoWorkspaceWithNoPackageNamesItsCrates(t *testing.T) {
+	files := rustRepo()
+	files[".gate.toml"] = "[workspace.root]\none_pass = true\n"
+	set, read := repo(files)
+	if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), "name the crate (rk-core, app, rk-log)") {
+		t.Fatalf("an override of the crate-less root: %v", err)
+	}
+}
+
+func TestDocTestsRunWithEachLibraryCratesCompile(t *testing.T) {
+	files := rustRepo()
+	files[".gate.toml"] = "doc_tests = true\n"
+	doc, _, _ := run(t, files)
+	if b := strs(workspace(t, doc, "rk-core")["b"]); len(b) != 3 || b[2] != "cargo test -p rk-core --locked --release --doc" {
+		t.Errorf("a library crate's b = %v", b)
+	}
+	if b := strs(workspace(t, doc, "app")["b"]); len(b) != 2 {
+		t.Errorf("a binary crate has doc tests: %v", b)
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 // gateConfig is what a .gate.toml says. An unknown key is an error: a misspelt setting must not pass in silence.
 type gateConfig struct {
 	env, fingerprints, exclude []string
-	includeGo                  bool
+	includeGo, docTests        bool // docTests: each library crate's doc tests run with its compile (cargo test --doc)
 	ci                         *outCI
 	checks                     []outCheck
 	setup                      []any
@@ -151,13 +151,14 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		return nil, err
 	}
 	r := &reader{}
-	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "ci", "check", "workspace", "setup")
+	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "doc_tests", "ci", "check", "workspace", "setup")
 	cfg.env, cfg.fingerprints, cfg.exclude = r.list(top["env"], "'env'"), r.list(top["fingerprints"], "'fingerprints'"), r.list(top["exclude"], "'exclude'")
 	for _, name := range cfg.env {
 		if forbidden.MatchString(name) {
 			r.bad("'env' names %s: the gate owns Cargo's folders and the compiler wrapper, so an app never sets them", name)
 		}
 	}
+	cfg.docTests = r.flag(top["doc_tests"], "'doc_tests'")
 	if top["include_go"] != nil {
 		cfg.includeGo = r.flag(top["include_go"], "'include_go'")
 	}

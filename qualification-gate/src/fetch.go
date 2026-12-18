@@ -95,7 +95,12 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
 	results, code := []M{}, exitOK
+	once := map[string]string{} // the crates of one Cargo workspace share its Cargo.lock: it is fetched once
 	for _, ws := range selected {
+		if row, dup := sameLock(once, ws); dup {
+			results = append(results, row)
+			continue
+		}
 		row, exitCode := fetchWorkspace(repo, sha, rkey, runID, src, ws, base, deadline)
 		results = append(results, row)
 		if exitCode == exitTimeout {
@@ -132,6 +137,18 @@ func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, err
 		}
 	}
 	return out, nil
+}
+
+// sameLock answers for a Cargo workspace whose folder, and so whose Cargo.lock, an earlier one in the request had.
+func sameLock(once map[string]string, ws *Workspace) (M, bool) {
+	if ws.Kind != "" && ws.Kind != "cargo" {
+		return nil, false
+	}
+	if first, ok := once[ws.Dir]; ok {
+		return M{"workspace": ws.ID, "kind": "cargo", "status": "skipped", "reason": "same Cargo.lock as " + first}, true
+	}
+	once[ws.Dir] = ws.ID
+	return nil, false
 }
 
 func cargoManifest(src, dir string) string {
@@ -323,7 +340,12 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
 	results, code := []M{}, exitOK
+	once := map[string]string{} // the crates of one Cargo workspace share its Cargo.lock: it is locked once
 	for _, ws := range selected {
+		if row, dup := sameLock(once, ws); dup {
+			results = append(results, row)
+			continue
+		}
 		row, exitCode := lockWorkspace(repo, rkey, runID, ws, base, offline, deadline)
 		results = append(results, row)
 		if exitCode == exitTimeout {

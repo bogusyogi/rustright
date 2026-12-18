@@ -1,8 +1,8 @@
-# RustRight (`gate` 0.6.4)
+# RustRight (`gate` 0.6.5)
 
 RustRight is the local build gate and compile queue for Rust, Go, and Node/Tauri repositories. It is a single Go binary (`gate`) using only the Go standard library — **zero daemons, zero compiler shims, zero `gate.json` files, and zero signing inside the gate**.
 
-**Status: Production (`v0.6.4`).**
+**Status: Production (`v0.6.5`).**
 
 ## Install & Update (One Command)
 
@@ -21,7 +21,7 @@ irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 
 *(Verifies Microsoft Artifact Signing catalog + Authenticode signature + SHA-256, installs under `%LOCALAPPDATA%\RustRight\release`, and activates `%LOCALAPPDATA%\RustRight\bin\gate.exe`.)*
 
 To pin a specific tag in place of `latest`:
-`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.4/install.sh | sh -s -- --version 0.6.4 --non-interactive`
+`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.5/install.sh | sh -s -- --version 0.6.5 --non-interactive`
 
 ## What It Does (Four Stages)
 
@@ -41,8 +41,8 @@ Set both once in the account's environment (shell profile), on the disk you buil
 
 ```sh
 gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
-gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]
-gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
+gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
+gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
 gate remote [repo] [--commit SHA] [--detach] [--json]
 gate lock [repo] [--workspace ID]... [--offline] [--json]
 gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]
@@ -55,6 +55,16 @@ gate cancel <run_id>
 gate standin unblock|status
 gate version [--json] [--install-bin [--to PATH]]
 ```
+
+`gate build` and `gate ci` build only the workspaces named with `--workspace`. Naming none builds nothing: the gate
+refuses and lists the repository's workspaces. There is no build-all; to build every workspace, name every one.
+
+Every crate of a Cargo workspace is its own gate workspace, named by its package (`gate build . --workspace rightkit-fs`).
+It runs in its Cargo workspace with `-p <crate>` and is keyed on the crate, what it reaches by path, and the workspace's
+`Cargo.toml`, `Cargo.lock` and tool configs, so a change to one crate builds and tests that crate and the crates that
+depend on it, never the rest. A package at the Cargo workspace's own root keeps the folder's id (`root` at the
+repository root). `gate fetch` and `gate lock` run once for each `Cargo.lock`. `doc_tests = true` at the top of
+`.gate.toml` adds each library crate's `cargo test -p <crate> --doc` to its compile.
 
 ## Where Things Are
 
