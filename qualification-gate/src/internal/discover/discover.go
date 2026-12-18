@@ -298,6 +298,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	autos := map[string]*auto{}
 	var order []string
 	byDir := map[string]string{}
+	crates := map[string][]string{} // a Cargo workspace with no package of its own: the ids of its crates
 	for _, dir := range roots {
 		if id := cargoID(dir); f.excluded(dir, id) {
 			continue
@@ -310,6 +311,8 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			id = f.unique(id)
 			if crate[0] == dir {
 				byDir[dir] = id
+			} else if byDir[dir] == "" {
+				crates[cargoID(dir)] = append(crates[cargoID(dir)], id)
 			}
 			autos[id] = &auto{ws: outWS{ID: id, Dir: dir}, crate: crate[0]}
 			order = append(order, id)
@@ -357,6 +360,9 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		if over.dir == "" {
 			if f.excluded("", id) {
 				continue
+			}
+			if ids := crates[id]; len(ids) > 0 {
+				return nil, nil, fmt.Errorf("workspace %q is a Cargo workspace with no package of its own: each crate is its own workspace, so name the crate (%s)", id, strings.Join(ids, ", "))
 			}
 			return nil, nil, fmt.Errorf("workspace %q matches no discovered workspace: name its 'dir' to define one", id)
 		}

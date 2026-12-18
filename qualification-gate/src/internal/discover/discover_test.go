@@ -409,6 +409,15 @@ func TestForbiddenEnvIsRefused(t *testing.T) {
 	}
 }
 
+func TestOverrideOfACargoWorkspaceWithNoPackageNamesItsCrates(t *testing.T) {
+	files := rustRepo()
+	files[".gate.toml"] = "[workspace.root]\none_pass = true\n"
+	set, read := repo(files)
+	if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), "name the crate (rk-core, app, rk-log)") {
+		t.Fatalf("an override of the crate-less root: %v", err)
+	}
+}
+
 func TestBadGateTOMLIsRefused(t *testing.T) {
 	for _, bad := range [][2]string{
 		{"bogus = 1\n", `unknown key "bogus"`},
