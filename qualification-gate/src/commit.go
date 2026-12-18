@@ -390,7 +390,7 @@ func linkGit(repo, sha, dest, indexFile string) {
 		now := time.Now()
 		_ = os.Chtimes(filepath.Join(gitDir, "refs", "tags"), now, now)
 	}
-	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n")
+	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n\tfilemode = false\n") // a copy: Windows has no executable bit
 	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
 	write(filepath.Join(gitDir, "index"), readText(indexFile))
 }
