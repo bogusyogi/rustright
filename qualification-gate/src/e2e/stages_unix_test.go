@@ -41,7 +41,7 @@ func TestStagesBuildAGoWorkspaceTakesNoCompileLock(t *testing.T) {
 	if err := syscall.Flock(int(lane.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	code, doc := gateJSON(t, b, "build", "--json")
+	code, doc := gateJSON(t, b, "build", "--workspace", "tool", "--json")
 	if code != 0 || doc["status"] != "pass" {
 		t.Fatalf("a Go build with the lane held: %d %v", code, doc)
 	}

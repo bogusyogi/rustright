@@ -224,8 +224,6 @@ func logTail(path string) string {
 	return out[max(0, len(out)-8000):]
 }
 
-// -- the machine budget -------------------------------------------------------
-
 // jobsFor is the cores the gate uses: 80% of them, rounded down and never fewer than one; every core on a hosted
 // Linux runner, which is the job's alone.
 func jobsFor(cores int, hosted bool) int { return either(hosted, cores, max(1, cores*8/10)) }
@@ -256,8 +254,6 @@ func used(paths ...string) bool {
 	}
 	return true
 }
-
-// -- small helpers for JSON objects -------------------------------------------
 
 func str(m M, key string) string {
 	s, _ := m[key].(string)

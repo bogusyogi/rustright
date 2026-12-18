@@ -16,17 +16,18 @@ import (
 )
 
 var (
-	ignored    = map[string]bool{".git": true, ".cache": true, "target": true, "node_modules": true, "vendor": true, "dist": true, "testdata": true, "fixtures": true, "probes": true, "third_party": true, "dogfood": true, ".venv": true, ".venv-tools": true}
-	idPattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
-	featValue  = regexp.MustCompile(`^[A-Za-z0-9_./+,-]+$`)
-	pathValue  = regexp.MustCompile(`\bpath\s*=\s*"([^"]+)"`)
-	included   = regexp.MustCompile(`\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"`)
-	rerunPath  = regexp.MustCompile(`cargo::?rerun-if-changed=([^"{}\s)]+)`)
-	memberList = regexp.MustCompile(`(?s)\bmembers\s*=\s*\[(.*?)\]`)
-	quoted     = regexp.MustCompile(`"([^"]+)"`)
-	rustRoot   = regexp.MustCompile(`(?m)^\s*\[\s*(package|workspace)\s*\]\s*$`)
-	goVersion  = regexp.MustCompile(`(?m)^go\s+(1\.\d+\.\d+)\s*$`)
-	forbidden  = regexp.MustCompile(`(?i)^(CARGO_TARGET_DIR|CARGO_BUILD_BUILD_DIR|CARGO_BUILD_TARGET_DIR|GATE_TARGET_DIR|GATE_BUILD_DIR|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|SCCACHE_.*)$`)
+	ignored     = map[string]bool{".git": true, ".cache": true, "target": true, "node_modules": true, "vendor": true, "dist": true, "testdata": true, "fixtures": true, "probes": true, "third_party": true, "dogfood": true, ".venv": true, ".venv-tools": true}
+	idPattern   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	featValue   = regexp.MustCompile(`^[A-Za-z0-9_./+,-]+$`)
+	pathValue   = regexp.MustCompile(`\bpath\s*=\s*"([^"]+)"`)
+	included    = regexp.MustCompile(`\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"`)
+	rerunPath   = regexp.MustCompile(`cargo::?rerun-if-changed=([^"{}\s)]+)`)
+	memberList  = regexp.MustCompile(`(?s)\bmembers\s*=\s*\[(.*?)\]`)
+	excludeList = regexp.MustCompile(`(?s)\bexclude\s*=\s*\[(.*?)\]`)
+	quoted      = regexp.MustCompile(`"([^"]+)"`)
+	rustRoot    = regexp.MustCompile(`(?m)^\s*\[\s*(package|workspace)\s*\]\s*$`)
+	goVersion   = regexp.MustCompile(`(?m)^go\s+(1\.\d+\.\d+)\s*$`)
+	forbidden   = regexp.MustCompile(`(?i)^(CARGO_TARGET_DIR|CARGO_BUILD_BUILD_DIR|CARGO_BUILD_TARGET_DIR|GATE_TARGET_DIR|GATE_BUILD_DIR|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|SCCACHE_.*)$`)
 )
 
 type outStep struct {
@@ -84,6 +85,8 @@ type finder struct {
 	dirs  map[string]bool // every folder that holds a committed file
 	cfg   *gateConfig
 	used  map[string]bool
+	all   []string            // every committed file, sorted
+	names map[string][]string // a crate's named files (named), once
 }
 
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON.
@@ -101,7 +104,16 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 	if err != nil {
 		return "", "", false, fmt.Errorf("%s: %v", source, err)
 	}
-	f := &finder{files: files, read: read, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}}
+	texts := map[string]string{} // a manifest or source is read once, however many crates reach it
+	cached := func(rel string) string {
+		if text, ok := texts[rel]; ok {
+			return text
+		}
+		texts[rel] = read(rel)
+		return texts[rel]
+	}
+	f := &finder{files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
+		names: map[string][]string{}}
 	for name := range files {
 		for d := path.Dir(name); d != "."; d = path.Dir(d) {
 			f.dirs[d] = true
@@ -280,9 +292,8 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	}
 	sort.Strings(roots)
 	type auto struct {
-		ws   outWS
-		fmt  []string
-		lock []string
+		ws    outWS
+		crate string // a discovered crate's folder; ws.Dir is its Cargo workspace's
 	}
 	autos := map[string]*auto{}
 	var order []string
@@ -291,10 +302,18 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		if id := cargoID(dir); f.excluded(dir, id) {
 			continue
 		}
-		id := f.unique(cargoID(dir))
-		byDir[dir] = id
-		autos[id] = &auto{ws: outWS{ID: id, Dir: dir}}
-		order = append(order, id)
+		for _, crate := range f.packages(dir) {
+			id := either(crate[0] == dir, cargoID(dir), crate[1])
+			if crate[0] != dir && f.excluded(crate[0], id) {
+				continue
+			}
+			id = f.unique(id)
+			if crate[0] == dir {
+				byDir[dir] = id
+			}
+			autos[id] = &auto{ws: outWS{ID: id, Dir: dir}, crate: crate[0]}
+			order = append(order, id)
+		}
 	}
 	if f.cfg.includeGo {
 		var mods []string
@@ -354,6 +373,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	sort.Strings(order)
 	var workspaces []outWS
 	var checks []outCheck
+	fmtOf, lockOf, systemsOf := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	for _, id := range order {
 		a := autos[id]
 		over := f.cfg.ws[id]
@@ -376,18 +396,26 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			err = f.nodeWorkspace(&a.ws, over)
 		default:
 			a.ws.Kind = ""
-			a.fmt, a.lock, err = f.cargoWorkspace(&a.ws, over)
+			var fmtReads, lockReads []string
+			fmtReads, lockReads, err = f.cargoWorkspace(&a.ws, over, either(a.crate != "", a.crate, a.ws.Dir))
+			if a.crate != "" { // one fmt and one lock check for each Cargo workspace, reading all of its crates
+				fmtOf[a.ws.Dir], lockOf[a.ws.Dir] = append(fmtOf[a.ws.Dir], fmtReads...), append(lockOf[a.ws.Dir], lockReads...)
+				if a.crate == a.ws.Dir || systemsOf[a.ws.Dir] == nil {
+					systemsOf[a.ws.Dir] = over.systems
+				}
+			}
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("workspace %q: %v", id, err)
 		}
 		a.ws.Systems, a.ws.TimeoutS = over.systems, over.timeoutS
 		workspaces = append(workspaces, a.ws)
-		if a.ws.Kind == "" && byDir[a.ws.Dir] == id {
-			checks = append(checks,
-				outCheck{ID: "fmt-" + id, Cmd: "cargo fmt --all -- --check", Dir: dirOf(a.ws.Dir), Reads: a.fmt, Systems: over.systems},
-				outCheck{ID: "lock-" + id, Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(a.ws.Dir), Reads: a.lock, Systems: over.systems})
-		}
+	}
+	for _, dir := range sortedKeys(fmtOf) {
+		id, systems := cargoID(dir), systemsOf[dir]
+		checks = append(checks,
+			outCheck{ID: "fmt-" + id, Cmd: "cargo fmt --all -- --check", Dir: dirOf(dir), Reads: collapse(fmtOf[dir]), Systems: systems},
+			outCheck{ID: "lock-" + id, Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(dir), Reads: collapse(lockOf[dir]), Systems: systems})
 	}
 	if workspaces == nil {
 		workspaces = []outWS{}

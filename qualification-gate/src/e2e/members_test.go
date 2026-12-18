@@ -73,7 +73,7 @@ func anyExists(paths []string) bool {
 
 func buildIn(t *testing.T, b *envBox, dir string) {
 	t.Helper()
-	if code, out, errOut := b.gateIn(dir, "build", "--json"); code != 0 {
+	if code, out, errOut := b.gateIn(dir, "build", "--workspace", "app", "--json"); code != 0 {
 		t.Fatalf("gate build in %s: %d %s %s", dir, code, out, errOut)
 	}
 }

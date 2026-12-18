@@ -249,7 +249,7 @@ func TestStagesBuildIsRefusedWhenPreflightFails(t *testing.T) {
 		"workspaces": []map[string]any{{"id": "app", "dir": ".", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("check", b.ledger, "built")}}},
 	})
 	sha := b.commit("a failing check and a build")
-	if code, out, errOut := b.gate("build", "--json"); code != 1 || !strings.Contains(out, `"fail"`) {
+	if code, out, errOut := b.gate("build", "--workspace", "app", "--json"); code != 1 || !strings.Contains(out, `"fail"`) {
 		t.Fatalf("a build after a failed preflight: %d %s %s", code, out, errOut)
 	}
 	if built := b.ledgerEvents("check"); len(built) != 0 {
@@ -270,7 +270,7 @@ func TestStagesBuildIsRefusedWhenPreflightFails(t *testing.T) {
 func TestStagesBuildCompilesOnceAndStoresTheStageFiles(t *testing.T) {
 	b := stageBuildBox(t)
 	calls := cargoCalls(t, b)
-	code, doc := gateJSON(t, b, "build", "--json")
+	code, doc := gateJSON(t, b, "build", "--workspace", "app", "--json")
 	if code != 0 || doc["status"] != "pass" {
 		t.Fatalf("the build: %d %v", code, doc)
 	}
@@ -315,12 +315,12 @@ func TestStagesBuildCompilesOnceAndStoresTheStageFiles(t *testing.T) {
 		t.Fatalf("gate stored: %d %s", code, out)
 	}
 	before := len(compiles(calls))
-	if code, _ := gateJSON(t, b, "build", "--json"); code != 0 || len(compiles(calls)) != before {
+	if code, _ := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 || len(compiles(calls)) != before {
 		t.Fatalf("a warm rerun compiled: %v", compiles(calls)[before:])
 	}
 	b.write("README.md", "docs, edited\n")
 	b.commit("a README edit")
-	if code, _ := gateJSON(t, b, "build", "--json"); code != 0 || len(compiles(calls)) != before {
+	if code, _ := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 || len(compiles(calls)) != before {
 		t.Fatalf("a README edit compiled: %v", compiles(calls)[before:])
 	}
 }
@@ -339,7 +339,7 @@ func fileSHA(t *testing.T, path string) string {
 // failed, is pending or cancelled, or has no row at all (OD-10).
 func TestStagesBuildStoredRefusesAnIncompleteTestRecord(t *testing.T) {
 	b := stageBuildBox(t)
-	if code, doc := gateJSON(t, b, "build", "--json"); code != 0 {
+	if code, doc := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 {
 		t.Fatalf("the build: %d %v", code, doc)
 	}
 	path := filepath.Join(stageDir(t, b, b.git("rev-parse", "HEAD")), "test.json")
@@ -399,7 +399,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		b.gitIn(other, args...)
 	}
 	start := func(dir string) *exec.Cmd {
-		c := exec.Command(b.bin, "build", "--json")
+		c := exec.Command(b.bin, "build", "--workspace", "ws", "--json")
 		c.Dir, c.Env = dir, b.envList()
 		if err := c.Start(); err != nil {
 			t.Fatal(err)

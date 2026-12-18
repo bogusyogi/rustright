@@ -48,31 +48,46 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	}
 
 	// 2. The build compiles both crates and runs their tests; the same commit again compiles nothing.
-	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("first build from native manifests: %d %v", code, doc)
 	}
 	dir := stageDir(t, b, sha)
-	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("the warm repeat: %d %v", code, doc)
 	}
-	for _, step := range readResult(t, dir, "build")["workspaces"].(map[string]any)["root"].(map[string]any)["steps"].([]any) {
-		if step.(map[string]any)["seconds"] != nil {
-			t.Fatalf("the warm repeat ran %v", step)
+	ran := func(dir, id string) (steps []any) {
+		for _, step := range readResult(t, dir, "build")["workspaces"].(map[string]any)[id].(map[string]any)["steps"].([]any) {
+			if step.(map[string]any)["seconds"] != nil {
+				steps = append(steps, step)
+			}
+		}
+		return steps
+	}
+	for _, id := range []string{"app", "core_lib"} {
+		if steps := ran(dir, id); len(steps) != 0 {
+			t.Fatalf("the warm repeat ran %v", steps)
 		}
 	}
 
 	// 3. A document nothing compiles reads is not a reason to compile: the new commit's build is the same work.
 	b.write("docs/readme.md", "docs, edited\n")
 	b.commit("docs only")
-	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("a docs edit: %d %v", code, doc)
 	}
 
 	// 4. A leaf edit builds.
 	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two() + 42);\n}\n")
-	b.commit("leaf edit")
-	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+	leaf := b.commit("leaf edit")
+	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("leaf edit build: %d %v", code, doc)
+	}
+	// Each crate is its own workspace: an edit to app builds and tests app alone; core_lib's steps are all reused.
+	if steps := ran(stageDir(t, b, leaf), "core_lib"); len(steps) != 0 {
+		t.Fatalf("an edit to app ran core_lib's steps: %v", steps)
+	}
+	if steps := ran(stageDir(t, b, leaf), "app"); len(steps) == 0 {
+		t.Fatal("an edit to app ran none of app's steps")
 	}
 
 	// 5. A minimal .gate.toml adds to the discovery and replaces none of it.
@@ -81,7 +96,7 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	if code, doc = gateJSON(t, b, "preflight", "--json"); code != 0 || doc["status"] != "pass" || readResult(t, stageDir(t, b, sha), "snapshot")["steps_from"] != ".gate.toml" {
 		t.Fatalf("preflight with a .gate.toml: %d %v", code, doc)
 	}
-	if code, doc = gateJSON(t, b, "build", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("build with a .gate.toml: %d %v", code, doc)
 	}
 }

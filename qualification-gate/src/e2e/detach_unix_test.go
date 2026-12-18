@@ -24,7 +24,7 @@ func treeBox(t *testing.T) (*envBox, string, []string) {
 		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "reads": []string{"src.txt"}, "b": []string{two}}},
 	})
 	b.commit("a step that starts two programs")
-	id := detached(t, b, "build")
+	id := detached(t, b, "build", "--workspace", "ws")
 	for _, file := range pids {
 		for end := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 			if _, err := os.Stat(file); err == nil {

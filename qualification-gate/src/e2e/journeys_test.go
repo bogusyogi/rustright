@@ -13,7 +13,7 @@ import (
 
 func TestCLIVersionAndHelp(t *testing.T) {
 	b := newBox(t)
-	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.4") {
+	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.5") {
 		t.Fatalf("version: %d %s", code, out)
 	}
 	code, out, _ := b.gate("help")
@@ -53,7 +53,7 @@ func TestCLIDoctorNamesTheGateAndTheHomeNeedsNoService(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "one", "cmd": stepCmd("pass")}}})
 	b.commit("a repository")
 	code, out, errOut := b.gate("doctor")
-	if code != 0 || !strings.Contains(out, "0.6.4") {
+	if code != 0 || !strings.Contains(out, "0.6.5") {
 		t.Fatalf("gate doctor: %d %s %s", code, out, errOut)
 	}
 	if exists(filepath.Join(b.home, "state", "gate.alive")) {
@@ -269,7 +269,7 @@ func TestChecksAGoFailureOfTheTestStageIsExit1AndKeepsTheRecord(t *testing.T) {
 		"workspaces": []map[string]any{{"id": "probe", "dir": ".", "kind": "go", "reads": []string{"go.mod", "a.go", "a_test.go"},
 			"toolchain": goToolchain(t), "tests": []string{"go test ./..."}}}})
 	sha := b.commit("a Go workspace with a failing test")
-	code, doc := gateJSON(t, b, "build", "--json")
+	code, doc := gateJSON(t, b, "build", "--workspace", "probe", "--json")
 	if code != 1 || doc["status"] != "fail" {
 		t.Fatalf("a failing Go test: %d %v", code, doc)
 	}
@@ -306,7 +306,7 @@ func TestGateBuildToPackage(t *testing.T) {
 	dir := stageDir(t, b, sha)
 	packaged := func() int { return len(b.ledgerEvents("check")) }
 
-	if code, doc := gateJSON(t, b, "build", ".", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc := gateJSON(t, b, "build", ".", "--workspace", "root", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("gate build .: %d %v", code, doc)
 	}
 	if packaged() != 0 {
@@ -318,7 +318,7 @@ func TestGateBuildToPackage(t *testing.T) {
 		}
 	}
 
-	if code, doc := gateJSON(t, b, "build", ".", "--to", "package", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc := gateJSON(t, b, "build", ".", "--workspace", "root", "--to", "package", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("gate build . --to package: %d %v", code, doc)
 	}
 	if packaged() != 1 {

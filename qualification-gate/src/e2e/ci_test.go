@@ -81,7 +81,7 @@ func (s *stage4Box) ran(label string) bool {
 func TestStage4PrivateRepositoryIsRefusedBeforeAnythingRuns(t *testing.T) {
 	s := newStage4Box(t)
 	s.flag("gh-private")
-	for _, args := range [][]string{{"remote", "--json"}, {"ci", "--json"}} {
+	for _, args := range [][]string{{"remote", "--json"}, {"ci", "--workspace", "ws", "--json"}} {
 		code, doc := gateJSON(t, s.envBox, args...)
 		if code != 2 || doc["status"] != "refused" || !strings.Contains(doc["error"].(string), "private") {
 			t.Fatalf("gate %v on a private repository: %d %v", args, code, doc)
@@ -176,7 +176,7 @@ func TestStage4ATransientGhFaultDoesNotLockTheCommitOut(t *testing.T) {
 // `gate ci` with no --to runs Stages 1 to 4 and writes the four files; --to keeps the one-shot, which dispatches nothing.
 func TestStage4CIRunsEveryStageAndTheOneShotIsKept(t *testing.T) {
 	s := newStage4Box(t)
-	code, doc := gateJSON(t, s.envBox, "ci", "--json")
+	code, doc := gateJSON(t, s.envBox, "ci", "--workspace", "ws", "--json")
 	if code != 0 || doc["status"] != "pass" || doc["ci"].(map[string]any)["conclusion"] != "success" {
 		t.Fatalf("gate ci: %d %v", code, doc)
 	}
@@ -209,7 +209,7 @@ func TestStage4CIRunsEveryStageAndTheOneShotIsKept(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "ci.json")); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, _ := s.gate("ci", s.repo, "--to", "build"); code != 2 {
+	if code, _, _ := s.gate("ci", "--workspace", "ws", s.repo, "--to", "build"); code != 2 {
 		t.Fatalf("gate ci --to is gone: exit %d", code)
 	}
 }
@@ -220,7 +220,7 @@ func TestStage4CIStopsAtAFailedStage(t *testing.T) {
 	s.write(".gate.toml", strings.Replace(readText(t, filepath.Join(s.repo, ".gate.toml")), tomlString(stepCmd("step", s.ledger, "test", "src.txt", "0")), tomlString(stepCmd("fail", "1")), 1))
 	s.git("add", "-A")
 	s.git("commit", "-q", "-m", "a failing test")
-	if code, doc := gateJSON(t, s.envBox, "ci", "--json"); code != 1 || doc["status"] != "fail" || doc["ci"] != nil || s.dispatches() != 0 {
+	if code, doc := gateJSON(t, s.envBox, "ci", "--workspace", "ws", "--json"); code != 1 || doc["status"] != "fail" || doc["ci"] != nil || s.dispatches() != 0 {
 		t.Fatalf("gate ci with a failing test: %d %v (%d dispatches)", code, doc, s.dispatches())
 	}
 }
@@ -234,7 +234,7 @@ func TestStage4DetachedRunsGiveTheConclusionsExitCode(t *testing.T) {
 		t.Fatalf("a detached remote of a failed workflow: exit %d", code)
 	}
 	s.run("completed " + s.sha + " success")
-	passed := detached(t, s.envBox, "ci")
+	passed := detached(t, s.envBox, "ci", "--workspace", "ws")
 	if code, out, errOut := s.gate("wait", passed, "--timeout", "120"); code != 0 {
 		t.Fatalf("a detached ci: exit %d %s %s", code, out, errOut)
 	}
@@ -243,7 +243,7 @@ func TestStage4DetachedRunsGiveTheConclusionsExitCode(t *testing.T) {
 // The gate says what version it is.
 func TestStage4VersionIsSixZeroZero(t *testing.T) {
 	b := newBox(t)
-	if code, out, _ := b.gate("version"); code != 0 || !strings.HasPrefix(out, "simple-gate 0.6.4 ") {
+	if code, out, _ := b.gate("version"); code != 0 || !strings.HasPrefix(out, "simple-gate 0.6.5 ") {
 		t.Fatalf("gate version: %d %q", code, out)
 	}
 }

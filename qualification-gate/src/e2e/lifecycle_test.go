@@ -67,7 +67,7 @@ func TestLifecycleStatusInWordsNamesTheRunItsRouteAndItsEnd(t *testing.T) {
 func TestLifecycleADetachedBuildStoresTheSameFilesAsAForegroundOne(t *testing.T) {
 	requireCargo(t)
 	b := stageBuildBox(t)
-	id := detached(t, b, "build")
+	id := detached(t, b, "build", "--workspace", "app")
 	if code, out, errOut := b.gate("wait", id, "--timeout", "120"); code != 0 {
 		t.Fatalf("wait on a detached build: %d %s %s", code, out, errOut)
 	}
@@ -87,7 +87,7 @@ func TestLifecycleABuildUnderTheDiskFloorIsRefusedAndRunsNothing(t *testing.T) {
 		"b": []string{stepCmd("check", b.ledger, "built")}, "build": []string{stepCmd("check", b.ledger, "built")}}}})
 	b.commit("a build")
 	b.env["GATE_DISK_FLOOR_MB"] = "999999999999"
-	code, out, errOut := b.gate("build", "--json")
+	code, out, errOut := b.gate("build", "--workspace", "app", "--json")
 	if code == 0 || !strings.Contains(out+errOut, "floor") {
 		t.Fatalf("a build under the floor: %d %s %s", code, out, errOut)
 	}

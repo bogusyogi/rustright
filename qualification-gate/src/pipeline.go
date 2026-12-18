@@ -142,8 +142,7 @@ func keyedCmd(cmd string, onePass bool) string {
 	return cmd + either(onePass, "\x00one-pass", "")
 }
 
-// outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's. (The gate before RR-02
-// kept a workspace's intermediate files there too, in builds/<repo>/target/<workspace>; that folder is left alone.)
+// outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's.
 func outputsDir(rkey, wsID string) string { return p("builds", rkey, "out", wsID) }
 
 // Target-local markers disappear when a target is removed.
