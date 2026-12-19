@@ -19,8 +19,7 @@ import (
 	"time"
 )
 
-// Variables that would point git at some other repository. The gate's own
-// git calls never inherit them.
+// Variables that would point git at some other repository. The gate's own git calls never inherit them.
 var gitOwn = map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true,
 	"GIT_OBJECT_DIRECTORY": true, "GIT_COMMON_DIR": true, "GIT_NAMESPACE": true,
 	"GIT_PREFIX": true}
@@ -210,8 +209,7 @@ func commitEntries(repo, sha string) (map[string][3]string, error) {
 	return entries, nil
 }
 
-// lsFiles is every file under those paths at that commit, as (path, blob id).
-// A submodule under them is an error.
+// lsFiles is every file under those paths at that commit, as (path, blob id). A submodule under them is an error.
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	entries, err := commitEntries(repo, sha)
 	if err != nil {

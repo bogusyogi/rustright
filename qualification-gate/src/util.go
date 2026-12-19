@@ -197,8 +197,7 @@ func logLine(name, message string) {
 
 func eprint(a ...any) { fmt.Fprintln(os.Stderr, a...) }
 
-// bookkeeping marks cargo's verbose lines: kept in the log for the cache
-// audit, left out of what a failure report shows.
+// bookkeeping marks cargo's verbose lines: kept in the log for the cache audit, left out of what a failure report shows.
 func bookkeeping(line string) bool {
 	text := strings.TrimLeft(line, " \t")
 	return strings.HasPrefix(text, "Fresh ") || strings.HasPrefix(text, "Dirty ") ||

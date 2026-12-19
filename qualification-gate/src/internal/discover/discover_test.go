@@ -741,6 +741,50 @@ func TestRightKitPackageInstallsAFolderTheSetupDoesNot(t *testing.T) {
 	}
 }
 
+// A release app's frontend is built by right-release web-build in setup, and build-app is told so (RK_GATE_* hand-off), so its
+// prepare does not rewrite node_modules and dist, the setup's outputs, and a rebuild of the commit reuses them (prana hub).
+func TestRightKitReleaseAppHandsTheSetupToBuildApp(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"package.json", "{}\n",
+		"pnpm-lock.yaml", "lock\n",
+		"right-release.config.mjs", "export default {}\n",
+		"hub/package.json", "{}\n",
+		"hub/pnpm-lock.yaml", "lock\n",
+		"hub/index.html", "<html></html>\n",
+		"hub/src-tauri/Cargo.toml", pkg,
+		"hub/src-tauri/Cargo.lock", "\n",
+		"hub/src-tauri/src/main.rs", "fn main() {}\n",
+		"hub/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`))
+	ws := workspace(t, doc, cargoID("hub/src-tauri"))
+	setup := ws["setup"].([]any)
+	if len(setup) != 2 {
+		t.Fatalf("setup = %v", setup)
+	}
+	install, web := setup[0].(map[string]any), setup[1].(map[string]any)
+	if install["cmd"] != "pnpm --dir .. install --frozen-lockfile" || !slices.Equal(strs(install["outputs"]), []string{"../node_modules"}) {
+		t.Errorf("install = %v", install)
+	}
+	if web["cmd"] != "pnpm --dir ../.. exec right-release web-build" || !slices.Equal(strs(web["outputs"]), []string{"../dist"}) {
+		t.Errorf("the frontend is web-build's: %v", web)
+	}
+	want := map[string]string{
+		"windows": `set RK_GATE_WEB_BUILT=%CD%\..\..&& set RK_GATE_DEPS_INSTALLED=%CD%\..&& pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform win`,
+		"macos":   `export RK_GATE_WEB_BUILT="$PWD/../.." RK_GATE_DEPS_INSTALLED="$PWD/.." && pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform mac`,
+	}
+	got := 0
+	for _, step := range ws["build"].([]any) {
+		if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "build-app") {
+			got++
+			if sys := strs(st["systems"]); len(sys) != 1 || st["cmd"] != want[sys[0]] {
+				t.Errorf("build-app on %v = %q", sys, st["cmd"])
+			}
+		}
+	}
+	if got != 2 {
+		t.Errorf("build-app steps: %d", got)
+	}
+}
+
 func TestRightKitReleaseAppNamesANonTauriAppCrate(t *testing.T) {
 	files := []string{"package.json", "{}\n", "right-release.config.mjs", "export default {}\n", "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n",
 		"crates/hub/src/main.rs", "fn main() {}\n"}
