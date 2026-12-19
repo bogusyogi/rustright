@@ -299,6 +299,7 @@ func TestGateBuildToPackage(t *testing.T) {
 	b.write("Cargo.toml", "[package]\nname = \"pkg_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	b.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	b.write(".gitignore", "target/\n")
+	b.write("qualification-gate/src/main.go", "package main\n") // R5: only RightKit and the gate itself declare package steps
 	cargoIn(b, b.repo, "generate-lockfile", "--offline")
 	b.write(".gate.toml", "[workspace.root]\n"+
 		"package = [\n  { cmd = '"+stepCmd("made", "pkg.txt", "packed")+"', outputs = [\"pkg.txt\"] },\n  '"+stepCmd("check", b.ledger, "packaged")+"',\n]\n")

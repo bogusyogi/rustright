@@ -250,6 +250,16 @@ func TestStandardRepositoryRules(t *testing.T) {
 		{"an app .gate.toml that packages with @rightkit/release", "[R5]", func(r *testRepo) {
 			r.add(".gate.toml", "package = [\n  { cmd = \"pnpm exec right-release package --config right-release.config.mjs --platform mac\", systems = [\"macos\"] },\n]\n")
 		}},
+		{"an app .gate.toml that declares a package step", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "package = [{ cmd = \"pnpm --dir ../.. run gate-package-win\", systems = [\"windows\"] }]\n")
+		}},
+		{"an app .gate.toml with extra_package", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "extra_package = [\"x\"]\n")
+		}},
+		{"the gate's own repository declaring a package step", "[]", func(r *testRepo) {
+			r.write("qualification-gate/src/main.go", "package main\n")
+			r.add(".gate.toml", "package = [{ cmd = \"pnpm --dir ../.. run gate-package-win\", systems = [\"windows\"] }]\n")
+		}},
 		{"an app .gate.toml that builds release journeys", "[R5]", func(r *testRepo) {
 			r.add(".gate.toml", "extra_build = [\n  { systems = [\"macos\"], cmd = \"node ../node_modules/@rightkit/release/cli/right-release.mjs journeys-build --id J-017\", outputs = [\"journeys/J-017\"] },\n]\n")
 		}},

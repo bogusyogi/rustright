@@ -34,8 +34,8 @@ var (
 	stdTarget    = regexp.MustCompile(`\btarget[/\\]+release\b`)
 	// R4: an OS signing, notarization or installer builder run directly; @rightkit/release owns them.
 	stdBespoke = regexp.MustCompile(`(?i)\bsigntool(\.exe)?\b|\bAzure\.CodeSigning\b|\bxcrun\s+notarytool\b|\bmakensis(\.exe)?\b|\bhdiutil\s+create\b`)
-	// R5: a .gate.toml step that runs right-release (the unsigned app build, the journeys build); discovery derives both from the app's files.
-	stdOwnedStep  = regexp.MustCompile(`(?m)^[^#\n]*\b(?:right-release|journeys-build)\b`)
+	// R5: an app declares no package step and no right-release step; discovery derives the unsigned app build and the journeys build.
+	stdOwnedStep  = regexp.MustCompile(`(?m)^[ \t]*(?:extra_)?package[ \t]*=|^[^#\n]*\b(?:right-release|journeys-build)\b`)
 	stdNotScripts = regexp.MustCompile(`(^|/)docs/|\.test\.[a-z]+$|_test\.[a-z]+$|(^|/)tests?/`)
 	// Settings that only say what Cargo's release profile already is: they change nothing.
 	stdDefaults = map[string]bool{`panic = "unwind"`: true, "opt-level = 3": true, "lto = false": true, "codegen-units = 16": true,
@@ -357,7 +357,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		say("W1", "%s names a compiler wrapper or sccache", name)
 	}
 	if owned := stdOwnedStep.FindString(read(".gate.toml")); owned != "" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
-		say("R5", ".gate.toml names %q: the gate derives packaging from right-release.config and the journeys build from journeys.toml; delete it", strings.TrimSpace(owned))
+		say("R5", ".gate.toml names %q: the gate derives the unsigned app build from right-release.config and the journeys build from journeys.toml; an app declares no package step; delete it", strings.TrimSpace(owned))
 	}
 	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages
 	// are its manifests outside fixture folders and every crate those reach by path (a patched crate in vendor/).
