@@ -11,10 +11,9 @@ import (
 
 var toolConfigs = []string{"rust-toolchain.toml", "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml"}
 
-// cargoWorkspace fills one crate of the Cargo workspace at ws.Dir: what it compiles (the crate and what it reaches by path, the workspace manifest's [patch] and
-// dependency paths too), what each reads, and its Tauri frontend. Its steps name the crate (-p), so a change to one crate builds and tests it alone. It returns what fmt
-// and the lock check read. fmtReads is what `cargo fmt -p` reads for the crate: its own files and the format and Cargo configuration, not its path dependencies, which
-// their own check formats; pkg is the crate's package name, "" for a crate-less folder.
+// cargoWorkspace fills one crate of the Cargo workspace at ws.Dir: what it compiles (the crate and what it reaches by path, the workspace manifest's [patch] and dependency paths too), what each
+// reads, and its Tauri frontend. Its steps name the crate (-p), so a change to one crate builds and tests it alone. It returns what fmt and the lock check read. fmtReads is what `cargo fmt -p` reads
+// for the crate: its own files and the format and Cargo configuration, not its path dependencies, which their own check formats; pkg is the crate's package name, "" for a crate-less folder.
 func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads, lockReads []string, pkg string, err error) {
 	dir := ws.Dir
 	if !f.files[path.Join(dir, "Cargo.toml")] {

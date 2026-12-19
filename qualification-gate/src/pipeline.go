@@ -56,7 +56,7 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
 	return sha256Hex([]byte("tags:" + tags))
 }
 
-// Plan only necessary steps; output content and target-local markers validate reuse.
+// Plan only necessary steps; a runner also needs the shared target and setup to hold the build, a reader (`gate stored`) only the commit's own record and outputs.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
@@ -119,8 +119,8 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
-			hit := passed && setupOK // before any reuse is decided: what setup left must still be there
-			if class != "test" {     // tests reuse their verdict after compiler capacity is released
+			hit := passed && (setupOK || !runner) // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
+			if class != "test" && runner {        // tests reuse their verdict after compiler capacity is released
 				hit = hit && str(lastBuilt, stepName(class, n)) == k
 			}
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:

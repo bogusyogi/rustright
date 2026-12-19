@@ -15,7 +15,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.7"
+var version = "0.6.8"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -64,7 +64,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
   gate lock [repo] [--workspace ID]... [--offline] [--json]
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate standard [repo]    run the app standard's rules on a repository
-  gate doctor [repo]      the toolchain, the disk and the home this gate needs
+  gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
   gate standin unblock|status
                           take the old compiler stand-in out of Cargo's config
   gate version [--json] [--install-bin [--to PATH]]
@@ -169,19 +169,6 @@ func printSteps(steps []M, indent string) {
 			extra = fmt.Sprintf("  %.1f s", s)
 		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
-		if found, ok := step["cache"].(map[string]any); ok {
-			compiled, _ := num(found, "compiled")
-			reused, _ := num(found, "reused")
-			note := either(str(found, "note") != "", "  ("+str(found, "note")+")", "")
-			fmt.Printf("%s         cache: %d compiled, %d reused%s\n", indent, int(compiled), int(reused), note)
-			unexpected := objs(found["unexpected"])
-			for _, item := range unexpected {
-				fmt.Printf("%s         unexpected rebuild: %s: %s\n", indent, str(item, "crate"), str(item, "reason"))
-			}
-			if len(unexpected) > 0 {
-				fmt.Printf("%s         Recorded in logs/cache-anomalies.jsonl for follow-up; build result unaffected.\n", indent)
-			}
-		}
 		if status == "fail" {
 			fmt.Printf("%s         log: %s\n", indent, str(step, "log"))
 			for _, text := range lastN(splitLines(str(step, "tail")), 12) {
@@ -330,8 +317,12 @@ func cmdCancel(args []string) int {
 // cmdDoctor is `gate doctor [repo]`: what this gate needs of the machine, and with a repository whether its step
 // list can run here. Exit 0 when nothing is missing.
 func cmdDoctor(args []string) int {
+	if len(args) == 2 && args[0] == "--set-home" { // record the home for every process of this machine
+		ok := filepath.IsAbs(args[1]) && writeBytes(homeFile(), encodeJSON(M{"home": args[1]})) == nil
+		return either(ok, exitOK, exitUsage)
+	}
 	if len(args) > 1 {
-		eprint("usage: gate doctor [repo]")
+		eprint("usage: gate doctor [repo | --set-home PATH]")
 		return exitUsage
 	}
 	code := exitOK
@@ -341,7 +332,7 @@ func cmdDoctor(args []string) int {
 	}
 	say(true, fmt.Sprintf("simple-gate %s %s", version, gateCommit()))
 	probe := p("state", ".doctor")
-	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable")
+	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable ("+either(os.Getenv("GATE_HOME") != "", "GATE_HOME", either(recordedHome() != "", homeFile(), "default"))+")")
 	shared, sharedWhy := sharedRoot()
 	say(sharedWhy == nil, either(sharedWhy == nil, "shared cache "+shared+either(os.Getenv("GATE_CACHE_DIR") != "", " (GATE_CACHE_DIR)", " (account cache folder; set GATE_CACHE_DIR for one per machine)"), fmt.Sprint(sharedWhy)))
 	why := diskShort()
