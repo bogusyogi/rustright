@@ -34,7 +34,7 @@ const fail = (message) => { throw new Error(message); };
 function run(cmd, argv, { cwd, env, allowFail = false } = {}) {
   const r = spawnSync(cmd, argv, { cwd, env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 1 << 28 });
   if (r.error) fail(`${cmd}: ${r.error.message}`);
-  if (r.status !== 0 && !allowFail) fail(`${cmd} ${argv.slice(0, 3).join(" ")} failed (${r.status}): ${(r.stderr || r.stdout || "").trim().split("\n").slice(-6).join("\n")}`);
+  if (r.status !== 0 && !allowFail) fail(`${cmd} ${argv.slice(0, 3).join(" ")} failed (${r.status}):\n${`${r.stdout ?? ""}\n${r.stderr ?? ""}`.trim().split("\n").slice(-20).join("\n")}`);
   return r;
 }
 const step = (text) => console.log(`\n== ${text}`);
@@ -94,7 +94,8 @@ try {
   dellScript = `${dellTemp}rr-release-dell-${sha.slice(0, 12)}.ps1`;
   run("scp", ["-q", DELL_SCRIPT, `${DELL}:${dellScript.replaceAll("\\", "/")}`]);
   const dellRun = (action, more = "") => ssh(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${dellScript} ${action} ${more}`);
-  dellDir = dellRun("prep", `-Sha ${sha}`).split("\n").pop().trim();
+  const rightkit = run("git", ["-C", path.dirname(path.dirname(RK)), "rev-parse", "HEAD"]).stdout.trim(); // the Dell signs with this RightKit
+  dellDir = dellRun("prep", `-Sha ${sha} -RightKit ${rightkit}`).split("\n").pop().trim();
   const remote = dellDir.replaceAll("\\", "/");
   for (const [target, , , exe] of TARGETS) run("scp", ["-q", path.join(src, "dist/native", target, "bin", exe), `${DELL}:${remote}/src/dist/native/${target}/bin/${exe}`]);
   dellRun("finalize", `-Dir ${dellDir}`);

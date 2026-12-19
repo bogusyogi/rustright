@@ -26,8 +26,20 @@ All signing goes through `@rightkit/release`; the scripts call no signing tool d
 ### What it needs
 
 - **Mac:** `@rightkit/release` at `/Volumes/D/claude/rightkit/packages/release` (override with `RIGHTKIT_RELEASE_DIR`), the Developer ID identity and the `apple-dev-notary` profile in the login keychain, and `gh` logged in.
-- **Dell:** ssh as `win` (override with `RUSTRIGHT_DELL_HOST`), `D:\Claude\rustright` and `D:\Claude\rightkit` checked out, Microsoft Artifact Signing configured for `sign-windows.mjs`.
+- **Dell:** ssh as `win` (override with `RUSTRIGHT_DELL_HOST`), `D:\Claude\rustright` and `D:\Claude\rightkit` checked out, Microsoft Artifact Signing configured for `sign-windows.mjs`. The driver brings `D:\Claude\rightkit` to the Mac's RightKit commit before signing. Signing never needs `az login`; see below. The driver brings `D:\Claude\rightkit` to the Mac's RightKit commit before signing. Signing never needs `az login`: a `SIGN_WINDOWS_TOKEN_UNAVAILABLE` over SSH means an old signer ran (see `docs/rules/release-signing.md` in the workspace, "Never ask Adrian to az login").
 - **Manifest key:** the Keychain item `rustright-posix-manifest-p256`, account `rustright-posix-ecdsa-v1`, holding the PEM as one line of base64; fallback `~/Library/RustRight/keys/rustright-posix-manifest-p256.pem` (mode 600 in a mode 700 folder). Its public half must equal `POSIX_MANIFEST_SIGNER_PUB` in the config. Never keep a copy under `scratch`.
+
+## Windows signing never needs `az login`
+
+Adrian's Azure sign-in on the Dell has been genuinely missing once (2026-12-12, `C:\Users\adrds\.azure` recreated empty, cause unknown). He was asked to sign in on four other days (2026-10-30, 11-09, 12-18, 12-19); each time the sign-in was fine and the signer ran where it cannot read it. The signer's fallback message and az's own hint both print `az login`: that text is not a diagnosis. Find the cause and fix it; never ask Adrian.
+
+| What you see | Cause | Fix (no login) |
+| --- | --- | --- |
+| Over `ssh win`: code `-2147023888` / `0x80070520`, "a token that does not exist", or "no desktop logon session" | An SSH logon has no desktop session; az's token is readable only in Adrian's desktop logon (as #55 is for pnpm) | Sign with `@rightkit/release` 0.6.109 or later, which runs az and signtool in the desktop session over SSH. An old `D:\Claude\rightkit` on the Dell was the 2026-12-19 failure; `tools/release-dell.ps1` now brings it to the Mac's RightKit commit first |
+| `AccountNotFound`, "Can't find token from MSAL cache", in an agent session on the Dell | A Claude profile redirects `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` under `ClaudeProfiles\…` | Run the signer with the real profile folders (`USERPROFILE=C:\Users\adrds`, `APPDATA`, `LOCALAPPDATA`, `AZURE_CONFIG_DIR=C:\Users\adrds\.azure`) |
+| Token has under 10 minutes left | az refreshes only in its last ~5 minutes | Fixed in 0.6.84: the signer waits for the refresh |
+| `az` is not recognized | az is not on that shell's `PATH` | `%LOCALAPPDATA%\AzureCLI\bin\az.cmd`; the signer adds it |
+| All of the above ruled out **and** `C:\Users\adrds\.azure` has no token (check file times, never contents) | The sign-in is really gone | Only then ask Adrian, once, with that evidence |
 
 ## Cloud release
 
