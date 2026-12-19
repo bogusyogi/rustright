@@ -1,8 +1,7 @@
 // Package discover synthesizes the gate's step list from a commit's native manifests and an optional .gate.toml.
 //
-// One package serves both the gate (resolveConfig) and gate-standard (check, plan), so the two read the same plan
-// from the same files and cannot disagree on it. It only reads text it is given: it never starts cargo, rustc, go,
-// node, pnpm or swift (OD-03).
+// One package serves both the gate (resolveConfig) and gate-standard (check, plan), so the two read the same plan from the same files and cannot disagree on it. It only
+// reads text it is given: it never starts cargo, rustc, go, node, pnpm or swift (OD-03).
 package discover
 
 import (
@@ -89,9 +88,8 @@ type finder struct {
 	names map[string][]string // a crate's named files (named), once
 }
 
-// Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON.
-// A commit with neither .gate.toml nor a native manifest is not found: there is nothing to run. gate.json is retired
-// and is refused by the callers.
+// Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
+// is not found: there is nothing to run. gate.json is retired and is refused by the callers.
 func Discover(files map[string]bool, read func(rel string) string) (planJSON, source string, found bool, err error) {
 	hasTOML := files[".gate.toml"]
 	source = "native-manifests"

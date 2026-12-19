@@ -263,6 +263,16 @@ func TestStandardRepositoryRules(t *testing.T) {
 		{"an app .gate.toml that builds release journeys", "[R5]", func(r *testRepo) {
 			r.add(".gate.toml", "extra_build = [\n  { systems = [\"macos\"], cmd = \"node ../node_modules/@rightkit/release/cli/right-release.mjs journeys-build --id J-017\", outputs = [\"journeys/J-017\"] },\n]\n")
 		}},
+		{"an app .gate.toml that declares a [[workspace.app.package]] table", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "[[workspace.app.package]]\ncmd = \"pnpm --dir ../.. run gate-package-win\"\n")
+		}},
+		{"an app .gate.toml whose command has a # in quotes before right-release", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "extra_build = [\"echo '#1' && pnpm exec right-release package\"]\n")
+		}},
+		{"an app .gate.toml that only reads right-release.config.mjs", "[]", func(r *testRepo) {
+			r.write("right-release.config.mjs", "export default {}\n")
+			r.add(".gate.toml", "extra_reads = [\"right-release.config.mjs\"]\n[[check]]\nid = \"cfg\"\ncmd = \"node check.mjs\"\nreads = [\"right-release.config.mjs\"]\n")
+		}},
 		{"a .gate.toml comment that mentions right-release", "[]", func(r *testRepo) {
 			r.add(".gate.toml", "# packaging is right-release's, derived by the gate\n")
 		}},

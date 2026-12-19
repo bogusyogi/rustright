@@ -11,11 +11,10 @@ import (
 
 var toolConfigs = []string{"rust-toolchain.toml", "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml"}
 
-// cargoWorkspace fills one crate of the Cargo workspace at ws.Dir: what it compiles (the crate and what it reaches by
-// path, the workspace manifest's [patch] and dependency paths too), what each reads, and its Tauri frontend. Its steps
-// name the crate (-p), so a change to one crate builds and tests it alone. It returns what fmt and the lock check read.
-// fmtReads is what `cargo fmt -p` reads for the crate: its own files and the format and Cargo configuration, not its
-// path dependencies, which their own check formats; pkg is the crate's package name, "" for a crate-less folder.
+// cargoWorkspace fills one crate of the Cargo workspace at ws.Dir: what it compiles (the crate and what it reaches by path, the workspace manifest's [patch] and
+// dependency paths too), what each reads, and its Tauri frontend. Its steps name the crate (-p), so a change to one crate builds and tests it alone. It returns what fmt
+// and the lock check read. fmtReads is what `cargo fmt -p` reads for the crate: its own files and the format and Cargo configuration, not its path dependencies, which
+// their own check formats; pkg is the crate's package name, "" for a crate-less folder.
 func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads, lockReads []string, pkg string, err error) {
 	dir := ws.Dir
 	if !f.files[path.Join(dir, "Cargo.toml")] {
@@ -255,9 +254,8 @@ func (f *finder) named(crate string) []string {
 	return out
 }
 
-// packages is a Cargo workspace's crates as folder and package name: the root's own package, then each member its
-// [workspace] names and does not exclude. Each is its own gate workspace (Adrian, 18 December 2026: "The individual
-// crates should be their own workspace").
+// packages is a Cargo workspace's crates as folder and package name: the root's own package, then each member its [workspace] names and does not exclude. Each is its own
+// gate workspace (Adrian, 18 December 2026: "The individual crates should be their own workspace").
 func (f *finder) packages(dir string) (out [][2]string) {
 	body := tomlText(f.read(path.Join(dir, "Cargo.toml")))
 	if pkg, ok := section(body, "package"); ok {

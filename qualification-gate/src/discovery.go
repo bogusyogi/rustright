@@ -1,8 +1,7 @@
 package main
 
-// The step list a commit holds without a gate.json (OD-03): native manifests and an optional .gate.toml, read by
-// internal/discover, the one reader gate-standard uses too. One `git ls-tree` names the files and one
-// `git cat-file --batch` reads the few that discovery asks for, so a 50-crate repository costs two git processes.
+// The step list a commit holds without a gate.json (OD-03): native manifests and an optional .gate.toml, read by internal/discover, the one reader gate-standard uses
+// too. One `git ls-tree` names the files and one `git cat-file --batch` reads the few that discovery asks for, so a 50-crate repository costs two git processes.
 
 import (
 	"bufio"

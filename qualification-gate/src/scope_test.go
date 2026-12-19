@@ -211,7 +211,7 @@ func TestScopeSize(t *testing.T) {
 	// is its own workspace (-p, keyed on the crate and what it reaches), fetched and locked once per Cargo.lock; doc_tests opts library crates into doc tests; steps at a crate-less root read all its crates (8516).
 	// v0.6.6: one fmt check per crate (cargo fmt -p), since cargo fmt --all over a large workspace passes Windows'
 	// command-line limit (os error 206) (8526).
-	// v0.6.7, Adrian 19 December 2026: RightKit's packaging and release journeys build are derived from right-release.config
+	// v0.6.7, Adrian 19 December 2026: RightKit's unsigned app build and release journeys build are derived from right-release.config
 	// and journeys.toml, and R5 refuses an app .gate.toml that writes them, so no app hand-writes RightKit steps (8610).
 	const limit = 8610
 	total := 0
