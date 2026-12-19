@@ -96,6 +96,15 @@ func TestHomeComesFromTheRecordedConfigWhenGateHomeIsUnset(t *testing.T) {
 	if _, out := run("doctor"); !strings.Contains(out, "home "+want+" is writable") || !strings.Contains(out, "config.json") {
 		t.Fatalf("the recorded home was not used: %s", out)
 	}
+	rotated := filepath.Join(root, "RustRight", "release", "current", "bin", filepath.Base(gateBin)) // install.ps1's layout shares RustRight\config.json
+	if err := os.MkdirAll(filepath.Dir(rotated), 0o755); err != nil || os.WriteFile(rotated, raw, 0o755) != nil {
+		t.Fatal("copying the gate to release/current/bin")
+	}
+	c0 := exec.Command(rotated, "doctor")
+	c0.Dir, c0.Env = root, []string{"HOME=" + filepath.Join(root, "user"), "PATH=" + os.Getenv("PATH")}
+	if out, _ := c0.CombinedOutput(); !strings.Contains(string(out), "home "+want+" is writable") {
+		t.Fatalf("the release/current copy did not read RustRight/config.json: %s", out)
+	}
 	c := exec.Command(bin, "doctor")
 	c.Dir, c.Env = root, []string{"GATE_HOME=" + filepath.Join(root, "from-env"), "PATH=" + os.Getenv("PATH")}
 	if out, _ := c.CombinedOutput(); !strings.Contains(string(out), "from-env is writable (GATE_HOME)") {
