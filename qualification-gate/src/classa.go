@@ -110,8 +110,7 @@ func runCheck(src string, item *planItem, logDir string, env Env, deadline float
 	return outcome{code, seconds, timedOut, logPath}
 }
 
-// restoreFiles puts tracked files of a gate-owned copy back as the commit
-// has them.
+// restoreFiles puts tracked files of a gate-owned copy back as the commit has them.
 func restoreFiles(repo, dest, indexFile string, files []string) {
 	env, err := copyEnv(repo, dest, indexFile)
 	if err != nil || len(files) == 0 {
@@ -128,8 +127,7 @@ func setOf(names []string) map[string]bool {
 	return out
 }
 
-// classARun runs every check that is not already satisfied, against the
-// committed files.
+// classARun runs every check that is not already satisfied, against the committed files.
 func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (M, error) {
 	started := time.Now()
 	planned, err := planChecks(repo, sha, cfg)
@@ -177,8 +175,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run"}
 		}
 	} else if len(todo) > 0 {
-		// A setup step may not change the commit's files: the checks would
-		// judge other files under the commit's name.
+		// A setup step may not change the commit's files: the checks would judge other files under the commit's name.
 		outcomes, slots := make([]outcome, len(todo)), make(chan struct{}, budgetNow()) // the checks share the machine's cores
 		var wg sync.WaitGroup
 		for i, item := range todo {

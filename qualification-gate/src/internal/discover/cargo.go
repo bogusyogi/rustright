@@ -156,7 +156,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 }
 
 // RightKit owns packaging and the release journeys build (R5): they are derived from right-release.config and journeys.toml.
-var rightKitSystems = [][2]string{{"mac", "macos"}, {"win", "windows"}}
+var rightKitSystems, rightKitConfigs = [][2]string{{"mac", "macos"}, {"win", "windows"}}, []string{"right-release.config.json", "right-release.config.mjs"}
 
 // above is the nearest folder from dir up to the root holding name and a package.json, with pnpm's --dir to it; "" if none.
 func (f *finder) above(dir string, names ...string) (at, file, flag string) {
@@ -175,18 +175,28 @@ func (f *finder) above(dir string, names ...string) (at, file, flag string) {
 
 // releaseSteps builds the app crate (Tauri, or release_app) unsigned into its "app" output from its right-release.config's folder, installing it unless the setup does.
 func (f *finder) releaseSteps(dir, crate string, setup []any, wanted bool) (steps []any, reads []string) {
-	at, config, flag := f.above(dir, "right-release.config.json", "right-release.config.mjs")
+	at, config, flag := f.above(dir, rightKitConfigs...)
 	if config == "" || !wanted && !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate (a Tauri one, or named by release_app), not another crate of its workspace
 		return nil, nil
 	}
-	install := "pnpm " + flag + "install --frozen-lockfile && "
+	install, deps, web := "pnpm "+flag+"install --frozen-lockfile && ", "", false
 	for _, step := range setup {
-		if s, ok := step.(outStep); ok && s.Cmd == "pnpm "+flag+"install --frozen-lockfile" {
-			install = ""
+		s, _ := step.(outStep)
+		install = either(s.Cmd == "pnpm "+flag+"install --frozen-lockfile", "", install)
+		web = web || s.Cmd == "pnpm "+flag+"exec right-release web-build"
+		if strings.HasSuffix(s.Cmd, " install --frozen-lockfile") && len(s.Outputs) == 1 && path.Base(s.Outputs[0]) == "node_modules" {
+			deps = path.Dir(s.Outputs[0])
 		}
 	}
+	// The setup installed and web-built the app (RK_GATE_* hand-off): build-app's prepare skips both, not rewriting setup's outputs.
+	cfg, win, posix := relative(dir, at), "", ""
+	if web && deps != "" {
+		win = `set RK_GATE_WEB_BUILT=%CD%\` + strings.ReplaceAll(cfg, "/", `\`) + `&& set RK_GATE_DEPS_INSTALLED=%CD%\` + strings.ReplaceAll(deps, "/", `\`) + "&& "
+		posix = `export RK_GATE_WEB_BUILT="$PWD/` + cfg + `" RK_GATE_DEPS_INSTALLED="$PWD/` + deps + `" && `
+	}
 	for _, sys := range rightKitSystems {
-		steps = append(steps, outStep{Cmd: install + "pnpm " + flag + "exec right-release build-app --platform " + sys[0], Systems: []string{sys[1]}, Outputs: []string{"app"}})
+		steps = append(steps, outStep{Cmd: either(sys[1] == "windows", win, posix) + install + "pnpm " + flag + "exec right-release build-app --platform " + sys[0],
+			Systems: []string{sys[1]}, Outputs: []string{"app"}})
 	}
 	return steps, []string{config, path.Join(at, "package.json")}
 }
@@ -399,17 +409,13 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 	if wsYaml := path.Join(fe, "pnpm-workspace.yaml"); f.files[wsYaml] {
 		installReads = append(installReads, wsYaml)
 	}
-	build := "pnpm " + flag + "exec vite build"
-	var pkg struct {
-		Scripts map[string]string `json:"scripts"`
-	}
-	if json.Unmarshal([]byte(f.read(path.Join(fe, "package.json"))), &pkg) == nil {
-		if sb := strings.TrimSpace(pkg.Scripts["build"]); sb != "" &&
-			!strings.Contains(sb, "rightkit-host-gate") &&
-			!strings.Contains(sb, "rightkit-gate") &&
-			!strings.HasPrefix(sb, "gate ") {
-			build = "pnpm " + flag + "run build"
-		}
+	var pkg struct{ Scripts map[string]string }
+	_ = json.Unmarshal([]byte(f.read(path.Join(fe, "package.json"))), &pkg)
+	sb := strings.TrimSpace(pkg.Scripts["build"])
+	build := either(sb != "" && !strings.Contains(sb, "rightkit-host-gate") && !strings.Contains(sb, "rightkit-gate") && !strings.HasPrefix(sb, "gate "),
+		"pnpm "+flag+"run build", "pnpm "+flag+"exec vite build")
+	if at, _, rflag := f.above(dir, rightKitConfigs...); at != "" { // a release app's frontend is right-release web-build's, as build-app's prepare runs it
+		build = "pnpm " + rflag + "exec right-release web-build"
 	}
 	skip := func(name string) bool {
 		switch name {

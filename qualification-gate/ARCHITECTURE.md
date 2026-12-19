@@ -1,4 +1,4 @@
-# How the gate is built (0.6.8)
+# How the gate is built (0.6.9)
 
 The gate is one Go binary with no dependency outside the standard library. Every verb runs in the process that was
 started: there is no resident service, no broker, no queue, no runner process and no compiler stand-in. A run that must

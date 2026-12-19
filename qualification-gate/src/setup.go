@@ -154,8 +154,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 					"made": setupOutputs(cwd, made)}); err != nil {
 					problem = "could not persist setup evidence: " + err.Error()
 				} else {
-					// A rerun with no declared outputs cannot prove that downstream
-					// generated inputs stayed identical.
+					// A rerun with no declared outputs cannot prove that downstream generated inputs stayed identical.
 					upstreamChanged = upstreamChanged || len(outputs) == 0 ||
 						!reflect.DeepEqual(map[string]any(outputs), previous["outputs"])
 					entry["status"] = "pass"

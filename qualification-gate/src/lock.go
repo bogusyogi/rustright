@@ -12,8 +12,7 @@ func lockHeld(path string) bool {
 	return true
 }
 
-// acquireSoon takes a lock, allowing for a client that is holding it for an
-// instant to ask whether anyone else does.
+// acquireSoon takes a lock, allowing for a client that is holding it for an instant to ask whether anyone else does.
 func acquireSoon(lock *OsLock) bool {
 	for attempt := 0; attempt < 10; attempt++ {
 		if lock.acquire() {
