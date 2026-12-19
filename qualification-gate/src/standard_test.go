@@ -256,6 +256,11 @@ func TestStandardRepositoryRules(t *testing.T) {
 		{"an app .gate.toml with extra_package", "[R5]", func(r *testRepo) {
 			r.add(".gate.toml", "extra_package = [\"x\"]\n")
 		}},
+		{"an app on @rightkit/release 0.6.118 that declares a package step", "[]", func(r *testRepo) {
+			r.write("right-release.config.mjs", "export default {}\n")
+			r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.118"}}`+"\n")
+			r.add(".gate.toml", "package = [{ cmd = \"pnpm exec right-release package --platform win\", systems = [\"windows\"] }]\n")
+		}},
 		{"the gate's own repository declaring a package step", "[]", func(r *testRepo) {
 			r.write("qualification-gate/src/main.go", "package main\n")
 			r.add(".gate.toml", "package = [{ cmd = \"pnpm --dir ../.. run gate-package-win\", systems = [\"windows\"] }]\n")
@@ -288,6 +293,10 @@ func TestStandardRepositoryRules(t *testing.T) {
 		}},
 	} {
 		r := stdApp(t)
+		if row.want == "[R5]" { // R5 holds for an app on @rightkit/release 0.6.120 or later, whose config the gate derives from
+			r.write("right-release.config.mjs", "export default {}\n")
+			r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`+"\n")
+		}
 		row.change(r)
 		stdExpect(t, r, row.want, row.when)
 	}

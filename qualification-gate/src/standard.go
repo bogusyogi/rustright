@@ -380,7 +380,11 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		say("W1", "%s names a compiler wrapper or sccache", name)
 	}
 	conf, _ := discover.ParseTOML(read(".gate.toml"))
-	if owned := ownedStep(conf); owned != "" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+	ready := false // R5 holds for an app on @rightkit/release 0.6.120 or later, which derives what it refuses
+	for name := range files {
+		ready = ready || slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
+	}
+	if owned := ownedStep(conf); owned != "" && ready && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
 		say("R5", ".gate.toml names %q: the gate derives the unsigned app build from right-release.config and the journeys build from journeys.toml; an app declares no package step; delete it", owned)
 	}
 	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages are its manifests outside fixture folders and every crate
@@ -414,8 +418,7 @@ func setOfKeys[V any](m map[string]V) map[string]bool {
 	return out
 }
 
-// stdManifest is the package a Cargo.toml in dir names, the committed manifests its paths reach, and whether a
-// path in it leaves the commit's files.
+// stdManifest is the package a Cargo.toml in dir names, the committed manifests its paths reach, and whether a path in it leaves the commit's files.
 func stdManifest(text, dir string, files map[string]bool) (name string, leaves bool, reached []string) {
 	doc, err := discover.ParseTOML(text)
 	if err != nil {
@@ -509,8 +512,7 @@ func standardRow(repo, sha, logPath string) outcome {
 	return outcome{code, time.Since(began).Seconds(), false, logPath}
 }
 
-// cmdStandard is `gate standard [repo]`: the tracked files of the folder as they are now, so a change is checked
-// before it is committed.
+// cmdStandard is `gate standard [repo]`: the tracked files of the folder as they are now, so a change is checked before it is committed.
 func cmdStandard(args []string) int {
 	repo, err := repoFromArgs(args)
 	if err != nil {

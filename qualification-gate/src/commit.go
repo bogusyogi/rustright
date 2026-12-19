@@ -1,5 +1,4 @@
-// Everything the gate asks git: which commit, is the tree clean, the ids of
-// the files a step reads, and moving a gate-owned copy to a commit.
+// Everything the gate asks git: which commit, is the tree clean, the ids of the files a step reads, and moving a gate-owned copy to a commit.
 package main
 
 import (
@@ -357,8 +356,7 @@ func copyIdentity(sha, dest string) string {
 	return ""
 }
 
-// Present a clean Git checkout at the selected commit to build scripts.
-// Its private Git directory borrows objects read-only from the caller.
+// Present a clean Git checkout at the selected commit to build scripts. Its private Git directory borrows objects read-only from the caller.
 func linkGit(repo, sha, dest, indexFile string) {
 	common, err := commonDir(repo)
 	if err != nil {

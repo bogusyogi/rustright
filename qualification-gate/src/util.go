@@ -107,8 +107,7 @@ func readJSONInto(path string, v any) bool {
 		return err
 	}
 	err := settled(read)
-	// On Windows a replacement can briefly look absent. Reopen the name on
-	// every retry, with a short budget for paths that really are missing.
+	// On Windows a replacement can briefly look absent. Reopen the name on every retry, with a short budget for paths that really are missing.
 	for attempt := 0; runtime.GOOS == "windows" && attempt < 8; attempt++ {
 		if err == nil && json.Valid(b) || err != nil && !os.IsNotExist(err) {
 			break

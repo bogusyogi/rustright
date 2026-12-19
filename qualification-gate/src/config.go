@@ -1,5 +1,4 @@
-// G10. Repositories own gate.json. An explicit unsigned <GATE_HOME>/owner/<repo>.json
-// can override it. Report all step-list problems together.
+// G10. Repositories own gate.json. An explicit unsigned <GATE_HOME>/owner/<repo>.json can override it. Report all step-list problems together.
 package main
 
 import (
@@ -217,8 +216,7 @@ func executableOutput(rel string) string {
 	return rel
 }
 
-// thisSystem is false for an item that names its systems ("windows", "macos", "linux") and not this one: it is
-// then left out of the list.
+// thisSystem is false for an item that names its systems ("windows", "macos", "linux") and not this one: it is then left out of the list.
 func thisSystem(systems []string, where string, problems *[]string) bool {
 	here, mine := strings.Replace(runtime.GOOS, "darwin", "macos", 1), systems == nil
 	for _, name := range systems {
@@ -477,12 +475,10 @@ func digestOf(v any) string {
 	return sha256Hex(b)
 }
 
-// digest is one id for a whole step list. A queued job carries it, and the
-// runner refuses the job if the list in force is no longer the same.
+// digest is one id for a whole step list. A queued job carries it, and the runner refuses the job if the list in force is no longer the same.
 func (c *Config) digest() string { return digestOf(c) }
 
-// Every key binds the repository, nearest toolchain file and actual compiler,
-// plus declared versions and environment variables (D11).
+// Every key binds the repository, nearest toolchain file and actual compiler, plus declared versions and environment variables (D11).
 type Context struct {
 	Kind         string      `json:"kind,omitempty"`
 	Fingerprints [][2]string `json:"fingerprints"`
@@ -652,8 +648,7 @@ func (c *Config) contextOfCheck(check *Check) Context {
 	return ctx
 }
 
-// Check the same local Go fingerprint used for the cache key. A different
-// version must fail before either running a check or reusing its pass.
+// Check the same local Go fingerprint used for the cache key. A different version must fail before either running a check or reusing its pass.
 func (c *Config) checkGoPins() error {
 	for i := range c.Checks {
 		check := &c.Checks[i]
@@ -850,8 +845,7 @@ func (c *Config) checkContext(stage2 bool, to string, only []string) error {
 	return c.checkGoPins()
 }
 
-// resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard
-// check is given the row.
+// resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
 func resolveConfig(repo, sha string) (*Config, string, error) {
 	files, blobs, err := commitFiles(repo, sha)
 	if err != nil {

@@ -1,5 +1,4 @@
-// simple-gate orders, caches and reports repository steps and brokers one build per workspace.
-// The same executable is also Stage 1's rustc tripwire.
+// simple-gate orders, caches and reports repository steps and brokers one build per workspace. The same executable is also Stage 1's rustc tripwire.
 package main
 
 import "os"

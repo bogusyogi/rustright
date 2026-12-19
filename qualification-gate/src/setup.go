@@ -83,8 +83,7 @@ func markValid(mark M, key, cwd string, outputs []string) bool {
 	return len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark["outputs"])
 }
 
-// setupKeys is one key per setup step. They go into the keys of the steps
-// that run in the copy, so a changed setup reruns what depends on it.
+// setupKeys is one key per setup step. They go into the keys of the steps that run in the copy, so a changed setup reruns what depends on it.
 func setupKeys(repo, sha string, steps []Step, ownerID string, ctx Context) ([]string, error) {
 	keys := []string{}
 	for _, step := range steps {
