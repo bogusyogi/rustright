@@ -26,8 +26,21 @@ var subdirs = []string{"jobs", "cache", "builds", "artifacts", "logs", "state"}
 
 func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
+// The home is GATE_HOME, else the one in config.json beside the installed bin folder (~/Library/RustRight, %LOCALAPPDATA%\RustRight), else ~/.simple-gate.
+func homeFile() string {
+	exe, _ := os.Executable()
+	return filepath.Join(filepath.Dir(filepath.Dir(exe)), "config.json")
+}
+
+func recordedHome() string {
+	var c struct{ Home string }
+	raw, _ := os.ReadFile(homeFile())
+	_ = json.Unmarshal(raw, &c)
+	return either(filepath.IsAbs(c.Home), c.Home, "")
+}
+
 func home() string {
-	path := os.Getenv("GATE_HOME")
+	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), recordedHome())
 	if path == "" {
 		h, err := os.UserHomeDir()
 		if err != nil {

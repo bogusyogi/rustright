@@ -1,6 +1,5 @@
-// Stage 1 compiles nothing. A check row, a fingerprint or a setup step that reaches rustc or rustdoc through Cargo
-// finds this program there: RUSTC_WRAPPER and RUSTDOC name it, and GATE_TRIPWIRE is set only in Stage 1. A version
-// or capability question is answered by the real tool; anything that compiles is refused. Stage 2 sets an empty RUSTC_WRAPPER and no RUSTDOC.
+// Stage 1 compiles nothing. A check row, a fingerprint or a setup step that reaches rustc or rustdoc through Cargo finds this program there: RUSTC_WRAPPER and RUSTDOC name it, and GATE_TRIPWIRE is
+// set only in Stage 1. A version or capability question is answered by the real tool; anything that compiles is refused. Stage 2 sets an empty RUSTC_WRAPPER and no RUSTDOC.
 package main
 
 import (

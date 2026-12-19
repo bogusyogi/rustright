@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,5 +65,40 @@ func TestStoredSurvivesALaterBuildOfAnotherCommit(t *testing.T) {
 	}
 	if code, out := stored(a); code == 0 || !strings.Contains(out, `"build:1"`) || strings.Contains(out, `"not_stored": []`) {
 		t.Fatalf("a tampered output is still stored: %d %s", code, out)
+	}
+}
+
+// The gate's home is GATE_HOME, else the one recorded in config.json beside the installed bin folder, else ~/.simple-gate
+// (rustright#53): a process with no login profile finds the same store.
+func TestHomeComesFromTheRecordedConfigWhenGateHomeIsUnset(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "RustRight", "bin", filepath.Base(gateBin))
+	raw, err := os.ReadFile(gateBin)
+	if err != nil || os.MkdirAll(filepath.Dir(bin), 0o755) != nil || os.WriteFile(bin, raw, 0o755) != nil {
+		t.Fatalf("copying the gate: %v", err)
+	}
+	run := func(args ...string) (int, string) {
+		c := exec.Command(bin, args...)
+		c.Dir, c.Env = root, []string{"HOME=" + filepath.Join(root, "user"), "USERPROFILE=" + filepath.Join(root, "user"), "PATH=" + os.Getenv("PATH")}
+		out, _ := c.CombinedOutput()
+		return c.ProcessState.ExitCode(), string(out)
+	}
+	if _, out := run("doctor"); !strings.Contains(out, filepath.Join(root, "user", ".simple-gate")) || !strings.Contains(out, "(default)") {
+		t.Fatalf("with nothing recorded the home is the default: %s", out)
+	}
+	if code, _ := run("doctor", "--set-home", "relative/home"); code != 2 || exists(filepath.Join(root, "RustRight", "config.json")) {
+		t.Fatalf("a relative home was recorded (exit %d)", code)
+	}
+	want := filepath.Join(root, "recorded-home")
+	if code, out := run("doctor", "--set-home", want); code != 0 {
+		t.Fatalf("--set-home: %d %s", code, out)
+	}
+	if _, out := run("doctor"); !strings.Contains(out, "home "+want+" is writable") || !strings.Contains(out, "config.json") {
+		t.Fatalf("the recorded home was not used: %s", out)
+	}
+	c := exec.Command(bin, "doctor")
+	c.Dir, c.Env = root, []string{"GATE_HOME=" + filepath.Join(root, "from-env"), "PATH=" + os.Getenv("PATH")}
+	if out, _ := c.CombinedOutput(); !strings.Contains(string(out), "from-env is writable (GATE_HOME)") {
+		t.Fatalf("GATE_HOME did not win: %s", out)
 	}
 }

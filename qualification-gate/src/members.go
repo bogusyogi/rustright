@@ -1,6 +1,5 @@
-// The member registry: which checkout each local Cargo package in the machine's one build folder is built from. Cargo gives two packages of one name the same units
-// there, so a name that moves to another checkout has its units taken out once, under the compile lane, before the new checkout compiles. Stage 1 reads the manifests
-// from the commit, as text; no cargo runs to find the members, and none runs under the lane to ask for them.
+// The member registry: which checkout each local Cargo package in the machine's one build folder is built from. Cargo gives two packages of one name the same units there, so a name that moves to another checkout has its units
+// taken out once, under the compile lane, before the new checkout compiles. Stage 1 reads the manifests from the commit, as text; no cargo runs to find the members, and none runs under the lane to ask for them.
 package main
 
 import (

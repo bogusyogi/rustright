@@ -11,9 +11,8 @@ import (
 	"time"
 )
 
-// Stage 2 builds the test executables and Stage 3 runs them. A plain `cargo test … --no-run` build step is asked for Cargo's JSON messages; the test executables they
-// name are kept beside the build, with each package's folder, name and version, and a test step of the same package selection runs them directly: no Cargo, no compiler.
-// The doctests run in Stage 2, once the build has passed, because rustdoc compiles.
+// Stage 2 builds the test executables and Stage 3 runs them. A plain `cargo test … --no-run` build step is asked for Cargo's JSON messages; the test executables they name are kept beside the build, with each package's folder,
+// name and version, and a test step of the same package selection runs them directly: no Cargo, no compiler. The doctests run in Stage 2, once the build has passed, because rustdoc compiles.
 
 const messageFormat = "--message-format=json-diagnostic-rendered-ansi"
 

@@ -56,8 +56,7 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
 	return sha256Hex([]byte("tags:" + tags))
 }
 
-// Plan only necessary steps; output content and target-local markers validate reuse. A runner (a build about to run) also needs the
-// shared target and setup to hold the step's build; a reader (`gate stored`) asks only whether this commit's own record and outputs are intact.
+// Plan only necessary steps; a runner also needs the shared target and setup to hold the build, a reader (`gate stored`) only the commit's own record and outputs.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
 	// A step that declares its own reads is keyed on them, not the workspace's
 	// (D11): a file only one step reads reruns only that step.
