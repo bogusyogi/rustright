@@ -101,9 +101,12 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	if err != nil {
 		return nil, nil, "", err
 	}
-	reads = collapse(append(append(reads, more...), over.extraReads...))
-	ws.Reads, ws.OnePass = reads, over.onePass
 	harness := strings.HasSuffix(ws.ID, "-e2e") || strings.HasSuffix(crate, "e2e") || strings.HasSuffix(crate, "qa/steps")
+	pack, packReads := f.releaseSteps(dir, crate, setup)
+	journeySetup, journeys, journeyReads := f.journeySteps(dir, crate)
+	setup = append(setup, journeySetup...)
+	reads = collapse(append(append(append(append(reads, more...), packReads...), journeyReads...), over.extraReads...))
+	ws.Reads, ws.OnePass = reads, over.onePass
 	feat := ""
 	if over.features != "" {
 		feat = " --features " + over.features
@@ -131,7 +134,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	if name != "" { // a virtual workspace's folder is no crate: only the steps .gate.toml names run there
 		sel := " -p " + name + feat
 		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
-		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), wrap("cargo build"+sel+" --locked --release")
+		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(wrap("cargo build"+sel+" --locked --release"), journeys...)
 		if over.onePass {
 			b = wrap(noRunCmd)
 		}
@@ -143,11 +146,87 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		}
 	}
 	ws.Setup, ws.B, ws.Build = stage(over, "setup", setup), stage(over, "b", b), stage(over, "build", build)
-	ws.Package, ws.Tests = stage(over, "package", nil), stage(over, "tests", tests)
+	ws.Package, ws.Tests = stage(over, "package", pack), stage(over, "tests", tests)
 	if len(ws.Setup) == 0 {
 		ws.Setup = nil
 	}
 	return fmtReads, collapse(lock), name, nil
+}
+
+// RightKit owns packaging and the release journeys build (R5): they are derived from right-release.config and journeys.toml.
+var rightKitSystems = [][2]string{{"mac", "macos"}, {"win", "windows"}}
+
+// above is the nearest folder from dir up to the root holding name and a package.json, with pnpm's --dir to it; "" if none.
+func (f *finder) above(dir string, names ...string) (at, file, flag string) {
+	for d := dir; ; d = path.Dir(d) {
+		for _, name := range names {
+			if f.files[path.Join(d, name)] && f.files[path.Join(d, "package.json")] {
+				rel := relative(dir, d)
+				return d, path.Join(d, name), either(rel == ".", "", "--dir "+rel+" ")
+			}
+		}
+		if d == "." || d == "/" {
+			return "", "", ""
+		}
+	}
+}
+
+// releaseSteps packages the Tauri app crate from its right-release.config's folder, installing it unless the setup does.
+func (f *finder) releaseSteps(dir, crate string, setup []any) (steps []any, reads []string) {
+	at, config, flag := f.above(dir, "right-release.config.json", "right-release.config.mjs")
+	if config == "" || !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate, not another crate of its workspace
+		return nil, nil
+	}
+	install := "pnpm " + flag + "install --frozen-lockfile && "
+	for _, step := range setup {
+		if s, ok := step.(outStep); ok && s.Cmd == "pnpm "+flag+"install --frozen-lockfile" {
+			install = ""
+		}
+	}
+	for _, sys := range rightKitSystems {
+		steps = append(steps, outStep{Cmd: install + "pnpm " + flag + "exec right-release package --platform " + sys[0], Systems: []string{sys[1]}})
+	}
+	return steps, []string{config, path.Join(at, "package.json")}
+}
+
+// journeySteps builds each system's release-critical journeys into the outputs (journeys/<id>) of the crate their adapters
+// build (--manifest-path, else the manifest's folder), where right-release qa reads them back.
+func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []string) {
+	at, manifest, flag := f.above(dir, "journeys.toml")
+	doc, err := parseTOML(f.read(manifest))
+	critical, list, adapters := map[any]bool{}, []any(nil), map[any]string{}
+	if manifest != "" && err == nil {
+		list, _ = doc["journey"].([]any)
+		all, _ := doc["adapter"].([]any)
+		for _, item := range all {
+			a, _ := item.(map[string]any)
+			argv, _ := a["build"].([]any)
+			adapters[a["name"]] = at
+			for i := 0; i+1 < len(argv); i++ {
+				if argv[i] == "--manifest-path" {
+					adapters[a["name"]] = path.Dir(path.Join(at, fmt.Sprint(argv[i+1])))
+				}
+			}
+		}
+	}
+	for _, item := range list {
+		if j, ok := item.(map[string]any); ok && j["release_critical"] == true && adapters[j["adapter"]] == crate {
+			systems, _ := j["platforms"].([]any)
+			for _, system := range systems {
+				critical[system] = true
+			}
+		}
+	}
+	for _, sys := range rightKitSystems {
+		if critical[sys[1]] {
+			build = append(build, outStep{Cmd: "pnpm " + flag + "exec right-release journeys-build --platform " + sys[0], Systems: []string{sys[1]}, Outputs: []string{"journeys"}})
+		}
+	}
+	if lock := path.Join(at, "pnpm-lock.yaml"); len(build) > 0 && f.files[lock] {
+		setup = []any{outStep{Cmd: "pnpm " + flag + "install --frozen-lockfile", Reads: []string{path.Join(at, "package.json"), lock},
+			Outputs: []string{path.Join(relative(dir, at), "node_modules")}}}
+	}
+	return setup, build, either(len(build) > 0, []string{manifest}, nil)
 }
 
 // named is what a crate's sources and build script name beyond it, scanned once for all the crates that reach it.
