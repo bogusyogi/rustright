@@ -441,9 +441,8 @@ func ciExit(conclusion string) int {
 	return exitUsage
 }
 
-// dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub
-// says it is completed. A transient fault of gh is never held against the commit: nothing is kept that a second try
-// would find in its way. It writes ci.json, and exits 0 for a success, 1 for a failure, 2 for any other end.
+// dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub says it is completed. A transient fault of gh is never held
+// against the commit: nothing is kept that a second try would find in its way. It writes ci.json, and exits 0 for a success, 1 for a failure, 2 for any other end.
 func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	stop := func(format string, a ...any) (int, M) {
 		return exitUsage, M{"status": "refused", "error": fmt.Sprintf(format, a...)}

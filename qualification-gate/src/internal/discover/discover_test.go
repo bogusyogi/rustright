@@ -740,3 +740,34 @@ func TestRightKitPackageInstallsAFolderTheSetupDoesNot(t *testing.T) {
 		t.Errorf("build-app = %v", got)
 	}
 }
+
+func TestRightKitReleaseAppNamesANonTauriAppCrate(t *testing.T) {
+	files := []string{"package.json", "{}\n", "right-release.config.mjs", "export default {}\n", "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n",
+		"crates/hub/src/main.rs", "fn main() {}\n"}
+	id := cargoID("crates/hub")
+	doc, _, _ := run(t, kv(append(files, ".gate.toml", "[workspace."+id+"]\nrelease_app = true\n")...))
+	cmdOf := func(step any) string {
+		if m, ok := step.(map[string]any); ok {
+			return m["cmd"].(string)
+		}
+		return step.(string)
+	}
+	var cmds []string
+	for _, step := range workspace(t, doc, id)["build"].([]any) {
+		cmds = append(cmds, cmdOf(step))
+	}
+	if !slices.Equal(cmds, []string{"pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform mac", "pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform win"}) {
+		t.Errorf("release_app build = %v (the app build compiles the crate, so no plain cargo build)", cmds)
+	}
+	doc, _, _ = run(t, kv(files...))
+	for _, step := range workspace(t, doc, id)["build"].([]any) {
+		if strings.Contains(cmdOf(step), "build-app") {
+			t.Errorf("a crate that is neither Tauri nor release_app derived %v", step)
+		}
+	}
+	set, read := repo(kv(append(files[:2:2], "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n", "crates/hub/src/main.rs", "fn main() {}\n",
+		".gate.toml", "[workspace."+id+"]\nrelease_app = true\n")...))
+	if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), "release_app") {
+		t.Errorf("release_app without right-release.config: %v", err)
+	}
+}

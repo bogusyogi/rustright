@@ -18,12 +18,12 @@ type gateConfig struct {
 }
 
 type wsConf struct {
-	dir, kind, toolchain, features string
-	onePass, tauriClear            bool
-	timeoutS                       int
-	systems, extraReads            []string
-	noAutoSetup                    bool
-	set, extra                     map[string][]any // by stage: what replaces the discovered steps, and what is added to them
+	dir, kind, toolchain, features  string
+	onePass, tauriClear, releaseApp bool
+	timeoutS                        int
+	systems, extraReads             []string
+	noAutoSetup                     bool
+	set, extra                      map[string][]any // by stage: what replaces the discovered steps, and what is added to them
 }
 
 var stageNames = []string{"setup", "b", "build", "package", "tests"}
@@ -210,7 +210,7 @@ func parseGateConfig(src string) (*gateConfig, error) {
 
 func parseWorkspaceConf(r *reader, id string, item map[string]any) *wsConf {
 	at := "[workspace." + id + "]"
-	allowed := []string{"dir", "kind", "toolchain", "features", "one_pass", "clear_tauri_bundle", "timeout_s", "systems", "extra_reads", "no_auto_setup"}
+	allowed := []string{"dir", "kind", "toolchain", "features", "one_pass", "clear_tauri_bundle", "release_app", "timeout_s", "systems", "extra_reads", "no_auto_setup"}
 	for _, name := range stageNames {
 		allowed = append(allowed, name, "extra_"+name)
 	}
@@ -218,7 +218,7 @@ func parseWorkspaceConf(r *reader, id string, item map[string]any) *wsConf {
 	w := &wsConf{set: map[string][]any{}, extra: map[string][]any{}, dir: r.text(item["dir"], at+" dir"), kind: r.text(item["kind"], at+" kind"),
 		toolchain: r.text(item["toolchain"], at+" toolchain"), features: r.text(item["features"], at+" features"),
 		onePass: r.flag(item["one_pass"], at+" one_pass"), tauriClear: r.flag(item["clear_tauri_bundle"], at+" clear_tauri_bundle"),
-		noAutoSetup: r.flag(item["no_auto_setup"], at+" no_auto_setup"), timeoutS: r.seconds(item["timeout_s"], at+" timeout_s"),
+		noAutoSetup: r.flag(item["no_auto_setup"], at+" no_auto_setup"), releaseApp: r.flag(item["release_app"], at+" release_app"), timeoutS: r.seconds(item["timeout_s"], at+" timeout_s"),
 		systems: r.list(item["systems"], at+" systems"), extraReads: r.list(item["extra_reads"], at+" extra_reads")}
 	if w.dir != "" {
 		rawDir := strings.ReplaceAll(w.dir, "\\", "/")
