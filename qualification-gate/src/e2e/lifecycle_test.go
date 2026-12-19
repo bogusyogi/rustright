@@ -98,10 +98,13 @@ func TestLifecycleABuildUnderTheDiskFloorIsRefusedAndRunsNothing(t *testing.T) {
 
 // The standard: the rules the gate keeps for every app, named by id and held at exit 1.
 
-func standardApp(b *envBox) {
+func standardApp(b *envBox, reads ...string) {
 	b.t.Helper()
+	if reads == nil {
+		reads = []string{"Cargo.toml", "Cargo.lock", "src"}
+	}
 	flags := "--workspace --locked --offline --release"
-	b.writeConfig(map[string]any{"workspaces": []map[string]any{{"id": "app", "dir": ".", "reads": []string{"Cargo.toml", "Cargo.lock", "src"},
+	b.writeConfig(map[string]any{"workspaces": []map[string]any{{"id": "app", "dir": ".", "reads": reads,
 		"b":     []string{"cargo clippy " + flags + " --all-targets -- -D warnings", "cargo test " + flags + " --no-run"},
 		"build": []string{"cargo build " + flags},
 		"tests": []string{"cargo test " + flags + " --no-fail-fast --bins --tests"}}}})
@@ -126,12 +129,16 @@ func TestStandardAnAppThatMeetsItIsAdmittedAndEachBrokenRuleIsNamed(t *testing.T
 		"P2 another toolchain": {"P2", func(b *envBox) {
 			b.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.50.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
 		}},
-		"R1 no Cargo.lock":      {"R1", func(b *envBox) { _ = os.Remove(filepath.Join(b.repo, "Cargo.lock")) }},
+		"R1 no Cargo.lock": {"R1", func(b *envBox) { // the config may not read a file the commit lacks, so it stops reading it
+			standardApp(b, "Cargo.toml", "src")
+			_ = os.Remove(filepath.Join(b.repo, "Cargo.lock"))
+		}},
 		"W1 a compiler wrapper": {"W1", func(b *envBox) { b.write(".cargo/config.toml", "[build]\nrustc-wrapper = \"sccache\"\n") }},
 		"P6 compiler flags in a config": {"P6", func(b *envBox) {
 			b.write(".cargo/config.toml", "[build]\nrustflags = [\"-C\", \"target-cpu=native\"]\n")
 		}},
 	} {
+		name, tc := name, tc // go 1.21 shares the loop variables, and newBox runs each subtest in parallel
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
 			standardApp(b)
@@ -143,9 +150,9 @@ func TestStandardAnAppThatMeetsItIsAdmittedAndEachBrokenRuleIsNamed(t *testing.T
 			tc.change(b)
 			b.git("add", "-A")
 			b.git("commit", "-q", "-m", "breaks "+tc.rule)
-			code, out, _ := b.gate("standard")
+			code, out, errOut := b.gate("standard")
 			if code != 1 || !strings.Contains(out, tc.rule+" ") {
-				t.Fatalf("%s: exit %d\n%s", tc.rule, code, out)
+				t.Fatalf("%s: exit %d\n%s%s", tc.rule, code, out, errOut)
 			}
 			if code, _, _ = b.gate("preflight", "--json"); code != 1 {
 				t.Fatalf("preflight admitted a commit that breaks %s: exit %d", tc.rule, code)
