@@ -649,8 +649,8 @@ func TestEachCrateHasItsOwnFormatCheck(t *testing.T) {
 }
 
 // RightKit owns packaging and the release journeys build: discovery derives both from the app's files (R5 refuses them in
-// .gate.toml). Only the Tauri crate packages, not the other crates of its Cargo workspace; only the crate the manifest's
-// adapter builds gets the journeys step, per system with a release-critical journey; another harness gets none.
+// .gate.toml). Only the Tauri crate packages, not the other crates of its Cargo workspace; each crate a release-critical
+// journey's adapter builds gets a journeys step naming just its own ids, per system, so no two workspaces keep one journey.
 func TestRightKitStepsDerived(t *testing.T) {
 	doc, _, _ := run(t, kv(
 		"app/package.json", `{"scripts":{"build":"vite build"}}`,
@@ -659,7 +659,9 @@ func TestRightKitStepsDerived(t *testing.T) {
 		"app/right-release.config.mjs", "export default {};\n",
 		"app/journeys.toml", "[[adapter]]\nname = \"release\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path\", \"qa-e2e/Cargo.toml\", \"--no-run\"]\n\n"+
 			"[[journey]]\nid = \"J-1\"\nplatforms = [\"macos\"]\nadapter = \"release\"\nrelease_critical = true\n\n"+
-			"[[journey]]\nid = \"J-2\"\nplatforms = [\"windows\"]\nadapter = \"release\"\nrelease_critical = false\n",
+			"[[journey]]\nid = \"J-2\"\nplatforms = [\"windows\"]\nadapter = \"release\"\nrelease_critical = false\n\n"+
+			"[[adapter]]\nname = \"steps\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path=qa/steps/Cargo.toml\", \"--no-run\"]\n\n"+
+			"[[journey]]\nid = \"J-3\"\nplatforms = [\"macos\"]\nadapter = \"steps\"\nrelease_critical = true\n",
 		"app/Cargo.toml", "[workspace]\nmembers = [\"src-tauri\", \"core\"]\n",
 		"app/Cargo.lock", "\n",
 		"app/src-tauri/Cargo.toml", named("app_shell"),
@@ -690,11 +692,17 @@ func TestRightKitStepsDerived(t *testing.T) {
 		t.Errorf("only the Tauri crate packages: %v", packages)
 	}
 	wantIn(t, "app reads", strs(workspace(t, doc, "app_shell")["reads"]), "app/right-release.config.mjs")
-	if len(journeys) != 1 {
-		t.Fatalf("only the adapter's crate builds journeys: %v", journeys)
+	if len(journeys) != 2 {
+		t.Fatalf("each adapter's crate builds its own journeys: %v", journeys)
 	}
 	for id, steps := range journeys {
-		if len(steps) != 1 || steps[0]["cmd"] != "pnpm --dir .. exec right-release journeys-build --platform mac" ||
+		if want := "pnpm --dir ../.. exec right-release journeys-build --manifest journeys.toml --id J-3"; strings.HasSuffix(id, "steps") {
+			if len(steps) != 1 || steps[0]["cmd"] != want {
+				t.Errorf("qa/steps journeys = %v, want %q", steps, want)
+			}
+			continue
+		}
+		if len(steps) != 1 || steps[0]["cmd"] != "pnpm --dir .. exec right-release journeys-build --manifest journeys.toml --id J-1" ||
 			!slices.Equal(strs(steps[0]["systems"]), []string{"macos"}) || !slices.Equal(strs(steps[0]["outputs"]), []string{"journeys"}) {
 			t.Errorf("journeys = %v (windows has no release-critical journey, so no step)", steps)
 		}

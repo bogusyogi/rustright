@@ -189,12 +189,12 @@ func (f *finder) releaseSteps(dir, crate string, setup []any) (steps []any, read
 	return steps, []string{config, path.Join(at, "package.json")}
 }
 
-// journeySteps builds each system's release-critical journeys into the outputs (journeys/<id>) of the crate their adapters
-// build (--manifest-path, else the manifest's folder), where right-release qa reads them back.
+// journeySteps builds, per system, the release-critical journeys whose adapter builds this crate (--manifest-path, else the
+// manifest's folder), naming each id, into its outputs (journeys/<id>), where right-release qa reads them back.
 func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []string) {
 	at, manifest, flag := f.above(dir, "journeys.toml")
 	doc, err := parseTOML(f.read(manifest))
-	critical, list, adapters := map[any]bool{}, []any(nil), map[any]string{}
+	critical, list, adapters := map[any]string{}, []any(nil), map[any]string{}
 	if manifest != "" && err == nil {
 		list, _ = doc["journey"].([]any)
 		all, _ := doc["adapter"].([]any)
@@ -202,9 +202,9 @@ func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []st
 			a, _ := item.(map[string]any)
 			argv, _ := a["build"].([]any)
 			adapters[a["name"]] = at
-			for i := 0; i+1 < len(argv); i++ {
-				if argv[i] == "--manifest-path" {
-					adapters[a["name"]] = path.Dir(path.Join(at, fmt.Sprint(argv[i+1])))
+			for i, arg := range argv {
+				if v, ok := strings.CutPrefix(fmt.Sprint(arg), "--manifest-path="); ok || arg == "--manifest-path" && i+1 < len(argv) {
+					adapters[a["name"]] = path.Dir(path.Join(at, either(ok, v, fmt.Sprint(argv[min(i+1, len(argv)-1)]))))
 				}
 			}
 		}
@@ -213,13 +213,13 @@ func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []st
 		if j, ok := item.(map[string]any); ok && j["release_critical"] == true && adapters[j["adapter"]] == crate {
 			systems, _ := j["platforms"].([]any)
 			for _, system := range systems {
-				critical[system] = true
+				critical[system] += " --id " + fmt.Sprint(j["id"])
 			}
 		}
 	}
 	for _, sys := range rightKitSystems {
-		if critical[sys[1]] {
-			build = append(build, outStep{Cmd: "pnpm " + flag + "exec right-release journeys-build --platform " + sys[0], Systems: []string{sys[1]}, Outputs: []string{"journeys"}})
+		if ids := critical[sys[1]]; ids != "" {
+			build = append(build, outStep{Cmd: "pnpm " + flag + "exec right-release journeys-build --manifest journeys.toml" + ids, Systems: []string{sys[1]}, Outputs: []string{"journeys"}})
 		}
 	}
 	if lock := path.Join(at, "pnpm-lock.yaml"); len(build) > 0 && f.files[lock] {
