@@ -29,7 +29,7 @@ A commit's step list is its `.gate.toml` merged with what `internal/discover` fi
 unknown top-level key is refused. Items name `systems` they are for; the rest are left out on other systems.
 
 Every list runs the app standard (`gate standard`) as its first check, in the gate's own process: its rules
-(P1 to P6, R1 to R5, W1, B1, B2) read the whole commit; R5 refuses an app `.gate.toml` that writes RightKit's package or release-journeys steps, which discovery derives from `right-release.config.*` and `journeys.toml`. Steps get only the machine's own environment plus what the list
+(P1 to P6, R1 to R5, W1, B1, B2) read the whole commit; R5 refuses an app `.gate.toml` that writes RightKit's unsigned-app build (`right-release build-app`, output `app`, in the build stage) or release-journeys steps, which discovery derives from `right-release.config.*` and `journeys.toml`. Steps get only the machine's own environment plus what the list
 names under `env`; that value is part of every cache key.
 
 ## The exact commit

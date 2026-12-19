@@ -680,15 +680,21 @@ func TestRightKitStepsDerived(t *testing.T) {
 		m := w.(map[string]any)
 		id := m["id"].(string)
 		if got := strs(m["package"]); got != nil {
-			packages[id] = got
+			t.Errorf("nothing is derived in the package stage: %v", got)
 		}
 		for _, step := range m["build"].([]any) {
+			if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "build-app") {
+				if !slices.Equal(strs(st["outputs"]), []string{"app"}) {
+					t.Errorf("build-app outputs = %v, want [app]", st["outputs"])
+				}
+				packages[id] = append(packages[id], st["cmd"].(string))
+			}
 			if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "journeys-build") {
 				journeys[id] = append(journeys[id], st)
 			}
 		}
 	}
-	if len(packages) != 1 || !slices.Equal(packages["app_shell"], []string{"pnpm exec right-release package --platform mac", "pnpm exec right-release package --platform win"}) {
+	if len(packages) != 1 || !slices.Equal(packages["app_shell"], []string{"pnpm exec right-release build-app --platform mac", "pnpm exec right-release build-app --platform win"}) {
 		t.Errorf("only the Tauri crate packages: %v", packages)
 	}
 	wantIn(t, "app reads", strs(workspace(t, doc, "app_shell")["reads"]), "app/right-release.config.mjs")
@@ -724,7 +730,13 @@ func TestRightKitPackageInstallsAFolderTheSetupDoesNot(t *testing.T) {
 		"crates/hub/src/main.rs", "fn main() {}\n",
 		"crates/hub/tauri.conf.json", `{"build":{"frontendDist":"https://example.invalid"}}`))
 	ws := workspace(t, doc, cargoID("crates/hub"))
-	if got := strs(ws["package"]); len(got) != 2 || got[0] != "pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release package --platform mac" {
-		t.Errorf("package = %v", got)
+	var got []string
+	for _, step := range ws["build"].([]any) {
+		if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "build-app") {
+			got = append(got, st["cmd"].(string))
+		}
+	}
+	if len(got) != 2 || got[0] != "pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform mac" {
+		t.Errorf("build-app = %v", got)
 	}
 }

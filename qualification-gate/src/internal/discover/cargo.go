@@ -102,7 +102,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		return nil, nil, "", err
 	}
 	harness := strings.HasSuffix(ws.ID, "-e2e") || strings.HasSuffix(crate, "e2e") || strings.HasSuffix(crate, "qa/steps")
-	pack, packReads := f.releaseSteps(dir, crate, setup)
+	app, packReads := f.releaseSteps(dir, crate, setup)
 	journeySetup, journeys, journeyReads := f.journeySteps(dir, crate)
 	setup = append(setup, journeySetup...)
 	reads = collapse(append(append(append(append(reads, more...), packReads...), journeyReads...), over.extraReads...))
@@ -134,7 +134,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	if name != "" { // a virtual workspace's folder is no crate: only the steps .gate.toml names run there
 		sel := " -p " + name + feat
 		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
-		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(wrap("cargo build"+sel+" --locked --release"), journeys...)
+		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(append(wrap("cargo build"+sel+" --locked --release"), app...), journeys...)
 		if over.onePass {
 			b = wrap(noRunCmd)
 		}
@@ -146,7 +146,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		}
 	}
 	ws.Setup, ws.B, ws.Build = stage(over, "setup", setup), stage(over, "b", b), stage(over, "build", build)
-	ws.Package, ws.Tests = stage(over, "package", pack), stage(over, "tests", tests)
+	ws.Package, ws.Tests = stage(over, "package", nil), stage(over, "tests", tests)
 	if len(ws.Setup) == 0 {
 		ws.Setup = nil
 	}
@@ -171,7 +171,7 @@ func (f *finder) above(dir string, names ...string) (at, file, flag string) {
 	}
 }
 
-// releaseSteps packages the Tauri app crate from its right-release.config's folder, installing it unless the setup does.
+// releaseSteps builds the Tauri app crate unsigned into its "app" output from its right-release.config's folder, installing it unless the setup does.
 func (f *finder) releaseSteps(dir, crate string, setup []any) (steps []any, reads []string) {
 	at, config, flag := f.above(dir, "right-release.config.json", "right-release.config.mjs")
 	if config == "" || !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate, not another crate of its workspace
@@ -184,7 +184,7 @@ func (f *finder) releaseSteps(dir, crate string, setup []any) (steps []any, read
 		}
 	}
 	for _, sys := range rightKitSystems {
-		steps = append(steps, outStep{Cmd: install + "pnpm " + flag + "exec right-release package --platform " + sys[0], Systems: []string{sys[1]}})
+		steps = append(steps, outStep{Cmd: install + "pnpm " + flag + "exec right-release build-app --platform " + sys[0], Systems: []string{sys[1]}, Outputs: []string{"app"}})
 	}
 	return steps, []string{config, path.Join(at, "package.json")}
 }
