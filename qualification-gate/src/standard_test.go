@@ -34,6 +34,12 @@ tests = ["cargo test --workspace --locked --release"]
 	return r
 }
 
+// add appends text to a file of the folder.
+func (r *testRepo) add(rel, text string) {
+	body, _ := os.ReadFile(filepath.Join(r.dir, filepath.FromSlash(rel)))
+	r.write(rel, string(body)+text)
+}
+
 // stdBroken is the rules the standard names for the commit of what is now in the folder, each once.
 func stdBroken(t *testing.T, r *testRepo) (string, []string) {
 	t.Helper()
@@ -240,6 +246,35 @@ func TestStandardRepositoryRules(t *testing.T) {
 		{"the gate's own repository", "[]", func(r *testRepo) {
 			r.write("qualification-gate/src/main.go", "package main\n")
 			r.write("scripts/sign.sh", "xcrun notarytool submit gate.zip\n")
+		}},
+		{"an app .gate.toml that packages with @rightkit/release", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "package = [\n  { cmd = \"pnpm exec right-release package --config right-release.config.mjs --platform mac\", systems = [\"macos\"] },\n]\n")
+		}},
+		{"an app .gate.toml that declares a package step", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "package = [{ cmd = \"pnpm --dir ../.. run gate-package-win\", systems = [\"windows\"] }]\n")
+		}},
+		{"an app .gate.toml with extra_package", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "extra_package = [\"x\"]\n")
+		}},
+		{"the gate's own repository declaring a package step", "[]", func(r *testRepo) {
+			r.write("qualification-gate/src/main.go", "package main\n")
+			r.add(".gate.toml", "package = [{ cmd = \"pnpm --dir ../.. run gate-package-win\", systems = [\"windows\"] }]\n")
+		}},
+		{"an app .gate.toml that builds release journeys", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "extra_build = [\n  { systems = [\"macos\"], cmd = \"node ../node_modules/@rightkit/release/cli/right-release.mjs journeys-build --id J-017\", outputs = [\"journeys/J-017\"] },\n]\n")
+		}},
+		{"an app .gate.toml that declares a [[workspace.app.package]] table", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "[[workspace.app.package]]\ncmd = \"pnpm --dir ../.. run gate-package-win\"\n")
+		}},
+		{"an app .gate.toml whose command has a # in quotes before right-release", "[R5]", func(r *testRepo) {
+			r.add(".gate.toml", "extra_build = [\"echo '#1' && pnpm exec right-release package\"]\n")
+		}},
+		{"an app .gate.toml that only reads right-release.config.mjs", "[]", func(r *testRepo) {
+			r.write("right-release.config.mjs", "export default {}\n")
+			r.add(".gate.toml", "extra_reads = [\"right-release.config.mjs\"]\n[[check]]\nid = \"cfg\"\ncmd = \"node check.mjs\"\nreads = [\"right-release.config.mjs\"]\n")
+		}},
+		{"a .gate.toml comment that mentions right-release", "[]", func(r *testRepo) {
+			r.add(".gate.toml", "# packaging is right-release's, derived by the gate\n")
 		}},
 		// the declaration rules went with the second program: reads, debug compiles and repeated compiles are not judged
 		{"no reads, a debug compile and cargo check beside clippy", "[]", func(r *testRepo) {

@@ -1,6 +1,5 @@
-// The member registry: which checkout each local Cargo package in the machine's one build folder is built from.
-// Cargo gives two packages of one name the same units there, so a name that moves to another checkout has its
-// units taken out once, under the compile lane, before the new checkout compiles. Stage 1 reads the manifests
+// The member registry: which checkout each local Cargo package in the machine's one build folder is built from. Cargo gives two packages of one name the same units
+// there, so a name that moves to another checkout has its units taken out once, under the compile lane, before the new checkout compiles. Stage 1 reads the manifests
 // from the commit, as text; no cargo runs to find the members, and none runs under the lane to ask for them.
 package main
 
@@ -16,9 +15,8 @@ import (
 
 func membersFile() string { return sharedPath("members.json") }
 
-// packageMembers is the package name of each Cargo.toml the commit has inside the workspace's folder, with the
-// folder it is in, relative to the repository. A name two manifests give is left out: Cargo refuses it in one
-// workspace, and a fixture's copy of a crate would otherwise move the real one back and forth.
+// packageMembers is the package name of each Cargo.toml the commit has inside the workspace's folder, with the folder it is in, relative to the repository. A name two
+// manifests give is left out: Cargo refuses it in one workspace, and a fixture's copy of a crate would otherwise move the real one back and forth.
 func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 	found, twice := map[string]string{}, map[string]bool{}
 	files, _, err := commitFiles(repo, sha)
@@ -50,9 +48,8 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 	return found
 }
 
-// claimMembers records each package as built from this repository's folder. One recorded from another checkout is
-// reassigned: its units leave the build folder first, once, and the record changes only when they have. Run under
-// the compile lane. Gives why it could not, or "".
+// claimMembers records each package as built from this repository's folder. One recorded from another checkout is reassigned: its units leave the build folder first,
+// once, and the record changes only when they have. Run under the compile lane. Gives why it could not, or "".
 func claimMembers(rkey string, members map[string]string) string {
 	known, changed := readJSON(membersFile()), false
 	if known == nil {

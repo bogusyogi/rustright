@@ -40,9 +40,8 @@ var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": c
 func detachFile(id string) string { return p("runs", id+".json") }
 func stepsOf(id string) string    { return p("runs", id+".steps") }
 
-// endOrphans ends the steps a run started that are still going, when the run itself is gone: each step leads a session of
-// its own, so killing the run alone does not end them. A step is ended only if it is still the process that was
-// recorded, by its start time.
+// endOrphans ends the steps a run started that are still going, when the run itself is gone: each step leads a session of its own, so killing the run alone does not end
+// them. A step is ended only if it is still the process that was recorded, by its start time.
 func endOrphans(id string) {
 	for _, line := range splitLines(readText(stepsOf(id))) {
 		pid, start, _ := strings.Cut(line, " ")
@@ -150,9 +149,8 @@ func runDetached(id string) (code int) {
 	return route(stringsOf(rec["args"]))
 }
 
-// runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone
-// with no end on record was killed: it is cancelled, and what its steps left running is ended. ok is false for an id that
-// is no run's.
+// runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
+// cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
 func runStatus(id string) (rec M, ok bool) {
 	if strings.ContainsAny(id, `/\`) || !isFile(detachFile(id)) {
 		return nil, false

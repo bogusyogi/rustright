@@ -71,9 +71,8 @@ func ciStartable(repo, sha string) string {
 	if !ok {
 		return fmt.Sprintf("the CI workflow .github/workflows/%s is not in this commit", wf)
 	}
-	// RightKit's door finds the gate's run by the request id in its name (rightkit docs/CI.md, gate-start-binding.mjs
-	// gateStartRequestId): the run-name must carry inputs.request_id in an expression, a fallback after it allowed
-	// (RightKit's own: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}), never in a comment.
+	// RightKit's door finds the gate's run by the request id in its name (rightkit docs/CI.md, gate-start-binding.mjs gateStartRequestId): the run-name must carry inputs.request_id
+	// in an expression, a fallback after it allowed (RightKit's own: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}), never in a comment.
 	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
 	}

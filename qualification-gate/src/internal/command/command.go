@@ -3,9 +3,8 @@ package command
 
 import "strings"
 
-// Words splits a command run without a shell: words apart by spaces, a
-// word with spaces in "double quotes". Nil for anything a shell would read
-// differently, so that what runs is what the step list says.
+// Words splits a command run without a shell: words apart by spaces, a word with spaces in "double quotes". Nil for anything a shell would read differently, so that what
+// runs is what the step list says.
 func Words(cmd string) []string {
 	if strings.ContainsAny(cmd, "|&;<>()$`%^!*?'\n\r\t") || strings.Count(cmd, `"`)%2 != 0 {
 		return nil

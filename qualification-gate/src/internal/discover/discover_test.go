@@ -647,3 +647,127 @@ func TestEachCrateHasItsOwnFormatCheck(t *testing.T) {
 	}
 	wantIn(t, "lock-root reads", strs(checkOf(t, doc, "lock-root")["reads"]), "app/Cargo.toml", "core/Cargo.toml", "crates/log/Cargo.toml")
 }
+
+// RightKit owns packaging and the release journeys build: discovery derives both from the app's files (R5 refuses them in
+// .gate.toml). Only the Tauri crate packages, not the other crates of its Cargo workspace; each crate a release-critical
+// journey's adapter builds gets a journeys step naming just its own ids, per system, so no two workspaces keep one journey.
+func TestRightKitStepsDerived(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"app/package.json", `{"scripts":{"build":"vite build"}}`,
+		"app/pnpm-lock.yaml", "lock\n",
+		"app/index.html", "<p>\n",
+		"app/right-release.config.mjs", "export default {};\n",
+		"app/journeys.toml", "[[adapter]]\nname = \"release\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path\", \"qa-e2e/Cargo.toml\", \"--no-run\"]\n\n"+
+			"[[journey]]\nid = \"J-1\"\nplatforms = [\"macos\"]\nadapter = \"release\"\nrelease_critical = true\n\n"+
+			"[[journey]]\nid = \"J-2\"\nplatforms = [\"windows\"]\nadapter = \"release\"\nrelease_critical = false\n\n"+
+			"[[adapter]]\nname = \"steps\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path=qa/steps/Cargo.toml\", \"--no-run\"]\n\n"+
+			"[[journey]]\nid = \"J-3\"\nplatforms = [\"macos\"]\nadapter = \"steps\"\nrelease_critical = true\n",
+		"app/Cargo.toml", "[workspace]\nmembers = [\"src-tauri\", \"core\"]\n",
+		"app/Cargo.lock", "\n",
+		"app/src-tauri/Cargo.toml", named("app_shell"),
+		"app/src-tauri/src/main.rs", "fn main() {}\n",
+		"app/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
+		"app/core/Cargo.toml", named("app_core"),
+		"app/core/src/lib.rs", "\n",
+		"app/qa-e2e/Cargo.toml", "[package]\nname = \"app-qa-e2e\"\nversion = \"0.1.0\"\n\n[workspace]\n",
+		"app/qa-e2e/Cargo.lock", "\n",
+		"app/qa-e2e/tests/release.rs", "\n",
+		"app/qa/steps/Cargo.toml", "[package]\nname = \"steps\"\nversion = \"0.1.0\"\n\n[workspace]\n",
+		"app/qa/steps/Cargo.lock", "\n",
+		"app/qa/steps/src/lib.rs", "\n"))
+	packages, journeys := map[string][]string{}, map[string][]map[string]any{}
+	for _, w := range doc["workspaces"].([]any) {
+		m := w.(map[string]any)
+		id := m["id"].(string)
+		if got := strs(m["package"]); got != nil {
+			t.Errorf("nothing is derived in the package stage: %v", got)
+		}
+		for _, step := range m["build"].([]any) {
+			if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "build-app") {
+				if !slices.Equal(strs(st["outputs"]), []string{"app"}) {
+					t.Errorf("build-app outputs = %v, want [app]", st["outputs"])
+				}
+				packages[id] = append(packages[id], st["cmd"].(string))
+			}
+			if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "journeys-build") {
+				journeys[id] = append(journeys[id], st)
+			}
+		}
+	}
+	if len(packages) != 1 || !slices.Equal(packages["app_shell"], []string{"pnpm exec right-release build-app --platform mac", "pnpm exec right-release build-app --platform win"}) {
+		t.Errorf("only the Tauri crate packages: %v", packages)
+	}
+	wantIn(t, "app reads", strs(workspace(t, doc, "app_shell")["reads"]), "app/right-release.config.mjs")
+	if len(journeys) != 2 {
+		t.Fatalf("each adapter's crate builds its own journeys: %v", journeys)
+	}
+	for id, steps := range journeys {
+		if want := "pnpm --dir ../.. exec right-release journeys-build --manifest journeys.toml --id J-3"; strings.HasSuffix(id, "steps") {
+			if len(steps) != 1 || steps[0]["cmd"] != want {
+				t.Errorf("qa/steps journeys = %v, want %q", steps, want)
+			}
+			continue
+		}
+		if len(steps) != 1 || steps[0]["cmd"] != "pnpm --dir .. exec right-release journeys-build --manifest journeys.toml --id J-1" ||
+			!slices.Equal(strs(steps[0]["systems"]), []string{"macos"}) || !slices.Equal(strs(steps[0]["outputs"]), []string{"journeys"}) {
+			t.Errorf("journeys = %v (windows has no release-critical journey, so no step)", steps)
+		}
+		e2e := workspace(t, doc, id)
+		if e2e["dir"] != "app/qa-e2e" || !slices.Contains(strs(e2e["setup"]), "pnpm --dir .. install --frozen-lockfile") {
+			t.Errorf("journeys workspace %s: dir %v, setup %v", id, e2e["dir"], strs(e2e["setup"]))
+		}
+		wantIn(t, "e2e reads", strs(e2e["reads"]), "app/journeys.toml")
+	}
+}
+
+func TestRightKitPackageInstallsAFolderTheSetupDoesNot(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"package.json", "{}\n",
+		"pnpm-lock.yaml", "lock\n",
+		"right-release.config.json", "{}\n",
+		"crates/hub/Cargo.toml", pkg,
+		"crates/hub/Cargo.lock", "\n",
+		"crates/hub/src/main.rs", "fn main() {}\n",
+		"crates/hub/tauri.conf.json", `{"build":{"frontendDist":"https://example.invalid"}}`))
+	ws := workspace(t, doc, cargoID("crates/hub"))
+	var got []string
+	for _, step := range ws["build"].([]any) {
+		if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "build-app") {
+			got = append(got, st["cmd"].(string))
+		}
+	}
+	if len(got) != 2 || got[0] != "pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform mac" {
+		t.Errorf("build-app = %v", got)
+	}
+}
+
+func TestRightKitReleaseAppNamesANonTauriAppCrate(t *testing.T) {
+	files := []string{"package.json", "{}\n", "right-release.config.mjs", "export default {}\n", "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n",
+		"crates/hub/src/main.rs", "fn main() {}\n"}
+	id := cargoID("crates/hub")
+	doc, _, _ := run(t, kv(append(files, ".gate.toml", "[workspace."+id+"]\nrelease_app = true\n")...))
+	cmdOf := func(step any) string {
+		if m, ok := step.(map[string]any); ok {
+			return m["cmd"].(string)
+		}
+		return step.(string)
+	}
+	var cmds []string
+	for _, step := range workspace(t, doc, id)["build"].([]any) {
+		cmds = append(cmds, cmdOf(step))
+	}
+	if !slices.Equal(cmds, []string{"pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform mac", "pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform win"}) {
+		t.Errorf("release_app build = %v (the app build compiles the crate, so no plain cargo build)", cmds)
+	}
+	doc, _, _ = run(t, kv(files...))
+	for _, step := range workspace(t, doc, id)["build"].([]any) {
+		if strings.Contains(cmdOf(step), "build-app") {
+			t.Errorf("a crate that is neither Tauri nor release_app derived %v", step)
+		}
+	}
+	set, read := repo(kv(append(files[:2:2], "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n", "crates/hub/src/main.rs", "fn main() {}\n",
+		".gate.toml", "[workspace."+id+"]\nrelease_app = true\n")...))
+	if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), "release_app") {
+		t.Errorf("release_app without right-release.config: %v", err)
+	}
+}

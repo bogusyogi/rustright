@@ -39,9 +39,8 @@ func gitEnv(extra map[string]string) []string {
 	return env
 }
 
-// fixedAnswers holds, for this process, what git answered to questions whose answer cannot change: where a
-// repository keeps its git files, and what a commit named by its full id holds. Each question was a process of
-// its own, about 50 ms on Windows, and one request asked dozens of them.
+// fixedAnswers holds, for this process, what git answered to questions whose answer cannot change: where a repository keeps its git files, and what a commit named by its
+// full id holds. Each question was a process of its own, about 50 ms on Windows, and one request asked dozens of them.
 var fixedAnswers sync.Map
 
 func fixed(env map[string]string, stdin string, args []string) bool {
@@ -167,9 +166,8 @@ func cleanOrDot(path string) string {
 	return "."
 }
 
-// objectIDs is git's id for each path at that commit: a blob id for a file,
-// a tree id for a folder. A path that does not exist gets "absent", so
-// adding the file later changes the answer.
+// objectIDs is git's id for each path at that commit: a blob id for a file, a tree id for a folder. A path that does not exist gets "absent", so adding the file later
+// changes the answer.
 func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -320,9 +318,8 @@ func sameAsCommitted(path string, entry [3]string) bool {
 	return hex.EncodeToString(h.Sum(nil)) == entry[1]
 }
 
-// Restore a gate-owned copy from the repository objects and private index.
-// Preserve unchanged timestamps for Cargo reuse. On commit changes, remove
-// untracked files except the retained setup products listed in keep.
+// Restore a gate-owned copy from the repository objects and private index. Preserve unchanged timestamps for Cargo reuse. On commit changes, remove untracked files
+// except the retained setup products listed in keep.
 func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []string, known bool, err error) {
 	if err = os.MkdirAll(dest, 0o755); err != nil {
 		return nil, false, err
@@ -349,9 +346,8 @@ func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []str
 	return rewritten, known, nil
 }
 
-// copyIdentity returns "" when a gate-owned copy still says it is the
-// commit: its git folder is there and its HEAD is the commit. A step that
-// moves HEAD, even to a commit with the same files, has left the commit.
+// copyIdentity returns "" when a gate-owned copy still says it is the commit: its git folder is there and its HEAD is the commit. A step that moves HEAD, even to a
+// commit with the same files, has left the commit.
 func copyIdentity(sha, dest string) string {
 	gitDir := filepath.Join(dest, ".git")
 	if !isDir(gitDir) {

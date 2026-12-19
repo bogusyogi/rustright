@@ -288,9 +288,8 @@ func truthy(v any) bool {
 	return true
 }
 
-// A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's
-// /var, a link to /private/var, and a Windows short name, a compile into a folder not yet made was taken for one
-// outside the gate's target folder).
+// A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's /var, a link to /private/var, and a Windows short name, a
+// compile into a folder not yet made was taken for one outside the gate's target folder).
 func realPath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved

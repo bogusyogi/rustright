@@ -13,7 +13,7 @@ import (
 
 func TestCLIVersionAndHelp(t *testing.T) {
 	b := newBox(t)
-	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.5") {
+	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.7") {
 		t.Fatalf("version: %d %s", code, out)
 	}
 	code, out, _ := b.gate("help")
@@ -53,7 +53,7 @@ func TestCLIDoctorNamesTheGateAndTheHomeNeedsNoService(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "one", "cmd": stepCmd("pass")}}})
 	b.commit("a repository")
 	code, out, errOut := b.gate("doctor")
-	if code != 0 || !strings.Contains(out, "0.6.5") {
+	if code != 0 || !strings.Contains(out, "0.6.7") {
 		t.Fatalf("gate doctor: %d %s %s", code, out, errOut)
 	}
 	if exists(filepath.Join(b.home, "state", "gate.alive")) {
@@ -299,6 +299,7 @@ func TestGateBuildToPackage(t *testing.T) {
 	b.write("Cargo.toml", "[package]\nname = \"pkg_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	b.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	b.write(".gitignore", "target/\n")
+	b.write("qualification-gate/src/main.go", "package main\n") // R5: only RightKit and the gate itself declare package steps
 	cargoIn(b, b.repo, "generate-lockfile", "--offline")
 	b.write(".gate.toml", "[workspace.root]\n"+
 		"package = [\n  { cmd = '"+stepCmd("made", "pkg.txt", "packed")+"', outputs = [\"pkg.txt\"] },\n  '"+stepCmd("check", b.ledger, "packaged")+"',\n]\n")

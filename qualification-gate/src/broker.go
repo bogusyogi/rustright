@@ -532,7 +532,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				continue
 			}
-			if step.Class == "package" { // an earlier archive must not stand in for one this step fails to write
+			if step.Class == "package" || step.Class == "build" && len(step.Outputs) > 0 { // an earlier archive must not stand in for one this step fails to write
 				if err := clearOutputs(target, step.Outputs); err != nil {
 					entry["status"], entry["reason"], failed = "fail", err.Error(), true
 					report = append(report, entry)

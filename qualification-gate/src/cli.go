@@ -15,7 +15,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.6"
+var version = "0.6.7"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -453,9 +453,8 @@ func cmdStored(args []string) int {
 	return code
 }
 
-// testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has
-// an outcome that passed, for this tree and the build.json beside it. A test that failed, is pending or cancelled,
-// or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
+// testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
+// build.json beside it. A test that failed, is pending or cancelled, or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
 func testsStatus(rkey, sha, tree string, required map[string]bool) string {
 	doc := readJSON(resultFile(rkey, sha, "test"))
 	if str(doc, "commit") != sha || str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, sha, "build") {
@@ -480,9 +479,8 @@ func repoFromArgs(pos []string) (string, error) {
 	return toplevel(abs)
 }
 
-// inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for
-// the same commit. It reads the commit only: no service and no gate home. The standard check, which the gate runs
-// in-process, is listed with an empty cmd.
+// inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for the same commit. It reads the commit only: no service
+// and no gate home. The standard check, which the gate runs in-process, is listed with an empty cmd.
 func inspectSteps(a *parsed) int {
 	repo, err := repoFromArgs(a.pos)
 	if err != nil {

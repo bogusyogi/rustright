@@ -97,9 +97,8 @@ type Workspace struct {
 	Reads    []string `json:"reads"`
 	TimeoutS int      `json:"timeout_s"`
 	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
-	// Kind "node" grants no Rust or native compilation and inherits no Rust toolchain or Cargo identity.
-	// An omitted kind or "cargo" remains compile-capable, including scripts that invoke Cargo indirectly.
-	// Go uses a pinned offline module, optional executable build and direct QA.
+	// Kind "node" grants no Rust or native compilation and inherits no Rust toolchain or Cargo identity. An omitted kind or "cargo" remains compile-capable, including
+	// scripts that invoke Cargo indirectly. Go uses a pinned offline module, optional executable build and direct QA.
 	Kind      string `json:"kind,omitempty"`
 	Toolchain string `json:"toolchain,omitempty"`
 	// Staged, verified host products consumed by Go QA.
@@ -291,9 +290,8 @@ func timeout(n, def int, where string, problems *[]string) int {
 	return n
 }
 
-// steps checks a list of steps and keeps those of this system. A setup step's outputs are from its workspace's
-// folder and may be above it (a Tauri app's frontend sits above src-tauri); a workspace's parse holds them inside
-// the repository.
+// steps checks a list of steps and keeps those of this system. A setup step's outputs are from its workspace's folder and may be above it (a Tauri app's frontend sits
+// above src-tauri); a workspace's parse holds them inside the repository.
 func steps(list []Step, where, dir string, problems *[]string) []Step {
 	out := []Step{}
 	setup, readsAll := strings.HasSuffix(where, ".setup"), strings.HasSuffix(where, "setup")

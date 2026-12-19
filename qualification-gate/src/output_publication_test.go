@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,20 @@ func TestOutputDigestWriteFailureRestoresPreviousArtifacts(t *testing.T) {
 	}
 	if got, err := os.ReadFile(p("artifacts", step.Key, "app")); err != nil || string(got) != "old" {
 		t.Fatalf("the digest write failure did not restore the prior bytes: %q, %v", got, err)
+	}
+}
+
+func TestClearedOutputLeavesNothingStaleToStore(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "app"), 0o755); err != nil || os.WriteFile(filepath.Join(target, "app", "old"), []byte("x"), 0o644) != nil {
+		t.Fatal("setup")
+	}
+	step := planStep{Key: "stale-app", Outputs: []string{"app"}}
+	if err := clearOutputs(target, step.Outputs); err != nil {
+		t.Fatal(err)
+	}
+	if problem := copyOutputs(target, step); !strings.Contains(problem, "missing") || outputsStored(step.Key, step.Outputs) {
+		t.Fatalf("a step that wrote no app stored one: %q", problem)
 	}
 }

@@ -1,4 +1,4 @@
-# How the gate is built (0.6.5)
+# How the gate is built (0.6.7)
 
 The gate is one Go binary with no dependency outside the standard library. Every verb runs in the process that was
 started: there is no resident service, no broker, no queue, no runner process and no compiler stand-in. A run that must
@@ -29,7 +29,7 @@ A commit's step list is its `.gate.toml` merged with what `internal/discover` fi
 unknown top-level key is refused. Items name `systems` they are for; the rest are left out on other systems.
 
 Every list runs the app standard (`gate standard`) as its first check, in the gate's own process: its rules
-(P1 to P6, R1 to R4, W1, B1, B2) read the whole commit. Steps get only the machine's own environment plus what the list
+(P1 to P6, R1 to R5, W1, B1, B2) read the whole commit; R5 reads the parsed `.gate.toml` and refuses a `package` or `extra_package` key (an app declares no package step) and any command that runs `right-release` or `journeys-build` (file lists such as `reads` are not commands); it refuses an app that writes RightKit's unsigned-app build (`right-release build-app`, output `app`, in the build stage) or release-journeys steps, which discovery derives from `right-release.config.*` and `journeys.toml`. Steps get only the machine's own environment plus what the list
 names under `env`; that value is part of every cache key.
 
 ## The exact commit

@@ -52,9 +52,8 @@ func started(pid int) int64 {
 	return 0
 }
 
-// An alternate shell may create its own session. On cancellation, observe
-// current descendants before the live step leader loses its children. Read
-// only numeric identities and system start times, never command strings.
+// An alternate shell may create its own session. On cancellation, observe current descendants before the live step leader loses its children. Read only numeric
+// identities and system start times, never command strings.
 func detached(root int) map[int]string {
 	ps := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,lstart=")
 	ps.Env = []string{"LC_ALL=C"}

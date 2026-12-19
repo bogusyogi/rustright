@@ -11,9 +11,8 @@ import (
 	"time"
 )
 
-// Stage 2 builds the test executables and Stage 3 runs them. A plain `cargo test … --no-run` build step is asked for
-// Cargo's JSON messages; the test executables they name are kept beside the build, with each package's folder, name
-// and version, and a test step of the same package selection runs them directly: no Cargo, no compiler.
+// Stage 2 builds the test executables and Stage 3 runs them. A plain `cargo test … --no-run` build step is asked for Cargo's JSON messages; the test executables they
+// name are kept beside the build, with each package's folder, name and version, and a test step of the same package selection runs them directly: no Cargo, no compiler.
 // The doctests run in Stage 2, once the build has passed, because rustdoc compiles.
 
 const messageFormat = "--message-format=json-diagnostic-rendered-ansi"
@@ -271,9 +270,8 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	return ""
 }
 
-// runTestExes runs a test step as Stage 3: each executable its `cargo test` would run, with the package's folder as
-// the working directory and Cargo's variables set, and neither Cargo nor rustc on PATH. handled is false when no
-// build step of the same selection kept its executables, and the step then runs as written.
+// runTestExes runs a test step as Stage 3: each executable its `cargo test` would run, with the package's folder as the working directory and Cargo's variables set, and
+// neither Cargo nor rustc on PATH. handled is false when no build step of the same selection kept its executables, and the step then runs as written.
 func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64) (code int, seconds float64, timedOut, handled bool) {
 	c, ok := parseCargoTest(cmd)
 	if !ok || c.noRun {

@@ -33,7 +33,9 @@ var (
 	stdWrites    = regexp.MustCompile(`\bfs::(?:write|copy|create_dir_all|rename)\b|\bFile::create\b|\bOpenOptions\b`)
 	stdTarget    = regexp.MustCompile(`\btarget[/\\]+release\b`)
 	// R4: an OS signing, notarization or installer builder run directly; @rightkit/release owns them.
-	stdBespoke    = regexp.MustCompile(`(?i)\bsigntool(\.exe)?\b|\bAzure\.CodeSigning\b|\bxcrun\s+notarytool\b|\bmakensis(\.exe)?\b|\bhdiutil\s+create\b`)
+	stdBespoke = regexp.MustCompile(`(?i)\bsigntool(\.exe)?\b|\bAzure\.CodeSigning\b|\bxcrun\s+notarytool\b|\bmakensis(\.exe)?\b|\bhdiutil\s+create\b`)
+	// R5: an app declares no package step and no right-release step; discovery derives the unsigned app build and the journeys build.
+	stdOwnedStep  = regexp.MustCompile(`\bright-release(?:\.mjs)?(?:["'\s]|$)|\bjourneys-build\b`)
 	stdNotScripts = regexp.MustCompile(`(^|/)docs/|\.test\.[a-z]+$|_test\.[a-z]+$|(^|/)tests?/`)
 	// Settings that only say what Cargo's release profile already is: they change nothing.
 	stdDefaults = map[string]bool{`panic = "unwind"`: true, "opt-level = 3": true, "lto = false": true, "codegen-units = 16": true,
@@ -42,8 +44,31 @@ var (
 		".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".py": true, ".rs": true, ".yml": true, ".yaml": true, ".json": true}
 )
 
+// ownedStep names a package key or a right-release command in a parsed .gate.toml; file lists are not commands.
+func ownedStep(node any) string {
+	if text, ok := node.(string); ok {
+		return strings.TrimSpace(stdOwnedStep.FindString(text))
+	}
+	list, _ := node.([]any)
+	if table, ok := node.(map[string]any); ok {
+		for k, item := range table {
+			if k == "package" || k == "extra_package" {
+				return k
+			} else if k != "reads" && k != "extra_reads" && k != "exclude" {
+				list = append(list, item)
+			}
+		}
+	}
+	for _, item := range list {
+		if found := ownedStep(item); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/3"
+const standardRulesID = "gate-standard/4"
 
 const (
 	stdRelease   = `strip = "symbols"` // P1: the release profile's one setting of its own
@@ -354,9 +379,12 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	if stdWrapper.MatchString(text) || stdWrapper.MatchString(read(".gate.toml")) {
 		say("W1", "%s names a compiler wrapper or sccache", name)
 	}
-	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages
-	// are its manifests outside fixture folders and every crate those reach by path (a patched crate in vendor/).
-	// A path that leaves the repository names packages the commit cannot show, so nothing is said then.
+	conf, _ := discover.ParseTOML(read(".gate.toml"))
+	if owned := ownedStep(conf); owned != "" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+		say("R5", ".gate.toml names %q: the gate derives the unsigned app build from right-release.config and the journeys build from journeys.toml; an app declares no package step; delete it", owned)
+	}
+	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages are its manifests outside fixture folders and every crate
+	// those reach by path (a patched crate in vendor/). A path that leaves the repository names packages the commit cannot show, so nothing is said then.
 	names, outside, seen := map[string]bool{}, false, map[string]bool{}
 	for i := 0; i < len(pending); i++ {
 		if rel := pending[i]; !seen[rel] {
