@@ -433,8 +433,7 @@ func capFor(job M, ws *Workspace) float64 {
 	return max(limit, 0)
 }
 
-// Stage verified, passed SHA-256 inputs read-only with the
-// rightkit.gate-inputs/1 manifest. Refuse committed staging paths, links and junctions.
+// Stage verified, passed SHA-256 inputs read-only with the rightkit.gate-inputs/1 manifest. Refuse committed staging paths, links and junctions.
 func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) ([]inputRef, string) {
 	if left() <= 0 { // never staged after the request's time is over (G16, reviewer O24)
 		return nil, "inputs: the request's deadline has passed: nothing was staged"
@@ -560,8 +559,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["log"] = logPath
 			problem := ""
 			ok := code == 0
-			// The job builds a commit. A step that changes the commit's
-			// own files has built something else: put them back and fail.
+			// The job builds a commit. A step that changes the commit's own files has built something else: put them back and fail.
 			index := filepath.Join(base, "index")
 			edited, known := copyDiffers(str(job, "repo"), sha, src, index, true)
 			moved := copyIdentity(sha, src)

@@ -95,8 +95,7 @@ type outcome struct {
 	logPath  string
 }
 
-// runCheck runs one check in its folder of the check copy. deadline is the request's (G16): a check is never given
-// more time than is left of it.
+// runCheck runs one check in its folder of the check copy. deadline is the request's (G16): a check is never given more time than is left of it.
 func runCheck(src string, item *planItem, logDir string, env Env, deadline float64) outcome {
 	check := item.check
 	logPath := filepath.Join(logDir, check.ID+".log")

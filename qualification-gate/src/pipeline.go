@@ -58,8 +58,7 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
 
 // Plan only necessary steps; a runner also needs the shared target and setup to hold the build, a reader (`gate stored`) only the commit's own record and outputs.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
-	// A step that declares its own reads is keyed on them, not the workspace's
-	// (D11): a file only one step reads reruns only that step.
+	// A step that declares its own reads is keyed on them, not the workspace's (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
 	ctx := cfg.workspaceContext(ws)
 	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, ctx)
@@ -85,8 +84,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		lastBuilt = readJSON(marker)
 		used(marker, base)
 	}
-	// Tests are keyed on what built what they test: the b and build steps'
-	// commands and reads. A package step's command is not theirs.
+	// Tests are keyed on what built what they test: the b and build steps' commands and reads. A package step's command is not theirs.
 	var steps []planStep
 	var builds, built []string
 	for _, class := range classes[:2] {

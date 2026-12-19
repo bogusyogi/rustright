@@ -63,8 +63,7 @@ func runState(code int) string {
 	return "refused"
 }
 
-// detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own,
-// --detach included.
+// detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own, --detach included.
 func detachRun(route string, a *parsed, args []string) int {
 	ensureHome()
 	repo, err := repoFromArgs(a.pos)

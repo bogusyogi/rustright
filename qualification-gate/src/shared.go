@@ -10,8 +10,7 @@ import (
 func sharedPath(parts ...string) string {
 	dir, err := sharedRoot()
 	if err != nil {
-		// Shared operations refuse before using this value. An omitted check
-		// still cannot turn missing account identity into a shared /tmp store.
+		// Shared operations refuse before using this value. An omitted check still cannot turn missing account identity into a shared /tmp store.
 		dir = filepath.Join(os.DevNull, "RustRight")
 	}
 	return filepath.Join(append([]string{dir}, parts...)...)

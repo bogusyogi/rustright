@@ -10,8 +10,7 @@ import (
 
 var setFileInformation = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileInformationByHandle")
 
-// Windows Go file reads normally deny delete access. A reader of a state
-// snapshot must let a concurrent writer rename the file it is reading.
+// Windows Go file reads normally deny delete access. A reader of a state snapshot must let a concurrent writer rename the file it is reading.
 func openStateFile(path string) (*os.File, error) {
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {

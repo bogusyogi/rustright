@@ -91,8 +91,7 @@ func (t *procTree) endAll(c *exec.Cmd, finished bool) {
 	if finished || root <= 1 {
 		return
 	}
-	// Pin process handles, then recheck ancestry, start and group. Never
-	// extend this to stale runner records or signal a whole foreign group.
+	// Pin process handles, then recheck ancestry, start and group. Never extend this to stale runner records or signal a whole foreign group.
 	first := detached(root)
 	handles := map[int]*os.Process{}
 	for pid := range first {

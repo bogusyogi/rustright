@@ -653,7 +653,7 @@ func TestEachCrateHasItsOwnFormatCheck(t *testing.T) {
 // journey's adapter builds gets a journeys step naming just its own ids, per system, so no two workspaces keep one journey.
 func TestRightKitStepsDerived(t *testing.T) {
 	doc, _, _ := run(t, kv(
-		"app/package.json", `{"scripts":{"build":"vite build"}}`,
+		"app/package.json", `{"scripts":{"build":"vite build"},"devDependencies":{"@rightkit/release":"0.6.120"}}`,
 		"app/pnpm-lock.yaml", "lock\n",
 		"app/index.html", "<p>\n",
 		"app/right-release.config.mjs", "export default {};\n",
@@ -694,7 +694,8 @@ func TestRightKitStepsDerived(t *testing.T) {
 			}
 		}
 	}
-	if len(packages) != 1 || !slices.Equal(packages["app_shell"], []string{"pnpm exec right-release build-app --platform mac", "pnpm exec right-release build-app --platform win"}) {
+	if len(packages) != 1 || !slices.Equal(packages["app_shell"], []string{`export RK_GATE_WEB_BUILT="$PWD/." RK_GATE_DEPS_INSTALLED="$PWD/." && pnpm exec right-release build-app --platform mac`,
+		`set RK_GATE_WEB_BUILT=%CD%\.&& set RK_GATE_DEPS_INSTALLED=%CD%\.&& pnpm exec right-release build-app --platform win`}) {
 		t.Errorf("only the Tauri crate packages: %v", packages)
 	}
 	wantIn(t, "app reads", strs(workspace(t, doc, "app_shell")["reads"]), "app/right-release.config.mjs")
@@ -722,7 +723,7 @@ func TestRightKitStepsDerived(t *testing.T) {
 
 func TestRightKitPackageInstallsAFolderTheSetupDoesNot(t *testing.T) {
 	doc, _, _ := run(t, kv(
-		"package.json", "{}\n",
+		"package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`,
 		"pnpm-lock.yaml", "lock\n",
 		"right-release.config.json", "{}\n",
 		"crates/hub/Cargo.toml", pkg,
@@ -745,7 +746,7 @@ func TestRightKitPackageInstallsAFolderTheSetupDoesNot(t *testing.T) {
 // prepare does not rewrite node_modules and dist, the setup's outputs, and a rebuild of the commit reuses them (prana hub).
 func TestRightKitReleaseAppHandsTheSetupToBuildApp(t *testing.T) {
 	doc, _, _ := run(t, kv(
-		"package.json", "{}\n",
+		"package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`,
 		"pnpm-lock.yaml", "lock\n",
 		"right-release.config.mjs", "export default {}\n",
 		"hub/package.json", "{}\n",
@@ -757,10 +758,14 @@ func TestRightKitReleaseAppHandsTheSetupToBuildApp(t *testing.T) {
 		"hub/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`))
 	ws := workspace(t, doc, cargoID("hub/src-tauri"))
 	setup := ws["setup"].([]any)
-	if len(setup) != 2 {
+	if len(setup) != 3 {
 		t.Fatalf("setup = %v", setup)
 	}
-	install, web := setup[0].(map[string]any), setup[1].(map[string]any)
+	// the config's folder is installed first: web-build is its right-release, so a fresh snapshot has it before setup runs it
+	root, install, web := setup[0].(map[string]any), setup[1].(map[string]any), setup[2].(map[string]any)
+	if root["cmd"] != "pnpm --dir ../.. install --frozen-lockfile" || !slices.Equal(strs(root["outputs"]), []string{"../../node_modules"}) {
+		t.Errorf("root install = %v", root)
+	}
 	if install["cmd"] != "pnpm --dir .. install --frozen-lockfile" || !slices.Equal(strs(install["outputs"]), []string{"../node_modules"}) {
 		t.Errorf("install = %v", install)
 	}
@@ -768,8 +773,8 @@ func TestRightKitReleaseAppHandsTheSetupToBuildApp(t *testing.T) {
 		t.Errorf("the frontend is web-build's: %v", web)
 	}
 	want := map[string]string{
-		"windows": `set RK_GATE_WEB_BUILT=%CD%\..\..&& set RK_GATE_DEPS_INSTALLED=%CD%\..&& pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform win`,
-		"macos":   `export RK_GATE_WEB_BUILT="$PWD/../.." RK_GATE_DEPS_INSTALLED="$PWD/.." && pnpm --dir ../.. install --frozen-lockfile && pnpm --dir ../.. exec right-release build-app --platform mac`,
+		"windows": `set RK_GATE_WEB_BUILT=%CD%\..\..&& set RK_GATE_DEPS_INSTALLED=%CD%\..&& pnpm --dir ../.. exec right-release build-app --platform win`,
+		"macos":   `export RK_GATE_WEB_BUILT="$PWD/../.." RK_GATE_DEPS_INSTALLED="$PWD/.." && pnpm --dir ../.. exec right-release build-app --platform mac`,
 	}
 	got := 0
 	for _, step := range ws["build"].([]any) {
@@ -785,8 +790,39 @@ func TestRightKitReleaseAppHandsTheSetupToBuildApp(t *testing.T) {
 	}
 }
 
+// An app on @rightkit/release before 0.6.120 keeps its own package step: nothing is derived from its config.
+func TestRightKitBefore0_6_120DerivesNothing(t *testing.T) {
+	for _, pin := range []string{"0.6.118", "^0.6.117", ""} {
+		doc, _, _ := run(t, kv(
+			"package.json", `{"devDependencies":{"@rightkit/release":"`+pin+`"}}`,
+			"pnpm-lock.yaml", "lock\n",
+			"right-release.config.mjs", "export default {}\n",
+			"hub/package.json", "{}\n",
+			"hub/pnpm-lock.yaml", "lock\n",
+			"hub/index.html", "<html></html>\n",
+			"hub/src-tauri/Cargo.toml", pkg,
+			"hub/src-tauri/Cargo.lock", "\n",
+			"hub/src-tauri/src/main.rs", "fn main() {}\n",
+			"hub/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`))
+		ws := workspace(t, doc, cargoID("hub/src-tauri"))
+		for _, stage := range []string{"setup", "build"} {
+			for _, step := range ws[stage].([]any) {
+				if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "right-release") {
+					t.Errorf("pin %q derived %v", pin, st["cmd"])
+				}
+			}
+		}
+	}
+	for _, v := range [][2]string{{"0.6.120", "true"}, {"0.6.120-rc.1", "true"}, {"^0.7.0", "true"}, {"1.0.0", "true"}, {"0.6.119", "false"}, {"workspace:*", "true"}} {
+		got := RightKitReady(func(string) string { return `{"dependencies":{"@rightkit/release":"` + v[0] + `"}}` }, ".")
+		if got != (v[1] == "true") {
+			t.Errorf("RightKitReady(%s) = %v", v[0], got)
+		}
+	}
+}
+
 func TestRightKitReleaseAppNamesANonTauriAppCrate(t *testing.T) {
-	files := []string{"package.json", "{}\n", "right-release.config.mjs", "export default {}\n", "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n",
+	files := []string{"package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`, "right-release.config.mjs", "export default {}\n", "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n",
 		"crates/hub/src/main.rs", "fn main() {}\n"}
 	id := cargoID("crates/hub")
 	doc, _, _ := run(t, kv(append(files, ".gate.toml", "[workspace."+id+"]\nrelease_app = true\n")...))

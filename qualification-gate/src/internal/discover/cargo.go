@@ -102,7 +102,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	harness := strings.HasSuffix(ws.ID, "-e2e") || strings.HasSuffix(crate, "e2e") || strings.HasSuffix(crate, "qa/steps")
 	app, packReads := f.releaseSteps(dir, crate, setup, over.releaseApp)
 	if over.releaseApp && app == nil {
-		return nil, nil, "", fmt.Errorf("workspace %s: release_app needs right-release.config.json or .mjs and package.json at or above it", ws.ID)
+		return nil, nil, "", fmt.Errorf("workspace %s: release_app needs right-release.config.json or .mjs and a package.json pinning @rightkit/release 0.6.120 or later at or above it", ws.ID)
 	}
 	journeySetup, journeys, journeyReads := f.journeySteps(dir, crate)
 	setup = append(setup, journeySetup...)
@@ -173,10 +173,23 @@ func (f *finder) above(dir string, names ...string) (at, file, flag string) {
 	}
 }
 
+// RightKitReady is whether dir's package.json pins @rightkit/release 0.6.120 or later (an rc counts), the release whose build-app and
+// web-build the gate derives (R5); an older app keeps its own package step. A workspace or link spec is RightKit's own.
+func RightKitReady(read func(string) string, dir string) bool {
+	var pkg struct{ Dependencies, DevDependencies map[string]string }
+	_ = json.Unmarshal([]byte(read(path.Join(dir, "package.json"))), &pkg)
+	v := strings.TrimLeft(either(pkg.DevDependencies["@rightkit/release"] != "", pkg.DevDependencies, pkg.Dependencies)["@rightkit/release"], "^~>=v ")
+	var a, b, c int
+	if n, _ := fmt.Sscanf(v, "%d.%d.%d", &a, &b, &c); n < 3 {
+		return v != ""
+	}
+	return a > 0 || b > 6 || b == 6 && c >= 120
+}
+
 // releaseSteps builds the app crate (Tauri, or release_app) unsigned into its "app" output from its right-release.config's folder, installing it unless the setup does.
 func (f *finder) releaseSteps(dir, crate string, setup []any, wanted bool) (steps []any, reads []string) {
 	at, config, flag := f.above(dir, rightKitConfigs...)
-	if config == "" || !wanted && !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate (a Tauri one, or named by release_app), not another crate of its workspace
+	if config == "" || !RightKitReady(f.read, at) || !wanted && !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate (a Tauri one, or named by release_app), not another crate of its workspace
 		return nil, nil
 	}
 	install, deps, web := "pnpm "+flag+"install --frozen-lockfile && ", "", false
@@ -414,8 +427,13 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 	sb := strings.TrimSpace(pkg.Scripts["build"])
 	build := either(sb != "" && !strings.Contains(sb, "rightkit-host-gate") && !strings.Contains(sb, "rightkit-gate") && !strings.HasPrefix(sb, "gate "),
 		"pnpm "+flag+"run build", "pnpm "+flag+"exec vite build")
-	if at, _, rflag := f.above(dir, rightKitConfigs...); at != "" { // a release app's frontend is right-release web-build's, as build-app's prepare runs it
+	var root []any // a release app's frontend is right-release web-build's, as build-app's prepare runs it, from its config's installed folder
+	if at, _, rflag := f.above(ws.Dir, rightKitConfigs...); at != "" && RightKitReady(f.read, at) {
 		build = "pnpm " + rflag + "exec right-release web-build"
+		if at != fe && f.files[path.Join(at, "pnpm-lock.yaml")] {
+			root = []any{outStep{Cmd: "pnpm " + rflag + "install --frozen-lockfile", Outputs: []string{path.Join(relative(ws.Dir, at), "node_modules")},
+				Reads: collapse([]string{path.Join(at, "package.json"), path.Join(at, "pnpm-lock.yaml"), path.Join(at, "pnpm-workspace.yaml")})}}
+		}
 	}
 	skip := func(name string) bool {
 		switch name {
@@ -431,10 +449,10 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 			frontend = append(frontend, entry)
 		}
 	}
-	return []any{
+	return append(root,
 		outStep{Cmd: "pnpm " + flag + "install --frozen-lockfile", Reads: collapse(installReads), Outputs: []string{prefix + "node_modules"}},
 		outStep{Cmd: build, Reads: collapse(frontend), Outputs: []string{relative(ws.Dir, distRepo)}},
-	}, reads, nil
+	), reads, nil
 }
 
 // holdsCargo is whether a folder (or file) is a Cargo manifest, or has one inside it.
