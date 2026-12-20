@@ -1,5 +1,8 @@
 # RustRight (`gate` 0.6.7)
 
+Read [desktop release decisions](DESKTOP-RELEASE-DECISIONS.md) before changing qualification or reuse.
+
+
 RustRight is the local build gate and compile queue for Rust, Go, and Node/Tauri repositories. It is a single Go binary (`gate`) using only the Go standard library — **zero daemons, zero compiler shims, zero `gate.json` files, and zero signing inside the gate**.
 
 **Status: Production (`v0.6.7`).**
