@@ -446,21 +446,15 @@ func cmdStored(args []string) int {
 	return code
 }
 
-// storedBuildStatus is what build.json says of this commit's build, or of one workspace's: pass, fail, or missing when
-// the record is absent, is for another commit or tree, or never built that workspace. A reader can then tell a build
-// that failed from one that never ran.
+// storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
 func storedBuildStatus(doc M, sha, tree, workspace string) string {
-	if doc == nil || str(doc, "commit") != sha || str(doc, "tree") != tree {
-		return "missing"
-	}
 	if workspace != "" {
 		spaces, _ := doc["workspaces"].(M)
-		doc, _ = spaces[workspace].(M)
+		space, _ := spaces[workspace].(M)
+		doc = M{"commit": doc["commit"], "tree": doc["tree"], "status": space["status"]}
 	}
-	if status := str(doc, "status"); status == "pass" || status == "fail" {
-		return status
-	}
-	return "missing"
+	status := str(doc, "status")
+	return either(str(doc, "commit") == sha && str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
 // testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
