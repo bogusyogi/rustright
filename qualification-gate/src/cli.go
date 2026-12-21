@@ -15,7 +15,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.9"
+var version = "0.6.10"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -394,6 +394,8 @@ func cmdStored(args []string) int {
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, sha, "preflight"),
 		"build_digest": resultDigest(rkey, sha, "build"), "test_digest": resultDigest(rkey, sha, "test"), "tests_status": "not-required"},
 		either(classA == "pass", exitOK, exitFailed)
+	build := readJSON(resultFile(rkey, sha, "build"))
+	out["build_status"] = storedBuildStatus(build, sha, tree, "")
 	spaces, required, legacy := M{}, map[string]bool{}, "pass"
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
@@ -425,7 +427,7 @@ func cmdStored(args []string) int {
 				missing, code = append(missing, step.Name), exitFailed
 			}
 		}
-		spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
+		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, sha, tree, ws.ID)}
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
@@ -442,6 +444,17 @@ func cmdStored(args []string) int {
 	out["workspaces"] = spaces
 	printJSON(out)
 	return code
+}
+
+// storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
+func storedBuildStatus(doc M, sha, tree, workspace string) string {
+	if workspace != "" {
+		spaces, _ := doc["workspaces"].(M)
+		space, _ := spaces[workspace].(M)
+		doc = M{"commit": doc["commit"], "tree": doc["tree"], "status": space["status"]}
+	}
+	status := str(doc, "status")
+	return either(str(doc, "commit") == sha && str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
 // testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
