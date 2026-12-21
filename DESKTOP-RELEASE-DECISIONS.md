@@ -6,6 +6,15 @@ This is the local operating contract for RustRight agents. It records required b
 
 Keep a single Go Gate. Return the selected build and its verified inputs, exact stored hashes & complete test outcomes. Reject wrong-platform, missing, failed, pending, cancelled or stale results before reuse. Keep signing, packaging, QA evidence & publication in RightKit. Never reintroduce local cryptographic Gate receipts under OD-05. Do not rebuild to support QA or upload. Preserve diagnostics for redirected profiles, SSH & unavailable storage. No manual environment workaround is a qualification result.
 
+## QA architecture direction of 21 December 2026
+
+Adrian set a new desktop QA architecture on 21 December 2026. The authority is RightKit [`docs/design/SUITE-QA-ARCHITECTURE.md`](https://github.com/bogusyogi/rightkit/blob/main/docs/design/SUITE-QA-ARCHITECTURE.md), recorded as the OD-10 amendment in [`OWNER-DECISIONS.md`](https://github.com/bogusyogi/orthic/blob/master/OWNER-DECISIONS.md). It takes effect per app once the HeardRight pilot validates it. Until an app migrates, the sections below still govern that app.
+
+- Gate stays a build tool. It builds the shipped app and the thin `<app>-dev` entry point from one compile, proves the dev build recompiles no unchanged product crate & stores both hashes. It never admits, runs or judges QA.
+- The shipped app carries no QA code. An agent tests the dev entry point through `right-ctl` & judges the result. The app never grades itself.
+- QA & publication are independent. For a migrated app this replaces "Use the same production binary for personal use & background QA", the automatic PASS a publish needs & "Owner approval of each exact runner" below. Publication keeps Adrian's explicit approval & every signing, provenance & integrity check.
+- Production signing, notarization & every upload route refuse a build that contains the QA entry point.
+
 ## Build once, test independently, publish separately
 
 - RustRight Gate builds from the selected commit. Check repository, commit, platform, target, lockfiles, required test outcomes & artifact hashes before reuse. RightKit owns signing, packaging, installed QA & distribution. Apps consume published packages and own their journeys, state inventory & composition.
