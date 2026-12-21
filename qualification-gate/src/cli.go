@@ -394,6 +394,8 @@ func cmdStored(args []string) int {
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, sha, "preflight"),
 		"build_digest": resultDigest(rkey, sha, "build"), "test_digest": resultDigest(rkey, sha, "test"), "tests_status": "not-required"},
 		either(classA == "pass", exitOK, exitFailed)
+	build := readJSON(resultFile(rkey, sha, "build"))
+	out["build_status"] = storedBuildStatus(build, sha, tree, "")
 	spaces, required, legacy := M{}, map[string]bool{}, "pass"
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
@@ -425,7 +427,7 @@ func cmdStored(args []string) int {
 				missing, code = append(missing, step.Name), exitFailed
 			}
 		}
-		spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
+		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, sha, tree, ws.ID)}
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
@@ -442,6 +444,23 @@ func cmdStored(args []string) int {
 	out["workspaces"] = spaces
 	printJSON(out)
 	return code
+}
+
+// storedBuildStatus is what build.json says of this commit's build, or of one workspace's: pass, fail, or missing when
+// the record is absent, is for another commit or tree, or never built that workspace. A reader can then tell a build
+// that failed from one that never ran.
+func storedBuildStatus(doc M, sha, tree, workspace string) string {
+	if doc == nil || str(doc, "commit") != sha || str(doc, "tree") != tree {
+		return "missing"
+	}
+	if workspace != "" {
+		spaces, _ := doc["workspaces"].(M)
+		doc, _ = spaces[workspace].(M)
+	}
+	if status := str(doc, "status"); status == "pass" || status == "fail" {
+		return status
+	}
+	return "missing"
 }
 
 // testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
