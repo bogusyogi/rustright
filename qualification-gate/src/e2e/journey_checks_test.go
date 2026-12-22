@@ -217,6 +217,9 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 			}
 			trees[doc["tree"].(string)] = true
 		}
+		sha = j.commit("committed again") // and an edit of the same size, in the same second
+		j.write("src/a.txt", "committeD\n")
+		differs("a file edited as soon as it was committed")
 		j.write("src/a.txt", "committed\r\n")
 		differs("a file with other line endings")
 		j.write("src/untracked.txt", "new\n")

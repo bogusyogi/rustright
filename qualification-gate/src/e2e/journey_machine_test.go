@@ -375,6 +375,9 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 			app(map[string]any{"b": []string{compile}})
 			j.say(2, "build", "--workspace", "app")
 		}
+		if notices := readOr(j.ledger + ".notices"); runtime.GOOS == "darwin" && !strings.Contains(notices, "a fault of the machine") {
+			t.Errorf("the notices did not go to the tests' stand-in: %q", notices)
+		}
 	})
 
 	j.step("generated code and a command line of 32767 characters", func(t *testing.T) {

@@ -65,7 +65,7 @@ func TestMain(m *testing.M) {
 	quiet, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err == nil {
 		err = errors.Join(os.WriteFile(filepath.Join(quiet, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644),
-			os.WriteFile(filepath.Join(quiet, "osascript"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+			os.WriteFile(filepath.Join(quiet, "osascript"), []byte("#!/bin/sh\necho \"$@\" >> \"$GATE_TEST_LEDGER.notices\"\n"), 0o755))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "the notices' stand-in:", err)
