@@ -560,28 +560,29 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	if fourth.Wait() == nil {
 		t.Fatal("a cancelled build ended as a pass")
 	}
-	waiting(2)
+	fourth = start(repoD, build...) // on Windows the cancelled one is ended outright and leaves its place in the line: that holds up nobody
+	waiting(3)
 	time.Sleep(1500 * time.Millisecond)
 	if seen("B-build") {
 		t.Fatal("the second repository compiled while the first held the compile lane")
 	}
 	_ = os.Remove(holdBuild) // A's compile ends, and the lane is given back before its tests
 	waitFor("A-test")
-	waitFor("C-build")
+	waitFor("D-build")
 	var turns []string
 	for _, ev := range b.ledgerEvents("") {
 		if label, _ := ev["label"].(string); strings.HasSuffix(label, "-build") {
 			turns = append(turns, label)
 		}
 	}
-	if !slices.Equal(turns, []string{"A-build", "B-build", "C-build"}) {
+	if !slices.Equal(turns, []string{"A-build", "B-build", "C-build", "D-build"}) {
 		t.Fatalf("the builds did not take the lane in the order they came: %v", turns)
 	}
 	if _, err := os.Stat(holdTests); err != nil {
 		t.Fatal("A's tests ended before B compiled")
 	}
 	_ = os.Remove(holdTests)
-	for name, c := range map[string]*exec.Cmd{"first": first, "second": second, "third": third} {
+	for name, c := range map[string]*exec.Cmd{"first": first, "second": second, "third": third, "fourth": fourth} {
 		if err := c.Wait(); err != nil {
 			t.Fatalf("the %s build: %v", name, err)
 		}
