@@ -219,8 +219,8 @@ func TestScopeSize(t *testing.T) {
 	// Adrian 22 December 2026, "i need to know cache figures from you for every app, during every build": each step prints
 	// the crates it built and reused, and a waiting build says what it waits for. (8682).
 	// Adrian 22 December 2026, "go back to just building a pre-flight and building on the ... disk": no copy of the commit is
-	// made; a run holds the caller's folder while it works there (8706).
-	const limit = 8706
+	// made; a run holds the caller's folder while it works there, and builds only in the main checkout (8758).
+	const limit = 8758
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
