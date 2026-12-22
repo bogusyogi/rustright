@@ -64,7 +64,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
   gate lock [repo] [--workspace ID]... [--offline] [--json]
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate standard [repo]    run the app standard's rules on a repository
-  gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
+  gate doctor [repo | --set-home PATH | --set-cache PATH]  the toolchain, the disk and the home this gate needs
   gate standin unblock|status
                           take the old compiler stand-in out of Cargo's config
   gate version [--json] [--install-bin [--to PATH]]
@@ -317,12 +317,13 @@ func cmdCancel(args []string) int {
 // cmdDoctor is `gate doctor [repo]`: what this gate needs of the machine, and with a repository whether its step
 // list can run here. Exit 0 when nothing is missing.
 func cmdDoctor(args []string) int {
-	if len(args) == 2 && args[0] == "--set-home" { // record the home for every process of this machine
-		ok := filepath.IsAbs(args[1]) && writeBytes(homeFile(), encodeJSON(M{"home": args[1]})) == nil
+	if len(args) == 2 && (args[0] == "--set-home" || args[0] == "--set-cache") { // record it for every process of this machine
+		c := M{"home": recorded("home"), "cache": recorded("cache"), strings.TrimPrefix(args[0], "--set-"): args[1]}
+		ok := filepath.IsAbs(args[1]) && writeBytes(homeFile(), encodeJSON(c)) == nil
 		return either(ok, exitOK, exitUsage)
 	}
 	if len(args) > 1 {
-		eprint("usage: gate doctor [repo | --set-home PATH]")
+		eprint("usage: gate doctor [repo | --set-home PATH | --set-cache PATH]")
 		return exitUsage
 	}
 	code := exitOK
@@ -332,9 +333,9 @@ func cmdDoctor(args []string) int {
 	}
 	say(true, fmt.Sprintf("simple-gate %s %s", version, gateCommit()))
 	probe := p("state", ".doctor")
-	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable ("+either(os.Getenv("GATE_HOME") != "", "GATE_HOME", either(recordedHome() != "", homeFile(), "default"))+")")
+	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable ("+either(os.Getenv("GATE_HOME") != "", "GATE_HOME", either(recorded("home") != "", homeFile(), "default"))+")")
 	shared, sharedWhy := sharedRoot()
-	say(sharedWhy == nil, either(sharedWhy == nil, "shared cache "+shared+either(os.Getenv("GATE_CACHE_DIR") != "", " (GATE_CACHE_DIR)", " (account cache folder; set GATE_CACHE_DIR for one per machine)"), fmt.Sprint(sharedWhy)))
+	say(sharedWhy == nil, either(sharedWhy == nil, "shared cache "+shared+either(os.Getenv("GATE_CACHE_DIR") != "", " (GATE_CACHE_DIR)", either(recorded("cache") != "", " ("+homeFile()+")", " (account cache folder; gate doctor --set-cache PATH records one per machine)")), fmt.Sprint(sharedWhy)))
 	why := diskShort()
 	say(why == "", either(why == "", "disk space is over the floor", why))
 	for _, tool := range [][]string{{"git", "--version"}, {"go", "version"}, {"cargo", "--version"}, {"rustc", "--version"}} {

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 )
 
-// The machine's compile lane, build folder and registry: GATE_CACHE_DIR, else RustRight in the account cache folder.
+// The machine's compile lane, build folder and registry: GATE_CACHE_DIR, else the cache recorded beside the home, else RustRight in the account cache folder.
 func sharedPath(parts ...string) string {
 	dir, err := sharedRoot()
 	if err != nil {
@@ -17,7 +17,7 @@ func sharedPath(parts ...string) string {
 }
 
 func sharedRoot() (string, error) {
-	if dir := os.Getenv("GATE_CACHE_DIR"); dir != "" {
+	if dir := either(os.Getenv("GATE_CACHE_DIR") != "", os.Getenv("GATE_CACHE_DIR"), recorded("cache")); dir != "" {
 		return filepath.Clean(dir), either(filepath.IsAbs(dir), nil, fmt.Errorf("GATE_CACHE_DIR %q is not an absolute path", dir))
 	}
 	if dir, err := os.UserCacheDir(); err == nil && filepath.IsAbs(dir) {

@@ -50,4 +50,4 @@ Adrian's Azure sign-in on the Dell has been genuinely missing once (2026-12-12, 
 - **Mac:** `curl -fsSL https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh`. For each profile, `~/Library/RustRight/bin/gate version --install-bin --to /Users/adrdsouza/ClaudeProfiles/<name>/Library/RustRight/bin/gate`.
 - **Dell** (interactive session): `irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 | iex`.
 - Verify each: `codesign --verify --strict` on the Mac, `Get-AuthenticodeSignature` on the Dell, then `gate version`.
-- Record the gate home: `gate doctor --set-home /Volumes/D/RustRight/home` (Mac and each profile), `gate doctor --set-home D:\RustRightGate\home` (Dell). `gate doctor` prints where the home came from.
+- Record the gate home: `gate doctor --set-home /Volumes/D/RustRight/home` (Mac and each profile), `gate doctor --set-home D:\RustRightGate\home` (Dell). Record the shared cache on the Mac too: `gate doctor --set-cache /Volumes/D/RustRight/cache`. `gate doctor` prints where both came from.

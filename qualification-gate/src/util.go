@@ -32,15 +32,16 @@ func homeFile() string {
 	return filepath.Join(strings.TrimSuffix(filepath.Dir(filepath.Dir(exe)), string(filepath.Separator)+filepath.Join("release", "current")), "config.json")
 }
 
-func recordedHome() string {
-	var c struct{ Home string }
+// recorded is the "home" or the "cache" that file names, "" when it names none.
+func recorded(key string) string {
+	c := map[string]string{}
 	raw, _ := os.ReadFile(homeFile())
 	_ = json.Unmarshal(raw, &c)
-	return either(filepath.IsAbs(c.Home), c.Home, "")
+	return either(filepath.IsAbs(c[key]), c[key], "")
 }
 
 func home() string {
-	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), recordedHome())
+	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), recorded("home"))
 	if path == "" {
 		h, err := os.UserHomeDir()
 		if err != nil {

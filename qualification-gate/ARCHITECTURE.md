@@ -55,9 +55,9 @@ its recorded steps are ended. `gate wait` relays the run's exit code, or 4 on a 
 
 Everything is under `GATE_HOME` (by default `.simple-gate` in the user's home folder), except the compile lane, the
 shared Cargo build folder (`cargo-build/`) and the member registry, which are the machine's: one folder for every gate on
-it, named by `GATE_CACHE_DIR`. Set `GATE_CACHE_DIR` once in the account's environment, beside `GATE_HOME`: without it the
-folder is `RustRight` in the account's cache folder, which follows `$HOME`, so a session that overrides `$HOME` (a
-Claude profile) would get a second cache. A relative `GATE_CACHE_DIR` is refused. `gate doctor` prints the folder in use,
+it, named by `GATE_CACHE_DIR`, else by what `gate doctor --set-cache PATH` recorded beside the home. Record it once per
+machine: an ssh session loads no shell profile, so it has no `GATE_CACHE_DIR`. With neither, the folder is `RustRight` in
+the account's cache folder, and a session with another environment gets a second cache and a second compile lane. A relative `GATE_CACHE_DIR` is refused. `gate doctor` prints the folder in use,
 and the disk floor is checked on the disks of both `GATE_HOME` and the shared folder.
 
 | Folder | Holds |

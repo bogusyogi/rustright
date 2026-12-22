@@ -38,7 +38,7 @@ To pin a specific tag in place of `latest`:
 Set both once in the account's environment (shell profile), on the disk you build on:
 
 - `GATE_HOME`: the gate's own results, runs, stored passes and source snapshots (default `~/.simple-gate`).
-- `GATE_CACHE_DIR`: the machine's one shared folder: compile lane, shared Cargo build folder, member registry. Without it the gate uses `RustRight` in the account's cache folder, which follows `$HOME`. `gate doctor` prints the folder in use.
+- `GATE_CACHE_DIR`: the machine's one shared folder: compile lane, shared Cargo build folder, member registry. Without it the gate uses the folder `gate doctor --set-cache PATH` recorded for the machine, else `RustRight` in the account's cache folder, which follows `$HOME`. `gate doctor` prints the folder in use.
 
 ## Commands
 
