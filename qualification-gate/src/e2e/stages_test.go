@@ -21,7 +21,11 @@ func stageKey(t *testing.T, b *envBox) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte(strings.TrimRight(filepath.ToSlash(real), "/")))
+	key := strings.TrimRight(filepath.ToSlash(real), "/")
+	if len(key) > 1 && key[1] == ':' { // the drive letter is lower case in the key
+		key = strings.ToLower(key[:1]) + key[1:]
+	}
+	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
