@@ -215,6 +215,9 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	if main := mainFolder(run.repo); main != "" {
+		return refused(a, buildsInOnePlace(run.repo, main))
+	}
 	holdFolder("build", run.repo, run.sha)
 	defer func() { held.leave() }()
 	selected, err := run.selected(a.val["workspace"], false)
@@ -236,6 +239,10 @@ func cmdBuild(args []string) int {
 		printJSON(doc)
 	}
 	return code
+}
+
+func buildsInOnePlace(worktree, main string) refusal {
+	return refusal{fmt.Sprintf("worktree: builds run only in the main checkout %s. Merge this branch there, build it there, then remove this worktree: git worktree remove %s. gate preflight runs here", main, worktree)}
 }
 
 // selected is the named workspaces in output order; naming none is refused, except for gate remote (every: CI runs all).
@@ -397,6 +404,9 @@ func runCI(a *parsed, route string) int {
 	run, err := openRun(a)
 	if err != nil {
 		return refused(a, err)
+	}
+	if main := mainFolder(run.repo); main != "" && route == "ci" {
+		return refused(a, buildsInOnePlace(run.repo, main))
 	}
 	holdFolder(route, run.repo, run.sha)
 	defer func() { held.leave() }()

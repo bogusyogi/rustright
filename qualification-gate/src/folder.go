@@ -20,6 +20,23 @@ func folderKey(root string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
+// mainFolder is the repository's main checkout when root is a worktree beside it, else "". Adrian, 22 December 2026: worktrees
+// are for swarms to edit and check in; the build happens in one place, on the branch they are merged to.
+func mainFolder(root string) string {
+	own, err := gitLine(root, "rev-parse", "--absolute-git-dir")
+	common, commonErr := commonDir(root)
+	if err != nil || commonErr != nil || realPath(filepath.FromSlash(own)) == common {
+		return ""
+	}
+	list, _ := git(root, "worktree", "list", "--porcelain")
+	first, _, _ := strings.Cut(strings.ReplaceAll(list, "\r\n", "\n"), "\n\n")
+	if strings.HasSuffix(first, "\nbare") {
+		return "" // a bare repository has no main checkout: any worktree may build
+	}
+	line, _, _ := strings.Cut(first, "\n")
+	return filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
+}
+
 func setupMarks(rkey, root, owner string) string {
 	return p("builds", rkey, "folders", folderKey(root), "setup", owner)
 }

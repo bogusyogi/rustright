@@ -47,8 +47,8 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 	return found
 }
 
-// claimMembers records each package as built from this checkout's folder. Two worktrees are two checkouts: Cargo compares
-// file times only, and an older file with other content in the second would pass for the first's. One recorded from another checkout is reassigned: its units leave the build folder first,
+// claimMembers records each package as built from this checkout's folder. A repository that moved, or whose copy was built by an
+// older gate, is another folder: Cargo compares file times only, and an older file with other content would pass as built. One recorded from another checkout is reassigned: its units leave the build folder first,
 // once, and the record changes only when they have. Run under the compile lane. Gives why it could not, or "".
 func claimMembers(rkey, folder string, members map[string]string) string {
 	known, changed := readJSON(membersFile()), false

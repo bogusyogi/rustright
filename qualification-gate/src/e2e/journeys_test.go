@@ -270,6 +270,12 @@ func TestChecksAndBuildsRunInTheFolderAndHoldIt(t *testing.T) {
 	b.git("checkout", "-q", "--", "src/a.txt")
 	beside := filepath.Join(b.tmp, "beside")
 	b.git("worktree", "add", "-q", "--detach", beside)
+	if code, _, said := b.gateIn(beside, "build", "--workspace", "ws"); code != 2 || !strings.Contains(said, "worktree: builds run only in the main checkout") {
+		t.Fatalf("a build in a worktree: %d %s", code, said)
+	}
+	if code, out, said := b.gateIn(beside, "preflight"); code != 0 {
+		t.Fatalf("a preflight in a worktree: %d %s%s", code, out, said)
+	}
 	running := func(path string) []any {
 		t.Helper()
 		code, doc := gateJSON(t, b, "status", "--folder", path, "--json")
