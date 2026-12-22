@@ -4,20 +4,23 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestTestExeOnlyAPlainCargoTestIsRead(t *testing.T) {
 	for cmd, ok := range map[string]bool{
-		"cargo test --workspace --locked --release --no-run":            true,
-		"TAURI_CONFIG=x cargo test -p a --release --lib -- --nocapture": true,
-		"cargo test --release --bin tool --test-threads":                false, // a flag it does not know
-		"cargo test --release && echo done":                             false,
-		"cargo test --release --features 'a b'":                         false,
-		"cargo build --release":                                         false,
-		"cargo test --workspace --message-format=json --no-run":         true,
-		"cargo +nightly test --release":                                 false,
+		"cargo test --workspace --locked --release --no-run":                               true,
+		"TAURI_CONFIG=x cargo test -p a --release --lib -- --nocapture":                    runtime.GOOS != "windows",
+		`set TAURI_CONFIG={"bundle":{"resources":null}}&& cargo test -p a --release --lib`: runtime.GOOS == "windows",
+		"set A=%B%&& cargo test --release":                                                 false, // only the shell knows its value
+		"cargo test --release --bin tool --test-threads":                                   false, // a flag it does not know
+		"cargo test --release && echo done":                                                false,
+		"cargo test --release --features 'a b'":                                            false,
+		"cargo build --release":                                                            false,
+		"cargo test --workspace --message-format=json --no-run":                            true,
+		"cargo +nightly test --release":                                                    false,
 	} {
 		if _, got := parseCargoTest(cmd); got != ok {
 			t.Errorf("%q: read = %v, want %v", cmd, got, ok)

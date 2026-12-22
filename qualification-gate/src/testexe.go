@@ -49,13 +49,15 @@ var (
 	kindFlags  = map[string]string{"--lib": "lib", "--bins": "bin", "--tests": "test", "--examples": "example", "--benches": "bench", "--all-targets": "all"}
 	kindValues = map[string]string{"--bin": "bin", "--test": "test", "--example": "example", "--bench": "bench"}
 	leadWord   = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
+	setWord    = regexp.MustCompile(`^\s*set ([A-Za-z_][A-Za-z0-9_]*)=([^\n&|<>^%!]*)&&\s*`) // the same as Windows' shell has it
 	ignored    = map[string]bool{"--locked": true, "--offline": true, "--frozen": true, "--timings": true, "-q": true, "--quiet": true}
 )
 
-// parseCargoTest reads a command that is `[NAME=value… | NAME='value'…] cargo test …` in plain words, and no other: no character a shell reads, no flag it does not know, no toolchain override.
+// parseCargoTest reads a command that is `[NAME=value… | NAME='value'… | set NAME=value&&…] cargo test …` in plain words, and no other: no character a shell reads, no flag it does not know, no toolchain override.
 func parseCargoTest(cmd string) (cargoTest, bool) {
 	var c cargoTest
-	for m := leadWord.FindStringSubmatch(cmd); m != nil; m = leadWord.FindStringSubmatch(cmd) {
+	lead := either(runtime.GOOS == "windows", setWord, leadWord)
+	for m := lead.FindStringSubmatch(cmd); m != nil; m = lead.FindStringSubmatch(cmd) {
 		c.lead, c.vars, cmd = append(c.lead, strings.TrimSpace(m[0])), append(c.vars, m[1], strings.Trim(m[2], "'")), cmd[len(m[0]):]
 	}
 	w := words(cmd)
