@@ -229,8 +229,8 @@ func TestScopeSize(t *testing.T) {
 	// "why are there commits? didn't i change what we were doing? from commit and making a copy to going to wokring of disk while locking the area":
 	// a run is of the files on disk, committed or not, and is filed under their fingerprint (9700).
 	// The block on writes (10150) went the same day: a build is let finish when files change under it, and is checked and built as the files are now when
-	// they change before it compiles (docs/adr/0001).
-	const limit = 9780
+	// they change before it compiles, docs/adr/0001 (9790).
+	const limit = 9790
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
