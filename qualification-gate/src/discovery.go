@@ -16,15 +16,14 @@ import (
 
 // commitFiles is the commit's files (their paths from its root) and the blob each one is.
 func commitFiles(repo, sha string) (files map[string]bool, blobs map[string]string, err error) {
-	listing, err := gitRun(repo, nil, "", "ls-tree", "-r", "-z", "--full-tree", sha)
+	entries, err := commitEntries(repo, sha)
 	if err != nil {
 		return nil, nil, err
 	}
 	files, blobs = map[string]bool{}, map[string]string{}
-	for _, item := range strings.Split(listing, "\x00") {
-		meta, name, ok := strings.Cut(item, "\t")
-		if f := strings.Fields(meta); ok && len(f) == 3 && (f[0] == "100644" || f[0] == "100755") {
-			files[name], blobs[name] = true, f[2]
+	for name, entry := range entries {
+		if entry[2] == "100644" || entry[2] == "100755" {
+			files[name], blobs[name] = true, entry[1]
 		}
 	}
 	return files, blobs, nil
@@ -42,7 +41,7 @@ type blobReader struct {
 }
 
 func (b *blobReader) start() {
-	c := exec.Command("git", "-C", b.repo, "cat-file", "--batch")
+	c := exec.Command(gitProgram(), "-C", b.repo, "cat-file", "--batch")
 	c.Env = gitEnv(nil)
 	quiet(c)
 	if b.in, b.err = c.StdinPipe(); b.err != nil {

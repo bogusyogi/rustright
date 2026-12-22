@@ -29,6 +29,7 @@ func TestStagesBuildAGoWorkspaceTakesNoCompileLock(t *testing.T) {
 			"tests":     []string{"go test -count=1 ."}}},
 	})
 	sha := b.commit("a Go workspace")
+	b.placed = true // it holds the machine's lane: whoever has a place may be waiting for that
 	laneLock := b.sharedDir("compile-lane.lock")
 	if err := os.MkdirAll(filepath.Dir(laneLock), 0o755); err != nil {
 		t.Fatal(err)

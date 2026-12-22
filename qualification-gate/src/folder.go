@@ -45,29 +45,34 @@ func setupMarks(rkey, root, owner string) string {
 // folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
 // gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
 func folderDiffers(root, tree string, only ...string) ([]string, error) {
-	args := []string{"--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--"}
+	var hidden string
+	var hiddenErr error
+	listed := make(chan struct{})
+	go func() { // beside the other question: a build asks this many times
+		defer close(listed)
+		hidden, hiddenErr = git(root, append([]string{"ls-files", "-v", "-z", "--"}, only...)...)
+	}()
+	args := []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--"}
 	out, err := git(root, append(append(args, only...), ":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**")...)
-	if err != nil {
-		return nil, err
+	if <-listed; err != nil || hiddenErr != nil {
+		return nil, either(err != nil, err, hiddenErr)
 	}
-	found := map[string]bool{}
+	found, at := map[string]bool{}, "HEAD"
 	for _, row := range strings.Split(out, "\x00") {
-		if len(row) > 3 {
-			found[row[3:]] = true
+		if oid, ok := strings.CutPrefix(row, "# branch.oid "); ok {
+			at = oid
+		} else if before, ok := map[string]int{"1 ": 8, "u ": 10, "? ": 1}[row[:min(len(row), 2)]]; ok { // the path comes after so many fields
+			found[strings.SplitN(row, " ", before+1)[before]] = true
 		}
 	}
 	// git's status leaves out a file it was told to hide (a sparse checkout, assume-unchanged), though a build finds it missing or edited.
-	hidden, err := git(root, append([]string{"ls-files", "-v", "-z", "--"}, only...)...)
-	if err != nil {
-		return nil, err
-	}
 	for _, row := range strings.Split(hidden, "\x00") {
 		if len(row) > 2 && (row[0] == 'S' || row[0] >= 'a') {
 			found[row[2:]] = true
 		}
 	}
 	// HEAD may be another commit with the same files, as after an amend.
-	if head, err := treeOf(root, "HEAD"); err != nil {
+	if head, err := treeOf(root, at); err != nil {
 		return nil, err
 	} else if head != tree {
 		out, err := git(root, append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)

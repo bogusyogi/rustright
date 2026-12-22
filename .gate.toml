@@ -12,9 +12,8 @@ build = [
 tests = [
   "go vet ./...",
   # -count=1: the gate stores results itself. To cache one, Go looks again at every file the tests touched: 10 minutes of a Dell run.
-  "go test -count=1 -timeout=20m .",
-  "go test -count=1 -timeout=20m ./internal/...",
-  "go test -v -count=1 -timeout=45m ./e2e", # these tests build the gate themselves: Go's test cache does not see that its source changed
+  # All packages at once. The journeys build the gate themselves: Go's test cache does not see that its source changed.
+  "go test -v -count=1 -timeout=45m ./...",
 ]
 
 [ci]

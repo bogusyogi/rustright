@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 	flag.Parse()
 	if parallel := flag.Lookup("test.parallel"); os.Getenv("GATE_E2E_ALONE") == "" {
 		n, _ := strconv.Atoi(parallel.Value.String())
+		if runtime.GOOS == "windows" {
+			n *= 2 // starting a program there is mostly waiting: with one gate for each core, half the machine did nothing
+		}
 		working = make(chan struct{}, max(n, 1))
 		_ = flag.Set("test.parallel", "64")
 	}
@@ -139,6 +142,10 @@ func letGoOnce(closeIt func()) func() {
 
 // envBox is a fully isolated test environment (isolated GATE_HOME, CARGO_HOME, repo, and services).
 type envBox struct {
+	placed         bool // it needs no place among the working gates: it holds something they wait for
+	gates          int
+	spent, forSlot time.Duration
+	clock          sync.Mutex
 	t              *testing.T
 	tmp            string
 	home           string
@@ -232,6 +239,23 @@ func newBox(t *testing.T) *envBox {
 				t.Logf("%s:\n%s", filepath.Base(log), raw[max(0, len(raw)-1500):])
 			}
 		}
+		var inLine, worked float64
+		for _, line := range strings.Split(readOr(filepath.Join(b.home, "logs", "builds.jsonl")), "\n") {
+			var row struct{ In_line_seconds, Worked_seconds float64 }
+			if json.Unmarshal([]byte(line), &row) == nil {
+				inLine, worked = inLine+row.In_line_seconds, worked+row.Worked_seconds
+			}
+		}
+		var steps []string
+		_ = filepath.WalkDir(b.home, func(path string, _ os.DirEntry, _ error) error {
+			if filepath.Base(path) == "build.json" {
+				for _, m := range regexp.MustCompile(`"name": ?"([^"]+)"[^{}]*?"seconds": ?([0-9.]+)`).FindAllStringSubmatch(readOr(path), -1) {
+					steps = append(steps, m[1]+" "+m[2])
+				}
+			}
+			return nil
+		})
+		t.Logf("TIME %s: %d gates %.1f s, %.1f s for a place, builds %.1f s in line and %.1f s at work: %s", t.Name(), b.gates, b.spent.Seconds(), b.forSlot.Seconds(), inLine, worked, strings.Join(steps, ", "))
 		var left error
 		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 			if left = os.RemoveAll(tmp); left == nil || time.Now().After(deadline) {
@@ -593,7 +617,13 @@ func takePlace(dir string, args []string) (leave func()) {
 
 func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
 	b.t.Helper()
-	defer takePlace(dir, args)()
+	came := time.Now()
+	if !b.placed {
+		defer takePlace(dir, args)()
+	}
+	b.clock.Lock()
+	b.forSlot += time.Since(came)
+	b.clock.Unlock()
 	code, out, errOut := b.gateOnce(dir, args...)
 	// A preflight is asked for by name (L296). A test about something else means all of them.
 	if said := unnamed.FindStringSubmatch(errOut + out); said != nil && args[0] == "preflight" {
@@ -605,6 +635,11 @@ func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
 	return code, out, errOut
 }
 
+func readOr(path string) string {
+	raw, _ := os.ReadFile(path)
+	return string(raw)
+}
+
 func (b *envBox) gateOnce(dir string, args ...string) (int, string, string) {
 	b.t.Helper()
 	c := exec.Command(b.bin, args...)
@@ -612,7 +647,11 @@ func (b *envBox) gateOnce(dir string, args ...string) (int, string, string) {
 	c.Env = b.envList()
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr
+	began := time.Now()
 	err := c.Run()
+	b.clock.Lock()
+	b.gates, b.spent = b.gates+1, b.spent+time.Since(began)
+	b.clock.Unlock()
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {

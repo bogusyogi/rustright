@@ -180,7 +180,7 @@ func takeLane(lane *OsLock, job M) string {
 	}
 	came := now()
 	inLineSince.Store(time.Now().UnixNano())
-	why := takeJobLock(lane, M{}, "the machine's compile lane", 200*time.Millisecond)
+	why := takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
 	inLine.Add(time.Now().UnixNano() - inLineSince.Swap(0))
 	if d, ok := num(job, "deadline"); ok {
 		job["deadline"] = d + now() - came

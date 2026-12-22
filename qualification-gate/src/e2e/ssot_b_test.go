@@ -74,10 +74,10 @@ func TestSSOTWaitingInTheCompileLaneStopsNoJob(t *testing.T) {
 	ssot2UntilB(t, "the first build holds the lane", func() bool { return ssot2NamedB(first, "built") == 1 })
 
 	second := newBox(t)
-	ssot2LaneB(t, second, filepath.Join(second.tmp, "no-hold"), 5)
+	ssot2LaneB(t, second, filepath.Join(second.tmp, "no-hold"), 3)
 	waiting := detached(t, second, "build", "--workspace", "ws")
 	ssot2UntilB(t, "the second build waits in line", func() bool { return ssot2SaysB(t, second, waiting, "waiting for the machine's compile lane") })
-	time.Sleep(7 * time.Second) // longer than the second workspace's whole time cap
+	time.Sleep(4 * time.Second) // longer than the second workspace's whole time cap
 	if state := runStatusOf(t, second, waiting)["state"]; state != "running" {
 		t.Fatalf("a build was ended for waiting in line: %v", state)
 	}

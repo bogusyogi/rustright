@@ -225,7 +225,8 @@ func TestScopeSize(t *testing.T) {
 	// Adrian 22 December 2026, "any build over 10 minutes needs to be bought to my attention immediately. any wait in queue over 30
 	// same": both times are recorded for every build and flagged as they pass the limit; an app's release is checked in preflight; "pre-flight also
 	// has to be named" and "anything outside of that fails across the whole machine" (9500). "when an app goes into build, all it's processes should be queued one after anotehr" (9530).
-	const limit = 9570
+	// The same day, "bring the tests timing under 3 minutes ... pull all the levers": git is asked once, and two of its questions at once (9590).
+	const limit = 9590
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

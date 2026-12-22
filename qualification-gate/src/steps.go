@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -15,12 +16,9 @@ import (
 // gets the same one. Crates that compile Objective-C are rebuilt when it changes, with all that stands on them, so an app build and
 // the clippy and tests beside it rebuilt each other's crates in every run (22 December 2026). "" is a repository with no Tauri app.
 func minimumMacOS(repo, sha, dir string) string {
-	out, err := git(repo, "ls-tree", "-r", "--name-only", "-z", sha)
-	if err != nil {
-		return ""
-	}
+	entries, _ := commitEntries(repo, sha)
 	var confs []string
-	for _, rel := range strings.Split(out, "\x00") {
+	for _, rel := range slices.Sorted(maps.Keys(entries)) {
 		if path.Base(rel) == "tauri.conf.json" && !isFixturePath(rel) {
 			confs = append(confs, rel)
 		}

@@ -15,8 +15,8 @@ func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	first := laneLock()
-	if !first.acquire() {
-		t.Skip("the machine's compile lane is in use now")
+	for !first.acquire() { // an app may be compiling, or the journeys beside this
+		time.Sleep(10 * time.Millisecond)
 	}
 	defer first.release()
 	t.Setenv("GATE_HOME", t.TempDir())

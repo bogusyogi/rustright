@@ -48,7 +48,9 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 				if older >= mine.path {
 					break
 				} else if lockHeld(older) {
-					front, held = front+1, true
+					if front, held = front+1, true; told {
+						break // how many was said already: one in front is enough to wait
+					}
 				} else {
 					_ = os.Remove(older)
 				}

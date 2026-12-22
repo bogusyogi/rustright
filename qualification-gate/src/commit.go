@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -59,7 +60,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	if known, ok := fixedAnswers.Load(key); ok {
 		return known.(string), nil
 	}
-	c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	c := exec.Command(gitProgram(), append([]string{"-C", repo}, args...)...)
 	c.Env = gitEnv(env)
 	if stdin != "" {
 		c.Stdin = strings.NewReader(stdin)
@@ -87,6 +88,15 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	return out.String(), nil
 }
 
+// gitProgram is git itself: what stands on PATH on Windows is a small program that starts it, and costs a third more.
+var gitProgram = sync.OnceValue(func() string {
+	found, err := exec.LookPath("git")
+	if own := filepath.Join(filepath.Dir(filepath.Dir(found)), "mingw64", "bin", "git.exe"); err == nil && runtime.GOOS == "windows" && exists(own) {
+		return own
+	}
+	return either(err == nil, found, "git")
+})
+
 func git(repo string, args ...string) (string, error) { return gitRun(repo, nil, "", args...) }
 
 func gitLine(repo string, args ...string) (string, error) {
@@ -94,12 +104,23 @@ func gitLine(repo string, args ...string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+// toplevel also asks where the repository keeps its git files: every run wants to know, and one process answers all three.
 func toplevel(path string) (string, error) {
-	out, err := gitLine(path, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
+	out, err := gitLine(path, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
+	said := splitLines(out)
+	if err != nil || len(said) != 3 {
+		return "", either(err != nil, err, fmt.Errorf("git answered %q for its folders", out))
 	}
-	return filepath.Abs(filepath.FromSlash(out))
+	top, err := filepath.Abs(filepath.FromSlash(said[0]))
+	common := filepath.FromSlash(said[2])
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(path, common)
+	}
+	if common, absErr := filepath.Abs(common); err == nil && absErr == nil {
+		fixedAnswers.Store(top+"\x00rev-parse\x00--absolute-git-dir\x00", said[1])
+		fixedAnswers.Store(top+"\x00rev-parse\x00--git-common-dir\x00", common)
+	}
+	return top, err
 }
 
 func headOf(repo string) (string, error) { return gitLine(repo, "rev-parse", "HEAD") }
@@ -230,6 +251,9 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 }
 
 func readCommitFile(repo, sha, path string) (string, bool) {
+	if entries, err := commitEntries(repo, sha); err != nil || entries[cleanPath(path)][0] == "" {
+		return "", false
+	}
 	out, err := git(repo, "show", sha+":"+cleanPath(path))
 	return out, err == nil // gitRun answers "" with an error
 }
