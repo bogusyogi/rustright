@@ -38,7 +38,7 @@ func TestStagesBuildAGoWorkspaceTakesNoCompileLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lane.Close()
-	if err := syscall.Flock(int(lane.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(lane.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
 	code, doc := gateJSON(t, b, "build", "--workspace", "tool", "--json")

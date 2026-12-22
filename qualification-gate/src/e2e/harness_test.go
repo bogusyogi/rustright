@@ -26,7 +26,7 @@ var (
 )
 
 // hangGuard ends a wait for something that must happen however busy the machine is. It is not a speed limit.
-const hangGuard = 5 * time.Minute
+const hangGuard = 30 * time.Minute // a real build of an app may be in front
 
 func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
@@ -80,8 +80,8 @@ func TestMain(m *testing.M) {
 		testStepBin = filepath.Join(shared, "teststep"+exeExt)
 	} else {
 		wd, _ := os.Getwd()
-		build(gateBin, srcDir, "-ldflags", "-X main.accountFrom=GATE_TEST_ACCOUNT")
-		build(gateAltBin, srcDir, "-ldflags", "-X main.accountFrom=GATE_TEST_ACCOUNT -X main.version=9.9.9")
+		build(gateBin, srcDir)
+		build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
 		build(testStepBin, wd)
 	}
 
@@ -177,9 +177,6 @@ func newBox(t *testing.T) *envBox {
 		delete(b.env, clear)
 	}
 	b.env["GATE_HOME"] = b.home
-	// The installed gate builds in one fixed folder. This build of it takes the account from the box, so that a test neither holds
-	// up the machine's builds nor shares package identities with them.
-	b.env["GATE_TEST_ACCOUNT"] = filepath.Join(tmp, "account")
 	if runtime.GOOS == "darwin" {
 		if b.env["RUSTUP_HOME"] == "" {
 			realHome, err := os.UserHomeDir()
@@ -488,9 +485,17 @@ func (b *envBox) commit(msg string) string {
 	return b.git("rev-parse", "HEAD")
 }
 
-// sharedDir is a path in the one shared folder of the box's account: the compile lane, the build folder and the member registry.
+// sharedDir is a path in the machine's one shared folder, as the gate names it: these tests build where every app builds, and wait in
+// the same line. Their crates have names no app has.
 func (b *envBox) sharedDir(parts ...string) string {
-	return filepath.Join(append([]string{b.env["GATE_TEST_ACCOUNT"], ".cache", "RustRight"}, parts...)...)
+	b.t.Helper()
+	_, out, _ := b.gateIn(b.tmp, "doctor")
+	_, at, found := strings.Cut(out, "one build folder for this machine: ")
+	at, _, _ = strings.Cut(at, "\n")
+	if !found {
+		b.t.Fatalf("gate doctor names no build folder: %s", out)
+	}
+	return filepath.Join(append([]string{strings.TrimSpace(at)}, parts...)...)
 }
 
 // asProfile is the box's environment in another Claude profile: a home and cache folders of its own, whose .cargo and .rustup lead

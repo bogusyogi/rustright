@@ -15,14 +15,12 @@ func isolateAccountCache(t *testing.T) {
 	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
 		t.Setenv(name, root)
 	}
-	t.Setenv(accountFrom, root)
+	sharedRoot = func() (string, error) { return root, nil }
+	t.Cleanup(func() { sharedRoot = fixedRoot })
 }
 
 // The installed gate has one build folder on a machine, and nothing a session, a profile or a person sets changes it.
 func TestTheBuildFolderIsFixedWhateverTheProfile(t *testing.T) {
-	testing := accountFrom
-	accountFrom = "" // as in the gate that is installed
-	defer func() { accountFrom = testing }()
 	first, err := sharedRoot()
 	if err != nil || !filepath.IsAbs(first) {
 		t.Fatalf("the build folder: %q %v", first, err)
@@ -32,7 +30,7 @@ func TestTheBuildFolderIsFixedWhateverTheProfile(t *testing.T) {
 			t.Fatalf("the machine's build folder is %s, want %s", first, disk[2])
 		}
 	}
-	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "GATE_HOME", "GATE_CACHE_DIR", "GATE_TEST_ACCOUNT", "CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"} {
+	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "GATE_HOME", "GATE_CACHE_DIR", "CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"} {
 		t.Setenv(name, t.TempDir())
 	}
 	if again, err := sharedRoot(); again != first || err != nil {

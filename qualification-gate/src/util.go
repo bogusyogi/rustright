@@ -27,15 +27,9 @@ var subdirs = []string{"jobs", "cache", "builds", "artifacts", "logs", "state"}
 
 func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
-// accountFrom names the variable that stands in for the account's home. Only the end-to-end tests' build of the gate sets it.
-var accountFrom string
-
 // accountHome is this user's home as the system has it on record, whatever HOME, USERPROFILE and LOCALAPPDATA say. Each
 // Claude profile sets its own, and followed there the gate kept one build folder and one compile lock per profile.
 func accountHome() string {
-	if dir := os.Getenv(accountFrom); accountFrom != "" && filepath.IsAbs(dir) {
-		return dir
-	}
 	if u, err := user.Current(); err == nil && filepath.IsAbs(u.HomeDir) {
 		return u.HomeDir
 	}

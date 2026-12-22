@@ -86,40 +86,42 @@ func TestEveryProfileHasTheAccountsHomeAndBuildFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account := filepath.Join(root, "account")
-	run := func(profile string, env []string, args ...string) (int, string) {
+	run := func(profile, home string, args ...string) (int, string) {
 		bin := filepath.Join(root, profile, "RustRight", "bin", filepath.Base(gateBin)) // a copy of its own
 		if !exists(bin) && (os.MkdirAll(filepath.Dir(bin), 0o755) != nil || os.WriteFile(bin, raw, 0o755) != nil) {
 			t.Fatal("copying the gate")
 		}
 		c := exec.Command(bin, args...)
-		c.Dir, c.Env = root, append(env, "GATE_TEST_ACCOUNT="+account, "PATH="+os.Getenv("PATH"), "SYSTEMROOT="+os.Getenv("SYSTEMROOT"))
+		c.Dir, c.Env = root, []string{"GATE_HOME=" + home, "PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT")}
 		for _, name := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME", "GATE_CACHE_DIR"} {
 			c.Env = append(c.Env, name+"="+filepath.Join(root, profile))
 		}
 		out, _ := c.CombinedOutput()
 		return c.ProcessState.ExitCode(), string(out)
 	}
-	builds := "one build folder for this machine: " + filepath.Join(account, ".cache", "RustRight") + "\n"
-	if _, out := run("one", nil, "doctor"); !strings.Contains(out, filepath.Join(account, ".simple-gate")) || !strings.Contains(out, builds) {
-		t.Fatalf("with nothing recorded the home is the account's: %s", out)
+	line := func(out, with string) string {
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, with) {
+				return strings.TrimSpace(l)
+			}
+		}
+		t.Fatalf("gate doctor has no line with %q: %s", with, out)
+		return ""
 	}
-	if code, _ := run("one", nil, "doctor", "--set-home", "relative/home"); code != 2 {
-		t.Fatalf("a relative home was recorded (exit %d)", code)
-	}
-	if code, _ := run("one", nil, "doctor", "--set-cache", filepath.Join(root, "elsewhere")); code != 2 {
-		t.Fatalf("the build folder can be changed (exit %d)", code)
-	}
-	want := filepath.Join(root, "recorded-home")
-	if code, out := run("one", nil, "doctor", "--set-home", want); code != 0 {
-		t.Fatalf("--set-home: %d %s", code, out)
-	}
-	for _, profile := range []string{"one", "two"} {
-		if _, out := run(profile, nil, "doctor"); !strings.Contains(out, "home "+want+" is writable") || !strings.Contains(out, builds) {
-			t.Fatalf("profile %s does not use the account's home and build folder: %s", profile, out)
+	_, one := run("one", "", "doctor")
+	_, two := run("two", "", "doctor")
+	for _, with := range []string{"is writable", "one build folder for this machine: "} {
+		if a, b := line(one, with), line(two, with); a != b || strings.Contains(a, root) {
+			t.Fatalf("two profiles differ, or one has a folder of its own:\n%s\n%s", a, b)
 		}
 	}
-	if _, out := run("two", []string{"GATE_HOME=" + filepath.Join(root, "from-env")}, "doctor"); !strings.Contains(out, "from-env is writable (GATE_HOME)") || !strings.Contains(out, builds) {
+	own := filepath.Join(root, "from-env")
+	if _, out := run("two", own, "doctor"); !strings.Contains(line(out, "is writable"), own) || line(out, "one build folder") != line(one, "one build folder") {
 		t.Fatalf("GATE_HOME did not win, or it changed the build folder: %s", out)
+	}
+	for _, args := range [][]string{{"doctor", "--set-home", "relative/home"}, {"doctor", "--set-cache", own}} {
+		if code, out := run("one", "", args...); code != 2 {
+			t.Fatalf("gate %v was taken (exit %d): %s", args, code, out)
+		}
 	}
 }

@@ -7,6 +7,9 @@ import (
 	"runtime"
 )
 
+// sharedRoot is fixedRoot. The unit tests, which build nothing, put an empty folder here; no build of the gate can.
+var sharedRoot = fixedRoot
+
 // The machine's compile lane, build folder and registry.
 func sharedPath(parts ...string) string {
 	dir, err := sharedRoot()
@@ -17,11 +20,11 @@ func sharedPath(parts ...string) string {
 	return filepath.Join(append([]string{dir}, parts...)...)
 }
 
-// sharedRoot is the machine's one build folder, fixed here: no variable, profile, record or flag names another (Adrian, 22 December
+// fixedRoot is the machine's one build folder, fixed here: no variable, profile, record or flag names another (Adrian, 22 December
 // 2026: "there is one build gate, and it hardcodes the dir"). A machine without that disk, such as a runner, uses its account's own.
-func sharedRoot() (string, error) {
+func fixedRoot() (string, error) {
 	at := map[string][2]string{"darwin": {"/Volumes/D", "RustRight/cache"}, "windows": {`D:\`, "RustRightGate/cache"}}[runtime.GOOS]
-	if disk, err := os.Stat(at[0]); accountFrom == "" && at[0] != "" && err == nil && disk.IsDir() {
+	if disk, err := os.Stat(at[0]); at[0] != "" && err == nil && disk.IsDir() {
 		return filepath.Join(at[0], filepath.FromSlash(at[1])), nil
 	}
 	if user := accountHome(); user != "" {

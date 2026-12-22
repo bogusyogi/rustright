@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -420,10 +421,10 @@ func TestStagesBuildReusesWhatAnotherProfileCompiled(t *testing.T) {
 	requireCargo(t)
 	b := newBox(t)
 	b.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"base\", \"app\"]\n")
-	b.write("base/Cargo.toml", "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	b.write("base/Cargo.toml", "[package]\nname = \"gate_toy_base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	b.write("base/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
-	b.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nbase = { path = \"../base\" }\n")
-	app := "pub fn two() -> u32 {\n    base::one() + 1\n}\n"
+	b.write("app/Cargo.toml", "[package]\nname = \"gate_toy_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ngate_toy_base = { path = \"../base\" }\n")
+	app := "pub fn two() -> u32 {\n    gate_toy_base::one() + 1\n}\n"
 	b.write("app/src/lib.rs", app)
 	b.write(".gitignore", "target/\n")
 	cargoIn(b, b.repo, "generate-lockfile", "--offline")
@@ -480,6 +481,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		return other
 	}
 	said := map[string]*bytes.Buffer{}
+	ours := map[string]bool{} // an app may be waiting in the same line
 	start := func(dir string, args ...string) *exec.Cmd {
 		c := exec.Command(b.bin, args...)
 		said[dir] = &bytes.Buffer{}
@@ -487,6 +489,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
+		ours[strconv.Itoa(c.Process.Pid)] = true
 		return c
 	}
 	seen := func(label string) bool {
@@ -511,7 +514,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	waiting := func(want int) {
 		for end := time.Now().Add(hangGuard); ; time.Sleep(50 * time.Millisecond) {
 			tickets, _ := os.ReadDir(queue)
-			if n := len(slices.DeleteFunc(tickets, func(d os.DirEntry) bool { return d.Name() == dead })); n == want {
+			if n := len(slices.DeleteFunc(tickets, func(d os.DirEntry) bool { return !ours[d.Name()[strings.LastIndex(d.Name(), "-")+1:]] })); n == want {
 				return
 			} else if time.Now().After(end) {
 				t.Fatalf("%d builds wait in line, want %d", n, want)

@@ -32,10 +32,10 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	discoverPinRealStandard(b, standard)
 	b.write("Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\nresolver = \"2\"\n\n[profile.release]\nstrip = \"symbols\"\n")
 	b.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\n")
-	b.write("core/Cargo.toml", "[package]\nname = \"core_lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	b.write("core/Cargo.toml", "[package]\nname = \"gate_toy_core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	b.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn two_is_two() {\n        assert_eq!(super::two(), 2);\n    }\n}\n")
-	b.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ncore_lib = { path = \"../core\" }\n")
-	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two() + 1);\n}\n")
+	b.write("app/Cargo.toml", "[package]\nname = \"gate_toy_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ngate_toy_core = { path = \"../core\" }\n")
+	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", gate_toy_core::two() + 1);\n}\n")
 	b.write("docs/readme.md", "docs\n")
 	cargoIn(b, b.repo, "generate-lockfile", "--offline")
 	b.commit("a Rust workspace with no step list")
@@ -48,11 +48,11 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	}
 
 	// 2. The build compiles both crates and runs their tests; the same commit again compiles nothing.
-	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "gate_toy_app", "--workspace", "gate_toy_core", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("first build from native manifests: %d %v", code, doc)
 	}
 	dir := stageDir(t, b, sha)
-	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "gate_toy_app", "--workspace", "gate_toy_core", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("the warm repeat: %d %v", code, doc)
 	}
 	ran := func(dir, id string) (steps []any) {
@@ -63,7 +63,7 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 		}
 		return steps
 	}
-	for _, id := range []string{"app", "core_lib"} {
+	for _, id := range []string{"gate_toy_app", "gate_toy_core"} {
 		if steps := ran(dir, id); len(steps) != 0 {
 			t.Fatalf("the warm repeat ran %v", steps)
 		}
@@ -72,19 +72,19 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	// 3. A document nothing compiles reads is not a reason to compile: the new commit's build is the same work.
 	b.write("docs/readme.md", "docs, edited\n")
 	b.commit("docs only")
-	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "gate_toy_app", "--workspace", "gate_toy_core", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("a docs edit: %d %v", code, doc)
 	}
 
 	// 4. A leaf edit builds.
-	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", core_lib::two() + 42);\n}\n")
+	b.write("app/src/main.rs", "fn main() {\n    println!(\"{}\", gate_toy_core::two() + 42);\n}\n")
 	leaf := b.commit("leaf edit")
-	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "gate_toy_app", "--workspace", "gate_toy_core", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("leaf edit build: %d %v", code, doc)
 	}
-	// Each crate is its own workspace: an edit to app builds and tests app alone; core_lib's steps are all reused.
-	if steps := ran(stageDir(t, b, leaf), "core_lib"); len(steps) != 0 {
-		t.Fatalf("an edit to app ran core_lib's steps: %v", steps)
+	// Each crate is its own workspace: an edit to app builds and tests app alone; gate_toy_core's steps are all reused.
+	if steps := ran(stageDir(t, b, leaf), "gate_toy_core"); len(steps) != 0 {
+		t.Fatalf("an edit to app ran gate_toy_core's steps: %v", steps)
 	}
 	if steps := ran(stageDir(t, b, leaf), "app"); len(steps) == 0 {
 		t.Fatal("an edit to app ran none of app's steps")
@@ -96,7 +96,7 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	if code, doc = gateJSON(t, b, "preflight", "--json"); code != 0 || doc["status"] != "pass" || readResult(t, stageDir(t, b, sha), "snapshot")["steps_from"] != ".gate.toml" {
 		t.Fatalf("preflight with a .gate.toml: %d %v", code, doc)
 	}
-	if code, doc = gateJSON(t, b, "build", "--workspace", "app", "--workspace", "core_lib", "--json"); code != 0 || doc["status"] != "pass" {
+	if code, doc = gateJSON(t, b, "build", "--workspace", "gate_toy_app", "--workspace", "gate_toy_core", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("build with a .gate.toml: %d %v", code, doc)
 	}
 }
