@@ -704,9 +704,9 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 // Exclude the gate's own stand-in block, which leaves compiled bytes unchanged.
 func machineCargo() string {
 	var files []string
-	cargoHome := filepath.Dir(cargoConfig())
+	cargoHome := realPath(filepath.Dir(cargoConfig())) // two spellings of one Cargo home are one machine
 	files = append(files, filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config"))
-	for d := home(); ; d = filepath.Dir(d) {
+	for d := realPath(home()); ; d = filepath.Dir(d) {
 		files = append(files, filepath.Join(d, ".cargo", "config.toml"), filepath.Join(d, ".cargo", "config"))
 		if filepath.Dir(d) == d {
 			break
