@@ -1,13 +1,19 @@
 package e2e_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -443,6 +450,13 @@ func TestStagesBuildReusesWhatAnotherProfileCompiled(t *testing.T) {
 		}
 	}
 	build("one", "crates: 2 built, 0 reused (0%)")
+	// A pass is the commit's, whichever profile asks: a push hook with another HOME was told "no stored passing build", and the same commit was built again.
+	c := exec.Command(b.bin, "stored", "--to", "build")
+	c.Dir, c.Env = b.repo, b.asProfile("two")
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), `"not_stored": []`) {
+		t.Fatalf("what profile one built is not stored for profile two: %v\n%s", err, out)
+	}
+	build("two", "cached   build:1")
 	b.write("app/src/lib.rs", "//! edited\n"+app)
 	b.commit("an edit")
 	build("two", "crates: 1 built, 1 reused (50%)")
@@ -641,6 +655,50 @@ func TestStagesBuildFetchAndLockNeedNoService(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b.home, "state", "gate.alive")); err == nil {
 		t.Fatalf("a service was running")
+	}
+}
+
+// pnpm's store is filled by `gate fetch` from the committed lock, so that a build's offline install finds every package: fetch passed over
+// Node workspaces, and the build failed with ERR_PNPM_NO_OFFLINE_TARBALL (RightPass, 22 December 2026).
+func TestFetchFillsPnpmsStoreForAnOfflineInstall(t *testing.T) {
+	b := newBox(t)
+	var tgz bytes.Buffer
+	zipped := gzip.NewWriter(&tgz)
+	files := tar.NewWriter(zipped)
+	manifest := `{"name":"gate-toy-dep","version":"1.0.0"}`
+	_ = files.WriteHeader(&tar.Header{Name: "package/package.json", Mode: 0o644, Size: int64(len(manifest))})
+	_, _ = files.Write([]byte(manifest))
+	_, _ = files.Close(), zipped.Close()
+	sum := sha512.Sum512(tgz.Bytes())
+	integrity, asked := "sha512-"+base64.StdEncoding.EncodeToString(sum[:]), atomic.Int32{}
+	var registry *httptest.Server
+	registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".tgz") {
+			asked.Add(1)
+			_, _ = w.Write(tgz.Bytes())
+			return
+		}
+		fmt.Fprintf(w, `{"name":"gate-toy-dep","dist-tags":{"latest":"1.0.0"},"time":{"1.0.0":"2020-01-01T00:00:00.000Z"},"versions":{"1.0.0":{"name":"gate-toy-dep","version":"1.0.0","dist":{"integrity":%q,"tarball":"%s/gate-toy-dep/-/gate-toy-dep-1.0.0.tgz"}}}}`, integrity, registry.URL)
+	}))
+	defer registry.Close()
+	b.write("package.json", `{"name":"toy","private":true,"dependencies":{"gate-toy-dep":"1.0.0"}}`)
+	b.write(".npmrc", "registry="+registry.URL+"/\n")
+	b.write("pnpm-workspace.yaml", "packages:\n  - web\nstoreDir: "+filepath.ToSlash(filepath.Join(b.tmp, "pnpm-store"))+"\n")
+	b.write("web/package.json", `{"name":"web","private":true}`)
+	b.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .:\n    dependencies:\n      gate-toy-dep:\n        specifier: 1.0.0\n        version: 1.0.0\n\n  web: {}\n\npackages:\n\n  gate-toy-dep@1.0.0:\n    resolution: {integrity: "+integrity+"}\n\nsnapshots:\n\n  gate-toy-dep@1.0.0: {}\n")
+	b.write(".gitignore", "node_modules/\n")
+	b.writeConfig(map[string]any{"workspaces": []map[string]any{{"id": "web", "dir": "web", "kind": "node", "reads": []string{"web", "pnpm-lock.yaml"},
+		"b": []string{"pnpm --dir .. install --offline --frozen-lockfile"}}}})
+	b.commit("a Node workspace under the root's lock")
+	if code, out, errOut := b.gate("fetch", "--json"); code != 0 || asked.Load() == 0 {
+		t.Fatalf("gate fetch: exit %d, %d packages asked for: %s %s", code, asked.Load(), out, errOut)
+	}
+	if exists(filepath.Join(b.repo, "node_modules")) {
+		t.Fatal("gate fetch wrote to the checkout's node_modules")
+	}
+	registry.Close() // from here on nothing can be downloaded
+	if code, doc := gateJSON(t, b, "build", "--workspace", "web", "--json"); code != 0 || !exists(filepath.Join(b.repo, "node_modules", "gate-toy-dep")) {
+		t.Fatalf("the offline install after gate fetch: %d %v", code, doc)
 	}
 }
 

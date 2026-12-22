@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -165,6 +166,40 @@ func sameLock(once map[string]string, ws *Workspace) (M, bool) {
 	return nil, false
 }
 
+// pnpmLockAbove is the nearest folder of the commit, from dir up to the root, that holds a pnpm-lock.yaml; "" if none.
+func pnpmLockAbove(repo, sha, dir string) string {
+	for at := path.Clean(dir); ; at = path.Dir(at) {
+		if _, err := gitRun(repo, nil, "", "cat-file", "-e", sha+":"+path.Join(at, "pnpm-lock.yaml")); err == nil {
+			return at
+		} else if at == "." || at == "/" {
+			return ""
+		}
+	}
+}
+
+// pnpmLockCopy writes the committed files that `pnpm fetch` reads: the lock, pnpm's settings and the patches.
+func pnpmLockCopy(repo, sha, at, to string) error {
+	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "-z", "--name-only", "--full-tree", sha, "--", path.Join(at, "pnpm-lock.yaml"),
+		path.Join(at, "pnpm-workspace.yaml"), path.Join(at, "package.json"), path.Join(at, ".npmrc"), path.Join(at, "patches")+"/")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(strings.Trim(names, "\x00"), "\x00") {
+		text, err := gitRun(repo, nil, "", "show", sha+":"+name)
+		if err != nil {
+			return err
+		}
+		file := filepath.Join(to, filepath.FromSlash(strings.TrimPrefix(name, either(at == ".", "", at+"/"))))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func cargoManifest(src, dir string) string {
 	base := filepath.Join(src, filepath.FromSlash(dir))
 	for _, rel := range []string{"Cargo.toml", filepath.Join("src-tauri", "Cargo.toml")} {
@@ -218,8 +253,11 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 
 func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64) (M, int) {
 	kind := either(ws.Kind != "", ws.Kind, "cargo")
+	lockAt := ""
 	if kind == "node" {
-		return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "node workspace has no Cargo/Go fetch"}, exitOK
+		if lockAt = pnpmLockAbove(repo, sha, ws.Dir); lockAt == "" {
+			return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "no pnpm-lock.yaml at or above " + ws.Dir}, exitOK
+		}
 	}
 	if deadline-now() <= 0 {
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
@@ -242,6 +280,12 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "cargo is not installed on this machine"}, exitFailed
 		}
 		cwd, label, argv = filepath.Dir(manifest), "cargo fetch --locked", []string{realCargo, "fetch", "--locked", "--manifest-path", manifest}
+	case "node": // into pnpm's store from a copy of the lock, so that the checkout's node_modules is left alone
+		cwd, label = p("state", "fetch-"+runID+"-"+ws.ID), "pnpm fetch"
+		defer os.RemoveAll(cwd)
+		if err := pnpmLockCopy(repo, sha, lockAt, cwd); err != nil {
+			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "the lock could not be copied: " + err.Error()}, exitFailed
+		}
 	case "go":
 		cwd = filepath.Join(repo, filepath.FromSlash(ws.Dir))
 		if !isFile(filepath.Join(cwd, "go.mod")) {
@@ -266,7 +310,7 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 	if left <= 0 {
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
 	}
-	code, secs, timedOut := runLogged(label, true, cwd, env, logPath, left, argv...)
+	code, secs, timedOut := runLogged(label, argv != nil, cwd, env, logPath, left, argv...)
 	row := M{"workspace": ws.ID, "kind": kind, "seconds": round3(secs), "log": logPath}
 	if timedOut {
 		row["status"], row["tail"] = "timeout", logTail(logPath)

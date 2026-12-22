@@ -196,6 +196,80 @@ func TestChecksATimeoutStopsTheCheckAndFailsPreflight(t *testing.T) {
 	if code != 1 || row["status"] != "fail" || row["seconds"].(float64) > 20 {
 		t.Fatalf("a check past its cap: %d %v", code, row)
 	}
+	// "over the 356 s wall-clock cap" named neither the request's limit nor the line it had waited in (Prana, 22 December 2026).
+	if log := readText(t, fmt.Sprint(row["log"])); !strings.Contains(log, "over the 1 s wall-clock cap: its own limit, or what was left of the request's 3600 s of work. Time in line is not counted.") {
+		t.Fatalf("which limit ended it is not said: %s", log)
+	}
+}
+
+// A program that is not on PATH is the machine's fault, exit 2, and never reported as code that failed (RightPass, 22 December 2026).
+func TestChecksAMissingToolIsNotTheCodesFailure(t *testing.T) {
+	b := newBox(t)
+	lost := map[string]any{"id": "lost", "cmd": "gate-toy-no-such-tool --version"}
+	b.writeConfig(map[string]any{"checks": []map[string]any{lost, {"id": "ok", "cmd": stepCmd("pass")}}})
+	b.commit("a check whose tool is missing")
+	if code, out, said := b.gate("preflight"); code != 2 || !strings.Contains(said, "tool-missing: ") {
+		t.Fatalf("a missing tool: %d\n%s%s", code, out, said)
+	}
+	b.writeConfig(map[string]any{"checks": []map[string]any{lost, {"id": "bad", "cmd": stepCmd("fail", "1")}}})
+	b.commit("and one that fails by itself")
+	if code, out, said := b.gate("preflight"); code != 1 || strings.Contains(said, "tool-missing: ") {
+		t.Fatalf("a missing tool hid code that failed: %d\n%s%s", code, out, said)
+	}
+}
+
+// A run says what it is doing while it does it, and `gate status` knows it by its run and by its job. A build printed nothing until it ended, so
+// slow, stuck and failed looked alike, and status answered "no such run" (CodeRight, HeardRight, Legion, Prana, 22 December 2026).
+func TestBuildSaysWhatItRunsWhileItRuns(t *testing.T) {
+	b := newBox(t)
+	hold := b.held(filepath.Join(b.tmp, "hold"))
+	b.write("a.txt", "a\n")
+	b.writeConfig(map[string]any{"workspaces": []map[string]any{{"id": "ws", "dir": ".", "reads": []string{"a.txt"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("hold", hold)}}}})
+	b.commit("a build that takes a while")
+	saidTo := filepath.Join(b.tmp, "said.txt")
+	out, err := os.Create(saidTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	c := exec.Command(b.bin, "build", "--workspace", "ws")
+	c.Dir, c.Env, c.Stderr = b.repo, b.envList(), out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ws b:1 runs, log ", "ws build:1 runs, log ", "still running after 10 s: "} {
+		for end := time.Now().Add(hangGuard); !strings.Contains(readText(t, saidTo), want); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("a running build never said %q:\n%s", want, readText(t, saidTo))
+			}
+		}
+	}
+	_, doc := gateJSON(t, b, "status", "--folder", b.repo, "--json")
+	run := fmt.Sprint(doc["running"].([]any)[0].(map[string]any)["run_id"])
+	jobs, _ := os.ReadDir(filepath.Join(b.home, "jobs"))
+	if len(jobs) != 1 {
+		t.Fatalf("the jobs of one build: %v", jobs)
+	}
+	for _, id := range []string{run, jobs[0].Name()} {
+		if code, rec := gateJSON(t, b, "status", id, "--json"); code != 0 || rec["state"] != "running" || rec["run_id"] != run {
+			t.Fatalf("gate status %s of a running build: %d %v", id, code, rec)
+		}
+	}
+	_ = os.Remove(hold)
+	if err := c.Wait(); err != nil {
+		t.Fatalf("the build: %v\n%s", err, readText(t, saidTo))
+	}
+}
+
+// Go ends a package's tests after 10 minutes by itself; on a busy Dell that failed three of Legion's packages (22 December 2026).
+func TestDiscoverAGoSuiteIsNotEndedByGosOwnLimit(t *testing.T) {
+	b := newBox(t)
+	b.write("go.mod", "module probe\n\ngo 1.21\n\ntoolchain "+goToolchain(t)+"\n")
+	b.write("a.go", "package probe\n")
+	b.commit("a Go module and no step list")
+	if code, out, said := b.gate("preflight", "--dry-run"); code != 0 || !strings.Contains(out, "go test -count=1 -timeout=55m ./...") {
+		t.Fatalf("the steps of a Go module: %d\n%s%s", code, out, said)
+	}
 }
 
 func TestChecksOnlyTheNamedEnvironmentReachesACheck(t *testing.T) {

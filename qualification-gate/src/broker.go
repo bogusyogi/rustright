@@ -639,7 +639,7 @@ func outcomeOf(result M) string {
 				_, failure, _ := strings.Cut("\n"+tail, "\nerror: failed to run custom build command for `")
 				_, stderr, _ := strings.Cut(failure, "\n  --- stderr\n")
 				missing := code == 101 && step["timed_out"] != true && missingSystemLibrary.MatchString(stderr)
-				if strings.HasPrefix(str(step, "name"), "setup:") || missing {
+				if strings.HasPrefix(str(step, "name"), "setup:") || missing || toolMissing(int(code), tail) {
 					return "infrastructure"
 				}
 				return "code-failure"

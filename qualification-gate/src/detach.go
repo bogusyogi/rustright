@@ -4,9 +4,11 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -157,8 +159,19 @@ func runDetached(id string) (code int) {
 // runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
 // cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
 func runStatus(id string) (rec M, ok bool) {
-	if strings.ContainsAny(id, `/\`) || !isFile(detachFile(id)) {
+	if strings.ContainsAny(id, `/\`) {
 		return nil, false
+	}
+	if !isFile(detachFile(id)) { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
+		id = runOf(id)
+		live := append(liveRuns("running"), liveRuns("asked")...)
+		at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
+		if at < 0 {
+			return nil, false
+		}
+		rec = maps.Clone(live[at])
+		rec["state"], rec["status"] = "running", "running"
+		return rec, true
 	}
 	rec = readJSON(detachFile(id))
 	if rec == nil {

@@ -78,6 +78,40 @@ func TestStoredSurvivesALaterBuildOfAnotherCommit(t *testing.T) {
 	}
 }
 
+// Two builds of one commit, each naming other workspaces, both count. The second one's records replaced the first's, so crates built apart
+// could not be published (MailRight, HeardRight), and what a release still needed was said only at signing, after 20 minutes (22 December 2026).
+func TestStoredCountsEveryBuildOfTheCommit(t *testing.T) {
+	b := newBox(t)
+	space := func(id, step string) map[string]any {
+		return map[string]any{"id": id, "dir": ".", "reads": []string{id + ".txt"}, "b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}, "tests": []string{step}}
+	}
+	b.write("one.txt", "1\n")
+	b.write("two.txt", "2\n")
+	b.writeConfig(map[string]any{"workspaces": []map[string]any{space("one", stepCmd("pass")), space("two", stepCmd("pass")), space("broken", stepCmd("fail", "1"))}})
+	b.write("broken.txt", "3\n")
+	b.commit("three workspaces")
+	if code, out, said := b.gate("build", "--workspace", "one", "--to", "package"); code != 0 || !strings.Contains(said, "a release of this commit also needs, not named here and with no stored pass: broken, two") {
+		t.Fatalf("the first build does not say what a release still needs: %d\n%s%s", code, out, said)
+	}
+	if code, out, said := b.gate("build", "--workspace", "two", "--to", "package"); code != 0 || !strings.Contains(said, "no stored pass: broken\n") {
+		t.Fatalf("the second build: %d\n%s%s", code, out, said)
+	}
+	for _, id := range []string{"one", "two"} {
+		if code, out, _ := b.gate("stored", "--workspace", id, "--to", "build"); code != 0 || !strings.Contains(out, `"tests_status": "pass"`) {
+			t.Fatalf("%s is not stored after two builds of its commit: %d %s", id, code, out)
+		}
+	}
+	if code, doc := gateJSON(t, b, "build", "--workspace", "broken", "--json"); code != 1 {
+		t.Fatalf("the broken workspace: %d %v", code, doc)
+	}
+	if code, doc := gateJSON(t, b, "build", "--workspace", "one", "--json"); code != 0 { // and what failed before is not taken for a pass, nor blamed on this build
+		t.Fatalf("a passing build after another workspace failed: %d %v", code, doc)
+	}
+	if code, out, _ := b.gate("stored", "--to", "build"); code == 0 || !strings.Contains(out, `"build_status": "pass"`) || !strings.Contains(out, `"tests_status": "fail"`) {
+		t.Fatalf("a commit with a failed workspace is stored as passing: %d %s", code, out)
+	}
+}
+
 // Every copy of the gate in every profile reads the one record of the account, and builds in the one folder. Until 22 December 2026 a
 // copy read the record beside itself and a profile had a build folder of its own.
 func TestEveryProfileHasTheAccountsHomeAndBuildFolder(t *testing.T) {

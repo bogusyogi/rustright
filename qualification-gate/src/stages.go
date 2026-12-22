@@ -29,6 +29,7 @@ type stageRun struct {
 	cfg                           *Config
 	classA                        M
 	preflight                     M
+	hostFault                     bool // every failed check failed for want of a program on this machine
 }
 
 // refusal is a request the stages cannot start: a usage or precondition fault, exit 2.
@@ -95,8 +96,9 @@ func (r *stageRun) runPreflight() error {
 	if err != nil {
 		return refusal{err.Error()}
 	}
-	checks, pass := []M{}, 0
+	checks, pass, noTool := []M{}, 0, 0
 	for _, row := range objs(classA["checks"]) {
+		noTool += either(row["reason"] == "tool-missing", 1, 0)
 		status := either(row["status"] == "pass" || row["status"] == "cached", "pass", "fail")
 		pass += either(status == "pass", 1, 0)
 		log := str(row, "log")
@@ -109,6 +111,7 @@ func (r *stageRun) runPreflight() error {
 	r.classA = classA
 	r.preflight = M{"schema": "rustright.preflight/1", "commit": r.sha, "tree": r.tree, "status": either(pass == len(checks), "pass", "fail"),
 		"checks": checks, "counts": M{"pass": pass, "fail": len(checks) - pass, "total": len(checks)}}
+	r.hostFault = noTool > 0 && noTool == len(checks)-pass
 	if err := writeJSON(resultFile(r.rkey, r.sha, "snapshot"), M{"schema": "rustright.snapshot/1", "repo": r.repo, "repo_key": r.rkey,
 		"commit": r.sha, "tree": r.tree, "steps_from": either(r.source == "commit: native-manifests", "native", strings.TrimPrefix(r.source, "commit: ")), "recorded_at": time.Now().UTC().Format(time.RFC3339)}); err != nil {
 		return refusal{"could not write snapshot.json: " + err.Error()}
@@ -194,6 +197,10 @@ func (r *stageRun) reportPreflight(a *parsed) int {
 	} else {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 	}
+	if r.hostFault { // Node was not on PATH, and 80 checks were reported as broken code (RightPass, 22 December 2026)
+		eprint("tool-missing: a program these checks start is not on PATH here. This says nothing about the code.")
+		return exitUsage
+	}
 	return either(r.preflight["status"] == "pass", exitOK, exitFailed)
 }
 
@@ -224,6 +231,9 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	if rest := run.notStoredBeside(selected); a.one("to", "build") == "package" && len(rest) > 0 {
+		eprint("a release of this commit also needs, not named here and with no stored pass: " + strings.Join(rest, ", "))
+	}
 	unclaim, err := held.claimBuild(run.rkey, selected)
 	if err != nil {
 		return refused(a, err)
@@ -244,6 +254,19 @@ func cmdBuild(args []string) int {
 		printJSON(doc)
 	}
 	return code
+}
+
+// notStoredBeside is the commit's other workspaces that no build of it has passed. A release asks for every one, which was
+// found out only at signing, after a 20 minute build (HeardRight, 22 December 2026).
+func (r *stageRun) notStoredBeside(selected []*Workspace) (rest []string) {
+	build := readJSON(resultFile(r.rkey, r.sha, "build"))
+	for i := range r.cfg.Workspaces {
+		ws := &r.cfg.Workspaces[i]
+		if !slices.Contains(selected, ws) && storedBuildStatus(build, r.sha, r.tree, ws.ID) != "pass" {
+			rest = append(rest, ws.ID)
+		}
+	}
+	return rest
 }
 
 func buildsInOnePlace(worktree, main string) refusal {
@@ -292,6 +315,10 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
 			"steps_digest": r.cfg.digest(), "deadline": deadline}
+		if held != nil {
+			_ = os.MkdirAll(p("jobs", id), 0o755)
+			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
+		}
 		result := runWorkspace(job)
 		deadline, _ = num(job, "deadline") // with the time it waited in line
 		results[ws.ID] = result

@@ -198,6 +198,9 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 				entry["exit"] = got.code
 				entry["timed_out"] = got.timedOut
 				entry["tail"] = logTail(got.logPath)
+				if !got.timedOut && toolMissing(got.code, str(entry, "tail")) {
+					entry["reason"] = "tool-missing"
+				}
 			}
 			results[check.ID] = entry
 		}
