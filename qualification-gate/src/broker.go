@@ -140,8 +140,10 @@ func laneLock() *OsLock {
 // Both locks can be held by another process. Check the stop conditions after
 // each attempt, including the one that acquires the lock, before doing work.
 func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
+	try, leave := lock.inTurn()
+	defer leave()
 	for {
-		held := lock.acquire()
+		held := try()
 		if endOnStop && stopping.Load() {
 			if held {
 				lock.release()

@@ -214,7 +214,9 @@ func TestScopeSize(t *testing.T) {
 	// v0.6.7, Adrian 19 December 2026: RightKit's unsigned app build and release journeys build are derived from right-release.config
 	// and journeys.toml, and R5 refuses an app .gate.toml that writes them, so no app hand-writes RightKit steps (8610).
 	// Adrian 22 December 2026: `gate stored` returns build_status, so a reader tells a failed build from one never run (8621).
-	const limit = 8621
+	// Adrian 22 December 2026, "apps queue their builds and the gate does them 1 after another": the compile lane and a
+	// repository's lock are taken in the order of arrival (8653).
+	const limit = 8653
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -4,9 +4,42 @@ package main
 // the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
 
 import (
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
+
+// The lane goes to whoever waited longest, not to whoever asks at the right moment; a dead waiter holds nobody up.
+func TestTheCompileLaneIsTakenInTheOrderOfArrival(t *testing.T) {
+	isolateAccountCache(t)
+	holder := laneLock()
+	if !holder.acquire() {
+		t.Fatal("a fresh lane was taken")
+	}
+	tryFirst, leaveFirst := laneLock().inTurn()
+	time.Sleep(time.Millisecond)
+	tryDead, _ := laneLock().inTurn()
+	time.Sleep(time.Millisecond)
+	last := laneLock()
+	tryLast, leaveLast := last.inTurn()
+	defer leaveLast()
+	if tryFirst() || tryDead() || tryLast() {
+		t.Fatal("a waiter took a lane that was held")
+	}
+	holder.release()
+	if tryLast() {
+		t.Fatal("the last to come took the lane before the first")
+	}
+	if !tryFirst() {
+		t.Fatal("the first to come did not get the free lane")
+	}
+	leaveFirst()
+	tickets, _ := os.ReadDir(last.path + ".queue")
+	if len(tickets) != 2 || tryLast() {
+		t.Fatalf("the last took its turn before the second: %d tickets", len(tickets))
+	}
+}
 
 // RR-03: the lane is the machine's, not the gate home's: a gate with another GATE_HOME finds it taken.
 func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
