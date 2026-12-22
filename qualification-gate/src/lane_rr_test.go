@@ -4,8 +4,8 @@ package main
 // the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
 
 import (
-	"strings"
 	"testing"
+	"time"
 )
 
 // RR-03: the lane is the machine's, not the gate home's: a gate with another GATE_HOME finds it taken.
@@ -26,8 +26,15 @@ func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
 		second.release()
 		t.Fatal("a second gate home opened a second compile lane")
 	}
-	// A job waiting for the lane stops when its request's time is used up (G16) or it is cancelled.
-	if why := takeLane(second, M{"deadline": now() - 1}); !strings.HasPrefix(why, "over-deadline") {
-		t.Fatalf("a job waited past its deadline: %q", why)
+	// Time in line is not the request's (Prana's hub build, stopped on 22 December 2026 because another build ran first).
+	left := 0.2
+	job := M{"deadline": now() + left}
+	time.AfterFunc(700*time.Millisecond, first.release)
+	if why := takeLane(second, job); why != "" {
+		t.Fatalf("a job was stopped for the time it waited in line: %q", why)
+	}
+	defer second.release()
+	if d, _ := num(job, "deadline"); d-now() < left/2 || d-now() > left+0.1 {
+		t.Fatalf("after its wait the job has %.2f s, want the %.2f s it had", d-now(), left)
 	}
 }

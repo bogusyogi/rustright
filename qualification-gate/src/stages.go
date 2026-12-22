@@ -180,9 +180,9 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	lock := &OsLock{path: path}
 	try, leave := lock.inTurn(what)
 	defer leave()
-	for end := time.Now().Add(stepTimeoutS * time.Second); !try(); time.Sleep(100 * time.Millisecond) {
-		if stopping.Load() || time.Now().After(end) {
-			return nil, refusal{"another run of this repository did not end"}
+	for ; !try(); time.Sleep(100 * time.Millisecond) {
+		if stopping.Load() {
+			return nil, refusal{"cancelled while it waited for " + what}
 		}
 	}
 	return lock.release, nil
@@ -293,6 +293,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
 			"steps_digest": r.cfg.digest(), "deadline": deadline}
 		result := runWorkspace(job)
+		deadline, _ = num(job, "deadline") // with the time it waited in line
 		results[ws.ID] = result
 		if say {
 			fmt.Printf("workspace %s: %s\n", ws.ID, str(result, "status"))

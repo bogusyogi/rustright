@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -26,29 +27,37 @@ var subdirs = []string{"jobs", "cache", "builds", "artifacts", "logs", "state"}
 
 func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
-// The home is GATE_HOME, else the one in config.json beside the installed bin folder (~/Library/RustRight, %LOCALAPPDATA%\RustRight, whose release\current\bin copy shares it), else ~/.simple-gate.
-func homeFile() string {
-	exe, _ := os.Executable()
-	return filepath.Join(strings.TrimSuffix(filepath.Dir(filepath.Dir(exe)), string(filepath.Separator)+filepath.Join("release", "current")), "config.json")
+// accountFrom names the variable that stands in for the account's home. Only the end-to-end tests' build of the gate sets it.
+var accountFrom string
+
+// accountHome is this user's home as the system has it on record, whatever HOME, USERPROFILE and LOCALAPPDATA say. Each
+// Claude profile sets its own, and followed there the gate kept one build folder and one compile lock per profile.
+func accountHome() string {
+	if dir := os.Getenv(accountFrom); accountFrom != "" && filepath.IsAbs(dir) {
+		return dir
+	}
+	if u, err := user.Current(); err == nil && filepath.IsAbs(u.HomeDir) {
+		return u.HomeDir
+	}
+	return ""
 }
 
-// recorded is the "home" or the "cache" that file names, "" when it names none.
-func recorded(key string) string {
+// homeFile is the account's one record of the gate's home, read by every copy of the gate.
+func homeFile() string {
+	at := map[string]string{"darwin": "Library/RustRight", "windows": "AppData/Local/RustRight"}[runtime.GOOS]
+	return filepath.Join(accountHome(), filepath.FromSlash(either(at != "", at, ".cache/RustRight")), "config.json")
+}
+
+// recordedHome is the home that file names, "" when it names none.
+func recordedHome() string {
 	c := map[string]string{}
 	raw, _ := os.ReadFile(homeFile())
 	_ = json.Unmarshal(raw, &c)
-	return either(filepath.IsAbs(c[key]), c[key], "")
+	return either(filepath.IsAbs(c["home"]), c["home"], "")
 }
 
 func home() string {
-	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), recorded("home"))
-	if path == "" {
-		h, err := os.UserHomeDir()
-		if err != nil {
-			h = os.TempDir()
-		}
-		path = filepath.Join(h, ".simple-gate")
-	}
+	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), either(recordedHome() != "", recordedHome(), filepath.Join(either(accountHome() != "", accountHome(), os.TempDir()), ".simple-gate")))
 	if abs, err := filepath.Abs(path); err == nil {
 		return abs
 	}

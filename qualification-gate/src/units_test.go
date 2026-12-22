@@ -477,6 +477,9 @@ func TestAFileBeingReplacedIsStillRead(t *testing.T) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	accountFrom = "GATE_TEST_ACCOUNT" // these tests never touch the machine's own build folder or its lock
+	account, _ := os.MkdirTemp("", "gate-unit-account-")
+	_ = os.Setenv(accountFrom, account)
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
@@ -485,7 +488,9 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_TRIPWIRE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {
 		_ = os.Unsetenv(name)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	_ = os.RemoveAll(account)
+	os.Exit(code)
 }
 
 // The same on every system: one read that fails for a reason other than

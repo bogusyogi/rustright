@@ -415,6 +415,38 @@ func TestStagesBuildStoredRefusesAnIncompleteTestRecord(t *testing.T) {
 	}
 }
 
+// What one Claude profile compiled, another reuses: only the edited crate is built again.
+func TestStagesBuildReusesWhatAnotherProfileCompiled(t *testing.T) {
+	requireCargo(t)
+	b := newBox(t)
+	b.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"base\", \"app\"]\n")
+	b.write("base/Cargo.toml", "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	b.write("base/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	b.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nbase = { path = \"../base\" }\n")
+	app := "pub fn two() -> u32 {\n    base::one() + 1\n}\n"
+	b.write("app/src/lib.rs", app)
+	b.write(".gitignore", "target/\n")
+	cargoIn(b, b.repo, "generate-lockfile", "--offline")
+	b.writeConfig(map[string]any{
+		"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "app", "kind": "cargo", "build": []string{"cargo build --release --locked --offline --workspace"}}}})
+	b.commit("two crates")
+	build := func(profile, want string) {
+		c := exec.Command(b.bin, "build", "--workspace", "app")
+		c.Dir, c.Env = b.repo, b.asProfile(profile)
+		if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), want) {
+			t.Fatalf("profile %s: %v, want %q in\n%s", profile, err, want, out)
+		}
+		if own := filepath.Join(b.tmp, "profile-"+profile, "cache"); exists(own) {
+			t.Fatalf("profile %s has a build folder of its own: %s", profile, own)
+		}
+	}
+	build("one", "crates: 2 built, 0 reused (0%)")
+	b.write("app/src/lib.rs", "//! edited\n"+app)
+	b.commit("an edit")
+	build("two", "crates: 1 built, 1 reused (50%)")
+}
+
 // A second repository's compile waits for the first's, and starts when the first leaves the compile lane for its tests:
 // its Stage 2 overlaps the first's Stage 3.
 func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.T) {
@@ -451,7 +483,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	start := func(dir string, args ...string) *exec.Cmd {
 		c := exec.Command(b.bin, args...)
 		said[dir] = &bytes.Buffer{}
-		c.Dir, c.Env, c.Stderr = dir, b.envList(), said[dir]
+		c.Dir, c.Env, c.Stderr = dir, b.asProfile(filepath.Base(dir)), said[dir] // each from a Claude profile of its own: still one lane
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}

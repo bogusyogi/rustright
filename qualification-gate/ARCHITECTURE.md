@@ -53,12 +53,12 @@ its recorded steps are ended. `gate wait` relays the run's exit code, or 4 on a 
 
 ## What the gate writes
 
-Everything is under `GATE_HOME` (by default `.simple-gate` in the user's home folder), except the compile lane, the
-shared Cargo build folder (`cargo-build/`) and the member registry, which are the machine's: one folder for every gate on
-it, named by `GATE_CACHE_DIR`, else by what `gate doctor --set-cache PATH` recorded beside the home. Record it once per
-machine: an ssh session loads no shell profile, so it has no `GATE_CACHE_DIR`. With neither, the folder is `RustRight` in
-the account's cache folder, and a session with another environment gets a second cache and a second compile lane. A relative `GATE_CACHE_DIR` is refused. `gate doctor` prints the folder in use,
-and the disk floor is checked on the disks of both `GATE_HOME` and the shared folder.
+Everything is under `GATE_HOME` (by default the home recorded with `gate doctor --set-home`, else `.simple-gate` in the
+account's home folder), except the compile lane, the shared Cargo build folder (`cargo-build/`) and the member registry. A machine
+has one folder for those, written into the gate: `/Volumes/D/RustRight/cache` on the Mac and `D:\RustRightGate\cache` on Windows.
+No variable, profile, record or flag changes it. A machine without that disk, such as a hosted runner, uses `.cache/RustRight` in
+the home the system records for the account. `gate doctor` prints the folder, and the disk floor is checked on the disks of both
+`GATE_HOME` and that folder.
 
 | Folder | Holds |
 | --- | --- |

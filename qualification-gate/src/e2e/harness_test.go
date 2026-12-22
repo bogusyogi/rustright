@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,8 +80,8 @@ func TestMain(m *testing.M) {
 		testStepBin = filepath.Join(shared, "teststep"+exeExt)
 	} else {
 		wd, _ := os.Getwd()
-		build(gateBin, srcDir)
-		build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
+		build(gateBin, srcDir, "-ldflags", "-X main.accountFrom=GATE_TEST_ACCOUNT")
+		build(gateAltBin, srcDir, "-ldflags", "-X main.accountFrom=GATE_TEST_ACCOUNT -X main.version=9.9.9")
 		build(testStepBin, wd)
 	}
 
@@ -169,16 +170,16 @@ func newBox(t *testing.T) *envBox {
 	b.env["GATE_DISK_FLOOR_MB"] = "256"
 	// Isolate from any live host Gate / Cargo configuration on the machine.
 	for _, clear := range []string{
-		"GATE_HOME", "GATE_CACHE_DIR", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
+		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
 		"GATE_REFUSE_COLD", "GATE_ALLOW_COLD",
 		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
 	} {
 		delete(b.env, clear)
 	}
 	b.env["GATE_HOME"] = b.home
-	// The compile lane is the user account's (Revision 3, RR-03), found in its cache folder: a test's gate gets a
-	// cache folder of its own, so independent fixture machines neither share package identities nor hold up an installed gate.
-	b.env["LOCALAPPDATA"], b.env["XDG_CACHE_HOME"] = filepath.Join(tmp, "cache"), filepath.Join(tmp, "cache")
+	// The installed gate builds in one fixed folder. This build of it takes the account from the box, so that a test neither holds
+	// up the machine's builds nor shares package identities with them.
+	b.env["GATE_TEST_ACCOUNT"] = filepath.Join(tmp, "account")
 	if runtime.GOOS == "darwin" {
 		if b.env["RUSTUP_HOME"] == "" {
 			realHome, err := os.UserHomeDir()
@@ -487,17 +488,49 @@ func (b *envBox) commit(msg string) string {
 	return b.git("rev-parse", "HEAD")
 }
 
-// sharedDir is a path in the account's shared folder, where the gate keeps the compile lane, the shared build folder and the
-// member registry: os.UserCacheDir of the box's own environment, then "RustRight".
+// sharedDir is a path in the one shared folder of the box's account: the compile lane, the build folder and the member registry.
 func (b *envBox) sharedDir(parts ...string) string {
-	root := b.env["XDG_CACHE_HOME"]
-	switch runtime.GOOS {
-	case "darwin":
-		root = filepath.Join(b.env["HOME"], "Library", "Caches")
-	case "windows":
-		root = b.env["LOCALAPPDATA"]
+	return filepath.Join(append([]string{b.env["GATE_TEST_ACCOUNT"], ".cache", "RustRight"}, parts...)...)
+}
+
+// asProfile is the box's environment in another Claude profile: a home and cache folders of its own, whose .cargo and .rustup lead
+// to the account's, and a GATE_CACHE_DIR left over from an older gate.
+func (b *envBox) asProfile(name string) []string {
+	b.t.Helper()
+	home, env := filepath.Join(b.tmp, "profile-"+name), maps.Clone(b.env)
+	rustup := env["RUSTUP_HOME"]
+	if rustup == "" {
+		user, _ := os.UserHomeDir()
+		rustup = filepath.Join(user, ".rustup")
 	}
-	return filepath.Join(append([]string{root, "RustRight"}, parts...)...)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	for link, folder := range map[string]string{".cargo": env["CARGO_HOME"], ".rustup": rustup} {
+		make := exec.Command("ln", "-s", folder, filepath.Join(home, link))
+		if runtime.GOOS == "windows" { // as the Dell's profiles have it
+			make = exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(home, link), folder)
+		}
+		if exists(filepath.Join(home, link)) {
+			continue
+		}
+		if out, err := make.CombinedOutput(); err != nil {
+			b.t.Fatalf("linking %s: %v %s", link, err, out)
+		}
+	}
+	for _, own := range []string{"HOME", "USERPROFILE"} {
+		env[own] = home
+	}
+	for _, own := range []string{"LOCALAPPDATA", "XDG_CACHE_HOME", "GATE_CACHE_DIR"} {
+		env[own] = filepath.Join(home, "cache")
+	}
+	delete(env, "CARGO_HOME")
+	delete(env, "RUSTUP_HOME")
+	out := []string{}
+	for k, v := range env {
+		out = append(out, k+"="+v)
+	}
+	return out
 }
 
 // The shared Cargo build folder: one for the account, never GATE_HOME.

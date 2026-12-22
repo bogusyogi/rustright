@@ -280,9 +280,8 @@ func TestScopeSettings(t *testing.T) {
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
-		"GATE_BUILD_DIR",
-		// GATE_CACHE_DIR since 18 December 2026 (0.6.4): the machine's one shared folder, whatever a session's $HOME
-		"GATE_CACHE_DIR"}
+		"GATE_BUILD_DIR"}
+	// GATE_CACHE_DIR (0.6.4 to 0.6.12) named the shared folder; since 22 December 2026 it is fixed in shared.go and nothing changes it.
 	// GATE_SOURCE_REPO, given to the pinned standard check alone, went with that program (v0.6 migration S8).
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.
 	sort.Strings(want)

@@ -78,56 +78,48 @@ func TestStoredSurvivesALaterBuildOfAnotherCommit(t *testing.T) {
 	}
 }
 
-// The gate's home is GATE_HOME, else the one recorded in config.json beside the installed bin folder, else ~/.simple-gate
-// (rustright#53): a process with no login profile finds the same store.
-func TestHomeComesFromTheRecordedConfigWhenGateHomeIsUnset(t *testing.T) {
+// Every copy of the gate in every profile reads the one record of the account, and builds in the one folder. Until 22 December 2026 a
+// copy read the record beside itself and a profile had a build folder of its own.
+func TestEveryProfileHasTheAccountsHomeAndBuildFolder(t *testing.T) {
 	root := t.TempDir()
-	bin := filepath.Join(root, "RustRight", "bin", filepath.Base(gateBin))
 	raw, err := os.ReadFile(gateBin)
-	if err != nil || os.MkdirAll(filepath.Dir(bin), 0o755) != nil || os.WriteFile(bin, raw, 0o755) != nil {
-		t.Fatalf("copying the gate: %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	run := func(args ...string) (int, string) {
+	account := filepath.Join(root, "account")
+	run := func(profile string, env []string, args ...string) (int, string) {
+		bin := filepath.Join(root, profile, "RustRight", "bin", filepath.Base(gateBin)) // a copy of its own
+		if !exists(bin) && (os.MkdirAll(filepath.Dir(bin), 0o755) != nil || os.WriteFile(bin, raw, 0o755) != nil) {
+			t.Fatal("copying the gate")
+		}
 		c := exec.Command(bin, args...)
-		c.Dir, c.Env = root, []string{"HOME=" + filepath.Join(root, "user"), "USERPROFILE=" + filepath.Join(root, "user"), "PATH=" + os.Getenv("PATH")}
+		c.Dir, c.Env = root, append(env, "GATE_TEST_ACCOUNT="+account, "PATH="+os.Getenv("PATH"), "SYSTEMROOT="+os.Getenv("SYSTEMROOT"))
+		for _, name := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME", "GATE_CACHE_DIR"} {
+			c.Env = append(c.Env, name+"="+filepath.Join(root, profile))
+		}
 		out, _ := c.CombinedOutput()
 		return c.ProcessState.ExitCode(), string(out)
 	}
-	if _, out := run("doctor"); !strings.Contains(out, filepath.Join(root, "user", ".simple-gate")) || !strings.Contains(out, "(default)") {
-		t.Fatalf("with nothing recorded the home is the default: %s", out)
+	builds := "one build folder for this machine: " + filepath.Join(account, ".cache", "RustRight") + "\n"
+	if _, out := run("one", nil, "doctor"); !strings.Contains(out, filepath.Join(account, ".simple-gate")) || !strings.Contains(out, builds) {
+		t.Fatalf("with nothing recorded the home is the account's: %s", out)
 	}
-	if code, _ := run("doctor", "--set-home", "relative/home"); code != 2 || exists(filepath.Join(root, "RustRight", "config.json")) {
+	if code, _ := run("one", nil, "doctor", "--set-home", "relative/home"); code != 2 {
 		t.Fatalf("a relative home was recorded (exit %d)", code)
 	}
+	if code, _ := run("one", nil, "doctor", "--set-cache", filepath.Join(root, "elsewhere")); code != 2 {
+		t.Fatalf("the build folder can be changed (exit %d)", code)
+	}
 	want := filepath.Join(root, "recorded-home")
-	if code, out := run("doctor", "--set-home", want); code != 0 {
+	if code, out := run("one", nil, "doctor", "--set-home", want); code != 0 {
 		t.Fatalf("--set-home: %d %s", code, out)
 	}
-	if _, out := run("doctor"); !strings.Contains(out, "home "+want+" is writable") || !strings.Contains(out, "config.json") {
-		t.Fatalf("the recorded home was not used: %s", out)
+	for _, profile := range []string{"one", "two"} {
+		if _, out := run(profile, nil, "doctor"); !strings.Contains(out, "home "+want+" is writable") || !strings.Contains(out, builds) {
+			t.Fatalf("profile %s does not use the account's home and build folder: %s", profile, out)
+		}
 	}
-	cache := filepath.Join(root, "recorded-cache") // a session without GATE_CACHE_DIR (ssh) had a second cache and a second compile lane
-	if code, out := run("doctor", "--set-cache", cache); code != 0 {
-		t.Fatalf("--set-cache: %d %s", code, out)
-	}
-	if code, _ := run("doctor", "--set-cache", "relative/cache"); code == 0 {
-		t.Fatal("a relative cache was recorded")
-	}
-	if _, out := run("doctor"); !strings.Contains(out, "shared cache "+cache) || !strings.Contains(out, "home "+want+" is writable") {
-		t.Fatalf("the recorded cache was not used, or it cost the recorded home: %s", out)
-	}
-	rotated := filepath.Join(root, "RustRight", "release", "current", "bin", filepath.Base(gateBin)) // install.ps1's layout shares RustRight\config.json
-	if err := os.MkdirAll(filepath.Dir(rotated), 0o755); err != nil || os.WriteFile(rotated, raw, 0o755) != nil {
-		t.Fatal("copying the gate to release/current/bin")
-	}
-	c0 := exec.Command(rotated, "doctor")
-	c0.Dir, c0.Env = root, []string{"HOME=" + filepath.Join(root, "user"), "PATH=" + os.Getenv("PATH")}
-	if out, _ := c0.CombinedOutput(); !strings.Contains(string(out), "home "+want+" is writable") {
-		t.Fatalf("the release/current copy did not read RustRight/config.json: %s", out)
-	}
-	c := exec.Command(bin, "doctor")
-	c.Dir, c.Env = root, []string{"GATE_HOME=" + filepath.Join(root, "from-env"), "PATH=" + os.Getenv("PATH")}
-	if out, _ := c.CombinedOutput(); !strings.Contains(string(out), "from-env is writable (GATE_HOME)") {
-		t.Fatalf("GATE_HOME did not win: %s", out)
+	if _, out := run("two", []string{"GATE_HOME=" + filepath.Join(root, "from-env")}, "doctor"); !strings.Contains(out, "from-env is writable (GATE_HOME)") || !strings.Contains(out, builds) {
+		t.Fatalf("GATE_HOME did not win, or it changed the build folder: %s", out)
 	}
 }

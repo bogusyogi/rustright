@@ -163,8 +163,14 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 	}
 }
 
+// Time in line is not the request's: its deadline (G16) moves on by the wait, or a build failed because another ran first.
 func takeLane(lane *OsLock, job M) string {
-	return takeJobLock(lane, job, "the machine's compile lane", 200*time.Millisecond)
+	came := now()
+	why := takeJobLock(lane, M{}, "the machine's compile lane", 200*time.Millisecond)
+	if d, ok := num(job, "deadline"); ok {
+		job["deadline"] = d + now() - came
+	}
+	return why
 }
 
 // clearOutputs removes declared outputs from the target, refusing any path that leaves it through a link.
