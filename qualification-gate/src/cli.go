@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -15,7 +16,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.11"
+var version = "0.6.12"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -161,12 +162,26 @@ func short(v any) string {
 
 func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
+var crateLine = regexp.MustCompile(`(?m)^ *(Compiling|Checking|Fresh) `)
+
+// crateCount is what a step's Cargo output says of the shared build folder: the crates it built and the ones it reused.
+func crateCount(log string) string {
+	lines, reused := crateLine.FindAllStringSubmatch(readText(log), -1), 0
+	for _, line := range lines {
+		reused += either(line[1] == "Fresh", 1, 0)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", len(lines)-reused, reused, 100*reused/len(lines))
+}
+
 func printSteps(steps []M, indent string) {
 	for _, step := range steps {
 		status := str(step, "status")
 		extra := ""
 		if s, ok := num(step, "seconds"); ok {
-			extra = fmt.Sprintf("  %.1f s", s)
+			extra = fmt.Sprintf("  %.1f s%s", s, str(step, "crates"))
 		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
 		if status == "fail" {

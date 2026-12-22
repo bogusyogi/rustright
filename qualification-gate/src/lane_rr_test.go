@@ -21,9 +21,9 @@ func TestTheCompileLaneIsTakenInTheOrderOfArrival(t *testing.T) {
 	if err := writeBytes(dead, nil); err != nil {
 		t.Fatal(err)
 	}
-	tryFirst, leaveFirst := first.inTurn()
+	tryFirst, leaveFirst := first.inTurn("the lane")
 	time.Sleep(20 * time.Millisecond) // Windows' clock moves in steps of up to 16 ms
-	tryLast, leaveLast := last.inTurn()
+	tryLast, leaveLast := last.inTurn("the lane")
 	defer leaveLast()
 	if tryFirst() || tryLast() {
 		t.Fatal("a waiter took a lane that was held")
@@ -41,6 +41,18 @@ func TestTheCompileLaneIsTakenInTheOrderOfArrival(t *testing.T) {
 		t.Fatal("the last did not get its turn after the first")
 	}
 	last.release()
+}
+
+func TestAStepSaysWhatItBuiltAndWhatItReused(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "b.log")
+	_ = writeBytes(log, []byte("$ cargo build\n       Fresh a v1.0.0\n       Fresh b v1.0.0\n       Fresh c v1.0.0\n       Dirty d v1.0.0: the file changed\n   Compiling d v1.0.0\n"))
+	if got := crateCount(log); got != "  crates: 1 built, 3 reused (75%)" {
+		t.Fatalf("the crates of a step: %q", got)
+	}
+	_ = writeBytes(log, []byte("$ go test ./...\nok\n"))
+	if got := crateCount(log); got != "" {
+		t.Fatalf("a step without Cargo counted crates: %q", got)
+	}
 }
 
 // RR-03: the lane is the machine's, not the gate home's: a gate with another GATE_HOME finds it taken.

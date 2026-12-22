@@ -163,7 +163,7 @@ func cmdPreflight(args []string) int {
 // builds and tests. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo() (func(), error) {
 	lock := &OsLock{path: p("builds", r.rkey, "stage.lock")}
-	try, leave := lock.inTurn()
+	try, leave := lock.inTurn("the run before it in this repository")
 	defer leave()
 	for end := time.Now().Add(stepTimeoutS * time.Second); !try(); time.Sleep(100 * time.Millisecond) {
 		if stopping.Load() || time.Now().After(end) {

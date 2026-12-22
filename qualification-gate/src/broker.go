@@ -140,7 +140,7 @@ func laneLock() *OsLock {
 // Both locks can be held by another process. Check the stop conditions after
 // each attempt, including the one that acquires the lock, before doing work.
 func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
-	try, leave := lock.inTurn()
+	try, leave := lock.inTurn(what)
 	defer leave()
 	for {
 		held := try()
@@ -558,7 +558,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
-			entry["log"] = logPath
+			entry["log"], entry["crates"] = logPath, crateCount(logPath)
 			problem := ""
 			ok := code == 0
 			// The job builds a commit. A step that changes the commit's own files has built something else: put them back and fail.

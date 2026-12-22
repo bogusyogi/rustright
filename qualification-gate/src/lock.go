@@ -30,24 +30,37 @@ func acquireSoon(lock *OsLock) bool {
 
 // inTurn takes a lock in the order its waiters came: each holds a ticket named by its arrival beside the lock, and only
 // the oldest tries the lock. The ticket of a waiter that died is held by nobody, and is removed. Call leave when done waiting.
-func (l *OsLock) inTurn() (try func() bool, leave func()) {
-	dir := l.path + ".queue"
-	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", time.Now().UnixNano(), os.Getpid()))}
+// A waiter says on stderr what it waits for and how many are in front, and at the end how long it took.
+func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
+	dir, came, told := l.path+".queue", time.Now(), false
+	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", came.UnixNano(), os.Getpid()))}
 	acquireSoon(mine)
 	return func() bool {
+			front, held := 0, false
 			waiting, _ := os.ReadDir(dir) // by name
 			for _, w := range waiting {
 				older := filepath.Join(dir, w.Name())
 				if older >= mine.path {
 					break
 				} else if lockHeld(older) {
-					return false
+					front, held = front+1, true
+				} else {
+					_ = os.Remove(older)
 				}
-				_ = os.Remove(older)
 			}
-			return l.acquire()
+			if !held && l.acquire() {
+				return true
+			}
+			if !told {
+				told = true
+				eprint(fmt.Sprintf("waiting for %s, %d in front", what, front+1))
+			}
+			return false
 		}, func() {
 			mine.release()
 			_ = os.Remove(mine.path)
+			if told {
+				eprint(fmt.Sprintf("waited %.0f s for %s", time.Since(came).Seconds(), what))
+			}
 		}
 }
