@@ -202,7 +202,7 @@ func TestJourneyWhatIsStored(t *testing.T) {
 		if len(spaces) != 4 || readResult(t, j.resultsOf(again), "test")["status"] != "fail" {
 			t.Errorf("a later pass hid an earlier failure, or wrote over it: %v", spaces)
 		}
-		if code, doc := stored(t, "--to", "build"); code == 0 || doc["build_status"] != "pass" || doc["tests_status"] != "fail" {
+		if code, doc := stored(t, "--to", "build"); code == 0 || at(doc, "workspaces", "alpha", "build_status") != "pass" || doc["tests_status"] != "fail" {
 			t.Errorf("files with a failed workspace are stored as passing: %d %v", code, doc)
 		}
 	})

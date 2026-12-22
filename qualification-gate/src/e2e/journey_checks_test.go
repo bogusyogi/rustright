@@ -227,6 +227,7 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 			differs("a file under " + hide)
 			j.git("update-index", "--no-"+hide, "src/a.txt")
 		}
+		j.write("src/a.txt", "never checked\n")
 		unchecked := j.commit("never checked")
 		j.write("src/a.txt", "something else\n")
 		contains(t, "a commit that is not on disk and was never checked", j.say(2, "preflight", "--commit", unchecked), "folder-")

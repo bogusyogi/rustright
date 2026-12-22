@@ -171,8 +171,16 @@ func diskTree(repo string) (string, error) {
 	}
 	defer os.RemoveAll(dir)
 	index := filepath.Join(dir, "index")
-	if known, err := os.ReadFile(filepath.Join(filepath.FromSlash(own), "index")); err == nil { // with it git reads again only what changed
-		if err := os.WriteFile(index, known, 0o644); err != nil {
+	theirs := filepath.Join(filepath.FromSlash(own), "index")
+	if made, err := os.Stat(theirs); err == nil { // with it git reads again only what changed
+		known, err := os.ReadFile(theirs)
+		if err == nil {
+			err = os.WriteFile(index, known, 0o644)
+		}
+		if err == nil { // and by its age which files it has to read whatever their size and time: one edited in the second it was staged
+			err = os.Chtimes(index, made.ModTime(), made.ModTime())
+		}
+		if err != nil {
 			return "", err
 		}
 	}

@@ -83,6 +83,11 @@ func (b *envBox) ask(want int, args ...string) map[string]any {
 	code, doc := gateJSON(b.t, b, args...)
 	if code != want {
 		raw, _ := json.MarshalIndent(doc, "", " ")
+		for _, row := range checkRows(doc) {
+			if row["status"] == "fail" {
+				raw = append([]byte(fmt.Sprintf("%v: %s\n", row["id"], readOr(fmt.Sprint(row["log"])))), raw...)
+			}
+		}
 		b.t.Fatalf("gate %v: exit %d, want %d\n%s", args, code, want, raw)
 	}
 	return doc
