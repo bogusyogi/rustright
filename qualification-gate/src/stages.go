@@ -562,7 +562,7 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 				continue
 			}
 			row := M{"name": step["name"], "status": stageStatus(str(step, "status")), "seconds": step["seconds"], "folder": "", "sha256": M{}}
-			if row["status"] == "fail" { // a step that never started has no log to look in
+			if stopped(step) { // a step that never started has no log to look in
 				row["reason"], row["tail"] = str(step, "reason"), str(step, "tail")
 			}
 			if sums, found := step["sha256"]; found {

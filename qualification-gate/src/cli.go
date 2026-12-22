@@ -189,7 +189,7 @@ func printSteps(steps []M, indent string) {
 			extra = fmt.Sprintf("  %.1f s%s", s, str(step, "crates"))
 		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
-		if status == "fail" {
+		if stopped(step) {
 			if log := str(step, "log"); log != "" {
 				fmt.Printf("%s         log: %s\n", indent, log)
 			}
