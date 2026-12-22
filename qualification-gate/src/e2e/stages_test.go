@@ -394,6 +394,37 @@ func TestStagesBuildStoredRefusesAnIncompleteTestRecord(t *testing.T) {
 	}
 }
 
+// A compile step runs below normal priority and a test at the priority the gate was started with: one compile had made every
+// other program on the Dell wait for a core (22 December 2026).
+func TestStagesBuildCompilesBelowNormalPriority(t *testing.T) {
+	b := newBox(t)
+	say := func(name string) string {
+		file := filepath.Join(b.tmp, name)
+		if runtime.GOOS == "windows" {
+			return `powershell -NoProfile -Command "(Get-Process -Id $PID).PriorityClass | Out-File -Encoding ascii '` + file + `'"`
+		}
+		return "ps -o nice= -p $$ > '" + file + "'"
+	}
+	standardStub(b.write)
+	b.write("src.txt", "a\n")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
+			"build": []string{say("compile")}, "tests": []string{say("test")}}},
+	})
+	b.commit("steps that say their priority")
+	if code, doc := gateJSON(t, b, "build", "--workspace", "ws", "--json"); code != 0 {
+		t.Fatalf("gate build: %d %v", code, doc)
+	}
+	said := func(name string) string {
+		text, _ := os.ReadFile(filepath.Join(b.tmp, name))
+		return strings.TrimSpace(string(text))
+	}
+	if compile, test := said("compile"), said("test"); runtime.GOOS == "windows" && (compile != "BelowNormal" || test == compile) || runtime.GOOS != "windows" && (compile == "" || compile == test) {
+		t.Fatalf("priority of the compile step %q, of the test step %q", compile, test)
+	}
+}
+
 // A second repository's compile waits for the first's, and starts when the first leaves the compile lane for its tests:
 // its Stage 2 overlaps the first's Stage 3.
 func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.T) {
