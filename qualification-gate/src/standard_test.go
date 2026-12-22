@@ -292,13 +292,17 @@ func TestStandardRepositoryRules(t *testing.T) {
 			r.write("testdata/app/Cargo.lock", "version = 4\n\n[[package]]\nname = \"gone\"\nversion = \"0.1.0\"\n")
 		}},
 	} {
-		r := stdApp(t)
-		if row.want == "[R5]" { // R5 holds for an app on @rightkit/release 0.6.120 or later, whose config the gate derives from
-			r.write("right-release.config.mjs", "export default {}\n")
-			r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`+"\n")
-		}
-		row.change(r)
-		stdExpect(t, r, row.want, row.when)
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			t.Parallel()
+			r := stdApp(t)
+			if row.want == "[R5]" { // R5 holds for an app on @rightkit/release 0.6.120 or later, whose config the gate derives from
+				r.write("right-release.config.mjs", "export default {}\n")
+				r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`+"\n")
+			}
+			row.change(r)
+			stdExpect(t, r, row.want, row.when)
+		})
 	}
 }
 

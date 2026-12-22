@@ -136,9 +136,14 @@ func newRepo(t *testing.T) *testRepo {
 	r := &testRepo{t: t, dir: filepath.Join(t.TempDir(), "repo")}
 	_ = os.MkdirAll(r.dir, 0o755)
 	r.git("init", "-q")
-	r.git("config", "user.email", "t@example.com")
-	r.git("config", "user.name", "test")
-	r.git("config", "core.autocrlf", "false")
+	config, err := os.OpenFile(filepath.Join(r.dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0) // not three more git processes: slow on Windows
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	if _, err := config.WriteString("[user]\n\temail = t@example.com\n\tname = test\n[core]\n\tautocrlf = false\n"); err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 
