@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -69,13 +70,15 @@ func runState(code int) string {
 // detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own, --detach included.
 func detachRun(route string, a *parsed, args []string) int {
 	ensureHome()
-	repo, err := repoFromArgs(a.pos)
-	if err != nil {
-		return refused(a, refusal{fmt.Sprintf("not a git repository: %v", err)})
+	rev := a.one("commit", "HEAD") // one git process for both: starting one takes a second on a busy Windows machine
+	out, err := gitLine(pathArg(a.pos), "rev-parse", "--show-toplevel", "--verify", "--quiet", rev+"^{commit}")
+	top, sha, both := strings.Cut(out, "\n")
+	if err != nil || !both {
+		return refused(a, refusal{fmt.Sprintf("no git repository with a commit %s at %s: %v", rev, pathArg(a.pos), err)})
 	}
-	sha, err := resolveRev(repo, a.one("commit", "HEAD"))
+	repo, err := filepath.Abs(filepath.FromSlash(strings.TrimSpace(top)))
 	if err != nil {
-		return refused(a, refusal{fmt.Sprintf("no such commit: %v", err)})
+		return refused(a, err)
 	}
 	self, err := os.Executable()
 	if err != nil {

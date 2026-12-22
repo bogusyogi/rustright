@@ -24,6 +24,9 @@ var (
 	exeExt      string
 )
 
+// hangGuard ends a wait for something that must happen however busy the machine is. It is not a speed limit.
+const hangGuard = 5 * time.Minute
+
 func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		exeExt = ".exe"

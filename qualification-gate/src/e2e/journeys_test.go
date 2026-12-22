@@ -292,7 +292,7 @@ func TestChecksAndBuildsRunInTheFolderAndHoldIt(t *testing.T) {
 			*said = out + errOut
 			ended <- code
 		}()
-		for end := time.Now().Add(60 * time.Second); len(b.ledgerEvents("")) < steps; time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(hangGuard); len(b.ledgerEvents("")) < steps; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatal("the build step never ran")
 			}

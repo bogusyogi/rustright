@@ -445,7 +445,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		return false
 	}
 	waitFor := func(label string) {
-		for end := time.Now().Add(60 * time.Second); !seen(label); time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(hangGuard); !seen(label); time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("%s never ran", label)
 			}
@@ -456,7 +456,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		t.Fatal("leaving a dead ticket")
 	}
 	waiting := func(want int) {
-		for end := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(hangGuard); ; time.Sleep(50 * time.Millisecond) {
 			tickets, _ := os.ReadDir(queue)
 			if n := len(slices.DeleteFunc(tickets, func(d os.DirEntry) bool { return d.Name() == dead })); n == want {
 				return
@@ -489,7 +489,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		}
 		return n - 1 // the build's own
 	}
-	for end := time.Now().Add(60 * time.Second); atOnce() < preflights; time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(hangGuard); atOnce() < preflights; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("%d of %d preflights ran beside a build of their repository and each other", atOnce(), preflights)
 		}
