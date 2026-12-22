@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -341,6 +343,25 @@ func TestStagesBuildCompilesOnceAndStoresTheStageFiles(t *testing.T) {
 	b.env["CARGO_HOME"] = link
 	if code, _ := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 || len(compiles(calls)) != before {
 		t.Fatalf("another spelling of the Cargo home compiled: %v", compiles(calls)[before:])
+	}
+	// The push hook asks from another profile, whose home links here and with no Cargo or rustup variable set: the commit is as
+	// built there as here (ViewRight's push, refused twice on 22 December 2026).
+	if runtime.GOOS != "windows" {
+		here := maps.Clone(b.env)
+		b.env["HOME"] = filepath.Join(b.tmp, "other-profile")
+		for name, folder := range map[string]string{".cargo": cargoHome, ".rustup": here["RUSTUP_HOME"]} {
+			if err := errors.Join(os.MkdirAll(b.env["HOME"], 0o755), os.Symlink(folder, filepath.Join(b.env["HOME"], name))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		delete(b.env, "CARGO_HOME")
+		delete(b.env, "RUSTUP_HOME")
+		code, doc := gateJSON(t, b, "stored", "--to", "build")
+		app := doc["workspaces"].(map[string]any)["app"].(map[string]any)
+		if missing, _ := app["not_stored"].([]any); code != 0 || len(missing) > 0 {
+			t.Fatalf("gate stored from another profile: %d %v", code, app)
+		}
+		b.env = here
 	}
 	b.write("src/lib.rs", "//! edited\n"+readText(t, filepath.Join(b.repo, "src", "lib.rs")))
 	b.commit("a source edit")
