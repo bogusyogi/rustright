@@ -555,28 +555,18 @@ func standardRow(repo, sha, logPath string) outcome {
 	return outcome{code, time.Since(began).Seconds(), false, logPath}
 }
 
-// cmdStandard is `gate standard [repo]`: the tracked files of the folder as they are now, so a change is checked before it is committed.
+// cmdStandard is `gate standard [repo]`: the files on disk as the `standard` row of a preflight reads them, so a change is checked before it is committed.
 func cmdStandard(args []string) int {
 	repo, err := repoFromArgs(args)
 	if err != nil {
 		eprint(fmt.Sprintf("gate standard: not a git repository: %v", err))
 		return exitUsage
 	}
-	listing, err := gitRun(repo, nil, "", "ls-files", "-z")
-	if err != nil {
-		eprint(fmt.Sprintf("gate standard: git ls-files in %s: %v", repo, err))
-		return exitUsage
+	var broken []string
+	files, err := filesAsked(repo, "")
+	if err == nil {
+		broken, err = standardCommit(repo, files)
 	}
-	files := map[string]bool{}
-	for _, name := range strings.Split(listing, "\x00") {
-		if name != "" {
-			files[name] = true
-		}
-	}
-	broken, err := standardRules(realPath(repo), files, func(rel string) string {
-		raw, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
-		return string(raw)
-	})
 	if err != nil {
 		eprint("gate standard: " + err.Error())
 		return exitUsage

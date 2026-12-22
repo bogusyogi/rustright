@@ -227,7 +227,9 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 			differs("a file under " + hide)
 			j.git("update-index", "--no-"+hide, "src/a.txt")
 		}
-		contains(t, "an older commit that is not on disk", j.say(2, "preflight", "--commit", sha), "folder-")
+		unchecked := j.commit("never checked")
+		j.write("src/a.txt", "something else\n")
+		contains(t, "a commit that is not on disk and was never checked", j.say(2, "preflight", "--commit", unchecked), "folder-")
 		j.git("checkout", "-q", "-f", sha)
 		j.write(".legion/cache/ground-index.json", "{}\n") // Legion writes its notes while a chat works
 		_ = os.Remove(filepath.Join(j.repo, "src", "untracked.txt"))
@@ -395,7 +397,7 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 			}
 		}
 		judge("the build", j.say(1, "build", "--workspace", "ws"))
-		id := detached(t, j.envBox, "build", "--workspace", "ws")
+		id := strings.TrimSpace(j.say(0, "build", "--workspace", "ws", "--detach"))
 		j.say(1, "wait", id, "--timeout", "2400")
 		judge("the detached run's log", readText(t, runStatusOf(t, j.envBox, id)["log"].(string)))
 	})

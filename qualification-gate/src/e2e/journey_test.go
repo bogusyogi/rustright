@@ -77,7 +77,10 @@ func (b *envBox) plan(cfg any) {
 // ask runs a command with --json, and ends the step when it does not exit as expected.
 func (b *envBox) ask(want int, args ...string) map[string]any {
 	b.t.Helper()
-	code, doc := gateJSON(b.t, b, append(args, "--json")...)
+	if args[0] != "stored" { // which answers in JSON only
+		args = append(args, "--json")
+	}
+	code, doc := gateJSON(b.t, b, args...)
 	if code != want {
 		raw, _ := json.MarshalIndent(doc, "", " ")
 		b.t.Fatalf("gate %v: exit %d, want %d\n%s", args, code, want, raw)

@@ -21,7 +21,7 @@ func TestJourneyWhatIsStored(t *testing.T) {
 	j := newJourney(t)
 	stored := func(t *testing.T, args ...string) (int, map[string]any) {
 		t.Helper()
-		return gateJSON(t, j.envBox, append(append([]string{"stored"}, args...), "--json")...)
+		return gateJSON(t, j.envBox, append([]string{"stored"}, args...)...)
 	}
 	build := func(to string, ids ...string) []string {
 		args := []string{"build", "--to", to}
