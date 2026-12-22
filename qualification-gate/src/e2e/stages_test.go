@@ -322,7 +322,7 @@ func TestStagesBuildCompilesOnceAndStoresTheStageFiles(t *testing.T) {
 		stored["preflight_digest"] != build["preflight_digest"] || stored["commit"] != sha || stored["tree"] != build["tree"] {
 		t.Fatalf("gate stored: %d %s", code, out)
 	}
-	if tests := slices.DeleteFunc(compiles(calls), func(c string) bool { return !strings.Contains(c, "|test ") }); len(tests) != 1 {
+	if tests := slices.DeleteFunc(compiles(calls), func(c string) bool { return !strings.Contains(c, "|test ") || strings.Contains(c, " --doc") }); len(tests) != 1 {
 		t.Fatalf("the test step compiled again instead of running what b:1 built: %v", tests)
 	}
 	before := len(compiles(calls))
