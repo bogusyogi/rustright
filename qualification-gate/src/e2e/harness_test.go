@@ -30,7 +30,7 @@ var (
 )
 
 // hangGuard ends a wait for something that must happen however busy the machine is. It is not a speed limit.
-const hangGuard = 30 * time.Minute // a real build of an app may be in front
+const hangGuard = 50 * time.Minute // several builds of apps may be in front
 
 func TestMain(m *testing.M) {
 	// A test that compiles Rust stands in the machine's one line. All of them stand there at once, and the others go on meanwhile: nine at a time,
