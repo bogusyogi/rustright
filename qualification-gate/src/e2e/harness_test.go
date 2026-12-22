@@ -199,11 +199,15 @@ func newBox(t *testing.T) *envBox {
 	_ = os.WriteFile(b.ledger, nil, 0o644)
 
 	b.git("init", "-q")
-	b.git("config", "user.email", "e2e@orthic.local")
-	b.git("config", "user.name", "E2E")
-	b.git("config", "core.autocrlf", "false")
-	b.git("config", "commit.gpgsign", "false") // a machine that signs every commit must not make a test wait on its signer
-	b.git("config", "tag.gpgsign", "false")
+	// One write, not five git processes. A machine that signs every commit must not make a test wait on its signer.
+	config, err := os.OpenFile(filepath.Join(b.repo, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	if _, err := config.WriteString("[user]\n\temail = e2e@orthic.local\n\tname = E2E\n[core]\n\tautocrlf = false\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n"); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		if t.Failed() { // the box is about to go, and a failed step says why only in its log
 			logs, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "*.log"))
