@@ -226,7 +226,9 @@ func TestScopeSize(t *testing.T) {
 	// same": both times are recorded for every build and flagged as they pass the limit; an app's release is checked in preflight; "pre-flight also
 	// has to be named" and "anything outside of that fails across the whole machine" (9500). "when an app goes into build, all it's processes should be queued one after anotehr" (9530).
 	// The same day, "bring the tests timing under 3 minutes ... pull all the levers": git is asked once, and two of its questions at once, and starts without a console on Windows (9630).
-	const limit = 9630
+	// "why are there commits? didn't i change what we were doing? from commit and making a copy to going to wokring of disk while locking the area":
+	// a run is of the files on disk, committed or not, and is filed under their fingerprint (9700).
+	const limit = 9700
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

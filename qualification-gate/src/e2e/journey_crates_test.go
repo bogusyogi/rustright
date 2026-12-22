@@ -1,0 +1,228 @@
+package e2e_test
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	release = "\n[profile.release]\nstrip = \"symbols\"\n"
+	pin     = "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\n"
+)
+
+func crate(name string, deps ...string) string {
+	text := "[package]\nname = \"" + name + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+	if len(deps) > 0 {
+		text += "\n[dependencies]\n" + strings.Join(deps, "\n") + "\n"
+	}
+	return text
+}
+
+// An app of several crates and no step list: one crate, one file, one dependency is edited at a time, and only what reads it is built.
+func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	members := func(names string) {
+		j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+names+"]\n"+release)
+	}
+	members(`"core", "app", "other"`)
+	j.write("rust-toolchain.toml", pin)
+	j.write("core/Cargo.toml", crate("jrn_core"))
+	j.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_even() {\n        assert_eq!(super::two() % 2, 0);\n    }\n}\n")
+	j.write("app/Cargo.toml", crate("jrn_app", `jrn_core = { path = "../core" }`))
+	app := func(more string) {
+		j.write("app/src/lib.rs", "pub const MSG: &str = include_str!(\"../../shared/msg.txt\");\n\npub fn three() -> u32 {\n    jrn_core::two() + "+more+"\n}\n")
+	}
+	app("1")
+	j.write("other/Cargo.toml", crate("jrn_other"))
+	j.write("other/src/lib.rs", "pub fn one( ) -> u32 { 1 }\n") // its format is wrong, and nobody asks about it yet
+	j.write("shared/msg.txt", "one\n")
+	j.write("docs/readme.md", "docs\n")
+	j.write("npm.lock", "a\n")
+	j.write(".gitignore", "target/\nnode_modules/\n")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+	formats := func(doc map[string]any) (ran, cached []string) {
+		for id, row := range checkRows(doc) {
+			if strings.HasPrefix(id, "fmt-") {
+				if row["cached"] == true {
+					cached = append(cached, id)
+				} else {
+					ran = append(ran, id)
+				}
+			}
+		}
+		slices.Sort(ran)
+		slices.Sort(cached)
+		return ran, cached
+	}
+	all := []string{"build", "--workspace", "jrn_app", "--workspace", "jrn_core", "--workspace", "jrn_other"}
+	// builds is one build after an edit: these crates did work and the others did none.
+	builds := func(t *testing.T, want ...string) {
+		t.Helper()
+		doc := j.ask(0, all...)
+		for _, id := range []string{"jrn_app", "jrn_core", "jrn_other"} {
+			if steps := ran(doc, id); len(steps) > 0 != slices.Contains(want, id) {
+				t.Errorf("%s ran %v; only %v should have work", id, steps, want)
+			}
+		}
+	}
+
+	j.step("a preflight is asked for by crate", func(t *testing.T) {
+		if code, _, errOut := j.gateOnce(j.repo, "preflight"); code != 2 || !strings.Contains(errOut, "name each workspace with --workspace ID") || !strings.Contains(errOut, "jrn_core") {
+			t.Errorf("a preflight that names nothing: %d %s", code, errOut)
+		}
+		doc := j.ask(0, "preflight", "--workspace", "jrn_core")
+		if did, cached := formats(doc); !slices.Equal(did, []string{"fmt-jrn_core"}) || cached != nil {
+			t.Errorf("one crate named: ran %v cached %v", did, cached)
+		}
+		if from := readResult(t, j.resultsOf(doc), "snapshot")["steps_from"]; from != "native" {
+			t.Errorf("the plan came from %v, not from the manifests alone", from)
+		}
+	})
+
+	j.step("a small step list adds to what the manifests say", func(t *testing.T) {
+		j.write(".gate.toml", "env = [\"GATE_E2E_FLAVOUR\"]\nsetup = [{ cmd = "+tomlString(stepCmd("append", j.ledger, "setup"))+", reads = [\"npm.lock\"] }]\n\n"+
+			"[[check]]\nid = \"docs\"\ncmd = '"+stepCmd("pass")+"'\nreads = [\"docs\"]\n")
+		doc := j.ask(0, "preflight", "--workspace", "jrn_core")
+		if from := readResult(t, j.resultsOf(doc), "snapshot")["steps_from"]; from != ".gate.toml" || checkRows(doc)["docs"] == nil {
+			t.Errorf("the step list was not read: %v %v", from, doc)
+		}
+		j.write("npm.lock", "b\n") // a lockfile no crate reads
+		doc = j.ask(0, "preflight", "--workspace", "jrn_core", "--workspace", "jrn_app")
+		if did, cached := formats(doc); !slices.Equal(did, []string{"fmt-jrn_app"}) || !slices.Equal(cached, []string{"fmt-jrn_core"}) {
+			t.Errorf("a crate's stored pass after the npm lockfile changed: ran %v cached %v", did, cached)
+		}
+		if doc := j.ask(0, "stored", "--to", "preflight"); doc["class_a"] != "pass" {
+			t.Errorf("the stored pass of the crates named: %v", doc)
+		}
+	})
+
+	j.step("a crate with a fault fails when it is named", func(t *testing.T) {
+		j.ask(1, "preflight", "--workspace", "jrn_other")
+		if code, doc := gateJSON(t, j.envBox, "stored", "--to", "preflight"); code == 0 {
+			t.Errorf("files asked about a crate that fails are stored as a pass: %v", doc)
+		}
+	})
+	j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+
+	j.step("the first build hands Cargo the exact commands", func(t *testing.T) {
+		calls := ""
+		if runtime.GOOS != "windows" {
+			calls = cargoCalls(t, j.envBox)
+		}
+		builds(t, "jrn_app", "jrn_core", "jrn_other")
+		if calls == "" {
+			return
+		}
+		var got []string
+		for _, line := range strings.Split(readText(t, calls), "\n") {
+			if parts := strings.SplitN(line, "|", 3); len(parts) == 3 && strings.Contains(parts[2], "jrn_other") {
+				if verb, _, _ := strings.Cut(parts[2], " "); verb == "build" || verb == "test" || verb == "clippy" {
+					got = append(got, parts[2])
+				}
+			}
+		}
+		want := []string{
+			"clippy -p jrn_other --all-targets --no-deps --locked --release -- -D warnings",
+			"test -p jrn_other --locked --release --no-run --lib --bins --tests --message-format=json-diagnostic-rendered-ansi",
+			"test --doc -p jrn_other --release",
+			"build -p jrn_other --locked --release",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the final Cargo arguments:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	})
+	j.step("a document nobody compiles builds nothing", func(t *testing.T) {
+		j.write("docs/readme.md", "docs, edited\n")
+		builds(t)
+	})
+	j.step("an included file rebuilds the crate that reads it", func(t *testing.T) {
+		j.write("shared/msg.txt", "two\n")
+		builds(t, "jrn_app")
+	})
+	j.step("a dependency rebuilds what depends on it", func(t *testing.T) {
+		j.write("core/src/lib.rs", strings.Replace(readText(t, filepath.Join(j.repo, "core", "src", "lib.rs")), "    2\n", "    4\n", 1))
+		builds(t, "jrn_app", "jrn_core")
+	})
+	j.step("an edit to the app rebuilds the app alone", func(t *testing.T) {
+		app("42")
+		builds(t, "jrn_app")
+	})
+
+	j.step("a lint names its command and its reason", func(t *testing.T) {
+		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
+		said := j.say(1, "build", "--workspace", "jrn_other")
+		contains(t, "a refused clippy", said, "not-run  b:2", "not-run  build:1")
+		found := regexp.MustCompile(`log: (.+)`).FindStringSubmatch(said)
+		if found == nil {
+			t.Fatalf("no log is named:\n%s", said)
+		}
+		contains(t, "the log", readText(t, strings.TrimSpace(found[1])), "$ cargo clippy -p jrn_other", "needless")
+		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	})
+
+	j.step("a removed file that a crate includes is named", func(t *testing.T) {
+		if err := os.Remove(filepath.Join(j.repo, "shared", "msg.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errOut := j.gate("build", "--workspace", "jrn_app"); code == 0 {
+			t.Errorf("a removed dependency passed: %s%s", out, errOut)
+		}
+		named := false
+		logs, _ := filepath.Glob(filepath.Join(j.home, "jobs", "*", "*.log"))
+		for _, log := range logs {
+			text := readText(t, log)
+			named = named || strings.Contains(text, "couldn't read") && strings.Contains(text, "msg.txt")
+		}
+		if !named {
+			t.Error("the removed file is not named in any log")
+		}
+		j.write("shared/msg.txt", "two\n")
+	})
+
+	j.step("a new crate needs the lock refreshed", func(t *testing.T) {
+		members(`"core", "app", "other", "extra"`)
+		j.write("extra/Cargo.toml", crate("jrn_extra"))
+		j.write("extra/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+		j.write("app/Cargo.toml", crate("jrn_app", `jrn_core = { path = "../core" }`, `jrn_extra = { path = "../extra" }`))
+		stale := func(doc map[string]any) bool {
+			for id, row := range checkRows(doc) {
+				if strings.HasPrefix(id, "lock-") && row["status"] == "fail" {
+					return true
+				}
+			}
+			return false
+		}
+		code, doc := gateJSON(t, j.envBox, "build", "--workspace", "jrn_app", "--json")
+		pre := j.ask(1, "preflight", "--workspace", "jrn_app")
+		if code != 1 || !stale(pre) || exists(filepath.Join(j.resultsOf(pre), "build.json")) {
+			t.Errorf("a stale lock passed preflight, or reached the compile: %d %v", code, doc)
+		}
+		j.ask(0, "lock", "--offline")
+		reads := ","
+		plan := j.ask(0, "preflight", "--dry-run")
+		for _, ws := range plan["workspaces"].([]any) {
+			if at(ws, "id") == "jrn_app" {
+				for _, path := range at(ws, "reads").([]any) {
+					reads += path.(string) + ","
+				}
+			}
+		}
+		if !strings.Contains(reads, ",extra,") {
+			t.Errorf("the plan did not see the new dependency: %s", reads)
+		}
+		contains(t, "a build that names nothing", j.say(2, "build"), "jrn_extra")
+		if _, out, errOut := j.gate("stored", "--workspace", "jrn_extra", "--to", "build"); strings.Contains(out+errOut, "unknown workspace") {
+			t.Errorf("stored did not see the new crate: %s", errOut)
+		}
+		rows := checkRows(j.ask(0, "preflight", "--workspace", "jrn_app", "--workspace", "jrn_extra"))
+		if rows["lock-root"]["cached"] != false || rows["fmt-jrn_extra"] == nil {
+			t.Errorf("preflight did not see the new crate: %v", rows)
+		}
+	})
+}

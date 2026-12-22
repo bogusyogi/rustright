@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -53,7 +54,6 @@ func TestMain(m *testing.M) {
 	if found, err := exec.LookPath("git"); err == nil && runtime.GOOS == "windows" { // git itself, not the program in front of it: half the starts
 		kept = append([]string{filepath.Join(filepath.Dir(filepath.Dir(found)), "mingw64", "bin")}, kept...)
 	}
-	_ = os.Setenv("PATH", strings.Join(kept, string(os.PathListSeparator)))
 	sweepLeftPrograms()
 	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err != nil {
@@ -61,6 +61,17 @@ func TestMain(m *testing.M) {
 		os.Exit(2)
 	}
 	_ = os.WriteFile(filepath.Join(binDir, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644)
+	// The notices of a test's gate stay off Adrian's screen: one of a pretend project reached it (22 December 2026).
+	quiet, err := os.MkdirTemp("", "gate-e2e-bins-")
+	if err == nil {
+		err = errors.Join(os.WriteFile(filepath.Join(quiet, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644),
+			os.WriteFile(filepath.Join(quiet, "osascript"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "the notices' stand-in:", err)
+		os.Exit(2)
+	}
+	_ = os.Setenv("PATH", strings.Join(append([]string{quiet}, kept...), string(os.PathListSeparator)))
 
 	srcDir, err := filepath.Abs("..")
 	if err != nil {
@@ -106,6 +117,7 @@ func TestMain(m *testing.M) {
 	// os.Exit skips deferred calls: the programs are removed here, or every run leaves 13 MB behind (775 runs
 	// had left about 10 GB on the cloud machine, 11 December 2026).
 	code := m.Run()
+	_ = os.RemoveAll(quiet)
 	if binDir != "" {
 		_ = os.RemoveAll(binDir)
 	}
@@ -221,16 +233,7 @@ func newBox(t *testing.T) *envBox {
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
 
-	b.git("init", "-q")
-	// One write, not five git processes. A machine that signs every commit must not make a test wait on its signer.
-	config, err := os.OpenFile(filepath.Join(b.repo, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer config.Close()
-	if _, err := config.WriteString("[user]\n\temail = e2e@orthic.local\n\tname = E2E\n[core]\n\tautocrlf = false\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n"); err != nil {
-		t.Fatal(err)
-	}
+	b.initRepo()
 	t.Cleanup(func() {
 		if t.Failed() { // the box is about to go, and a failed step says why only in its log
 			logs, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "*.log"))
@@ -269,6 +272,21 @@ func newBox(t *testing.T) *envBox {
 	return b
 }
 
+// initRepo makes the box's folder a git repository.
+func (b *envBox) initRepo() {
+	b.t.Helper()
+	b.git("init", "-q")
+	// One write, not five git processes. A machine that signs every commit must not make a test wait on its signer.
+	config, err := os.OpenFile(filepath.Join(b.repo, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer config.Close()
+	if _, err := config.WriteString("[user]\n\temail = e2e@orthic.local\n\tname = E2E\n[core]\n\tautocrlf = false\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n"); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
 func (b *envBox) envList() []string {
 	out := make([]string, 0, len(b.env))
 	for k, v := range b.env {
@@ -297,7 +315,7 @@ func (b *envBox) gitIn(dir string, args ...string) string {
 // ownCrate is a toy crate's name for this test alone. The build folder is the machine's, and a crate of the same name from another
 // repository takes the first one's programs out of it, also while they are tested.
 func (b *envBox) ownCrate(name string) string {
-	return fmt.Sprintf("%s_%x", name, sha256.Sum256([]byte(b.t.Name())))[:len(name)+7]
+	return fmt.Sprintf("%s_%x", name, sha256.Sum256([]byte(strings.Split(b.t.Name(), "/")[0])))[:len(name)+7]
 }
 
 var sharedCrates = regexp.MustCompile(`\b(lib)?(stage3|gate_toy_ssot)\b`)

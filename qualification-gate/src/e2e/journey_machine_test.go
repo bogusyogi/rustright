@@ -1,0 +1,555 @@
+package e2e_test
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func lineWith(t *testing.T, out, with string) string {
+	t.Helper()
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, with) {
+			return strings.TrimSpace(l)
+		}
+	}
+	t.Errorf("no line with %q: %s", with, out)
+	return ""
+}
+
+// One machine with several Claude profiles: Gate is installed and replaced, and all of them share one record and one build folder.
+func TestJourneyOneMachineManyProfiles(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	installed := filepath.Join(j.tmp, "installed", "gate"+exeExt)
+	const folder = "one build folder for this machine: "
+
+	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.13 ") {
+			t.Errorf("gate version: %q", out)
+		}
+		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
+			t.Error("the installed bytes are not the program's")
+		}
+		blocker := filepath.Join(j.tmp, "a-file")
+		_ = os.WriteFile(blocker, nil, 0o644)
+		if code, out, _ := j.gate("version", "--install-bin", "--to", filepath.Join(blocker, "gate"+exeExt)); code == 0 || strings.Contains(out, "simple-gate") {
+			t.Errorf("an install that failed reads as done: %d %s", code, out)
+		}
+		pinned := must(json.Marshal(map[string]any{"cmd": []string{installed}, "sha256": []string{fileSHA(t, installed)}}))
+		if err := os.WriteFile(filepath.Join(j.home, "floor.json"), pinned, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hold := j.held(filepath.Join(j.tmp, "hold"))
+		j.plan(planOf([]map[string]any{check("slow", stepCmd("hold", hold))}))
+		id := detached(t, j.envBox, "preflight")
+		j.bin = installed
+		using := j.start(j.repo, "wait", id, "--timeout", "2400") // the installed program is in use while it is replaced
+		before := fileSHA(t, installed)
+		j.bin = gateAltBin
+		if j.say(0, "status", id); fileSHA(t, installed) != before {
+			t.Error("running a candidate changed the installed program")
+		}
+		j.say(0, "version", "--install-bin", "--to", installed)
+		_ = os.Remove(hold)
+		using.passes("the program that was replaced while it ran")
+		if fileSHA(t, installed) != fileSHA(t, gateAltBin) {
+			t.Error("the installed bytes are not the candidate's")
+		}
+		j.bin = installed
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 9.9.9 ") {
+			t.Errorf("the installed program reports another version than its bytes: %q", out)
+		}
+		j.say(0, "preflight")
+		_, _, _ = j.gate("standin", "block", j.cargoHome)
+		contains(t, "doctor", j.say(0, "doctor"), "simple-gate 9.9.9")
+		if left, _ := filepath.Glob(installed + ".tmp.*"); len(left) != 0 || exists(filepath.Join(j.home, "state", "gate.alive")) {
+			t.Errorf("the install left files behind, or doctor started a service: %v", left)
+		}
+		_, _, _ = j.gate("standin", "unblock")
+	})
+
+	j.step("its own place is fixed and the build folder takes no override", func(t *testing.T) {
+		account := filepath.Join(j.tmp, "account")
+		j.env["HOME"], j.env["USERPROFILE"], j.env["LOCALAPPDATA"] = account, account, filepath.Join(account, "AppData", "Local")
+		place := map[string]string{
+			"darwin":  filepath.Join(account, "Library", "RustRight", "bin", "gate"),
+			"windows": filepath.Join(account, "AppData", "Local", "RustRight", "bin", "gate.exe"),
+			"linux":   filepath.Join(account, ".local", "bin", "gate"),
+		}[runtime.GOOS]
+		version := j.say(0, "version")
+		_, doctor, _ := j.gate("doctor")
+		if j.say(0, "version", "--install-bin"); !exists(place) {
+			t.Fatalf("not installed at %s", place)
+		}
+		j.bin = place
+		j.env["GATE_CACHE_DIR"], j.env["CARGO_TARGET_DIR"] = account, account
+		_, again, _ := j.gate("doctor")
+		if j.say(0, "version") != version || lineWith(t, again, folder) != lineWith(t, doctor, folder) {
+			t.Errorf("the installed gate is another one: %s", again)
+		}
+		j.say(2, "doctor", "--set-cache", account)
+		j.say(2, "doctor", "--set-home", "relative/home")
+	})
+
+	j.step("every profile reads the account's record and builds in its folder", func(t *testing.T) {
+		raw, err := os.ReadFile(gateBin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doctor := func(profile, home string) string {
+			own := filepath.Join(j.tmp, "copy-"+profile)
+			bin := filepath.Join(own, "RustRight", "bin", filepath.Base(gateBin)) // a copy of its own
+			if !exists(bin) && (os.MkdirAll(filepath.Dir(bin), 0o755) != nil || os.WriteFile(bin, raw, 0o755) != nil) {
+				t.Fatal("copying the gate")
+			}
+			c := exec.Command(bin, "doctor")
+			c.Dir, c.Env = j.tmp, []string{"GATE_HOME=" + home, "PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT")}
+			for _, name := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME", "GATE_CACHE_DIR"} {
+				c.Env = append(c.Env, name+"="+own)
+			}
+			out, _ := c.CombinedOutput()
+			return string(out)
+		}
+		one, two := doctor("one", ""), doctor("two", "")
+		for _, with := range []string{"is writable", folder} {
+			if a, b := lineWith(t, one, with), lineWith(t, two, with); a != b || strings.Contains(a, j.tmp) {
+				t.Errorf("two profiles differ, or one has a folder of its own:\n%s\n%s", a, b)
+			}
+		}
+		own := filepath.Join(j.tmp, "from-env")
+		if out := doctor("two", own); !strings.Contains(lineWith(t, out, "is writable"), own) || lineWith(t, out, folder) != lineWith(t, one, folder) {
+			t.Errorf("GATE_HOME did not win, or it changed the build folder: %s", out)
+		}
+	})
+
+	// Two checkouts of one project: the crates have the same names.
+	project := func(b *envBox, says string) {
+		b.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"base\", \"app\"]\n"+release)
+		b.write("base/Cargo.toml", crate("jrn_base"))
+		b.write("base/src/lib.rs", "pub fn says() -> &'static str {\n    \""+says+"\"\n}\n")
+		b.write("app/Cargo.toml", crate("jrn_top", `jrn_base = { path = "../base" }`))
+		b.write("app/src/lib.rs", "pub fn says() -> &'static str {\n    jrn_base::says()\n}\n")
+		b.write(".gitignore", "target/\n")
+		cargoIn(b, b.repo, "generate-lockfile", "--offline")
+		b.plan(planOf([]map[string]any{check("ok", stepCmd("pass"))}, map[string]any{"id": "app", "dir": ".", "kind": "cargo",
+			"b": []string{stepCmd("pass")}, "build": []string{"cargo build --release --locked --offline --workspace"}}))
+	}
+	r1, r2 := j.project("r-one"), j.project("r-two")
+	project(r1, "one")
+	project(r2, "two")
+	build := func(t *testing.T, b *envBox, env []string, want string) {
+		t.Helper()
+		r := b.startWith(env, nil, b.repo, "build", "--workspace", "app")
+		if code := r.ends(); code != 0 || !strings.Contains(r.out(), want) {
+			t.Fatalf("%s: exit %d, want %q in\n%s%s", b.repo, code, want, r.out(), r.err())
+		}
+	}
+	owner := func(t *testing.T) any {
+		var registry map[string]map[string]any
+		_ = json.Unmarshal([]byte(readText(t, j.sharedDir("members.json"))), &registry)
+		if got := registry["jrn_base"]; got["rel_dir"] != "base" || got["repo_key"] == "" {
+			t.Errorf("whose crate this is: %v", got)
+		}
+		return registry["jrn_base"]["repo_key"]
+	}
+	plant := func(t *testing.T) (marks []string) { // a file in each unit folder of the crate tells whether the folder was taken out
+		t.Helper()
+		units, _ := filepath.Glob(filepath.Join(j.buildDir(), "release", "build", "jrn_base", "*"))
+		if len(units) == 0 {
+			t.Fatal("no units of jrn_base in the shared build folder")
+		}
+		for _, unit := range units {
+			marks = append(marks, filepath.Join(unit, "planted"))
+			if err := os.WriteFile(marks[len(marks)-1], nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return marks
+	}
+
+	j.step("what one profile compiled another uses", func(t *testing.T) {
+		build(t, r1, j.asProfile("one"), "crates: 2 built, 0 reused (0%)")
+		asked := r1.startWith(j.asProfile("two"), nil, r1.repo, "stored", "--to", "build")
+		if code := asked.ends(); code != 0 || !strings.Contains(asked.out(), `"not_stored": []`) {
+			t.Errorf("what profile one built is not stored for profile two: %d %s", code, asked.out())
+		}
+		build(t, r1, j.asProfile("two"), "cached   build:1")
+		r1.write("app/src/lib.rs", "//! edited\n"+readText(t, filepath.Join(r1.repo, "app", "src", "lib.rs")))
+		build(t, r1, j.asProfile("two"), "crates: 1 built, 1 reused (50%)")
+		for _, profile := range []string{"one", "two"} {
+			if own := filepath.Join(j.tmp, "profile-"+profile, "cache"); exists(own) {
+				t.Errorf("profile %s has a build folder of its own: %s", profile, own)
+			}
+		}
+	})
+
+	j.step("a second checkout takes the crates over, once", func(t *testing.T) {
+		first, marks := owner(t), plant(t)
+		build(t, r2, j.envList(), "crates: 2 built")
+		if slices.ContainsFunc(marks, exists) {
+			t.Error("the first checkout's units were still there when the second compiled")
+		}
+		if owner(t) == first {
+			t.Error("the second checkout did not take the name over")
+		}
+		marks = plant(t)
+		r2.write("app/src/lib.rs", "//! edited\n"+readText(t, filepath.Join(r2.repo, "app", "src", "lib.rs")))
+		build(t, r2, j.envList(), "crates: 1 built, 1 reused")
+		if !slices.ContainsFunc(marks, exists) {
+			t.Error("a second compile by the same owner took its units out")
+		}
+		r1.write("app/src/lib.rs", "//! edited again\n"+readText(t, filepath.Join(r1.repo, "app", "src", "lib.rs")))
+		build(t, r1, j.envList(), "crates: 2 built")
+		if slices.ContainsFunc(marks, exists) {
+			t.Error("the first checkout's return did not take the second's units out")
+		}
+	})
+
+	j.step("a runner that lost its own folder still uses the shared one", func(t *testing.T) {
+		marks := plant(t)
+		if err := os.RemoveAll(j.home); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.MkdirAll(j.home, 0o755)
+		build(t, r1, j.envList(), "crates: 0 built, 2 reused")
+		if !slices.ContainsFunc(marks, exists) || !exists(filepath.Join(r1.repo, "app", "src", "lib.rs")) {
+			t.Error("losing the private folder took out shared units or the checkout")
+		}
+	})
+
+	j.step("programs left by a test run that died are removed", func(t *testing.T) {
+		gone := exec.Command(testStepBin, "pass")
+		if err := gone.Run(); err != nil {
+			t.Fatal(err)
+		}
+		left := func(owner int) string {
+			dir, err := os.MkdirTemp("", "gate-e2e-bins-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			_ = os.WriteFile(filepath.Join(dir, "owner"), []byte(strconv.Itoa(owner)), 0o644)
+			return dir
+		}
+		dead, live := left(gone.Process.Pid), left(os.Getpid())
+		sweepLeftPrograms()
+		if exists(dead) || !exists(live) {
+			t.Errorf("dead owner's folder kept: %v; live owner's folder kept: %v", exists(dead), exists(live))
+		}
+	})
+}
+
+// One crate made awkward in every way an app's has been, on a machine that refuses every compile outside Gate.
+func TestJourneyAwkwardCrates(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	const compile, test = "cargo build --release --locked --offline", "cargo test --release --locked --offline --lib --bins --tests"
+	reads := []string{"src", "src-tauri", "build.rs", "Cargo.toml", "Cargo.lock"}
+	app := func(more map[string]any) {
+		more["id"], more["dir"], more["kind"], more["reads"] = "app", ".", "cargo", reads
+		j.plan(planOf(nil, more))
+	}
+	j.write("Cargo.toml", crate("jrn_shapes")+release)
+	j.write("rust-toolchain.toml", pin)
+	j.write("build.rs", "fn main() {}\n")
+	j.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	j.write("src-tauri/notes.txt", "x\n")
+	j.write(".gitignore", "target/\n")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+	config := filepath.Join(j.cargoHome, "config.toml")
+
+	j.step("Gate's block in Cargo's config is its own and nothing else", func(t *testing.T) {
+		mine := "[build]\njobs = 3\n"
+		if err := os.WriteFile(config, []byte(mine), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		contains(t, "standin status", j.say(0, "standin", "status"), "none")
+		j.say(0, "standin", "unblock")
+		if raw := readText(t, config); raw != mine {
+			t.Errorf("the user's own Cargo config was changed: %q", raw)
+		}
+		j.say(2, "standin", "bogus")
+		stale := "# simple-gate: begin (added by `gate standin block`)\n[build]\nrustc-wrapper = \"" + filepath.ToSlash(filepath.Join(j.tmp, "gone", "gate-rustc")) + "\"\n# simple-gate: end\n"
+		if err := os.WriteFile(config, []byte(stale), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		app(map[string]any{"b": []string{compile}})
+		j.say(0, "build", "--workspace", "app") // a block an earlier gate left, whose program is gone, does not stop a build
+		contains(t, "standin unblock", j.say(0, "standin", "unblock"), "removed")
+		if strings.Contains(readText(t, config), "rustc-wrapper") {
+			t.Error("the block is still there")
+		}
+	})
+
+	j.step("a compile outside Gate is refused on the whole machine", func(t *testing.T) {
+		_ = os.WriteFile(config, []byte("[net]\nretry = 1\n"), 0o644)
+		j.say(0, "standin", "block", j.cargoHome)
+		j.say(0, "standin", "block", j.cargoHome) // again changes nothing
+		if raw := readText(t, config); strings.Count(raw, "rustc-wrapper") != 1 || !strings.Contains(raw, "retry = 1") {
+			t.Errorf("the block in Cargo's config: %s", raw)
+		}
+		contains(t, "gate doctor", j.say(0, "doctor"), "ok    compiles outside Gate are refused")
+		j.write("src/lib.rs", "//! edited\npub fn one() -> u32 {\n    1\n}\n")
+		for _, args := range [][]string{{"build", "--offline"}, {"check", "--offline"}, {"test", "--offline", "--no-run"}, {"build", "--offline", "--target-dir", filepath.Join(j.tmp, "elsewhere")}} {
+			c := exec.Command("cargo", args...)
+			c.Dir = j.repo
+			for _, pair := range j.envList() { // a plain shell: no wrapper of Gate's
+				if !strings.HasPrefix(pair, "RUSTC_W") && !strings.HasPrefix(pair, "GATE_") {
+					c.Env = append(c.Env, pair)
+				}
+			}
+			if out, err := c.CombinedOutput(); err == nil || !strings.Contains(string(out), "started outside Gate and is refused") {
+				t.Errorf("cargo %v outside Gate: %v\n%s", args, err, out)
+			}
+		}
+	})
+
+	j.step("a preflight compiles nothing, however the compile is spelled", func(t *testing.T) {
+		shims := filepath.Join(j.tmp, "other-home", "bin", "native") // another gate's stand-ins, first on the path
+		_ = os.MkdirAll(shims, 0o755)
+		raw, err := os.ReadFile(testStepBin) // run as rustc -vV it exits 2
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"rustc", "cargo"} {
+			if err := os.WriteFile(filepath.Join(shims, name+exeExt), raw, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		j.env["PATH"] = shims + string(os.PathListSeparator) + j.env["PATH"]
+		wrapper := either(runtime.GOOS == "windows", `"%RUSTC_WRAPPER%"`, `"$RUSTC_WRAPPER"`)
+		j.write("asks.args", "-vV\n")
+		j.write("compiles.args", "--crate-name\nfrom_a_response_file\n--crate-type\nlib\nsrc/lib.rs\n")
+		j.plan(planOf([]map[string]any{check("builds", compile), check("indirect", stepCmd("run", "cargo", "b", "--release", "--locked", "--offline")),
+			check("compiles", wrapper+" rustc @compiles.args"), check("asks", wrapper+" rustc @asks.args"),
+			check("metadata", "cargo metadata --locked --offline --format-version 1"), check("version", "rustc -vV && cargo -V")}))
+		rows := checkRows(j.ask(1, "preflight"))
+		for id, want := range map[string]string{"builds": "fail", "indirect": "fail", "compiles": "fail", "asks": "pass", "metadata": "pass", "version": "pass"} {
+			log := readText(t, fmt.Sprint(rows[id]["log"]))
+			if rows[id]["status"] != want {
+				t.Errorf("%s: %v, want %s\n%s", id, rows[id]["status"], want, log)
+			}
+			if want == "fail" && id != "compiles" {
+				contains(t, id, log, "preflight compiles no Rust")
+			} else if id == "compiles" {
+				contains(t, id, log, "from_a_response_file")
+			}
+		}
+		for _, name := range []string{"asks.args", "compiles.args"} {
+			_ = os.Remove(filepath.Join(j.repo, name))
+		}
+	})
+
+	j.step("a test step may not compile, and one with nothing to compile runs", func(t *testing.T) {
+		app(map[string]any{"b": []string{stepCmd("pass")}, "tests": []string{compile}})
+		doc := j.ask(1, "build", "--workspace", "app")
+		if at(doc, "test", "status") == "pass" {
+			t.Errorf("a test step compiled outside the line: %v", doc)
+		}
+		app(map[string]any{"b": []string{compile}, "tests": []string{test}}) // the tests are not built
+		contains(t, "a test step that has to compile", j.say(1, "build", "--workspace", "app"), "a test step compiles no Rust")
+		app(map[string]any{"b": []string{compile, test + " --no-run"}, "tests": []string{test}})
+		j.say(0, "build", "--workspace", "app")
+	})
+
+	j.step("a library or a file the machine withholds is the machine's fault", func(t *testing.T) {
+		for _, why := range []string{"The system library `ssot-absent` required by crate `ssot-nolib` was not found.",
+			"error: could not write output to /cache/tauri.rcgu.o: Operation not permitted (os error 1)"} {
+			j.write("build.rs", "fn main() {\n    eprintln!(\""+why+"\");\n    std::process::exit(1);\n}\n")
+			app(map[string]any{"b": []string{compile}})
+			j.say(2, "build", "--workspace", "app")
+		}
+	})
+
+	j.step("generated code and a command line of 32767 characters", func(t *testing.T) {
+		j.write("build.rs", "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n"+
+			"    std::fs::write(out + \"/made.rs\", \"pub fn made() -> u32 { 7 }\").unwrap();\n"+
+			"    for i in 0..1500 {\n        println!(\"cargo::rustc-check-cfg=cfg(ssot_wide_{i})\");\n        println!(\"cargo::rustc-cfg=ssot_wide_{i}\");\n    }\n}\n")
+		j.write("src/lib.rs", "//! ```\n//! assert!(cfg!(ssot_wide_0) && cfg!(ssot_wide_1499));\n//! assert_eq!(jrn_shapes::made(), 7);\n//! ```\ninclude!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n\n"+
+			"#[cfg(test)]\nmod tests {\n    #[test]\n    fn generated() {\n        assert_eq!(super::made(), 7);\n    }\n}\n")
+		wide := []string{"generated"}
+		for i := 0; i < 400; i++ {
+			wide = append(wide, fmt.Sprintf("no_such_test_%03d", i))
+		}
+		app(map[string]any{"b": []string{"cargo test --workspace --locked --release --offline --no-run"},
+			"tests": []string{"cargo test --workspace --locked --release --offline --lib -- " + strings.Join(wide, " ")}})
+		said := j.say(0, "build", "--workspace", "app")
+		log := func(step string) string {
+			_, tail, _ := strings.Cut(said, "app "+step+" runs, log ")
+			name, _, _ := strings.Cut(tail, "\n")
+			return readText(t, strings.TrimSpace(name))
+		}
+		contains(t, "the wide test command", log("test:1"), "1 passed")
+		if text := log("b:1"); !strings.Contains(text, "Doc-tests") || !strings.Contains(text, "1 passed") || !strings.Contains(text, "ssot_wide_1499") {
+			t.Error("the doctest did not run with every argument")
+		}
+	})
+
+	j.step("an app's own compile and the steps beside it share their crates", func(t *testing.T) {
+		j.write("build.rs", "fn main() {\n    println!(\"cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET\");\n}\n")
+		j.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+		for asked, want := range map[string]string{"14.0": "14.0", "": "10.13"} { // Tauri's own default is 10.13
+			_ = os.WriteFile(j.ledger, nil, 0o644)
+			j.write("src-tauri/tauri.conf.json", `{"bundle":{"macOS":{"minimumSystemVersion":"`+asked+`"}}}`)
+			app(map[string]any{"b": []string{compile}, "tests": []string{stepCmd("envdump", j.ledger, "tests", "MACOSX_DEPLOYMENT_TARGET")},
+				"build": []string{either(exeExt != "", `set "MACOSX_DEPLOYMENT_TARGET=`+want+`" && `, "MACOSX_DEPLOYMENT_TARGET="+want+" ") + compile}})
+			said := j.say(0, "build", "--workspace", "app")
+			_, tail, found := strings.Cut(said, "app build:1 runs, log ")
+			name, _, _ := strings.Cut(tail, "\n")
+			if !found {
+				t.Fatalf("the app's build did not run: %s", said)
+			}
+			if log := readText(t, strings.TrimSpace(name)); strings.Contains(log, "Compiling jrn_shapes") || !strings.Contains(log, "Fresh jrn_shapes") {
+				t.Errorf("minimum %s: the app's build compiled again what the step before it had built:\n%s", want, log)
+			}
+			if env := j.ledgerEvents("env"); len(env) != 1 || at(env[0], "env", "MACOSX_DEPLOYMENT_TARGET") != want {
+				t.Errorf("the tests were given another target than the app: %v, want %s", env, want)
+			}
+		}
+	})
+}
+
+// Projects with no Rust of their own: a Go tool and a web app. Neither waits for the compile line.
+func TestJourneyGoAndWeb(t *testing.T) {
+	j := newJourney(t)
+	version := goToolchain(t)
+	j.placed = true // it holds the machine's line: whoever has a place may be waiting for that
+	goWorkspace := func(more map[string]any) map[string]any {
+		ws := map[string]any{"id": "tool", "dir": ".", "kind": "go", "toolchain": version, "reads": []string{"go.mod", "main.go", "main_test.go", "lib"}}
+		for k, v := range more {
+			ws[k] = v
+		}
+		return ws
+	}
+	name := "example.org/" + filepath.Base(j.tmp)
+	source := "package main\n\nimport \"" + name + "/lib\"\n\nfunc main() { println(lib.One()) }\n"
+	compiled := func(t *testing.T, said string) []string {
+		t.Helper()
+		_, tail, found := strings.Cut(said, "tool build:1 runs, log ")
+		log, _, _ := strings.Cut(tail, "\n")
+		if !found {
+			t.Fatalf("the Go build did not run: %s", said)
+		}
+		return strings.Split(strings.ReplaceAll(readText(t, strings.TrimSpace(log)), "\r\n", "\n"), "\n")
+	}
+
+	j.step("a Go project is held to Go's steps and no Rust rule", func(t *testing.T) {
+		j.write("go.mod", "module "+name+"\n\ngo "+strings.TrimPrefix(version, "go")+"\n")
+		j.write("main.go", source)
+		j.write("lib/lib.go", "package lib\n\nfunc One() int { return 1 }\n")
+		j.write("main_test.go", "package main\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n")
+		j.git("add", "-A")
+		j.say(0, "preflight")
+		j.write(".gate.toml", "[workspace.probe]\ndir = \".\"\nkind = \"go\"\ntoolchain = \""+version+"\"\n")
+		contains(t, "the steps of a Go module", j.say(0, "preflight", "--dry-run"), "go test -count=1 -timeout=55m ./...")
+	})
+
+	j.step("it builds, stores and tests while another project compiles Rust", func(t *testing.T) {
+		delete(j.env, "GOCACHE")
+		delete(j.env, "GOFLAGS")
+		release := holdLane(t, j.envBox)
+		defer release()
+		out := either(runtime.GOOS == "windows", `"%GATE_TARGET_DIR%\tool"`, `"$GATE_TARGET_DIR/tool"`)
+		j.plan(planOf(nil, goWorkspace(map[string]any{"build": []any{makes("go build -v -o "+out+" .", "tool")}, "tests": []string{"go test -count=1 ."}}),
+			map[string]any{"id": "script", "dir": ".", "reads": []string{"main.go"}, "build": []string{stepCmd("pass")}}))
+		if first := compiled(t, j.say(0, "build", "--workspace", "tool")); !slices.Contains(first, name+"/lib") {
+			t.Errorf("the first build did not compile the library: %q", first)
+		}
+		doc := j.ask(0, "build", "--workspace", "tool")
+		if at(doc, "build", "workspaces", "tool", "kind") != "go" || at(doc, "build", "workspaces", "tool", "steps", 0, "sha256", "tool") == nil || at(doc, "test", "counts", "total") != float64(1) {
+			t.Errorf("the Go output or its test was not stored: %v", doc)
+		}
+		j.write("main.go", "// edited\n"+source)
+		said := j.say(0, "build", "--workspace", "tool", "--workspace", "script")
+		if second := compiled(t, said); slices.Contains(second, name+"/lib") {
+			t.Errorf("an unchanged Go package was compiled again: %q", second)
+		}
+		if strings.Contains(said, "waiting for") || !exists(filepath.Join(j.home, "go-build")) {
+			t.Errorf("a build with no Rust stood in the line, or has no Go cache of its own: %s", said)
+		}
+	})
+
+	j.step("a failing Go test is named, for the caller and in the run", func(t *testing.T) {
+		j.write("main_test.go", "package main\n\nimport \"testing\"\n\nfunc TestBroken(t *testing.T) { t.Fatal(\"broken on purpose\") }\n")
+		j.plan(planOf(nil, goWorkspace(map[string]any{"tests": []string{"go test ./..."}})))
+		contains(t, "the failure", j.say(1, "build", "--workspace", "tool"), "workspace tool: fail", "test:1", "broken on purpose")
+		id := detached(t, j.envBox, "build", "--workspace", "tool")
+		j.say(1, "wait", id, "--timeout", "2400")
+		if doc := runStatusOf(t, j.envBox, id); doc["state"] != "fail" {
+			t.Errorf("the run's result: %v", doc)
+		}
+		_, stored := gateJSON(t, j.envBox, "stored", "--to", "build")
+		record := readResult(t, j.resultsOf(stored), "test")
+		if stored["tests_status"] != "fail" || record["status"] != "fail" || at(record, "counts", "fail") != float64(1) {
+			t.Errorf("files whose tests failed are stored as %v: %v", stored["tests_status"], record)
+		}
+	})
+
+	j.step("a failed check stops a Go build too", func(t *testing.T) {
+		j.plan(planOf([]map[string]any{check("ok", stepCmd("fail"))}, goWorkspace(map[string]any{"build": []string{j.note("built")}})))
+		if j.say(1, "build", "--workspace", "tool"); j.noted() != "" {
+			t.Errorf("a Go build ran after a failed preflight: %s", j.noted())
+		}
+	})
+
+	j.step("Rust nested in it is found and held to the Rust rules", func(t *testing.T) {
+		j.write("tools/x/Cargo.toml", crate("ssot_nested"))
+		j.write("tools/x/Cargo.lock", "version = 4\n\n[[package]]\nname = \"ssot_nested\"\nversion = \"0.1.0\"\n")
+		j.write("tools/x/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+		j.git("add", "-A")
+		contains(t, "the standard", j.say(1, "standard"), "P1 tools/x/Cargo.toml", "P2 ")
+	})
+
+	j.step("a web project installs offline from what fetch brought", func(t *testing.T) {
+		j.clear()
+		var tgz bytes.Buffer
+		zipped := gzip.NewWriter(&tgz)
+		files := tar.NewWriter(zipped)
+		manifest := `{"name":"gate-toy-dep","version":"1.0.0"}`
+		_ = files.WriteHeader(&tar.Header{Name: "package/package.json", Mode: 0o644, Size: int64(len(manifest))})
+		_, _ = files.Write([]byte(manifest))
+		_, _ = files.Close(), zipped.Close()
+		sum := sha512.Sum512(tgz.Bytes())
+		integrity, brought := "sha512-"+base64.StdEncoding.EncodeToString(sum[:]), atomic.Int32{}
+		var registry *httptest.Server
+		registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, ".tgz") {
+				brought.Add(1)
+				_, _ = w.Write(tgz.Bytes())
+				return
+			}
+			fmt.Fprintf(w, `{"name":"gate-toy-dep","dist-tags":{"latest":"1.0.0"},"time":{"1.0.0":"2020-01-01T00:00:00.000Z"},"versions":{"1.0.0":{"name":"gate-toy-dep","version":"1.0.0","dist":{"integrity":%q,"tarball":"%s/gate-toy-dep/-/gate-toy-dep-1.0.0.tgz"}}}}`, integrity, registry.URL)
+		}))
+		defer registry.Close()
+		j.write("package.json", `{"name":"toy","private":true,"dependencies":{"gate-toy-dep":"1.0.0"}}`)
+		j.write(".npmrc", "registry="+registry.URL+"/\n")
+		j.write("pnpm-workspace.yaml", "packages:\n  - web\nstoreDir: "+filepath.ToSlash(filepath.Join(j.tmp, "pnpm-store"))+"\n")
+		j.write("web/package.json", `{"name":"web","private":true}`)
+		j.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .:\n    dependencies:\n      gate-toy-dep:\n        specifier: 1.0.0\n        version: 1.0.0\n\n  web: {}\n\npackages:\n\n  gate-toy-dep@1.0.0:\n    resolution: {integrity: "+integrity+"}\n\nsnapshots:\n\n  gate-toy-dep@1.0.0: {}\n")
+		j.write(".gitignore", "node_modules/\n")
+		j.plan(planOf(nil, map[string]any{"id": "web", "dir": "web", "kind": "node", "reads": []string{"web", "pnpm-lock.yaml"}, "b": []string{"pnpm --dir .. install --offline --frozen-lockfile"}}))
+		if j.ask(0, "fetch"); brought.Load() == 0 || exists(filepath.Join(j.repo, "node_modules")) {
+			t.Errorf("gate fetch brought %d packages, or wrote to the checkout's node_modules", brought.Load())
+		}
+		registry.Close() // from here on nothing can be downloaded
+		if j.ask(0, "build", "--workspace", "web"); !exists(filepath.Join(j.repo, "node_modules", "gate-toy-dep")) {
+			t.Error("the offline install after gate fetch installed nothing")
+		}
+	})
+}
