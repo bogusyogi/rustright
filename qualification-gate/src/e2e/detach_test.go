@@ -79,6 +79,7 @@ func TestDetachWaitRelaysTheRunsExitCode(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "bad", "cmd": stepCmd("fail", "1")}}})
 	b.commit("a failing check")
 	failed := detached(t, b, "preflight")
+	b.gate("wait", failed, "--timeout", "60") // a run works in the folder: the next commit is made when it has ended
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "good", "cmd": stepCmd("pass")}}})
 	b.commit("a passing check")
 	passed := detached(t, b, "preflight")

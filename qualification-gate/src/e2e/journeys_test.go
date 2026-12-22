@@ -248,6 +248,7 @@ func TestChecksAndBuildsRunInTheFolderAndHoldIt(t *testing.T) {
 	b := newBox(t)
 	hold := filepath.Join(b.tmp, "hold")
 	b.write("src/a.txt", "committed\n")
+	standardStub(b.write)
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reads", "cmd": stepCmd("check", b.ledger, "reads"), "reads": []string{"src"}}},
 		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src"}, "b": []string{stepCmd("pass")},
 			"build": []string{stepCmd("step", b.ledger, "build", "src/a.txt", "0") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}}})

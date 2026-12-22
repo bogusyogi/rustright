@@ -21,6 +21,7 @@ func TestStoredSurvivesALaterBuildOfAnotherCommit(t *testing.T) {
 		"build": []any{map[string]any{"cmd": stepCmd("made", "out.txt", "built"), "outputs": []string{"out.txt"}, "reads": []string{"lock.txt"}}, stepCmd("check", b.ledger, "compile")},
 	}}})
 	b.write("lock.txt", "one\n")
+	b.write(".gitignore", "node_modules\n") // setup makes it in the folder itself
 	a := b.commit("commit A")
 	build := func() {
 		t.Helper()
