@@ -507,6 +507,39 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	}
 	third := start(repoC, build...)
 	waiting(2)
+	// The same build again is refused at once, beside one that runs and beside one that waits in line, and names it (22 December 2026).
+	runOf := func(dir string) string {
+		dir, _ = filepath.EvalSymlinks(dir)
+		asked, _ := filepath.Glob(filepath.Join(b.home, "asked", "*.json"))
+		for _, file := range asked {
+			var rec map[string]any
+			raw, _ := os.ReadFile(file)
+			if _ = json.Unmarshal(raw, &rec); strings.EqualFold(fmt.Sprint(rec["folder"]), dir) {
+				return fmt.Sprint(rec["run_id"])
+			}
+		}
+		t.Fatalf("no build is recorded for %s in %v", dir, asked)
+		return ""
+	}
+	for _, dir := range []string{b.repo, repoB} {
+		again := exec.Command(b.bin, "build", "--workspace", "ws")
+		again.Dir, again.Env = dir, b.envList()
+		out, _ := again.CombinedOutput()
+		if again.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "same-build") || !strings.Contains(string(out), "gate cancel "+runOf(dir)) {
+			t.Fatalf("a second build of %s: exit %d\n%s", dir, again.ProcessState.ExitCode(), out)
+		}
+	}
+	// gate cancel stops a build that waits in line, and then the same build may be asked for again.
+	repoD := another("D")
+	fourth := start(repoD, build...)
+	waiting(3)
+	if code, out, errOut := b.gate("cancel", runOf(repoD)); code != 0 {
+		t.Fatalf("cancelling a build in line: %d %s %s", code, out, errOut)
+	}
+	if fourth.Wait() == nil {
+		t.Fatal("a cancelled build ended as a pass")
+	}
+	waiting(2)
 	time.Sleep(1500 * time.Millisecond)
 	if seen("B-build") {
 		t.Fatal("the second repository compiled while the first held the compile lane")

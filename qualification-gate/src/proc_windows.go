@@ -100,6 +100,7 @@ const (
 	detachedProcess        = 0x00000008
 	createNoWindow         = 0x08000000
 	createBreakawayFromJob = 0x01000000
+	belowNormalPriority    = 0x00004000 // what it starts inherits it
 )
 
 func comspec() string {
@@ -155,6 +156,9 @@ func ownTree(c *exec.Cmd) *procTree {
 	// without CREATE_NO_WINDOW opens a window of its own (every `rustc -vV` did).
 	c.SysProcAttr.HideWindow = true
 	c.SysProcAttr.CreationFlags |= createNoWindow | createNewProcessGroup | createSuspended // it runs once the job owns it
+	if compiling {
+		c.SysProcAttr.CreationFlags |= belowNormalPriority
+	}
 	t := &procTree{}
 	if t.job, t.has = newJob(); !t.has {
 		c.Err = errors.New("the gate has no Job Object to own this command's process tree")

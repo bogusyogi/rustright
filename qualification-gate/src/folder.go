@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -147,11 +148,63 @@ func (h *folderHold) leave() {
 	}
 }
 
-// runsIn is what works in the checkout a path is in. A record whose lock nobody holds is of a run that died: it is removed.
+// claimBuild refuses a run, before it waits for anything, when another run of the same command has one of its workspaces
+// of this repository queued or running, in any folder and of any commit: the owner cancels that one or waits for it.
+func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release func(), err error) {
+	one := &OsLock{path: p("asked", "asking.lock")} // two that ask at the same moment are looked at one after the other
+	if !acquireSoon(one) {
+		return nil, fmt.Errorf("could not look at the builds already asked for")
+	}
+	defer one.release()
+	ids := []any{}
+	for _, ws := range selected {
+		ids = append(ids, ws.ID)
+	}
+	for _, rec := range liveRuns("asked") {
+		theirs, _ := rec["workspaces"].([]any)
+		if str(rec, "repo_key") != rkey || str(rec, "route") != str(h.rec, "route") || !slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) }) {
+			continue
+		}
+		id := str(rec, "run_id")
+		return nil, refusal{fmt.Sprintf("same-build: gate %s of %v at %s was asked for at %s in %s and has not ended (run %s). Wait for it: gate wait %s. Or stop it and run this again: gate cancel %s",
+			str(rec, "route"), theirs, short(rec["commit"]), str(rec, "started_at"), str(rec, "folder"), id, id, id)}
+	}
+	id := str(h.rec, "run_id")
+	mine, file := &OsLock{path: p("asked", id+".lock")}, p("asked", id+".json")
+	if !acquireSoon(mine) {
+		return nil, fmt.Errorf("could not record the build")
+	}
+	rec := M{"repo_key": rkey, "workspaces": ids, "started_at": time.Now().UTC().Format(time.RFC3339)}
+	for _, k := range []string{"run_id", "route", "commit", "folder", "pid"} {
+		rec[k] = h.rec[k]
+	}
+	release = func() { remove(file); mine.release(); remove(mine.path) }
+	if err := writeJSON(file, rec); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed.
+func liveRuns(dir string) (runs []M) {
+	files, _ := filepath.Glob(p(dir, "*.json"))
+	for _, file := range files {
+		rec := readJSON(file)
+		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
+			remove(file)
+			remove(lock)
+		} else if rec != nil {
+			runs = append(runs, rec)
+		}
+	}
+	return runs
+}
+
+// runsIn is what works in the checkout a path is in.
 func runsIn(path string) []M {
-	runs := []M{}
-	files, _ := filepath.Glob(p("running", "*.json"))
-	if len(files) == 0 {
+	runs, live := []M{}, liveRuns("running")
+	if len(live) == 0 {
 		return runs
 	}
 	at, _ := filepath.Abs(path)
@@ -162,26 +215,20 @@ func runsIn(path string) []M {
 	if err != nil {
 		return runs
 	}
-	for _, file := range files {
-		rec := readJSON(file)
-		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
-			remove(file)
-			remove(lock)
-		} else if rec != nil && str(rec, "folder") == realPath(root) {
-			runs = append(runs, rec)
-		}
-	}
-	return runs
+	return append(runs, slices.DeleteFunc(live, func(rec M) bool { return str(rec, "folder") != realPath(root) })...)
 }
 
-// cancelHeld stops a run by the id of its claim, a foreground one too: it is asked to stop, and killed after 20 seconds.
+// cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
 func cancelHeld(id string) bool {
-	lock, pid := p("running", id+".lock"), 0.0
-	if !strings.ContainsAny(id, `/\`) {
-		pid, _ = num(readJSON(p("running", id+".json")), "pid")
-	}
-	if pid <= 1 || !lockHeld(lock) {
+	live := append(liveRuns("asked"), liveRuns("running")...)
+	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
+	if at < 0 {
 		return false
+	}
+	pid, _ := num(live[at], "pid")
+	lock := p("asked", id+".lock")
+	if !lockHeld(lock) {
+		lock = p("running", id+".lock")
 	}
 	stopRun(int(pid))
 	for end := time.Now().Add(20 * time.Second); lockHeld(lock) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {

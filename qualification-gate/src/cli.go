@@ -59,7 +59,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
   gate wait <run_id>... [--timeout S]   wait for detached runs to end, with the exit code of a run
   gate status <run_id> [--json]         show a detached run
   gate status --folder PATH [--json]    the runs working in the checkout this path is in
-  gate cancel <run_id>                  stop a run and everything it started, detached or not
+  gate cancel <run_id>                  stop a run and everything it started: running or waiting in line, detached or not
   gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]
                           what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
   gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]

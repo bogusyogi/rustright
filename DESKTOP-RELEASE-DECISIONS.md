@@ -40,3 +40,5 @@ Turn every failure into a regression assertion. Keep frozen suites immutable. Re
 - `gate build` and `gate ci` run in the main checkout only. Worktrees are for swarms: they edit and run `gate preflight`; the agent that merges their branch removes them.
 - The compile lock is for Cargo. Preflights, tests and Go steps never wait for it, and compiles are served in the order they came.
 - Every failure becomes an assertion in the end-to-end test that covers its area.
+- One build of a kind at a time: a `gate build` or `gate ci` is refused with `same-build:` when another run of the same command, queued or running, has one of its workspaces of that repository, in any folder and of any commit. The owner waits for that run or stops it with `gate cancel <run_id>`, which also stops one that waits in line. Preflights are never refused.
+- A compile runs below normal priority: it takes idle cores and gives way to everything else.

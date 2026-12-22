@@ -224,6 +224,11 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	unclaim, err := held.claimBuild(run.rkey, selected)
+	if err != nil {
+		return refused(a, err)
+	}
+	defer unclaim()
 	if pass, err := run.preflightInTurn(false); err != nil {
 		return refused(a, err)
 	} else if !pass { // Stage 2 does not start on a commit that failed Stage 1
@@ -421,6 +426,11 @@ func runCI(a *parsed, route string) int {
 	if why != "" {
 		return refused(a, refusal{why})
 	}
+	unclaim, err := held.claimBuild(run.rkey, selected)
+	if err != nil {
+		return refused(a, err)
+	}
+	defer unclaim()
 	if pass, err := run.preflightInTurn(false); err != nil {
 		return refused(a, err)
 	} else if !pass {
