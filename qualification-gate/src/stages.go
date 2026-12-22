@@ -154,13 +154,13 @@ func cmdPreflight(args []string) int {
 	return run.reportPreflight(a)
 }
 
-// preflightInTurn runs the checks under a lock of their own: they have their own copy of the commit and compile nothing,
-// so they never wait for a build. Unless it must run, a pass another run stored while this one waited is enough.
+// preflightInTurn runs the checks. They compile nothing and have their own copy of the commit, so a preflight waits for
+// no build and for no preflight but one of the same commit, whose passes it then finds stored.
 func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 	if !must && r.preflightPassed() {
 		return true, nil
 	}
-	release, err := r.lockRepo("check.lock", "the preflight before it in this repository")
+	release, err := r.lockRepo(p("logs", "checks", r.rkey, r.sha[:12], "preflight.lock"), "the preflight of this same commit")
 	if err != nil {
 		return false, err
 	}
@@ -172,10 +172,10 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 	return err == nil && r.preflight["status"] == "pass", err
 }
 
-// lockRepo is one run at a time for a repository: its checks (check.lock) share one copy of the commit, and its builds
-// and tests (stage.lock) another. A run waits for the one before it, and stops waiting when it is told to stop.
-func (r *stageRun) lockRepo(name, what string) (func(), error) {
-	lock := &OsLock{path: p("builds", r.rkey, name)}
+// lockRepo is one run at a time for what the lock names: the builds and tests of a repository share one copy of the
+// commit. A run waits for the one before it, and stops waiting when it is told to stop.
+func (r *stageRun) lockRepo(path, what string) (func(), error) {
+	lock := &OsLock{path: path}
 	try, leave := lock.inTurn(what)
 	defer leave()
 	for end := time.Now().Add(stepTimeoutS * time.Second); !try(); time.Sleep(100 * time.Millisecond) {
@@ -222,7 +222,7 @@ func cmdBuild(args []string) int {
 	} else if !pass { // Stage 2 does not start on a commit that failed Stage 1
 		return run.reportPreflight(a)
 	}
-	release, err := run.lockRepo("stage.lock", "the build before it in this repository")
+	release, err := run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
 	if err != nil {
 		return refused(a, err)
 	}
@@ -407,7 +407,7 @@ func runCI(a *parsed, route string) int {
 	} else if !pass {
 		return run.reportPreflight(a)
 	}
-	release, err := run.lockRepo("stage.lock", "the build before it in this repository")
+	release, err := run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
 	if err != nil {
 		return refused(a, err)
 	}

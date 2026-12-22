@@ -13,9 +13,10 @@ import (
 // and setup move on, the commit's own record and stored outputs do not.
 func TestStoredSurvivesALaterBuildOfAnotherCommit(t *testing.T) {
 	b := newBox(t)
-	b.writeConfig(map[string]any{"workspaces": []map[string]any{{
-		"id": "root", "dir": ".", "reads": []string{"lock.txt"},
-		"setup": []map[string]any{{"cmd": stepCmd("check", b.ledger, "setup"), "reads": []string{"lock.txt"}}},
+	install := []map[string]any{{"cmd": stepCmd("install", b.ledger, "setup"), "reads": []string{"lock.txt"}, "outputs": []string{"node_modules"}}}
+	b.writeConfig(map[string]any{"workspaces": []map[string]any{{"id": "beside", "dir": ".", "reads": []string{"lock.txt"}, "setup": install,
+		"b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}}, {
+		"id": "root", "dir": ".", "reads": []string{"lock.txt"}, "setup": install,
 		"b":     []string{stepCmd("pass")},
 		"build": []any{map[string]any{"cmd": stepCmd("made", "out.txt", "built"), "outputs": []string{"out.txt"}, "reads": []string{"lock.txt"}}, stepCmd("check", b.ledger, "compile")},
 	}}})
@@ -36,7 +37,15 @@ func TestStoredSurvivesALaterBuildOfAnotherCommit(t *testing.T) {
 	b.write("lock.txt", "two\n") // a file setup and the build read
 	b2 := b.commit("commit B")
 	build()
+	shared := len(b.ledgerEvents("check"))
+	if code, doc := gateJSON(t, b, "build", ".", "--workspace", "beside", "--json"); code != 0 {
+		t.Fatalf("the workspace beside it: %d %v", code, doc)
+	}
+	build() // pnpm wrote the time of its last install into the node_modules both use: that alone makes no setup stale
 	before := len(b.ledgerEvents("check"))
+	if before != shared+1 {
+		t.Fatalf("two workspaces with one node_modules ran %d setups and builds, want the second's setup only", before-shared)
+	}
 	for _, sha := range []string{a, b2} {
 		if code, out := stored(sha); code != 0 || !strings.Contains(out, `"not_stored": []`) || !strings.Contains(out, `"out.txt"`) {
 			t.Fatalf("%s stored after both were built: %d %s", sha, code, out)
@@ -95,6 +104,16 @@ func TestHomeComesFromTheRecordedConfigWhenGateHomeIsUnset(t *testing.T) {
 	}
 	if _, out := run("doctor"); !strings.Contains(out, "home "+want+" is writable") || !strings.Contains(out, "config.json") {
 		t.Fatalf("the recorded home was not used: %s", out)
+	}
+	cache := filepath.Join(root, "recorded-cache") // a session without GATE_CACHE_DIR (ssh) had a second cache and a second compile lane
+	if code, out := run("doctor", "--set-cache", cache); code != 0 {
+		t.Fatalf("--set-cache: %d %s", code, out)
+	}
+	if code, _ := run("doctor", "--set-cache", "relative/cache"); code == 0 {
+		t.Fatal("a relative cache was recorded")
+	}
+	if _, out := run("doctor"); !strings.Contains(out, "shared cache "+cache) || !strings.Contains(out, "home "+want+" is writable") {
+		t.Fatalf("the recorded cache was not used, or it cost the recorded home: %s", out)
 	}
 	rotated := filepath.Join(root, "RustRight", "release", "current", "bin", filepath.Base(gateBin)) // install.ps1's layout shares RustRight\config.json
 	if err := os.MkdirAll(filepath.Dir(rotated), 0o755); err != nil || os.WriteFile(rotated, raw, 0o755) != nil {

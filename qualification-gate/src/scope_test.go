@@ -217,8 +217,9 @@ func TestScopeSize(t *testing.T) {
 	// Adrian 22 December 2026, "apps queue their builds and the gate does them 1 after another": the compile lane and a
 	// repository's lock are taken in the order of arrival (8653).
 	// Adrian 22 December 2026, "i need to know cache figures from you for every app, during every build": each step prints
-	// the crates it built and reused, and a waiting build says what it waits for. A preflight has a lock of its own, so it never waits for a build (8687).
-	const limit = 8687
+	// the crates it built and reused, and a waiting build says what it waits for. (8682).
+	// Adrian 22 December 2026, "a thousand preflight should be able to run together": each running preflight has its own copy of the commit (8713).
+	const limit = 8713
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

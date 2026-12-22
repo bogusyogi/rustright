@@ -579,6 +579,13 @@ func standardProgram(t testing.TB, dir string) string {
 
 func q(s string) string { return fmt.Sprintf("%q", s) }
 
+func either[T any](first bool, a, b T) T {
+	if first {
+		return a
+	}
+	return b
+}
+
 func stepCmd(args ...string) string {
 	parts := []string{q(testStepBin)}
 	for _, a := range args {

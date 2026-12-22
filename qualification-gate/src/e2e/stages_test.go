@@ -1,13 +1,16 @@
 package e2e_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,13 +197,14 @@ func stageBuildBox(t *testing.T) *envBox {
 	requireCargo(t)
 	b := newBox(t)
 	stage3Repo(b, "assert_eq!(stage3::one(), 1);")
+	setting := either(runtime.GOOS == "windows", "", `TAURI_CONFIG='{"bundle":{"externalBin":null}}' `) // as a Tauri app has it
 	b.writeConfig(map[string]any{
 		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
 		"workspaces": []map[string]any{{
 			"id": "app", "dir": ".", "reads": []string{"src", "tests", "Cargo.toml", "Cargo.lock"},
-			"b":     []string{"cargo test --workspace --locked --release --offline --no-run"},
+			"b":     []string{setting + "cargo test --workspace --locked --release --offline --no-run"},
 			"build": []map[string]any{{"cmd": "cargo build --release --locked --offline", "outputs": []string{"release/libstage3.rlib"}}},
-			"tests": []string{"cargo test --workspace --locked --release --offline --lib --bins --tests"},
+			"tests": []string{setting + "cargo test --workspace --locked --release --offline --lib --bins --tests"},
 		}},
 	})
 	b.write("README.md", "docs\n")
@@ -318,6 +322,9 @@ func TestStagesBuildCompilesOnceAndStoresTheStageFiles(t *testing.T) {
 		stored["preflight_digest"] != build["preflight_digest"] || stored["commit"] != sha || stored["tree"] != build["tree"] {
 		t.Fatalf("gate stored: %d %s", code, out)
 	}
+	if tests := slices.DeleteFunc(compiles(calls), func(c string) bool { return !strings.Contains(c, "|test ") }); len(tests) != 1 {
+		t.Fatalf("the test step compiled again instead of running what b:1 built: %v", tests)
+	}
 	before := len(compiles(calls))
 	if code, _ := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 || len(compiles(calls)) != before {
 		t.Fatalf("a warm rerun compiled: %v", compiles(calls)[before:])
@@ -326,6 +333,19 @@ func TestStagesBuildCompilesOnceAndStoresTheStageFiles(t *testing.T) {
 	b.commit("a README edit")
 	if code, _ := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 || len(compiles(calls)) != before {
 		t.Fatalf("a README edit compiled: %v", compiles(calls)[before:])
+	}
+	cargoHome, link := b.env["CARGO_HOME"], filepath.Join(b.tmp, "cargo-home-link") // another Claude profile's spelling of the same folder
+	if err := os.Symlink(cargoHome, link); err != nil {
+		t.Fatal(err)
+	}
+	b.env["CARGO_HOME"] = link
+	if code, _ := gateJSON(t, b, "build", "--workspace", "app", "--json"); code != 0 || len(compiles(calls)) != before {
+		t.Fatalf("another spelling of the Cargo home compiled: %v", compiles(calls)[before:])
+	}
+	b.write("src/lib.rs", "//! edited\n"+readText(t, filepath.Join(b.repo, "src", "lib.rs")))
+	b.commit("a source edit")
+	if code, out, _ := b.gate("build", "--workspace", "app"); code != 0 || !strings.Contains(out, "crates: 1 built, 0 reused (0%)") {
+		t.Fatalf("a build does not say what it built and reused: %d %s", code, out)
 	}
 }
 
@@ -379,9 +399,10 @@ func TestStagesBuildStoredRefusesAnIncompleteTestRecord(t *testing.T) {
 func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.T) {
 	b := newBox(t)
 	holdBuild, holdTests := b.held(filepath.Join(b.tmp, "hold-build")), b.held(filepath.Join(b.tmp, "hold-tests"))
+	holdChecks := filepath.Join(b.tmp, "hold-checks") // not there yet: no check holds
 	cfg := func(label, hold string, tests string) map[string]any {
 		return map[string]any{
-			"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+			"checks": []map[string]any{{"id": "ok", "reads": []string{"src.txt"}, "cmd": stepCmd("step", b.ledger, label+"-check", "src.txt", "0") + " && " + stepCmd("hold", holdChecks)}},
 			"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
 				"build": []string{stepCmd("step", b.ledger, label+"-build", "src.txt", "0") + " && " + stepCmd("hold", hold)},
 				"tests": []string{tests}}},
@@ -391,20 +412,25 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	standardStub(b.write)
 	b.writeConfig(cfg("A", holdBuild, stepCmd("step", b.ledger, "A-test", "src.txt", "0")+" && "+stepCmd("hold", holdTests)))
 	b.commit("first repository")
-	other := filepath.Join(b.tmp, "repo-b")
-	if err := os.MkdirAll(other, 0o755); err != nil {
-		t.Fatal(err)
+	another := func(label string) string {
+		other := filepath.Join(b.tmp, "repo-"+label)
+		if err := os.MkdirAll(other, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(other, ".gate.toml"), []byte(planTOML(t, cfg(label, filepath.Join(b.tmp, "no-hold"), stepCmd("pass")))), 0o644)
+		_ = os.WriteFile(filepath.Join(other, "src.txt"), []byte("b\n"), 0o644)
+		standardStub(func(rel, text string) { _ = os.WriteFile(filepath.Join(other, rel), []byte(text), 0o644) })
+		// its build step must not hold: it names a file that is never there, which `hold` treats as released.
+		for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "e2e@orthic.local"}, {"config", "user.name", "E2E"}, {"config", "commit.gpgsign", "false"}, {"add", "-A"}, {"commit", "-q", "-m", "second repository"}} {
+			b.gitIn(other, args...)
+		}
+		return other
 	}
-	_ = os.WriteFile(filepath.Join(other, ".gate.toml"), []byte(planTOML(t, cfg("B", filepath.Join(b.tmp, "no-hold"), stepCmd("pass")))), 0o644)
-	_ = os.WriteFile(filepath.Join(other, "src.txt"), []byte("b\n"), 0o644)
-	standardStub(func(rel, text string) { _ = os.WriteFile(filepath.Join(other, rel), []byte(text), 0o644) })
-	// B's build step must not hold: it names a file that is never there, which `hold` treats as released.
-	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "e2e@orthic.local"}, {"config", "user.name", "E2E"}, {"config", "commit.gpgsign", "false"}, {"add", "-A"}, {"commit", "-q", "-m", "second repository"}} {
-		b.gitIn(other, args...)
-	}
-	start := func(dir string) *exec.Cmd {
-		c := exec.Command(b.bin, "build", "--workspace", "ws", "--json")
-		c.Dir, c.Env = dir, b.envList()
+	said := map[string]*bytes.Buffer{}
+	start := func(dir string, args ...string) *exec.Cmd {
+		c := exec.Command(b.bin, args...)
+		said[dir] = &bytes.Buffer{}
+		c.Dir, c.Env, c.Stderr = dir, b.envList(), said[dir]
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -425,73 +451,88 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 			}
 		}
 	}
-	first := start(b.repo)
+	queue, dead := b.sharedDir("compile-lane.lock.queue"), "00000000000000000001-1" // the ticket of a waiter that died
+	if err := os.MkdirAll(queue, 0o755); err != nil || os.WriteFile(filepath.Join(queue, dead), nil, 0o644) != nil {
+		t.Fatal("leaving a dead ticket")
+	}
+	waiting := func(want int) {
+		for end := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			tickets, _ := os.ReadDir(queue)
+			if n := len(slices.DeleteFunc(tickets, func(d os.DirEntry) bool { return d.Name() == dead })); n == want {
+				return
+			} else if time.Now().After(end) {
+				t.Fatalf("%d builds wait in line, want %d", n, want)
+			}
+		}
+	}
+	build := []string{"build", "--workspace", "ws", "--json"}
+	repoB, repoC := another("B"), another("C")
+	first := start(b.repo, build...)
 	waitFor("A-build")
-	second := start(other)
+	// A preflight compiles nothing, so any number run at once, beside a build of their own repository too (22 December 2026).
+	const preflights = 6
+	_ = b.held(holdChecks)
+	checked := make(chan error, preflights)
+	for i := range preflights {
+		b.write("src.txt", fmt.Sprintf("checked while the first commit builds %d\n", i))
+		checks := start(b.repo, "preflight", ".", "--commit", b.commit("another commit of the first repository"), "--json")
+		go func() { checked <- checks.Wait() }()
+	}
+	atOnce := func() (n int) {
+		for _, ev := range b.ledgerEvents("") {
+			if ev["label"] == "A-check" {
+				n++
+			}
+		}
+		return n - 1 // the build's own
+	}
+	for end := time.Now().Add(60 * time.Second); atOnce() < preflights; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d of %d preflights ran beside a build of their repository and each other", atOnce(), preflights)
+		}
+	}
+	_ = os.Remove(holdChecks)
+	for range preflights {
+		if err := <-checked; err != nil {
+			t.Errorf("a preflight beside a build: %v", err)
+		}
+	}
+	if kept, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "check*-src")); len(kept) > 4 {
+		t.Errorf("%d check copies stay behind, want 4 at most", len(kept))
+	}
+	second := start(repoB, build...)
+	waiting(1)
+	third := start(repoC, build...)
+	waiting(2)
 	time.Sleep(1500 * time.Millisecond)
 	if seen("B-build") {
 		t.Fatal("the second repository compiled while the first held the compile lane")
 	}
 	_ = os.Remove(holdBuild) // A's compile ends, and the lane is given back before its tests
 	waitFor("A-test")
-	waitFor("B-build")
+	waitFor("C-build")
+	var turns []string
+	for _, ev := range b.ledgerEvents("") {
+		if label, _ := ev["label"].(string); strings.HasSuffix(label, "-build") {
+			turns = append(turns, label)
+		}
+	}
+	if !slices.Equal(turns, []string{"A-build", "B-build", "C-build"}) {
+		t.Fatalf("the builds did not take the lane in the order they came: %v", turns)
+	}
 	if _, err := os.Stat(holdTests); err != nil {
 		t.Fatal("A's tests ended before B compiled")
 	}
 	_ = os.Remove(holdTests)
-	for name, c := range map[string]*exec.Cmd{"first": first, "second": second} {
+	for name, c := range map[string]*exec.Cmd{"first": first, "second": second, "third": third} {
 		if err := c.Wait(); err != nil {
 			t.Fatalf("the %s build: %v", name, err)
 		}
 	}
-}
-
-// Adrian, 22 December 2026: a preflight compiles nothing, so it never waits for a build, one of its own repository included.
-func TestStagesPreflightNeverWaitsForABuildOfItsRepository(t *testing.T) {
-	b := newBox(t)
-	hold := b.held(filepath.Join(b.tmp, "hold-build"))
-	b.write("src.txt", "a\n")
-	standardStub(b.write)
-	b.writeConfig(map[string]any{
-		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
-			"build": []string{stepCmd("step", b.ledger, "build", "src.txt", "0") + " && " + stepCmd("hold", hold)},
-			"tests": []string{stepCmd("pass")}}},
-	})
-	b.commit("built")
-	build := exec.Command(b.bin, "build", "--workspace", "ws", "--json")
-	build.Dir, build.Env = b.repo, b.envList()
-	if err := build.Start(); err != nil {
-		t.Fatal(err)
-	}
-	for end := time.Now().Add(60 * time.Second); len(b.ledgerEvents("")) == 0; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the build never ran")
+	for _, repo := range []string{repoB, repoC} {
+		if out := said[repo].String(); !strings.Contains(out, "waiting for the machine's compile lane, ") || !strings.Contains(out, " in front") || !strings.Contains(out, "waited ") {
+			t.Errorf("a build in line does not say what it waits for: %q", out)
 		}
-	}
-	b.write("src.txt", "b\n")
-	b.commit("checked while the first commit builds")
-	checked := make(chan error, 1)
-	preflight := exec.Command(b.bin, "preflight", ".", "--json")
-	preflight.Dir, preflight.Env = b.repo, b.envList()
-	if err := preflight.Start(); err != nil {
-		t.Fatal(err)
-	}
-	go func() { checked <- preflight.Wait() }()
-	select {
-	case err := <-checked:
-		if err != nil {
-			t.Errorf("the preflight: %v", err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Error("the preflight waited for a build of its repository")
-	}
-	_ = os.Remove(hold)
-	if err := build.Wait(); err != nil {
-		t.Errorf("the build beside a preflight: %v", err)
-	}
-	if t.Failed() {
-		_ = preflight.Process.Kill()
 	}
 }
 

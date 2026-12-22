@@ -378,6 +378,13 @@ func main() {
 		ask(args[0], args[1], args[2])
 		_ = exec.Command(selfPath, "ask", args[0], args[1], args[2]).Run()
 		return
+	case "install":
+		// install <ledger> <label>: as pnpm does, a node_modules that also holds the time of this install
+		_ = os.MkdirAll("node_modules", 0o755)
+		_ = os.WriteFile(filepath.Join("node_modules", "package.js"), []byte("one\n"), 0o644)
+		_ = os.WriteFile(filepath.Join("node_modules", ".pnpm-workspace-state-v1.json"), []byte(fmt.Sprintf(`{"lastValidatedTimestamp":%d}`, time.Now().UnixNano())), 0o644)
+		appendEvent(args[0], map[string]any{"kind": "check", "label": args[1]})
+		return
 	case "made":
 		// made <name> <text>: writes a file into the step's build folder
 		if err := os.WriteFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0]), []byte(args[1]), 0o644); err != nil {

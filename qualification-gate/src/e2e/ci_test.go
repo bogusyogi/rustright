@@ -136,6 +136,19 @@ func TestStage4RemoteWatchesTheWorkflowToItsConclusion(t *testing.T) {
 	if code, _, _ := s.gate("preflight"); code != 0 {
 		t.Fatal("preflight")
 	}
+	// The commit that heads a pushed branch starts on that branch, and on the named ref when that has it too.
+	s.run("completed " + s.sha + " success")
+	for _, branch := range []string{"claude/one-crate", "main"} {
+		s.git("update-ref", "refs/remotes/origin/"+branch, s.sha)
+		code, doc := gateJSON(t, s.envBox, "remote", "--json")
+		last := ""
+		for _, call := range s.ghCalls() {
+			last = either(strings.Contains(call, "/dispatches"), call, last)
+		}
+		if code != 0 || !strings.Contains(last, "ref="+branch) {
+			t.Fatalf("after origin/%s was pushed the run did not start there: %d %v %s", branch, code, doc, last)
+		}
+	}
 }
 
 // A run that has not completed is watched until it has.

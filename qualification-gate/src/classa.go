@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -64,7 +65,11 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 		item.hit = cacheGet(item.key)
 		out = append(out, item)
 	}
-	if rkey, err := repoKey(repo); err != nil || !setupIntact(repo, sha, cfg.Setup, p("builds", rkey, "check-src"), p("builds", rkey, "check-setup"), "checks", cfg.checkSetupContext()) {
+	rkey, err := repoKey(repo)
+	copies, _ := filepath.Glob(p("builds", rkey, "check*-src"))
+	if err != nil || len(cfg.Setup) > 0 && !slices.ContainsFunc(copies, func(src string) bool {
+		return setupIntact(repo, sha, cfg.Setup, src, strings.TrimSuffix(src, "-src")+"-setup", "checks", cfg.checkSetupContext())
+	}) {
 		for _, item := range out { // what the checks' setup left is not there to stand on
 			if item.check.Standard { // which the standard check never stands on: it reads the commit
 				continue
@@ -126,6 +131,24 @@ func setOf(names []string) map[string]bool {
 	return out
 }
 
+// checkCopy takes a copy of the commit nobody checks in: any number of preflights run at once, each in its own. Four stay
+// for the next ones, with what their setup made. Call done at the end.
+func checkCopy(rkey string) (copyOf string, done func()) {
+	for n := 1; ; n++ {
+		copyOf = either(n == 1, "check", fmt.Sprintf("check-%d", n))
+		at := p("builds", rkey, copyOf)
+		if lock := (&OsLock{path: at + ".lock"}); lock.acquire() {
+			return copyOf, func() {
+				if n > 4 {
+					_ = os.RemoveAll(at + "-src")
+					_ = os.RemoveAll(at + "-setup")
+				}
+				lock.release()
+			}
+		}
+	}
+}
+
 // classARun runs every check that is not already satisfied, against the committed files.
 func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (M, error) {
 	started := time.Now()
@@ -143,8 +166,12 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		}
 	}
 	setupReport, ran, setupOK := []M{}, 0, true
-	base := p("builds", rkey)
-	const copyOf = "check"
+	base, copyOf := p("builds", rkey), "check"
+	if len(todo) > 0 {
+		taken, done := checkCopy(rkey)
+		defer done()
+		copyOf = taken
+	}
 	src := filepath.Join(base, copyOf+"-src")
 	index := filepath.Join(base, copyOf+"-index")
 	var env Env

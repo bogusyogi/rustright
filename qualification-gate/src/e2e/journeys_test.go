@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -199,18 +200,30 @@ func TestChecksATimeoutStopsTheCheckAndFailsPreflight(t *testing.T) {
 func TestChecksOnlyTheNamedEnvironmentReachesACheck(t *testing.T) {
 	b := newBox(t)
 	b.env["GATE_E2E_SECRET"], b.env["GATE_E2E_NAMED"] = "hidden", "shown"
-	b.write(".gate.toml", "env = [\"GATE_E2E_NAMED\"]\n[[check]]\nid = \"env\"\ncmd = "+tomlString(stepCmd("envdump", b.ledger, "check", "GATE_E2E_SECRET", "GATE_E2E_NAMED"))+"\n")
+	if runtime.GOOS == "windows" { // Windows' own spelling: with the gate's PATH beside it, a step got either of the two
+		b.env["Path"] = either(b.env["Path"] != "", b.env["Path"], b.env["PATH"])
+		delete(b.env, "PATH")
+	}
+	list := "env = [\"GATE_E2E_NAMED\"]\n"
+	const checks = 8 // which of the two it got was chance
+	for i := range checks {
+		list += fmt.Sprintf("[[check]]\nid = \"env%d\"\ncmd = ", i) + tomlString(stepCmd("envdump", b.ledger, "check", "GATE_E2E_SECRET", "GATE_E2E_NAMED", "PATH")) + "\n"
+	}
+	b.write(".gate.toml", list)
 	b.commit("a check that dumps its environment")
 	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 0 {
 		t.Fatalf("preflight: %d %v", code, doc)
 	}
 	seen := b.ledgerEvents("env")
-	if len(seen) != 1 {
+	if len(seen) != checks {
 		t.Fatalf("the env events: %v", seen)
 	}
-	got := seen[0]["env"].(map[string]any)
-	if got["GATE_E2E_SECRET"] != nil || got["GATE_E2E_NAMED"] != "shown" {
-		t.Fatalf("what the check was given: %v", got)
+	path := seen[0]["env"].(map[string]any)["PATH"]
+	for _, ev := range seen {
+		got := ev["env"].(map[string]any)
+		if got["GATE_E2E_SECRET"] != nil || got["GATE_E2E_NAMED"] != "shown" || path == nil || got["PATH"] != path {
+			t.Fatalf("what the check was given: %v", got)
+		}
 	}
 }
 

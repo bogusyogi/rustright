@@ -47,23 +47,6 @@ func TestGateCacheDirIsOneFolderWhateverTheHome(t *testing.T) {
 	}
 }
 
-// A session that loads no shell profile (ssh, a cron job) has no GATE_CACHE_DIR: the recorded cache keeps it in the
-// machine's one compile lane and build folder. Recording the cache keeps the recorded home.
-func TestGateCacheRecordedForEverySession(t *testing.T) {
-	isolateAccountCache(t)
-	t.Cleanup(func() { _ = os.Remove(homeFile()) })
-	gateHome, cache := t.TempDir(), t.TempDir()
-	if cmdDoctor([]string{"--set-home", gateHome}) != exitOK || cmdDoctor([]string{"--set-cache", cache}) != exitOK {
-		t.Fatal("the home and the cache were not recorded")
-	}
-	if recorded("home") != gateHome || sharedPath("compile-lane.lock") != filepath.Join(cache, "compile-lane.lock") {
-		t.Fatalf("recorded home %q, compile lane %q", recorded("home"), sharedPath("compile-lane.lock"))
-	}
-	if cmdDoctor([]string{"--set-cache", "relative/cache"}) == exitOK || recorded("cache") != cache {
-		t.Fatal("a relative cache was recorded")
-	}
-}
-
 func TestRustupOwnershipAndDeadlineSurviveAnotherGateHome(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())

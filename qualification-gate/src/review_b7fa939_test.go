@@ -64,10 +64,6 @@ func TestSetupOutputsAFileByContentAFolderByWhatIsInItAndNothingLeftOut(t *testi
 	if _, has := first["missing"]; has || first["one.txt"] == nil || first["dist"] == nil {
 		t.Fatalf("the evidence: %v", first)
 	}
-	put("dist/.pnpm-workspace-state-v1.json", "{\"lastValidatedTimestamp\":1}", then)
-	if seen()["dist"] != first["dist"] {
-		t.Fatal("the time of pnpm's last install changed the evidence of a node_modules")
-	}
 	put("one.txt", "bbbb", then) // the same size and time, other content
 	if after := seen(); after["one.txt"] == first["one.txt"] || after["dist"] != first["dist"] {
 		t.Fatal("a file with other content at the same size and time is the same evidence")

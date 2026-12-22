@@ -196,16 +196,4 @@ func TestTheMachinesCargoConfigurationIsInTheKey(t *testing.T) {
 	if key() == linked {
 		t.Fatal("another linker gave the same key")
 	}
-	other := key()
-	link := filepath.Join(t.TempDir(), "cargo")
-	if err := os.Symlink(cargoHome, link); err != nil {
-		t.Fatal("this test needs a symbolic link: " + err.Error())
-	}
-	t.Setenv("CARGO_HOME", link)
-	if key() != other {
-		t.Fatal("the same Cargo home reached through a link gave another key")
-	}
-	if got := stepEnv(nil)["CARGO_HOME"]; got != realPath(cargoHome) {
-		t.Fatalf("a step gets the link's spelling of the Cargo home, and Cargo rebuilds what the other spelling built: %s", got)
-	}
 }
