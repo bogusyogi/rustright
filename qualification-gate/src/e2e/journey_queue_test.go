@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -178,6 +179,118 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 				t.Errorf("gate %v: a build of mixed files is stored as a pass: %s", args, out)
 			}
 		}
+	})
+
+	j.step("an agent's write to the held folder is refused by Gate alone, and allowed when the run ends", func(t *testing.T) {
+		user := filepath.Join(j.tmp, "agents")
+		for _, name := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA"} {
+			was, had := j.env[name]
+			defer func() {
+				if delete(j.env, name); had {
+					j.env[name] = was
+				}
+			}()
+			j.env[name] = user
+		}
+		settings := map[string]string{filepath.Join(user, ".claude", "settings.json"): "{\n  \"model\": \"mine\",\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"theirs\"}]}\n    ]\n  }\n}\n",
+			filepath.Join(user, ".codex", "hooks.json"): "{}\n"}
+		for file, text := range settings {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(text), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		contains(t, "doctor before the install", func() string { _, out, _ := j.gate("doctor"); return out }(), "FAIL  writes to a folder a run works in")
+		j.say(0, "version", "--install-bin")
+		j.say(0, "version", "--install-bin") // again adds nothing
+		var command string
+		for file, text := range settings {
+			var now struct {
+				Hooks struct {
+					PreToolUse []struct {
+						Matcher string
+						Hooks   []struct{ Command string }
+					}
+				}
+			}
+			raw := readText(t, file)
+			if err := json.Unmarshal([]byte(raw), &now); err != nil {
+				t.Fatalf("%s is broken: %v\n%s", file, err, raw)
+			}
+			all := now.Hooks.PreToolUse
+			if theirs := strings.Count(text, "matcher"); len(all) != theirs+1 || theirs == 1 && (all[0].Hooks[0].Command != "theirs" || !strings.Contains(raw, "\"model\": \"mine\"")) {
+				t.Fatalf("the hooks in %s: %s", file, raw)
+			}
+			command = all[len(all)-1].Hooks[0].Command
+		}
+		program, rest, _ := strings.Cut(strings.TrimPrefix(command, "\""), "\"")
+		asks := func(cwd, tool string, input map[string]any) (int, string) {
+			t.Helper()
+			c := exec.Command(filepath.FromSlash(program), strings.Fields(rest)...)
+			var said bytes.Buffer
+			c.Env, c.Dir, c.Stderr = j.envList(), j.tmp, &said
+			c.Stdin = bytes.NewReader(must(json.Marshal(map[string]any{"cwd": cwd, "tool_name": tool, "tool_input": input})))
+			_ = c.Run()
+			return c.ProcessState.ExitCode(), said.String()
+		}
+		shell := func(text string) map[string]any { return map[string]any{"command": text} }
+		slash := filepath.ToSlash
+		_ = j.held(hold)
+		building := j.start(j.repo, ask...)
+		j.awaits("built")
+		id := fmt.Sprint(at(j.runningIn(j.repo), 0, "run_id"))
+		type write struct {
+			cwd, tool string
+			input     map[string]any
+		}
+		refused := []write{
+			{j.tmp, "Edit", map[string]any{"file_path": path}},
+			{j.tmp, "Write", map[string]any{"file_path": filepath.Join(j.repo, "not", "there", "yet.txt")}},
+			{j.repo, "apply_patch", shell("*** Begin Patch\n*** Update File: src/a.txt\n@@\n-a\n+b\n*** End Patch")},
+			{j.repo, "shell", map[string]any{"command": []string{"bash", "-lc", "echo x > src/a.txt"}}},
+			{j.tmp, "Bash", shell("cd '" + slash(j.repo) + "' && python3 - <<'EOF'\nopen('src/a.txt','w').write('x')\nEOF")},
+			{j.tmp, "Bash", shell("cat <<EOF >> \"" + slash(path) + "\"\nx\nEOF")},
+			{j.tmp, "Bash", shell("git -C '" + slash(j.repo) + "' checkout -- .")},
+			{j.tmp, "PowerShell", shell("Set-Content -Path '" + slash(path) + "' -Value x")},
+		}
+		for _, text := range []string{"sed -i '' s/a/b/ src/a.txt", "rm -rf src", "mv src/a.txt /tmp/x", "cp /tmp/x src/", "true; tee src/a.txt < /tmp/x", "git stash", "pnpm install", "cat <<< x\ntouch new.txt"} {
+			refused = append(refused, write{j.repo, "Bash", shell(text)})
+		}
+		for _, w := range refused {
+			if code, said := asks(w.cwd, w.tool, w.input); code != 2 || !strings.Contains(said, "gate cancel "+id) {
+				t.Errorf("a write to the held folder is let through: %v: %d %s", w, code, said)
+			}
+		}
+		away := slash(filepath.Join(j.tmp, "away.txt"))
+		allowed := []write{
+			{j.tmp, "Edit", map[string]any{"file_path": filepath.Join(beside, "src", "a.txt")}},
+			{j.repo, "Write", map[string]any{"file_path": filepath.Join(j.tmp, "away.txt")}},
+		}
+		for _, text := range []string{"cat src/a.txt 2>&1 | grep a > /dev/null", "git status && git add -A && git diff > '" + away + "'", "chmod 755 '" + away + "'", "echo 'rm src/a.txt > src/a.txt'",
+			"gate cancel " + id, "sed -n 1,2p src/a.txt", "python3 -c \"print(open('src/a.txt').read())\"", "cd '" + slash(beside) + "' && touch src/a.txt"} {
+			allowed = append(allowed, write{j.repo, "Bash", shell(text)})
+		}
+		for _, w := range allowed {
+			if code, said := asks(w.cwd, w.tool, w.input); code != 0 {
+				t.Errorf("what writes nothing in the held folder is refused: %v: %d %s", w, code, said)
+			}
+		}
+		if said := j.say(2, "lock"); !strings.Contains(said, "gate cancel "+id) {
+			t.Errorf("gate lock in a held folder: %s", said)
+		}
+		_ = os.Remove(hold)
+		building.passes("the build nobody could write under")
+		for _, w := range refused {
+			if code, said := asks(w.cwd, w.tool, w.input); code != 0 {
+				t.Errorf("a write is refused after the run ended: %v: %d %s", w, code, said)
+			}
+		}
+		for file, text := range settings {
+			j.say(0, "standin", "unblock", filepath.Dir(file))
+			if raw := readText(t, file); strings.Contains(raw, "_hook") || strings.Contains(raw, "theirs") != strings.Contains(text, "theirs") {
+				t.Errorf("unblock left %s", raw)
+			}
+		}
+		j.write("src/a.txt", "written when the run had ended\n") // the next step's build is one Gate has no result of
 	})
 
 	j.step("a build is cancelled from another terminal and says so once", func(t *testing.T) {

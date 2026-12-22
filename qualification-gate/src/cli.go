@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.13"
+var version = "0.6.14"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -69,8 +69,9 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate standard [repo]    run the app standard's rules on a repository
   gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
-  gate standin block FOLDER...|unblock|status
-                          take the old compiler stand-in out of Cargo's config
+  gate standin block FOLDER...|unblock [FOLDER...]|status
+                          refuse what goes past Gate: in a .cargo folder every compile it did not start, in an agent's .claude or
+                          .codex folder every write to a checkout while a run works in it (gate version --install-bin sets those)
   gate version [--json] [--install-bin [--to PATH]]
 
 Exit codes: 0 pass, 1 the code failed, 2 refused or bad request, 4 a wait timed out.`
@@ -373,6 +374,9 @@ func cmdDoctor(args []string) int {
 	shared, sharedWhy := sharedRoot()
 	say(sharedWhy == nil, either(sharedWhy == nil, "one build folder for this machine: "+shared, fmt.Sprint(sharedWhy)))
 	say(strings.Contains(readText(cargoConfig()), blockBegin), "compiles outside Gate are refused (gate standin block ~/.cargo)")
+	for _, dir := range agentFolders() {
+		say(hookIn(hookFile(dir)), "writes to a folder a run works in are refused in "+dir+" (gate standin block "+dir+")")
+	}
 	why := diskShort()
 	say(why == "", either(why == "", "disk space is over the floor", why))
 	for _, tool := range [][]string{{"git", "--version"}, {"go", "version"}, {"cargo", "--version"}, {"rustc", "--version"}} {
@@ -621,6 +625,14 @@ func cmdVersion(rest []string) int {
 			eprint(fmt.Sprintf("gate: install-bin: %v", err))
 			return exitFailed
 		}
+		for _, dir := range agentFolders() { // the gate in its own place guards the folders it works in, whatever else is installed
+			if a.one("to", "") == "" {
+				if err := setHook(hookFile(dir), defaultHostBin()); err != nil {
+					eprint(fmt.Sprintf("gate: install-bin: writes to a folder a run works in are not refused: %v", err))
+					return exitFailed
+				}
+			}
+		}
 	}
 	if a.flag["json"] {
 		printJSON(M{"kind": "gate-version", "status": "complete", "version": version, "commit": gateCommit()})
@@ -669,6 +681,8 @@ func cliMain(args []string) int {
 		return cmdDoctor(rest)
 	case "standin":
 		return cmdStandin(rest)
+	case "_hook":
+		return cmdHook(os.Stdin)
 	case "_detached":
 		if len(rest) != 1 {
 			return exitUsage

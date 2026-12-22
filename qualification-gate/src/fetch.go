@@ -360,6 +360,10 @@ func cmdLock(args []string) int {
 		eprint("gate lock: " + err.Error())
 		return exitUsage
 	}
+	if rec := holds(liveRuns("running"), absPath); rec != nil {
+		eprint(heldBy(rec, absPath))
+		return exitUsage
+	}
 	reply, code := execLock(absPath, a.val["workspace"], a.flag["offline"], timeoutS)
 	return emitSubcmd("lock", a, reply, code, printLock)
 }

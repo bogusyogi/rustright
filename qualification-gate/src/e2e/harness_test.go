@@ -211,7 +211,7 @@ func newBox(t *testing.T) *envBox {
 		delete(b.env, clear)
 	}
 	b.env["GATE_HOME"] = b.home
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS != "linux" { // no test reads or changes the settings of the person whose machine this is
 		if b.env["RUSTUP_HOME"] == "" {
 			realHome, err := os.UserHomeDir()
 			if err != nil {
@@ -220,6 +220,7 @@ func newBox(t *testing.T) *envBox {
 			b.env["RUSTUP_HOME"] = filepath.Join(realHome, ".rustup")
 		}
 		b.env["HOME"] = filepath.Join(tmp, "user-home")
+		b.env["USERPROFILE"] = b.env["HOME"]
 		if err := os.MkdirAll(b.env["HOME"], 0o755); err != nil {
 			t.Fatal(err)
 		}
