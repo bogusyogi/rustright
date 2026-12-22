@@ -3,7 +3,6 @@ package e2e_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -115,7 +114,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 	j.write("local.env", "kept out of git\n") // a build sees its folder's ignored files; a copy of the commit had none
 	standardStub(j.write)
 	j.plan(planOf([]map[string]any{check("reads", stepCmd("pass"), "reads", []string{"src"})}, map[string]any{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src"},
-		"build": []string{stepCmd("needs", "local.env") + " && " + j.note("built") + " && " + stepCmd("hold", hold)}}))
+		"build": []string{stepCmd("needs", "local.env") + " && " + j.note("built") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("needs", "local.env")}}))
 	sha := j.commit("committed")
 	older := j.git("rev-parse", "HEAD^{tree}")
 	j.write("src/a.txt", "the files being built\n")
@@ -187,19 +186,16 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		j.say(0, "stored", "--to", "build")
 	})
 
-	j.step("a step that fails after an edit says so, and what comes after a mixed step is not stored either", func(t *testing.T) {
+	j.step("a step that fails after an edit names the files that changed", func(t *testing.T) {
 		_ = j.held(hold)
 		j.write("src/a.txt", "a third set of files\n")
 		building := j.start(j.repo, ask...)
 		j.awaits("built")
-		j.write("src/a.txt", "for a moment only\n")
-		_ = os.Remove(filepath.Join(j.repo, "local.env")) // what `needs` reads is gone for the build after this one
+		j.write("src/a.txt", "half an edit\n")
+		_ = os.Remove(filepath.Join(j.repo, "local.env")) // the test after this build step needs it
 		_ = os.Remove(hold)
-		if code := building.ends(); code != 5 {
-			t.Errorf("the edited build: %d\n%s%s", code, building.out(), building.err())
-		}
-		if said := j.say(1, ask...); strings.Contains(said, "files changed") {
-			t.Errorf("a plain failure is blamed on an edit: %s", said)
+		if code := building.ends(); code != 1 || !strings.Contains(building.out(), "files changed while this ran, which may be why: src/a.txt") {
+			t.Errorf("a failure after an edit: %d\n%s%s", code, building.out(), building.err())
 		}
 		j.write("local.env", "kept out of git\n")
 	})
