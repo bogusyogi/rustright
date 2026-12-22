@@ -86,7 +86,7 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	if steps := ran(stageDir(t, b, leaf), "gate_toy_core"); len(steps) != 0 {
 		t.Fatalf("an edit to app ran gate_toy_core's steps: %v", steps)
 	}
-	if steps := ran(stageDir(t, b, leaf), "app"); len(steps) == 0 {
+	if steps := ran(stageDir(t, b, leaf), "gate_toy_app"); len(steps) == 0 {
 		t.Fatal("an edit to app ran none of app's steps")
 	}
 

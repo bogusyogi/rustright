@@ -538,6 +538,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			remove(cachePath(step.Key))
+			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
 			if capFor(job, ws) < 1 {
 				entry["status"], entry["reason"] = "fail", "over-deadline"
 				entry["tail"] = "the request's time (G16) ran out before this step started"

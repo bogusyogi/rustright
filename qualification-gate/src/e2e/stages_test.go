@@ -430,7 +430,7 @@ func TestStagesBuildReusesWhatAnotherProfileCompiled(t *testing.T) {
 	cargoIn(b, b.repo, "generate-lockfile", "--offline")
 	b.writeConfig(map[string]any{
 		"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "app", "kind": "cargo", "build": []string{"cargo build --release --locked --offline --workspace"}}}})
+		"workspaces": []map[string]any{{"id": "app", "dir": ".", "kind": "cargo", "build": []string{"cargo build --release --locked --offline --workspace"}}}})
 	b.commit("two crates")
 	build := func(profile, want string) {
 		c := exec.Command(b.bin, "build", "--workspace", "app")

@@ -524,7 +524,7 @@ func (f *finder) goWorkspace(ws *outWS, over *wsConf) error {
 	ws.Reads = reads
 	ws.Setup, ws.B, ws.Package = stage(over, "setup", nil), stage(over, "b", nil), stage(over, "package", nil)
 	ws.Build = stage(over, "build", nil)
-	ws.Tests = stage(over, "tests", []any{"go vet ./...", "go test -count=1 ./..."})
+	ws.Tests = stage(over, "tests", []any{"go vet ./...", "go test -count=1 -timeout=55m ./..."})
 	return nil
 }
 

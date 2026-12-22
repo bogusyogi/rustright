@@ -310,13 +310,45 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		held.leave()
 	}
 	build, test := r.buildDoc(selected, results), r.testDoc(selected, results)
+	status := either(build["status"] == "pass" && test["status"] == "pass", "pass", "fail")
+	r.keepEarlier(build, test)
 	_ = writeJSON(resultFile(r.rkey, r.sha, "build"), build)
 	test["build_digest"] = resultDigest(r.rkey, r.sha, "build")
 	_ = writeJSON(resultFile(r.rkey, r.sha, "test"), test)
-	status := either(build["status"] == "pass" && test["status"] == "pass", "pass", "fail")
 	code = either(status == "pass", exitOK, max(code, exitFailed))
 	return code, M{"commit": r.sha, "tree": r.tree, "status": status, "preflight_digest": resultDigest(r.rkey, r.sha, "preflight"),
 		"build_digest": resultDigest(r.rkey, r.sha, "build"), "test_digest": resultDigest(r.rkey, r.sha, "test"), "build": build, "test": test}
+}
+
+// keepEarlier puts into this run's records the workspaces that an earlier build of the same commit made and this one did not name. Each
+// build wrote over the last, so the crates of the first of two builds could not be published (MailRight, 22 December 2026).
+func (r *stageRun) keepEarlier(build, test M) {
+	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.sha, "build")), readJSON(resultFile(r.rkey, r.sha, "test"))
+	if str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree {
+		return
+	}
+	mine := build["workspaces"].(M)
+	earlier, _ := wasBuild["workspaces"].(M)
+	kept := map[string]bool{}
+	for id, space := range earlier {
+		if mine[id] == nil {
+			mine[id], kept[id] = space, true
+			if was, _ := space.(M); str(was, "status") != "pass" {
+				build["status"] = "fail"
+			}
+		}
+	}
+	outcomes, pass := test["outcomes"].([]M), 0
+	for _, row := range objs(wasTest["outcomes"]) {
+		if kept[str(row, "workspace")] {
+			outcomes = append(outcomes, row)
+		}
+	}
+	for _, row := range outcomes {
+		pass += either(str(row, "status") == "pass", 1, 0)
+	}
+	test["outcomes"], test["counts"] = outcomes, M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}
+	test["status"] = either(pass == len(outcomes), "pass", "fail")
 }
 
 func stageStatus(raw string) string { return either(raw == "cached", "pass", raw) }

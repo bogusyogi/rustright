@@ -488,7 +488,7 @@ func TestGoWorkspaces(t *testing.T) {
 	}
 	qa := workspace(t, doc, "qa")
 	if qa["kind"] != "go" || qa["toolchain"] != "go1.25.3" || !slices.Equal(strs(qa["reads"]), []string{"qa"}) ||
-		!slices.Equal(strs(qa["tests"]), []string{"go vet ./...", "go test -count=1 ./..."}) {
+		!slices.Equal(strs(qa["tests"]), []string{"go vet ./...", "go test -count=1 -timeout=55m ./..."}) {
 		t.Errorf("qa = %v", qa)
 	}
 	if workspace(t, doc, "pinned")["toolchain"] != "go1.25.7" {
