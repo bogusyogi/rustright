@@ -66,7 +66,7 @@ func folderDiffers(root, tree string, only ...string) ([]string, error) {
 		}
 	}()
 	args := []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--"}
-	out, err := git(root, append(append(args, only...), ":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**")...)
+	out, err := git(root, append(append(args, only...), notCounted...)...)
 	if <-listed; err != nil || hiddenErr != nil {
 		return nil, either(err != nil, err, hiddenErr)
 	}
@@ -79,15 +79,17 @@ func folderDiffers(root, tree string, only ...string) ([]string, error) {
 		}
 	}
 	// git's status leaves out a file it was told to hide (a sparse checkout, assume-unchanged), though a build finds it missing or edited.
-	for _, row := range strings.Split(hidden, "\x00") {
-		if len(row) > 2 && (row[0] == 'S' || row[0] >= 'a') {
-			found[row[2:]] = true
-		}
+	for _, name := range hiddenIn(hidden) {
+		found[name] = true
 	}
-	// HEAD may be another commit with the same files, as after an amend.
-	if head, err := treeOf(root, at); err != nil {
-		return nil, err
-	} else if head != tree {
+	// The run may be of other files than HEAD's: ones not committed, or a commit made or amended since with the same files.
+	if head, err := treeOf(root, at); err != nil || head != tree {
+		if err != nil || len(found) > 0 {
+			if head, err = diskTree(root); err != nil {
+				return nil, err
+			}
+			clear(found)
+		}
 		out, err := git(root, append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)
 		if err != nil {
 			return nil, err
@@ -122,10 +124,10 @@ func folderProblem(root, sha string) string {
 	} else if len(files) == 0 {
 		return ""
 	}
-	if head, _ := headOf(root); head != sha {
+	if head, _ := headOf(root); head != sha && commitExists(root, sha) {
 		return fmt.Sprintf("folder-moved: %s is at %s, not at %s: check that commit out, or run the gate again for the one that is there", root, short(head), short(sha))
 	}
-	return fmt.Sprintf("folder-changed: %s is not what %s holds: commit, ignore or remove %s, then run the gate again", root, short(sha), someOf(files))
+	return fmt.Sprintf("folder-changed: %s changed in %s after this run was asked for: run the gate again", someOf(files), root)
 }
 
 // folderHold is this run's claim on the checkout it works in: a lock that dies with the process, and beside it what runs.

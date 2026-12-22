@@ -280,8 +280,8 @@ func execute(job M, jobDir string, compiled func()) M {
 	if repo == "" || sha == "" || wsID == "" || to == "" || stageIndex(to) < 1 {
 		return refuse("the job file is incomplete")
 	}
-	if !isDir(repo) || !commitExists(repo, sha) {
-		return refuse("the commit is not in that repository")
+	if _, err := treeOf(repo, sha); !isDir(repo) || err != nil {
+		return refuse("the files asked for are not in that repository")
 	}
 	if !ownsTrees() {
 		return refuse("no-process-ownership: this system gives the gate no Job Object, so nothing could end what a step starts")

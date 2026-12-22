@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,15 +71,13 @@ func runState(code int) string {
 // detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own, --detach included.
 func detachRun(route string, a *parsed, args []string) int {
 	ensureHome()
-	rev := a.one("commit", "HEAD") // one git process for both: starting one takes a second on a busy Windows machine
-	out, err := gitLine(pathArg(a.pos), "rev-parse", "--show-toplevel", "--verify", "--quiet", rev+"^{commit}")
-	top, sha, both := strings.Cut(out, "\n")
-	if err != nil || !both {
-		return refused(a, refusal{fmt.Sprintf("no git repository with a commit %s at %s: %v", rev, pathArg(a.pos), err)})
-	}
-	repo, err := filepath.Abs(filepath.FromSlash(strings.TrimSpace(top)))
+	repo, err := repoFromArgs(a.pos)
 	if err != nil {
-		return refused(a, err)
+		return refused(a, refusal{fmt.Sprintf("not a git repository: %v", err)})
+	}
+	sha, err := filesAsked(repo, a.one("commit", ""))
+	if err != nil {
+		return refused(a, refusal{fmt.Sprintf("no such commit: %v", err)})
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -93,7 +90,7 @@ func detachRun(route string, a *parsed, args []string) int {
 			child = append(child, arg)
 		}
 	}
-	if a.one("commit", "") == "" { // the run is of the commit named now, not of whatever HEAD is when it starts
+	if a.one("commit", "") == "" { // the run is of the files as they are now, not as they are when it starts
 		child = append(child, "--commit", sha)
 	}
 	rec := M{"run_id": id, "pid": 0, "repo": repo, "commit": sha, "route": route, "state": "running", "status": "running",

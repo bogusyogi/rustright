@@ -67,7 +67,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	}
 	var out, errOut bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errOut
-	if quiet(c); !slices.Contains(args, "status") { // status may run a filter of the repository's, which would open a window
+	if quiet(c); !slices.Contains(args, "status") && !slices.Contains(args, "add") { // these may run a filter of the repository's, which would open a window
 		noConsole(c)
 	}
 	err := c.Run()
@@ -133,9 +133,89 @@ func headOf(repo string) (string, error) {
 	return sha, err
 }
 
-// Freeze the requested revision at submission time.
+// diskID names the files a run works on, as they are on disk: HEAD when the folder is as HEAD has it, and else the id git gives those files.
+// Adrian, 22 December 2026: "go back to just building ... on the ... disk"; a commit "means nothing. It lives only in git". Nothing has to be committed.
+func diskID(repo string) (string, error) {
+	head, err := headOf(repo)
+	if err != nil { // no commit yet
+		return diskTree(repo)
+	}
+	tree, err := treeOf(repo, head)
+	if err != nil {
+		return "", err
+	}
+	files, err := folderDiffers(repo, tree)
+	if err != nil || len(files) == 0 {
+		return head, err
+	}
+	return diskTree(repo)
+}
+
+// filesAsked is the id of what a request is about: the revision it names, or the files on disk.
+func filesAsked(repo, rev string) (string, error) {
+	if rev != "" {
+		return resolveRev(repo, rev)
+	}
+	return diskID(repo)
+}
+
+// diskTree is git's id for the files on disk, less the ignored ones. git reads them through an index of the gate's own: the caller's is not touched.
+func diskTree(repo string) (string, error) {
+	own, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "gate-index-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	index := filepath.Join(dir, "index")
+	if known, err := os.ReadFile(filepath.Join(filepath.FromSlash(own), "index")); err == nil { // with it git reads again only what changed
+		if err := os.WriteFile(index, known, 0o644); err != nil {
+			return "", err
+		}
+	}
+	env := map[string]string{"GIT_INDEX_FILE": index}
+	listed, err := gitRun(repo, env, "", "ls-files", "-v", "-z")
+	if err != nil {
+		return "", err
+	}
+	if hidden := hiddenIn(listed); len(hidden) > 0 { // git was told not to look at these; a build does
+		names := strings.Join(hidden, "\x00") + "\x00"
+		for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
+			if _, err := gitRun(repo, env, names, "update-index", flag, "-z", "--stdin"); err != nil {
+				return "", err
+			}
+		}
+	}
+	if _, err := gitRun(repo, env, "", append([]string{"-c", "advice.addEmbeddedRepo=false", "-c", "core.safecrlf=false", "add", "--all", "--", "."}, notCounted...)...); err != nil {
+		return "", fmt.Errorf("could not read the files on disk: %w", err)
+	}
+	tree, err := gitRun(repo, env, "", "write-tree")
+	return strings.TrimSpace(tree), err
+}
+
+// hiddenIn is the files a listing of git's index marks as ones it does not look at (a sparse checkout, assume-unchanged).
+func hiddenIn(listing string) (files []string) {
+	for _, row := range strings.Split(listing, "\x00") {
+		if len(row) > 2 && (row[0] == 'S' || row[0] >= 'a') {
+			files = append(files, row[2:])
+		}
+	}
+	return files
+}
+
+// notCounted is what no step reads and no run answers for: the gate's own staged inputs and Legion's notes.
+var notCounted = []string{":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**"}
+
+// resolveRev is the commit a caller names, or the files of one that diskID named to a run in the background.
 func resolveRev(repo, rev string) (string, error) {
-	return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	sha, err := gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if raw, hexErr := hex.DecodeString(rev); err != nil && hexErr == nil && len(raw) >= 20 {
+		return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
+	}
+	return sha, err
 }
 
 func commonDir(repo string) (string, error) {
@@ -272,4 +352,9 @@ func readCommitFile(repo, sha, path string) (string, bool) {
 func commitExists(repo, sha string) bool {
 	out, err := gitLine(repo, "cat-file", "-t", sha)
 	return err == nil && out == "commit"
+}
+
+// needsCommit is why files not committed cannot be released or sent to CI: both name a commit to others. "" when they are committed.
+func needsCommit(repo, sha, what string) string {
+	return either(commitExists(repo, sha), "", what+" is of a commit, and these files are not committed: commit them first")
 }

@@ -398,7 +398,7 @@ func cmdDoctor(args []string) int {
 			eprint("gate doctor: " + err.Error())
 			return exitUsage
 		}
-		sha, _ := headOf(repo)
+		sha, _ := diskID(repo)
 		cfg, source, err := resolveConfig(repo, sha)
 		say(err == nil, fmt.Sprintf("%s at %s: step list from %s%s", repo, short(sha), source, either(err == nil, "", ": "+fmt.Sprint(err))))
 		if err == nil {
@@ -422,7 +422,7 @@ func cmdStored(args []string) int {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
 	}
-	sha, err := resolveRev(repo, a.one("commit", "HEAD"))
+	sha, err := filesAsked(repo, a.one("commit", ""))
 	if err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -439,15 +439,15 @@ func cmdStored(args []string) int {
 	}
 	tree, _ := treeOf(repo, sha)
 	named := a.val["workspace"] // what is asked about, else what this commit's preflight was asked for
-	if doc := readJSON(resultFile(rkey, sha, "preflight")); len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
+	if doc := readJSON(resultFile(rkey, tree, "preflight")); len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
 		named = strs(doc["named"])
 	}
 	classA := either(classAPassed(repo, sha, cfg, named), "pass", "none")
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, sha, "preflight"),
-		"build_digest": resultDigest(rkey, sha, "build"), "test_digest": resultDigest(rkey, sha, "test"), "tests_status": "not-required"},
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, tree, "preflight"),
+		"build_digest": resultDigest(rkey, tree, "build"), "test_digest": resultDigest(rkey, tree, "test"), "tests_status": "not-required"},
 		either(classA == "pass", exitOK, exitFailed)
-	build := readJSON(resultFile(rkey, sha, "build"))
-	out["build_status"] = storedBuildStatus(build, sha, tree, "")
+	build := readJSON(resultFile(rkey, tree, "build"))
+	out["build_status"] = storedBuildStatus(build, tree, "")
 	spaces, required, legacy := M{}, map[string]bool{}, "pass"
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
@@ -479,11 +479,11 @@ func cmdStored(args []string) int {
 				missing, code = append(missing, step.Name), exitFailed
 			}
 		}
-		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, sha, tree, ws.ID)}
+		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			out["tests_status"] = testsStatus(rkey, sha, tree, required)
+			out["tests_status"] = testsStatus(rkey, tree, required)
 			code = either(out["tests_status"] != "pass", exitUsage, code)
 		} else { // no record: the cache's word on each test, and the exit codes this verb always had
 			out["tests_status"] = legacy
@@ -499,21 +499,21 @@ func cmdStored(args []string) int {
 }
 
 // storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
-func storedBuildStatus(doc M, sha, tree, workspace string) string {
+func storedBuildStatus(doc M, tree, workspace string) string {
 	if workspace != "" {
 		spaces, _ := doc["workspaces"].(M)
 		space, _ := spaces[workspace].(M)
-		doc = M{"commit": doc["commit"], "tree": doc["tree"], "status": space["status"]}
+		doc = M{"tree": doc["tree"], "status": space["status"]}
 	}
 	status := str(doc, "status")
-	return either(str(doc, "commit") == sha && str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
+	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
 // testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
 // build.json beside it. A test that failed, is pending or cancelled, or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
-func testsStatus(rkey, sha, tree string, required map[string]bool) string {
-	doc := readJSON(resultFile(rkey, sha, "test"))
-	if str(doc, "commit") != sha || str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, sha, "build") {
+func testsStatus(rkey, tree string, required map[string]bool) string {
+	doc := readJSON(resultFile(rkey, tree, "test"))
+	if str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, tree, "build") {
 		return "missing"
 	}
 	status := "pass"
@@ -543,10 +543,7 @@ func inspectSteps(a *parsed) int {
 		eprint(fmt.Sprintf("not a git repository: %v", err))
 		return exitUsage
 	}
-	sha, err := headOf(repo)
-	if rev := a.one("commit", ""); err == nil && rev != "" {
-		sha, err = resolveRev(repo, rev)
-	}
+	sha, err := filesAsked(repo, a.one("commit", ""))
 	if err != nil {
 		eprint(fmt.Sprintf("no such commit: %v", err))
 		return exitUsage

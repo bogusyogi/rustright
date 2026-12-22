@@ -42,10 +42,10 @@ func stageKey(t *testing.T, b *envBox) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// stageDir is where a commit's stage results are, by the key Legion derives.
+// stageDir is where the stage results of a commit's files are, by the key Legion derives.
 func stageDir(t *testing.T, b *envBox, sha string) string {
 	t.Helper()
-	return filepath.Join(b.home, "results", stageKey(t, b), sha)
+	return filepath.Join(b.home, "results", stageKey(t, b), b.git("rev-parse", sha+"^{tree}"))
 }
 
 func readResult(t *testing.T, dir, name string) map[string]any {

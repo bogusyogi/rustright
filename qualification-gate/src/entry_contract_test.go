@@ -226,14 +226,14 @@ func TestGoFetchDownloadsIntoTheModuleCacheBuildReads(t *testing.T) {
 func TestStoredBuildStatusTellsFailedFromNeverRun(t *testing.T) {
 	doc := M{"commit": "abc", "tree": "t1", "status": "fail", "workspaces": M{"app": M{"status": "fail"}, "lib": M{"status": "pass"}}}
 	for _, tc := range []struct {
-		doc                 M
-		sha, tree, ws, want string
+		doc            M
+		tree, ws, want string
 	}{
-		{doc, "abc", "t1", "", "fail"}, {doc, "abc", "t1", "app", "fail"}, {doc, "abc", "t1", "lib", "pass"},
-		{doc, "abc", "t1", "other", "missing"}, {doc, "abc", "t2", "app", "missing"}, {doc, "def", "t1", "", "missing"}, {nil, "abc", "t1", "", "missing"},
+		{doc, "t1", "", "fail"}, {doc, "t1", "app", "fail"}, {doc, "t1", "lib", "pass"},
+		{doc, "t1", "other", "missing"}, {doc, "t2", "app", "missing"}, {nil, "t1", "", "missing"},
 	} {
-		if got := storedBuildStatus(tc.doc, tc.sha, tc.tree, tc.ws); got != tc.want {
-			t.Errorf("%s %s %q: %s, want %s", tc.sha, tc.tree, tc.ws, got, tc.want)
+		if got := storedBuildStatus(tc.doc, tc.tree, tc.ws); got != tc.want {
+			t.Errorf("%s %q: %s, want %s", tc.tree, tc.ws, got, tc.want)
 		}
 	}
 }

@@ -65,7 +65,7 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
-	sha, err := resolveRev(repo, either(rev != "", rev, "HEAD"))
+	sha, err := filesAsked(repo, rev)
 	if err != nil {
 		return M{"status": "error", "error": "no such commit: " + err.Error()}, exitUsage
 	}
@@ -127,7 +127,7 @@ func manifestsEdited(repo, sha string) string {
 	if err != nil {
 		return err.Error()
 	} else if len(files) > 0 {
-		return "folder-changed: " + someOf(files) + " not as " + short(sha) + " has them: commit first"
+		return "folder-changed: " + someOf(files) + " not as " + short(sha) + " has them"
 	}
 	return ""
 }
@@ -370,9 +370,9 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
-	sha, err := headOf(repo)
+	sha, err := diskID(repo)
 	if err != nil {
-		return M{"status": "error", "error": "cannot read HEAD: " + err.Error()}, exitUsage
+		return M{"status": "error", "error": "cannot read the files: " + err.Error()}, exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)
 	rkey, kerr := repoKey(repo)

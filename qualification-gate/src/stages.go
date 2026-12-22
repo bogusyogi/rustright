@@ -1,5 +1,5 @@
 // The 0.6.1 stages, run in this process with no service: Stage 1 `gate preflight`. Each stage leaves one atomic
-// result file under <GATE_HOME>/results/<repo_key>/<commit>/, and the next stage reads the one before it.
+// result file under <GATE_HOME>/results/<repo_key>/<tree>/, and the next stage reads the one before it.
 package main
 
 import (
@@ -17,12 +17,12 @@ import (
 	"time"
 )
 
-// resultFile is where a stage leaves its answer for a commit.
-func resultFile(rkey, sha, name string) string { return p("results", rkey, sha, name+".json") }
+// resultFile is where a stage leaves its answer for a set of files, by the id git gives them (their tree): committed later, they keep it.
+func resultFile(rkey, tree, name string) string { return p("results", rkey, tree, name+".json") }
 
 // resultDigest is the digest of a stage's result file, the next stage's proof of what it stands on ("" when there is none).
-func resultDigest(rkey, sha, name string) string {
-	raw, err := os.ReadFile(resultFile(rkey, sha, name))
+func resultDigest(rkey, tree, name string) string {
+	raw, err := os.ReadFile(resultFile(rkey, tree, name))
 	return either(err == nil, sha256Hex(raw), "")
 }
 
@@ -47,10 +47,7 @@ func openRun(a *parsed) (*stageRun, error) {
 	if err != nil {
 		return nil, refusal{fmt.Sprintf("not a git repository: %v", err)}
 	}
-	sha, err := headOf(repo)
-	if rev := a.one("commit", ""); err == nil && rev != "" {
-		sha, err = resolveRev(repo, rev)
-	}
+	sha, err := filesAsked(repo, a.one("commit", ""))
 	if err != nil {
 		return nil, refusal{fmt.Sprintf("no such commit: %v", err)}
 	}
@@ -72,8 +69,8 @@ func openRun(a *parsed) (*stageRun, error) {
 
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
 func (r *stageRun) preflightPassed() bool {
-	doc := readJSON(resultFile(r.rkey, r.sha, "preflight"))
-	return str(doc, "status") == "pass" && str(doc, "commit") == r.sha && str(doc, "tree") == r.tree &&
+	doc := readJSON(resultFile(r.rkey, r.tree, "preflight"))
+	return str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
 		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named)
 }
 
@@ -100,7 +97,7 @@ func (r *stageRun) runPreflight() error {
 		return refusal{"could not fingerprint the machine: " + err.Error()}
 	}
 	logDir := p("logs", "checks", r.rkey, r.sha[:12])
-	if before := readJSON(resultFile(r.rkey, r.sha, "preflight")); str(before, "tree") == r.tree { // what this commit was already asked for stays asked
+	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "tree") == r.tree { // what this commit was already asked for stays asked
 		for _, id := range strs(before["named"]) {
 			if !slices.Contains(r.named, id) && r.cfg.workspace(id) != nil {
 				r.named = append(r.named, id)
@@ -127,11 +124,11 @@ func (r *stageRun) runPreflight() error {
 	r.preflight = M{"schema": "rustright.preflight/1", "commit": r.sha, "tree": r.tree, "named": append([]string{}, r.named...), "status": either(pass == len(checks), "pass", "fail"),
 		"checks": checks, "counts": M{"pass": pass, "fail": len(checks) - pass, "total": len(checks)}}
 	r.hostFault = noTool > 0 && noTool == len(checks)-pass
-	if err := writeJSON(resultFile(r.rkey, r.sha, "snapshot"), M{"schema": "rustright.snapshot/1", "repo": r.repo, "repo_key": r.rkey,
+	if err := writeJSON(resultFile(r.rkey, r.tree, "snapshot"), M{"schema": "rustright.snapshot/1", "repo": r.repo, "repo_key": r.rkey,
 		"commit": r.sha, "tree": r.tree, "steps_from": either(r.source == "commit: native-manifests", "native", strings.TrimPrefix(r.source, "commit: ")), "recorded_at": time.Now().UTC().Format(time.RFC3339)}); err != nil {
 		return refusal{"could not write snapshot.json: " + err.Error()}
 	}
-	if err := writeJSON(resultFile(r.rkey, r.sha, "preflight"), r.preflight); err != nil {
+	if err := writeJSON(resultFile(r.rkey, r.tree, "preflight"), r.preflight); err != nil {
 		return refusal{"could not write preflight.json: " + err.Error()}
 	}
 	return nil
@@ -243,6 +240,9 @@ func cmdBuild(args []string) int {
 	if main := mainFolder(run.repo); main != "" {
 		return refused(a, buildsInOnePlace(run.repo, main))
 	}
+	if why := needsCommit(run.repo, run.sha, "a package"); why != "" && a.one("to", "build") == "package" {
+		return refused(a, refusal{why})
+	}
 	holdFolder("build", run.repo, run.sha)
 	defer func() { held.leave() }()
 	selected, err := run.selected(a.val["workspace"], false)
@@ -280,10 +280,10 @@ func cmdBuild(args []string) int {
 // notStoredBeside is the commit's other workspaces that no build of it has passed. A release asks for every one, which was
 // found out only at signing, after a 20 minute build (HeardRight, 22 December 2026).
 func (r *stageRun) notStoredBeside(selected []*Workspace) (rest []string) {
-	build := readJSON(resultFile(r.rkey, r.sha, "build"))
+	build := readJSON(resultFile(r.rkey, r.tree, "build"))
 	for i := range r.cfg.Workspaces {
 		ws := &r.cfg.Workspaces[i]
-		if !slices.Contains(selected, ws) && storedBuildStatus(build, r.sha, r.tree, ws.ID) != "pass" {
+		if !slices.Contains(selected, ws) && storedBuildStatus(build, r.tree, ws.ID) != "pass" {
 			rest = append(rest, ws.ID)
 		}
 	}
@@ -392,9 +392,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	build, test := r.buildDoc(selected, results), r.testDoc(selected, results)
 	status := either(build["status"] == "pass" && test["status"] == "pass", "pass", "fail")
 	r.keepEarlier(build, test)
-	err := writeJSON(resultFile(r.rkey, r.sha, "build"), build)
-	test["build_digest"] = resultDigest(r.rkey, r.sha, "build")
-	if err2 := writeJSON(resultFile(r.rkey, r.sha, "test"), test); err == nil {
+	err := writeJSON(resultFile(r.rkey, r.tree, "build"), build)
+	test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
+	if err2 := writeJSON(resultFile(r.rkey, r.tree, "test"), test); err == nil {
 		err = err2
 	}
 	code = either(status == "pass", exitOK, max(code, exitFailed))
@@ -412,8 +412,8 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if machine != "" {
 		tellAdrian(flagsOf(M{"repo": r.repo, "commit": r.sha, "machine_fault": machine})[0])
 	}
-	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "preflight_digest": resultDigest(r.rkey, r.sha, "preflight"),
-		"build_digest": resultDigest(r.rkey, r.sha, "build"), "test_digest": resultDigest(r.rkey, r.sha, "test"), "build": build, "test": test}
+	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
+		"build_digest": resultDigest(r.rkey, r.tree, "build"), "test_digest": resultDigest(r.rkey, r.tree, "test"), "build": build, "test": test}
 }
 
 // flagsOf is what Adrian is told of a build. His limits, 22 December 2026: 10 minutes of work, 30 of waiting in line. The wait is no
@@ -474,7 +474,7 @@ func tellAdrian(flag string) {
 // keepEarlier puts into this run's records the workspaces that an earlier build of the same commit made and this one did not name. Each
 // build wrote over the last, so the crates of the first of two builds could not be published (MailRight, 22 December 2026).
 func (r *stageRun) keepEarlier(build, test M) {
-	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.sha, "build")), readJSON(resultFile(r.rkey, r.sha, "test"))
+	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.tree, "build")), readJSON(resultFile(r.rkey, r.tree, "test"))
 	if str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree {
 		return
 	}
@@ -530,7 +530,7 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 		}
 		spaces[ws.ID], all = space, all && ok
 	}
-	return M{"schema": "rustright.build/1", "commit": r.sha, "tree": r.tree, "preflight_digest": resultDigest(r.rkey, r.sha, "preflight"),
+	return M{"schema": "rustright.build/1", "commit": r.sha, "tree": r.tree, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
 		"status": either(all, "pass", "fail"), "workspaces": spaces}
 }
 
@@ -606,7 +606,7 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	if why := ciStartable(run.repo, run.sha); why != "" {
+	if why := either(needsCommit(run.repo, run.sha, "CI") != "", needsCommit(run.repo, run.sha, "CI"), ciStartable(run.repo, run.sha)); why != "" {
 		return refused(a, refusal{why})
 	}
 	slug, why := remoteSource(run.repo, run.sha)
@@ -627,7 +627,7 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.sha, "preflight")}
+	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.tree, "preflight")}
 	if route == "ci" {
 		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
 		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
@@ -705,7 +705,7 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 				conclusion := either(len(f) > 2, f[2], "")
 				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
 					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": conclusion}
-				if err := writeJSON(resultFile(r.rkey, r.sha, "ci"), ci); err != nil {
+				if err := writeJSON(resultFile(r.rkey, r.tree, "ci"), ci); err != nil {
 					return stop("could not write ci.json: %v", err)
 				}
 				return ciExit(conclusion), ci

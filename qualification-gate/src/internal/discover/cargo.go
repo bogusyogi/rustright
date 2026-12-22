@@ -181,7 +181,7 @@ func (f *finder) releaseChecks() (checks []outCheck) {
 			continue
 		}
 		for _, sys := range rightKitSystems {
-			checks = append(checks, outCheck{ID: "release-" + cargoID(at), Dir: dirOf(at), Systems: []string{sys[1]}, ReadsCommit: true,
+			checks = append(checks, outCheck{ID: "release-" + cargoID(at), Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
 				Cmd: "pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + sys[0]})
 		}
 	}
