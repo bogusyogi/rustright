@@ -537,7 +537,8 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 			}
 		}
 	}
-	build := []string{"build", "--workspace", "ws", "--json"}
+	both := []string{"build", "--workspace", "ws", "--workspace", "more"}
+	build := append(slices.Clone(both), "--json")
 	repoB, repoC := another("B"), another("C")
 	first := start(b.repo, build...)
 	waitFor("A-build")
@@ -572,7 +573,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 			t.Errorf("a preflight beside a build: %v", err)
 		}
 	}
-	second := start(repoB, "build", "--workspace", "ws", "--workspace", "more", "--json")
+	second := start(repoB, build...)
 	waiting(1)
 	if code, doc := gateJSON(t, b, "status", "--folder", repoB, "--json"); code != 0 || len(doc["running"].([]any)) != 0 {
 		t.Fatalf("a build that waits in line holds its folder: %d %v", code, doc)
@@ -593,8 +594,8 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		t.Fatalf("no build is recorded for %s in %v", dir, asked)
 		return ""
 	}
-	for dir, asked := range map[string][]string{b.repo: {"build", "--workspace", "ws"}, repoB: {"build", "--workspace", "ws", "--workspace", "more"}} {
-		again := exec.Command(b.bin, asked...)
+	for _, dir := range []string{b.repo, repoB} {
+		again := exec.Command(b.bin, both...)
 		again.Dir, again.Env = dir, b.envList()
 		out, _ := again.CombinedOutput()
 		if again.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "same-build") || !strings.Contains(string(out), "gate cancel "+runOf(dir)) {
@@ -619,7 +620,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	}
 	_ = os.Remove(holdBuild) // A's compile ends, and the lane is given back before its tests
 	waitFor("A-test")
-	waitFor("D-more")
+	waitFor("D-build")
 	var turns []string
 	for _, ev := range b.ledgerEvents("") {
 		if label, _ := ev["label"].(string); strings.HasSuffix(label, "-build") || strings.HasSuffix(label, "-more") {
@@ -627,7 +628,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		}
 	}
 	// L288 L299: all parts of a build compile in its one turn, and no other build comes between them, also while its tests run.
-	if !slices.Equal(turns, []string{"A-build", "A-more", "B-build", "B-more", "C-build", "C-more", "D-build", "D-more"}) {
+	if !slices.Equal(turns, []string{"A-more", "A-build", "B-more", "B-build", "C-more", "C-build", "D-more", "D-build"}) {
 		t.Fatalf("the builds did not take the lane whole and in the order they came: %v", turns)
 	}
 	if _, err := os.Stat(holdTests); err != nil {
