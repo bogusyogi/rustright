@@ -39,13 +39,20 @@ func (r *run) out() string { r.guard.Lock(); defer r.guard.Unlock(); return r.st
 func (r *run) err() string { r.guard.Lock(); defer r.guard.Unlock(); return r.stderr.String() }
 
 func (b *envBox) start(dir string, args ...string) *run {
-	return b.startWith(b.envList(), dir, args...)
+	return b.startWith(b.envList(), nil, dir, args...)
 }
 
-func (b *envBox) startWith(env []string, dir string, args ...string) *run {
+func (b *envBox) startReading(in *os.File, dir string, args ...string) *run {
+	return b.startWith(b.envList(), in, dir, args...)
+}
+
+func (b *envBox) startWith(env []string, in *os.File, dir string, args ...string) *run {
 	b.t.Helper()
 	r := &run{t: b.t, cmd: exec.Command(b.bin, args...), ended: make(chan struct{})}
 	r.cmd.Dir, r.cmd.Env, r.cmd.Stdout, r.cmd.Stderr = dir, env, into{r, &r.stdout}, into{r, &r.stderr}
+	if in != nil {
+		r.cmd.Stdin = in
+	}
 	if err := r.cmd.Start(); err != nil {
 		b.t.Fatal(err)
 	}
