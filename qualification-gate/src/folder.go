@@ -1,6 +1,6 @@
-// The folder a run works in: the caller's own checkout, as it is on disk. Nothing is copied. A run needs the folder to hold
-// exactly its commit; while the run works there it holds the folder, and Legion's hook refuses edits to a held folder. What
-// slips past the hook is found by comparing the folder with the commit after every step, and then no pass is stored.
+// The folder a run works in: the caller's own checkout, as it is on disk, committed or not. Nothing is copied. The run is named by
+// the files it found; while it works there it holds the folder, and Legion's hook refuses edits to a held folder. What slips past
+// the hook is found by comparing the folder with those files after every step, and then no pass is stored.
 package main
 
 import (
