@@ -379,11 +379,11 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		next func() (M, bool)
 		done M
 	}
-	parts, fresh := make([]part, len(selected)), r.tries < 3
+	parts := make([]part, len(selected))
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "deadline": deadline}
+			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
@@ -392,7 +392,6 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		defer stop()
 		parts[i] = part{job: job, next: next}
 		if ws.Kind != "node" && ws.Kind != "go" {
-			job["fresh"], fresh = fresh, false
 			parts[i].done, _ = next()
 			deadline, _ = num(job, "deadline") // with the time it waited in line
 			if str(parts[i].done, "status") == "moved" {
@@ -405,9 +404,6 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	for i, ws := range selected {
 		part := parts[i]
 		part.job["deadline"] = deadline
-		if part.done == nil && fresh {
-			part.job["fresh"], fresh = true, false
-		}
 		for ok := true; part.done == nil && ok; {
 			part.done, ok = part.next()
 		}

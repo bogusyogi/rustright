@@ -156,7 +156,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		}
 	})
 
-	j.step("an edit under a build does not stop it: it ends, names the files, stores no pass and leaves the edit alone", func(t *testing.T) {
+	j.step("an edit does not stop a build: it ends and names the files and stores no pass", func(t *testing.T) {
 		_ = j.held(hold)
 		j.write("src/a.txt", "more files to build\n")
 		tree := j.ask(0, "preflight", "--workspace", "ws")["tree"].(string)

@@ -307,7 +307,7 @@ func cmdWait(args []string) int {
 	ensureHome()
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	pending := append([]string{}, a.pos...)
-	worst := exitOK
+	worst, changed := exitOK, false
 	for len(pending) > 0 && time.Now().Before(deadline) {
 		var still []string
 		for _, id := range pending {
@@ -321,7 +321,8 @@ func cmdWait(args []string) int {
 			default:
 				printRunStatus(rec)
 				code, _ := num(rec, "exit_code")
-				worst = max(worst, int(code))
+				changed = changed || int(code) == exitChanged
+				worst = max(worst, either(int(code) == exitChanged, exitOK, int(code)))
 			}
 		}
 		if pending = still; len(pending) > 0 {
@@ -332,7 +333,7 @@ func cmdWait(args []string) int {
 		eprint("still waiting on: " + strings.Join(pending, " "))
 		return exitTimeout
 	}
-	return worst
+	return either(worst == exitOK && changed, exitChanged, worst)
 }
 
 // cmdCancel is `gate cancel <run_id>`: the only way a running step ends before its cap, and only when asked for by name.

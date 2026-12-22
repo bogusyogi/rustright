@@ -385,7 +385,7 @@ func execute(job M, jobDir string, compiled func()) M {
 	}
 	// Before anything is compiled, files that changed since the checks are checked and built as they are now, in the same place in line.
 	moved := func() M {
-		if job["fresh"] == true && folderProblem(repo, sha) != "" {
+		if job["may_move"] == true && !held.compiled && folderProblem(repo, sha) != "" {
 			return M{"status": "moved"}
 		}
 		return nil
