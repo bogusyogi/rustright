@@ -266,14 +266,17 @@ func normalizeTo(to string) (string, bool) {
 }
 
 // cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now; with --folder PATH, what works in the
-// checkout that path is in.
+// checkout that path is in, and what waits in line to.
 func cmdStatus(args []string) int {
 	a, err := parseArgs(args, []string{"folder"}, []string{"json"})
 	if err == nil && len(a.pos) == 0 && a.one("folder", "") != "" {
-		runs := runsIn(a.one("folder", ""))
-		a.show(M{"running": runs}, func(M) {
-			for _, run := range runs {
-				fmt.Printf("%s of %s is running in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), str(run, "folder"), str(run, "run_id"))
+		runs, waiting := runsIn(a.one("folder", ""))
+		a.show(M{"running": runs, "waiting": waiting}, func(M) {
+			for n, run := range append(runs, waiting...) {
+				fmt.Printf("%s of %s %s in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), either(n < len(runs), "is running", "waits in line"), str(run, "folder"), str(run, "run_id"))
+			}
+			if len(runs)+len(waiting) == 0 {
+				fmt.Println("nothing runs or waits in " + a.one("folder", ""))
 			}
 		})
 		return exitOK
