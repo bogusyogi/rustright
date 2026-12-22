@@ -250,8 +250,11 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		b.plan(cfg(label, hold, tests))
 		return b
 	}
-	first := cfg("A", holdBuild, holdTests)
-	delete(first["workspaces"].([]map[string]any)[0], "timeout_s") // the one that is held
+	noLimit := func(plan map[string]any) map[string]any { // for a build that is held: a slow machine takes longer than the limit to come to its end
+		delete(plan["workspaces"].([]map[string]any)[0], "timeout_s")
+		return plan
+	}
+	first := noLimit(cfg("A", holdBuild, holdTests))
 	j.write("src.txt", "A\n")
 	standardStub(j.write)
 	j.plan(first)
@@ -403,9 +406,9 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		b, c, d := others["B"], others["C"], others["D"]
 		holdB, holdC := j.held(filepath.Join(j.tmp, "hold-b")), j.held(filepath.Join(j.tmp, "hold-c")) // never removed here: only the end of its build frees the line
 		b.write("src.txt", "again\n")
-		b.plan(cfg("B2", holdB, noHold))
+		b.plan(noLimit(cfg("B2", holdB, noHold)))
 		c.write("src.txt", "again\n")
-		c.plan(cfg("C2", holdC, noHold))
+		c.plan(noLimit(cfg("C2", holdC, noHold)))
 		d.write("src.txt", "again\n")
 		d.plan(cfg("D2", noHold, noHold))
 		cancelled := begin("B", b)
