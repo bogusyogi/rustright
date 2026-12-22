@@ -230,8 +230,8 @@ func TestScopeSize(t *testing.T) {
 	// a run is of the files on disk, committed or not, and is filed under their fingerprint (9700).
 	// The block on writes (10150) went the same day: a build is let finish when files change under it, and is checked and built as the files are now when
 	// they change before it compiles, docs/adr/0001 (9790).
-	// "lint should be in preflight": the gate finds and runs every lint itself, and crates of one folder share one preparation (9850).
-	const limit = 9850
+	// "lint should be in preflight": the gate finds and runs every lint itself, and crates of one folder share one preparation (9860).
+	const limit = 9860
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

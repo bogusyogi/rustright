@@ -528,18 +528,19 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.write(".gitignore", "node_modules/\n")
 		j.write("app/notes.txt", "x\n")
 		j.plan(planOf(nil, map[string]any{"id": "ws", "dir": "app", "kind": "node", "reads": []string{"app"}, "b": []string{j.note("built")}}))
-		row := func(code int, args ...string) any {
+		lint := func(code int) string {
 			t.Helper()
-			return checkRows(j.ask(code, args...))["lint-root"]["status"]
+			row := checkRows(j.ask(code, "preflight", "--workspace", "ws"))["lint-root"]
+			return fmt.Sprint(row["status"], " ", row["cached"])
 		}
-		if got := row(1, "preflight", "--workspace", "ws"); got != "fail" {
+		if got := lint(1); got != "fail false" {
 			t.Errorf("the lint error: %v", got)
 		}
 		if j.ask(1, "build", "--workspace", "ws"); j.noted() != "" {
 			t.Errorf("a build began with a lint error: %s", j.noted())
 		}
 		j.write("page.js", "// clean\n")
-		if got := []any{row(0, "preflight", "--workspace", "ws"), row(0, "preflight", "--workspace", "ws")}; got[0] != "pass" || got[1] != "cached" {
+		if got := lint(0) + ", " + lint(0); got != "pass false, pass true" {
 			t.Errorf("the lint of clean files, twice: %v", got)
 		}
 	})
