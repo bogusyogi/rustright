@@ -356,7 +356,7 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 			t.Errorf("%s was passed on", name)
 		}
 	}
-	if env["PATH"] == "" && env["Path"] == "" {
+	if env["PATH"] == "" || env["Path"] != "" { // two spellings reach a Windows step in random order
 		t.Error("PATH was dropped")
 	}
 	if env = stepEnv([]string{"gate_test_other"}); env["GATE_TEST_OTHER"] != "not declared" {

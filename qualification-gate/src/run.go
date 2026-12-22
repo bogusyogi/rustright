@@ -56,7 +56,7 @@ func stepEnv(declared []string) Env {
 		if !ok || name == "" || ownEnv[upper] || !(machineEnv[upper] || keep[upper]) {
 			continue
 		}
-		env[name] = value
+		env[either(upper == "PATH", upper, name)] = value // Windows spells it Path; every later use says PATH
 	}
 	// No step downloads a toolchain: the gate installs what a commit pins, once, before any step (installPinned).
 	if !keep["RUSTUP_AUTO_INSTALL"] {
