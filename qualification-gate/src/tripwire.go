@@ -1,5 +1,5 @@
 // Stage 1 compiles nothing. A check row, a fingerprint or a setup step that reaches rustc or rustdoc through Cargo finds this program there: RUSTC_WRAPPER and RUSTDOC name it, and GATE_TRIPWIRE is
-// set only in Stage 1. A version or capability question is answered by the real tool; anything that compiles is refused. Stage 2 sets an empty RUSTC_WRAPPER and no RUSTDOC.
+// set only in Stage 1 and in test steps. A version or capability question is answered by the real tool; anything that compiles is refused. Stage 2 sets an empty RUSTC_WRAPPER and no RUSTDOC.
 package main
 
 import (
@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -23,7 +24,10 @@ func tripwireCalled(args []string) bool {
 	if len(args) > 0 {
 		tool = strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
 	}
-	return os.Getenv("GATE_TRIPWIRE") != "" && (tool == "rustc" || tool == "rustdoc" || strings.HasPrefix(tool, "-") || strings.HasPrefix(tool, "@"))
+	if tool == "rustc" || tool == "clippy-driver" { // Cargo's own config names Gate as the wrapper: a compile outside Gate
+		return true
+	}
+	return os.Getenv("GATE_TRIPWIRE") != "" && (tool == "rustdoc" || strings.HasPrefix(tool, "-") || strings.HasPrefix(tool, "@"))
 }
 
 func tripwireMain(args []string) int {
@@ -42,6 +46,15 @@ func tripwireMain(args []string) int {
 			probe = probe || value != "link-args" && value != "native-static-libs"
 			crate = either(value == "link-args" || value == "native-static-libs", "link", crate)
 		}
+	}
+	if os.Getenv("GATE_TRIPWIRE") == "" && (!probe || crate != "" && crate != "___") {
+		folder, _ := sharedRoot()
+		fmt.Fprintln(os.Stderr, "gate: Rust is compiled only by `gate build` on this machine, in its one build folder "+folder+". This compile (crate "+crate+") was started outside Gate and is refused.")
+		return 1
+	}
+	if os.Getenv("GATE_TRIPWIRE") == "test" && (!probe || crate != "" && crate != "___") {
+		fmt.Fprintln(os.Stderr, "gate: a test step compiles no Rust (crate "+crate+"), because tests run while another repository compiles. Its build step must build it, with the same flags and settings (cargo test --no-run); Cargo's `Dirty` line above says what differs.")
+		return 1
 	}
 	if !probe || crate != "" && crate != "___" {
 		fmt.Fprintln(os.Stderr, "gate: preflight compiles no Rust (crate "+crate+"): a check or setup step must not build. Move the command to a workspace's 'b' or 'build' step.")
@@ -88,7 +101,8 @@ func realTool(name string) string {
 	return ""
 }
 
-// An earlier gate put this block in Cargo's config to refuse every compile outside the gate. `gate standin unblock` takes it out.
+// This block in Cargo's config makes Gate the compiler's wrapper, which refuses every compile Gate did not start: one build folder on the
+// machine, and anything outside it fails (Adrian, 22 December 2026). Gate's own steps set an empty RUSTC_WRAPPER, which goes before it.
 const (
 	blockBegin = "# simple-gate: begin (added by `gate standin block`)"
 	blockEnd   = "# simple-gate: end"
@@ -117,8 +131,28 @@ func cmdStandin(args []string) int {
 	config := cargoConfig()
 	text := readText(config)
 	switch {
+	case len(args) > 1 && args[0] == "block": // each folder is one Cargo reads its config from: a home's .cargo, or a disk's
+		self, err := os.Executable()
+		if self, err = filepath.EvalSymlinks(self); err != nil {
+			eprint(err.Error())
+			return exitUsage
+		}
+		for _, dir := range args[1:] {
+			config := filepath.Join(dir, "config.toml")
+			rest := strings.TrimSpace(blockRe.ReplaceAllString(readText(config), ""))
+			if regexp.MustCompile(`(?m)^\s*(\[build\]|build\.)`).MatchString(rest) {
+				eprint(config + " has a [build] table of its own: take it out, and run this again")
+				return exitUsage
+			}
+			block := blockBegin + "\n[build]\nrustc-wrapper = " + strconv.Quote(filepath.ToSlash(self)) + "\n" + blockEnd + "\n"
+			if err := writeBytes(config, []byte(either(rest == "", "", rest+"\n\n")+block)); err != nil {
+				eprint(err.Error())
+				return exitUsage
+			}
+			fmt.Println("compiles outside Gate are refused through " + config)
+		}
 	case len(args) == 1 && args[0] == "status":
-		fmt.Printf("Cargo config: %s\nthe gate's old block in it: %s\n", config, either(strings.Contains(text, blockBegin), "present (gate standin unblock)", "none"))
+		fmt.Printf("Cargo config: %s\nthe gate's block in it: %s\n", config, either(strings.Contains(text, blockBegin), "present", "none"))
 	case len(args) == 1 && args[0] == "unblock":
 		if updated := blockRe.ReplaceAllString(text, ""); updated != text {
 			if err := writeBytes(config, []byte(either(strings.TrimSpace(updated) != "", strings.TrimRight(updated, " \t\r\n")+"\n", ""))); err != nil {
@@ -130,7 +164,7 @@ func cmdStandin(args []string) int {
 			fmt.Println("no gate block in " + config)
 		}
 	default:
-		eprint("usage: gate standin unblock|status")
+		eprint("usage: gate standin block FOLDER...|unblock|status")
 		return exitUsage
 	}
 	return exitOK

@@ -2,11 +2,16 @@ package e2e_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -24,7 +29,18 @@ var (
 	exeExt      string
 )
 
+// hangGuard ends a wait for something that must happen however busy the machine is. It is not a speed limit.
+const hangGuard = 30 * time.Minute // a real build of an app may be in front
+
 func TestMain(m *testing.M) {
+	// A test that compiles Rust stands in the machine's one line. All of them stand there at once, and the others go on meanwhile: nine at a time,
+	// each round waited for whole builds of the apps, and nothing else ran.
+	flag.Parse()
+	if parallel := flag.Lookup("test.parallel"); os.Getenv("GATE_E2E_ALONE") == "" {
+		n, _ := strconv.Atoi(parallel.Value.String())
+		working = make(chan struct{}, max(n, 1))
+		_ = flag.Set("test.parallel", "64")
+	}
 	if runtime.GOOS == "windows" {
 		exeExt = ".exe"
 	}
@@ -35,7 +51,9 @@ func TestMain(m *testing.M) {
 			kept = append(kept, dir)
 		}
 	}
-	_ = os.Setenv("PATH", strings.Join(kept, string(os.PathListSeparator)))
+	if found, err := exec.LookPath("git"); err == nil && runtime.GOOS == "windows" { // git itself, not the program in front of it: half the starts
+		kept = append([]string{filepath.Join(filepath.Dir(filepath.Dir(found)), "mingw64", "bin")}, kept...)
+	}
 	sweepLeftPrograms()
 	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err != nil {
@@ -43,6 +61,17 @@ func TestMain(m *testing.M) {
 		os.Exit(2)
 	}
 	_ = os.WriteFile(filepath.Join(binDir, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644)
+	// The notices of a test's gate stay off Adrian's screen: one of a pretend project reached it (22 December 2026).
+	quiet, err := os.MkdirTemp("", "gate-e2e-bins-")
+	if err == nil {
+		err = errors.Join(os.WriteFile(filepath.Join(quiet, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644),
+			os.WriteFile(filepath.Join(quiet, "osascript"), []byte("#!/bin/sh\necho \"$@\" >> \"$GATE_TEST_LEDGER.notices\"\n"), 0o755))
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "the notices' stand-in:", err)
+		os.Exit(2)
+	}
+	_ = os.Setenv("PATH", strings.Join(append([]string{quiet}, kept...), string(os.PathListSeparator)))
 
 	srcDir, err := filepath.Abs("..")
 	if err != nil {
@@ -55,7 +84,11 @@ func TestMain(m *testing.M) {
 		if dir == srcDir {
 			cmdArgs = append(cmdArgs, ".")
 		} else {
-			cmdArgs = append(cmdArgs, filepath.Join("testdata", "teststep", "main.go"))
+			system := "unix"
+			if runtime.GOOS == "windows" {
+				system = "windows"
+			}
+			cmdArgs = append(cmdArgs, filepath.Join("testdata", "teststep", "main.go"), filepath.Join("testdata", "teststep", "priority_"+system+".go"))
 		}
 		c := exec.Command("go", cmdArgs...)
 		c.Dir = dir
@@ -84,6 +117,7 @@ func TestMain(m *testing.M) {
 	// os.Exit skips deferred calls: the programs are removed here, or every run leaves 13 MB behind (775 runs
 	// had left about 10 GB on the cloud machine, 11 December 2026).
 	code := m.Run()
+	_ = os.RemoveAll(quiet)
 	if binDir != "" {
 		_ = os.RemoveAll(binDir)
 	}
@@ -120,6 +154,10 @@ func letGoOnce(closeIt func()) func() {
 
 // envBox is a fully isolated test environment (isolated GATE_HOME, CARGO_HOME, repo, and services).
 type envBox struct {
+	placed         bool // it needs no place among the working gates: it holds something they wait for
+	gates          int
+	spent, forSlot time.Duration
+	clock          sync.Mutex
 	t              *testing.T
 	tmp            string
 	home           string
@@ -166,16 +204,13 @@ func newBox(t *testing.T) *envBox {
 	b.env["GATE_DISK_FLOOR_MB"] = "256"
 	// Isolate from any live host Gate / Cargo configuration on the machine.
 	for _, clear := range []string{
-		"GATE_HOME", "GATE_CACHE_DIR", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
+		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
 		"GATE_REFUSE_COLD", "GATE_ALLOW_COLD",
-		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+		"GATE_LEASE", "GATE_TRIPWIRE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
 	} {
 		delete(b.env, clear)
 	}
 	b.env["GATE_HOME"] = b.home
-	// The compile lane is the user account's (Revision 3, RR-03), found in its cache folder: a test's gate gets a
-	// cache folder of its own, so independent fixture machines neither share package identities nor hold up an installed gate.
-	b.env["LOCALAPPDATA"], b.env["XDG_CACHE_HOME"] = filepath.Join(tmp, "cache"), filepath.Join(tmp, "cache")
 	if runtime.GOOS == "darwin" {
 		if b.env["RUSTUP_HOME"] == "" {
 			realHome, err := os.UserHomeDir()
@@ -198,13 +233,32 @@ func newBox(t *testing.T) *envBox {
 	_ = os.MkdirAll(b.repo, 0o755)
 	_ = os.WriteFile(b.ledger, nil, 0o644)
 
-	b.git("init", "-q")
-	b.git("config", "user.email", "e2e@orthic.local")
-	b.git("config", "user.name", "E2E")
-	b.git("config", "core.autocrlf", "false")
-	b.git("config", "commit.gpgsign", "false") // a machine that signs every commit must not make a test wait on its signer
-	b.git("config", "tag.gpgsign", "false")
+	b.initRepo()
 	t.Cleanup(func() {
+		if t.Failed() { // the box is about to go, and a failed step says why only in its log
+			logs, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "*.log"))
+			for _, log := range logs {
+				raw, _ := os.ReadFile(log)
+				t.Logf("%s:\n%s", filepath.Base(log), raw[max(0, len(raw)-1500):])
+			}
+		}
+		var inLine, worked float64
+		for _, line := range strings.Split(readOr(filepath.Join(b.home, "logs", "builds.jsonl")), "\n") {
+			var row struct{ In_line_seconds, Worked_seconds float64 }
+			if json.Unmarshal([]byte(line), &row) == nil {
+				inLine, worked = inLine+row.In_line_seconds, worked+row.Worked_seconds
+			}
+		}
+		var steps []string
+		_ = filepath.WalkDir(b.home, func(path string, _ os.DirEntry, _ error) error {
+			if filepath.Base(path) == "build.json" {
+				for _, m := range regexp.MustCompile(`"name": ?"([^"]+)"[^{}]*?"seconds": ?([0-9.]+)`).FindAllStringSubmatch(readOr(path), -1) {
+					steps = append(steps, m[1]+" "+m[2])
+				}
+			}
+			return nil
+		})
+		t.Logf("TIME %s: %d gates %.1f s, %.1f s for a place, builds %.1f s in line and %.1f s at work: %s", t.Name(), b.gates, b.spent.Seconds(), b.forSlot.Seconds(), inLine, worked, strings.Join(steps, ", "))
 		var left error
 		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 			if left = os.RemoveAll(tmp); left == nil || time.Now().After(deadline) {
@@ -216,6 +270,21 @@ func newBox(t *testing.T) *envBox {
 		}
 	})
 	return b
+}
+
+// initRepo makes the box's folder a git repository.
+func (b *envBox) initRepo() {
+	b.t.Helper()
+	b.git("init", "-q")
+	// One write, not five git processes. A machine that signs every commit must not make a test wait on its signer.
+	config, err := os.OpenFile(filepath.Join(b.repo, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer config.Close()
+	if _, err := config.WriteString("[user]\n\temail = e2e@orthic.local\n\tname = E2E\n[core]\n\tautocrlf = false\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n"); err != nil {
+		b.t.Fatal(err)
+	}
 }
 
 func (b *envBox) envList() []string {
@@ -243,8 +312,17 @@ func (b *envBox) gitIn(dir string, args ...string) string {
 	return strings.TrimSpace(string(raw))
 }
 
+// ownCrate is a toy crate's name for this test alone. The build folder is the machine's, and a crate of the same name from another
+// repository takes the first one's programs out of it, also while they are tested.
+func (b *envBox) ownCrate(name string) string {
+	return fmt.Sprintf("%s_%x", name, sha256.Sum256([]byte(strings.Split(b.t.Name(), "/")[0])))[:len(name)+7]
+}
+
+var sharedCrates = regexp.MustCompile(`\b(lib)?(stage3|gate_toy_ssot)\b`)
+
 func (b *envBox) write(rel, content string) {
 	b.t.Helper()
+	content = sharedCrates.ReplaceAllStringFunc(content, func(name string) string { return b.ownCrate(name) })
 	full := filepath.Join(b.repo, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		b.t.Fatal(err)
@@ -361,6 +439,9 @@ func planTOML(t *testing.T, cfg any) string {
 		if len(reads) > 0 {
 			tail.WriteString("extra_reads = " + tomlList(reads) + "\n")
 		}
+		if kind == "cargo" && w["b"] != nil && w["tests"] == nil { // else the gate derives `cargo test`, whose programs this `b` does not build
+			w["tests"] = []any{stepCmd("pass")}
+		}
 		for key, v := range w {
 			switch key {
 			case "id", "dir", "kind", "reads":
@@ -473,17 +554,57 @@ func (b *envBox) commit(msg string) string {
 	return b.git("rev-parse", "HEAD")
 }
 
-// sharedDir is a path in the account's shared folder, where the gate keeps the compile lane, the shared build folder and the
-// member registry: os.UserCacheDir of the box's own environment, then "RustRight".
+// sharedDir is a path in the machine's one shared folder, as the gate names it: these tests build where every app builds, and wait in
+// the same line. Their crates have names no app has.
 func (b *envBox) sharedDir(parts ...string) string {
-	root := b.env["XDG_CACHE_HOME"]
-	switch runtime.GOOS {
-	case "darwin":
-		root = filepath.Join(b.env["HOME"], "Library", "Caches")
-	case "windows":
-		root = b.env["LOCALAPPDATA"]
+	b.t.Helper()
+	_, out, _ := b.gateIn(b.tmp, "doctor")
+	_, at, found := strings.Cut(out, "one build folder for this machine: ")
+	at, _, _ = strings.Cut(at, "\n")
+	if !found {
+		b.t.Fatalf("gate doctor names no build folder: %s", out)
 	}
-	return filepath.Join(append([]string{root, "RustRight"}, parts...)...)
+	return filepath.Join(append([]string{strings.TrimSpace(at)}, parts...)...)
+}
+
+// asProfile is the box's environment in another Claude profile: a home and cache folders of its own, whose .cargo and .rustup lead
+// to the account's, and a GATE_CACHE_DIR left over from an older gate.
+func (b *envBox) asProfile(name string) []string {
+	b.t.Helper()
+	home, env := filepath.Join(b.tmp, "profile-"+name), maps.Clone(b.env)
+	rustup := env["RUSTUP_HOME"]
+	if rustup == "" {
+		user, _ := os.UserHomeDir()
+		rustup = filepath.Join(user, ".rustup")
+	}
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	for link, folder := range map[string]string{".cargo": env["CARGO_HOME"], ".rustup": rustup} {
+		make := exec.Command("ln", "-s", folder, filepath.Join(home, link))
+		if runtime.GOOS == "windows" { // as the Dell's profiles have it
+			make = exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(home, link), folder)
+		}
+		if exists(filepath.Join(home, link)) {
+			continue
+		}
+		if out, err := make.CombinedOutput(); err != nil {
+			b.t.Fatalf("linking %s: %v %s", link, err, out)
+		}
+	}
+	for _, own := range []string{"HOME", "USERPROFILE"} {
+		env[own] = home
+	}
+	for _, own := range []string{"LOCALAPPDATA", "XDG_CACHE_HOME", "GATE_CACHE_DIR"} {
+		env[own] = filepath.Join(home, "cache")
+	}
+	delete(env, "CARGO_HOME")
+	delete(env, "RUSTUP_HOME")
+	out := []string{}
+	for k, v := range env {
+		out = append(out, k+"="+v)
+	}
+	return out
 }
 
 // The shared Cargo build folder: one for the account, never GATE_HOME.
@@ -493,14 +614,62 @@ func (b *envBox) gate(args ...string) (int, string, string) {
 	return b.gateIn(b.repo, args...)
 }
 
+var unnamed = regexp.MustCompile(`name each workspace with --workspace ID.*name all\): ([^"\n]+)`)
+
+// working has a place for each gate the machine's cores are for; one that waits in the compile line needs none.
+var working chan struct{}
+
+func takePlace(dir string, args []string) (leave func()) {
+	list, _ := os.ReadFile(filepath.Join(dir, ".gate.toml"))
+	inLine := len(args) > 0 && args[0] == "build" && (exists(filepath.Join(dir, "Cargo.toml")) || strings.Contains(string(list), "cargo"))
+	if working == nil || inLine {
+		return func() {}
+	}
+	select {
+	case working <- struct{}{}:
+		return func() { <-working }
+	case <-time.After(20 * time.Second): // tests whose gates wait for one another hold every place
+		return func() {}
+	}
+}
+
 func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
+	b.t.Helper()
+	came := time.Now()
+	if !b.placed {
+		defer takePlace(dir, args)()
+	}
+	b.clock.Lock()
+	b.forSlot += time.Since(came)
+	b.clock.Unlock()
+	code, out, errOut := b.gateOnce(dir, args...)
+	// A preflight is asked for by name (L296). A test about something else means all of them.
+	if said := unnamed.FindStringSubmatch(errOut + out); said != nil && args[0] == "preflight" {
+		for _, id := range strings.Split(said[1], ", ") {
+			args = append(args, "--workspace", id)
+		}
+		return b.gateOnce(dir, args...)
+	}
+	return code, out, errOut
+}
+
+func readOr(path string) string {
+	raw, _ := os.ReadFile(path)
+	return string(raw)
+}
+
+func (b *envBox) gateOnce(dir string, args ...string) (int, string, string) {
 	b.t.Helper()
 	c := exec.Command(b.bin, args...)
 	c.Dir = dir
 	c.Env = b.envList()
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr
+	began := time.Now()
 	err := c.Run()
+	b.clock.Lock()
+	b.gates, b.spent = b.gates+1, b.spent+time.Since(began)
+	b.clock.Unlock()
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -571,6 +740,13 @@ func standardProgram(t testing.TB, dir string) string {
 }
 
 func q(s string) string { return fmt.Sprintf("%q", s) }
+
+func either[T any](first bool, a, b T) T {
+	if first {
+		return a
+	}
+	return b
+}
 
 func stepCmd(args ...string) string {
 	parts := []string{q(testStepBin)}

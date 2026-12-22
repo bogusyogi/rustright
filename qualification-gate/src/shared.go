@@ -4,9 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
-// The machine's compile lane, build folder and registry: GATE_CACHE_DIR, else RustRight in the account cache folder.
+// sharedRoot is fixedRoot. The unit tests, which build nothing, put an empty folder here; no build of the gate can.
+var sharedRoot = fixedRoot
+
+// The machine's compile lane, build folder and registry.
 func sharedPath(parts ...string) string {
 	dir, err := sharedRoot()
 	if err != nil {
@@ -16,15 +20,15 @@ func sharedPath(parts ...string) string {
 	return filepath.Join(append([]string{dir}, parts...)...)
 }
 
-func sharedRoot() (string, error) {
-	if dir := os.Getenv("GATE_CACHE_DIR"); dir != "" {
-		return filepath.Clean(dir), either(filepath.IsAbs(dir), nil, fmt.Errorf("GATE_CACHE_DIR %q is not an absolute path", dir))
+// fixedRoot is the machine's one build folder, fixed here: no variable, profile, record or flag names another (Adrian, 22 December
+// 2026: "there is one build gate, and it hardcodes the dir"). A machine without that disk, such as a runner, uses its account's own.
+func fixedRoot() (string, error) {
+	at := map[string][2]string{"darwin": {"/Volumes/D", "RustRight/cache"}, "windows": {`D:\`, "RustRightGate/cache"}}[runtime.GOOS]
+	if disk, err := os.Stat(at[0]); at[0] != "" && err == nil && disk.IsDir() {
+		return filepath.Join(at[0], filepath.FromSlash(at[1])), nil
 	}
-	if dir, err := os.UserCacheDir(); err == nil && filepath.IsAbs(dir) {
-		return filepath.Join(dir, "RustRight"), nil
-	}
-	if user, homeErr := os.UserHomeDir(); homeErr == nil && filepath.IsAbs(user) {
+	if user := accountHome(); user != "" {
 		return filepath.Join(user, ".cache", "RustRight"), nil
 	}
-	return "", fmt.Errorf("the account has no absolute cache or home directory; cannot choose its shared compiler directory")
+	return "", fmt.Errorf("the account has no absolute home directory; cannot choose its shared compiler directory")
 }

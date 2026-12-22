@@ -29,7 +29,7 @@ const (
 
 var (
 	stages  = []string{"check", "b", "build", "package"}
-	classes = []string{"b", "build", "package", "test"}
+	classes = []string{"b", "build", "test", "package"} // nothing is packed before the tests have passed
 )
 
 var words = command.Words
@@ -79,6 +79,7 @@ func (w *WorkspaceInput) UnmarshalJSON(raw []byte) error {
 type Check struct {
 	ReadsCommit bool     `json:"reads_commit,omitempty"`
 	ID          string   `json:"id"`
+	Workspace   string   `json:"workspace,omitempty"` // the workspace it is about, "" for the whole repository
 	Cmd         string   `json:"cmd"`
 	Dir         string   `json:"dir"`
 	Kind        string   `json:"kind,omitempty"`
@@ -704,9 +705,9 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 // Exclude the gate's own stand-in block, which leaves compiled bytes unchanged.
 func machineCargo() string {
 	var files []string
-	cargoHome := filepath.Dir(cargoConfig())
+	cargoHome := realPath(filepath.Dir(cargoConfig())) // two spellings of one Cargo home are one machine
 	files = append(files, filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config"))
-	for d := home(); ; d = filepath.Dir(d) {
+	for d := realPath(home()); ; d = filepath.Dir(d) {
 		files = append(files, filepath.Join(d, ".cargo", "config.toml"), filepath.Join(d, ".cargo", "config"))
 		if filepath.Dir(d) == d {
 			break
@@ -748,7 +749,7 @@ func rustupLocation(env []string) (string, error) {
 	for {
 		resolved, err := filepath.EvalSymlinks(probe)
 		if err == nil {
-			return filepath.Join(append([]string{resolved}, suffix...)...), nil
+			return realPath(filepath.Join(append([]string{resolved}, suffix...)...)), nil
 		}
 		if !os.IsNotExist(err) || filepath.Dir(probe) == probe {
 			return "", fmt.Errorf("could not resolve Rust toolchain installation root %s: %w", root, err)

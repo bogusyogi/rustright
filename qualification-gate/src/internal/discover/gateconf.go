@@ -182,8 +182,8 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		c := outCheck{ID: r.need(item, "id", at), Cmd: r.need(item, "cmd", at), Dir: r.text(item["dir"], at+" dir"),
 			Reads: r.list(item["reads"], at+" reads"), Systems: r.list(item["systems"], at+" systems"), TimeoutS: r.seconds(item["timeout_s"], at+" timeout_s"),
 			ReadsCommit: r.flag(item["reads_commit"], at+" reads_commit")}
-		if c.ID == "standard" || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-") {
-			r.bad("%s: the id %q is the gate's own: it writes the standard, fmt-* and lock-* checks itself", at, c.ID)
+		if c.ID == "standard" || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-") || strings.HasPrefix(c.ID, "release-") {
+			r.bad("%s: the id %q is the gate's own: it writes the standard, fmt-*, lock-* and release-* checks itself", at, c.ID)
 		}
 		for _, prior := range seen[c.ID] {
 			// Checks may share an id only when each names systems and none is named twice (one per OS).

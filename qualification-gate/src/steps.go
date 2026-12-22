@@ -1,0 +1,169 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+// minimumMacOS is the MACOSX_DEPLOYMENT_TARGET Tauri gives its own compile: the app's minimumSystemVersion, else Tauri's default. Every step
+// gets the same one. Crates that compile Objective-C are rebuilt when it changes, with all that stands on them, so an app build and
+// the clippy and tests beside it rebuilt each other's crates in every run (22 December 2026). "" is a repository with no Tauri app.
+func minimumMacOS(repo, sha, dir string) string {
+	entries, _ := commitEntries(repo, sha)
+	var confs []string
+	for _, rel := range slices.Sorted(maps.Keys(entries)) {
+		if path.Base(rel) == "tauri.conf.json" && !isFixturePath(rel) {
+			confs = append(confs, rel)
+		}
+	}
+	slices.SortStableFunc(confs, func(a, b string) int { // the workspace's own app first
+		own := func(rel string) int { return either(strings.HasPrefix(rel, cleanOrDot(dir)+"/"), 0, 1) }
+		return own(a) - own(b)
+	})
+	if len(confs) == 0 {
+		return ""
+	}
+	for _, rel := range []string{path.Join(path.Dir(confs[0]), "tauri.macos.conf.json"), confs[0]} {
+		var conf struct {
+			Bundle struct {
+				MacOS struct{ MinimumSystemVersion string }
+			}
+		}
+		text, _ := readCommitFile(repo, sha, rel)
+		if json.Unmarshal([]byte(text), &conf) == nil && conf.Bundle.MacOS.MinimumSystemVersion != "" {
+			return conf.Bundle.MacOS.MinimumSystemVersion
+		}
+	}
+	return "10.13"
+}
+
+var (
+	stepBreak = regexp.MustCompile(`&&|\|\||[;|\n]`)
+	plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.+-]*$`)
+	shellOwn  = setOf(strings.Fields("alias assoc bg break call case cd chdir cls command continue copy del dir do done echo elif else endlocal erase esac eval exec exit " +
+		"export false fc fg fi for ftype function getopts goto hash if in jobs kill local md mkdir mklink move path pause popd printf prompt pushd pwd rd read readonly rem " +
+		"ren rename return rmdir set setlocal shift source start test then time times title trap true type ulimit umask unalias unset until ver verify vol wait while"))
+)
+
+// missingProgram is the first program a step to run names that this machine has not got: it is told before any work, not when the step comes (L158, L192).
+// A command with quotes, or a name with a path or a variable in it, is left to the shell.
+func missingProgram(steps []planStep, env Env) string {
+	exts := []string{""}
+	if runtime.GOOS == "windows" {
+		exts = append(exts, strings.Split(strings.ToLower(either(env["PATHEXT"] != "", env["PATHEXT"], ".com;.exe;.bat;.cmd")), ";")...)
+	}
+	for _, step := range steps {
+		if !step.Run {
+			continue
+		}
+		parts := []string{step.Cmd}
+		if !strings.ContainsAny(step.Cmd, "\"'`(") {
+			parts = stepBreak.Split(step.Cmd, -1)
+		}
+		for _, part := range parts {
+			words := strings.Fields(part)
+			for len(words) > 0 && strings.Contains(words[0], "=") {
+				words = words[1:]
+			}
+			if len(words) == 0 || !plainName.MatchString(words[0]) || shellOwn[strings.ToLower(words[0])] {
+				continue
+			}
+			if !slices.ContainsFunc(filepath.SplitList(env["PATH"]), func(dir string) bool {
+				return slices.ContainsFunc(exts, func(ext string) bool { return isFile(filepath.Join(dir, words[0]+ext)) })
+			}) {
+				return words[0]
+			}
+		}
+	}
+	return ""
+}
+
+// rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176).
+func rewrittenOutputs(target string, steps []planStep, report []M) {
+	for n, step := range steps {
+		if len(step.Outputs) == 0 || !slices.ContainsFunc(steps[n+1:], func(later planStep) bool { return later.Run }) {
+			continue
+		}
+		at := slices.IndexFunc(report, func(row M) bool {
+			return row["name"] == step.Name && (row["status"] == "pass" || row["status"] == "cached")
+		})
+		files := stored(step)
+		if at < 0 || files == nil {
+			continue
+		}
+		for rel, sum := range files["sha256"].(M) {
+			built := filepath.Join(target, filepath.FromSlash(rel))
+			if isFile(built) && !strings.HasPrefix(fmt.Sprint(sum), "link to ") && fileDigest(built) != sum {
+				remove(cachePath(step.Key))
+				report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
+				report[at]["tail"] = "a later step changed " + rel + ", which this step made and the gate had stored: one step makes a file"
+				break
+			}
+		}
+	}
+}
+
+// cargoRun is one Cargo command inside a step, however the step wraps or chains it.
+type cargoRun struct {
+	before, verb string
+	args         []string
+}
+
+var cargoCall = regexp.MustCompile(`(?:^|[\s"'(;&|/\\])cargo(?:\.exe)?["']?((?:\s+[^\s&|;]+)+)`)
+
+func cargoRuns(cmd string) (runs []cargoRun) {
+	for _, m := range cargoCall.FindAllStringSubmatchIndex(cmd, -1) {
+		run := cargoRun{before: cmd[:m[0]]}
+		for _, arg := range strings.Fields(cmd[m[2]:m[3]]) {
+			arg = strings.Trim(arg, `"'`)
+			if run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
+				run.verb = arg
+			}
+			if arg == "--" {
+				break
+			}
+			run.args = append(run.args, arg)
+		}
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+var (
+	cargoCompiles = setOf(strings.Fields("build b test t clippy check c doc d rustc bench run r install nextest"))
+	cargoOnly     = setOf(strings.Fields("build b clippy check c doc d rustc install")) // compiles and nothing else
+	leavesFolder  = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|chdir|pushd)\s`)
+	ownFolder     = regexp.MustCompile(`\b(?:CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR|CARGO_BUILD_BUILD_DIR)\s*=`)
+)
+
+// cargoProblem is why a step's Cargo commands are not allowed, or "": each command of a chain is read, under any of Cargo's names for it (L163, L175, LR10-9).
+func cargoProblem(cmd, class string) string {
+	for _, run := range cargoRuns(cmd) {
+		release, folder := false, false
+		for n, arg := range run.args {
+			next := either(n+1 < len(run.args), run.args[min(n+1, len(run.args)-1)], "")
+			release = release || arg == "--release" || arg == "-r" || arg == "--profile=release" || arg == "--profile" && next == "release"
+			folder = folder || strings.HasPrefix(arg, "--target-dir") || strings.HasPrefix(arg, "--build-dir") || strings.HasPrefix(arg, "build.target-dir") || strings.HasPrefix(arg, "build.build-dir")
+		}
+		switch {
+		case run.verb == "clean":
+			return "deletes what the machine has built (cargo clean)"
+		case folder || ownFolder.MatchString(run.before):
+			return "names a build folder of its own: the machine has one"
+		case leavesFolder.MatchString(run.before):
+			return "changes folder before it runs Cargo: name the folder as the workspace's 'dir'"
+		case class == "test" && cargoOnly[run.verb]:
+			return "compiles in a test step, which holds no turn in the machine's compile line: move it to 'build'"
+		case cargoCompiles[run.verb] && !release:
+			return "compiles outside the release profile, so every crate is built a second time: add --release"
+		}
+	}
+	return ""
+}

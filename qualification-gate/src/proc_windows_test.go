@@ -49,7 +49,7 @@ func TestWithNoJobObjectNothingIsStartedAndJobsAreRefused(t *testing.T) {
 	}
 	r := newRepo(t)
 	r.write("a.txt", "a\n")
-	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": r.commit(), "workspace": "ws", "to": "b"}, dir)
+	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": r.commit(), "workspace": "ws", "to": "b"}, dir, func() {})
 	if str(result, "status") != "refused" || !strings.Contains(str(result, "reason"), "no-process-ownership") {
 		t.Fatalf("a job was not refused: %v", result)
 	}

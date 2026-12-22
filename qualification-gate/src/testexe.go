@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -33,10 +34,9 @@ type testSet struct {
 	LibDir string    `json:"libdir"`
 }
 
-// cargoTest is a plain `cargo test` command: its environment words, the arguments that select what is built, the
-// ones that select which test targets run, the test-name filters, and what follows `--`.
+// cargoTest is a plain `cargo test` command: its settings, what selects what is built and which test targets run, the test-name filters, and what follows `--`.
 type cargoTest struct {
-	lead             []string
+	lead, vars       []string // as written, and as name, value, name, value
 	sel, kinds, name []string
 	filters, tail    []string
 	noRun, doc, fail bool // fail: --no-fail-fast
@@ -48,17 +48,17 @@ var (
 	selValues  = map[string]bool{"-p": true, "--package": true, "--exclude": true, "--manifest-path": true, "--profile": true, "--features": true, "-F": true, "--target": true, "--config": true}
 	kindFlags  = map[string]string{"--lib": "lib", "--bins": "bin", "--tests": "test", "--examples": "example", "--benches": "bench", "--all-targets": "all"}
 	kindValues = map[string]string{"--bin": "bin", "--test": "test", "--example": "example", "--bench": "bench"}
+	leadWord   = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
 	ignored    = map[string]bool{"--locked": true, "--offline": true, "--frozen": true, "--timings": true, "-q": true, "--quiet": true}
 )
 
-// parseCargoTest reads a command that is `[NAME=value…] cargo test …` in plain words, and says no to anything else:
-// a word with a character a shell reads, a flag this does not know, a toolchain override.
+// parseCargoTest reads a command that is `[NAME=value… | NAME='value'…] cargo test …` in plain words, and no other: no character a shell reads, no flag it does not know, no toolchain override.
 func parseCargoTest(cmd string) (cargoTest, bool) {
 	var c cargoTest
-	w := words(cmd)
-	for len(w) > 0 && strings.Contains(w[0], "=") && !strings.HasPrefix(w[0], "-") {
-		c.lead, w = append(c.lead, w[0]), w[1:]
+	for m := leadWord.FindStringSubmatch(cmd); m != nil; m = leadWord.FindStringSubmatch(cmd) {
+		c.lead, c.vars, cmd = append(c.lead, strings.TrimSpace(m[0])), append(c.vars, m[1], strings.Trim(m[2], "'")), cmd[len(m[0]):]
 	}
+	w := words(cmd)
 	if len(w) < 2 || w[0] != "cargo" || w[1] != "test" {
 		return c, false
 	}
@@ -300,7 +300,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			return 127, time.Since(started).Seconds(), false, true
 		}
 		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
-		exeEnv := env.with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
+		exeEnv := env.with(c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
 		exeEnv = withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir)
 		exeEnv = withPath(exeEnv, "PATH", noCargoDir())
@@ -350,14 +350,11 @@ func withPath(env Env, name string, dirs ...string) Env {
 }
 
 // noCargoDir holds a cargo and a rustc that refuse to run, put first on PATH for the tests: a test stage that
-// reaches for the compiler is told so, and fails.
+// reaches for the compiler fails. On Windows they are named .exe, the one name Rust's Command looks for: Windows refuses to start the text, and a .cmd is passed over.
 func noCargoDir() string {
 	dir := p("state", "no-cargo")
 	for _, tool := range []string{"cargo", "rustc"} {
-		path, body, mode := filepath.Join(dir, tool), "#!/bin/sh\necho 'gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built' >&2\nexit 127\n", os.FileMode(0o755)
-		if exeSuffix != "" {
-			path, body = path+".cmd", "@echo off\r\necho gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built 1>&2\r\nexit /b 127\r\n"
-		}
+		path, body, mode := filepath.Join(dir, tool+exeSuffix), "#!/bin/sh\necho 'gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built' >&2\nexit 127\n", os.FileMode(0o755)
 		if !isFile(path) {
 			_ = os.MkdirAll(dir, 0o755)
 			_ = os.WriteFile(path, []byte(body), mode)

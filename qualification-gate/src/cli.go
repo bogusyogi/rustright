@@ -2,10 +2,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -15,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.10"
+var version = "0.6.13"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -46,17 +48,19 @@ const (
 
 const usage = `gate: a small gate. Preflight first, then the compiles one workspace at a time, then the tests.
 
-  gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
-                          Stage 0 and 1: the snapshot and every check; --dry-run prints the step list only
+  gate preflight [repo] [--commit SHA] --workspace ID... [--dry-run] [--detach] [--json]
+                          Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
   gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
-                          Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all)
+                          Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
+                          in the repository's main checkout, not in a worktree. Nobody edits a folder while a run works in it
   gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
                           Stage 1 here, then the commit's CI workflow on GitHub, watched to its conclusion
   gate wait <run_id>... [--timeout S]   wait for detached runs to end, with the exit code of a run
   gate status <run_id> [--json]         show a detached run
-  gate cancel <run_id>                  stop a detached run and everything it started
+  gate status --folder PATH [--json]    the runs working in the checkout this path is in
+  gate cancel <run_id>                  stop a run and everything it started: running or waiting in line, detached or not
   gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]
                           what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
   gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]
@@ -65,7 +69,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate standard [repo]    run the app standard's rules on a repository
   gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
-  gate standin unblock|status
+  gate standin block FOLDER...|unblock|status
                           take the old compiler stand-in out of Cargo's config
   gate version [--json] [--install-bin [--to PATH]]
 
@@ -161,16 +165,35 @@ func short(v any) string {
 
 func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
+var crateLine = regexp.MustCompile(`(?m)^ *(Compiling|Checking|Fresh) `)
+
+// crateCount is what a step's Cargo output says of the shared build folder: the crates it built and the ones it reused.
+func crateCount(log string) string {
+	lines, reused := crateLine.FindAllStringSubmatch(readText(log), -1), 0
+	for _, line := range lines {
+		reused += either(line[1] == "Fresh", 1, 0)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", len(lines)-reused, reused, 100*reused/len(lines))
+}
+
 func printSteps(steps []M, indent string) {
 	for _, step := range steps {
 		status := str(step, "status")
 		extra := ""
 		if s, ok := num(step, "seconds"); ok {
-			extra = fmt.Sprintf("  %.1f s", s)
+			extra = fmt.Sprintf("  %.1f s%s", s, str(step, "crates"))
 		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
 		if status == "fail" {
-			fmt.Printf("%s         log: %s\n", indent, str(step, "log"))
+			if log := str(step, "log"); log != "" {
+				fmt.Printf("%s         log: %s\n", indent, log)
+			}
+			if reason := str(step, "reason"); reason != "" {
+				fmt.Printf("%s         %s\n", indent, reason)
+			}
 			for _, text := range lastN(splitLines(str(step, "tail")), 12) {
 				fmt.Printf("%s         %s\n", indent, text)
 			}
@@ -240,11 +263,21 @@ func normalizeTo(to string) (string, bool) {
 	return to, stageIndex(to) >= 0
 }
 
-// cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now.
+// cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now; with --folder PATH, what works in the
+// checkout that path is in, whose files are not to be edited until it ends.
 func cmdStatus(args []string) int {
-	a, err := parseArgs(args, nil, []string{"json"})
+	a, err := parseArgs(args, []string{"folder"}, []string{"json"})
+	if err == nil && len(a.pos) == 0 && a.one("folder", "") != "" {
+		runs := runsIn(a.one("folder", ""))
+		a.show(M{"running": runs}, func(M) {
+			for _, run := range runs {
+				fmt.Printf("%s of %s is running in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), str(run, "folder"), str(run, "run_id"))
+			}
+		})
+		return exitOK
+	}
 	if err != nil || len(a.pos) != 1 {
-		eprint("usage: gate status <run_id> [--json]")
+		eprint("usage: gate status <run_id> | --folder PATH [--json]")
 		return exitUsage
 	}
 	ensureHome()
@@ -281,7 +314,7 @@ func cmdWait(args []string) int {
 			case !ok:
 				eprint("gate wait: no such run: " + id)
 				worst = max(worst, exitUsage)
-			case rec["state"] == "running":
+			case rec["state"] == "running" || isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
 				still = append(still, id)
 			default:
 				printRunStatus(rec)
@@ -308,6 +341,10 @@ func cmdCancel(args []string) int {
 	}
 	ensureHome()
 	if _, ok := runStatus(args[0]); !ok {
+		if cancelHeld(args[0]) {
+			fmt.Printf("cancelled run %s\n", args[0])
+			return exitOK
+		}
 		eprint("gate cancel: no such run: " + args[0])
 		return exitUsage
 	}
@@ -317,7 +354,7 @@ func cmdCancel(args []string) int {
 // cmdDoctor is `gate doctor [repo]`: what this gate needs of the machine, and with a repository whether its step
 // list can run here. Exit 0 when nothing is missing.
 func cmdDoctor(args []string) int {
-	if len(args) == 2 && args[0] == "--set-home" { // record the home for every process of this machine
+	if len(args) == 2 && args[0] == "--set-home" { // record it for every process of this machine
 		ok := filepath.IsAbs(args[1]) && writeBytes(homeFile(), encodeJSON(M{"home": args[1]})) == nil
 		return either(ok, exitOK, exitUsage)
 	}
@@ -334,7 +371,8 @@ func cmdDoctor(args []string) int {
 	probe := p("state", ".doctor")
 	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable ("+either(os.Getenv("GATE_HOME") != "", "GATE_HOME", either(recordedHome() != "", homeFile(), "default"))+")")
 	shared, sharedWhy := sharedRoot()
-	say(sharedWhy == nil, either(sharedWhy == nil, "shared cache "+shared+either(os.Getenv("GATE_CACHE_DIR") != "", " (GATE_CACHE_DIR)", " (account cache folder; set GATE_CACHE_DIR for one per machine)"), fmt.Sprint(sharedWhy)))
+	say(sharedWhy == nil, either(sharedWhy == nil, "one build folder for this machine: "+shared, fmt.Sprint(sharedWhy)))
+	say(strings.Contains(readText(cargoConfig()), blockBegin), "compiles outside Gate are refused (gate standin block ~/.cargo)")
 	why := diskShort()
 	say(why == "", either(why == "", "disk space is over the floor", why))
 	for _, tool := range [][]string{{"git", "--version"}, {"go", "version"}, {"cargo", "--version"}, {"rustc", "--version"}} {
@@ -344,13 +382,23 @@ func cmdDoctor(args []string) int {
 		say(err == nil, tool[0]+": "+either(err == nil, strings.TrimSpace(string(out)), "not on PATH"))
 	}
 	say(true, fmt.Sprintf("%d cores, %d for Cargo", runtime.NumCPU(), budgetNow()))
+	raw, _ := os.ReadFile(p("logs", "builds.jsonl"))
+	for _, line := range splitLines(string(raw)) {
+		row := M{}
+		_ = json.Unmarshal([]byte(line), &row)
+		if at, _ := num(row, "at"); now()-at < 24*3600 {
+			for _, flag := range flagsOf(row) {
+				fmt.Println("FLAG  " + flag)
+			}
+		}
+	}
 	if len(args) == 1 {
 		repo, err := toplevel(args[0])
 		if err != nil {
 			eprint("gate doctor: " + err.Error())
 			return exitUsage
 		}
-		sha, _ := headOf(repo)
+		sha, _ := diskID(repo)
 		cfg, source, err := resolveConfig(repo, sha)
 		say(err == nil, fmt.Sprintf("%s at %s: step list from %s%s", repo, short(sha), source, either(err == nil, "", ": "+fmt.Sprint(err))))
 		if err == nil {
@@ -374,7 +422,7 @@ func cmdStored(args []string) int {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
 	}
-	sha, err := resolveRev(repo, a.one("commit", "HEAD"))
+	sha, err := filesAsked(repo, a.one("commit", ""))
 	if err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -389,13 +437,17 @@ func cmdStored(args []string) int {
 		eprint(fmt.Sprintf("gate stored: the step list or the repository cannot be read: %v %v", err, kerr))
 		return exitFailed
 	}
-	classA := either(classAPassed(repo, sha, cfg), "pass", "none")
 	tree, _ := treeOf(repo, sha)
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, sha, "preflight"),
-		"build_digest": resultDigest(rkey, sha, "build"), "test_digest": resultDigest(rkey, sha, "test"), "tests_status": "not-required"},
+	named := a.val["workspace"] // what is asked about, else what this commit's preflight was asked for
+	if doc := readJSON(resultFile(rkey, tree, "preflight")); len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
+		named = strs(doc["named"])
+	}
+	classA := either(classAPassed(repo, sha, cfg, named), "pass", "none")
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, tree, "preflight"),
+		"build_digest": resultDigest(rkey, tree, "build"), "test_digest": resultDigest(rkey, tree, "test"), "tests_status": "not-required"},
 		either(classA == "pass", exitOK, exitFailed)
-	build := readJSON(resultFile(rkey, sha, "build"))
-	out["build_status"] = storedBuildStatus(build, sha, tree, "")
+	build := readJSON(resultFile(rkey, tree, "build"))
+	out["build_status"] = storedBuildStatus(build, tree, "")
 	spaces, required, legacy := M{}, map[string]bool{}, "pass"
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
@@ -427,11 +479,11 @@ func cmdStored(args []string) int {
 				missing, code = append(missing, step.Name), exitFailed
 			}
 		}
-		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, sha, tree, ws.ID)}
+		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			out["tests_status"] = testsStatus(rkey, sha, tree, required)
+			out["tests_status"] = testsStatus(rkey, tree, required)
 			code = either(out["tests_status"] != "pass", exitUsage, code)
 		} else { // no record: the cache's word on each test, and the exit codes this verb always had
 			out["tests_status"] = legacy
@@ -447,21 +499,21 @@ func cmdStored(args []string) int {
 }
 
 // storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
-func storedBuildStatus(doc M, sha, tree, workspace string) string {
+func storedBuildStatus(doc M, tree, workspace string) string {
 	if workspace != "" {
 		spaces, _ := doc["workspaces"].(M)
 		space, _ := spaces[workspace].(M)
-		doc = M{"commit": doc["commit"], "tree": doc["tree"], "status": space["status"]}
+		doc = M{"tree": doc["tree"], "status": space["status"]}
 	}
 	status := str(doc, "status")
-	return either(str(doc, "commit") == sha && str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
+	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
 // testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
 // build.json beside it. A test that failed, is pending or cancelled, or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
-func testsStatus(rkey, sha, tree string, required map[string]bool) string {
-	doc := readJSON(resultFile(rkey, sha, "test"))
-	if str(doc, "commit") != sha || str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, sha, "build") {
+func testsStatus(rkey, tree string, required map[string]bool) string {
+	doc := readJSON(resultFile(rkey, tree, "test"))
+	if str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, tree, "build") {
 		return "missing"
 	}
 	status := "pass"
@@ -491,10 +543,7 @@ func inspectSteps(a *parsed) int {
 		eprint(fmt.Sprintf("not a git repository: %v", err))
 		return exitUsage
 	}
-	sha, err := headOf(repo)
-	if rev := a.one("commit", ""); err == nil && rev != "" {
-		sha, err = resolveRev(repo, rev)
-	}
+	sha, err := filesAsked(repo, a.one("commit", ""))
 	if err != nil {
 		eprint(fmt.Sprintf("no such commit: %v", err))
 		return exitUsage

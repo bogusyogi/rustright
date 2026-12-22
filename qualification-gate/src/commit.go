@@ -1,9 +1,8 @@
-// Everything the gate asks git: which commit, is the tree clean, the ids of the files a step reads, and moving a gate-owned copy to a commit.
+// Everything the gate asks git: which commit, is the tree clean, the ids of the files a step reads.
 package main
 
 import (
 	"bytes"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Variables that would point git at some other repository. The gate's own git calls never inherit them.
@@ -62,17 +60,16 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	if known, ok := fixedAnswers.Load(key); ok {
 		return known.(string), nil
 	}
-	if env["GIT_INDEX_FILE"] != "" {
-		args = append([]string{"-c", "core.autocrlf=false", "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false"}, args...)
-	}
-	c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	c := exec.Command(gitProgram(), append([]string{"-C", repo}, args...)...)
 	c.Env = gitEnv(env)
 	if stdin != "" {
 		c.Stdin = strings.NewReader(stdin)
 	}
 	var out, errOut bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errOut
-	quiet(c)
+	if quiet(c); !slices.Contains(args, "status") && !slices.Contains(args, "add") { // these may run a filter of the repository's, which would open a window
+		noConsole(c)
+	}
 	err := c.Run()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
@@ -93,6 +90,15 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	return out.String(), nil
 }
 
+// gitProgram is git itself: what stands on PATH on Windows is a small program that starts it, and costs a third more.
+var gitProgram = sync.OnceValue(func() string {
+	found, err := exec.LookPath("git")
+	if own := filepath.Join(filepath.Dir(filepath.Dir(found)), "mingw64", "bin", "git.exe"); err == nil && runtime.GOOS == "windows" && exists(own) {
+		return own
+	}
+	return either(err == nil, found, "git")
+})
+
 func git(repo string, args ...string) (string, error) { return gitRun(repo, nil, "", args...) }
 
 func gitLine(repo string, args ...string) (string, error) {
@@ -100,19 +106,124 @@ func gitLine(repo string, args ...string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+// toplevel also asks where the repository keeps its git files: every run wants to know, and one process answers all three.
 func toplevel(path string) (string, error) {
-	out, err := gitLine(path, "rev-parse", "--show-toplevel")
+	out, err := gitLine(path, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
+	said := splitLines(out)
+	if err != nil || len(said) != 3 {
+		return "", either(err != nil, err, fmt.Errorf("git answered %q for its folders", out))
+	}
+	top, err := filepath.Abs(filepath.FromSlash(said[0]))
+	common := filepath.FromSlash(said[2])
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(path, common)
+	}
+	if common, absErr := filepath.Abs(common); err == nil && absErr == nil {
+		fixedAnswers.Store(top+"\x00rev-parse\x00--absolute-git-dir\x00", said[1])
+		fixedAnswers.Store(top+"\x00rev-parse\x00--git-common-dir\x00", common)
+	}
+	return top, err
+}
+
+func headOf(repo string) (string, error) {
+	sha, err := gitLine(repo, "rev-parse", "HEAD")
+	if err == nil {
+		fixedAnswers.Store(repo+"\x00cat-file\x00-t\x00"+sha+"\x00", "commit")
+	}
+	return sha, err
+}
+
+// diskID names the files a run works on, as they are on disk: HEAD when the folder is as HEAD has it, and else the id git gives those files.
+// Adrian, 22 December 2026: "go back to just building ... on the ... disk"; a commit "means nothing. It lives only in git". Nothing has to be committed.
+func diskID(repo string) (string, error) {
+	head, err := headOf(repo)
+	if err != nil { // no commit yet
+		return diskTree(repo)
+	}
+	tree, err := treeOf(repo, head)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Abs(filepath.FromSlash(out))
+	files, err := folderDiffers(repo, tree)
+	if err != nil || len(files) == 0 {
+		return head, err
+	}
+	return diskTree(repo)
 }
 
-func headOf(repo string) (string, error) { return gitLine(repo, "rev-parse", "HEAD") }
+// filesAsked is the id of what a request is about: the revision it names, or the files on disk.
+func filesAsked(repo, rev string) (string, error) {
+	if rev != "" {
+		return resolveRev(repo, rev)
+	}
+	return diskID(repo)
+}
 
-// Freeze the requested revision at submission time.
+// diskTree is git's id for the files on disk, less the ignored ones. git reads them through an index of the gate's own: the caller's is not touched.
+func diskTree(repo string) (string, error) {
+	own, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "gate-index-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	index := filepath.Join(dir, "index")
+	theirs := filepath.Join(filepath.FromSlash(own), "index")
+	if made, err := os.Stat(theirs); err == nil { // with it git reads again only what changed
+		known, err := os.ReadFile(theirs)
+		if err == nil {
+			err = os.WriteFile(index, known, 0o644)
+		}
+		if err == nil { // and by its age which files it has to read whatever their size and time: one edited in the second it was staged
+			err = os.Chtimes(index, made.ModTime(), made.ModTime())
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	env := map[string]string{"GIT_INDEX_FILE": index}
+	listed, err := gitRun(repo, env, "", "ls-files", "-v", "-z")
+	if err != nil {
+		return "", err
+	}
+	if hidden := hiddenIn(listed); len(hidden) > 0 { // git was told not to look at these; a build does
+		names := strings.Join(hidden, "\x00") + "\x00"
+		for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
+			if _, err := gitRun(repo, env, names, "update-index", flag, "-z", "--stdin"); err != nil {
+				return "", err
+			}
+		}
+	}
+	if _, err := gitRun(repo, env, "", append([]string{"-c", "advice.addEmbeddedRepo=false", "-c", "core.safecrlf=false", "add", "--all", "--", "."}, notCounted...)...); err != nil {
+		return "", fmt.Errorf("could not read the files on disk: %w", err)
+	}
+	tree, err := gitRun(repo, env, "", "write-tree")
+	return strings.TrimSpace(tree), err
+}
+
+// hiddenIn is the files a listing of git's index marks as ones it does not look at (a sparse checkout, assume-unchanged).
+func hiddenIn(listing string) (files []string) {
+	for _, row := range strings.Split(listing, "\x00") {
+		if len(row) > 2 && (row[0] == 'S' || row[0] >= 'a') {
+			files = append(files, row[2:])
+		}
+	}
+	return files
+}
+
+// notCounted is what no step reads and no run answers for: the gate's own staged inputs and Legion's notes.
+var notCounted = []string{":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**"}
+
+// resolveRev is the commit a caller names, or the files of one that diskID named to a run in the background.
 func resolveRev(repo, rev string) (string, error) {
-	return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	sha, err := gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if raw, hexErr := hex.DecodeString(rev); err != nil && hexErr == nil && len(raw) >= 20 {
+		return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
+	}
+	return sha, err
 }
 
 func commonDir(repo string) (string, error) {
@@ -226,7 +337,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 		if !under(path) {
 			continue
 		} else if entry[0] == "commit" {
-			return nil, fmt.Errorf("%s is a submodule: the gate copies only the commit's own files, so it cannot be read", path)
+			return nil, fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", path)
 		} else if entry[0] == "blob" {
 			out = append(out, [2]string{path, entry[2] + ":" + entry[1]})
 		}
@@ -236,6 +347,12 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 }
 
 func readCommitFile(repo, sha, path string) (string, bool) {
+	entries, err := commitEntries(repo, sha)
+	if err != nil || entries[cleanPath(path)][0] == "" {
+		return "", false
+	} else if known, ok := blobTexts.Load(entries[cleanPath(path)][1]); ok {
+		return known.(string), true
+	}
 	out, err := git(repo, "show", sha+":"+cleanPath(path))
 	return out, err == nil // gitRun answers "" with an error
 }
@@ -245,144 +362,7 @@ func commitExists(repo, sha string) bool {
 	return err == nil && out == "commit"
 }
 
-func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
-	gitDir, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return nil, err
-	}
-	return map[string]string{"GIT_DIR": gitDir, "GIT_WORK_TREE": dest, "GIT_INDEX_FILE": indexFile}, nil
-}
-
-// Compare tracked content with the commit. Ignore timestamp-only changes on restored copies
-// using refresh or Git’s own index refresh. Without an index, known is false.
-func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []string, known bool) {
-	if !exists(indexFile) {
-		return nil, false
-	}
-	env, err := copyEnv(repo, dest, indexFile)
-	if err != nil {
-		return nil, false
-	}
-	if !refresh { // a copy restored from a hosted cache has new inodes and change times
-		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
-	}
-	out, err := gitRun(dest, env, "", "diff-index", "--name-only", "-z", sha)
-	if err != nil {
-		return nil, false
-	}
-	var entries map[string][3]string
-	if refresh { // git names a file whose time moved as changed: its content and mode are compared here, in one process
-		if entries, err = commitEntries(repo, sha); err != nil {
-			return nil, false
-		}
-	}
-	touched := false
-	for _, name := range strings.Split(out, "\x00") {
-		if name == "" {
-			continue
-		} else if !refresh || !sameAsCommitted(filepath.Join(dest, filepath.FromSlash(name)), entries[name]) {
-			files = append(files, name)
-		} else {
-			touched = true
-		}
-	}
-	if touched { // so that the next move to a commit does not rewrite it, and a build that reads it does not rerun
-		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
-	}
-	return files, true
-}
-
-// sameAsCommitted: the file holds what the commit has at that path, as git would name it (its blob id), with its mode.
-func sameAsCommitted(path string, entry [3]string) bool {
-	info, err := os.Lstat(path)
-	if err != nil || entry[0] != "blob" {
-		return false
-	}
-	var raw []byte
-	if info.Mode()&os.ModeSymlink != 0 {
-		link, err := os.Readlink(path)
-		raw = []byte(filepath.ToSlash(link))
-		if err != nil || entry[2] != "120000" {
-			return false
-		}
-	} else if raw, err = os.ReadFile(path); err != nil || entry[2] == "120000" ||
-		(runtime.GOOS != "windows" && (info.Mode()&0o111 != 0) != (entry[2] == "100755")) {
-		return false
-	}
-	h := sha1.New()
-	fmt.Fprintf(h, "blob %d\x00", len(raw))
-	h.Write(raw)
-	return hex.EncodeToString(h.Sum(nil)) == entry[1]
-}
-
-// Restore a gate-owned copy from the repository objects and private index. Preserve unchanged timestamps for Cargo reuse. On commit changes, remove untracked files
-// except the retained setup products listed in keep.
-func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []string, known bool, err error) {
-	if err = os.MkdirAll(dest, 0o755); err != nil {
-		return nil, false, err
-	}
-	env, err := copyEnv(repo, dest, indexFile)
-	if err != nil {
-		return nil, false, err
-	}
-	// What differs from the commit now is about to be rewritten: what changed between commits, or a tool changed.
-	rewritten, known = copyDiffers(repo, sha, dest, indexFile, false)
-	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
-		return nil, false, err
-	}
-	if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {
-		args := []string{"clean", "-ffdxq", "-e", "/.git"}
-		for _, k := range keep {
-			args = append(args, "-e", "/"+cleanPath(k))
-		}
-		if _, err = gitRun(dest, env, "", args...); err != nil {
-			return nil, false, err
-		}
-	}
-	linkGit(repo, sha, dest, indexFile)
-	return rewritten, known, nil
-}
-
-// copyIdentity returns "" when a gate-owned copy still says it is the commit: its git folder is there and its HEAD is the commit. A step that moves HEAD, even to a
-// commit with the same files, has left the commit.
-func copyIdentity(sha, dest string) string {
-	gitDir := filepath.Join(dest, ".git")
-	if !isDir(gitDir) {
-		return "the copy's git folder was changed or removed"
-	}
-	if got := strings.TrimSpace(readText(filepath.Join(gitDir, "HEAD"))); got != sha {
-		return "the copy's HEAD was moved off the commit (it now reads " + got + ")"
-	}
-	return ""
-}
-
-// Present a clean Git checkout at the selected commit to build scripts. Its private Git directory borrows objects read-only from the caller.
-func linkGit(repo, sha, dest, indexFile string) {
-	common, err := commonDir(repo)
-	if err != nil {
-		return
-	}
-	gitDir := filepath.Join(dest, ".git") // a folder, as in a clone: build scripts name .git/HEAD
-	_ = os.Remove(gitDir)                 // the link file an earlier gate wrote; a folder with files in it stays
-	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs", "tags")} {
-		if os.MkdirAll(dir, 0o755) != nil {
-			return
-		}
-	}
-	write := func(path, text string) { // only when it changes: build scripts watch these files
-		if readText(path) != text {
-			_ = os.WriteFile(path, []byte(text), 0o644)
-		}
-	}
-	write(filepath.Join(gitDir, "HEAD"), sha+"\n")
-	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
-	changed := readText(filepath.Join(gitDir, "packed-refs")) != tags // build scripts naming packed-refs or refs/tags rerun only when the tags change
-	write(filepath.Join(gitDir, "packed-refs"), tags)
-	if changed {
-		now := time.Now()
-		_ = os.Chtimes(filepath.Join(gitDir, "refs", "tags"), now, now)
-	}
-	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n\tfilemode = false\n") // a copy: Windows has no executable bit
-	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
-	write(filepath.Join(gitDir, "index"), readText(indexFile))
+// needsCommit is why files not committed cannot be released or sent to CI: both name a commit to others. "" when they are committed.
+func needsCommit(repo, sha, what string) string {
+	return either(commitExists(repo, sha), "", what+" is of a commit, and these files are not committed: commit them first")
 }

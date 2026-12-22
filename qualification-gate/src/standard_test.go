@@ -72,7 +72,7 @@ func standardOnEditedPlan(r *testRepo) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	reader := &blobReader{repo: r.dir, blobs: blobs, cache: map[string]string{}}
+	reader := &blobReader{repo: r.dir, blobs: blobs}
 	defer reader.close()
 	plan, source, _, err := discover.Discover(files, reader.read)
 	if err != nil {
@@ -138,7 +138,7 @@ func TestStandardRulesAreACheckRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		rkey, _ := repoKey(r.dir)
-		got, err := classARun(r.dir, sha, cfg, rkey, t.TempDir(), now()+120)
+		got, err := classARun(r.dir, sha, cfg, nil, rkey, t.TempDir(), now()+120)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +234,7 @@ func TestStandardRepositoryRules(t *testing.T) {
 		{"RightKit itself, the home of the signing code and release-identity crate", "[]", func(r *testRepo) {
 			r.write("packages/release/release.mjs", "export {};\n")
 			r.write("scripts/sign.ps1", "signtool sign /fd SHA256 app.exe\n")
-			r.write("crates/rightkit-context-runtime/build.rs", "fn main() { let _ = std::process::Command::new(\"git\").arg(\"rev-parse\").status(); }\n")
+			r.write("crates/rightkit-context-runtime/build.rs", readText(filepath.Join("testdata", "reviewed-build-script.txt")))
 		}},
 		{"Legion's three tracked pre-0.6.104 signing scripts, but not a fourth", "[R4]", func(r *testRepo) {
 			r.write("cmd/legion/main.go", "package main\n")
@@ -281,8 +281,8 @@ func TestStandardRepositoryRules(t *testing.T) {
 		{"a .gate.toml comment that mentions right-release", "[]", func(r *testRepo) {
 			r.add(".gate.toml", "# packaging is right-release's, derived by the gate\n")
 		}},
-		// the declaration rules went with the second program: reads, debug compiles and repeated compiles are not judged
-		{"no reads, a debug compile and cargo check beside clippy", "[]", func(r *testRepo) {
+		// the declaration rules went with the second program: reads and repeated compiles are not judged. A debug compile is, since L163's test came back.
+		{"no reads, a debug compile and cargo check beside clippy", "[P6]", func(r *testRepo) {
 			r.write(".gate.toml", "[[check]]\nid = \"fmt\"\ncmd = \"cargo fmt --check\"\n[workspace.app]\ndir = \"app\"\nb = [\"cargo check\", \"cargo clippy\"]\nbuild = [\"cargo build\"]\n")
 		}},
 		{"a fixture's manifest, toolchain and configuration", "[]", func(r *testRepo) {
@@ -292,13 +292,17 @@ func TestStandardRepositoryRules(t *testing.T) {
 			r.write("testdata/app/Cargo.lock", "version = 4\n\n[[package]]\nname = \"gone\"\nversion = \"0.1.0\"\n")
 		}},
 	} {
-		r := stdApp(t)
-		if row.want == "[R5]" { // R5 holds for an app on @rightkit/release 0.6.120 or later, whose config the gate derives from
-			r.write("right-release.config.mjs", "export default {}\n")
-			r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`+"\n")
-		}
-		row.change(r)
-		stdExpect(t, r, row.want, row.when)
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			t.Parallel()
+			r := stdApp(t)
+			if row.want == "[R5]" { // R5 holds for an app on @rightkit/release 0.6.120 or later, whose config the gate derives from
+				r.write("right-release.config.mjs", "export default {}\n")
+				r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`+"\n")
+			}
+			row.change(r)
+			stdExpect(t, r, row.want, row.when)
+		})
 	}
 }
 

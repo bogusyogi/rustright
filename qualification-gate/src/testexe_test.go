@@ -70,7 +70,7 @@ func TestTestExePackagesAreNamedInEitherSpelling(t *testing.T) {
 }
 
 func TestTestExeTheLogIsReadAsAPersonReadsItAndKeepsTheTestExecutables(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.ToSlash(t.TempDir()) // written into JSON below, where a backslash starts an escape
 	log := filepath.Join(dir, "b.log")
 	lines := []string{
 		"$ cargo test --no-run",

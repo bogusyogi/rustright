@@ -136,9 +136,14 @@ func newRepo(t *testing.T) *testRepo {
 	r := &testRepo{t: t, dir: filepath.Join(t.TempDir(), "repo")}
 	_ = os.MkdirAll(r.dir, 0o755)
 	r.git("init", "-q")
-	r.git("config", "user.email", "t@example.com")
-	r.git("config", "user.name", "test")
-	r.git("config", "core.autocrlf", "false")
+	config, err := os.OpenFile(filepath.Join(r.dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0) // not three more git processes: slow on Windows
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	if _, err := config.WriteString("[user]\n\temail = t@example.com\n\tname = test\n[core]\n\tautocrlf = false\n"); err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 
@@ -163,143 +168,6 @@ func (r *testRepo) commit() string {
 	r.git("add", "-A")
 	r.git("commit", "-q", "-m", "change")
 	return r.git("rev-parse", "HEAD")
-}
-
-// A hosted cache restores the copy's files with their contents and their times to the second, as tar keeps them,
-// but on a new machine: new inodes, new change times, no nanoseconds. git's index then takes every file as changed,
-// and read-tree --reset would rewrite each one with a new time, so Cargo would build again what the cache holds.
-func TestACopyRestoredFromAHostedCacheKeepsItsFilesAndTheirTimes(t *testing.T) {
-	r := newRepo(t)
-	r.write("src/main.rs", "fn main() {}\n")
-	r.write("Cargo.toml", "[package]\nname = \"x\"\n")
-	sha := r.commit()
-	tmp := t.TempDir()
-	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
-	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
-		t.Fatal(err)
-	}
-	// The cache is restored later, as new files: another inode and change time, the same content.
-	time.Sleep(1100 * time.Millisecond)
-	restored := map[string]time.Time{}
-	for _, rel := range []string{"src/main.rs", "Cargo.toml"} {
-		path := filepath.Join(dest, filepath.FromSlash(rel))
-		st, _ := os.Stat(path)
-		raw, _ := os.ReadFile(path)
-		if err := os.WriteFile(path+".new", raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(path+".new", path); err != nil {
-			t.Fatal(err)
-		}
-		restored[rel] = st.ModTime().Truncate(time.Second)
-		_ = os.Chtimes(path, restored[rel], restored[rel])
-	}
-	// The copy's index comes back the same way, its time to the second: no later than its files', so git
-	// takes every entry as racily clean and read-tree would rewrite each file.
-	raw, err := os.ReadFile(index)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = os.Remove(index)
-	if err := os.WriteFile(index, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.Chtimes(index, restored["src/main.rs"], restored["src/main.rs"])
-	// The repository is checked out afresh on the new machine, at the same path.
-	moved := r.dir + ".old"
-	if err := os.Rename(r.dir, moved); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("git", "clone", "-q", "--no-hardlinks", moved, r.dir).CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	// git's own stat checks, as a hosted runner has them, whatever this machine's global settings say.
-	r.git("config", "core.checkStat", "default")
-	r.git("config", "core.trustctime", "true")
-	rewritten, known, err := syncCopy(r.dir, sha, dest, index, nil)
-	if err != nil || !known || len(rewritten) != 0 {
-		t.Fatalf("a restored copy of the same commit had files rewritten: %v %v %v", rewritten, known, err)
-	}
-	for rel, want := range restored {
-		if st, _ := os.Stat(filepath.Join(dest, filepath.FromSlash(rel))); !st.ModTime().Equal(want) {
-			t.Fatalf("%s was rewritten: its time moved from %v to %v", rel, want, st.ModTime())
-		}
-	}
-}
-
-func TestOnlyChangedFilesAreRewrittenAndTheRepoIsUntouched(t *testing.T) {
-	r := newRepo(t)
-	r.write("a/keep.txt", "keep\n")
-	r.write("a/change.txt", "v1\n")
-	first := r.commit()
-	r.write("a/change.txt", "v2\n")
-	r.write("a/new.txt", "new\n")
-	second := r.commit()
-	r.git("config", "core.autocrlf", "true")
-	tmp := t.TempDir()
-	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
-	sync := func(sha string) ([]string, bool) {
-		rewritten, known, err := syncCopy(r.dir, sha, dest, index, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rewritten, known
-	}
-	if _, known := sync(first); known {
-		t.Fatal("a copy filled afresh should not claim to know what it rewrote")
-	}
-	keep := filepath.Join(dest, "a", "keep.txt")
-	stamp := func() time.Time { st, _ := os.Stat(keep); return st.ModTime() }
-	before := stamp()
-	time.Sleep(50 * time.Millisecond)
-	rewritten, known := sync(second)
-	if !known || !reflect.DeepEqual(rewritten, []string{"a/change.txt", "a/new.txt"}) {
-		t.Fatalf("rewritten: %v %v", rewritten, known)
-	}
-	if !stamp().Equal(before) {
-		t.Fatal("an unchanged file was rewritten")
-	}
-	if readText(filepath.Join(dest, "a", "change.txt")) != "v2\n" || !exists(filepath.Join(dest, "a", "new.txt")) {
-		t.Fatal("the copy is not at the second commit")
-	}
-	// A file whose time moved and whose content did not is not changed; one rewritten with other content,
-	// or whose mode changed (Unix), is.
-	later := time.Now().Add(time.Hour)
-	_ = os.Chtimes(keep, later, later)
-	if differs, _ := copyDiffers(r.dir, second, dest, index, true); len(differs) != 0 {
-		t.Fatalf("a file only touched was taken as changed: %v", differs)
-	}
-	_ = os.Chtimes(keep, before, before)
-	_, _ = copyDiffers(r.dir, second, dest, index, true) // the index learns the time back
-	if runtime.GOOS != "windows" {
-		_ = os.Chmod(keep, 0o755)
-		if differs, _ := copyDiffers(r.dir, second, dest, index, true); !reflect.DeepEqual(differs, []string{"a/keep.txt"}) {
-			t.Fatalf("a file made executable was not taken as changed: %v", differs)
-		}
-		_ = os.Chmod(keep, 0o644)
-	}
-	_ = os.WriteFile(filepath.Join(dest, "a", "change.txt"), []byte("tampered\n"), 0o644)
-	if differs, _ := copyDiffers(r.dir, second, dest, index, true); !reflect.DeepEqual(differs, []string{"a/change.txt"}) {
-		t.Fatalf("differs: %v", differs)
-	}
-	restoreFiles(r.dir, dest, index, []string{"a/change.txt"})
-	if readText(filepath.Join(dest, "a", "change.txt")) != "v2\n" {
-		t.Fatal("the tampered file was not put back")
-	}
-	_ = os.WriteFile(filepath.Join(dest, "a", "change.txt"), []byte("tampered\n"), 0o644)
-	sync(first)
-	if readText(filepath.Join(dest, "a", "change.txt")) != "v1\n" || exists(filepath.Join(dest, "a", "new.txt")) {
-		t.Fatal("the copy is not back at the first commit")
-	}
-	if !stamp().Equal(before) {
-		t.Fatal("an unchanged file was rewritten on the way back")
-	}
-	if head, _ := headOf(r.dir); head != second {
-		t.Fatal("the repository's HEAD moved")
-	}
-	if changes, _ := dirty(r.dir); len(changes) != 0 {
-		t.Fatalf("the repository was touched: %v", changes)
-	}
 }
 
 func TestRepoKeyIsStableAcrossPathAliases(t *testing.T) {
@@ -401,7 +269,7 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	planned, err := planChecks(r.dir, sha, cfg)
+	planned, err := planChecks(r.dir, sha, cfg, nil)
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}
@@ -678,81 +546,6 @@ func TestASigningCommandIsPlainWords(t *testing.T) {
 	}
 }
 
-// The gate's copy is the whole commit whatever the developer's own checkout
-// is set to (sparse), and git in the copy answers as in a real clone: tags
-// are there, and a sync to the same commit leaves the git files alone, since
-// build scripts watch them.
-func TestTheCopyIsTheWholeCommitWithItsTagsAndItsGitFilesStayPut(t *testing.T) {
-	r := newRepo(t)
-	r.write("a/one.txt", "one\n")
-	r.write("b/two.txt", "two\n")
-	sha := r.commit()
-	r.git("tag", "-a", "v1.2.3", "-m", "release")
-	r.git("config", "core.sparseCheckout", "true")
-	_ = os.WriteFile(filepath.Join(r.dir, ".git", "info", "sparse-checkout"), []byte("/a/\n"), 0o644)
-	tmp := t.TempDir()
-	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
-	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
-		t.Fatal(err)
-	}
-	if !isFile(filepath.Join(dest, "b", "two.txt")) {
-		t.Fatal("the developer's sparse checkout made the gate's copy sparse too")
-	}
-	if out, err := git(dest, "describe", "--tags"); err != nil || strings.TrimSpace(out) != "v1.2.3" {
-		t.Fatalf("git describe in the copy: %q %v", out, err)
-	}
-	head := filepath.Join(dest, ".git", "HEAD")
-	old := time.Now().Add(-time.Hour)
-	_ = os.Chtimes(head, old, old)
-	if _, _, err := syncCopy(r.dir, sha, dest, index, nil); err != nil {
-		t.Fatal(err)
-	}
-	if st, err := os.Stat(head); err != nil || !st.ModTime().Equal(old) {
-		t.Fatal("the same commit again rewrote the copy's HEAD")
-	}
-}
-
-// Files the commit does not have, ignored ones included, do not survive a
-// move to another commit, except what setup declared it leaves: setup's own
-// marks decide whether that is reused. The same commit again keeps them.
-func TestAMoveToAnotherCommitTakesAwayWhatTheCommitDoesNotHave(t *testing.T) {
-	r := newRepo(t)
-	r.write(".gitignore", "*.log\n")
-	r.write("ws/src/lib.rs", "one\n")
-	first := r.commit()
-	r.write("ws/src/lib.rs", "two\n")
-	second := r.commit()
-	tmp := t.TempDir()
-	dest, index := filepath.Join(tmp, "copy"), filepath.Join(tmp, "copy.index")
-	keep := []string{"ws/vendor"}
-	sync := func(sha string) {
-		if _, _, err := syncCopy(r.dir, sha, dest, index, keep); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sync(first)
-	for _, rel := range []string{"ws/src/generated.rs", "ws/build.log", "ws/vendor/dep.rs", "stray/nested/x"} {
-		_ = os.MkdirAll(filepath.Dir(filepath.Join(dest, rel)), 0o755)
-		_ = os.WriteFile(filepath.Join(dest, rel), []byte("x"), 0o644)
-	}
-	sync(first)
-	if !isFile(filepath.Join(dest, "ws", "src", "generated.rs")) {
-		t.Fatal("the same commit again removed a file")
-	}
-	sync(second)
-	for _, rel := range []string{"ws/src/generated.rs", "ws/build.log", "stray"} {
-		if exists(filepath.Join(dest, rel)) {
-			t.Fatalf("%s survived the move to another commit", rel)
-		}
-	}
-	if !isFile(filepath.Join(dest, "ws", "vendor", "dep.rs")) || readText(filepath.Join(dest, "ws", "src", "lib.rs")) != "two\n" {
-		t.Fatal("the move took away what setup left, or the commit's own file")
-	}
-	if copyIdentity(second, dest) != "" {
-		t.Fatal(copyIdentity(second, dest))
-	}
-}
-
 // A submodule is not part of the commit's own files: the copy would hold an
 // empty folder. Reads that take one in are refused with the reason.
 func TestReadsThatTakeInASubmoduleAreRefused(t *testing.T) {
@@ -842,10 +635,20 @@ func TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository(t *testing.T)
 func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Skip("no symbolic links here: ", err)
+	if runtime.GOOS == "windows" { // a Claude profile's .cargo there is a junction, and one shared folder was taken for two (HeardRight, 22 December 2026)
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, real).CombinedOutput(); err != nil {
+			t.Fatalf("making a junction: %v %s", err, out)
+		}
+	} else if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
 	}
-	want, _ := filepath.EvalSymlinks(real)
+	want := realPath(real)
+	if got := realPath(link); got != want {
+		t.Fatalf("a linked folder keeps a name of its own: %s, want %s", got, want)
+	}
+	if got, err := rustupLocation([]string{"RUSTUP_HOME=" + link}); err != nil || got != want {
+		t.Fatalf("a linked rustup folder: %s %v, want %s", got, err, want)
+	}
 	if got := realPath(filepath.Join(link, "debug", "deps")); got != filepath.Join(want, "debug", "deps") {
 		t.Fatalf("a folder not made yet under a link: %s", got)
 	}

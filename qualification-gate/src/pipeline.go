@@ -79,7 +79,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	rkey, keyErr := repoKey(repo)
 	if keyErr == nil {
 		base := p("builds", rkey)
-		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(base, "src", filepath.FromSlash(ws.Dir)), filepath.Join(base, "setup", ws.ID), "workspace:"+ws.ID, ctx)
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.ID), "workspace:"+ws.ID, ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		used(marker, base)

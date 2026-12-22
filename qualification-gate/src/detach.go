@@ -4,13 +4,18 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 )
+
+// detachedID is the run id this process was started under with --detach, or "".
+var detachedID string
 
 // stopping is set once the run is told to stop (an interrupt, or `gate cancel`); steps and waits end when it is.
 var stopping atomic.Bool
@@ -70,7 +75,7 @@ func detachRun(route string, a *parsed, args []string) int {
 	if err != nil {
 		return refused(a, refusal{fmt.Sprintf("not a git repository: %v", err)})
 	}
-	sha, err := resolveRev(repo, a.one("commit", "HEAD"))
+	sha, err := filesAsked(repo, a.one("commit", ""))
 	if err != nil {
 		return refused(a, refusal{fmt.Sprintf("no such commit: %v", err)})
 	}
@@ -85,7 +90,7 @@ func detachRun(route string, a *parsed, args []string) int {
 			child = append(child, arg)
 		}
 	}
-	if a.one("commit", "") == "" { // the run is of the commit named now, not of whatever HEAD is when it starts
+	if a.one("commit", "") == "" { // the run is of the files as they are now, not as they are when it starts
 		child = append(child, "--commit", sha)
 	}
 	rec := M{"run_id": id, "pid": 0, "repo": repo, "commit": sha, "route": route, "state": "running", "status": "running",
@@ -112,7 +117,7 @@ func finishRun(id, state string, code int, why string) {
 		return
 	}
 	if rec["cancel_requested"] == true {
-		state, code = "cancelled", exitUsage
+		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
 	}
 	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
 	if why != "" {
@@ -131,7 +136,7 @@ func runDetached(id string) (code int) {
 		return exitDown
 	}
 	defer lock.release()
-	stepsFile = stepsOf(id)
+	stepsFile, detachedID = stepsOf(id), id
 	rec["pid"] = os.Getpid()
 	_ = writeJSON(detachFile(id), rec)
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
@@ -151,12 +156,26 @@ func runDetached(id string) (code int) {
 // runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
 // cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
 func runStatus(id string) (rec M, ok bool) {
-	if strings.ContainsAny(id, `/\`) || !isFile(detachFile(id)) {
+	if strings.ContainsAny(id, `/\`) {
 		return nil, false
 	}
+	if !isFile(detachFile(id)) { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
+		id = runOf(id)
+		live := append(liveRuns("running"), liveRuns("asked")...)
+		at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
+		if at < 0 {
+			return nil, false
+		}
+		rec = maps.Clone(live[at])
+		rec["state"], rec["status"] = "running", "running"
+		return rec, true
+	}
 	rec = readJSON(detachFile(id))
-	if rec == nil {
-		return M{"run_id": id, "state": "running", "status": "running"}, true
+	for end := time.Now().Add(2 * time.Second); rec == nil && time.Now().Before(end); rec = readJSON(detachFile(id)) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if rec == nil { // corrupt is not running (L111)
+		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, true
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.

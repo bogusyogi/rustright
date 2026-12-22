@@ -214,7 +214,21 @@ func TestScopeSize(t *testing.T) {
 	// v0.6.7, Adrian 19 December 2026: RightKit's unsigned app build and release journeys build are derived from right-release.config
 	// and journeys.toml, and R5 refuses an app .gate.toml that writes them, so no app hand-writes RightKit steps (8610).
 	// Adrian 22 December 2026: `gate stored` returns build_status, so a reader tells a failed build from one never run (8621).
-	const limit = 8621
+	// Adrian 22 December 2026, "apps queue their builds and the gate does them 1 after another": the compile lane and a
+	// repository's lock are taken in the order of arrival (8653).
+	// Adrian 22 December 2026, "i need to know cache figures from you for every app, during every build": each step prints
+	// the crates it built and reused, and a waiting build says what it waits for. (8682).
+	// Adrian 22 December 2026, "go back to just building a pre-flight and building on the ... disk": no copy of the commit is
+	// made; a run holds the caller's folder while it works there, and builds only in the main checkout (8758).
+	// Adrian 22 December 2026, "any same kind of build, should be rejected so the owner either cancels the old or waits" (8815).
+	// The same day, "each and every failure ... plus every fix ... i want all of them in tests now": the fixes of today's list, and of the old list's failures that were still in the gate (9320).
+	// Adrian 22 December 2026, "any build over 10 minutes needs to be bought to my attention immediately. any wait in queue over 30
+	// same": both times are recorded for every build and flagged as they pass the limit; an app's release is checked in preflight; "pre-flight also
+	// has to be named" and "anything outside of that fails across the whole machine" (9500). "when an app goes into build, all it's processes should be queued one after anotehr" (9530).
+	// The same day, "bring the tests timing under 3 minutes ... pull all the levers": git is asked once, and two of its questions at once, and starts without a console on Windows (9630).
+	// "why are there commits? didn't i change what we were doing? from commit and making a copy to going to wokring of disk while locking the area":
+	// a run is of the files on disk, committed or not, and is filed under their fingerprint (9700).
+	const limit = 9700
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -273,9 +287,8 @@ func TestScopeSettings(t *testing.T) {
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
-		"GATE_BUILD_DIR",
-		// GATE_CACHE_DIR since 18 December 2026 (0.6.4): the machine's one shared folder, whatever a session's $HOME
-		"GATE_CACHE_DIR"}
+		"GATE_BUILD_DIR"}
+	// GATE_CACHE_DIR (0.6.4 to 0.6.12) named the shared folder; since 22 December 2026 it is fixed in shared.go and nothing changes it.
 	// GATE_SOURCE_REPO, given to the pinned standard check alone, went with that program (v0.6 migration S8).
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.
 	sort.Strings(want)

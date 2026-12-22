@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
-)
-
-const (
-	ciDispatchTimeoutS = 120.0
 )
 
 var (
@@ -21,10 +19,7 @@ var (
 
 func ghRun(args ...string) (string, error) {
 	out, code, ok := ghCall(30*time.Second, args...)
-	if !ok || code != 0 {
-		return out, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out)
-	}
-	return out, nil
+	return out, either[error](ok && code == 0, nil, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out))
 }
 
 type ClassACounts struct {
@@ -57,11 +52,50 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 	} else if cfg.CI == nil {
 		return "", "", fmt.Errorf("the step list names no CI workflow: add a [ci] table with workflow = \"<file>.yml\" to .gate.toml")
 	}
+	// A run is of its ref's head, and the workflow refuses any other commit: one that heads a pushed branch of its own starts there.
+	out, _ := git(repo, "for-each-ref", "--points-at", sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	if heads := slices.DeleteFunc(strings.Fields(out), func(b string) bool { return b == "HEAD" || !validRef.MatchString(b) }); len(heads) > 0 && !slices.Contains(heads, cfg.CI.Ref) {
+		return cfg.CI.Workflow, heads[0], nil
+	}
 	return cfg.CI.Workflow, cfg.CI.Ref, nil
 }
 
 // ciStartable checks the commit's workflow before Class A so an invalid dispatch cannot waste a build.
 // The dispatch response supplies workflow_run_id. A display title is never proof of a run's identity.
+// ciPolicy is what a workflow breaks of the owner's rule for CI: it starts only when asked for (L182, L198), and each job has its own limit within the hour (L191).
+func ciPolicy(text string) string {
+	section := func(name string) string {
+		m := regexp.MustCompile(`(?m)^(?:` + name + `|"` + name + `"|'` + name + `'):[^\n]*\n((?:[ \t#][^\n]*\n?|\r?\n)*)`).FindStringSubmatch(text)
+		if m == nil {
+			return ""
+		}
+		return m[1]
+	}
+	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?:`)
+	for _, m := range key.FindAllStringSubmatch(section("on"), -1) {
+		if m[1] != "workflow_dispatch" && m[1] != "workflow_call" {
+			return "it also starts on " + m[1] + ", and CI starts only when asked for"
+		}
+	}
+	jobs := section("jobs")
+	at := key.FindAllStringSubmatchIndex(jobs, -1)
+	for n, m := range at {
+		body := jobs[m[1]:]
+		if n+1 < len(at) {
+			body = jobs[m[1]:at[n+1][0]]
+		}
+		limit := regexp.MustCompile(`(?m)^    timeout-minutes:[ \t]*([^#\r\n]*)`).FindStringSubmatch(body)
+		if limit == nil && !regexp.MustCompile(`(?m)^    uses:`).MatchString(body) {
+			return "the job " + jobs[m[2]:m[3]] + " has no timeout-minutes"
+		} else if limit != nil {
+			if minutes, err := strconv.Atoi(strings.TrimSpace(limit[1])); err == nil && minutes > 60 {
+				return fmt.Sprintf("the job %s may run %d minutes, and none may run longer than 60", jobs[m[2]:m[3]], minutes)
+			}
+		}
+	}
+	return ""
+}
+
 func ciStartable(repo, sha string) string {
 	wf, _, err := dispatchWorkflow(repo, sha)
 	if err != nil {
@@ -75,6 +109,9 @@ func ciStartable(repo, sha string) string {
 	// in an expression, a fallback after it allowed (RightKit's own: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}), never in a comment.
 	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
+	}
+	if why := ciPolicy(text); why != "" {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
 	}
 	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
@@ -104,24 +141,23 @@ func ciStartable(repo, sha string) string {
 
 // Check after Class A and again immediately before dispatch in case visibility changed.
 func remoteSource(repo, sha string) (string, string) {
-	slug := ""
-	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
+	origin, _ := gitLine(repo, "remote", "get-url", "origin")
+	if !githubSlug.MatchString(origin) {
 		return "", "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"
-	} else {
-		slug = githubSlug.FindStringSubmatch(origin)[1]
-		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
-			return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
-		}
-		if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
-			return "", "commit is not on GitHub yet: push it, then run --to ci again"
-		}
+	}
+	slug := githubSlug.FindStringSubmatch(origin)[1]
+	if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
+		return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
+	}
+	if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
+		return "", "commit is not on GitHub yet: push it, then run --to ci again"
 	}
 	return slug, ""
 }
 
 // ghDispatch starts the workflow with the three inputs it needs, and gives gh's answer: the run it started.
 func ghDispatch(slug, wf, ref, requestID, sha, tree string) (string, int, bool) {
-	return ghCall(time.Duration(ciDispatchTimeoutS)*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+	return ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
 		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
 		"-f", "inputs[request_id]="+requestID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
 }

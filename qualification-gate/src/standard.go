@@ -33,7 +33,7 @@ var (
 	stdWrites    = regexp.MustCompile(`\bfs::(?:write|copy|create_dir_all|rename)\b|\bFile::create\b|\bOpenOptions\b`)
 	stdTarget    = regexp.MustCompile(`\btarget[/\\]+release\b`)
 	// R4: an OS signing, notarization or installer builder run directly; @rightkit/release owns them.
-	stdBespoke = regexp.MustCompile(`(?i)\bsigntool(\.exe)?\b|\bAzure\.CodeSigning\b|\bxcrun\s+notarytool\b|\bmakensis(\.exe)?\b|\bhdiutil\s+create\b`)
+	stdBespoke = regexp.MustCompile(`(?i)\bsigntool(\.exe)?\b|\bAzure\.CodeSigning\b|\bxcrun\s+notarytool\b|\bmakensis(\.exe)?\b|\bhdiutil\s+create\b|"signCommand"`)
 	// R5: an app declares no package step and no right-release step; discovery derives the unsigned app build and the journeys build.
 	stdOwnedStep  = regexp.MustCompile(`\bright-release(?:\.mjs)?(?:["'\s]|$)|\bjourneys-build\b`)
 	stdNotScripts = regexp.MustCompile(`(^|/)docs/|\.test\.[a-z]+$|_test\.[a-z]+$|(^|/)tests?/`)
@@ -68,7 +68,10 @@ func ownedStep(node any) string {
 }
 
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/4"
+const standardRulesID = "gate-standard/5"
+
+// stdReviewedScript is the one build script allowed to run git: RightKit's crates/rightkit-context-runtime/build.rs, by its reviewed bytes.
+const stdReviewedScript = "b6818d60ab51c8fa3b96bd7edaaa0a3b0c4a59a04062cdb61a959f6de3494d71"
 
 const (
 	stdRelease   = `strip = "symbols"` // P1: the release profile's one setting of its own
@@ -95,6 +98,42 @@ func stdSorted(set map[string]bool) []string {
 	return out
 }
 
+// stdPlain is a TOML text with each line spelled one way: 'a' as "a", one space each side of the first =, and no comment behind it.
+func stdPlain(text string) string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for n, line := range lines {
+		if strings.Contains(line, `'''`) || strings.Contains(line, `"""`) {
+			continue
+		}
+		var out strings.Builder
+		quote, assigned := rune(0), false
+		for _, c := range line {
+			if quote == 0 && c == '#' {
+				break
+			} else if quote == 0 && (c == '"' || c == '\'') {
+				quote = c
+			} else if c == quote {
+				quote = 0
+			}
+			switch {
+			case c == '\'' && (quote == c || quote == 0) && !strings.ContainsAny(line, `"\`):
+				out.WriteByte('"')
+			case c == '=' && quote == 0 && !assigned:
+				assigned = true
+				out.WriteString(" = ")
+			default:
+				out.WriteRune(c)
+			}
+		}
+		lines[n] = strings.TrimRight(out.String(), " \t")
+		if assigned {
+			key, value, _ := strings.Cut(lines[n], " = ")
+			lines[n] = strings.TrimRight(key, " \t") + " = " + strings.TrimSpace(value)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // stdProfiles is the lines of every [profile.*] table of a Cargo.toml, by the table's name.
 func stdProfiles(text string) map[string][]string {
 	found, name, bare := map[string][]string{}, "", false
@@ -103,7 +142,7 @@ func stdProfiles(text string) map[string][]string {
 			found[n] = []string{}
 		}
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range strings.Split(stdPlain(text), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
 			name, bare = "", false
@@ -242,7 +281,11 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			}
 		}
 		// P4: --all-features turns on every optional dependency, and the crates they share are built twice.
-		for _, raw := range append(append(append(append([]json.RawMessage{}, ws.B...), ws.Build...), ws.Package...), ws.Tests...) {
+		for n, raw := range append(append(append(append([]json.RawMessage{}, ws.Tests...), ws.B...), ws.Build...), ws.Package...) {
+			cmd, _ := stdStep(raw)
+			if why := cargoProblem(cmd, either(n < len(ws.Tests), "test", "build")); why != "" { // P6: every Cargo command of every step
+				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
+			}
 			if cmd, _ := stdStep(raw); stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
 				say("P4", "workspace %s: %q compiles with --all-features; name the features it needs", ws.ID, cmd)
 			}
@@ -331,13 +374,13 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			// P2: the toolchain is pinned, to the one every app uses, with rustfmt and clippy.
 			pinned = true
 			channel, listed := "", ""
-			if m := stdChannel.FindStringSubmatch(body); m != nil {
+			if m := stdChannel.FindStringSubmatch(stdPlain(body)); m != nil {
 				channel = m[1]
 			}
 			if channel != stdToolchain {
 				say("P2", "%s pins %q: every app pins %s", rel, channel, stdToolchain)
 			}
-			if m := stdParts.FindStringSubmatch(body); m != nil {
+			if m := stdParts.FindStringSubmatch(stdPlain(body)); m != nil {
 				listed = m[1]
 			}
 			for _, need := range []string{"rustfmt", "clippy"} {
@@ -355,7 +398,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		if (isConfig || isWorkflow) && stdWrapper.MatchString(body) {
 			say("W1", "%s names a compiler wrapper or sccache", rel)
 		}
-		if base == "build.rs" && !(rel == "crates/rightkit-context-runtime/build.rs" && files["packages/release/release.mjs"]) {
+		if base == "build.rs" && sha256Hex([]byte(strings.ReplaceAll(body, "\r\n", "\n"))) != stdReviewedScript {
 			stdBuildScript(rel, body, made, committed, say)
 		}
 		// R3: nothing names Cargo's own build folder: what a build made is elsewhere.
@@ -367,7 +410,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		// Legion's three pre-0.6.104 signing scripts are grandfathered only until its direct-release migration (BUILD-PACKAGING-STANDARD §5).
 		legionLegacySign := files["cmd/legion/main.go"] && (rel == ".github/workflows/go.yml" || rel == "scripts/ci/sign_macos.sh" || rel == "scripts/ci/sign_windows.ps1")
 		swiftRightLegacySign := files["packages/SwiftRightBridge/guard/rightkit-pin.json"] && (rel == ".github/workflows/release-candidate.yml" || rel == "scripts/release/finalize.mjs" || strings.HasPrefix(rel, "qualification/") || strings.HasPrefix(rel, "factory/"))
-		if script && !legionLegacySign && !swiftRightLegacySign && path.Ext(rel) != ".json" && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+		if script && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
 			if stdCode(body, stdBespoke) {
 				say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
 			}
@@ -488,7 +531,7 @@ func standardCommit(repo, sha string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	reader := &blobReader{repo: repo, blobs: blobs, cache: map[string]string{}}
+	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
 	broken, err := standardRules(realPath(repo), files, reader.read)
 	if err == nil && reader.err != nil {
@@ -512,28 +555,18 @@ func standardRow(repo, sha, logPath string) outcome {
 	return outcome{code, time.Since(began).Seconds(), false, logPath}
 }
 
-// cmdStandard is `gate standard [repo]`: the tracked files of the folder as they are now, so a change is checked before it is committed.
+// cmdStandard is `gate standard [repo]`: the files on disk as the `standard` row of a preflight reads them, so a change is checked before it is committed.
 func cmdStandard(args []string) int {
 	repo, err := repoFromArgs(args)
 	if err != nil {
 		eprint(fmt.Sprintf("gate standard: not a git repository: %v", err))
 		return exitUsage
 	}
-	listing, err := gitRun(repo, nil, "", "ls-files", "-z")
-	if err != nil {
-		eprint(fmt.Sprintf("gate standard: git ls-files in %s: %v", repo, err))
-		return exitUsage
+	var broken []string
+	files, err := filesAsked(repo, "")
+	if err == nil {
+		broken, err = standardCommit(repo, files)
 	}
-	files := map[string]bool{}
-	for _, name := range strings.Split(listing, "\x00") {
-		if name != "" {
-			files[name] = true
-		}
-	}
-	broken, err := standardRules(realPath(repo), files, func(rel string) string {
-		raw, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
-		return string(raw)
-	})
 	if err != nil {
 		eprint("gate standard: " + err.Error())
 		return exitUsage

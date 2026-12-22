@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -64,7 +65,7 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
-	sha, err := resolveRev(repo, either(rev != "", rev, "HEAD"))
+	sha, err := filesAsked(repo, rev)
 	if err != nil {
 		return M{"status": "error", "error": "no such commit: " + err.Error()}, exitUsage
 	}
@@ -82,14 +83,13 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	if len(selected) == 0 {
 		return reply, exitOK
 	}
-	lock := &OsLock{path: p("builds", rkey, "fetch-src.lock")}
+	lock := &OsLock{path: p("builds", rkey, "fetch.lock")}
 	if !acquireSoon(lock) {
 		return M{"status": "error", "error": "another fetch is already running for this repository"}, exitFailed
 	}
 	defer lock.release()
-	src := p("builds", rkey, "fetch-src")
-	if _, _, err := syncCopy(repo, sha, src, src+".index", nil); err != nil {
-		return M{"status": "error", "error": "cannot copy commit: " + err.Error()}, exitFailed
+	if edited := manifestsEdited(repo, sha); edited != "" {
+		return M{"status": "error", "error": edited}, exitUsage
 	}
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
@@ -101,7 +101,7 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 			results = append(results, row)
 			continue
 		}
-		row, exitCode := fetchWorkspace(repo, sha, rkey, runID, src, ws, base, deadline)
+		row, exitCode := fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline)
 		results = append(results, row)
 		if exitCode == exitTimeout {
 			if code == exitOK {
@@ -115,6 +115,21 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	}
 	reply["workspaces"] = results
 	return reply, code
+}
+
+// manifestsEdited says which files that decide what is fetched are not as the commit has them, or "".
+func manifestsEdited(repo, sha string) string {
+	tree, err := treeOf(repo, sha)
+	if err != nil {
+		return err.Error()
+	}
+	files, err := folderDiffers(repo, tree, "*Cargo.toml", "*Cargo.lock", "*.cargo/config.toml", "*go.mod", "*go.sum")
+	if err != nil {
+		return err.Error()
+	} else if len(files) > 0 {
+		return "folder-changed: " + someOf(files) + " not as " + short(sha) + " has them"
+	}
+	return ""
 }
 
 func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, error) {
@@ -149,6 +164,40 @@ func sameLock(once map[string]string, ws *Workspace) (M, bool) {
 	}
 	once[ws.Dir] = ws.ID
 	return nil, false
+}
+
+// pnpmLockAbove is the nearest folder of the commit, from dir up to the root, that holds a pnpm-lock.yaml; "" if none.
+func pnpmLockAbove(repo, sha, dir string) string {
+	for at := path.Clean(dir); ; at = path.Dir(at) {
+		if _, err := gitRun(repo, nil, "", "cat-file", "-e", sha+":"+path.Join(at, "pnpm-lock.yaml")); err == nil {
+			return at
+		} else if at == "." || at == "/" {
+			return ""
+		}
+	}
+}
+
+// pnpmLockCopy writes the committed files that `pnpm fetch` reads: the lock, pnpm's settings and the patches.
+func pnpmLockCopy(repo, sha, at, to string) error {
+	names, err := gitRun(repo, nil, "", "ls-tree", "-r", "-z", "--name-only", "--full-tree", sha, "--", path.Join(at, "pnpm-lock.yaml"),
+		path.Join(at, "pnpm-workspace.yaml"), path.Join(at, "package.json"), path.Join(at, ".npmrc"), path.Join(at, "patches")+"/")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(strings.Trim(names, "\x00"), "\x00") {
+		text, err := gitRun(repo, nil, "", "show", sha+":"+name)
+		if err != nil {
+			return err
+		}
+		file := filepath.Join(to, filepath.FromSlash(strings.TrimPrefix(name, either(at == ".", "", at+"/"))))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func cargoManifest(src, dir string) string {
@@ -202,10 +251,13 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	return "", fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got)
 }
 
-func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env, deadline float64) (M, int) {
+func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64) (M, int) {
 	kind := either(ws.Kind != "", ws.Kind, "cargo")
+	lockAt := ""
 	if kind == "node" {
-		return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "node workspace has no Cargo/Go fetch"}, exitOK
+		if lockAt = pnpmLockAbove(repo, sha, ws.Dir); lockAt == "" {
+			return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "no pnpm-lock.yaml at or above " + ws.Dir}, exitOK
+		}
 	}
 	if deadline-now() <= 0 {
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
@@ -216,7 +268,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 	var argv []string
 	switch kind {
 	case "cargo":
-		manifest := cargoManifest(src, ws.Dir)
+		manifest := cargoManifest(repo, ws.Dir)
 		if manifest == "" {
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "no Cargo.toml found for workspace " + ws.ID}, exitFailed
 		}
@@ -228,8 +280,14 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "cargo is not installed on this machine"}, exitFailed
 		}
 		cwd, label, argv = filepath.Dir(manifest), "cargo fetch --locked", []string{realCargo, "fetch", "--locked", "--manifest-path", manifest}
+	case "node": // into pnpm's store from a copy of the lock, so that the checkout's node_modules is left alone
+		cwd, label = p("state", "fetch-"+runID+"-"+ws.ID), "pnpm fetch"
+		defer os.RemoveAll(cwd)
+		if err := pnpmLockCopy(repo, sha, lockAt, cwd); err != nil {
+			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "the lock could not be copied: " + err.Error()}, exitFailed
+		}
 	case "go":
-		cwd = filepath.Join(src, filepath.FromSlash(ws.Dir))
+		cwd = filepath.Join(repo, filepath.FromSlash(ws.Dir))
 		if !isFile(filepath.Join(cwd, "go.mod")) {
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "no go.mod found for workspace " + ws.ID}, exitFailed
 		}
@@ -252,7 +310,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 	if left <= 0 {
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
 	}
-	code, secs, timedOut := runLogged(label, true, cwd, env, logPath, left, argv...)
+	code, secs, timedOut := runLogged(label, argv != nil, cwd, env, logPath, left, argv...)
 	row := M{"workspace": ws.ID, "kind": kind, "seconds": round3(secs), "log": logPath}
 	if timedOut {
 		row["status"], row["tail"] = "timeout", logTail(logPath)
@@ -262,10 +320,8 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 		row["status"], row["exit"], row["tail"] = "fail", code, logTail(logPath)
 		return row, exitFailed
 	}
-	if edited, known := copyDiffers(repo, sha, src, src+".index", true); !known || len(edited) > 0 {
-		_, _, _ = syncCopy(repo, sha, src, src+".index", nil)
-		row["status"] = "fail"
-		row["tail"] = either(!known, "fetch copy integrity could not be verified", "fetch modified committed files: "+strings.Join(edited, ", "))
+	if edited := manifestsEdited(repo, sha); edited != "" {
+		row["status"], row["tail"] = "fail", "fetch modified committed files: "+edited
 		return row, exitFailed
 	}
 	row["status"] = "pass"
@@ -275,7 +331,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 func printFetch(reply M) {
 	fmt.Printf("fetch %s (%s): %s\n", short(reply["commit"]), str(reply, "steps_from"), str(reply, "status"))
 	if n, ok := num(reply, "uncommitted"); ok && n > 0 {
-		fmt.Printf("  note: %.0f uncommitted file(s) ignored; fetched from committed HEAD only\n", n)
+		fmt.Printf("  note: %.0f uncommitted file(s), none of them a manifest or lock file\n", n)
 	}
 	for _, row := range objs(reply["workspaces"]) {
 		sec, _ := num(row, "seconds")
@@ -314,9 +370,9 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
-	sha, err := headOf(repo)
+	sha, err := diskID(repo)
 	if err != nil {
-		return M{"status": "error", "error": "cannot read HEAD: " + err.Error()}, exitUsage
+		return M{"status": "error", "error": "cannot read the files: " + err.Error()}, exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)
 	rkey, kerr := repoKey(repo)

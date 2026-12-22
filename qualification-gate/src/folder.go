@@ -1,0 +1,276 @@
+// The folder a run works in: the caller's own checkout, as it is on disk, committed or not. Nothing is copied. The run is named by
+// the files it found; while it works there it holds the folder, and Legion's hook refuses edits to a held folder. What slips past
+// the hook is found by comparing the folder with those files after every step, and then no pass is stored.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// folderKey names a checkout: worktrees of one repository share its key, and each keeps its own setup marks.
+func folderKey(root string) string {
+	sum := sha256.Sum256([]byte(realPath(root)))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+// mainFolder is the repository's main checkout when root is a worktree beside it, else "". Adrian, 22 December 2026: worktrees
+// are for swarms to edit and check in; the build happens in one place, on the branch they are merged to.
+func mainFolder(root string) string {
+	own, err := gitLine(root, "rev-parse", "--absolute-git-dir")
+	common, commonErr := commonDir(root)
+	if err != nil || commonErr != nil || realPath(filepath.FromSlash(own)) == common {
+		return ""
+	}
+	list, _ := git(root, "worktree", "list", "--porcelain")
+	first, _, _ := strings.Cut(strings.ReplaceAll(list, "\r\n", "\n"), "\n\n")
+	if strings.HasSuffix(first, "\nbare") {
+		return "" // a bare repository has no main checkout: any worktree may build
+	}
+	line, _, _ := strings.Cut(first, "\n")
+	return filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
+}
+
+func setupMarks(rkey, root, owner string) string {
+	return p("builds", rkey, "folders", folderKey(root), "setup", owner)
+}
+
+// folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
+// gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
+func folderDiffers(root, tree string, only ...string) ([]string, error) {
+	var hidden string
+	var hiddenErr error
+	listed := make(chan struct{})
+	go func() { // beside the other question: a build asks this many times
+		defer close(listed)
+		// The answer is in git's index file, so it stands while that file does.
+		own, _ := gitLine(root, "rev-parse", "--absolute-git-dir")
+		index, err := os.Stat(filepath.Join(filepath.FromSlash(own), "index"))
+		key := ""
+		if err == nil {
+			key = fmt.Sprint("hidden", root, only, index.ModTime().UnixNano(), index.Size())
+			if known, ok := fixedAnswers.Load(key); ok {
+				hidden = known.(string)
+				return
+			}
+		}
+		if hidden, hiddenErr = git(root, append([]string{"ls-files", "-v", "-z", "--"}, only...)...); hiddenErr == nil && key != "" {
+			fixedAnswers.Store(key, hidden)
+		}
+	}()
+	args := []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--"}
+	out, err := git(root, append(append(args, only...), notCounted...)...)
+	if <-listed; err != nil || hiddenErr != nil {
+		return nil, either(err != nil, err, hiddenErr)
+	}
+	found, at := map[string]bool{}, "HEAD"
+	for _, row := range strings.Split(out, "\x00") {
+		if oid, ok := strings.CutPrefix(row, "# branch.oid "); ok {
+			at = oid
+		} else if before, ok := map[string]int{"1 ": 8, "u ": 10, "? ": 1}[row[:min(len(row), 2)]]; ok { // the path comes after so many fields
+			found[strings.SplitN(row, " ", before+1)[before]] = true
+		}
+	}
+	// git's status leaves out a file it was told to hide (a sparse checkout, assume-unchanged), though a build finds it missing or edited.
+	for _, name := range hiddenIn(hidden) {
+		found[name] = true
+	}
+	// The run may be of other files than HEAD's: ones not committed, or a commit made or amended since with the same files.
+	if head, err := treeOf(root, at); err != nil || head != tree {
+		if err != nil || len(found) > 0 {
+			if head, err = diskTree(root); err != nil {
+				return nil, err
+			}
+			clear(found)
+		}
+		out, err := git(root, append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range strings.Split(out, "\x00") {
+			found[name] = name != ""
+		}
+	}
+	var files []string
+	for name, differs := range found {
+		if differs {
+			files = append(files, name)
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func someOf(files []string) string {
+	return strings.Join(files[:min(len(files), 8)], ", ") + either(len(files) > 8, fmt.Sprintf(" and %d more", len(files)-8), "")
+}
+
+// folderProblem says why a run of the commit cannot work in the checkout now, or "".
+func folderProblem(root, sha string) string {
+	tree, err := treeOf(root, sha)
+	if err != nil {
+		return "could not read the commit: " + err.Error()
+	}
+	files, err := folderDiffers(root, tree)
+	if err != nil {
+		return "could not compare " + root + " with the commit: " + err.Error()
+	} else if len(files) == 0 {
+		return ""
+	}
+	if head, _ := headOf(root); head != sha && commitExists(root, sha) {
+		return fmt.Sprintf("folder-moved: %s is at %s, not at %s: check that commit out, or run the gate again for the one that is there", root, short(head), short(sha))
+	}
+	return fmt.Sprintf("folder-changed: %s changed in %s after this run was asked for: run the gate again", someOf(files), root)
+}
+
+// folderHold is this run's claim on the checkout it works in: a lock that dies with the process, and beside it what runs.
+type folderHold struct {
+	lock     *OsLock
+	rec      M
+	on       bool
+	compiled bool // the run has compiled in this folder: from then on it keeps it to the end
+}
+
+// held is the claim of this process's run. A gate process runs one route on one checkout.
+var held *folderHold
+
+// holdFolder begins this run's claim on a checkout. Nothing is held yet: enter does that.
+func holdFolder(route, root, sha string) *folderHold {
+	id := either(detachedID != "", detachedID, newID())
+	held = &folderHold{lock: &OsLock{path: p("running", id+".lock")},
+		rec: M{"run_id": id, "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid()}}
+	return held
+}
+
+// enter holds the folder and then looks at it, so nothing can change between the look and the work. It gives the
+// problem, holding nothing, when the folder is not the commit.
+func (h *folderHold) enter() string {
+	if h.on {
+		return ""
+	} else if h.on = acquireSoon(h.lock); !h.on {
+		return "could not hold the folder"
+	}
+	h.rec["started_at"] = time.Now().UTC().Format(time.RFC3339)
+	if err := writeJSON(p("running", str(h.rec, "run_id")+".json"), h.rec); err != nil {
+		h.leave()
+		return "could not record the run: " + err.Error()
+	}
+	if why := folderProblem(str(h.rec, "folder"), str(h.rec, "commit")); why != "" {
+		h.leave()
+		return why
+	}
+	return ""
+}
+
+func (h *folderHold) leave() {
+	if h.on {
+		h.on = false
+		remove(p("running", str(h.rec, "run_id")+".json"))
+		h.lock.release()
+		remove(h.lock.path)
+	}
+}
+
+// claimBuild refuses a run, before it waits for anything, when another run of the same command has one of its workspaces
+// of this repository queued or running, in any folder and of any commit: the owner cancels that one or waits for it.
+func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release func(), err error) {
+	one := &OsLock{path: p("asked", "asking.lock")} // two that ask at the same moment are looked at one after the other
+	if !acquireSoon(one) {
+		return nil, fmt.Errorf("could not look at the builds already asked for")
+	}
+	defer one.release()
+	ids := []any{}
+	for _, ws := range selected {
+		ids = append(ids, ws.ID)
+	}
+	for _, rec := range liveRuns("asked") {
+		theirs, _ := rec["workspaces"].([]any)
+		if str(rec, "repo_key") != rkey || str(rec, "route") != str(h.rec, "route") || !slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) }) {
+			continue
+		}
+		id := str(rec, "run_id")
+		return nil, refusal{fmt.Sprintf("same-build: gate %s of %v at %s was asked for at %s in %s and has not ended (run %s). Wait for it: gate wait %s. Or stop it and run this again: gate cancel %s",
+			str(rec, "route"), theirs, short(rec["commit"]), str(rec, "started_at"), str(rec, "folder"), id, id, id)}
+	}
+	id := str(h.rec, "run_id")
+	mine, file := &OsLock{path: p("asked", id+".lock")}, p("asked", id+".json")
+	if !acquireSoon(mine) {
+		return nil, fmt.Errorf("could not record the build")
+	}
+	rec := M{"repo_key": rkey, "workspaces": ids, "started_at": time.Now().UTC().Format(time.RFC3339)}
+	for _, k := range []string{"run_id", "route", "commit", "folder", "pid"} {
+		rec[k] = h.rec[k]
+	}
+	release = func() { remove(file); mine.release(); remove(mine.path) }
+	if err := writeJSON(file, rec); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// runOf is the run a job belongs to, or the id itself: the logs name jobs.
+func runOf(id string) string {
+	return either(!strings.ContainsAny(id, `/\`) && isFile(p("jobs", id, "run")), strings.TrimSpace(readText(p("jobs", id, "run"))), id)
+}
+
+// liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed.
+func liveRuns(dir string) (runs []M) {
+	files, _ := filepath.Glob(p(dir, "*.json"))
+	for _, file := range files {
+		rec := readJSON(file)
+		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
+			remove(file)
+			remove(lock)
+		} else if rec != nil {
+			runs = append(runs, rec)
+		}
+	}
+	return runs
+}
+
+// runsIn is what works in the checkout a path is in.
+func runsIn(path string) []M {
+	runs, live := []M{}, liveRuns("running")
+	if len(live) == 0 {
+		return runs
+	}
+	at, _ := filepath.Abs(path)
+	for !isDir(at) && filepath.Dir(at) != at { // a file, or one about to be made
+		at = filepath.Dir(at)
+	}
+	root, err := toplevel(at)
+	if err != nil {
+		return runs
+	}
+	return append(runs, slices.DeleteFunc(live, func(rec M) bool { return str(rec, "folder") != realPath(root) })...)
+}
+
+// cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
+func cancelHeld(id string) bool {
+	id = runOf(id)
+	live := append(liveRuns("asked"), liveRuns("running")...)
+	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
+	if at < 0 {
+		return false
+	}
+	pid, _ := num(live[at], "pid")
+	lock := p("asked", id+".lock")
+	if !lockHeld(lock) {
+		lock = p("running", id+".lock")
+	}
+	stopRun(int(pid))
+	for end := time.Now().Add(20 * time.Second); lockHeld(lock) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	}
+	if lockHeld(lock) {
+		killRun(int(pid))
+	}
+	return true
+}

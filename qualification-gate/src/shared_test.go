@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,36 +15,29 @@ func isolateAccountCache(t *testing.T) {
 	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
 		t.Setenv(name, root)
 	}
-	t.Setenv("GATE_CACHE_DIR", "")
+	sharedRoot = func() (string, error) { return root, nil }
+	t.Cleanup(func() { sharedRoot = fixedRoot })
 }
 
-// GATE_CACHE_DIR is the machine's one shared folder: a session with another $HOME (a Claude profile) or another
-// GATE_HOME finds the same one, and a relative value is refused rather than resolved against a working directory.
-func TestGateCacheDirIsOneFolderWhateverTheHome(t *testing.T) {
-	isolateAccountCache(t)
-	fallback := sharedPath("cargo-build")
-	if filepath.Base(filepath.Dir(fallback)) != "RustRight" {
-		t.Fatalf("without GATE_CACHE_DIR the shared folder is RustRight in the account cache folder, got %q", fallback)
+// The installed gate has one build folder on a machine, and nothing a session, a profile or a person sets changes it.
+func TestTheBuildFolderIsFixedWhateverTheProfile(t *testing.T) {
+	first, err := sharedRoot()
+	if err != nil || !filepath.IsAbs(first) {
+		t.Fatalf("the build folder: %q %v", first, err)
 	}
-	machine := t.TempDir()
-	t.Setenv("GATE_CACHE_DIR", machine)
-	first := sharedPath("cargo-build")
-	if first != filepath.Join(machine, "cargo-build") {
-		t.Fatalf("GATE_CACHE_DIR was not the shared folder: %q", first)
+	if real, err := filepath.EvalSymlinks(first); err == nil && real != first {
+		t.Fatalf("Cargo is given %s, which is %s: two spellings of one folder build everything twice", first, real) // L218
 	}
-	other := t.TempDir()
-	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "GATE_HOME"} {
-		t.Setenv(name, other)
+	for _, disk := range [][3]string{{"darwin", "/Volumes/D", "/Volumes/D/RustRight/cache"}, {"windows", `D:\`, `D:\RustRightGate\cache`}} {
+		if _, err := os.Stat(disk[1]); disk[0] == runtime.GOOS && err == nil && first != disk[2] {
+			t.Fatalf("the machine's build folder is %s, want %s", first, disk[2])
+		}
 	}
-	if again := sharedPath("cargo-build"); again != first {
-		t.Fatalf("another HOME split the machine's shared folder: %q then %q", first, again)
+	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "GATE_HOME", "GATE_CACHE_DIR", "CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"} {
+		t.Setenv(name, t.TempDir())
 	}
-	t.Setenv("GATE_CACHE_DIR", "relative/cache")
-	if _, err := sharedRoot(); err == nil || !strings.Contains(err.Error(), "not an absolute path") {
-		t.Fatalf("a relative GATE_CACHE_DIR was accepted: %v", err)
-	}
-	if got := sharedPath("cargo-build"); !strings.HasPrefix(got, os.DevNull) {
-		t.Fatalf("a refused shared folder still resolved to a usable path: %q", got)
+	if again, err := sharedRoot(); again != first || err != nil {
+		t.Fatalf("another profile has another build folder: %s, then %s (%v)", first, again, err)
 	}
 }
 

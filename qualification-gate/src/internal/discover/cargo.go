@@ -173,9 +173,27 @@ func (f *finder) above(dir string, names ...string) (at, file, flag string) {
 	}
 }
 
+// releaseChecks asks RightKit in Stage 1, for each system, what build-app would refuse from the commit's files and the registries: an
+// app was compiled for minutes before a stale pin, a wrong licence hash or a package outside the list was named (22 December 2026).
+func (f *finder) releaseChecks() (checks []outCheck) {
+	for _, at := range sortedKeys(f.apps) {
+		if !rightKitFrom(f.read, at, 23) {
+			continue
+		}
+		for _, sys := range rightKitSystems {
+			checks = append(checks, outCheck{ID: "release-" + cargoID(at), Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
+				Cmd: "pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + sys[0]})
+		}
+	}
+	return checks
+}
+
 // RightKitReady is whether dir's package.json pins @rightkit/release 0.6.120 or later (an rc counts), the release whose build-app and
 // web-build the gate derives (R5); an older app keeps its own package step. A workspace or link spec is RightKit's own.
-func RightKitReady(read func(string) string, dir string) bool {
+func RightKitReady(read func(string) string, dir string) bool { return rightKitFrom(read, dir, 0) }
+
+// rightKitFrom is the same from release candidate rc of 0.6.120 on.
+func rightKitFrom(read func(string) string, dir string, rc int) bool {
 	var pkg struct{ Dependencies, DevDependencies map[string]string }
 	_ = json.Unmarshal([]byte(read(path.Join(dir, "package.json"))), &pkg)
 	v := strings.TrimLeft(either(pkg.DevDependencies["@rightkit/release"] != "", pkg.DevDependencies, pkg.Dependencies)["@rightkit/release"], "^~>=v ")
@@ -183,7 +201,9 @@ func RightKitReady(read func(string) string, dir string) bool {
 	if n, _ := fmt.Sscanf(v, "%d.%d.%d", &a, &b, &c); n < 3 {
 		return v != ""
 	}
-	return a > 0 || b > 6 || b == 6 && c >= 120
+	have := rc // no candidate: the release itself
+	_, _ = fmt.Sscanf(v, "0.6.120-rc.%d", &have)
+	return a > 0 || b > 6 || b == 6 && (c > 120 || c == 120 && have >= rc)
 }
 
 // releaseSteps builds the app crate (Tauri, or release_app) unsigned into its "app" output from its right-release.config's folder, installing it unless the setup does.
@@ -192,6 +212,10 @@ func (f *finder) releaseSteps(dir, crate string, setup []any, wanted bool) (step
 	if config == "" || !RightKitReady(f.read, at) || !wanted && !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate (a Tauri one, or named by release_app), not another crate of its workspace
 		return nil, nil
 	}
+	if f.apps == nil {
+		f.apps = map[string]bool{}
+	}
+	f.apps[at] = true
 	install, deps, web := "pnpm "+flag+"install --frozen-lockfile && ", "", false
 	for _, step := range setup {
 		s, _ := step.(outStep)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -56,8 +57,9 @@ func stepEnv(declared []string) Env {
 		if !ok || name == "" || ownEnv[upper] || !(machineEnv[upper] || keep[upper]) {
 			continue
 		}
-		env[name] = value
+		env[either(upper == "PATH", upper, name)] = value // Windows spells it Path; every later use says PATH
 	}
+	env["CARGO_HOME"] = realPath(filepath.Dir(cargoConfig())) // one spelling, or Cargo rebuilds every crate the other one built
 	// No step downloads a toolchain: the gate installs what a commit pins, once, before any step (installPinned).
 	if !keep["RUSTUP_AUTO_INSTALL"] {
 		env["RUSTUP_AUTO_INSTALL"] = "0"
@@ -133,13 +135,19 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	limit := time.After(time.Duration(timeoutS * float64(time.Second)))
 	asked := time.NewTicker(300 * time.Millisecond)
 	defer asked.Stop()
+	said, next := time.NewTimer(10*time.Second), 10*time.Second // then at 20, 40 and so on: a long run and a stuck one both looked like nothing
+	defer said.Stop()
 	for waiting := true; waiting; {
 		select {
 		case <-done:
 			waiting = false
 		case <-limit:
 			finished, waiting = false, false
-			fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap\n", int(timeoutS))
+			fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's %d s of work. Time in line is not counted.\n", int(timeoutS), stepTimeoutS)
+		case <-said.C:
+			eprint(fmt.Sprintf("still running after %.0f s: %s", since(), logPath))
+			said.Reset(next)
+			next *= 2
 		case <-asked.C:
 			if endOnStop && stopping.Load() {
 				finished, waiting = false, false
@@ -167,6 +175,11 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		code = 1 // ended by a signal
 	}
 	return code, since(), false
+}
+
+// toolMissing says a command ended because this machine has no such program, or could not start it: the machine is at fault and not the code.
+func toolMissing(code int, tail string) bool {
+	return code == 127 || code == 9009 || runtime.GOOS == "windows" && code != 0 && strings.Contains(tail, "is not recognized as an internal or external command")
 }
 
 // Bound a short tool query. The last result indicates whether it ran to completion.

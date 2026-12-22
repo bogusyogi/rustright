@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -26,28 +27,31 @@ var subdirs = []string{"jobs", "cache", "builds", "artifacts", "logs", "state"}
 
 func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
-// The home is GATE_HOME, else the one in config.json beside the installed bin folder (~/Library/RustRight, %LOCALAPPDATA%\RustRight, whose release\current\bin copy shares it), else ~/.simple-gate.
-func homeFile() string {
-	exe, _ := os.Executable()
-	return filepath.Join(strings.TrimSuffix(filepath.Dir(filepath.Dir(exe)), string(filepath.Separator)+filepath.Join("release", "current")), "config.json")
+// accountHome is this user's home as the system has it on record, whatever HOME, USERPROFILE and LOCALAPPDATA say. Each
+// Claude profile sets its own, and followed there the gate kept one build folder and one compile lock per profile.
+func accountHome() string {
+	if u, err := user.Current(); err == nil && filepath.IsAbs(u.HomeDir) {
+		return u.HomeDir
+	}
+	return ""
 }
 
+// homeFile is the account's one record of the gate's home, read by every copy of the gate.
+func homeFile() string {
+	at := map[string]string{"darwin": "Library/RustRight", "windows": "AppData/Local/RustRight"}[runtime.GOOS]
+	return filepath.Join(accountHome(), filepath.FromSlash(either(at != "", at, ".cache/RustRight")), "config.json")
+}
+
+// recordedHome is the home that file names, "" when it names none.
 func recordedHome() string {
-	var c struct{ Home string }
+	c := map[string]string{}
 	raw, _ := os.ReadFile(homeFile())
 	_ = json.Unmarshal(raw, &c)
-	return either(filepath.IsAbs(c.Home), c.Home, "")
+	return either(filepath.IsAbs(c["home"]), c["home"], "")
 }
 
 func home() string {
-	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), recordedHome())
-	if path == "" {
-		h, err := os.UserHomeDir()
-		if err != nil {
-			h = os.TempDir()
-		}
-		path = filepath.Join(h, ".simple-gate")
-	}
+	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), either(recordedHome() != "", recordedHome(), filepath.Join(either(accountHome() != "", accountHome(), os.TempDir()), ".simple-gate")))
 	if abs, err := filepath.Abs(path); err == nil {
 		return abs
 	}
@@ -203,6 +207,17 @@ func bookkeeping(line string) bool {
 		strings.Contains(line, " --crate-name ")
 }
 
+// strs is a JSON list of strings as Go has it.
+func strs(v any) (out []string) {
+	items, _ := v.([]any)
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func splitLines(text string) []string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.TrimSuffix(text, "\n")
@@ -302,7 +317,7 @@ func truthy(v any) bool {
 // A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's /var, a link to /private/var, and a Windows short name, a
 // compile into a folder not yet made was taken for one outside the gate's target folder).
 func realPath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && runtime.GOOS != "windows" {
 		return resolved
 	}
 	abs, err := filepath.Abs(path)
@@ -310,7 +325,14 @@ func realPath(path string) string {
 		return path
 	}
 	if parent := filepath.Dir(abs); parent != abs {
-		return filepath.Join(realPath(parent), filepath.Base(abs))
+		abs = filepath.Join(realPath(parent), filepath.Base(abs))
+	}
+	// Go's EvalSymlinks does not follow a Windows junction, and that is what leads a Claude profile's .cargo and .rustup to the account's.
+	if to, err := os.Readlink(abs); err == nil && runtime.GOOS == "windows" && filepath.IsAbs(to) && exists(abs) {
+		return realPath(to)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
 	}
 	return abs
 }

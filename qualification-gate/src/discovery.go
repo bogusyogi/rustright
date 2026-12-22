@@ -10,31 +10,33 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gate/internal/discover"
 )
 
 // commitFiles is the commit's files (their paths from its root) and the blob each one is.
 func commitFiles(repo, sha string) (files map[string]bool, blobs map[string]string, err error) {
-	listing, err := gitRun(repo, nil, "", "ls-tree", "-r", "-z", "--full-tree", sha)
+	entries, err := commitEntries(repo, sha)
 	if err != nil {
 		return nil, nil, err
 	}
 	files, blobs = map[string]bool{}, map[string]string{}
-	for _, item := range strings.Split(listing, "\x00") {
-		meta, name, ok := strings.Cut(item, "\t")
-		if f := strings.Fields(meta); ok && len(f) == 3 && (f[0] == "100644" || f[0] == "100755") {
-			files[name], blobs[name] = true, f[2]
+	for name, entry := range entries {
+		if entry[2] == "100644" || entry[2] == "100755" {
+			files[name], blobs[name] = true, entry[1]
 		}
 	}
 	return files, blobs, nil
 }
 
+// blobTexts is every blob this process has read, by its id.
+var blobTexts sync.Map
+
 // blobReader answers file reads through one lazily started `git cat-file --batch`, and remembers the answers.
 type blobReader struct {
 	repo  string
 	blobs map[string]string
-	cache map[string]string
 	cmd   *exec.Cmd
 	in    io.WriteCloser
 	out   *bufio.Reader
@@ -42,9 +44,10 @@ type blobReader struct {
 }
 
 func (b *blobReader) start() {
-	c := exec.Command("git", "-C", b.repo, "cat-file", "--batch")
+	c := exec.Command(gitProgram(), "-C", b.repo, "cat-file", "--batch")
 	c.Env = gitEnv(nil)
 	quiet(c)
+	noConsole(c)
 	if b.in, b.err = c.StdinPipe(); b.err != nil {
 		return
 	}
@@ -63,10 +66,10 @@ func (b *blobReader) start() {
 }
 
 func (b *blobReader) read(rel string) string {
-	if text, ok := b.cache[rel]; ok {
-		return text
-	}
 	id := b.blobs[rel]
+	if text, ok := blobTexts.Load(id); ok {
+		return text.(string)
+	}
 	if id == "" || b.err != nil {
 		return ""
 	}
@@ -92,8 +95,8 @@ func (b *blobReader) read(rel string) string {
 	if _, b.err = io.ReadFull(b.out, body); b.err != nil {
 		return ""
 	}
-	b.cache[rel] = string(body[:size])
-	return b.cache[rel]
+	blobTexts.Store(id, string(body[:size]))
+	return string(body[:size])
 }
 
 func (b *blobReader) close() {
@@ -105,7 +108,7 @@ func (b *blobReader) close() {
 
 // discoverPlan is the step list internal/discover makes from a commit's files, as JSON, and what it came from.
 func discoverPlan(repo string, files map[string]bool, blobs map[string]string) (plan, source string, found bool, err error) {
-	reader := &blobReader{repo: repo, blobs: blobs, cache: map[string]string{}}
+	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
 	plan, source, found, err = discover.Discover(files, reader.read)
 	if err == nil && reader.err != nil {

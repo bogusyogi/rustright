@@ -299,7 +299,12 @@ func main() {
 		// Any other error reading it fails. A watchdog ends a step whose test was killed outright and never released
 		// it: that is a failure, said as one, never a pass (Gate boss, 12 December: a hold that passed by itself
 		// after a minute let a job pass and its request answer early).
-		for end := time.Now().Add(5 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		// A build step of a repository with Rust holds the machine's one compile line, which the apps wait in: never for long.
+		limit := 40 * time.Minute
+		if list, _ := os.ReadFile(".gate.toml"); os.Getenv("GATE_LANE") == "build" && strings.Contains(string(list), "cargo") {
+			limit = 2 * time.Minute
+		}
+		for end := time.Now().Add(limit); ; time.Sleep(50 * time.Millisecond) {
 			_, err := os.Stat(args[0])
 			if os.IsNotExist(err) {
 				return
@@ -307,7 +312,7 @@ func main() {
 				fmt.Println("hold:", err)
 				os.Exit(1)
 			} else if time.Now().After(end) {
-				fmt.Println("hold: watchdog: " + args[0] + " was not released in five minutes; its test is gone or stuck")
+				fmt.Println("hold: watchdog: " + args[0] + " was not released in " + limit.String() + "; its test is gone or stuck")
 				os.Exit(1)
 			}
 		}
@@ -377,6 +382,13 @@ func main() {
 		// other code, as a packager starts a bundler, and that asks too.
 		ask(args[0], args[1], args[2])
 		_ = exec.Command(selfPath, "ask", args[0], args[1], args[2]).Run()
+		return
+	case "install":
+		// install <ledger> <label>: as pnpm does, a node_modules that also holds the time of this install
+		_ = os.MkdirAll("node_modules", 0o755)
+		_ = os.WriteFile(filepath.Join("node_modules", "package.js"), []byte("one\n"), 0o644)
+		_ = os.WriteFile(filepath.Join("node_modules", ".pnpm-workspace-state-v1.json"), []byte(fmt.Sprintf(`{"lastValidatedTimestamp":%d}`, time.Now().UnixNano())), 0o644)
+		appendEvent(args[0], map[string]any{"kind": "check", "label": args[1]})
 		return
 	case "made":
 		// made <name> <text>: writes a file into the step's build folder
@@ -492,6 +504,10 @@ func main() {
 			}
 		}
 		appendEvent(args[0], map[string]any{"kind": "env", "where": args[1], "env": seen})
+		return
+	case "priority":
+		// priority <ledger> <where>: the priority this step runs at, as its system numbers it
+		appendEvent(args[0], map[string]any{"kind": "priority", "where": args[1], "value": priority()})
 		return
 	case "slowif":
 		// slowif <file> <seconds>: sleeps only if the file begins "slow"

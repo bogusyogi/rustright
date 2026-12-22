@@ -36,17 +36,17 @@ func TestMembersReassignWipesOnceInTheRegistry(t *testing.T) {
 		return dir
 	}
 	app, other := unit("app", "0123abcd"), unit("serde", "4567ef01")
-	if why := claimMembers("key-one", map[string]string{"app": "."}); why != "" || !exists(app) {
+	if why := claimMembers("key-one", "folder", map[string]string{"app": "."}); why != "" || !exists(app) {
 		t.Fatalf("the first claim: %q", why)
 	}
-	if why := claimMembers("key-one", map[string]string{"app": "."}); why != "" || !exists(app) {
+	if why := claimMembers("key-one", "folder", map[string]string{"app": "."}); why != "" || !exists(app) {
 		t.Fatalf("the same checkout again: %q", why)
 	}
-	if why := claimMembers("key-two", map[string]string{"app": "."}); why != "" || exists(app) || !exists(other) {
+	if why := claimMembers("key-two", "folder", map[string]string{"app": "."}); why != "" || exists(app) || !exists(other) {
 		t.Fatalf("a second checkout: %q; app units kept %v, serde units kept %v", why, exists(app), exists(other))
 	}
 	again := unit("app", "89abcdef")
-	if why := claimMembers("key-two", map[string]string{"app": "."}); why != "" || !exists(again) {
+	if why := claimMembers("key-two", "folder", map[string]string{"app": "."}); why != "" || !exists(again) {
 		t.Fatalf("the new owner's claim wiped again: %q", why)
 	}
 	if got, _ := readJSON(membersFile())["app"].(map[string]any); got["repo_key"] != "key-two" || got["rel_dir"] != "." {
