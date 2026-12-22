@@ -228,7 +228,7 @@ func TestScopeSize(t *testing.T) {
 	// The same day, "bring the tests timing under 3 minutes ... pull all the levers": git is asked once, and two of its questions at once, and starts without a console on Windows (9630).
 	// "why are there commits? didn't i change what we were doing? from commit and making a copy to going to wokring of disk while locking the area":
 	// a run is of the files on disk, committed or not, and is filed under their fingerprint (9700).
-	// "the hook cannot be legions, what if legion isn't installed. the gate has to have it's own prevention for this": guard.go (10150).
+	// "the hook cannot be legions, what if legion isn't installed. the gate has to have it's own prevention for this": writes.go (10150).
 	const limit = 10150
 	total := 0
 	for _, text := range sourceFiles(t) {

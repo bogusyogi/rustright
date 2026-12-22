@@ -290,6 +290,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 				t.Errorf("unblock left %s", raw)
 			}
 		}
+		j.write("src/a.txt", "written when the run had ended\n") // the next step's build is one Gate has no result of
 	})
 
 	j.step("a build is cancelled from another terminal and says so once", func(t *testing.T) {
