@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.14"
+var version = "0.6.15"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -44,6 +44,7 @@ const (
 	exitUsage   = 2
 	exitDown    = 3
 	exitTimeout = 4
+	exitChanged = 5
 )
 
 const usage = `gate: a small gate. Preflight first, then the compiles one workspace at a time, then the tests.
@@ -52,7 +53,8 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
   gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
                           Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
-                          in the repository's main checkout, not in a worktree. Nobody edits a folder while a run works in it
+                          in the repository's main checkout, not in a worktree. An edit does not stop it: it ends, names
+                          the files that changed, and stores no pass
   gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
@@ -69,12 +71,11 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate standard [repo]    run the app standard's rules on a repository
   gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
-  gate standin block FOLDER...|unblock [FOLDER...]|status
-                          refuse what goes past Gate: in a .cargo folder every compile it did not start, in an agent's .claude or
-                          .codex folder every write to a checkout while a run works in it (gate version --install-bin sets those)
+  gate standin block FOLDER...|unblock|status
+                          refuse in a .cargo folder every compile Gate did not start
   gate version [--json] [--install-bin [--to PATH]]
 
-Exit codes: 0 pass, 1 the code failed, 2 refused or bad request, 4 a wait timed out.`
+Exit codes: 0 pass, 1 the code failed, 2 refused or bad request, 4 a wait timed out, 5 built, but files changed meanwhile.`
 
 type parsed struct {
 	pos  []string
@@ -265,7 +266,7 @@ func normalizeTo(to string) (string, bool) {
 }
 
 // cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now; with --folder PATH, what works in the
-// checkout that path is in, whose files are not to be edited until it ends.
+// checkout that path is in.
 func cmdStatus(args []string) int {
 	a, err := parseArgs(args, []string{"folder"}, []string{"json"})
 	if err == nil && len(a.pos) == 0 && a.one("folder", "") != "" {
@@ -306,7 +307,7 @@ func cmdWait(args []string) int {
 	ensureHome()
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	pending := append([]string{}, a.pos...)
-	worst := exitOK
+	worst, changed := exitOK, false
 	for len(pending) > 0 && time.Now().Before(deadline) {
 		var still []string
 		for _, id := range pending {
@@ -320,7 +321,8 @@ func cmdWait(args []string) int {
 			default:
 				printRunStatus(rec)
 				code, _ := num(rec, "exit_code")
-				worst = max(worst, int(code))
+				changed = changed || int(code) == exitChanged
+				worst = max(worst, either(int(code) == exitChanged, exitOK, int(code)))
 			}
 		}
 		if pending = still; len(pending) > 0 {
@@ -331,7 +333,7 @@ func cmdWait(args []string) int {
 		eprint("still waiting on: " + strings.Join(pending, " "))
 		return exitTimeout
 	}
-	return worst
+	return either(worst == exitOK && changed, exitChanged, worst)
 }
 
 // cmdCancel is `gate cancel <run_id>`: the only way a running step ends before its cap, and only when asked for by name.
@@ -374,9 +376,6 @@ func cmdDoctor(args []string) int {
 	shared, sharedWhy := sharedRoot()
 	say(sharedWhy == nil, either(sharedWhy == nil, "one build folder for this machine: "+shared, fmt.Sprint(sharedWhy)))
 	say(strings.Contains(readText(cargoConfig()), blockBegin), "compiles outside Gate are refused (gate standin block ~/.cargo)")
-	for _, dir := range agentFolders() {
-		say(hookIn(hookFile(dir)), "writes to a folder a run works in are refused in "+dir+" (gate standin block "+dir+")")
-	}
 	why := diskShort()
 	say(why == "", either(why == "", "disk space is over the floor", why))
 	for _, tool := range [][]string{{"git", "--version"}, {"go", "version"}, {"cargo", "--version"}, {"rustc", "--version"}} {
@@ -625,14 +624,6 @@ func cmdVersion(rest []string) int {
 			eprint(fmt.Sprintf("gate: install-bin: %v", err))
 			return exitFailed
 		}
-		for _, dir := range agentFolders() { // the gate in its own place guards the folders it works in, whatever else is installed
-			if a.one("to", "") == "" {
-				if err := setHook(hookFile(dir), defaultHostBin()); err != nil {
-					eprint(fmt.Sprintf("gate: install-bin: writes to a folder a run works in are not refused: %v", err))
-					return exitFailed
-				}
-			}
-		}
 	}
 	if a.flag["json"] {
 		printJSON(M{"kind": "gate-version", "status": "complete", "version": version, "commit": gateCommit()})
@@ -681,8 +672,6 @@ func cliMain(args []string) int {
 		return cmdDoctor(rest)
 	case "standin":
 		return cmdStandin(rest)
-	case "_hook":
-		return cmdHook(os.Stdin)
 	case "_detached":
 		if len(rest) != 1 {
 			return exitUsage

@@ -34,6 +34,8 @@ type stageRun struct {
 	preflight                     M
 	named                         []string // the workspaces asked for, and no others
 	hostFault                     bool     // every failed check failed for want of a program on this machine
+	began, waited                 float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
+	tries                         int      // those times
 }
 
 // refusal is a request the stages cannot start: a usage or precondition fault, exit 2.
@@ -260,17 +262,46 @@ func cmdBuild(args []string) int {
 		return refused(a, err)
 	}
 	defer unclaim()
-	if pass, err := run.preflightInTurn(false); err != nil {
-		return refused(a, err)
-	} else if !pass { // Stage 2 does not start on a commit that failed Stage 1
-		return run.reportPreflight(a)
+	defer leaveLane()
+	var release func()
+	var code int
+	var doc M
+	for doc == nil {
+		pass, err := run.preflightInTurn(false)
+		if err == nil && pass && release == nil {
+			if release, err = run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository"); err == nil {
+				defer release()
+			}
+		}
+		why := ""
+		if err == nil && pass {
+			if code, doc = run.buildAndTest(a.one("to", "build"), selected, !a.flag["json"]); doc != nil {
+				break
+			}
+			why = "moved"
+		} else if run.tries < 3 && !stopping.Load() {
+			why = folderProblem(run.repo, run.sha)
+		}
+		if why == "" || a.one("commit", "") != "" || a.one("to", "build") == "package" { // it is asked for one commit, and no other files will do
+			if err == nil && pass {
+				err = refusal{folderProblem(run.repo, run.sha)}
+			}
+			if err != nil {
+				return refused(a, err)
+			}
+			return run.reportPreflight(a) // Stage 2 does not start on files that failed Stage 1
+		}
+		eprint("files changed before anything was compiled: they are checked and built as they are now")
+		next, err := openRun(a)
+		if err == nil {
+			selected, err = next.selected(a.val["workspace"], false)
+		}
+		if err != nil {
+			return refused(a, err)
+		}
+		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
+		run, held.rec["commit"] = next, next.sha
 	}
-	release, err := run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
-	if err != nil {
-		return refused(a, err)
-	}
-	defer release()
-	code, doc := run.buildAndTest(a.one("to", "build"), selected, !a.flag["json"])
 	if a.flag["json"] {
 		printJSON(doc)
 	}
@@ -332,8 +363,10 @@ func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 // the compile lane, then Stage 3 without it. The lane went back after each, and other apps compiled between the parts of one build
 // (Adrian, 22 December 2026). It writes build.json and test.json, and gives the exit code and the document it answers with.
 func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int, M) {
-	began := now()
-	deadline, results, code, machine := began+stepTimeoutS, map[string]M{}, exitOK, ""
+	var changed []string
+	r.began = either(r.began == 0, now(), r.began)
+	began := r.began
+	deadline, results, code, machine := began+r.waited+stepTimeoutS, map[string]M{}, exitOK, ""
 	defer tellFlags(5*time.Second, func() M {
 		waited := float64(inLine.Load()) / 1e9
 		if since := inLineSince.Load(); since != 0 {
@@ -350,7 +383,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "deadline": deadline}
+			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
@@ -361,6 +394,10 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		if ws.Kind != "node" && ws.Kind != "go" {
 			parts[i].done, _ = next()
 			deadline, _ = num(job, "deadline") // with the time it waited in line
+			if str(parts[i].done, "status") == "moved" {
+				r.waited = deadline - began - stepTimeoutS
+				return exitUsage, nil
+			}
 		}
 	}
 	leaveLane()
@@ -373,7 +410,14 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		leaveLane()
 		deadline, _ = num(part.job, "deadline")
 		result := part.done
+		if str(result, "status") == "moved" {
+			r.waited = deadline - began - stepTimeoutS
+			return exitUsage, nil
+		}
 		results[ws.ID] = result
+		if files, _ := result["edited"].([]string); files != nil {
+			changed = files
+		}
 		if say {
 			fmt.Printf("workspace %s: %s\n", ws.ID, str(result, "status"))
 			printSteps(objs(result["steps"]), "  ")
@@ -381,7 +425,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 				fmt.Println("  " + reason)
 			}
 		}
-		if outcome := outcomeOf(result); outcome != "pass" {
+		if outcome := outcomeOf(result); outcome != "pass" && outcome != "changed" {
 			code = max(code, either(outcome == "code-failure", exitFailed, exitUsage))
 			machine = either(outcome == "infrastructure", ws.ID, machine)
 		}
@@ -390,14 +434,14 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		held.leave()
 	}
 	build, test := r.buildDoc(selected, results), r.testDoc(selected, results)
-	status := either(build["status"] == "pass" && test["status"] == "pass", "pass", "fail")
+	status := either(build["status"] == "pass" && test["status"] == "pass", "pass", either(code == exitOK && changed != nil, "changed", "fail"))
 	r.keepEarlier(build, test)
 	err := writeJSON(resultFile(r.rkey, r.tree, "build"), build)
 	test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
 	if err2 := writeJSON(resultFile(r.rkey, r.tree, "test"), test); err == nil {
 		err = err2
 	}
-	code = either(status == "pass", exitOK, max(code, exitFailed))
+	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
 	if err != nil { // a result nobody can read back is no pass (L116)
 		eprint("the result of this build could not be written, so it is no pass: " + err.Error())
 		status, code = "fail", exitUsage
@@ -406,13 +450,17 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if say {
 		fmt.Printf("took %.0f s, %.0f s of it in line\n", took, waited)
 	}
+	if status == "changed" {
+		eprint("built, but files changed while it worked: " + someOf(changed) + ". What it made can be used and is in " + outputsDir(r.rkey, selected[0].ID) +
+			". No pass is stored, so it is no release: run the gate again for that, and only what changed is compiled")
+	}
 	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine}
 	record, _ := json.Marshal(row)
 	appendLine(p("logs", "builds.jsonl"), string(record))
 	if machine != "" {
 		tellAdrian(flagsOf(M{"repo": r.repo, "commit": r.sha, "machine_fault": machine})[0])
 	}
-	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
+	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
 		"build_digest": resultDigest(r.rkey, r.tree, "build"), "test_digest": resultDigest(r.rkey, r.tree, "test"), "build": build, "test": test}
 }
 
@@ -627,13 +675,18 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	defer leaveLane()
 	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.tree, "preflight")}
 	if route == "ci" {
 		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
+		if doc == nil {
+			release()
+			return refused(a, refusal{folderProblem(run.repo, run.sha)})
+		}
 		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
 		if code != exitOK {
 			release()
-			out["status"] = either(code == exitFailed, "fail", "refused")
+			out["status"] = either(code == exitChanged, "changed", either(code == exitFailed, "fail", "refused"))
 			if a.flag["json"] {
 				printJSON(out)
 			}

@@ -3,7 +3,6 @@ package e2e_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -115,7 +114,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 	j.write("local.env", "kept out of git\n") // a build sees its folder's ignored files; a copy of the commit had none
 	standardStub(j.write)
 	j.plan(planOf([]map[string]any{check("reads", stepCmd("pass"), "reads", []string{"src"})}, map[string]any{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src"},
-		"build": []string{stepCmd("needs", "local.env") + " && " + j.note("built") + " && " + stepCmd("hold", hold)}}))
+		"build": []string{stepCmd("needs", "local.env") + " && " + j.note("built") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("needs", "local.env")}}))
 	sha := j.commit("committed")
 	older := j.git("rev-parse", "HEAD^{tree}")
 	j.write("src/a.txt", "the files being built\n")
@@ -157,7 +156,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		}
 	})
 
-	j.step("an edit under a build costs its pass and nobody their file", func(t *testing.T) {
+	j.step("an edit does not stop a build: it ends and names the files and stores no pass", func(t *testing.T) {
 		_ = j.held(hold)
 		j.write("src/a.txt", "more files to build\n")
 		tree := j.ask(0, "preflight", "--workspace", "ws")["tree"].(string)
@@ -168,8 +167,9 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		j.git("add", "-A")
 		j.git("commit", "-q", "-m", "the branch moves while the build works")
 		_ = os.Remove(hold)
-		if code := building.ends(); code != 1 || !strings.Contains(building.out()+building.err(), "files changed while this step ran: other.txt, src/a.txt") {
-			t.Errorf("a build whose folder was edited under it: %d\n%s%s", code, building.out(), building.err())
+		code, said := building.ends(), building.out()+building.err()
+		if code != 5 || !strings.Contains(said, "built, but files changed while it worked: other.txt, src/a.txt") || !strings.Contains(said, "No pass is stored") {
+			t.Errorf("a build whose folder was edited under it: %d\n%s", code, said)
 		}
 		if got := readText(t, path); got != "somebody's work\n" {
 			t.Errorf("the edit was not left alone: %q", got)
@@ -179,118 +179,25 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 				t.Errorf("gate %v: a build of mixed files is stored as a pass: %s", args, out)
 			}
 		}
+		if _, err := os.Stat(filepath.Join(j.env["HOME"], ".claude")); err == nil {
+			t.Error("Gate made settings for an agent")
+		}
+		j.say(0, ask...) // asked again, it is a build of the files that are there
+		j.say(0, "stored", "--to", "build")
 	})
 
-	j.step("an agent's write to the held folder is refused by Gate alone, and allowed when the run ends", func(t *testing.T) {
-		user := filepath.Join(j.tmp, "agents")
-		for _, name := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA"} {
-			was, had := j.env[name]
-			defer func() {
-				if delete(j.env, name); had {
-					j.env[name] = was
-				}
-			}()
-			j.env[name] = user
-		}
-		settings := map[string]string{filepath.Join(user, ".claude", "settings.json"): "{\n  \"model\": \"mine\",\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"theirs\"}]}\n    ]\n  }\n}\n",
-			filepath.Join(user, ".codex", "hooks.json"): "{}\n"}
-		for file, text := range settings {
-			if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(text), 0o600)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		contains(t, "doctor before the install", func() string { _, out, _ := j.gate("doctor"); return out }(), "FAIL  writes to a folder a run works in")
-		j.say(0, "version", "--install-bin")
-		j.say(0, "version", "--install-bin") // again adds nothing
-		var command string
-		for file, text := range settings {
-			var now struct {
-				Hooks struct {
-					PreToolUse []struct {
-						Matcher string
-						Hooks   []struct{ Command string }
-					}
-				}
-			}
-			raw := readText(t, file)
-			if err := json.Unmarshal([]byte(raw), &now); err != nil {
-				t.Fatalf("%s is broken: %v\n%s", file, err, raw)
-			}
-			all := now.Hooks.PreToolUse
-			if theirs := strings.Count(text, "matcher"); len(all) != theirs+1 || theirs == 1 && (all[0].Hooks[0].Command != "theirs" || !strings.Contains(raw, "\"model\": \"mine\"")) {
-				t.Fatalf("the hooks in %s: %s", file, raw)
-			}
-			command = all[len(all)-1].Hooks[0].Command
-		}
-		program, rest, _ := strings.Cut(strings.TrimPrefix(command, "\""), "\"")
-		asks := func(cwd, tool string, input map[string]any) (int, string) {
-			t.Helper()
-			c := exec.Command(filepath.FromSlash(program), strings.Fields(rest)...)
-			var said bytes.Buffer
-			c.Env, c.Dir, c.Stderr = j.envList(), j.tmp, &said
-			c.Stdin = bytes.NewReader(must(json.Marshal(map[string]any{"cwd": cwd, "tool_name": tool, "tool_input": input})))
-			_ = c.Run()
-			return c.ProcessState.ExitCode(), said.String()
-		}
-		shell := func(text string) map[string]any { return map[string]any{"command": text} }
-		slash := filepath.ToSlash
+	j.step("a step that fails after an edit names the files that changed", func(t *testing.T) {
 		_ = j.held(hold)
+		j.write("src/a.txt", "a third set of files\n")
 		building := j.start(j.repo, ask...)
 		j.awaits("built")
-		id := fmt.Sprint(at(j.runningIn(j.repo), 0, "run_id"))
-		type write struct {
-			cwd, tool string
-			input     map[string]any
-		}
-		refused := []write{
-			{j.tmp, "Edit", map[string]any{"file_path": path}},
-			{j.tmp, "Write", map[string]any{"file_path": filepath.Join(j.repo, "not", "there", "yet.txt")}},
-			{j.repo, "apply_patch", shell("*** Begin Patch\n*** Update File: src/a.txt\n@@\n-a\n+b\n*** End Patch")},
-			{j.repo, "shell", map[string]any{"command": []string{"bash", "-lc", "echo x > src/a.txt"}}},
-			{j.tmp, "Bash", shell("cd '" + slash(j.repo) + "' && python3 - <<'EOF'\nopen('src/a.txt','w').write('x')\nEOF")},
-			{j.tmp, "Bash", shell("cat <<EOF >> \"" + slash(path) + "\"\nx\nEOF")},
-			{j.tmp, "Bash", shell("git -C '" + slash(j.repo) + "' checkout -- .")},
-			{j.tmp, "PowerShell", shell("Set-Content -Path '" + slash(path) + "' -Value x")},
-		}
-		for _, text := range []string{"sed -i '' s/a/b/ src/a.txt", "rm -rf src", "mv src/a.txt /tmp/x", "cp /tmp/x src/", "true; tee src/a.txt < /tmp/x", "git stash", "pnpm install", "cat <<< x\ntouch new.txt"} {
-			refused = append(refused, write{j.repo, "Bash", shell(text)})
-		}
-		for _, w := range refused {
-			if code, said := asks(w.cwd, w.tool, w.input); code != 2 || !strings.Contains(said, "gate cancel "+id) {
-				t.Errorf("a write to the held folder is let through: %v: %d %s", w, code, said)
-			}
-		}
-		away := slash(filepath.Join(j.tmp, "away.txt"))
-		allowed := []write{
-			{j.tmp, "Edit", map[string]any{"file_path": filepath.Join(beside, "src", "a.txt")}},
-			{j.repo, "Write", map[string]any{"file_path": filepath.Join(j.tmp, "away.txt")}},
-		}
-		for _, text := range []string{"cat src/a.txt 2>&1 | grep a > /dev/null", "git status && git add -A && git diff > '" + away + "'", "chmod 755 '" + away + "'", "echo 'rm src/a.txt > src/a.txt'",
-			"gate cancel " + id, "sed -n 1,2p src/a.txt", "python3 -c \"print(open('src/a.txt').read())\"", "cd '" + slash(beside) + "' && touch src/a.txt"} {
-			allowed = append(allowed, write{j.repo, "Bash", shell(text)})
-		}
-		for _, w := range allowed {
-			if code, said := asks(w.cwd, w.tool, w.input); code != 0 {
-				t.Errorf("what writes nothing in the held folder is refused: %v: %d %s", w, code, said)
-			}
-		}
-		if said := j.say(2, "lock"); !strings.Contains(said, "gate cancel "+id) {
-			t.Errorf("gate lock in a held folder: %s", said)
-		}
+		j.write("src/a.txt", "half an edit\n")
+		_ = os.Remove(filepath.Join(j.repo, "local.env")) // the test after this build step needs it
 		_ = os.Remove(hold)
-		building.passes("the build nobody could write under")
-		for _, w := range refused {
-			if code, said := asks(w.cwd, w.tool, w.input); code != 0 {
-				t.Errorf("a write is refused after the run ended: %v: %d %s", w, code, said)
-			}
+		if code := building.ends(); code != 1 || !strings.Contains(building.out(), "files changed while this ran, which may be why: src/a.txt") {
+			t.Errorf("a failure after an edit: %d\n%s%s", code, building.out(), building.err())
 		}
-		for file, text := range settings {
-			j.say(0, "standin", "unblock", filepath.Dir(file))
-			if raw := readText(t, file); strings.Contains(raw, "_hook") || strings.Contains(raw, "theirs") != strings.Contains(text, "theirs") {
-				t.Errorf("unblock left %s", raw)
-			}
-		}
-		j.write("src/a.txt", "written when the run had ended\n") // the next step's build is one Gate has no result of
+		j.write("local.env", "kept out of git\n")
 	})
 
 	j.step("a build is cancelled from another terminal and says so once", func(t *testing.T) {
@@ -343,8 +250,11 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		b.plan(cfg(label, hold, tests))
 		return b
 	}
-	first := cfg("A", holdBuild, holdTests)
-	delete(first["workspaces"].([]map[string]any)[0], "timeout_s") // the one that is held
+	noLimit := func(plan map[string]any) map[string]any { // for a build that is held: a slow machine takes longer than the limit to come to its end
+		delete(plan["workspaces"].([]map[string]any)[0], "timeout_s")
+		return plan
+	}
+	first := noLimit(cfg("A", holdBuild, holdTests))
 	j.write("src.txt", "A\n")
 	standardStub(j.write)
 	j.plan(first)
@@ -421,7 +331,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 		fourth := begin("D", d)
 		waiting(t, 3)
-		// A build whose files change while it waits compiles nothing and says why.
+		// A build whose files change while it waits keeps its place, and checks and builds them as they are then.
 		superseded := begin("E", e)
 		waiting(t, 4)
 		e.write("src.txt", "newer files\n")
@@ -438,9 +348,12 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		if !exists(holdTests) {
 			t.Error("A's tests ended before B compiled")
 		}
-		if code := superseded.ends(); code == 0 || ran("E-build") || !strings.Contains(superseded.out()+superseded.err(), "folder-changed") {
-			t.Errorf("a build whose files changed in line: exit %d\n%s%s", code, superseded.out(), superseded.err())
+		superseded.passes("the build whose files changed in line")
+		contains(t, "it", superseded.err(), "files changed before anything was compiled")
+		if strings.Count(j.noted(), "E-check") != 2 || strings.Count(j.noted(), "E-build") != 1 {
+			t.Errorf("the newer files were not checked again and built once: %s", j.noted())
 		}
+		others["E"].say(0, "stored", "--to", "build")
 		var turns []string
 		for _, label := range strings.Split(j.noted(), ",") {
 			if strings.HasSuffix(label, "-build") || strings.HasSuffix(label, "-more") {
@@ -448,7 +361,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			}
 		}
 		// All parts of a build compile in its one turn, and no other build comes between them, also while its tests run.
-		if !slices.Equal(turns, []string{"A-more", "A-build", "B-more", "B-build", "C-more", "C-build", "D-more", "D-build"}) {
+		if !slices.Equal(turns, []string{"A-more", "A-build", "B-more", "B-build", "C-more", "C-build", "D-more", "D-build", "E-more", "E-build"}) {
 			t.Errorf("the builds did not take the line whole and in the order they came: %v", turns)
 		}
 		_ = os.Remove(holdTests)
@@ -493,9 +406,9 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		b, c, d := others["B"], others["C"], others["D"]
 		holdB, holdC := j.held(filepath.Join(j.tmp, "hold-b")), j.held(filepath.Join(j.tmp, "hold-c")) // never removed here: only the end of its build frees the line
 		b.write("src.txt", "again\n")
-		b.plan(cfg("B2", holdB, noHold))
+		b.plan(noLimit(cfg("B2", holdB, noHold)))
 		c.write("src.txt", "again\n")
-		c.plan(cfg("C2", holdC, noHold))
+		c.plan(noLimit(cfg("C2", holdC, noHold)))
 		d.write("src.txt", "again\n")
 		d.plan(cfg("D2", noHold, noHold))
 		cancelled := begin("B", b)

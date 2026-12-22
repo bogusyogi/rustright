@@ -225,4 +225,30 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 			t.Errorf("preflight did not see the new crate: %v", rows)
 		}
 	})
+
+	// The check above can only be trusted if Cargo itself sees an edit made while it compiled. Tried on both machines, 22 December 2026, with files
+	// edited before, while and after their crate compiled.
+	j.step("files edited while Cargo compiles are in the next build", func(t *testing.T) {
+		says := func(n string) {
+			j.write("core/src/lib.rs", "pub fn two() -> u32 {\n    "+n+"\n}\n")
+			j.write("app/src/lib.rs", "pub fn three() -> u32 {\n    jrn_core::two() + "+n+"\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_of_the_files_on_disk() {\n"+
+				"        if let Ok(want) = std::fs::read_to_string(\"../want.txt\") {\n            assert_eq!(super::three().to_string(), want);\n        }\n    }\n}\n")
+		}
+		j.write(".gitignore", "target/\nnode_modules/\nwant.txt\n")
+		says("20")
+		building := j.start(j.repo, "build", "--workspace", "jrn_app")
+		building.says("jrn_app b:2 runs, log ")
+		_, log, _ := strings.Cut(building.err(), "jrn_app b:2 runs, log ")
+		log, _, _ = strings.Cut(log, "\n")
+		until(t, "Cargo compiles the crate", func() bool {
+			raw, _ := os.ReadFile(strings.TrimSpace(log))
+			return strings.Contains(string(raw), "--crate-name jrn_core")
+		})
+		says("30")
+		if code := building.ends(); code != 5 || !strings.Contains(building.err(), "files changed while it worked: app/src/lib.rs, core/src/lib.rs") {
+			t.Errorf("a compile whose files were edited: %d\n%s%s", code, building.out(), building.err())
+		}
+		j.write("want.txt", "60")
+		j.say(0, "build", "--workspace", "jrn_app")
+	})
 }

@@ -1,6 +1,6 @@
 // The folder a run works in: the caller's own checkout, as it is on disk, committed or not. Nothing is copied. The run is named by
-// the files it found; while it works there it holds the folder, and Legion's hook refuses edits to a held folder. What slips past
-// the hook is found by comparing the folder with those files after every step, and then no pass is stored.
+// the files it found. Nobody is kept from editing them. The folder is compared with those files after every step: an edit does not stop a
+// build, which goes on to its end, names the files and stores no pass (Adrian, 22 December 2026, docs/adr/0001).
 package main
 
 import (
@@ -149,8 +149,7 @@ func holdFolder(route, root, sha string) *folderHold {
 	return held
 }
 
-// enter holds the folder and then looks at it, so nothing can change between the look and the work. It gives the
-// problem, holding nothing, when the folder is not the commit.
+// enter says that this run works in the folder, for `gate status --folder` and `gate cancel`. It gives the problem when it cannot.
 func (h *folderHold) enter() string {
 	if h.on {
 		return ""
@@ -161,10 +160,6 @@ func (h *folderHold) enter() string {
 	if err := writeJSON(p("running", str(h.rec, "run_id")+".json"), h.rec); err != nil {
 		h.leave()
 		return "could not record the run: " + err.Error()
-	}
-	if why := folderProblem(str(h.rec, "folder"), str(h.rec, "commit")); why != "" {
-		h.leave()
-		return why
 	}
 	return ""
 }

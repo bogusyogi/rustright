@@ -171,6 +171,9 @@ func classARun(repo, sha string, cfg *Config, named []string, rkey, logDir strin
 			return nil, refusal{why}
 		}
 		defer held.leave()
+		if why := folderProblem(repo, sha); why != "" {
+			return nil, refusal{why}
+		}
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
 		env = tripwireEnv(env)                                                                                         // a check that tries to compile Rust is refused: Stage 1 compiles nothing
 		if slices.ContainsFunc(todo, func(item *planItem) bool { return !item.check.needsNoSetup() }) {

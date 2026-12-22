@@ -64,6 +64,8 @@ func runState(code int) string {
 		return "pass"
 	case exitFailed:
 		return "fail"
+	case exitChanged:
+		return "changed"
 	}
 	return "refused"
 }
