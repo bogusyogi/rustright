@@ -213,7 +213,8 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 			continue
 		}
 		var pkg struct{ Scripts, Dependencies, DevDependencies map[string]string }
-		if json.Unmarshal([]byte(f.read(name)), &pkg) != nil {
+		manifest := f.read(name)
+		if json.Unmarshal([]byte(manifest), &pkg) != nil {
 			continue
 		}
 		at, lock, _ := f.above(dir, "pnpm-lock.yaml")
@@ -229,7 +230,7 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 		if lock == "" || cmd+types == "" && !shared {
 			continue
 		}
-		if types != "" {
+		if types != "" && !strings.Contains(manifest, `"workspace:`) { // a package beside it has its types only once built: its own build checks these
 			checks = append(checks, outCheck{ID: f.unique("types-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: types})
 		}
 		if cmd != "" {

@@ -847,7 +847,8 @@ func TestAnAppsReleaseIsCheckedBeforeAnythingCompiles(t *testing.T) {
 func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
 	files := []string{"app/package.json", `{"scripts":{"lint":"biome lint ."},"devDependencies":{"@rightkit/lint":"1.0.0"}}`, "app/pnpm-lock.yaml", "lock\n", "app/.npmrc", "x=y\n", "rightkit-lint.json", "{}\n",
 		"app/web/package.json", `{"devDependencies":{"eslint":"9.0.0","@rightkit/lint":"1.0.0"}}`, "app/web/eslint.config.js", "\n", // settings and no script
-		"app/typed/package.json", `{"scripts":{"typecheck":"tsc -b"}}`, "site/tsconfig.json", "{}\n", "plain/tsconfig.json", "{}\n", // types: a script; a tsconfig with TypeScript; one without
+		"app/typed/package.json", `{"scripts":{"typecheck":"tsc -b"}}`, "site/tsconfig.json", "{}\n", "plain/tsconfig.json", "{}\n",
+		"app/linked/package.json", `{"scripts":{"typecheck":"tsc"},"devDependencies":{"near":"workspace:*"}}`, // types: a script; a tsconfig with TypeScript; one without
 		"site/package.json", `{"devDependencies":{"@biomejs/biome":"2.0.0","typescript":"6.0.0"}}`, "site/pnpm-lock.yaml", "lock\n", "site/biome.json", "{}\n",
 		"plain/package.json", `{"devDependencies":{"eslint":"9.0.0"}}`, "plain/pnpm-lock.yaml", "lock\n", // a linter without settings
 		"loose/package.json", `{"scripts":{"lint":"eslint ."}}`, // no lockfile to install from
