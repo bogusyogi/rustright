@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The command line: every verb of STAGE-CONTRACTS, its exit codes, and what a bad request is told.
