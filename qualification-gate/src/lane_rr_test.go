@@ -4,7 +4,7 @@ package main
 // the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
 
 import (
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,32 +13,34 @@ import (
 // The lane goes to whoever waited longest, not to whoever asks at the right moment; a dead waiter holds nobody up.
 func TestTheCompileLaneIsTakenInTheOrderOfArrival(t *testing.T) {
 	isolateAccountCache(t)
-	holder := laneLock()
+	holder, first, last := laneLock(), laneLock(), laneLock()
 	if !holder.acquire() {
 		t.Fatal("a fresh lane was taken")
 	}
-	tryFirst, leaveFirst := laneLock().inTurn()
-	time.Sleep(time.Millisecond)
-	tryDead, _ := laneLock().inTurn()
-	time.Sleep(time.Millisecond)
-	last := laneLock()
+	dead := filepath.Join(holder.path+".queue", "00000000000000000001-1") // a ticket nobody holds
+	if err := writeBytes(dead, nil); err != nil {
+		t.Fatal(err)
+	}
+	tryFirst, leaveFirst := first.inTurn()
+	time.Sleep(20 * time.Millisecond) // Windows' clock moves in steps of up to 16 ms
 	tryLast, leaveLast := last.inTurn()
 	defer leaveLast()
-	if tryFirst() || tryDead() || tryLast() {
+	if tryFirst() || tryLast() {
 		t.Fatal("a waiter took a lane that was held")
 	}
 	holder.release()
 	if tryLast() {
 		t.Fatal("the last to come took the lane before the first")
 	}
-	if !tryFirst() {
-		t.Fatal("the first to come did not get the free lane")
+	if !tryFirst() || exists(dead) {
+		t.Fatal("the first to come did not get the free lane, or the dead waiter's ticket stayed")
 	}
 	leaveFirst()
-	tickets, _ := os.ReadDir(last.path + ".queue")
-	if len(tickets) != 2 || tryLast() {
-		t.Fatalf("the last took its turn before the second: %d tickets", len(tickets))
+	first.release()
+	if !tryLast() {
+		t.Fatal("the last did not get its turn after the first")
 	}
+	last.release()
 }
 
 // RR-03: the lane is the machine's, not the gate home's: a gate with another GATE_HOME finds it taken.
