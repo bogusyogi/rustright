@@ -207,6 +207,17 @@ func bookkeeping(line string) bool {
 		strings.Contains(line, " --crate-name ")
 }
 
+// strs is a JSON list of strings as Go has it.
+func strs(v any) (out []string) {
+	items, _ := v.([]any)
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func splitLines(text string) []string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.TrimSuffix(text, "\n")

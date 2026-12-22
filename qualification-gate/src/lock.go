@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,12 +29,16 @@ func acquireSoon(lock *OsLock) bool {
 	return false
 }
 
-// inTurn takes a lock in the order its waiters came: each holds a ticket named by its arrival beside the lock, and only
+// arrived is when this run came, and turns how often it has waited: the parts of one build keep the build's place in line. Each part
+// joined the back of it, and ViewRight's five waited 973 s for 16 s of work (22 December 2026).
+var arrived, turns = time.Now(), atomic.Int64{}
+
+// inTurn takes a lock in the order its runs came: each waiter holds a ticket named by its run's arrival beside the lock, and only
 // the oldest tries the lock. The ticket of a waiter that died is held by nobody, and is removed. Call leave when done waiting.
 // A waiter says on stderr what it waits for and how many are in front, and at the end how long it took.
 func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	dir, came, told := l.path+".queue", time.Now(), false
-	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", came.UnixNano(), os.Getpid()))}
+	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", arrived.UnixNano()+turns.Add(1), os.Getpid()))}
 	acquireSoon(mine)
 	return func() bool {
 			front, held := 0, false

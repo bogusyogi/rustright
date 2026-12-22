@@ -53,4 +53,21 @@ func TestStagesBuildAGoWorkspaceTakesNoCompileLock(t *testing.T) {
 	if test := readResult(t, stageDir(t, b, sha), "test"); test["status"] != "pass" || test["counts"].(map[string]any)["total"] != float64(1) {
 		t.Fatalf("test.json: %v", test)
 	}
+	// L293: the lock is a Cargo lock: a build with no Rust in it, of whatever kind, runs beside the one that holds it.
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "script", "dir": ".", "reads": []string{"main.go"}, "build": []string{stepCmd("pass")}}}})
+	b.commit("a workspace that compiles no Rust")
+	if code, out, errOut := b.gate("build", "--workspace", "script"); code != 0 || strings.Contains(errOut, "waiting for") {
+		t.Fatalf("a build with no Rust and the lane held: %d %s %s", code, out, errOut)
+	}
+	// OD-29: preflight comes before every compile, Go too: with a failing check nothing is built.
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("fail")}},
+		"workspaces": []map[string]any{{"id": "tool", "dir": ".", "reads": []string{"go.mod", "main.go", "main_test.go"}, "kind": "go",
+			"toolchain": strings.TrimSpace(string(version)), "build": []string{stepCmd("step", b.ledger, "built", "main.go", "0")}}},
+	})
+	b.commit("a check that fails")
+	if code, out, errOut := b.gate("build", "--workspace", "tool"); code != 1 || len(b.ledgerEvents("step")) != 0 {
+		t.Fatalf("a Go build after a failed preflight: %d %v %s %s", code, b.ledgerEvents("step"), out, errOut)
+	}
 }

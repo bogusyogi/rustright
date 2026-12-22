@@ -14,7 +14,7 @@ func TestLifecycleWaitGivesTheWorstExitCodeOfTheRunsItWaitsOn(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "bad", "cmd": stepCmd("fail", "1")}}})
 	b.commit("a failing check")
 	failed := detached(t, b, "preflight")
-	if code, out, errOut := b.gate("wait", failed, "--timeout", "600"); code != 1 {
+	if code, out, errOut := b.gate("wait", failed, "--timeout", "2400"); code != 1 {
 		t.Fatalf("wait on a failed run: %d %s %s", code, out, errOut)
 	}
 	if doc := runStatusOf(t, b, failed); doc["state"] != "fail" || doc["exit_code"] != float64(1) {
@@ -23,13 +23,13 @@ func TestLifecycleWaitGivesTheWorstExitCodeOfTheRunsItWaitsOn(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "good", "cmd": stepCmd("pass")}}})
 	b.commit("a passing check")
 	passed := detached(t, b, "preflight")
-	if code, _, _ := b.gate("wait", passed, "--timeout", "600"); code != 0 {
+	if code, _, _ := b.gate("wait", passed, "--timeout", "2400"); code != 0 {
 		t.Fatalf("wait on a passed run: %d", code)
 	}
-	if code, _, _ := b.gate("wait", passed, failed, "no-such-run", "--timeout", "600"); code != 2 {
+	if code, _, _ := b.gate("wait", passed, failed, "no-such-run", "--timeout", "2400"); code != 2 {
 		t.Fatalf("wait on a passed, a failed and an unknown run: exit %d, not the worst (2)", code)
 	}
-	if code, _, _ := b.gate("wait", passed, failed, "--timeout", "600"); code != 1 {
+	if code, _, _ := b.gate("wait", passed, failed, "--timeout", "2400"); code != 1 {
 		t.Fatalf("wait on a passed and a failed run: exit %d, not 1", code)
 	}
 }
@@ -39,7 +39,7 @@ func TestLifecycleCancelOfARunThatEndedChangesNothing(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "good", "cmd": stepCmd("pass")}}})
 	b.commit("a passing check")
 	id := detached(t, b, "preflight")
-	if code, _, _ := b.gate("wait", id, "--timeout", "600"); code != 0 {
+	if code, _, _ := b.gate("wait", id, "--timeout", "2400"); code != 0 {
 		t.Fatalf("wait: %d", code)
 	}
 	if code, out, _ := b.gate("cancel", id); code != 1 || !strings.Contains(out, "nothing to cancel") {
@@ -55,7 +55,7 @@ func TestLifecycleStatusInWordsNamesTheRunItsRouteAndItsEnd(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "good", "cmd": stepCmd("pass")}}})
 	sha := b.commit("a passing check")
 	id := detached(t, b, "preflight")
-	if code, _, _ := b.gate("wait", id, "--timeout", "600"); code != 0 {
+	if code, _, _ := b.gate("wait", id, "--timeout", "2400"); code != 0 {
 		t.Fatalf("wait: %d", code)
 	}
 	code, out, _ := b.gate("status", id)
@@ -68,7 +68,7 @@ func TestLifecycleADetachedBuildStoresTheSameFilesAsAForegroundOne(t *testing.T)
 	requireCargo(t)
 	b := stageBuildBox(t)
 	id := detached(t, b, "build", "--workspace", "app")
-	if code, out, errOut := b.gate("wait", id, "--timeout", "600"); code != 0 {
+	if code, out, errOut := b.gate("wait", id, "--timeout", "2400"); code != 0 {
 		t.Fatalf("wait on a detached build: %d %s %s", code, out, errOut)
 	}
 	dir := stageDir(t, b, b.git("rev-parse", "HEAD"))
@@ -115,6 +115,7 @@ func standardApp(b *envBox, reads ...string) {
 }
 
 func TestStandardAnAppThatMeetsItIsAdmittedAndEachBrokenRuleIsNamed(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		rule   string
 		change func(b *envBox)

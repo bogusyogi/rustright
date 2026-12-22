@@ -54,7 +54,7 @@ jobs:
           build_one windows amd64 windows-x86_64 gate.exe
           tar -C "$RUNNER_TEMP/native" -cf "$RUNNER_TEMP/unsigned-natives.tar" \
             macos-arm64 macos-x86_64 linux-x86_64 linux-arm64 windows-x86_64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: unsigned-natives
           path: ${{ runner.temp }}/unsigned-natives.tar
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: unsigned-natives
           path: ${{ runner.temp }}
@@ -116,7 +116,7 @@ jobs:
             --receipt "$RUNNER_TEMP/macos-notarize-receipt.json" \
             "$RUNNER_TEMP/macos-notarize.zip"
           tar -C "$RUNNER_TEMP/native" -cf "$RUNNER_TEMP/signed-macos.tar" macos-arm64 macos-x86_64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signed-macos
           path: ${{ runner.temp }}/signed-macos.tar
@@ -135,16 +135,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: unsigned-natives
           path: ${{ runner.temp }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: signed-macos
           path: ${{ runner.temp }}
       - name: Authenticate to Azure with GitHub OIDC
-        uses: azure/login@7ddb5af1ef8758cf1353cf3b42f940aee27ba21c
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}

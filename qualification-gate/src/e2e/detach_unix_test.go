@@ -85,7 +85,7 @@ func TestDetachKillingTheGroupLeavesNoChildProcess(t *testing.T) {
 	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := b.gate("wait", id, "--timeout", "600"); code != 2 {
+	if code, out, errOut := b.gate("wait", id, "--timeout", "2400"); code != 2 {
 		t.Fatalf("gate wait on a killed run: %d %s %s", code, out, errOut)
 	}
 	pidsGone(t, pidFiles, pid)

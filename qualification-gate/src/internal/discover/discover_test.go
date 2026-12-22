@@ -2,6 +2,7 @@ package discover
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -817,6 +818,27 @@ func TestRightKitBefore0_6_120DerivesNothing(t *testing.T) {
 		got := RightKitReady(func(string) string { return `{"dependencies":{"@rightkit/release":"` + v[0] + `"}}` }, ".")
 		if got != (v[1] == "true") {
 			t.Errorf("RightKitReady(%s) = %v", v[0], got)
+		}
+	}
+}
+
+// L257 L258 L262 L264 L281: what build-app refuses from files is asked in Stage 1, once per system, from the release that can answer.
+func TestAnAppsReleaseIsCheckedBeforeAnythingCompiles(t *testing.T) {
+	for pin, want := range map[string]bool{"0.6.120-rc.23": true, "^0.6.120-rc.24": true, "0.6.120": true, "0.6.121": true, "0.6.120-rc.22": false} {
+		doc, _, _ := run(t, kv("app/package.json", `{"devDependencies":{"@rightkit/release":"`+pin+`"}}`, "app/right-release.config.mjs", "export default {};\n",
+			"app/pnpm-lock.yaml", "lock\n", "app/src-tauri/Cargo.toml", named("shell"), "app/src-tauri/Cargo.lock", "\n", "app/src-tauri/src/main.rs", "fn main() {}\n",
+			"app/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`))
+		var got []string
+		for _, c := range doc["checks"].([]any) {
+			if m := c.(map[string]any); strings.HasPrefix(m["id"].(string), "release-") {
+				got = append(got, fmt.Sprint(m["dir"], m["systems"], m["reads_commit"], " ", m["cmd"]))
+			}
+		}
+		asks := func(system, platform string) string {
+			return "app[" + system + "] true pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + platform
+		}
+		if want != slices.Equal(got, []string{asks("macos", "mac"), asks("windows", "win")}) || !want && got != nil {
+			t.Errorf("pin %s: %v", pin, got)
 		}
 	}
 }

@@ -10,7 +10,7 @@ import (
 func requireCargo(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("cargo"); err != nil {
-		t.Skip("cargo not installed")
+		t.Fatal("cargo is not installed: a failure on the SSOT list would go untested")
 	}
 }
 

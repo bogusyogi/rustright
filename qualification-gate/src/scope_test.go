@@ -221,8 +221,11 @@ func TestScopeSize(t *testing.T) {
 	// Adrian 22 December 2026, "go back to just building a pre-flight and building on the ... disk": no copy of the commit is
 	// made; a run holds the caller's folder while it works there, and builds only in the main checkout (8758).
 	// Adrian 22 December 2026, "any same kind of build, should be rejected so the owner either cancels the old or waits" (8815).
-	// The same day, "each and every failure ... plus every fix ... i want all of them in tests now": the fixes of today's list (8980).
-	const limit = 8980
+	// The same day, "each and every failure ... plus every fix ... i want all of them in tests now": the fixes of today's list, and of the old list's failures that were still in the gate (9320).
+	// Adrian 22 December 2026, "any build over 10 minutes needs to be bought to my attention immediately. any wait in queue over 30
+	// same": both times are recorded for every build and flagged as they pass the limit; an app's release is checked in preflight; "pre-flight also
+	// has to be named" and "anything outside of that fails across the whole machine" (9500). "when an app goes into build, all it's processes should be queued one after anotehr" (9530).
+	const limit = 9570
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

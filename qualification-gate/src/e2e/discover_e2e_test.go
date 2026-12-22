@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -98,5 +100,58 @@ func TestDiscoverNativeManifestsNeedNeitherGateJSONNorGateTOML(t *testing.T) {
 	}
 	if code, doc = gateJSON(t, b, "build", "--workspace", "gate_toy_app", "--workspace", "gate_toy_core", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Fatalf("build with a .gate.toml: %d %v", code, doc)
+	}
+}
+
+// L296: a preflight, like a build, is asked for by name, and checks the crates named and no others.
+func TestPreflightChecksOnlyTheCratesNamed(t *testing.T) {
+	requireCargo(t)
+	b := newBox(t)
+	b.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"one\", \"two\", \"three\"]\n"+ssotProfile)
+	for _, name := range []string{"one", "two", "three"} {
+		b.write(name+"/Cargo.toml", ssotCrateC("named_"+name))
+		b.write(name+"/src/lib.rs", "pub fn f() -> u32 {\n    1\n}\n")
+	}
+	b.write("three/src/lib.rs", "pub fn f( ) -> u32 { 1 }\n") // its format is wrong, and nobody asks about it
+	b.write(".gitignore", "target/\nnode_modules/\n")
+	b.write("npm.lock", "a\n")
+	b.write(".gate.toml", "setup = [{ cmd = "+tomlString(stepCmd("append", b.ledger, "setup"))+", reads = [\"npm.lock\"] }]\n")
+	cargoIn(b, b.repo, "generate-lockfile", "--offline")
+	b.commit("three crates")
+	if code, _, errOut := b.gateOnce(b.repo, "preflight"); code != 2 || !strings.Contains(errOut, "name each workspace with --workspace ID") || !strings.Contains(errOut, "named_two") {
+		t.Fatalf("a preflight that names nothing: %d %s", code, errOut)
+	}
+	formats := func(doc map[string]any) (ran, cached []string) {
+		for id, row := range checkRows(doc) {
+			if strings.HasPrefix(id, "fmt-") {
+				if row["cached"] == true {
+					cached = append(cached, id)
+				} else {
+					ran = append(ran, id)
+				}
+			}
+		}
+		slices.Sort(ran)
+		slices.Sort(cached)
+		return ran, cached
+	}
+	code, doc := gateJSON(t, b, "preflight", "--workspace", "named_one", "--json")
+	if ran, cached := formats(doc); code != 0 || !slices.Equal(ran, []string{"fmt-named_one"}) || cached != nil {
+		t.Fatalf("one crate named: %d ran %v cached %v", code, ran, cached)
+	}
+	b.write("npm.lock", "b\n")
+	b.commit("an npm lockfile no crate reads")
+	code, doc = gateJSON(t, b, "preflight", "--workspace", "named_one", "--workspace", "named_two", "--json")
+	if ran, cached := formats(doc); code != 0 || !slices.Equal(ran, []string{"fmt-named_two"}) || !slices.Equal(cached, []string{"fmt-named_one"}) {
+		t.Fatalf("a crate's stored pass after the npm lockfile changed: %d ran %v cached %v", code, ran, cached)
+	}
+	if code, doc := gateJSON(t, b, "stored", "--to", "preflight"); code != 0 || doc["class_a"] != "pass" {
+		t.Fatalf("the stored pass of the crates named: %d %v", code, doc)
+	}
+	if code, doc := gateJSON(t, b, "preflight", "--workspace", "named_three", "--json"); code != 1 {
+		t.Fatalf("the crate whose format is wrong, named: %d %v", code, doc)
+	}
+	if code, doc := gateJSON(t, b, "stored", "--to", "preflight"); code == 0 {
+		t.Fatalf("a commit asked about a crate that fails is stored as a pass: %v", doc)
 	}
 }

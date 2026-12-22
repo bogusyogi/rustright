@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,6 +62,40 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 
 // ciStartable checks the commit's workflow before Class A so an invalid dispatch cannot waste a build.
 // The dispatch response supplies workflow_run_id. A display title is never proof of a run's identity.
+// ciPolicy is what a workflow breaks of the owner's rule for CI: it starts only when asked for (L182, L198), and each job has its own limit within the hour (L191).
+func ciPolicy(text string) string {
+	section := func(name string) string {
+		m := regexp.MustCompile(`(?m)^(?:` + name + `|"` + name + `"|'` + name + `'):[^\n]*\n((?:[ \t#][^\n]*\n?|\r?\n)*)`).FindStringSubmatch(text)
+		if m == nil {
+			return ""
+		}
+		return m[1]
+	}
+	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?:`)
+	for _, m := range key.FindAllStringSubmatch(section("on"), -1) {
+		if m[1] != "workflow_dispatch" && m[1] != "workflow_call" {
+			return "it also starts on " + m[1] + ", and CI starts only when asked for"
+		}
+	}
+	jobs := section("jobs")
+	at := key.FindAllStringSubmatchIndex(jobs, -1)
+	for n, m := range at {
+		body := jobs[m[1]:]
+		if n+1 < len(at) {
+			body = jobs[m[1]:at[n+1][0]]
+		}
+		limit := regexp.MustCompile(`(?m)^    timeout-minutes:[ \t]*([^#\r\n]*)`).FindStringSubmatch(body)
+		if limit == nil && !regexp.MustCompile(`(?m)^    uses:`).MatchString(body) {
+			return "the job " + jobs[m[2]:m[3]] + " has no timeout-minutes"
+		} else if limit != nil {
+			if minutes, err := strconv.Atoi(strings.TrimSpace(limit[1])); err == nil && minutes > 60 {
+				return fmt.Sprintf("the job %s may run %d minutes, and none may run longer than 60", jobs[m[2]:m[3]], minutes)
+			}
+		}
+	}
+	return ""
+}
+
 func ciStartable(repo, sha string) string {
 	wf, _, err := dispatchWorkflow(repo, sha)
 	if err != nil {
@@ -74,6 +109,9 @@ func ciStartable(repo, sha string) string {
 	// in an expression, a fallback after it allowed (RightKit's own: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}), never in a comment.
 	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
+	}
+	if why := ciPolicy(text); why != "" {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
 	}
 	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {

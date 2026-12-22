@@ -4,6 +4,8 @@ package main
 // the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
 
 import (
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -36,5 +38,36 @@ func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
 	defer second.release()
 	if d, _ := num(job, "deadline"); d-now() < left/2 || d-now() > left+0.1 {
 		t.Fatalf("after its wait the job has %.2f s, want the %.2f s it had", d-now(), left)
+	}
+}
+
+// L292: Adrian hears of a build when it passes 10 minutes of work or 30 in line, while it still runs, and once for each.
+func TestABuildPastALimitIsFlaggedWhileItRuns(t *testing.T) {
+	var worked, waited atomic.Int64
+	told := make(chan string, 9)
+	stop := tellFlags(time.Millisecond, func() M {
+		return M{"repo": "/x/app", "commit": "aaaaaaaaaaaa", "worked_seconds": float64(worked.Load()), "in_line_seconds": float64(waited.Load())}
+	}, func(flag string) { told <- flag })
+	worked.Store(599)
+	waited.Store(1799)
+	time.Sleep(20 * time.Millisecond)
+	if len(told) != 0 {
+		t.Fatalf("flagged inside the limits: %s", <-told)
+	}
+	worked.Store(601)
+	if flag := <-told; !strings.Contains(flag, "app at aaaaaaaaaa worked over 10 minutes") {
+		t.Fatal(flag)
+	}
+	waited.Store(1801)
+	if flag := <-told; !strings.Contains(flag, "waited in line over 30 minutes") {
+		t.Fatal(flag)
+	}
+	worked.Store(1300)
+	stop()
+	if got := flagsOf(M{"repo": "/x/app", "commit": "a", "preflight_seconds": 121.0}); len(got) != 1 || !strings.Contains(got[0], "the preflight of app at a took over 2 minutes") {
+		t.Fatalf("a long preflight: %v", got)
+	}
+	if len(told) != 0 {
+		t.Fatalf("told twice: %s", <-told)
 	}
 }

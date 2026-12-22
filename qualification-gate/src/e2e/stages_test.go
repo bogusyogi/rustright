@@ -311,7 +311,7 @@ func TestStagesBuildCompilesOnceAndStoresTheStageFiles(t *testing.T) {
 			kept = s.(map[string]any)["sha256"].(map[string]any)
 		}
 	}
-	if kept["release/libstage3.rlib"] == nil || build["workspaces"].(map[string]any)["app"].(map[string]any)["kind"] != "cargo" {
+	if kept["release/"+b.ownCrate("libstage3")+".rlib"] == nil || build["workspaces"].(map[string]any)["app"].(map[string]any)["kind"] != "cargo" {
 		t.Fatalf("build:1 stored: %v", steps)
 	}
 	var builds []string
@@ -430,14 +430,14 @@ func TestStagesBuildReusesWhatAnotherProfileCompiled(t *testing.T) {
 	b.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"base\", \"app\"]\n")
 	b.write("base/Cargo.toml", "[package]\nname = \"gate_toy_base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	b.write("base/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
-	b.write("app/Cargo.toml", "[package]\nname = \"gate_toy_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ngate_toy_base = { path = \"../base\" }\n")
+	b.write("app/Cargo.toml", "[package]\nname = \"gate_toy_top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ngate_toy_base = { path = \"../base\" }\n")
 	app := "pub fn two() -> u32 {\n    gate_toy_base::one() + 1\n}\n"
 	b.write("app/src/lib.rs", app)
 	b.write(".gitignore", "target/\n")
 	cargoIn(b, b.repo, "generate-lockfile", "--offline")
 	b.writeConfig(map[string]any{
 		"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "app", "dir": ".", "kind": "cargo", "build": []string{"cargo build --release --locked --offline --workspace"}}}})
+		"workspaces": []map[string]any{{"id": "app", "dir": ".", "kind": "cargo", "b": []string{stepCmd("pass")}, "build": []string{"cargo build --release --locked --offline --workspace"}}}})
 	b.commit("two crates")
 	build := func(profile, want string) {
 		c := exec.Command(b.bin, "build", "--workspace", "app")
@@ -471,9 +471,11 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	cfg := func(label, hold string, tests string) map[string]any {
 		return map[string]any{
 			"checks": []map[string]any{{"id": "ok", "reads": []string{"src.txt"}, "cmd": stepCmd("step", b.ledger, label+"-check", "src.txt", "0") + " && " + stepCmd("hold", holdChecks)}},
-			"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
+			"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass", "cargo")},
 				"build": []string{stepCmd("step", b.ledger, label+"-build", "src.txt", "0") + " && " + stepCmd("hold", hold)},
-				"tests": []string{tests}}},
+				"tests": []string{tests}},
+				{"id": "more", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass", "cargo")},
+					"build": []string{stepCmd("step", b.ledger, label+"-more", "src.txt", "0")}, "tests": []string{stepCmd("pass")}}},
 		}
 	}
 	b.write("src.txt", "a\n")
@@ -485,7 +487,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		if err := os.MkdirAll(other, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_ = os.WriteFile(filepath.Join(other, ".gate.toml"), []byte(planTOML(t, cfg(label, filepath.Join(b.tmp, "no-hold"), stepCmd("pass")))), 0o644)
+		_ = os.WriteFile(filepath.Join(other, ".gate.toml"), []byte(planTOML(t, cfg(label, filepath.Join(b.tmp, "no-hold"), stepCmd("step", b.ledger, label+"-test", "src.txt", "1")))), 0o644)
 		_ = os.WriteFile(filepath.Join(other, "src.txt"), []byte("b\n"), 0o644)
 		standardStub(func(rel, text string) { _ = os.WriteFile(filepath.Join(other, rel), []byte(text), 0o644) })
 		// its build step must not hold: it names a file that is never there, which `hold` treats as released.
@@ -548,7 +550,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		b.git("worktree", "add", "-q", "--detach", dir)
 		_ = os.WriteFile(filepath.Join(dir, "src.txt"), []byte(fmt.Sprintf("checked while the first commit builds %d\n", i)), 0o644)
 		b.gitIn(dir, "commit", "-qam", "another commit of the first repository")
-		checks := start(dir, "preflight", ".", "--json")
+		checks := start(dir, "preflight", ".", "--workspace", "ws", "--json")
 		go func() { checked <- checks.Wait() }()
 	}
 	atOnce := func() (n int) {
@@ -570,7 +572,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 			t.Errorf("a preflight beside a build: %v", err)
 		}
 	}
-	second := start(repoB, build...)
+	second := start(repoB, "build", "--workspace", "ws", "--workspace", "more", "--json")
 	waiting(1)
 	if code, doc := gateJSON(t, b, "status", "--folder", repoB, "--json"); code != 0 || len(doc["running"].([]any)) != 0 {
 		t.Fatalf("a build that waits in line holds its folder: %d %v", code, doc)
@@ -591,8 +593,8 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		t.Fatalf("no build is recorded for %s in %v", dir, asked)
 		return ""
 	}
-	for _, dir := range []string{b.repo, repoB} {
-		again := exec.Command(b.bin, "build", "--workspace", "ws")
+	for dir, asked := range map[string][]string{b.repo: {"build", "--workspace", "ws"}, repoB: {"build", "--workspace", "ws", "--workspace", "more"}} {
+		again := exec.Command(b.bin, asked...)
 		again.Dir, again.Env = dir, b.envList()
 		out, _ := again.CombinedOutput()
 		if again.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "same-build") || !strings.Contains(string(out), "gate cancel "+runOf(dir)) {
@@ -617,15 +619,16 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	}
 	_ = os.Remove(holdBuild) // A's compile ends, and the lane is given back before its tests
 	waitFor("A-test")
-	waitFor("D-build")
+	waitFor("D-more")
 	var turns []string
 	for _, ev := range b.ledgerEvents("") {
-		if label, _ := ev["label"].(string); strings.HasSuffix(label, "-build") {
+		if label, _ := ev["label"].(string); strings.HasSuffix(label, "-build") || strings.HasSuffix(label, "-more") {
 			turns = append(turns, label)
 		}
 	}
-	if !slices.Equal(turns, []string{"A-build", "B-build", "C-build", "D-build"}) {
-		t.Fatalf("the builds did not take the lane in the order they came: %v", turns)
+	// L288 L299: all parts of a build compile in its one turn, and no other build comes between them, also while its tests run.
+	if !slices.Equal(turns, []string{"A-build", "A-more", "B-build", "B-more", "C-build", "C-more", "D-build", "D-more"}) {
+		t.Fatalf("the builds did not take the lane whole and in the order they came: %v", turns)
 	}
 	if _, err := os.Stat(holdTests); err != nil {
 		t.Fatal("A's tests ended before B compiled")
@@ -635,6 +638,38 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		if err := c.Wait(); err != nil {
 			t.Fatalf("the %s build: %v", name, err)
 		}
+	}
+	// L292: the wait is kept beside each build's own time, and a build past Adrian's limits is flagged to him.
+	log := filepath.Join(b.home, "logs", "builds.jsonl")
+	waits := 0
+	for _, line := range strings.Split(strings.TrimSpace(readText(t, log)), "\n") {
+		var row map[string]any
+		if err := json.Unmarshal([]byte(line), &row); err != nil || row["worked_seconds"] == nil {
+			t.Fatalf("a build's record: %v %q", err, line)
+		}
+		if waited, _ := row["in_line_seconds"].(float64); waited >= 1 {
+			waits++
+		}
+	}
+	if waits < 3 {
+		t.Errorf("%d builds have their wait on record, want B, C and D", waits)
+	}
+	if _, out, _ := b.gate("doctor"); strings.Contains(out, "FLAG") {
+		t.Errorf("a short build was flagged: %s", out)
+	}
+	at := time.Now().Unix()
+	_ = os.WriteFile(log, []byte(fmt.Sprintf(`{"at":%d,"repo":"/x/slow","commit":"aaaaaaaaaaaa","worked_seconds":660,"in_line_seconds":1700}
+{"at":%d,"repo":"/x/late","commit":"bbbbbbbbbbbb","worked_seconds":500,"in_line_seconds":3000}
+{"at":%d,"repo":"/x/denied","commit":"cccccccccccc","worked_seconds":5,"in_line_seconds":0,"machine_fault":"ws"}
+`, at, at, at)), 0o644)
+	_, flagged, _ := b.gate("doctor")
+	for _, want := range []string{"slow at aaaaaaaa", "worked over 10 minutes (11)", "late at bbbbbbbb", "waited in line over 30 minutes (50)", "denied at cccccccc", "a fault of the machine"} {
+		if !strings.Contains(flagged, want) {
+			t.Errorf("gate doctor does not flag %q: %s", want, flagged)
+		}
+	}
+	if n := strings.Count(flagged, "FLAG"); n != 3 {
+		t.Errorf("%d flags, want 3: %s", n, flagged)
 	}
 	for _, repo := range []string{repoB, repoC} {
 		if out := said[repo].String(); !strings.Contains(out, "waiting for the machine's compile lane, ") || !strings.Contains(out, " in front") || !strings.Contains(out, "waited ") {

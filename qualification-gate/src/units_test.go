@@ -269,7 +269,7 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	planned, err := planChecks(r.dir, sha, cfg)
+	planned, err := planChecks(r.dir, sha, cfg, nil)
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}

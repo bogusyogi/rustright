@@ -163,10 +163,25 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 	}
 }
 
+// ownLane is the compile lane while this run has it: from its first compile until leaveLane, whatever parts it builds in between.
+var ownLane *OsLock
+
+func leaveLane() {
+	if ownLane != nil {
+		ownLane.release()
+		ownLane = nil
+	}
+}
+
 // Time in line is not the request's: its deadline (G16) moves on by the wait, or a build failed because another ran first.
 func takeLane(lane *OsLock, job M) string {
+	if ownLane != nil {
+		return ""
+	}
 	came := now()
+	inLineSince.Store(time.Now().UnixNano())
 	why := takeJobLock(lane, M{}, "the machine's compile lane", 200*time.Millisecond)
+	inLine.Add(time.Now().UnixNano() - inLineSince.Swap(0))
 	if d, ok := num(job, "deadline"); ok {
 		job["deadline"] = d + now() - came
 	}
@@ -259,7 +274,7 @@ func copyOutputs(target string, step planStep) string {
 }
 
 // execute runs one job: one workspace of one commit, Stage 2 under the compile lane and Stage 3 outside it.
-func execute(job M, jobDir string) M {
+func execute(job M, jobDir string, compiled func()) M {
 	repo, sha := str(job, "repo"), str(job, "commit")
 	wsID, to := str(job, "workspace"), str(job, "to")
 	if repo == "" || sha == "" || wsID == "" || to == "" || stageIndex(to) < 1 {
@@ -301,9 +316,9 @@ func execute(job M, jobDir string) M {
 		return refuse("step-list-changed: the step list in force is not the " +
 			"one this job was checked under; run the gate again")
 	}
-	if !classAPassed(repo, sha, cfg) {
+	if !classAPassed(repo, sha, cfg, []string{ws.ID}) {
 		return refuse("class-a-not-passed: Class A has no stored pass for " +
-			"every check of this commit")
+			"every check of this workspace at this commit")
 	}
 	failNow := func(reason string) M { return M{"status": "fail", "steps": []M{}, "reason": reason} }
 	rkey, err := repoKey(repo)
@@ -324,6 +339,12 @@ func execute(job M, jobDir string) M {
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
+	if v := minimumMacOS(repo, sha, ws.Dir); v != "" && env["MACOSX_DEPLOYMENT_TARGET"] == "" {
+		env["MACOSX_DEPLOYMENT_TARGET"] = v
+	}
+	if name := missingProgram(steps, env); name != "" {
+		return refuse(fmt.Sprintf("tool-missing: this machine has no program %q on PATH, which a step of %s runs; nothing was started", name, wsID))
+	}
 	if ws.Kind == "go" {
 		env = env.with("GOENV", "off", "GOWORK", "off", "GOPROXY", "off", "CGO_ENABLED", "0", "GOTOOLCHAIN", "local",
 			"GOFLAGS", env["GOFLAGS"]+" -mod=readonly -trimpath")
@@ -372,20 +393,24 @@ func execute(job M, jobDir string) M {
 		}
 	}
 	env = env.with("GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
-	var built, tests []planStep
+	var built, tests, packed []planStep
 	for _, step := range steps {
-		if step.Class == "test" {
+		switch step.Class {
+		case "test":
 			tests = append(tests, step)
-		} else {
+		case "package":
+			packed = append(packed, step)
+		default:
 			built = append(built, step)
 		}
 	}
-	func() {
+	rust := ws.Kind != "node" && ws.Kind != "go" && usesCargo(repo, sha, steps)
+	compile := func(built []planStep) {
 		compiles := false
 		for _, step := range built {
 			compiles = compiles || step.Run
 		}
-		if !compiles || failed || ws.Kind == "node" || ws.Kind == "go" { // Go takes no compile lane (OD-11)
+		if !compiles || failed || !rust {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 			return
 		}
@@ -402,8 +427,8 @@ func execute(job M, jobDir string) M {
 			if why == "" && time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID), "workspace:"+wsID, cfg.workspaceContext(ws)) {
 				why = "folder-changed: what setup made in " + cwd + " changed while this run waited: run the gate again"
 			}
-			if why != "" {
-				lane.release()
+			if ownLane = either(ownLane != nil, ownLane, lane); why != "" {
+				leaveLane()
 			}
 		}
 		if why != "" {
@@ -412,7 +437,6 @@ func execute(job M, jobDir string) M {
 			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target)...)
 			return
 		}
-		defer lane.release()
 		held.compiled = true
 		clearUnfinished()
 		if why := claimMembers(rkey, folderKey(repo), packageMembers(repo, sha, ws)); why != "" {
@@ -420,21 +444,49 @@ func execute(job M, jobDir string) M {
 			failed = true
 		}
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
-	}()
+	}
+	compile(built)
+	rewrittenOutputs(target, built, report)
+	compiled()
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
-	// Tests run without the compile lane: a test step that tries to compile is refused.
+	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
+	// changed setting had 30 of 52 app test steps rebuild crates beside another build's compile (ViewRight, HeardRight, 22 December 2026).
 	testEnv := env
 	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
-		testEnv = env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
+		self, _ := os.Executable()
+		testEnv = env.with("GATE_LANE", "test", "RUSTC_WRAPPER", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
+	if len(packed) > 0 {
+		compile(packed)
+	}
+	for _, entry := range report {
+		failed = failed || entry["status"] == "fail"
+	}
 	return M{"status": either(failed, "fail", "pass"), "steps": report, "target": target,
 		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
+}
+
+var namesCargo = regexp.MustCompile(`\b(?:cargo|rustc)\b`)
+
+// usesCargo is whether a workspace can compile Rust: "the lock is a cargo lock" (Adrian, 22 December 2026). Whatever else a repository
+// builds takes no place in the line: the steps of Gate's own tests stood in it by the hundred, in front of the apps.
+func usesCargo(repo, sha string, steps []planStep) bool {
+	if slices.ContainsFunc(steps, func(s planStep) bool { return namesCargo.MatchString(s.Cmd) }) {
+		return true
+	}
+	files, _, err := commitFiles(repo, sha)
+	for name := range files {
+		if path.Base(name) == "Cargo.toml" {
+			return true
+		}
+	}
+	return err != nil
 }
 
 // capFor is how long a step may still run: its workspace's cap, and never past its request's deadline (G16, RR-04).
@@ -626,6 +678,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 // Match pkg-config only inside Cargo build-script stderr. A compiler diagnostic can quote the same text.
 var missingSystemLibrary = regexp.MustCompile("(?m)^[ \\t]+The system library `[^`\\r\\n]+` required by crate `[^`\\r\\n]+` was not found\\.\\r?$")
 
+// macOS or an antivirus refused the compiler a file of the machine's build folder: macOS did so to three files in one second, and the next build wrote them.
+var refusedWrite = regexp.MustCompile(`could not write output to [^\r\n]+: (?:Operation not permitted|Permission denied|Access is denied)`)
+
 // Map terminal results to Legion's pass, code-failure, refused, cancelled and infrastructure outcomes.
 func outcomeOf(result M) string {
 	switch str(result, "status") {
@@ -638,7 +693,7 @@ func outcomeOf(result M) string {
 				tail := strings.ReplaceAll(str(step, "tail"), "\r\n", "\n")
 				_, failure, _ := strings.Cut("\n"+tail, "\nerror: failed to run custom build command for `")
 				_, stderr, _ := strings.Cut(failure, "\n  --- stderr\n")
-				missing := code == 101 && step["timed_out"] != true && missingSystemLibrary.MatchString(stderr)
+				missing := code == 101 && step["timed_out"] != true && (missingSystemLibrary.MatchString(stderr) || refusedWrite.MatchString(tail))
 				if strings.HasPrefix(str(step, "name"), "setup:") || missing || toolMissing(int(code), tail) {
 					return "infrastructure"
 				}

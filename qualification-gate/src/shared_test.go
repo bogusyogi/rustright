@@ -25,6 +25,9 @@ func TestTheBuildFolderIsFixedWhateverTheProfile(t *testing.T) {
 	if err != nil || !filepath.IsAbs(first) {
 		t.Fatalf("the build folder: %q %v", first, err)
 	}
+	if real, err := filepath.EvalSymlinks(first); err == nil && real != first {
+		t.Fatalf("Cargo is given %s, which is %s: two spellings of one folder build everything twice", first, real) // L218
+	}
 	for _, disk := range [][3]string{{"darwin", "/Volumes/D", "/Volumes/D/RustRight/cache"}, {"windows", `D:\`, `D:\RustRightGate\cache`}} {
 		if _, err := os.Stat(disk[1]); disk[0] == runtime.GOOS && err == nil && first != disk[2] {
 			t.Fatalf("the machine's build folder is %s, want %s", first, disk[2])

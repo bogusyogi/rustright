@@ -37,13 +37,14 @@ type outStep struct {
 }
 
 type outCheck struct {
-	ID       string   `json:"id"`
-	Standard bool     `json:"standard,omitempty"`
-	Cmd      string   `json:"cmd,omitempty"`
-	Dir      string   `json:"dir,omitempty"`
-	Reads    []string `json:"reads,omitempty"`
-	Systems  []string `json:"systems,omitempty"`
-	TimeoutS int      `json:"timeout_s,omitempty"`
+	ID        string   `json:"id"`
+	Workspace string   `json:"workspace,omitempty"` // the one workspace it is about: run only when that one is named
+	Standard  bool     `json:"standard,omitempty"`
+	Cmd       string   `json:"cmd,omitempty"`
+	Dir       string   `json:"dir,omitempty"`
+	Reads     []string `json:"reads,omitempty"`
+	Systems   []string `json:"systems,omitempty"`
+	TimeoutS  int      `json:"timeout_s,omitempty"`
 
 	ReadsCommit bool `json:"reads_commit,omitempty"`
 }
@@ -86,6 +87,7 @@ type finder struct {
 	used  map[string]bool
 	all   []string            // every committed file, sorted
 	names map[string][]string // a crate's named files (named), once
+	apps  map[string]bool     // the folders whose right-release.config builds an app (releaseSteps)
 }
 
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
@@ -406,7 +408,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			if err == nil && a.crate != "" && pkg != "" {
 				// One fmt check per crate: `cargo fmt --all` over a large workspace passes every file on one command line,
 				// past Windows' limit (os error 206), and one crate's change reran the format check of all of them.
-				checks = append(checks, outCheck{ID: "fmt-" + id, Cmd: "cargo fmt -p " + pkg + " -- --check", Dir: dirOf(a.ws.Dir), Reads: fmtReads, Systems: over.systems})
+				checks = append(checks, outCheck{ID: "fmt-" + id, Workspace: a.ws.ID, Cmd: "cargo fmt -p " + pkg + " -- --check", Dir: dirOf(a.ws.Dir), Reads: fmtReads, Systems: over.systems})
 			}
 			if a.crate != "" { // one lock check for each Cargo workspace, reading all of its crates
 				lockOf[a.ws.Dir] = append(lockOf[a.ws.Dir], lockReads...)
@@ -424,6 +426,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	for _, dir := range sortedKeys(lockOf) {
 		checks = append(checks, outCheck{ID: "lock-" + cargoID(dir), Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(dir), Reads: collapse(lockOf[dir]), Systems: systemsOf[dir]})
 	}
+	checks = append(checks, f.releaseChecks()...)
 	if workspaces == nil {
 		workspaces = []outWS{}
 	}

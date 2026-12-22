@@ -2,12 +2,15 @@ package e2e_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -29,6 +32,14 @@ var (
 const hangGuard = 30 * time.Minute // a real build of an app may be in front
 
 func TestMain(m *testing.M) {
+	// A test that compiles Rust stands in the machine's one line. All of them stand there at once, and the others go on meanwhile: nine at a time,
+	// each round waited for whole builds of the apps, and nothing else ran.
+	flag.Parse()
+	if parallel := flag.Lookup("test.parallel"); os.Getenv("GATE_E2E_ALONE") == "" {
+		n, _ := strconv.Atoi(parallel.Value.String())
+		working = make(chan struct{}, max(n, 1))
+		_ = flag.Set("test.parallel", "64")
+	}
 	if runtime.GOOS == "windows" {
 		exeExt = ".exe"
 	}
@@ -59,7 +70,11 @@ func TestMain(m *testing.M) {
 		if dir == srcDir {
 			cmdArgs = append(cmdArgs, ".")
 		} else {
-			cmdArgs = append(cmdArgs, filepath.Join("testdata", "teststep", "main.go"))
+			system := "unix"
+			if runtime.GOOS == "windows" {
+				system = "windows"
+			}
+			cmdArgs = append(cmdArgs, filepath.Join("testdata", "teststep", "main.go"), filepath.Join("testdata", "teststep", "priority_"+system+".go"))
 		}
 		c := exec.Command("go", cmdArgs...)
 		c.Dir = dir
@@ -172,7 +187,7 @@ func newBox(t *testing.T) *envBox {
 	for _, clear := range []string{
 		"GATE_HOME", "GATE_OWNER_KEY", "GATE_OWNER_ONLY",
 		"GATE_REFUSE_COLD", "GATE_ALLOW_COLD",
-		"GATE_LEASE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+		"GATE_LEASE", "GATE_TRIPWIRE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
 	} {
 		delete(b.env, clear)
 	}
@@ -255,8 +270,17 @@ func (b *envBox) gitIn(dir string, args ...string) string {
 	return strings.TrimSpace(string(raw))
 }
 
+// ownCrate is a toy crate's name for this test alone. The build folder is the machine's, and a crate of the same name from another
+// repository takes the first one's programs out of it, also while they are tested.
+func (b *envBox) ownCrate(name string) string {
+	return fmt.Sprintf("%s_%x", name, sha256.Sum256([]byte(b.t.Name())))[:len(name)+7]
+}
+
+var sharedCrates = regexp.MustCompile(`\b(lib)?(stage3|gate_toy_ssot)\b`)
+
 func (b *envBox) write(rel, content string) {
 	b.t.Helper()
+	content = sharedCrates.ReplaceAllStringFunc(content, func(name string) string { return b.ownCrate(name) })
 	full := filepath.Join(b.repo, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		b.t.Fatal(err)
@@ -372,6 +396,9 @@ func planTOML(t *testing.T, cfg any) string {
 		}
 		if len(reads) > 0 {
 			tail.WriteString("extra_reads = " + tomlList(reads) + "\n")
+		}
+		if kind == "cargo" && w["b"] != nil && w["tests"] == nil { // else the gate derives `cargo test`, whose programs this `b` does not build
+			w["tests"] = []any{stepCmd("pass")}
 		}
 		for key, v := range w {
 			switch key {
@@ -545,7 +572,40 @@ func (b *envBox) gate(args ...string) (int, string, string) {
 	return b.gateIn(b.repo, args...)
 }
 
+var unnamed = regexp.MustCompile(`name each workspace with --workspace ID.*name all\): ([^"\n]+)`)
+
+// working has a place for each gate the machine's cores are for; one that waits in the compile line needs none.
+var working chan struct{}
+
+func takePlace(dir string, args []string) (leave func()) {
+	list, _ := os.ReadFile(filepath.Join(dir, ".gate.toml"))
+	inLine := len(args) > 0 && args[0] == "build" && (exists(filepath.Join(dir, "Cargo.toml")) || strings.Contains(string(list), "cargo"))
+	if working == nil || inLine {
+		return func() {}
+	}
+	select {
+	case working <- struct{}{}:
+		return func() { <-working }
+	case <-time.After(20 * time.Second): // tests whose gates wait for one another hold every place
+		return func() {}
+	}
+}
+
 func (b *envBox) gateIn(dir string, args ...string) (int, string, string) {
+	b.t.Helper()
+	defer takePlace(dir, args)()
+	code, out, errOut := b.gateOnce(dir, args...)
+	// A preflight is asked for by name (L296). A test about something else means all of them.
+	if said := unnamed.FindStringSubmatch(errOut + out); said != nil && args[0] == "preflight" {
+		for _, id := range strings.Split(said[1], ", ") {
+			args = append(args, "--workspace", id)
+		}
+		return b.gateOnce(dir, args...)
+	}
+	return code, out, errOut
+}
+
+func (b *envBox) gateOnce(dir string, args ...string) (int, string, string) {
 	b.t.Helper()
 	c := exec.Command(b.bin, args...)
 	c.Dir = dir

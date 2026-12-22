@@ -42,11 +42,11 @@ func setupMarks(rkey, root, owner string) string {
 	return p("builds", rkey, "folders", folderKey(root), "setup", owner)
 }
 
-// folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, or one git would add. The
-// gate's own staged inputs are not counted. only limits it to some paths.
+// folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
+// gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
 func folderDiffers(root, tree string, only ...string) ([]string, error) {
 	args := []string{"--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--"}
-	out, err := git(root, append(append(args, only...), ":(exclude,glob)**/.gate-inputs/**")...)
+	out, err := git(root, append(append(args, only...), ":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**")...)
 	if err != nil {
 		return nil, err
 	}
@@ -54,6 +54,16 @@ func folderDiffers(root, tree string, only ...string) ([]string, error) {
 	for _, row := range strings.Split(out, "\x00") {
 		if len(row) > 3 {
 			found[row[3:]] = true
+		}
+	}
+	// git's status leaves out a file it was told to hide (a sparse checkout, assume-unchanged), though a build finds it missing or edited.
+	hidden, err := git(root, append([]string{"ls-files", "-v", "-z", "--"}, only...)...)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range strings.Split(hidden, "\x00") {
+		if len(row) > 2 && (row[0] == 'S' || row[0] >= 'a') {
+			found[row[2:]] = true
 		}
 	}
 	// HEAD may be another commit with the same files, as after an amend.

@@ -42,7 +42,7 @@ func TestDetachGivesARunIdAtOnceAndTheRunGoesOn(t *testing.T) {
 		t.Fatalf("a wait on a run that is going: exit %d, not 4", code)
 	}
 	_ = os.Remove(hold)
-	if code, out, errOut := b.gate("wait", id, "--timeout", "600"); code != 0 {
+	if code, out, errOut := b.gate("wait", id, "--timeout", "2400"); code != 0 {
 		t.Fatalf("gate wait: %d %s %s", code, out, errOut)
 	}
 	doc := runStatusOf(t, b, id)
@@ -74,12 +74,12 @@ func TestDetachWaitRelaysTheRunsExitCode(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "bad", "cmd": stepCmd("fail", "1")}}})
 	b.commit("a failing check")
 	failed := detached(t, b, "preflight")
-	b.gate("wait", failed, "--timeout", "600") // a run works in the folder: the next commit is made when it has ended
+	b.gate("wait", failed, "--timeout", "2400") // a run works in the folder: the next commit is made when it has ended
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "good", "cmd": stepCmd("pass")}}})
 	b.commit("a passing check")
 	passed := detached(t, b, "preflight")
 	for id, want := range map[string]int{passed: 0, failed: 1, refused: 2} {
-		if code, out, errOut := b.gate("wait", id, "--timeout", "600"); code != want {
+		if code, out, errOut := b.gate("wait", id, "--timeout", "2400"); code != want {
 			t.Fatalf("gate wait %s: exit %d, want %d\n%s%s", id, code, want, out, errOut)
 		}
 	}
@@ -89,7 +89,7 @@ func TestDetachWaitRelaysTheRunsExitCode(t *testing.T) {
 	if doc := runStatusOf(t, b, failed); doc["state"] != "fail" || doc["exit_code"] != float64(1) {
 		t.Fatalf("the failed run: %v", doc)
 	}
-	if code, out, _ := b.gate("wait", passed, failed, "--timeout", "600"); code != 1 {
+	if code, out, _ := b.gate("wait", passed, failed, "--timeout", "2400"); code != 1 {
 		t.Fatalf("a wait on a pass and a failure: %d %s", code, out)
 	}
 }

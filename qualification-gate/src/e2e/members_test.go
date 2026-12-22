@@ -27,7 +27,7 @@ func memberRepo(t *testing.T, b *envBox, dir, name, says string) {
 	cargoIn(b, dir, "generate-lockfile", "--offline")
 	cfg := planTOML(t, map[string]any{
 		"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "app", "dir": ".", "reads": []string{"src", "Cargo.toml", "Cargo.lock"}, "b": []string{"cargo build --release --locked --offline"}}},
+		"workspaces": []map[string]any{{"id": "app", "dir": ".", "reads": []string{"src", "Cargo.toml", "Cargo.lock"}, "b": []string{"cargo build --release --locked --offline"}, "tests": []string{stepCmd("pass")}}},
 	})
 	if err := os.WriteFile(filepath.Join(dir, ".gate.toml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)

@@ -3,8 +3,10 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,7 +20,9 @@ type planItem struct {
 	inputs [][2]string
 }
 
-func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
+// Of the checks that are about one workspace, only those of the workspaces named (nil: all) are asked. One changed crate of RightKit had
+// all 259 checked (Adrian, 22 December 2026: only the crates named, never the whole repository).
+func planChecks(repo, sha string, cfg *Config, named []string) ([]*planItem, error) {
 	if err := cfg.checkGoPins(); err != nil {
 		return nil, err
 	}
@@ -46,14 +50,20 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	var out []*planItem
 	for i := range cfg.Checks {
 		check := &cfg.Checks[i]
+		if check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
+			continue
+		}
 		item := &planItem{check: check,
 			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
+		if check.needsNoSetup() { // a changed npm lockfile had every crate's format checked again
+			item.extra.Setup = nil
+		}
 		if check.ReadsCommit {
 			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", sha}}, item.extra.Context.Fingerprints...)
 		}
 		if check.Standard {
 			// The gate's own rules over the commit: no tool, setup or toolchain is part of its answer.
-			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}}}}
+			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}, {"gate", ownDigest()}}}}
 		}
 		for _, path := range check.Reads {
 			name := cleanOrDot(path)
@@ -66,8 +76,13 @@ func planChecks(repo, sha string, cfg *Config) ([]*planItem, error) {
 	return out, nil
 }
 
-func classAPassed(repo, sha string, cfg *Config) bool {
-	planned, err := planChecks(repo, sha, cfg)
+// needsNoSetup is whether a check is one Gate writes that runs only Cargo over committed files, or its own rules.
+func (c *Check) needsNoSetup() bool {
+	return c.Standard || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-")
+}
+
+func classAPassed(repo, sha string, cfg *Config, named []string) bool {
+	planned, err := planChecks(repo, sha, cfg, named)
 	if err != nil {
 		return false
 	}
@@ -100,6 +115,26 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	return outcome{code, seconds, timedOut, logPath}
 }
 
+// changedAt is when a file last changed; for one that was deleted, its folder.
+func changedAt(name string) time.Time {
+	for {
+		if info, err := os.Lstat(name); err == nil {
+			return info.ModTime()
+		}
+		if up := filepath.Dir(name); up != name {
+			name = up
+			continue
+		}
+		return time.Time{}
+	}
+}
+
+// ownDigest is this program by its content: another gate judges a commit anew (L36).
+var ownDigest = sync.OnceValue(func() string {
+	exe, _ := os.Executable()
+	return fileDigest(exe)
+})
+
 func setOf(names []string) map[string]bool {
 	out := map[string]bool{}
 	for _, name := range names {
@@ -110,9 +145,9 @@ func setOf(names []string) map[string]bool {
 
 // classARun runs every check that is not already satisfied, in the checkout, which must hold the commit. The
 // standard check reads the commit itself, so it alone needs nothing of the folder.
-func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline float64) (M, error) {
+func classARun(repo, sha string, cfg *Config, named []string, rkey, logDir string, deadline float64) (M, error) {
 	started := time.Now()
-	planned, err := planChecks(repo, sha, cfg)
+	planned, err := planChecks(repo, sha, cfg, named)
 	if err != nil {
 		return nil, err
 	}
@@ -138,8 +173,10 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 		defer held.leave()
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
 		env = tripwireEnv(env)                                                                                         // a check that tries to compile Rust is refused: Stage 1 compiles nothing
-		setupReport, setupOK = setupRun(repo, sha, cfg.Setup, repo, setupMarks(rkey, repo, "checks"),
-			env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", cfg.checkSetupContext())
+		if slices.ContainsFunc(todo, func(item *planItem) bool { return !item.check.needsNoSetup() }) {
+			setupReport, setupOK = setupRun(repo, sha, cfg.Setup, repo, setupMarks(rkey, repo, "checks"),
+				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", cfg.checkSetupContext())
+		}
 	}
 	if len(todo) > 0 && !setupOK {
 		for _, item := range todo {
@@ -148,6 +185,7 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 	} else if len(todo) > 0 {
 		// A setup step may not change the commit's files: the checks would judge other files under the commit's name.
 		outcomes, slots := make([]outcome, len(todo)), make(chan struct{}, budgetNow()) // the checks share the machine's cores
+		began, ended := make([]time.Time, len(todo)), make([]time.Time, len(todo))
 		var wg sync.WaitGroup
 		for i, item := range todo {
 			wg.Add(1)
@@ -159,21 +197,38 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"))
 					return
 				}
+				began[i] = time.Now()
 				outcomes[i] = runCheck(repo, item, logDir, env, deadline)
+				ended[i] = time.Now()
 			}(i, item)
 		}
 		wg.Wait()
 		// A check may not change the commit's files, and nobody may while the checks read them: no pass is stored then.
-		edited := map[string][]string{}
+		edited, suspects := map[string][]string{}, []string{}
 		if onDisk {
 			tree, _ := treeOf(repo, sha)
 			changed, err := folderDiffers(repo, tree)
 			if err != nil {
 				return nil, fmt.Errorf("the folder could not be compared with the commit after the checks: %v", err)
 			}
-			for _, item := range todo {
-				if len(changed) > 0 && !item.check.Standard {
+			// The check that was running when a file changed is named; one that had ended before the first change read the commit and keeps its pass (L125).
+			first, during := time.Time{}, map[int]bool{}
+			for _, name := range changed {
+				at := changedAt(filepath.Join(repo, filepath.FromSlash(name)))
+				for i := range todo {
+					during[i] = during[i] || !began[i].IsZero() && !at.Before(began[i]) && !at.After(ended[i])
+				}
+				if first.IsZero() || at.Before(first) {
+					first = at
+				}
+			}
+			known := slices.ContainsFunc(todo, func(item *planItem) bool { return during[slices.Index(todo, item)] })
+			for i, item := range todo {
+				if len(changed) > 0 && !item.check.Standard && !(known && ended[i].Before(first)) {
 					edited[item.check.ID] = changed
+					if known && during[i] {
+						suspects = append(suspects, item.check.ID)
+					}
 				}
 			}
 		}
@@ -187,8 +242,9 @@ func classARun(repo, sha string, cfg *Config, rkey, logDir string, deadline floa
 				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
 			}
 			if files := edited[check.ID]; files != nil {
-				note := "files changed while the checks of this request ran: " + someOf(files) +
-					"\nA check must leave the folder as the commit has it. No pass was stored for any of them."
+				note := "files changed while the checks of this request ran: " + someOf(files) + "\n" +
+					either(len(suspects) > 0, "Running at that moment: "+strings.Join(suspects, ", ")+".\n", "") +
+					"A check must leave the folder as the commit has it. No pass was stored for a check that ran then or later."
 				appendLine(got.logPath, "\n"+note)
 				entry["exit"] = got.code
 				entry["timed_out"] = false

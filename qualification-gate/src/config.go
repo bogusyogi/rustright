@@ -29,7 +29,7 @@ const (
 
 var (
 	stages  = []string{"check", "b", "build", "package"}
-	classes = []string{"b", "build", "package", "test"}
+	classes = []string{"b", "build", "test", "package"} // nothing is packed before the tests have passed
 )
 
 var words = command.Words
@@ -79,6 +79,7 @@ func (w *WorkspaceInput) UnmarshalJSON(raw []byte) error {
 type Check struct {
 	ReadsCommit bool     `json:"reads_commit,omitempty"`
 	ID          string   `json:"id"`
+	Workspace   string   `json:"workspace,omitempty"` // the workspace it is about, "" for the whole repository
 	Cmd         string   `json:"cmd"`
 	Dir         string   `json:"dir"`
 	Kind        string   `json:"kind,omitempty"`

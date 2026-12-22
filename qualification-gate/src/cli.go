@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,7 +48,7 @@ const (
 
 const usage = `gate: a small gate. Preflight first, then the compiles one workspace at a time, then the tests.
 
-  gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
+  gate preflight [repo] [--commit SHA] --workspace ID... [--dry-run] [--detach] [--json]
                           Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
   gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
                           Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
@@ -68,7 +69,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate standard [repo]    run the app standard's rules on a repository
   gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
-  gate standin unblock|status
+  gate standin block FOLDER...|unblock|status
                           take the old compiler stand-in out of Cargo's config
   gate version [--json] [--install-bin [--to PATH]]
 
@@ -187,7 +188,12 @@ func printSteps(steps []M, indent string) {
 		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
 		if status == "fail" {
-			fmt.Printf("%s         log: %s\n", indent, str(step, "log"))
+			if log := str(step, "log"); log != "" {
+				fmt.Printf("%s         log: %s\n", indent, log)
+			}
+			if reason := str(step, "reason"); reason != "" {
+				fmt.Printf("%s         %s\n", indent, reason)
+			}
 			for _, text := range lastN(splitLines(str(step, "tail")), 12) {
 				fmt.Printf("%s         %s\n", indent, text)
 			}
@@ -308,7 +314,7 @@ func cmdWait(args []string) int {
 			case !ok:
 				eprint("gate wait: no such run: " + id)
 				worst = max(worst, exitUsage)
-			case rec["state"] == "running":
+			case rec["state"] == "running" || isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
 				still = append(still, id)
 			default:
 				printRunStatus(rec)
@@ -366,6 +372,7 @@ func cmdDoctor(args []string) int {
 	say(os.MkdirAll(filepath.Dir(probe), 0o755) == nil && writeBytes(probe, nil) == nil && remove(probe), "home "+home()+" is writable ("+either(os.Getenv("GATE_HOME") != "", "GATE_HOME", either(recordedHome() != "", homeFile(), "default"))+")")
 	shared, sharedWhy := sharedRoot()
 	say(sharedWhy == nil, either(sharedWhy == nil, "one build folder for this machine: "+shared, fmt.Sprint(sharedWhy)))
+	say(strings.Contains(readText(cargoConfig()), blockBegin), "compiles outside Gate are refused (gate standin block ~/.cargo)")
 	why := diskShort()
 	say(why == "", either(why == "", "disk space is over the floor", why))
 	for _, tool := range [][]string{{"git", "--version"}, {"go", "version"}, {"cargo", "--version"}, {"rustc", "--version"}} {
@@ -375,6 +382,16 @@ func cmdDoctor(args []string) int {
 		say(err == nil, tool[0]+": "+either(err == nil, strings.TrimSpace(string(out)), "not on PATH"))
 	}
 	say(true, fmt.Sprintf("%d cores, %d for Cargo", runtime.NumCPU(), budgetNow()))
+	raw, _ := os.ReadFile(p("logs", "builds.jsonl"))
+	for _, line := range splitLines(string(raw)) {
+		row := M{}
+		_ = json.Unmarshal([]byte(line), &row)
+		if at, _ := num(row, "at"); now()-at < 24*3600 {
+			for _, flag := range flagsOf(row) {
+				fmt.Println("FLAG  " + flag)
+			}
+		}
+	}
 	if len(args) == 1 {
 		repo, err := toplevel(args[0])
 		if err != nil {
@@ -420,8 +437,12 @@ func cmdStored(args []string) int {
 		eprint(fmt.Sprintf("gate stored: the step list or the repository cannot be read: %v %v", err, kerr))
 		return exitFailed
 	}
-	classA := either(classAPassed(repo, sha, cfg), "pass", "none")
 	tree, _ := treeOf(repo, sha)
+	named := a.val["workspace"] // what is asked about, else what this commit's preflight was asked for
+	if doc := readJSON(resultFile(rkey, sha, "preflight")); len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
+		named = strs(doc["named"])
+	}
+	classA := either(classAPassed(repo, sha, cfg, named), "pass", "none")
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, sha, "preflight"),
 		"build_digest": resultDigest(rkey, sha, "build"), "test_digest": resultDigest(rkey, sha, "test"), "tests_status": "not-required"},
 		either(classA == "pass", exitOK, exitFailed)

@@ -54,6 +54,7 @@ func TestCLIDoctorNamesTheGateAndTheHomeNeedsNoService(t *testing.T) {
 	b := newBox(t)
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "one", "cmd": stepCmd("pass")}}})
 	b.commit("a repository")
+	_, _, _ = b.gate("standin", "block", b.cargoHome)
 	code, out, errOut := b.gate("doctor")
 	if code != 0 || !strings.Contains(out, "0.6.13") {
 		t.Fatalf("gate doctor: %d %s %s", code, out, errOut)
@@ -87,6 +88,7 @@ func TestCLIStandinStatusAndUnblockTouchOnlyTheGatesOwnBlock(t *testing.T) {
 // The step list: what a commit may say, and what makes it exit 2 before anything runs.
 
 func TestStepListsAreRefusedBeforeAnythingRuns(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]string{
 		"an unknown top-level key":          "bogus = 1\n[[check]]\nid = \"one\"\ncmd = \"x\"\n",
 		"not TOML":                          "[[check]\n",
@@ -264,9 +266,10 @@ func TestBuildSaysWhatItRunsWhileItRuns(t *testing.T) {
 // Go ends a package's tests after 10 minutes by itself; on a busy Dell that failed three of Legion's packages (22 December 2026).
 func TestDiscoverAGoSuiteIsNotEndedByGosOwnLimit(t *testing.T) {
 	b := newBox(t)
-	b.write("go.mod", "module probe\n\ngo 1.21\n\ntoolchain "+goToolchain(t)+"\n")
+	b.write("go.mod", "module probe\n\ngo 1.21\n")
 	b.write("a.go", "package probe\n")
-	b.commit("a Go module and no step list")
+	b.write(".gate.toml", "[workspace.probe]\ndir = \".\"\nkind = \"go\"\ntoolchain = \""+goToolchain(t)+"\"\n")
+	b.commit("a Go module that names no test step")
 	if code, out, said := b.gate("preflight", "--dry-run"); code != 0 || !strings.Contains(out, "go test -count=1 -timeout=55m ./...") {
 		t.Fatalf("the steps of a Go module: %d\n%s%s", code, out, said)
 	}
@@ -322,10 +325,12 @@ func TestChecksAndBuildsRunInTheFolderAndHoldIt(t *testing.T) {
 	b := newBox(t)
 	hold := filepath.Join(b.tmp, "hold")
 	b.write("src/a.txt", "committed\n")
+	b.write(".gitignore", "local.env\n")
+	b.write("local.env", "kept out of git\n") // L230: a build sees its folder's ignored files; a copy of the commit had none
 	standardStub(b.write)
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reads", "cmd": stepCmd("check", b.ledger, "reads"), "reads": []string{"src"}}},
 		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src"}, "b": []string{stepCmd("pass")},
-			"build": []string{stepCmd("step", b.ledger, "build", "src/a.txt", "0") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}}})
+			"build": []string{stepCmd("needs", "local.env") + " && " + stepCmd("step", b.ledger, "build", "src/a.txt", "0") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}}})
 	sha := b.commit("committed")
 	b.write("src/a.txt", "edited and not committed\n")
 	b.write("src/untracked.txt", "new\n")
@@ -334,6 +339,18 @@ func TestChecksAndBuildsRunInTheFolderAndHoldIt(t *testing.T) {
 	}
 	b.git("checkout", "-q", "--", "src/a.txt")
 	_ = os.Remove(filepath.Join(b.repo, "src", "untracked.txt"))
+	for _, hide := range []string{"skip-worktree", "assume-unchanged"} { // a sparse checkout lacks files that git's status does not name
+		b.git("update-index", "--"+hide, "src/a.txt")
+		if code, doc := gateJSON(t, b, "preflight", "--json"); code != 2 || !strings.Contains(fmt.Sprint(doc["error"]), "src/a.txt") {
+			t.Fatalf("preflight of a folder with a file under %s: %d %v", hide, code, doc)
+		}
+		b.git("update-index", "--no-"+hide, "src/a.txt")
+	}
+	b.write("src/a.txt", "committed\r\n") // L229: other line endings are other files
+	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 2 || !strings.Contains(fmt.Sprint(doc["error"]), "src/a.txt") {
+		t.Fatalf("preflight of a file with other line endings: %d %v", code, doc)
+	}
+	b.git("checkout", "-q", "--", "src/a.txt")
 	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 0 || doc["commit"] != sha {
 		t.Fatalf("preflight of the commit on disk: %d %v", code, doc)
 	}
@@ -420,6 +437,7 @@ func TestChecksPreflightNamesAnEarlierCommitAndARepositoryPath(t *testing.T) {
 		t.Fatalf("--commit: %d %v", code, doc)
 	}
 	b.git("checkout", "-q", "-")
+	b.write(".legion/cache/ground-index.json", "{}\n") // L300: Legion writes its notes while a chat works
 	elsewhere := t.TempDir()
 	if code, doc = func() (int, map[string]any) { return gateJSONIn(t, b, elsewhere, "preflight", b.repo, "--json") }(); code != 0 || doc["commit"] == first {
 		t.Fatalf("a repository path from another folder: %d %v", code, doc)

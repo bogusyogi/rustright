@@ -120,7 +120,7 @@ func finishRun(id, state string, code int, why string) {
 		return
 	}
 	if rec["cancel_requested"] == true {
-		state, code = "cancelled", exitUsage
+		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
 	}
 	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
 	if why != "" {
@@ -174,8 +174,11 @@ func runStatus(id string) (rec M, ok bool) {
 		return rec, true
 	}
 	rec = readJSON(detachFile(id))
-	if rec == nil {
-		return M{"run_id": id, "state": "running", "status": "running"}, true
+	for end := time.Now().Add(2 * time.Second); rec == nil && time.Now().Before(end); rec = readJSON(detachFile(id)) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if rec == nil { // corrupt is not running (L111)
+		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, true
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.
