@@ -446,6 +446,55 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	}
 }
 
+// Adrian, 22 December 2026: a preflight compiles nothing, so it never waits for a build, one of its own repository included.
+func TestStagesPreflightNeverWaitsForABuildOfItsRepository(t *testing.T) {
+	b := newBox(t)
+	hold := b.held(filepath.Join(b.tmp, "hold-build"))
+	b.write("src.txt", "a\n")
+	standardStub(b.write)
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
+		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
+			"build": []string{stepCmd("step", b.ledger, "build", "src.txt", "0") + " && " + stepCmd("hold", hold)},
+			"tests": []string{stepCmd("pass")}}},
+	})
+	b.commit("built")
+	build := exec.Command(b.bin, "build", "--workspace", "ws", "--json")
+	build.Dir, build.Env = b.repo, b.envList()
+	if err := build.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(60 * time.Second); len(b.ledgerEvents("")) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the build never ran")
+		}
+	}
+	b.write("src.txt", "b\n")
+	b.commit("checked while the first commit builds")
+	checked := make(chan error, 1)
+	preflight := exec.Command(b.bin, "preflight", ".", "--json")
+	preflight.Dir, preflight.Env = b.repo, b.envList()
+	if err := preflight.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { checked <- preflight.Wait() }()
+	select {
+	case err := <-checked:
+		if err != nil {
+			t.Errorf("the preflight: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error("the preflight waited for a build of its repository")
+	}
+	_ = os.Remove(hold)
+	if err := build.Wait(); err != nil {
+		t.Errorf("the build beside a preflight: %v", err)
+	}
+	if t.Failed() {
+		_ = preflight.Process.Kill()
+	}
+}
+
 // fetch and lock answer in this process when no service is running.
 func TestStagesBuildFetchAndLockNeedNoService(t *testing.T) {
 	requireCargo(t)
