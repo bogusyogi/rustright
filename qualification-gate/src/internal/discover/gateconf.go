@@ -178,12 +178,12 @@ func parseGateConfig(src string) (*gateConfig, error) {
 	for i, raw := range checks {
 		at := fmt.Sprintf("[[check]] #%d", i+1)
 		item, _ := raw.(map[string]any)
-		r.unknown(item, at, "id", "cmd", "dir", "kind", "reads", "systems", "timeout_s", "reads_commit")
-		c := outCheck{ID: r.need(item, "id", at), Cmd: r.need(item, "cmd", at), Dir: r.text(item["dir"], at+" dir"),
+		r.unknown(item, at, "id", "cmd", "dir", "kind", "reads", "systems", "timeout_s", "reads_commit", "workspace")
+		c := outCheck{ID: r.need(item, "id", at), Workspace: r.text(item["workspace"], at+" workspace"), Cmd: r.need(item, "cmd", at), Dir: r.text(item["dir"], at+" dir"),
 			Reads: r.list(item["reads"], at+" reads"), Systems: r.list(item["systems"], at+" systems"), TimeoutS: r.seconds(item["timeout_s"], at+" timeout_s"),
 			ReadsCommit: r.flag(item["reads_commit"], at+" reads_commit")}
-		if c.ID == "standard" || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-") || strings.HasPrefix(c.ID, "release-") || strings.HasPrefix(c.ID, "lint-") {
-			r.bad("%s: the id %q is the gate's own: it writes the standard, fmt-*, lock-*, release-* and lint-* checks itself", at, c.ID)
+		if c.ID == "standard" || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-") || strings.HasPrefix(c.ID, "release-") || strings.HasPrefix(c.ID, "lint-") || strings.HasPrefix(c.ID, "types-") {
+			r.bad("%s: the id %q is the gate's own: it writes the standard, fmt-*, lock-*, release-*, lint-* and types-* checks itself", at, c.ID)
 		}
 		for _, prior := range seen[c.ID] {
 			// Checks may share an id only when each names systems and none is named twice (one per OS).

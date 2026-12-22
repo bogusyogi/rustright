@@ -847,7 +847,8 @@ func TestAnAppsReleaseIsCheckedBeforeAnythingCompiles(t *testing.T) {
 func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
 	files := []string{"app/package.json", `{"scripts":{"lint":"biome lint ."},"devDependencies":{"@rightkit/lint":"1.0.0"}}`, "app/pnpm-lock.yaml", "lock\n", "app/.npmrc", "x=y\n", "rightkit-lint.json", "{}\n",
 		"app/web/package.json", `{"devDependencies":{"eslint":"9.0.0","@rightkit/lint":"1.0.0"}}`, "app/web/eslint.config.js", "\n", // settings and no script
-		"site/package.json", `{"devDependencies":{"@biomejs/biome":"2.0.0"}}`, "site/pnpm-lock.yaml", "lock\n", "site/biome.json", "{}\n",
+		"app/typed/package.json", `{"scripts":{"typecheck":"tsc -b"}}`, "site/tsconfig.json", "{}\n", "plain/tsconfig.json", "{}\n", // types: a script; a tsconfig with TypeScript; one without
+		"site/package.json", `{"devDependencies":{"@biomejs/biome":"2.0.0","typescript":"6.0.0"}}`, "site/pnpm-lock.yaml", "lock\n", "site/biome.json", "{}\n",
 		"plain/package.json", `{"devDependencies":{"eslint":"9.0.0"}}`, "plain/pnpm-lock.yaml", "lock\n", // a linter without settings
 		"loose/package.json", `{"scripts":{"lint":"eslint ."}}`, // no lockfile to install from
 		"app/fixtures/bad/package.json", `{"scripts":{"lint":"false"}}`, "old/package.json", `{"scripts":{"lint":"false"}}`, "old/pnpm-lock.yaml", "lock\n",
@@ -855,12 +856,13 @@ func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
 	doc, _, _ := run(t, kv(files...))
 	var got []string
 	for _, c := range doc["checks"].([]any) {
-		if m := c.(map[string]any); strings.HasPrefix(m["id"].(string), "lint-") {
+		if m := c.(map[string]any); strings.HasPrefix(m["id"].(string), "lint-") || strings.HasPrefix(m["id"].(string), "types-") {
 			got = append(got, fmt.Sprint(m["id"], " in ", m["dir"], ": ", m["cmd"]))
 		}
 	}
 	want := []string{"lint-app in app: pnpm run lint", "lint-rightkit in app: pnpm exec rightkit-lint check --root ..",
-		"lint-app-web in app/web: pnpm exec eslint .", "lint-site in site: pnpm exec biome lint ."}
+		"types-app-typed in app/typed: pnpm run typecheck",
+		"lint-app-web in app/web: pnpm exec eslint .", "types-site in site: pnpm exec tsc --noEmit", "lint-site in site: pnpm exec biome lint ."}
 	if !slices.Equal(got, want) {
 		t.Errorf("the lints found:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

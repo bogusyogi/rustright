@@ -408,7 +408,7 @@ func planTOML(t *testing.T, cfg any) string {
 			continue
 		}
 		tail.WriteString("\n[[check]]\nid = " + tomlString(c["id"].(string)) + "\ncmd = " + tomlString(c["cmd"].(string)) + "\n")
-		for _, key := range []string{"dir"} {
+		for _, key := range []string{"dir", "workspace"} {
 			if c[key] != nil {
 				tail.WriteString(key + " = " + tomlString(c[key].(string)) + "\n")
 			}

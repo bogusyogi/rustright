@@ -183,7 +183,7 @@ func classARun(repo, sha string, cfg *Config, named []string, rkey, logDir strin
 	}
 	if len(todo) > 0 && !setupOK {
 		for _, item := range todo {
-			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run"}
+			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run", "reason": "setup-failed"}
 		}
 	} else if len(todo) > 0 {
 		// A setup step may not change the commit's files: the checks would judge other files under the commit's name.
@@ -251,13 +251,15 @@ func classARun(repo, sha string, cfg *Config, named []string, rkey, logDir strin
 				appendLine(got.logPath, "\n"+note)
 				entry["exit"] = got.code
 				entry["timed_out"] = false
-				entry["edited"] = files
+				entry["edited"], entry["reason"] = files, "files-changed"
 				entry["tail"] = note
 			} else if got.code != 0 {
 				entry["exit"] = got.code
 				entry["timed_out"] = got.timedOut
 				entry["tail"] = logTail(got.logPath)
-				if !got.timedOut && toolMissing(got.code, str(entry, "tail")) {
+				if got.timedOut {
+					entry["reason"] = "timed-out"
+				} else if toolMissing(got.code, str(entry, "tail")) {
 					entry["reason"] = "tool-missing"
 				}
 			}

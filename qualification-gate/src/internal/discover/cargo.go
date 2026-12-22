@@ -195,7 +195,7 @@ var lintConfigs = []struct{ dep, cmd, files string }{
 	{"eslint", "pnpm exec eslint .", "eslint.config.js eslint.config.mjs eslint.config.cjs eslint.config.ts .eslintrc.js .eslintrc.cjs .eslintrc.json"},
 }
 
-// lintChecks runs every lint the repository has, in Stage 1: each package.json's `lint` script, else the linter whose settings lie
+// lintChecks runs every lint and TypeScript type check (the `typecheck` script, else tsc beside a tsconfig.json) the repository has, in Stage 1: each package.json's `lint` script, else the linter whose settings lie
 // beside it, and RightKit's shared rules (rightkit-lint.json) through the first package that has them. Each app had to list its own
 // lint in .gate.toml, some did not, and a lint error cost them a full compile (Adrian, 22 December 2026: "lint should be in
 // preflight"). installs is what the lints need first: one setup step for each lockfile, so that no two of them install into one folder at once.
@@ -225,8 +225,12 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 			}
 		}
 		shared := config != "" && !sharedDone && has("@rightkit/lint")
-		if lock == "" || cmd == "" && !shared {
+		types := either(pkg.Scripts["typecheck"] != "", "pnpm run typecheck", either(has("typescript") && f.files[path.Join(dir, "tsconfig.json")], "pnpm exec tsc --noEmit", ""))
+		if lock == "" || cmd+types == "" && !shared {
 			continue
+		}
+		if types != "" {
+			checks = append(checks, outCheck{ID: f.unique("types-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: types})
 		}
 		if cmd != "" {
 			checks = append(checks, outCheck{ID: f.unique("lint-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: cmd})

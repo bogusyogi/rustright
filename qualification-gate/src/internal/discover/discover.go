@@ -128,6 +128,11 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 	if len(workspaces) == 0 && !hasTOML && len(cfg.checks) == 0 {
 		return "", "", false, nil
 	}
+	for _, c := range cfg.checks { // a misspelt workspace would leave its check out of every run
+		if c.Workspace != "" && !slices.ContainsFunc(workspaces, func(w outWS) bool { return w.ID == c.Workspace }) {
+			return "", "", false, fmt.Errorf("%s: [[check]] %q names the workspace %q, which this repository does not have", source, c.ID, c.Workspace)
+		}
+	}
 	doc := document{Checks: append([]outCheck{{ID: "standard", Standard: true}}, checks...), Workspaces: workspaces,
 		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: append(f.installs, cfg.setup...)}
 	doc.Checks = append(doc.Checks, cfg.checks...)

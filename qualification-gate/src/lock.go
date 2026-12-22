@@ -42,7 +42,7 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	acquireSoon(mine)
 	return func() bool {
 			front, held, all := 0, false, !time.Now().Before(count) // all are counted every 5 s; between, one in front is enough to wait
-			waiting, _ := os.ReadDir(dir) // by name
+			waiting, _ := os.ReadDir(dir)                           // by name
 			for _, w := range waiting {
 				older := filepath.Join(dir, w.Name())
 				if older >= mine.path {

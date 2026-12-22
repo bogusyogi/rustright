@@ -554,12 +554,13 @@ func inspectSteps(a *parsed) int {
 	cfg, source, err := resolveConfig(repo, sha)
 	if err != nil {
 		printJSON(M{"commit": sha, "error": err.Error()})
-		return exitOK
+		return exitUsage
 	}
 	list := func(in []string) []string { return append([]string{}, in...) }
 	checks, workspaces := []M{}, []M{}
 	for _, c := range cfg.Checks {
-		checks = append(checks, M{"id": c.ID, "kind": c.Kind, "dir": c.Dir, "cmd": c.Cmd, "reads": list(c.Reads), "standard": c.Standard})
+		checks = append(checks, M{"id": c.ID, "kind": c.Kind, "dir": c.Dir, "cmd": c.Cmd, "reads": list(c.Reads), "standard": c.Standard,
+			"workspace": c.Workspace, "reads_commit": c.ReadsCommit, "timeout_s": c.TimeoutS})
 	}
 	for _, w := range cfg.Workspaces {
 		ws := M{"id": w.ID, "kind": w.Kind, "dir": w.Dir, "reads": list(w.Reads)}

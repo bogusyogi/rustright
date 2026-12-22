@@ -231,7 +231,8 @@ func TestScopeSize(t *testing.T) {
 	// The block on writes (10150) went the same day: a build is let finish when files change under it, and is checked and built as the files are now when
 	// they change before it compiles, docs/adr/0001 (9790).
 	// "lint should be in preflight": the gate finds and runs every lint itself, and crates of one folder share one preparation (9860).
-	const limit = 9860
+	// "validate this and fix it?": a check names its workspace, says why it did not pass, and type checks are found as lints are (9880).
+	const limit = 9880
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

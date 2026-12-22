@@ -120,7 +120,7 @@ func (r *stageRun) runPreflight() error {
 			log = filepath.Join(logDir, str(row, "id")+".log")
 		}
 		seconds, _ := num(row, "seconds")
-		checks = append(checks, M{"id": row["id"], "status": status, "seconds": seconds, "log": log, "cached": row["status"] == "cached"})
+		checks = append(checks, M{"id": row["id"], "status": status, "seconds": seconds, "log": log, "cached": row["status"] == "cached", "reason": str(row, "reason")})
 	}
 	r.classA = classA
 	r.preflight = M{"schema": "rustright.preflight/1", "commit": r.sha, "tree": r.tree, "named": append([]string{}, r.named...), "status": either(pass == len(checks), "pass", "fail"),
