@@ -131,13 +131,21 @@ func cmdStandin(args []string) int {
 	config := cargoConfig()
 	text := readText(config)
 	switch {
-	case len(args) > 1 && args[0] == "block": // each folder is one Cargo reads its config from: a home's .cargo, or a disk's
+	case len(args) > 1 && args[0] == "block": // each folder is one Cargo reads its config from, a home's .cargo or a disk's, or an agent's .claude or .codex
 		self, err := os.Executable()
 		if self, err = filepath.EvalSymlinks(self); err != nil {
 			eprint(err.Error())
 			return exitUsage
 		}
 		for _, dir := range args[1:] {
+			if file := hookFile(dir); file != "" {
+				if err := setHook(file, self); err != nil {
+					eprint(err.Error())
+					return exitUsage
+				}
+				fmt.Println("writes to a folder a run works in are refused through " + file)
+				continue
+			}
 			config := filepath.Join(dir, "config.toml")
 			rest := strings.TrimSpace(blockRe.ReplaceAllString(readText(config), ""))
 			if regexp.MustCompile(`(?m)^\s*(\[build\]|build\.)`).MatchString(rest) {
@@ -153,6 +161,17 @@ func cmdStandin(args []string) int {
 		}
 	case len(args) == 1 && args[0] == "status":
 		fmt.Printf("Cargo config: %s\nthe gate's block in it: %s\n", config, either(strings.Contains(text, blockBegin), "present", "none"))
+	case len(args) > 1 && args[0] == "unblock": // an agent's .claude or .codex
+		for _, dir := range args[1:] {
+			if hookFile(dir) == "" {
+				eprint(dir + " is no .claude or .codex folder")
+				return exitUsage
+			} else if err := setHook(hookFile(dir), ""); err != nil {
+				eprint(err.Error())
+				return exitUsage
+			}
+			fmt.Println("removed the gate's hook from " + hookFile(dir))
+		}
 	case len(args) == 1 && args[0] == "unblock":
 		if updated := blockRe.ReplaceAllString(text, ""); updated != text {
 			if err := writeBytes(config, []byte(either(strings.TrimSpace(updated) != "", strings.TrimRight(updated, " \t\r\n")+"\n", ""))); err != nil {
@@ -164,7 +183,7 @@ func cmdStandin(args []string) int {
 			fmt.Println("no gate block in " + config)
 		}
 	default:
-		eprint("usage: gate standin block FOLDER...|unblock|status")
+		eprint("usage: gate standin block FOLDER...|unblock [FOLDER...]|status")
 		return exitUsage
 	}
 	return exitOK

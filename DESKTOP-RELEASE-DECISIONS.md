@@ -36,7 +36,7 @@ Turn every failure into a regression assertion. Keep frozen suites immutable. Re
 ## Builds on disk (22 December 2026, orthic OD-20 to OD-24)
 
 - Gate checks and builds in the repository's own folder. It makes no copy. A run is of the files on disk, committed or not, and its results are filed under those files, so committing the same files later finds the pass. Only a package, a push and CI need the commit.
-- While a run works in a folder, nobody edits it. Wait for it, or `gate cancel <run_id>`, edit and run again. `gate status --folder PATH` names the runs. A changed file fails the step and stores no pass; Gate never makes files read-only and never undoes an edit.
+- While a run works in a folder, nobody edits it, and Gate itself refuses the write: Claude and Codex ask `gate _hook` before each edit and shell command. `gate version --install-bin` puts that in `~/.claude/settings.json` and `~/.codex/hooks.json`; `gate standin block FOLDER` does it for another profile. It needs nothing else installed. A program that writes without its command saying so is caught after the step. Wait for it, or `gate cancel <run_id>`, edit and run again. `gate status --folder PATH` names the runs. A changed file fails the step and stores no pass; Gate never makes files read-only and never undoes an edit.
 - `gate build` and `gate ci` run in the main checkout only. Worktrees are for swarms: they edit and run `gate preflight`; the agent that merges their branch removes them.
 - The compile lock is for Cargo. Preflights, tests and Go steps never wait for it, and compiles are served in the order they came.
 - Every failure becomes an assertion in the end-to-end test that covers its area.
