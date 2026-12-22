@@ -372,8 +372,8 @@ func execute(job M, jobDir string, compiled func()) M {
 	}
 	report, failed := []M{}, false
 	prepare := func() {
-		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID),
-			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws))
+		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()),
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, ws.setupOwner(), cfg.workspaceContext(ws))
 		for _, step := range steps {
 			if step["status"] == "changed" {
 				job["changed"] = step["edited"]
@@ -446,7 +446,7 @@ func execute(job M, jobDir string, compiled func()) M {
 				leaveLane()
 			} else if other = moved(); other != nil {
 				return
-			} else if time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID), "workspace:"+wsID, cfg.workspaceContext(ws)) {
+			} else if time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws)) {
 				prepare() // what it made was changed while this run waited
 			}
 		}

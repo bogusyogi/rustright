@@ -42,6 +42,10 @@ func setupMarks(rkey, root, owner string) string {
 	return p("builds", rkey, "folders", folderKey(root), "setup", owner)
 }
 
+// setupOwner is whose setup a workspace's is: every crate of its folder with the same steps. Made again for the second crate, the same
+// web files had a new time, and the first one's tests found their crate stale (MailRight).
+func (w *Workspace) setupOwner() string { return digestOf([]any{cleanOrDot(w.Dir), w.Setup}) }
+
 // folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
 // gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
 func folderDiffers(root, tree string, only ...string) ([]string, error) {

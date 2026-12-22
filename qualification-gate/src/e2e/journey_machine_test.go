@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.15 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.16 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -517,6 +517,31 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.write("tools/x/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 		j.git("add", "-A")
 		contains(t, "the standard", j.say(1, "standard"), "P1 tools/x/Cargo.toml", "P2 ")
+	})
+
+	j.step("a lint error stops the build before anything compiles, with no line in the step list", func(t *testing.T) {
+		j.clear()
+		j.write("package.json", `{"name":"toy","private":true,"scripts":{"lint":"node lint.mjs"}}`)
+		j.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
+		j.write("lint.mjs", "import { readFileSync } from \"node:fs\";\nif (readFileSync(\"page.js\", \"utf8\").includes(\"debugger\")) { console.error(\"page.js: no debugger\"); process.exit(1); }\n")
+		j.write("page.js", "debugger;\n")
+		j.write(".gitignore", "node_modules/\n")
+		j.write("app/notes.txt", "x\n")
+		j.plan(planOf(nil, map[string]any{"id": "ws", "dir": "app", "kind": "node", "reads": []string{"app"}, "b": []string{j.note("built")}}))
+		row := func(code int, args ...string) any {
+			t.Helper()
+			return checkRows(j.ask(code, args...))["lint-root"]["status"]
+		}
+		if got := row(1, "preflight", "--workspace", "ws"); got != "fail" {
+			t.Errorf("the lint error: %v", got)
+		}
+		if j.ask(1, "build", "--workspace", "ws"); j.noted() != "" {
+			t.Errorf("a build began with a lint error: %s", j.noted())
+		}
+		j.write("page.js", "// clean\n")
+		if got := []any{row(0, "preflight", "--workspace", "ws"), row(0, "preflight", "--workspace", "ws")}; got[0] != "pass" || got[1] != "cached" {
+			t.Errorf("the lint of clean files, twice: %v", got)
+		}
 	})
 
 	j.step("a web project installs offline from what fetch brought", func(t *testing.T) {

@@ -228,7 +228,7 @@ func TestJourneyWhatIsStored(t *testing.T) {
 		a := ran("the first files", "setup,compile", "root")
 		j.write("lock.txt", "two\n") // a file setup and the build read
 		b := ran("the next files", "setup,compile", "root")
-		ran("the workspace beside it", "setup", "beside")
+		ran("the workspace beside it", "", "beside") // one folder is prepared once: made again, the web files had a new time and MailRight's tests found their crate stale
 		ran("the same again", "", "root") // the time of the last install, written into the folder both use, makes no setup stale
 		for _, doc := range []map[string]any{a, b} {
 			if code, doc := stored(t, "--commit", doc["tree"].(string), "--workspace", "root", "--to", "build"); code != 0 || notStored(doc, "root") != "[]" {

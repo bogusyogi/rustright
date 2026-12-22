@@ -88,6 +88,8 @@ type finder struct {
 	all   []string            // every committed file, sorted
 	names map[string][]string // a crate's named files (named), once
 	apps  map[string]bool     // the folders whose right-release.config builds an app (releaseSteps)
+
+	installs []any // what the lints need installed first (lintChecks)
 }
 
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
@@ -127,7 +129,7 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		return "", "", false, nil
 	}
 	doc := document{Checks: append([]outCheck{{ID: "standard", Standard: true}}, checks...), Workspaces: workspaces,
-		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: cfg.setup}
+		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: append(f.installs, cfg.setup...)}
 	doc.Checks = append(doc.Checks, cfg.checks...)
 	if cfg.ci != nil {
 		doc.CI = cfg.ci
@@ -427,6 +429,8 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		checks = append(checks, outCheck{ID: "lock-" + cargoID(dir), Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(dir), Reads: collapse(lockOf[dir]), Systems: systemsOf[dir]})
 	}
 	checks = append(checks, f.releaseChecks()...)
+	lints, installs := f.lintChecks()
+	checks, f.installs = append(checks, lints...), installs
 	if workspaces == nil {
 		workspaces = []outWS{}
 	}
