@@ -350,14 +350,11 @@ func withPath(env Env, name string, dirs ...string) Env {
 }
 
 // noCargoDir holds a cargo and a rustc that refuse to run, put first on PATH for the tests: a test stage that
-// reaches for the compiler is told so, and fails.
+// reaches for the compiler fails. On Windows they are named .exe, the one name Rust's Command looks for: Windows refuses to start the text, and a .cmd is passed over.
 func noCargoDir() string {
 	dir := p("state", "no-cargo")
 	for _, tool := range []string{"cargo", "rustc"} {
-		path, body, mode := filepath.Join(dir, tool), "#!/bin/sh\necho 'gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built' >&2\nexit 127\n", os.FileMode(0o755)
-		if exeSuffix != "" {
-			path, body = path+".cmd", "@echo off\r\necho gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built 1>&2\r\nexit /b 127\r\n"
-		}
+		path, body, mode := filepath.Join(dir, tool+exeSuffix), "#!/bin/sh\necho 'gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built' >&2\nexit 127\n", os.FileMode(0o755)
 		if !isFile(path) {
 			_ = os.MkdirAll(dir, 0o755)
 			_ = os.WriteFile(path, []byte(body), mode)

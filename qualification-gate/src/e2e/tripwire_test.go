@@ -45,7 +45,7 @@ func TestTripwireStageTwoBypassesAStaleCargoWrapper(t *testing.T) {
 	b.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	b.write(".gitignore", "target/\n")
 	cargoIn(b, b.repo, "generate-lockfile", "--offline")
-	stale := "# simple-gate: begin (added by `gate standin block`)\n[build]\nrustc-wrapper = \"" + filepath.Join(b.tmp, "gone", "gate-rustc") + "\"\n# simple-gate: end\n"
+	stale := "# simple-gate: begin (added by `gate standin block`)\n[build]\nrustc-wrapper = \"" + filepath.ToSlash(filepath.Join(b.tmp, "gone", "gate-rustc")) + "\"\n# simple-gate: end\n"
 	if err := os.WriteFile(filepath.Join(b.cargoHome, "config.toml"), []byte(stale), 0o644); err != nil {
 		t.Fatal(err)
 	}
