@@ -406,8 +406,7 @@ func execute(job M, jobDir string) M {
 			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target)...)
 			return
 		}
-		compiling = true
-		defer func() { compiling = false; lane.release() }()
+		defer lane.release()
 		held.compiled = true
 		clearUnfinished()
 		if why := claimMembers(rkey, folderKey(repo), packageMembers(repo, sha, ws)); why != "" {

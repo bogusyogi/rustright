@@ -28,13 +28,7 @@ func ownTree(c *exec.Cmd) *procTree {
 	return &procTree{}
 }
 
-func (t *procTree) start(c *exec.Cmd) error {
-	err := c.Start()
-	if err == nil && compiling {
-		_ = syscall.Setpriority(syscall.PRIO_PGRP, c.Process.Pid, 5)
-	}
-	return err
-}
+func (t *procTree) start(c *exec.Cmd) error { return c.Start() }
 
 // The executable name in a Linux stat entry can contain spaces and parentheses.
 func procStat(pid int) (string, []string) {

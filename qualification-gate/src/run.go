@@ -94,10 +94,6 @@ var endOnStop bool
 // stepsFile, in a detached run, lists the steps it started (pid and start time) for endOrphans.
 var stepsFile string
 
-// compiling is set while this process holds the compile lane: its steps then run below normal priority, so a compile takes
-// every idle core and leaves the machine to whoever else needs it.
-var compiling bool
-
 // For a signing step, execute the named program directly to bind its PID.
 func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, args ...string) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)

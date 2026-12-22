@@ -220,9 +220,8 @@ func TestScopeSize(t *testing.T) {
 	// the crates it built and reused, and a waiting build says what it waits for. (8682).
 	// Adrian 22 December 2026, "go back to just building a pre-flight and building on the ... disk": no copy of the commit is
 	// made; a run holds the caller's folder while it works there, and builds only in the main checkout (8758).
-	// Adrian 22 December 2026, "any same kind of build, should be rejected so the owner either cancels the old or waits"; and a
-	// compile runs below normal priority, since one build made every other program on the Dell wait (8830).
-	const limit = 8830
+	// Adrian 22 December 2026, "any same kind of build, should be rejected so the owner either cancels the old or waits" (8815).
+	const limit = 8815
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
