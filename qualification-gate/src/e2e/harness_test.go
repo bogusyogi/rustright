@@ -205,6 +205,13 @@ func newBox(t *testing.T) *envBox {
 	b.git("config", "commit.gpgsign", "false") // a machine that signs every commit must not make a test wait on its signer
 	b.git("config", "tag.gpgsign", "false")
 	t.Cleanup(func() {
+		if t.Failed() { // the box is about to go, and a failed step says why only in its log
+			logs, _ := filepath.Glob(filepath.Join(b.home, "jobs", "*", "*.log"))
+			for _, log := range logs {
+				raw, _ := os.ReadFile(log)
+				t.Logf("%s:\n%s", filepath.Base(log), raw[max(0, len(raw)-1500):])
+			}
+		}
 		var left error
 		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 			if left = os.RemoveAll(tmp); left == nil || time.Now().After(deadline) {
