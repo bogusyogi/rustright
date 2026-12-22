@@ -168,7 +168,7 @@ func TestFetchRejectsMissingCargoLockAndMutations(t *testing.T) {
 		t.Fatalf("expected failure for missing Cargo.lock, got code=%d reply=%v", code, reply)
 	}
 
-	// Mutating a committed file during fetch must fail closed via copyDiffers.
+	// Mutating a committed file during fetch must fail closed.
 	mutRepo := initFetchRepo(t, map[string]string{
 		".gate.toml": "[workspace.root]\nb = [\"cargo clippy --workspace --locked --release\"]\n",
 		"Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",

@@ -1,0 +1,176 @@
+// The folder a run works in: the caller's own checkout, as it is on disk. Nothing is copied. A run needs the folder to hold
+// exactly its commit; while the run works there it holds the folder, and Legion's hook refuses edits to a held folder. What
+// slips past the hook is found by comparing the folder with the commit after every step, and then no pass is stored.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// folderKey names a checkout: worktrees of one repository share its key, and each keeps its own setup marks.
+func folderKey(root string) string {
+	sum := sha256.Sum256([]byte(realPath(root)))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+func setupMarks(rkey, root, owner string) string {
+	return p("builds", rkey, "folders", folderKey(root), "setup", owner)
+}
+
+// folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, or one git would add. The
+// gate's own staged inputs are not counted. only limits it to some paths.
+func folderDiffers(root, tree string, only ...string) ([]string, error) {
+	args := []string{"--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--"}
+	out, err := git(root, append(append(args, only...), ":(exclude,glob)**/.gate-inputs/**")...)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	for _, row := range strings.Split(out, "\x00") {
+		if len(row) > 3 {
+			found[row[3:]] = true
+		}
+	}
+	// HEAD may be another commit with the same files, as after an amend.
+	if head, err := treeOf(root, "HEAD"); err != nil {
+		return nil, err
+	} else if head != tree {
+		out, err := git(root, append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range strings.Split(out, "\x00") {
+			found[name] = name != ""
+		}
+	}
+	var files []string
+	for name, differs := range found {
+		if differs {
+			files = append(files, name)
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func someOf(files []string) string {
+	return strings.Join(files[:min(len(files), 8)], ", ") + either(len(files) > 8, fmt.Sprintf(" and %d more", len(files)-8), "")
+}
+
+// folderProblem says why a run of the commit cannot work in the checkout now, or "".
+func folderProblem(root, sha string) string {
+	tree, err := treeOf(root, sha)
+	if err != nil {
+		return "could not read the commit: " + err.Error()
+	}
+	files, err := folderDiffers(root, tree)
+	if err != nil {
+		return "could not compare " + root + " with the commit: " + err.Error()
+	} else if len(files) == 0 {
+		return ""
+	}
+	if head, _ := headOf(root); head != sha {
+		return fmt.Sprintf("folder-moved: %s is at %s, not at %s: check that commit out, or run the gate again for the one that is there", root, short(head), short(sha))
+	}
+	return fmt.Sprintf("folder-changed: %s is not what %s holds: commit, ignore or remove %s, then run the gate again", root, short(sha), someOf(files))
+}
+
+// folderHold is this run's claim on the checkout it works in: a lock that dies with the process, and beside it what runs.
+type folderHold struct {
+	lock     *OsLock
+	rec      M
+	on       bool
+	compiled bool // the run has compiled in this folder: from then on it keeps it to the end
+}
+
+// held is the claim of this process's run. A gate process runs one route on one checkout.
+var held *folderHold
+
+// holdFolder begins this run's claim on a checkout. Nothing is held yet: enter does that.
+func holdFolder(route, root, sha string) *folderHold {
+	id := either(detachedID != "", detachedID, newID())
+	held = &folderHold{lock: &OsLock{path: p("running", id+".lock")},
+		rec: M{"run_id": id, "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid()}}
+	return held
+}
+
+// enter holds the folder and then looks at it, so nothing can change between the look and the work. It gives the
+// problem, holding nothing, when the folder is not the commit.
+func (h *folderHold) enter() string {
+	if h.on {
+		return ""
+	} else if h.on = acquireSoon(h.lock); !h.on {
+		return "could not hold the folder"
+	}
+	h.rec["started_at"] = time.Now().UTC().Format(time.RFC3339)
+	if err := writeJSON(p("running", str(h.rec, "run_id")+".json"), h.rec); err != nil {
+		h.leave()
+		return "could not record the run: " + err.Error()
+	}
+	if why := folderProblem(str(h.rec, "folder"), str(h.rec, "commit")); why != "" {
+		h.leave()
+		return why
+	}
+	return ""
+}
+
+func (h *folderHold) leave() {
+	if h.on {
+		h.on = false
+		remove(p("running", str(h.rec, "run_id")+".json"))
+		h.lock.release()
+		remove(h.lock.path)
+	}
+}
+
+// runsIn is what works in the checkout a path is in. A record whose lock nobody holds is of a run that died: it is removed.
+func runsIn(path string) []M {
+	runs := []M{}
+	files, _ := filepath.Glob(p("running", "*.json"))
+	if len(files) == 0 {
+		return runs
+	}
+	at, _ := filepath.Abs(path)
+	for !isDir(at) && filepath.Dir(at) != at { // a file, or one about to be made
+		at = filepath.Dir(at)
+	}
+	root, err := toplevel(at)
+	if err != nil {
+		return runs
+	}
+	for _, file := range files {
+		rec := readJSON(file)
+		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
+			remove(file)
+			remove(lock)
+		} else if rec != nil && str(rec, "folder") == realPath(root) {
+			runs = append(runs, rec)
+		}
+	}
+	return runs
+}
+
+// cancelHeld stops a run by the id of its claim, a foreground one too: it is asked to stop, and killed after 20 seconds.
+func cancelHeld(id string) bool {
+	lock, pid := p("running", id+".lock"), 0.0
+	if !strings.ContainsAny(id, `/\`) {
+		pid, _ = num(readJSON(p("running", id+".json")), "pid")
+	}
+	if pid <= 1 || !lockHeld(lock) {
+		return false
+	}
+	stopRun(int(pid))
+	for end := time.Now().Add(20 * time.Second); lockHeld(lock) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	}
+	if lockHeld(lock) {
+		killRun(int(pid))
+	}
+	return true
+}

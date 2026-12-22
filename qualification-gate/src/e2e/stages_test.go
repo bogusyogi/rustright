@@ -474,8 +474,11 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	_ = b.held(holdChecks)
 	checked := make(chan error, preflights)
 	for i := 0; i < preflights; i++ {
-		b.write("src.txt", fmt.Sprintf("checked while the first commit builds %d\n", i))
-		checks := start(b.repo, "preflight", ".", "--commit", b.commit("another commit of the first repository"), "--json")
+		dir := filepath.Join(b.tmp, fmt.Sprintf("worktree-%d", i)) // an agent's own folder: the first one is held by its build
+		b.git("worktree", "add", "-q", "--detach", dir)
+		_ = os.WriteFile(filepath.Join(dir, "src.txt"), []byte(fmt.Sprintf("checked while the first commit builds %d\n", i)), 0o644)
+		b.gitIn(dir, "commit", "-qam", "another commit of the first repository")
+		checks := start(dir, "preflight", ".", "--json")
 		go func() { checked <- checks.Wait() }()
 	}
 	atOnce := func() (n int) {
@@ -497,11 +500,11 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 			t.Errorf("a preflight beside a build: %v", err)
 		}
 	}
-	if kept, _ := filepath.Glob(filepath.Join(b.home, "builds", "*", "check*-src")); len(kept) > 4 {
-		t.Errorf("%d check copies stay behind, want 4 at most", len(kept))
-	}
 	second := start(repoB, build...)
 	waiting(1)
+	if code, doc := gateJSON(t, b, "status", "--folder", repoB, "--json"); code != 0 || len(doc["running"].([]any)) != 0 {
+		t.Fatalf("a build that waits in line holds its folder: %d %v", code, doc)
+	}
 	third := start(repoC, build...)
 	waiting(2)
 	time.Sleep(1500 * time.Millisecond)

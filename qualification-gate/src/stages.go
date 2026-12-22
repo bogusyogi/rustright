@@ -93,7 +93,7 @@ func (r *stageRun) runPreflight() error {
 	logDir := p("logs", "checks", r.rkey, r.sha[:12])
 	classA, err := classARun(r.repo, r.sha, r.cfg, r.rkey, logDir, started+stepTimeoutS)
 	if err != nil {
-		return refusal{"could not move the check copy to the commit: " + err.Error()}
+		return refusal{err.Error()}
 	}
 	checks, pass := []M{}, 0
 	for _, row := range objs(classA["checks"]) {
@@ -144,6 +144,8 @@ func cmdPreflight(args []string) int {
 		return inspectSteps(a)
 	}
 	ensureHome()
+	watchStopSignals()
+	endOnStop = true
 	run, err := openRun(a)
 	if err != nil {
 		return refused(a, err)
@@ -154,7 +156,7 @@ func cmdPreflight(args []string) int {
 	return run.reportPreflight(a)
 }
 
-// preflightInTurn runs the checks. They compile nothing and have their own copy of the commit, so a preflight waits for
+// preflightInTurn runs the checks. They compile nothing and only read the checkout, so a preflight waits for
 // no build and for no preflight but one of the same commit, whose passes it then finds stored.
 func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 	if !must && r.preflightPassed() {
@@ -172,8 +174,8 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 	return err == nil && r.preflight["status"] == "pass", err
 }
 
-// lockRepo is one run at a time for what the lock names: the builds and tests of a repository share one copy of the
-// commit. A run waits for the one before it, and stops waiting when it is told to stop.
+// lockRepo is one run at a time for what the lock names: the builds and tests of a repository share its outputs
+// folders. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	lock := &OsLock{path: path}
 	try, leave := lock.inTurn(what)
@@ -213,6 +215,8 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	holdFolder("build", run.repo, run.sha)
+	defer func() { held.leave() }()
 	selected, err := run.selected(a.val["workspace"], false)
 	if err != nil {
 		return refused(a, err)
@@ -288,6 +292,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		if outcome := outcomeOf(result); outcome != "pass" {
 			code = max(code, either(outcome == "code-failure", exitFailed, exitUsage))
 		}
+	}
+	if held != nil {
+		held.leave()
 	}
 	build, test := r.buildDoc(selected, results), r.testDoc(selected, results)
 	_ = writeJSON(resultFile(r.rkey, r.sha, "build"), build)
@@ -391,6 +398,8 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	holdFolder(route, run.repo, run.sha)
+	defer func() { held.leave() }()
 	selected, err := run.selected(a.val["workspace"], route == "remote") // remote takes no --workspace: CI runs every workspace
 	if err != nil {
 		return refused(a, err)

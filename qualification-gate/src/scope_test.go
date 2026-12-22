@@ -218,8 +218,9 @@ func TestScopeSize(t *testing.T) {
 	// repository's lock are taken in the order of arrival (8653).
 	// Adrian 22 December 2026, "i need to know cache figures from you for every app, during every build": each step prints
 	// the crates it built and reused, and a waiting build says what it waits for. (8682).
-	// Adrian 22 December 2026, "a thousand preflight should be able to run together": each running preflight has its own copy of the commit (8713).
-	const limit = 8713
+	// Adrian 22 December 2026, "go back to just building a pre-flight and building on the ... disk": no copy of the commit is
+	// made; a run holds the caller's folder while it works there (8681).
+	const limit = 8681
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

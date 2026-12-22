@@ -255,11 +255,21 @@ func normalizeTo(to string) (string, bool) {
 	return to, stageIndex(to) >= 0
 }
 
-// cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now.
+// cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now; with --folder PATH, what works in the
+// checkout that path is in, whose files are not to be edited until it ends.
 func cmdStatus(args []string) int {
-	a, err := parseArgs(args, nil, []string{"json"})
+	a, err := parseArgs(args, []string{"folder"}, []string{"json"})
+	if err == nil && len(a.pos) == 0 && a.one("folder", "") != "" {
+		runs := runsIn(a.one("folder", ""))
+		a.show(M{"running": runs}, func(M) {
+			for _, run := range runs {
+				fmt.Printf("%s of %s is running in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), str(run, "folder"), str(run, "run_id"))
+			}
+		})
+		return exitOK
+	}
 	if err != nil || len(a.pos) != 1 {
-		eprint("usage: gate status <run_id> [--json]")
+		eprint("usage: gate status <run_id> | --folder PATH [--json]")
 		return exitUsage
 	}
 	ensureHome()
@@ -323,6 +333,10 @@ func cmdCancel(args []string) int {
 	}
 	ensureHome()
 	if _, ok := runStatus(args[0]); !ok {
+		if cancelHeld(args[0]) {
+			fmt.Printf("cancelled run %s\n", args[0])
+			return exitOK
+		}
 		eprint("gate cancel: no such run: " + args[0])
 		return exitUsage
 	}

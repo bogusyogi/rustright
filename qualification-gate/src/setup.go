@@ -1,4 +1,4 @@
-// Cached preparation of gate-owned copies.
+// Cached preparation of the checkout a run works in.
 package main
 
 import (
@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 )
 
 // setupOutputs is the evidence of each declared setup output (row 11): a file by content and mode; a folder by the
@@ -22,33 +23,7 @@ func setupOutputs(cwd string, outputs []string) M {
 	return found
 }
 
-// Check before another setup or compilation can consume a changed checkout.
-func setupCopyProblem(repo, sha, src, index string) string {
-	edited, known := copyDiffers(repo, sha, src, index, true)
-	moved := copyIdentity(sha, src)
-	if !known || len(edited) != 0 || moved != "" {
-		return fmt.Sprintf("a setup step changed the commit's files, or its checkout cannot be verified: %v %s", edited, moved)
-	}
-	return ""
-}
-
-// Keep generated and declared paths for steps whose inputs survive the move to sha.
-// Re-running setup for toolchain or environment changes then preserves untouched file stamps.
-func setupKeep(repo, sha string, steps []Step, marksDir, dir, ownerID string) (out []string) {
-	reads, err := setupKeys(repo, sha, steps, ownerID, Context{})
-	for n, step := range steps {
-		mark := readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1)))
-		if err == nil && mark != nil && str(mark, "reads") == reads[n] {
-			made, _ := stringList(mark["produced"])
-			for _, rel := range append(made, step.Outputs...) {
-				out = append(out, filepath.ToSlash(filepath.Join(dir, rel)))
-			}
-		}
-	}
-	return out
-}
-
-// untracked is the files and folders in a copy that its commit does not have.
+// untracked is the files and folders in the checkout that its commit does not have.
 func untracked(cwd string) map[string]bool {
 	out, _ := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
 	found := map[string]bool{}
@@ -78,7 +53,8 @@ func markValid(mark M, key, cwd string, outputs []string) bool {
 		// mark alone was taken as proof, and a made file removed or changed since was not seen.
 		made, _ := stringList(mark["produced"])
 		now := setupOutputs(cwd, made)
-		return len(now) == len(made) && reflect.DeepEqual(map[string]any(now), mark["made"])
+		return len(made) > 0 && len(now) == len(made) && // a step that made nothing new in this folder shows nothing to check
+			reflect.DeepEqual(map[string]any(now), mark["made"])
 	}
 	now := setupOutputs(cwd, outputs)
 	return len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark["outputs"])
@@ -100,13 +76,22 @@ func setupKeys(repo, sha string, steps []Step, ownerID string, ctx Context) ([]s
 
 // setupRun returns (report, ok). It stops at the first failing step.
 func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, logDir string,
-	capS func() float64, ownerID string, ctx Context, verifyCopy func() string) ([]M, bool) {
+	capS func() float64, ownerID string, ctx Context) ([]M, bool) {
 	report := []M{}
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
-	reads, _ := setupKeys(repo, sha, steps, ownerID, Context{})
 	if err != nil {
 		return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false,
 			"tail": err.Error()}}, false
+	}
+	if len(steps) > 0 { // a preflight and a build of one checkout prepare the same folder: one at a time
+		lock := &OsLock{path: filepath.Join(filepath.Dir(marksDir), "setup.lock")}
+		for !lock.acquire() {
+			if stopping.Load() || capS() < 1 {
+				return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false, "tail": "another setup of this folder did not end"}}, false
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		defer lock.release()
 	}
 	upstreamChanged := false
 	for n, step := range steps {
@@ -130,8 +115,8 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		problem := ""
 		if code == 0 {
-			if verifyCopy != nil {
-				problem = verifyCopy()
+			if problem = folderProblem(repo, sha); problem != "" {
+				problem = "a setup step changed the commit's files: " + problem
 			}
 			outputs := setupOutputs(cwd, step.Outputs)
 			if problem == "" && len(outputs) != len(step.Outputs) {
@@ -150,7 +135,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 						made = append(made, name)
 					}
 				}
-				if err := writeJSON(mark, M{"key": keys[n], "reads": reads[n], "commit": sha, "outputs": outputs, "produced": made,
+				if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made,
 					"made": setupOutputs(cwd, made)}); err != nil {
 					problem = "could not persist setup evidence: " + err.Error()
 				} else {

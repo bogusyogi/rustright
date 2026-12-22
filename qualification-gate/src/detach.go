@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// detachedID is the run id this process was started under with --detach, or "".
+var detachedID string
+
 // stopping is set once the run is told to stop (an interrupt, or `gate cancel`); steps and waits end when it is.
 var stopping atomic.Bool
 
@@ -131,7 +134,7 @@ func runDetached(id string) (code int) {
 		return exitDown
 	}
 	defer lock.release()
-	stepsFile = stepsOf(id)
+	stepsFile, detachedID = stepsOf(id), id
 	rec["pid"] = os.Getpid()
 	_ = writeJSON(detachFile(id), rec)
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {

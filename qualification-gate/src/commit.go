@@ -1,21 +1,18 @@
-// Everything the gate asks git: which commit, is the tree clean, the ids of the files a step reads, and moving a gate-owned copy to a commit.
+// Everything the gate asks git: which commit, is the tree clean, the ids of the files a step reads.
 package main
 
 import (
 	"bytes"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Variables that would point git at some other repository. The gate's own git calls never inherit them.
@@ -61,9 +58,6 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	key := repo + "\x00" + strings.Join(args, "\x00") + "\x00" + stdin
 	if known, ok := fixedAnswers.Load(key); ok {
 		return known.(string), nil
-	}
-	if env["GIT_INDEX_FILE"] != "" {
-		args = append([]string{"-c", "core.autocrlf=false", "-c", "core.sparseCheckout=false", "-c", "core.fsmonitor=false"}, args...)
 	}
 	c := exec.Command("git", append([]string{"-C", repo}, args...)...)
 	c.Env = gitEnv(env)
@@ -226,7 +220,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 		if !under(path) {
 			continue
 		} else if entry[0] == "commit" {
-			return nil, fmt.Errorf("%s is a submodule: the gate copies only the commit's own files, so it cannot be read", path)
+			return nil, fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", path)
 		} else if entry[0] == "blob" {
 			out = append(out, [2]string{path, entry[2] + ":" + entry[1]})
 		}
@@ -243,146 +237,4 @@ func readCommitFile(repo, sha, path string) (string, bool) {
 func commitExists(repo, sha string) bool {
 	out, err := gitLine(repo, "cat-file", "-t", sha)
 	return err == nil && out == "commit"
-}
-
-func copyEnv(repo, dest, indexFile string) (map[string]string, error) {
-	gitDir, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return nil, err
-	}
-	return map[string]string{"GIT_DIR": gitDir, "GIT_WORK_TREE": dest, "GIT_INDEX_FILE": indexFile}, nil
-}
-
-// Compare tracked content with the commit. Ignore timestamp-only changes on restored copies
-// using refresh or Git’s own index refresh. Without an index, known is false.
-func copyDiffers(repo, sha, dest, indexFile string, refresh bool) (files []string, known bool) {
-	if !exists(indexFile) {
-		return nil, false
-	}
-	env, err := copyEnv(repo, dest, indexFile)
-	if err != nil {
-		return nil, false
-	}
-	if !refresh { // a copy restored from a hosted cache has new inodes and change times
-		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
-	}
-	out, err := gitRun(dest, env, "", "diff-index", "--name-only", "-z", sha)
-	if err != nil {
-		return nil, false
-	}
-	var entries map[string][3]string
-	if refresh { // git names a file whose time moved as changed: its content and mode are compared here, in one process
-		if entries, err = commitEntries(repo, sha); err != nil {
-			return nil, false
-		}
-	}
-	touched := false
-	for _, name := range strings.Split(out, "\x00") {
-		if name == "" {
-			continue
-		} else if !refresh || !sameAsCommitted(filepath.Join(dest, filepath.FromSlash(name)), entries[name]) {
-			files = append(files, name)
-		} else {
-			touched = true
-		}
-	}
-	if touched { // so that the next move to a commit does not rewrite it, and a build that reads it does not rerun
-		_, _ = gitRun(dest, env, "", "update-index", "-q", "--refresh")
-	}
-	return files, true
-}
-
-// sameAsCommitted: the file holds what the commit has at that path, as git would name it (its blob id), with its mode.
-func sameAsCommitted(path string, entry [3]string) bool {
-	info, err := os.Lstat(path)
-	if err != nil || entry[0] != "blob" {
-		return false
-	}
-	var raw []byte
-	if info.Mode()&os.ModeSymlink != 0 {
-		link, err := os.Readlink(path)
-		raw = []byte(filepath.ToSlash(link))
-		if err != nil || entry[2] != "120000" {
-			return false
-		}
-	} else if raw, err = os.ReadFile(path); err != nil || entry[2] == "120000" ||
-		(runtime.GOOS != "windows" && (info.Mode()&0o111 != 0) != (entry[2] == "100755")) {
-		return false
-	}
-	h := sha1.New()
-	fmt.Fprintf(h, "blob %d\x00", len(raw))
-	h.Write(raw)
-	return hex.EncodeToString(h.Sum(nil)) == entry[1]
-}
-
-// Restore a gate-owned copy from the repository objects and private index. Preserve unchanged timestamps for Cargo reuse. On commit changes, remove untracked files
-// except the retained setup products listed in keep.
-func syncCopy(repo, sha, dest, indexFile string, keep []string) (rewritten []string, known bool, err error) {
-	if err = os.MkdirAll(dest, 0o755); err != nil {
-		return nil, false, err
-	}
-	env, err := copyEnv(repo, dest, indexFile)
-	if err != nil {
-		return nil, false, err
-	}
-	// What differs from the commit now is about to be rewritten: what changed between commits, or a tool changed.
-	rewritten, known = copyDiffers(repo, sha, dest, indexFile, false)
-	if _, err = gitRun(dest, env, "", "read-tree", "--reset", "-u", sha); err != nil {
-		return nil, false, err
-	}
-	if strings.TrimSpace(readText(filepath.Join(dest, ".git", "HEAD"))) != sha {
-		args := []string{"clean", "-ffdxq", "-e", "/.git"}
-		for _, k := range keep {
-			args = append(args, "-e", "/"+cleanPath(k))
-		}
-		if _, err = gitRun(dest, env, "", args...); err != nil {
-			return nil, false, err
-		}
-	}
-	linkGit(repo, sha, dest, indexFile)
-	return rewritten, known, nil
-}
-
-// copyIdentity returns "" when a gate-owned copy still says it is the commit: its git folder is there and its HEAD is the commit. A step that moves HEAD, even to a
-// commit with the same files, has left the commit.
-func copyIdentity(sha, dest string) string {
-	gitDir := filepath.Join(dest, ".git")
-	if !isDir(gitDir) {
-		return "the copy's git folder was changed or removed"
-	}
-	if got := strings.TrimSpace(readText(filepath.Join(gitDir, "HEAD"))); got != sha {
-		return "the copy's HEAD was moved off the commit (it now reads " + got + ")"
-	}
-	return ""
-}
-
-// Present a clean Git checkout at the selected commit to build scripts. Its private Git directory borrows objects read-only from the caller.
-func linkGit(repo, sha, dest, indexFile string) {
-	common, err := commonDir(repo)
-	if err != nil {
-		return
-	}
-	gitDir := filepath.Join(dest, ".git") // a folder, as in a clone: build scripts name .git/HEAD
-	_ = os.Remove(gitDir)                 // the link file an earlier gate wrote; a folder with files in it stays
-	for _, dir := range []string{filepath.Join(gitDir, "objects", "info"), filepath.Join(gitDir, "refs", "tags")} {
-		if os.MkdirAll(dir, 0o755) != nil {
-			return
-		}
-	}
-	write := func(path, text string) { // only when it changes: build scripts watch these files
-		if readText(path) != text {
-			_ = os.WriteFile(path, []byte(text), 0o644)
-		}
-	}
-	write(filepath.Join(gitDir, "HEAD"), sha+"\n")
-	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
-	changed := readText(filepath.Join(gitDir, "packed-refs")) != tags // build scripts naming packed-refs or refs/tags rerun only when the tags change
-	write(filepath.Join(gitDir, "packed-refs"), tags)
-	if changed {
-		now := time.Now()
-		_ = os.Chtimes(filepath.Join(gitDir, "refs", "tags"), now, now)
-	}
-	write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tautocrlf = false\n\tfilemode = false\n") // a copy: Windows has no executable bit
-	write(filepath.Join(gitDir, "objects", "info", "alternates"), filepath.Join(realPath(common), "objects")+"\n")
-	write(filepath.Join(gitDir, "index"), readText(indexFile))
 }

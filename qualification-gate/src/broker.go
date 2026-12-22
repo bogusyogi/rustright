@@ -304,24 +304,11 @@ func execute(job M, jobDir string) M {
 	if err != nil {
 		return failNow("could not name the repository: " + err.Error())
 	}
-	// One copy of the commit for the repository, kept in place so unchanged files keep their times; each workspace
-	// has its own outputs folder, and Cargo's intermediate files are the machine's one build folder (RR-02).
-	base := p("builds", rkey)
-	src := filepath.Join(base, "src")
+	// The steps run in the caller's checkout; each workspace has its own outputs folder, and Cargo's intermediate files
+	// are the machine's one build folder (RR-02).
 	target := outputsDir(rkey, wsID)
 	_ = os.MkdirAll(target, 0o755)
-	var keep []string // what every workspace's setup left in the one copy stays there
-	for i := range cfg.Workspaces {
-		w := &cfg.Workspaces[i]
-		keep = append(keep, setupKeep(repo, sha, w.Setup, filepath.Join(base, "setup", w.ID), w.Dir, "workspace:"+w.ID)...)
-	}
-	if _, _, err := syncCopy(repo, sha, src, filepath.Join(base, "index"), keep); err != nil {
-		return failNow("could not move the build copy to the commit: " + err.Error())
-	}
-	cwd := filepath.Join(src, filepath.FromSlash(ws.Dir))
-	if !isDir(cwd) {
-		return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
-	}
+	cwd := filepath.Join(repo, filepath.FromSlash(ws.Dir))
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
@@ -346,6 +333,7 @@ func execute(job M, jobDir string) M {
 			return refuse(why)
 		}
 		if len(ws.Inputs) > 0 { // the producers' stored outputs, staged read-only once their jobs are over
+			defer func() { _ = dropInputs(filepath.Join(cwd, ".gate-inputs")) }()
 			if _, why := stageInputs(repo, sha, cfg, ws, cwd, rkey, func() float64 { return capFor(job, ws) }); why != "" {
 				return refuse(why)
 			}
@@ -361,17 +349,20 @@ func execute(job M, jobDir string) M {
 		anyRun = anyRun || step.Run
 	}
 	if anyRun {
+		if held == nil {
+			holdFolder("build", repo, sha)
+		}
+		if why := held.enter(); why != "" {
+			return refuse(why)
+		}
+		if !isDir(cwd) {
+			return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
+		}
 		var ok bool
-		report, ok = setupRun(repo, sha, ws.Setup, cwd, filepath.Join(base, "setup", wsID),
-			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws),
-			func() string { return setupCopyProblem(repo, sha, src, filepath.Join(base, "index")) })
+		report, ok = setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID),
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws))
 		if failed = !ok; failed {
 			noteUnfinished()
-		} else {
-			if problem := setupCopyProblem(repo, sha, src, filepath.Join(base, "index")); problem != "" {
-				report = append(report, M{"name": "setup:verify", "status": "fail", "reason": "edited-the-commit", "tail": problem})
-				failed = true
-			}
 		}
 	}
 	env = env.with("GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
@@ -389,25 +380,40 @@ func execute(job M, jobDir string) M {
 			compiles = compiles || step.Run
 		}
 		if !compiles || failed || ws.Kind == "node" || ws.Kind == "go" { // Go takes no compile lane (OD-11)
-			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src)...)
+			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 			return
 		}
 		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
 		// before the tests, which compile nothing.
-		lane := laneLock()
-		if why := takeLane(lane, job); why != "" {
+		// Until this run has compiled something, it leaves the folder free while it waits, and looks again when its turn comes.
+		lane, asked := laneLock(), time.Now()
+		if !held.compiled {
+			held.leave()
+		}
+		why := takeLane(lane, job)
+		if why == "" {
+			why = held.enter()
+			if why == "" && time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID), "workspace:"+wsID, cfg.workspaceContext(ws)) {
+				why = "folder-changed: what setup made in " + cwd + " changed while this run waited: run the gate again"
+			}
+			if why != "" {
+				lane.release()
+			}
+		}
+		if why != "" {
 			report = append(report, M{"name": "lane", "status": "fail", "reason": why})
 			failed = true
-			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target, base, src)...)
+			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target)...)
 			return
 		}
 		defer lane.release()
+		held.compiled = true
 		clearUnfinished()
-		if why := claimMembers(rkey, packageMembers(repo, sha, ws)); why != "" {
+		if why := claimMembers(rkey, folderKey(repo), packageMembers(repo, sha, ws)); why != "" {
 			report = append(report, M{"name": "members", "status": "fail", "reason": "member-clash", "tail": why})
 			failed = true
 		}
-		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target, base, src)...)
+		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 	}()
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
@@ -417,11 +423,11 @@ func execute(job M, jobDir string) M {
 	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
 		testEnv = env.with("GATE_LANE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
-	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target, base, src)...)
+	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
 	for _, entry := range report {
 		failed = failed || entry["status"] == "fail"
 	}
-	return M{"status": either(failed, "fail", "pass"), "steps": report, "target": target, "snapshot": src,
+	return M{"status": either(failed, "fail", "pass"), "steps": report, "target": target,
 		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
 
@@ -433,6 +439,19 @@ func capFor(job M, ws *Workspace) float64 {
 		limit = min(limit, d-now())
 	}
 	return max(limit, 0)
+}
+
+// dropInputs removes the staged inputs, which are read-only, and never what a link among them leads to.
+func dropInputs(root string) error {
+	if err := filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return either(err != nil, err, fmt.Errorf("%s is a link or junction", at))
+		}
+		return os.Chmod(at, 0o755)
+	}); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.RemoveAll(root)
 }
 
 // Stage verified, passed SHA-256 inputs read-only with the rightkit.gate-inputs/1 manifest. Refuse committed staging paths, links and junctions.
@@ -449,7 +468,7 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 		if at = filepath.Join(at, part); part == "." {
 			continue
 		} else if info, err := os.Lstat(at); err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return nil, "inputs: " + at + " is a link or junction: inputs are staged only in the gate's own folder"
+			return nil, "inputs: " + at + " is a link or junction: inputs are staged only in a real folder"
 		}
 	}
 	if tracked, _ := gitRun(repo, nil, "", "ls-tree", "--name-only", sha, "--", path.Join(ws.Dir, ".gate-inputs")); strings.TrimSpace(tracked) != "" {
@@ -457,14 +476,7 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 	} else if info, err := os.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0) {
 		return nil, "inputs: " + root + " is a link, junction or file, not the gate's folder"
 	}
-	if err := filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return either(err != nil, err, fmt.Errorf("%s is a link or junction", at))
-		}
-		return os.Chmod(at, 0o755) // the last job's read-only copies, so they can be removed
-	}); err != nil && !os.IsNotExist(err) {
-		return nil, "inputs: " + err.Error()
-	} else if err := os.RemoveAll(root); err != nil {
+	if err := dropInputs(root); err != nil {
 		return nil, "inputs: the last job's copies could not be removed: " + err.Error()
 	}
 	entries := []M{}
@@ -492,8 +504,9 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 }
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
-	ws *Workspace, sha, target, base, src string) []M {
-	report := []M{}
+	ws *Workspace, sha, target string) []M {
+	report, repo := []M{}, str(job, "repo")
+	tree, _ := treeOf(repo, sha)
 	for n, step := range steps {
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
 		if len(step.Outputs) > 0 {
@@ -506,13 +519,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
 		default:
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
-			if moved := copyIdentity(sha, src); moved != "" {
-				entry["status"], entry["reason"] = "fail", "edited-the-commit"
-				entry["tail"] = "before this step ran, the gate's copy was no longer the commit: " + moved
-				report = append(report, entry)
-				failed = true
-				continue
-			}
 			if step.Class != "test" {
 				marker := filepath.Join(target, ".gate-last-built.json")
 				if last := readJSON(marker); last != nil {
@@ -561,25 +567,15 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["log"], entry["crates"] = logPath, crateCount(logPath)
 			problem := ""
 			ok := code == 0
-			// The job builds a commit. A step that changes the commit's own files has built something else: put them back and fail.
-			index := filepath.Join(base, "index")
-			edited, known := copyDiffers(str(job, "repo"), sha, src, index, true)
-			moved := copyIdentity(sha, src)
-			switch {
-			case !known:
-				// Fail closed: what cannot be verified is not a pass.
-				ok, entry["reason"] = false, "edited-the-commit"
-				problem = "the gate could not compare its copy with the commit after this step, so no pass was stored."
-			case len(edited) > 0:
-				restoreFiles(str(job, "repo"), src, index, edited)
+			// The job builds a commit. When a file of the folder is not the commit's after the step, whoever changed it, the
+			// step has built something else. The file is left as it is: it may be somebody's work.
+			if edited, err := folderDiffers(repo, tree); err != nil {
+				ok, entry["reason"] = false, "edited-the-commit" // fail closed: what cannot be verified is not a pass
+				problem = "the gate could not compare the folder with the commit after this step, so no pass was stored: " + err.Error()
+			} else if len(edited) > 0 {
 				ok, entry["edited"], entry["reason"] = false, edited, "edited-the-commit"
-				problem = "this step changed files of the commit: " + strings.Join(edited, ", ") +
-					"\nThey were put back. What it built is not a build of the commit, so no pass was stored."
-			case moved != "":
-				linkGit(str(job, "repo"), sha, src, index)
-				ok, entry["reason"] = false, "edited-the-commit"
-				problem = "this step left the commit: " + moved +
-					".\nIt was put back. What it built is not a build of the commit, so no pass was stored."
+				problem = "files changed while this step ran: " + someOf(edited) +
+					"\nWhat it built is not a build of the commit, so no pass was stored. Commit, ignore or remove them, then run the gate again."
 			}
 			if ok && keep {
 				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })

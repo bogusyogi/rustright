@@ -240,19 +240,85 @@ func TestChecksOfAnotherSystemAreLeftOut(t *testing.T) {
 	}
 }
 
-func TestChecksRunFromACommitNotFromTheWorkingTree(t *testing.T) {
+// Adrian, 22 December 2026: checks and builds run on the files on disk, with no copy, and an agent's hook refuses edits
+// there while they run. The folder must hold the commit when a run starts; an edit that slips past the hook costs the
+// run its pass and nobody their file; and whoever needs the folder can see what holds it and stop it.
+func TestChecksAndBuildsRunInTheFolderAndHoldIt(t *testing.T) {
 	b := newBox(t)
+	hold := filepath.Join(b.tmp, "hold")
 	b.write("src/a.txt", "committed\n")
-	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reads", "cmd": stepCmd("check", b.ledger, "reads"), "reads": []string{"src"}}}})
+	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reads", "cmd": stepCmd("check", b.ledger, "reads"), "reads": []string{"src"}}},
+		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src"}, "b": []string{stepCmd("pass")},
+			"build": []string{stepCmd("step", b.ledger, "build", "src/a.txt", "0") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}}})
 	sha := b.commit("committed")
 	b.write("src/a.txt", "edited and not committed\n")
 	b.write("src/untracked.txt", "new\n")
-	code, doc := gateJSON(t, b, "preflight", "--json")
-	if code != 0 || doc["commit"] != sha {
-		t.Fatalf("preflight over a dirty tree: %d %v", code, doc)
+	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 2 || !strings.Contains(fmt.Sprint(doc["error"]), "src/a.txt, src/untracked.txt") || len(b.ledgerEvents("check")) != 0 {
+		t.Fatalf("preflight of a folder that is not the commit: %d %v", code, doc)
 	}
-	if code, doc = gateJSON(t, b, "preflight", "--json"); checkRows(doc)["reads"]["cached"] != true {
-		t.Fatalf("an uncommitted edit changed the answer: %d %v", code, doc)
+	b.git("checkout", "-q", "--", "src/a.txt")
+	_ = os.Remove(filepath.Join(b.repo, "src", "untracked.txt"))
+	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 0 || doc["commit"] != sha {
+		t.Fatalf("preflight of the commit on disk: %d %v", code, doc)
+	}
+	b.write("src/a.txt", "edited after the pass\n") // a stored pass is the commit's: nothing runs, so nothing is asked of the folder
+	if code, doc := gateJSON(t, b, "preflight", "--json"); code != 0 || checkRows(doc)["reads"]["cached"] != true {
+		t.Fatalf("a stored pass under an edited folder: %d %v", code, doc)
+	}
+	b.git("checkout", "-q", "--", "src/a.txt")
+	beside := filepath.Join(b.tmp, "beside")
+	b.git("worktree", "add", "-q", "--detach", beside)
+	running := func(path string) []any {
+		t.Helper()
+		code, doc := gateJSON(t, b, "status", "--folder", path, "--json")
+		if code != 0 {
+			t.Fatalf("status --folder %s: %d %v", path, code, doc)
+		}
+		return doc["running"].([]any)
+	}
+	start := func(steps int) (ended chan int, said *string) {
+		_ = b.held(hold)
+		ended, said = make(chan int, 1), new(string)
+		go func() {
+			code, out, errOut := b.gate("build", "--workspace", "ws")
+			*said = out + errOut
+			ended <- code
+		}()
+		for end := time.Now().Add(60 * time.Second); len(b.ledgerEvents("")) < steps; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("the build step never ran")
+			}
+		}
+		return ended, said
+	}
+	before := len(b.ledgerEvents(""))
+	ended, said := start(before + 1)
+	runs := running(filepath.Join(b.repo, "src", "not", "there", "yet.txt"))
+	if len(runs) != 1 || runs[0].(map[string]any)["route"] != "build" || runs[0].(map[string]any)["commit"] != sha {
+		t.Fatalf("what holds the folder of a running build: %v", runs)
+	}
+	if other := running(beside); len(other) != 0 {
+		t.Fatalf("a build holds another worktree of its repository: %v", other)
+	}
+	b.write("src/a.txt", "somebody's work\n")
+	_ = os.Remove(hold)
+	if code := <-ended; code != 1 || !strings.Contains(*said, "files changed while this step ran: src/a.txt") {
+		t.Fatalf("a build whose folder was edited under it: %d\n%s", code, *said)
+	}
+	if got := readText(t, filepath.Join(b.repo, "src", "a.txt")); got != "somebody's work\n" {
+		t.Fatalf("the edit was not left alone: %q", got)
+	}
+	if code, out, _ := b.gate("stored", "--workspace", "ws", "--to", "build"); code == 0 {
+		t.Fatalf("a build of other files is stored as the commit's: %s", out)
+	}
+	if left := running(b.repo); len(left) != 0 {
+		t.Fatalf("an ended build still holds the folder: %v", left)
+	}
+	b.git("checkout", "-q", "--", "src/a.txt")
+	ended, _ = start(before + 2)
+	id := fmt.Sprint(running(b.repo)[0].(map[string]any)["run_id"])
+	if code, out, _ := b.gate("cancel", id); code != 0 || <-ended == 0 || len(running(b.repo)) != 0 {
+		t.Fatalf("gate cancel of a build in another terminal: %d %s", code, out)
 	}
 }
 
@@ -264,9 +330,14 @@ func TestChecksPreflightNamesAnEarlierCommitAndARepositoryPath(t *testing.T) {
 	b.write("src/a.txt", "two\n")
 	b.commit("second")
 	code, doc := gateJSON(t, b, "preflight", "--commit", first, "--json")
-	if code != 0 || doc["commit"] != first {
+	if code != 2 || !strings.Contains(fmt.Sprint(doc["error"]), "folder-moved") {
+		t.Fatalf("a commit that is not on disk: %d %v", code, doc)
+	}
+	b.git("checkout", "-q", first)
+	if code, doc = gateJSON(t, b, "preflight", "--commit", first, "--json"); code != 0 || doc["commit"] != first {
 		t.Fatalf("--commit: %d %v", code, doc)
 	}
+	b.git("checkout", "-q", "-")
 	elsewhere := t.TempDir()
 	if code, doc = func() (int, map[string]any) { return gateJSONIn(t, b, elsewhere, "preflight", b.repo, "--json") }(); code != 0 || doc["commit"] == first {
 		t.Fatalf("a repository path from another folder: %d %v", code, doc)

@@ -82,14 +82,13 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	if len(selected) == 0 {
 		return reply, exitOK
 	}
-	lock := &OsLock{path: p("builds", rkey, "fetch-src.lock")}
+	lock := &OsLock{path: p("builds", rkey, "fetch.lock")}
 	if !acquireSoon(lock) {
 		return M{"status": "error", "error": "another fetch is already running for this repository"}, exitFailed
 	}
 	defer lock.release()
-	src := p("builds", rkey, "fetch-src")
-	if _, _, err := syncCopy(repo, sha, src, src+".index", nil); err != nil {
-		return M{"status": "error", "error": "cannot copy commit: " + err.Error()}, exitFailed
+	if edited := manifestsEdited(repo, sha); edited != "" {
+		return M{"status": "error", "error": edited}, exitUsage
 	}
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
@@ -101,7 +100,7 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 			results = append(results, row)
 			continue
 		}
-		row, exitCode := fetchWorkspace(repo, sha, rkey, runID, src, ws, base, deadline)
+		row, exitCode := fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline)
 		results = append(results, row)
 		if exitCode == exitTimeout {
 			if code == exitOK {
@@ -115,6 +114,21 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	}
 	reply["workspaces"] = results
 	return reply, code
+}
+
+// manifestsEdited says which files that decide what is fetched are not as the commit has them, or "".
+func manifestsEdited(repo, sha string) string {
+	tree, err := treeOf(repo, sha)
+	if err != nil {
+		return err.Error()
+	}
+	files, err := folderDiffers(repo, tree, "*Cargo.toml", "*Cargo.lock", "*.cargo/config.toml", "*go.mod", "*go.sum")
+	if err != nil {
+		return err.Error()
+	} else if len(files) > 0 {
+		return "folder-changed: " + someOf(files) + " not as " + short(sha) + " has them: commit first"
+	}
+	return ""
 }
 
 func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, error) {
@@ -202,7 +216,7 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	return "", fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got)
 }
 
-func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env, deadline float64) (M, int) {
+func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64) (M, int) {
 	kind := either(ws.Kind != "", ws.Kind, "cargo")
 	if kind == "node" {
 		return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "node workspace has no Cargo/Go fetch"}, exitOK
@@ -216,7 +230,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 	var argv []string
 	switch kind {
 	case "cargo":
-		manifest := cargoManifest(src, ws.Dir)
+		manifest := cargoManifest(repo, ws.Dir)
 		if manifest == "" {
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "no Cargo.toml found for workspace " + ws.ID}, exitFailed
 		}
@@ -229,7 +243,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 		}
 		cwd, label, argv = filepath.Dir(manifest), "cargo fetch --locked", []string{realCargo, "fetch", "--locked", "--manifest-path", manifest}
 	case "go":
-		cwd = filepath.Join(src, filepath.FromSlash(ws.Dir))
+		cwd = filepath.Join(repo, filepath.FromSlash(ws.Dir))
 		if !isFile(filepath.Join(cwd, "go.mod")) {
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "no go.mod found for workspace " + ws.ID}, exitFailed
 		}
@@ -262,10 +276,8 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 		row["status"], row["exit"], row["tail"] = "fail", code, logTail(logPath)
 		return row, exitFailed
 	}
-	if edited, known := copyDiffers(repo, sha, src, src+".index", true); !known || len(edited) > 0 {
-		_, _, _ = syncCopy(repo, sha, src, src+".index", nil)
-		row["status"] = "fail"
-		row["tail"] = either(!known, "fetch copy integrity could not be verified", "fetch modified committed files: "+strings.Join(edited, ", "))
+	if edited := manifestsEdited(repo, sha); edited != "" {
+		row["status"], row["tail"] = "fail", "fetch modified committed files: "+edited
 		return row, exitFailed
 	}
 	row["status"] = "pass"
@@ -275,7 +287,7 @@ func fetchWorkspace(repo, sha, rkey, runID, src string, ws *Workspace, base Env,
 func printFetch(reply M) {
 	fmt.Printf("fetch %s (%s): %s\n", short(reply["commit"]), str(reply, "steps_from"), str(reply, "status"))
 	if n, ok := num(reply, "uncommitted"); ok && n > 0 {
-		fmt.Printf("  note: %.0f uncommitted file(s) ignored; fetched from committed HEAD only\n", n)
+		fmt.Printf("  note: %.0f uncommitted file(s), none of them a manifest or lock file\n", n)
 	}
 	for _, row := range objs(reply["workspaces"]) {
 		sec, _ := num(row, "seconds")
