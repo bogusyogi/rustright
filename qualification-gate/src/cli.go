@@ -16,7 +16,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.12"
+var version = "0.6.13"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -48,16 +48,18 @@ const (
 const usage = `gate: a small gate. Preflight first, then the compiles one workspace at a time, then the tests.
 
   gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
-                          Stage 0 and 1: the snapshot and every check; --dry-run prints the step list only
+                          Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
   gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
-                          Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all)
+                          Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
+                          in the repository's main checkout, not in a worktree. Nobody edits a folder while a run works in it
   gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
                           Stage 1 here, then the commit's CI workflow on GitHub, watched to its conclusion
   gate wait <run_id>... [--timeout S]   wait for detached runs to end, with the exit code of a run
   gate status <run_id> [--json]         show a detached run
-  gate cancel <run_id>                  stop a detached run and everything it started
+  gate status --folder PATH [--json]    the runs working in the checkout this path is in
+  gate cancel <run_id>                  stop a run and everything it started, detached or not
   gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]
                           what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
   gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]

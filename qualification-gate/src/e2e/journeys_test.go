@@ -15,7 +15,7 @@ import (
 
 func TestCLIVersionAndHelp(t *testing.T) {
 	b := newBox(t)
-	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.12") {
+	if code, out, _ := b.gate("version"); code != 0 || !strings.Contains(out, "0.6.13") {
 		t.Fatalf("version: %d %s", code, out)
 	}
 	code, out, _ := b.gate("help")
@@ -55,7 +55,7 @@ func TestCLIDoctorNamesTheGateAndTheHomeNeedsNoService(t *testing.T) {
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "one", "cmd": stepCmd("pass")}}})
 	b.commit("a repository")
 	code, out, errOut := b.gate("doctor")
-	if code != 0 || !strings.Contains(out, "0.6.12") {
+	if code != 0 || !strings.Contains(out, "0.6.13") {
 		t.Fatalf("gate doctor: %d %s %s", code, out, errOut)
 	}
 	if exists(filepath.Join(b.home, "state", "gate.alive")) {

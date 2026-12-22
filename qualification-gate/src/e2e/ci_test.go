@@ -256,7 +256,7 @@ func TestStage4DetachedRunsGiveTheConclusionsExitCode(t *testing.T) {
 // The gate says what version it is.
 func TestStage4VersionIsSixZeroZero(t *testing.T) {
 	b := newBox(t)
-	if code, out, _ := b.gate("version"); code != 0 || !strings.HasPrefix(out, "simple-gate 0.6.12 ") {
+	if code, out, _ := b.gate("version"); code != 0 || !strings.HasPrefix(out, "simple-gate 0.6.13 ") {
 		t.Fatalf("gate version: %d %q", code, out)
 	}
 }

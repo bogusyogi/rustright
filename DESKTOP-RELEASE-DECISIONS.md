@@ -32,3 +32,11 @@ Adrian set a new desktop QA architecture on 21 December 2026. The authority is R
 - HeardRight first, then ViewRight, on Mac & Dell. These four historical cells anchor qualification. Apply the standard to remaining owned desktop apps including RightPass & PlayRight, with per-app acceptance. Exclude third-party repositories, SellRight & WorkRight from this rollout. Legion follows its separate Go route. Preserve OD-18 sequencing.
 
 Turn every failure into a regression assertion. Keep frozen suites immutable. Require an independent challenge of the exact integrated pair. Report unrun native cases explicitly.
+
+## Builds on disk (22 December 2026, orthic OD-20 to OD-24)
+
+- Gate checks and builds in the repository's own folder. It makes no copy. The folder must equal the commit; commit first, then run.
+- While a run works in a folder, nobody edits it. Wait for it, or `gate cancel <run_id>`, edit, commit and run again. `gate status --folder PATH` names the runs. A changed file fails the step and stores no pass; Gate never makes files read-only and never undoes an edit.
+- `gate build` and `gate ci` run in the main checkout only. Worktrees are for swarms: they edit and run `gate preflight`; the agent that merges their branch removes them.
+- The compile lock is for Cargo. Preflights, tests and Go steps never wait for it, and compiles are served in the order they came.
+- Every failure becomes an assertion in the end-to-end test that covers its area.
