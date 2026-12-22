@@ -13,7 +13,7 @@ tests = [
   "go vet ./...",
   "go test -timeout=20m .",
   "go test -timeout=20m ./internal/...",
-  "go test -timeout=45m ./e2e",
+  "go test -count=1 -timeout=45m ./e2e", # these tests build the gate themselves: Go's test cache does not see that its source changed
 ]
 
 [ci]
