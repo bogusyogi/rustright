@@ -206,7 +206,7 @@ func TestChecksOnlyTheNamedEnvironmentReachesACheck(t *testing.T) {
 	}
 	list := "env = [\"GATE_E2E_NAMED\"]\n"
 	const checks = 8 // which of the two it got was chance
-	for i := range checks {
+	for i := 0; i < checks; i++ {
 		list += fmt.Sprintf("[[check]]\nid = \"env%d\"\ncmd = ", i) + tomlString(stepCmd("envdump", b.ledger, "check", "GATE_E2E_SECRET", "GATE_E2E_NAMED", "PATH")) + "\n"
 	}
 	b.write(".gate.toml", list)

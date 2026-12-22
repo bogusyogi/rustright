@@ -473,7 +473,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 	const preflights = 6
 	_ = b.held(holdChecks)
 	checked := make(chan error, preflights)
-	for i := range preflights {
+	for i := 0; i < preflights; i++ {
 		b.write("src.txt", fmt.Sprintf("checked while the first commit builds %d\n", i))
 		checks := start(b.repo, "preflight", ".", "--commit", b.commit("another commit of the first repository"), "--json")
 		go func() { checked <- checks.Wait() }()
@@ -492,7 +492,7 @@ func TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap(t *testing.
 		}
 	}
 	_ = os.Remove(holdChecks)
-	for range preflights {
+	for i := 0; i < preflights; i++ {
 		if err := <-checked; err != nil {
 			t.Errorf("a preflight beside a build: %v", err)
 		}
