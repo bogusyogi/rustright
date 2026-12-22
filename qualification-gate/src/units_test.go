@@ -635,10 +635,20 @@ func TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository(t *testing.T)
 func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Skip("no symbolic links here: ", err)
+	if runtime.GOOS == "windows" { // a Claude profile's .cargo there is a junction, and one shared folder was taken for two (HeardRight, 22 December 2026)
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, real).CombinedOutput(); err != nil {
+			t.Fatalf("making a junction: %v %s", err, out)
+		}
+	} else if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
 	}
-	want, _ := filepath.EvalSymlinks(real)
+	want := realPath(real)
+	if got := realPath(link); got != want {
+		t.Fatalf("a linked folder keeps a name of its own: %s, want %s", got, want)
+	}
+	if got, err := rustupLocation([]string{"RUSTUP_HOME=" + link}); err != nil || got != want {
+		t.Fatalf("a linked rustup folder: %s %v, want %s", got, err, want)
+	}
 	if got := realPath(filepath.Join(link, "debug", "deps")); got != filepath.Join(want, "debug", "deps") {
 		t.Fatalf("a folder not made yet under a link: %s", got)
 	}

@@ -749,7 +749,7 @@ func rustupLocation(env []string) (string, error) {
 	for {
 		resolved, err := filepath.EvalSymlinks(probe)
 		if err == nil {
-			return filepath.Join(append([]string{resolved}, suffix...)...), nil
+			return realPath(filepath.Join(append([]string{resolved}, suffix...)...)), nil
 		}
 		if !os.IsNotExist(err) || filepath.Dir(probe) == probe {
 			return "", fmt.Errorf("could not resolve Rust toolchain installation root %s: %w", root, err)

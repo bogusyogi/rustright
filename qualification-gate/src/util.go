@@ -317,7 +317,7 @@ func truthy(v any) bool {
 // A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's /var, a link to /private/var, and a Windows short name, a
 // compile into a folder not yet made was taken for one outside the gate's target folder).
 func realPath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && runtime.GOOS != "windows" {
 		return resolved
 	}
 	abs, err := filepath.Abs(path)
@@ -325,7 +325,14 @@ func realPath(path string) string {
 		return path
 	}
 	if parent := filepath.Dir(abs); parent != abs {
-		return filepath.Join(realPath(parent), filepath.Base(abs))
+		abs = filepath.Join(realPath(parent), filepath.Base(abs))
+	}
+	// Go's EvalSymlinks does not follow a Windows junction, and that is what leads a Claude profile's .cargo and .rustup to the account's.
+	if to, err := os.Readlink(abs); err == nil && runtime.GOOS == "windows" && filepath.IsAbs(to) && exists(abs) {
+		return realPath(to)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
 	}
 	return abs
 }
