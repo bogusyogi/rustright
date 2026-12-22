@@ -47,7 +47,7 @@ Adrian's Azure sign-in on the Dell has been genuinely missing once (2026-12-12, 
 
 ## After release: install and record the home
 
-- **Mac:** `curl -fsSL https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh`. For each profile, `~/Library/RustRight/bin/gate version --install-bin --to /Users/adrdsouza/ClaudeProfiles/<name>/Library/RustRight/bin/gate`.
+- **Mac:** `curl -fsSL https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh`. For each profile, `~/Library/RustRight/bin/gate version --install-bin --to /Users/adrdsouza/ClaudeProfiles/<name>/Library/RustRight/bin/gate`. The installer sets the write block in the account's own `.claude` and `.codex`; a profile elsewhere needs it once: `gate standin block /Users/adrdsouza/ClaudeProfiles/<name>/.claude`.
 - **Dell** (interactive session): `irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 | iex`.
 - Verify each: `codesign --verify --strict` on the Mac, `Get-AuthenticodeSignature` on the Dell, then `gate version`.
 - Record the gate home: `gate doctor --set-home /Volumes/D/RustRight/home` (Mac, once for the account), `gate doctor --set-home D:\RustRightGate\home` (Dell). The build folder is fixed in the gate and is not recorded. `gate doctor` prints both.
