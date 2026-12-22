@@ -329,7 +329,7 @@ func TestChecksAndBuildsRunInTheFolderAndHoldIt(t *testing.T) {
 	b.write("local.env", "kept out of git\n") // L230: a build sees its folder's ignored files; a copy of the commit had none
 	standardStub(b.write)
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "reads", "cmd": stepCmd("check", b.ledger, "reads"), "reads": []string{"src"}}},
-		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src"}, "b": []string{stepCmd("pass")},
+		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src"}, "b": []string{stepCmd("pass")},
 			"build": []string{stepCmd("needs", "local.env") + " && " + stepCmd("step", b.ledger, "build", "src/a.txt", "0") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}}})
 	sha := b.commit("committed")
 	b.write("src/a.txt", "edited and not committed\n")

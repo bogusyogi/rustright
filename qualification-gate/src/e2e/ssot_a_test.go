@@ -113,7 +113,7 @@ func TestSSOTTheBuildFolderIsHardcodedAndCallersSettingsAreIgnored(t *testing.T)
 	b.write("src.txt", "x\n")
 	standardStub(b.write)
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
+		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
 			"build": []string{stepCmd("step", b.ledger, "build", "src.txt", "0")}, "tests": []string{stepCmd("pass")}}}})
 	b.commit("a build that says where it builds")
 	if code, out, errOut := b.gate("build", "--workspace", "ws"); code != 0 {
@@ -151,7 +151,7 @@ func TestSSOTAKilledRunnerDoesNotBlockTheNextBuild(t *testing.T) {
 	b.write("src.txt", "x\n")
 	standardStub(b.write)
 	b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass")}},
-		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
+		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")},
 			"build": []string{stepCmd("step", b.ledger, "build", "src.txt", "0") + " && " + stepCmd("hold", hold)}}}})
 	b.commit("a build that waits")
 	id := detached(t, b, "build", "--workspace", "ws")

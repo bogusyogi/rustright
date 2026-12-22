@@ -15,7 +15,7 @@ func TestStepsRunAtTheCallersPriority(t *testing.T) {
 	b := newBox(t)
 	b.write("src.txt", "x\n")
 	standardStub(b.write)
-	b.writeConfig(map[string]any{"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"},
+	b.writeConfig(map[string]any{"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src.txt"},
 		"b": []string{stepCmd("priority", b.ledger, "b")}, "build": []string{stepCmd("priority", b.ledger, "build")}, "tests": []string{stepCmd("priority", b.ledger, "tests")}}}})
 	b.commit("steps that say their priority")
 	own := exec.Command(testStepBin, "priority", b.ledger, "caller")
