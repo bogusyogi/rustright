@@ -52,8 +52,7 @@ var (
 	ignored    = map[string]bool{"--locked": true, "--offline": true, "--frozen": true, "--timings": true, "-q": true, "--quiet": true}
 )
 
-// parseCargoTest reads a command that is `[NAME=value… | NAME='value'…] cargo test …` in plain words, and says no to anything else:
-// a word with a character a shell reads, a flag this does not know, a toolchain override.
+// parseCargoTest reads a command that is `[NAME=value… | NAME='value'…] cargo test …` in plain words, and no other: no character a shell reads, no flag it does not know, no toolchain override.
 func parseCargoTest(cmd string) (cargoTest, bool) {
 	var c cargoTest
 	for m := leadWord.FindStringSubmatch(cmd); m != nil; m = leadWord.FindStringSubmatch(cmd) {

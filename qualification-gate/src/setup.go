@@ -15,6 +15,7 @@ func setupOutputs(cwd string, outputs []string) M {
 	for _, rel := range outputs {
 		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)))
 		if err == nil {
+			delete(files, ".pnpm-workspace-state-v1.json") // the time of pnpm's last install: workspaces sharing one node_modules undid each other's setup with it
 			found[rel] = digestOf(files)
 		}
 	}
