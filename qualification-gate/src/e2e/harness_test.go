@@ -37,9 +37,6 @@ func TestMain(m *testing.M) {
 	flag.Parse()
 	if parallel := flag.Lookup("test.parallel"); os.Getenv("GATE_E2E_ALONE") == "" {
 		n, _ := strconv.Atoi(parallel.Value.String())
-		if runtime.GOOS == "windows" {
-			n *= 2 // starting a program there is mostly waiting: with one gate for each core, half the machine did nothing
-		}
 		working = make(chan struct{}, max(n, 1))
 		_ = flag.Set("test.parallel", "64")
 	}
@@ -52,6 +49,9 @@ func TestMain(m *testing.M) {
 		if filepath.ToSlash(dir) != "" && !strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") {
 			kept = append(kept, dir)
 		}
+	}
+	if found, err := exec.LookPath("git"); err == nil && runtime.GOOS == "windows" { // git itself, not the program in front of it: half the starts
+		kept = append([]string{filepath.Join(filepath.Dir(filepath.Dir(found)), "mingw64", "bin")}, kept...)
 	}
 	_ = os.Setenv("PATH", strings.Join(kept, string(os.PathListSeparator)))
 	sweepLeftPrograms()

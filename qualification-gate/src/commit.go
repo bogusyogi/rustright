@@ -67,7 +67,9 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	}
 	var out, errOut bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errOut
-	quiet(c)
+	if quiet(c); !slices.Contains(args, "status") { // status may run a filter of the repository's, which would open a window
+		noConsole(c)
+	}
 	err := c.Run()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
@@ -123,7 +125,13 @@ func toplevel(path string) (string, error) {
 	return top, err
 }
 
-func headOf(repo string) (string, error) { return gitLine(repo, "rev-parse", "HEAD") }
+func headOf(repo string) (string, error) {
+	sha, err := gitLine(repo, "rev-parse", "HEAD")
+	if err == nil {
+		fixedAnswers.Store(repo+"\x00cat-file\x00-t\x00"+sha+"\x00", "commit")
+	}
+	return sha, err
+}
 
 // Freeze the requested revision at submission time.
 func resolveRev(repo, rev string) (string, error) {
@@ -251,8 +259,11 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 }
 
 func readCommitFile(repo, sha, path string) (string, bool) {
-	if entries, err := commitEntries(repo, sha); err != nil || entries[cleanPath(path)][0] == "" {
+	entries, err := commitEntries(repo, sha)
+	if err != nil || entries[cleanPath(path)][0] == "" {
 		return "", false
+	} else if known, ok := blobTexts.Load(entries[cleanPath(path)][1]); ok {
+		return known.(string), true
 	}
 	out, err := git(repo, "show", sha+":"+cleanPath(path))
 	return out, err == nil // gitRun answers "" with an error

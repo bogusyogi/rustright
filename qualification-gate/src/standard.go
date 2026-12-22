@@ -531,7 +531,7 @@ func standardCommit(repo, sha string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	reader := &blobReader{repo: repo, blobs: blobs, cache: map[string]string{}}
+	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
 	broken, err := standardRules(realPath(repo), files, reader.read)
 	if err == nil && reader.err != nil {

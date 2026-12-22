@@ -72,7 +72,7 @@ func standardOnEditedPlan(r *testRepo) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	reader := &blobReader{repo: r.dir, blobs: blobs, cache: map[string]string{}}
+	reader := &blobReader{repo: r.dir, blobs: blobs}
 	defer reader.close()
 	plan, source, _, err := discover.Discover(files, reader.read)
 	if err != nil {

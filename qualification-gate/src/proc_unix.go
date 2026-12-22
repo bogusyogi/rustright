@@ -18,7 +18,8 @@ const exeSuffix = ""
 
 func shellCommand(cmd string) *exec.Cmd { return exec.Command("/bin/sh", "-c", cmd) }
 
-func quiet(c *exec.Cmd) {}
+func quiet(c *exec.Cmd)     {}
+func noConsole(c *exec.Cmd) {}
 
 // Each step leads its own session and process group.
 type procTree struct{}
