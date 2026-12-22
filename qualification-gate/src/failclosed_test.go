@@ -205,4 +205,7 @@ func TestTheMachinesCargoConfigurationIsInTheKey(t *testing.T) {
 	if key() != other {
 		t.Fatal("the same Cargo home reached through a link gave another key")
 	}
+	if got := stepEnv(nil)["CARGO_HOME"]; got != realPath(cargoHome) {
+		t.Fatalf("a step gets the link's spelling of the Cargo home, and Cargo rebuilds what the other spelling built: %s", got)
+	}
 }

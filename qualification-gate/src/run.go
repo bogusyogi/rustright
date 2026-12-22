@@ -58,6 +58,7 @@ func stepEnv(declared []string) Env {
 		}
 		env[either(upper == "PATH", upper, name)] = value // Windows spells it Path; every later use says PATH
 	}
+	env["CARGO_HOME"] = realPath(filepath.Dir(cargoConfig())) // one spelling, or Cargo rebuilds every crate the other one built
 	// No step downloads a toolchain: the gate installs what a commit pins, once, before any step (installPinned).
 	if !keep["RUSTUP_AUTO_INSTALL"] {
 		env["RUSTUP_AUTO_INSTALL"] = "0"
