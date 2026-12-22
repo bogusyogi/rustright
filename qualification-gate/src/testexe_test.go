@@ -4,24 +4,32 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestTestExeOnlyAPlainCargoTestIsRead(t *testing.T) {
 	for cmd, ok := range map[string]bool{
-		"cargo test --workspace --locked --release --no-run":            true,
-		"TAURI_CONFIG=x cargo test -p a --release --lib -- --nocapture": true,
-		"cargo test --release --bin tool --test-threads":                false, // a flag it does not know
-		"cargo test --release && echo done":                             false,
-		"cargo test --release --features 'a b'":                         false,
-		"cargo build --release":                                         false,
-		"cargo test --workspace --message-format=json --no-run":         true,
-		"cargo +nightly test --release":                                 false,
+		"cargo test --workspace --locked --release --no-run":              true,
+		"TAURI_CONFIG=x cargo test -p a --release --lib -- --nocapture":   true,
+		"cargo test --release --bin tool --test-threads":                  false, // a flag it does not know
+		"A='{\"b\":{\"c\":null}}' D=e cargo test -p a --release --no-run": true,
+		"A=$(date) cargo test --release":                                  false,
+		"A='b'; cargo test --release":                                     false,
+		"cargo test --release && echo done":                               false,
+		"cargo test --release --features 'a b'":                           false,
+		"cargo build --release":                                           false,
+		"cargo test --workspace --message-format=json --no-run":           true,
+		"cargo +nightly test --release":                                   false,
 	} {
 		if _, got := parseCargoTest(cmd); got != ok {
 			t.Errorf("%q: read = %v, want %v", cmd, got, ok)
 		}
+	}
+	quoted, _ := parseCargoTest(`A='{"b":null}' D=e cargo test -p a --release`)
+	if !slices.Equal(quoted.vars, []string{"A", `{"b":null}`, "D", "e"}) || !slices.Equal(quoted.lead, []string{`A='{"b":null}'`, "D=e"}) || quoted.selection() != "-p a --release" {
+		t.Fatalf("the settings in front of a test command: %+v", quoted)
 	}
 	if _, _, ok := noRunCommand("cargo test --release --no-run -- --x"); !ok {
 		t.Fatal("a plain --no-run build was not asked for Cargo's messages")
