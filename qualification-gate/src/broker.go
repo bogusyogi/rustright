@@ -371,6 +371,25 @@ func execute(job M, jobDir string, compiled func()) M {
 		env["RUSTC_WORKSPACE_WRAPPER"], env["CLIPPY_ARGS"] = "clippy-driver", "-Dwarnings__CLIPPY_HACKERY__"
 	}
 	report, failed := []M{}, false
+	prepare := func() {
+		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID),
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws))
+		for _, step := range steps {
+			if step["status"] == "changed" {
+				job["changed"] = step["edited"]
+			}
+		}
+		if report, failed = steps, !ok; failed {
+			noteUnfinished()
+		}
+	}
+	// Before anything is compiled, files that changed since the checks are checked and built as they are now, in the same place in line.
+	moved := func() M {
+		if job["fresh"] == true && folderProblem(repo, sha) != "" {
+			return M{"status": "moved"}
+		}
+		return nil
+	}
 	anyRun := false
 	for _, step := range steps {
 		anyRun = anyRun || step.Run
@@ -385,12 +404,10 @@ func execute(job M, jobDir string, compiled func()) M {
 		if !isDir(cwd) {
 			return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 		}
-		var ok bool
-		report, ok = setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID),
-			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws))
-		if failed = !ok; failed {
-			noteUnfinished()
+		if other := moved(); other != nil {
+			return other
 		}
+		prepare()
 	}
 	env = env.with("GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
 	var built, tests, packed []planStep
@@ -405,6 +422,7 @@ func execute(job M, jobDir string, compiled func()) M {
 		}
 	}
 	rust := ws.Kind != "node" && ws.Kind != "go" && usesCargo(repo, sha, steps)
+	var other M
 	compile := func(built []planStep) {
 		compiles := false
 		for _, step := range built {
@@ -416,7 +434,7 @@ func execute(job M, jobDir string, compiled func()) M {
 		}
 		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
 		// before the tests, which compile nothing.
-		// Until this run has compiled something, it leaves the folder free while it waits, and looks again when its turn comes.
+		// Until this run has compiled something, it is not at work in the folder while it waits, and looks again when its turn comes.
 		lane, asked := laneLock(), time.Now()
 		if !held.compiled {
 			held.leave()
@@ -424,11 +442,12 @@ func execute(job M, jobDir string, compiled func()) M {
 		why := takeLane(lane, job)
 		if why == "" {
 			why = held.enter()
-			if why == "" && time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID), "workspace:"+wsID, cfg.workspaceContext(ws)) {
-				why = "folder-changed: what setup made in " + cwd + " changed while this run waited: run the gate again"
-			}
 			if ownLane = either(ownLane != nil, ownLane, lane); why != "" {
 				leaveLane()
+			} else if other = moved(); other != nil {
+				return
+			} else if time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID), "workspace:"+wsID, cfg.workspaceContext(ws)) {
+				prepare() // what it made was changed while this run waited
 			}
 		}
 		if why != "" {
@@ -446,6 +465,9 @@ func execute(job M, jobDir string, compiled func()) M {
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 	}
 	compile(built)
+	if other != nil {
+		return other
+	}
 	rewrittenOutputs(target, built, report)
 	compiled()
 	for _, entry := range report {
@@ -463,12 +485,11 @@ func execute(job M, jobDir string, compiled func()) M {
 		failed = failed || entry["status"] == "fail"
 	}
 	if len(packed) > 0 {
+		failed = failed || job["changed"] != nil // a package is of a commit
 		compile(packed)
 	}
-	for _, entry := range report {
-		failed = failed || entry["status"] == "fail"
-	}
-	return M{"status": either(failed, "fail", "pass"), "steps": report, "target": target,
+	failed = slices.ContainsFunc(report, func(entry M) bool { return entry["status"] == "fail" })
+	return M{"status": either(failed, "fail", either(job["changed"] != nil, "changed", "pass")), "edited": job["changed"], "steps": report, "target": target,
 		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
 
@@ -626,25 +647,23 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["log"], entry["crates"] = logPath, crateCount(logPath)
 			problem := ""
 			ok := code == 0
-			// The job builds a commit. When a file of the folder is not the commit's after the step, whoever changed it, the
-			// step has built something else. The file is left as it is: it may be somebody's work.
-			if edited, err := folderDiffers(repo, tree); err != nil {
-				ok, entry["reason"] = false, "edited-the-commit" // fail closed: what cannot be verified is not a pass
-				problem = "the gate could not compare the folder with the commit after this step, so no pass was stored: " + err.Error()
+			// A file that changed under the build, whoever changed it, does not end it: what it makes can be used. It is of no one set of files, so
+			// this step and the ones after it store no pass. The file is left as it is: it may be somebody's work.
+			if edited, err := folderDiffers(repo, tree); err != nil { // fail closed: what cannot be verified is not a pass
+				ok, problem = false, "the gate could not compare the folder with the files of this run after this step, so no pass was stored: "+err.Error()
 			} else if len(edited) > 0 {
-				ok, entry["edited"], entry["reason"] = false, edited, "edited-the-commit"
-				problem = "files changed while this step ran: " + someOf(edited) +
-					"\nWhat it built is not a build of the commit, so no pass was stored. Commit, ignore or remove them, then run the gate again."
+				job["changed"] = edited
 			}
+			mixed := job["changed"] != nil
 			if ok && keep {
 				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
 				ok = problem == ""
 			}
-			if ok {
+			if ok && !mixed {
 				problem = copyOutputs(target, step)
 				ok = problem == ""
 			}
-			if ok && step.Class != "test" {
+			if ok && !mixed && step.Class != "test" {
 				last := readJSON(filepath.Join(target, ".gate-last-built.json"))
 				if last == nil {
 					last = M{}
@@ -654,7 +673,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					ok, problem = false, "could not persist target pass: "+err.Error()
 				}
 			}
-			if ok {
+			if ok && mixed {
+				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]
+			} else if ok {
 				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
 					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
 				entry["status"] = "pass"
@@ -664,7 +685,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "fail"
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
-				entry["tail"] = either(problem != "", problem, logTail(logPath))
+				entry["tail"] = either(problem != "", problem, logTail(logPath)) + changedNote(job, "\nfiles changed while this ran, which may be why: ")
 			}
 		}
 		if s := stored(step); s != nil && (entry["status"] == "pass" || entry["status"] == "cached") {
@@ -673,6 +694,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		report = append(report, entry)
 	}
 	return report
+}
+
+// changedNote names the files that changed under a job, after what is given, or is "".
+func changedNote(job M, before string) string {
+	files, _ := job["changed"].([]string)
+	return either(len(files) > 0, before+someOf(files), "")
 }
 
 // Match pkg-config only inside Cargo build-script stderr. A compiler diagnostic can quote the same text.
@@ -684,7 +711,7 @@ var refusedWrite = regexp.MustCompile(`could not write output to [^\r\n]+: (?:Op
 // Map terminal results to Legion's pass, code-failure, refused, cancelled and infrastructure outcomes.
 func outcomeOf(result M) string {
 	switch str(result, "status") {
-	case "pass", "refused", "cancelled":
+	case "pass", "refused", "cancelled", "changed":
 		return str(result, "status")
 	case "fail":
 		for _, step := range objs(result["steps"]) {

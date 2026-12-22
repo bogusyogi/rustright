@@ -115,8 +115,13 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		problem := ""
 		if code == 0 {
-			if problem = folderProblem(repo, sha); problem != "" {
-				problem = "a setup step changed the commit's files: " + problem
+			tree, _ := treeOf(repo, sha)
+			if edited, err := folderDiffers(repo, tree); err != nil {
+				problem = "the gate could not compare the folder with the files of this run: " + err.Error()
+			} else if len(edited) > 0 { // by the step or by somebody meanwhile: what it made is of other files, so it is made again next time
+				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", edited
+				report, upstreamChanged = append(report, entry), true
+				continue
 			}
 			outputs := setupOutputs(cwd, step.Outputs)
 			if problem == "" && len(outputs) != len(step.Outputs) {

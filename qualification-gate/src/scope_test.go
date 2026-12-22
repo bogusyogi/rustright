@@ -228,8 +228,9 @@ func TestScopeSize(t *testing.T) {
 	// The same day, "bring the tests timing under 3 minutes ... pull all the levers": git is asked once, and two of its questions at once, and starts without a console on Windows (9630).
 	// "why are there commits? didn't i change what we were doing? from commit and making a copy to going to wokring of disk while locking the area":
 	// a run is of the files on disk, committed or not, and is filed under their fingerprint (9700).
-	// "the hook cannot be legions, what if legion isn't installed. the gate has to have it's own prevention for this": writes.go (10150).
-	const limit = 10150
+	// The block on writes (10150) went the same day: a build is let finish when files change under it, and is checked and built as the files are now when
+	// they change before it compiles (docs/adr/0001).
+	const limit = 9780
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -274,8 +275,7 @@ func TestScopeCommands(t *testing.T) {
 	// program gate-standard, run in the gate itself.
 	// v0.6 migration S27: the verbs are the four routes, the lifecycle of a detached run, `stored`, `standard`, the
 	// workspace utilities (`fetch`, `lock`, `doctor`, `standin`) and `version`. `_detached` is how --detach starts a run.
-	// "_hook" added on 22 December 2026, asked for by Adrian: "the gate has to have it's own prevention for this". Agents ask it before each write.
-	want := []string{"_detached", "_hook", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
+	want := []string{"_detached", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
