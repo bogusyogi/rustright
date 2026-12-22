@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
-)
-
-const (
-	ciDispatchTimeoutS = 120.0
 )
 
 var (
@@ -21,10 +18,7 @@ var (
 
 func ghRun(args ...string) (string, error) {
 	out, code, ok := ghCall(30*time.Second, args...)
-	if !ok || code != 0 {
-		return out, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out)
-	}
-	return out, nil
+	return out, either[error](ok && code == 0, nil, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out))
 }
 
 type ClassACounts struct {
@@ -56,6 +50,11 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 		return "", "", err
 	} else if cfg.CI == nil {
 		return "", "", fmt.Errorf("the step list names no CI workflow: add a [ci] table with workflow = \"<file>.yml\" to .gate.toml")
+	}
+	// A run is of its ref's head, and the workflow refuses any other commit: one that heads a pushed branch of its own starts there.
+	out, _ := git(repo, "for-each-ref", "--points-at", sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	if heads := slices.DeleteFunc(strings.Fields(out), func(b string) bool { return b == "HEAD" || !validRef.MatchString(b) }); len(heads) > 0 && !slices.Contains(heads, cfg.CI.Ref) {
+		return cfg.CI.Workflow, heads[0], nil
 	}
 	return cfg.CI.Workflow, cfg.CI.Ref, nil
 }
@@ -104,24 +103,23 @@ func ciStartable(repo, sha string) string {
 
 // Check after Class A and again immediately before dispatch in case visibility changed.
 func remoteSource(repo, sha string) (string, string) {
-	slug := ""
-	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
+	origin, _ := gitLine(repo, "remote", "get-url", "origin")
+	if !githubSlug.MatchString(origin) {
 		return "", "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"
-	} else {
-		slug = githubSlug.FindStringSubmatch(origin)[1]
-		if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
-			return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
-		}
-		if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
-			return "", "commit is not on GitHub yet: push it, then run --to ci again"
-		}
+	}
+	slug := githubSlug.FindStringSubmatch(origin)[1]
+	if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
+		return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
+	}
+	if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
+		return "", "commit is not on GitHub yet: push it, then run --to ci again"
 	}
 	return slug, ""
 }
 
 // ghDispatch starts the workflow with the three inputs it needs, and gives gh's answer: the run it started.
 func ghDispatch(slug, wf, ref, requestID, sha, tree string) (string, int, bool) {
-	return ghCall(time.Duration(ciDispatchTimeoutS)*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+	return ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
 		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
 		"-f", "inputs[request_id]="+requestID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
 }

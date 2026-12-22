@@ -482,6 +482,17 @@ func TestTheCIWorkflowIsNamedByTheCommitsStepList(t *testing.T) {
 	if _, ref, err := named("[ci]\nworkflow = \"ci.yml\"\nref = \"qualification/claude\"\n"); err != nil || ref != "qualification/claude" {
 		t.Fatalf("a named ref: %q, %v", ref, err)
 	}
+	// The commit that heads a pushed branch starts on that branch, and on the named ref when that has it too.
+	r.write(".gate.toml", "[[check]]\nid = \"a\"\ncmd = \"true\"\n[ci]\nworkflow = \"ci.yml\"\n")
+	pushed := r.commit()
+	for _, step := range [][2]string{{"HEAD", "main"}, {"claude/one-crate", "claude/one-crate"}, {"main", "main"}} {
+		if _, err := git(r.dir, "update-ref", "refs/remotes/origin/"+step[0], pushed); err != nil {
+			t.Fatal(err)
+		}
+		if _, ref, err := dispatchWorkflow(r.dir, pushed); err != nil || ref != step[1] {
+			t.Fatalf("after origin/%s was pushed the run starts on %q, %v; want %q", step[0], ref, err, step[1])
+		}
+	}
 	for _, bad := range []string{"ci.yml; rm -rf /", "../evil.yml", "ci.sh", "ci.yml && echo x"} {
 		if wf, _, err := named("[ci]\nworkflow = \"" + bad + "\"\n"); err == nil {
 			t.Errorf("invalid workflow %q was accepted as %q", bad, wf)
