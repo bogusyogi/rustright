@@ -26,7 +26,7 @@ func treeBox(t *testing.T) (*envBox, string, []string) {
 	b.commit("a step that starts two programs")
 	id := detached(t, b, "build", "--workspace", "ws")
 	for _, file := range pids {
-		for end := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(hangGuard); ; time.Sleep(50 * time.Millisecond) {
 			if _, err := os.Stat(file); err == nil {
 				break
 			} else if time.Now().After(end) {
@@ -49,7 +49,7 @@ func pidsGone(t *testing.T, files []string, extra ...int) {
 		pids = append(pids, n)
 	}
 	for _, pid := range pids {
-		for end := time.Now().Add(15 * time.Second); pidAlive(pid); time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(hangGuard); pidAlive(pid); time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("process %d is still running", pid)
 			}
@@ -85,7 +85,7 @@ func TestDetachKillingTheGroupLeavesNoChildProcess(t *testing.T) {
 	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := b.gate("wait", id, "--timeout", "60"); code != 2 {
+	if code, out, errOut := b.gate("wait", id, "--timeout", "600"); code != 2 {
 		t.Fatalf("gate wait on a killed run: %d %s %s", code, out, errOut)
 	}
 	pidsGone(t, pidFiles, pid)

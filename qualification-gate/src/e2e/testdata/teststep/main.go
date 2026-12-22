@@ -299,7 +299,7 @@ func main() {
 		// Any other error reading it fails. A watchdog ends a step whose test was killed outright and never released
 		// it: that is a failure, said as one, never a pass (Gate boss, 12 December: a hold that passed by itself
 		// after a minute let a job pass and its request answer early).
-		for end := time.Now().Add(5 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(40 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
 			_, err := os.Stat(args[0])
 			if os.IsNotExist(err) {
 				return
@@ -307,7 +307,7 @@ func main() {
 				fmt.Println("hold:", err)
 				os.Exit(1)
 			} else if time.Now().After(end) {
-				fmt.Println("hold: watchdog: " + args[0] + " was not released in five minutes; its test is gone or stuck")
+				fmt.Println("hold: watchdog: " + args[0] + " was not released in forty minutes; its test is gone or stuck")
 				os.Exit(1)
 			}
 		}

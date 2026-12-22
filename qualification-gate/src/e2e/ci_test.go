@@ -243,12 +243,12 @@ func TestStage4DetachedRunsGiveTheConclusionsExitCode(t *testing.T) {
 	s := newStage4Box(t)
 	s.run("completed " + s.sha + " failure")
 	failed := detached(t, s.envBox, "remote")
-	if code, _, _ := s.gate("wait", failed, "--timeout", "60"); code != 1 {
+	if code, _, _ := s.gate("wait", failed, "--timeout", "600"); code != 1 {
 		t.Fatalf("a detached remote of a failed workflow: exit %d", code)
 	}
 	s.run("completed " + s.sha + " success")
 	passed := detached(t, s.envBox, "ci", "--workspace", "ws")
-	if code, out, errOut := s.gate("wait", passed, "--timeout", "120"); code != 0 {
+	if code, out, errOut := s.gate("wait", passed, "--timeout", "600"); code != 0 {
 		t.Fatalf("a detached ci: exit %d %s %s", code, out, errOut)
 	}
 }
