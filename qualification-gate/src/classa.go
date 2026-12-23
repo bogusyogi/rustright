@@ -59,6 +59,9 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
 			continue
 		}
+		if named != nil && check.ofOnePackage() && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return slices.Contains(named, ws.ID) && ws.touches(check.Dir) }) {
+			continue
+		}
 		item := &planItem{check: check,
 			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
 		if check.needsNoSetup() { // a changed npm lockfile had every crate's format checked again
@@ -86,6 +89,21 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+// ofOnePackage is a lint or type check Gate wrote for one web package. It is asked only of a workspace that reads that package's folder: a
+// build of RightKit's Go workspace ran 22 packages' type checks, and a fault in any would have refused it (OD-31, 23 December 2026).
+func (c *Check) ofOnePackage() bool {
+	return c.Lint && c.Workspace == "" && c.ID != "lint-rightkit" && (strings.HasPrefix(c.ID, "types-") || strings.HasPrefix(c.ID, "lint-"))
+}
+
+// touches is whether a workspace's folder, or anything it reads, is the folder, in it, or around it.
+func (w *Workspace) touches(dir string) bool {
+	dir = cleanOrDot(dir)
+	return slices.ContainsFunc(append([]string{w.Dir}, w.Reads...), func(read string) bool {
+		read = cleanOrDot(read)
+		return read == "." || dir == "." || read == dir || strings.HasPrefix(read, dir+"/") || strings.HasPrefix(dir, read+"/")
+	})
 }
 
 // setupOfChecks is what the checks of preflight, or the lints, need made first, and whose it is.
