@@ -449,6 +449,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		if say {
 			fmt.Printf("workspace %s: %s\n", ws.ID, str(result, "status"))
 			printSteps(objs(result["steps"]), "  ")
+			if len(ws.Tests) == 0 && str(result, "status") == "pass" { // "pass" was read as a test pass of an -e2e crate (ScrapeRight, 23 December 2026)
+				fmt.Println("  tests: not run: Gate only builds this workspace")
+			}
 			if reason := str(result, "reason"); reason != "" {
 				fmt.Println("  " + reason)
 			}

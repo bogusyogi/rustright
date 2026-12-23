@@ -264,6 +264,19 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		}
 	})
 
+	j.step("a passing build says that an end-to-end crate's tests were not run", func(t *testing.T) {
+		members(`"core", "app", "other", "extra", "jrn-e2e"`)
+		j.write("jrn-e2e/Cargo.toml", crate("jrn-e2e"))
+		j.write("jrn-e2e/tests/drives.rs", "#[test]\nfn needs_the_installed_app() {\n    panic!(\"Gate ran it\");\n}\n")
+		j.write("jrn-e2e/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+		j.ask(0, "lock", "--offline")
+		const unrun = "tests: not run: Gate only builds this workspace"
+		contains(t, "the crate whose tests Gate only builds", j.say(0, "build", "--workspace", "jrn-e2e"), "workspace jrn-e2e: pass", unrun)
+		if said := j.say(0, "build", "--workspace", "jrn_other"); strings.Contains(said, unrun) {
+			t.Errorf("a crate whose tests ran:\n%s", said)
+		}
+	})
+
 	// The check above can only be trusted if Cargo itself sees an edit made while it compiled. Tried on both machines, 22 December 2026, with files
 	// edited before, while and after their crate compiled.
 	j.step("files edited while Cargo compiles are in the next build", func(t *testing.T) {

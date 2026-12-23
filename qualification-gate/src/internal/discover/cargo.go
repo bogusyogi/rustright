@@ -101,7 +101,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		return nil, nil, "", err
 	}
 	harness := strings.HasSuffix(ws.ID, "-e2e") || strings.HasSuffix(crate, "e2e") || strings.HasSuffix(crate, "qa/steps")
-	app, packReads := f.releaseSteps(dir, crate, setup, over.releaseApp)
+	app, packReads := f.releaseSteps(ws.ID, dir, crate, setup, over.releaseApp)
 	if over.releaseApp && app == nil {
 		return nil, nil, "", fmt.Errorf("workspace %s: release_app needs right-release.config.json or .mjs and a package.json pinning @rightkit/release 0.6.120 or later at or above it", ws.ID)
 	}
@@ -181,9 +181,12 @@ func (f *finder) releaseChecks() (checks []outCheck) {
 		if !rightKitFrom(f.read, at, 23) {
 			continue
 		}
-		for _, sys := range rightKitSystems {
-			checks = append(checks, outCheck{ID: "release-" + cargoID(at), Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
-				Cmd: "pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + sys[0]})
+		// Each is about the workspace that builds the app: asked of every build, a version already sealed stopped CodeRight's iPhone builds (23 December 2026).
+		for i, ws := range f.apps[at] {
+			for _, sys := range rightKitSystems {
+				checks = append(checks, outCheck{ID: "release-" + cargoID(at) + either(i > 0, "-"+ws, ""), Workspace: ws, Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
+					Cmd: "pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + sys[0]})
+			}
 		}
 	}
 	return checks
@@ -278,15 +281,15 @@ func rightKitFrom(read func(string) string, dir string, rc int) bool {
 }
 
 // releaseSteps builds the app crate (Tauri, or release_app) unsigned into its "app" output from its right-release.config's folder, installing it unless the setup does.
-func (f *finder) releaseSteps(dir, crate string, setup []any, wanted bool) (steps []any, reads []string) {
+func (f *finder) releaseSteps(id, dir, crate string, setup []any, wanted bool) (steps []any, reads []string) {
 	at, config, flag := f.above(dir, rightKitConfigs...)
 	if config == "" || !RightKitReady(f.read, at) || !wanted && !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate (a Tauri one, or named by release_app), not another crate of its workspace
 		return nil, nil
 	}
 	if f.apps == nil {
-		f.apps = map[string]bool{}
+		f.apps = map[string][]string{}
 	}
-	f.apps[at] = true
+	f.apps[at] = append(f.apps[at], id)
 	install, deps, web := "pnpm "+flag+"install --frozen-lockfile && ", "", false
 	for _, step := range setup {
 		s, _ := step.(outStep)

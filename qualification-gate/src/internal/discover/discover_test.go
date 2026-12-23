@@ -831,11 +831,11 @@ func TestAnAppsReleaseIsCheckedBeforeAnythingCompiles(t *testing.T) {
 		var got []string
 		for _, c := range doc["checks"].([]any) {
 			if m := c.(map[string]any); strings.HasPrefix(m["id"].(string), "release-") {
-				got = append(got, fmt.Sprint(m["dir"], m["systems"], m["reads_commit"], " ", m["cmd"]))
+				got = append(got, fmt.Sprint(m["workspace"], " ", m["dir"], m["systems"], m["reads_commit"], " ", m["cmd"]))
 			}
 		}
 		asks := func(system, platform string) string {
-			return "app[" + system + "] <nil> pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + platform
+			return "shell app[" + system + "] <nil> pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + platform
 		}
 		if want != slices.Equal(got, []string{asks("macos", "mac"), asks("windows", "win")}) || !want && got != nil {
 			t.Errorf("pin %s: %v", pin, got)
