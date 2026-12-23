@@ -312,6 +312,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 	j := newJourney(t)
 	noHold := filepath.Join(j.tmp, "no-hold") // never there: `hold` takes that as released
 	holdBuild, holdTests, holdChecks := filepath.Join(j.tmp, "hold-build"), filepath.Join(j.tmp, "hold-tests"), filepath.Join(j.tmp, "hold-checks")
+	const limit = 15 // seconds for a step: two small programs took 5.7 s on a busy Dell
 	cfg := func(label, hold, tests string) map[string]any {
 		note := func(name string) string { return stepCmd("step", j.ledger, label+name, "src.txt", "0") }
 		one := func(id string, more map[string]any) map[string]any {
@@ -319,7 +320,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			return space(id, more)
 		}
 		return planOf([]map[string]any{check("ok", note("-check")+" && "+stepCmd("hold", holdChecks), "reads", []string{"src.txt"})},
-			one("ws", map[string]any{"timeout_s": 5, "build": []string{note("-build") + " && " + stepCmd("hold", hold)}, "tests": []string{note("-test") + " && " + stepCmd("hold", tests)}}),
+			one("ws", map[string]any{"timeout_s": limit, "build": []string{note("-build") + " && " + stepCmd("hold", hold)}, "tests": []string{note("-test") + " && " + stepCmd("hold", tests)}}),
 			one("more", map[string]any{"build": []string{note("-more")}, "tests": []string{stepCmd("pass")}}))
 	}
 	lay := func(b *envBox, label, hold, tests string) *envBox {
@@ -385,7 +386,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 
 		b, c, d, e := others["B"], others["C"], others["D"], others["E"]
-		second := begin("B", b)
+		second, since := begin("B", b), time.Now()
 		waiting(t, 1)
 		if held := j.runningIn(b.repo); len(held) != 0 {
 			t.Errorf("a build that waits in line holds its folder: %v", held)
@@ -418,7 +419,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		superseded := begin("E", e)
 		waiting(t, 4)
 		e.write("src.txt", "newer files\n")
-		time.Sleep(6 * time.Second) // longer than all the work B may do: waiting is not work
+		time.Sleep(time.Until(since.Add((limit + 1) * time.Second))) // longer than all the work B may do: waiting is not work
 		if ran("B-build") {
 			t.Fatal("the second project compiled while the first held the line")
 		}
