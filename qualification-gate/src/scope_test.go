@@ -240,7 +240,9 @@ func TestScopeSize(t *testing.T) {
 	// ViewRight, the same day: a crate without tests is not compiled a second time for them, and a setup's files are read side by side (10200).
 	// 23 December 2026, an audit: the gate compiled an app crate for no target and right-release for the machine's triple, so Cargo kept two
 	// layouts and compiled the dependencies once for each. Every Cargo workspace's own steps now name the same triple (10220).
-	const limit = 10220
+	// The same day, Adrian's audit of half-built decisions: a named check is told the workspaces asked for (OD-31), waiting behind the same
+	// repository counts as waiting, and a build's row holds what the shared build folder gave it (10235).
+	const limit = 10235
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
