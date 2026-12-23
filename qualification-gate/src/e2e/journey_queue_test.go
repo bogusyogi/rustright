@@ -448,6 +448,46 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		_ = os.Remove(holdC)
 		c.say(0, both...)
 	})
+
+	// Gate's own tests stood behind every app for each crate they compiled. A test step is told when its run came, and a build it starts takes that place.
+	j.step("a build a test starts keeps the place of the run that tests", func(t *testing.T) {
+		delete(j.env, "GATE_ARRIVED") // of a run that tests this suite
+		j.clear()
+		standardStub(j.write)
+		j.plan(planOf(nil, space("ws", map[string]any{"b": []string{stepCmd("pass")}, "tests": []string{stepCmd("envdump", j.ledger, "tests", "GATE_ARRIVED")}})))
+		j.say(0, "build", "--workspace", "ws")
+		seen := j.ledgerEvents("env")
+		if len(seen) != 1 {
+			t.Fatalf("the test step ran %d times", len(seen))
+		}
+		parent, _ := at(seen[0], "env", "GATE_ARRIVED").(string)
+		if parent == "" {
+			t.Fatal("a test step is not told when its run came")
+		}
+		holdLine := j.held(filepath.Join(j.tmp, "hold-line"))
+		holder := lay(j.project("holder"), "holder", noHold, noHold)
+		holder.plan(noLimit(cfg("holder", holdLine, noHold)))
+		later, inner := lay(j.project("later"), "later", noHold, noHold), lay(j.project("inner"), "inner", noHold, noHold)
+		clear(ours)
+		join := func(b *envBox, waiters int, more ...string) *run {
+			r := b.startWith(append(b.envList(), more...), nil, b.repo, both...)
+			ours[strconv.Itoa(r.cmd.Process.Pid)] = true
+			waiting(t, waiters)
+			return r
+		}
+		first := holder.start(holder.repo, both...)
+		j.awaits("holder-build")
+		second := join(later, 1)
+		child := join(inner, 2, "GATE_ARRIVED="+parent) // asked last, as the build a test starts is
+		_ = os.Remove(holdLine)
+		first.passes("the build that held the line")
+		child.passes("the build a test starts")
+		second.passes("the build that came after the run that tests")
+		order := strings.Split(j.noted(), ",")
+		if a, b := slices.Index(order, "inner-build"), slices.Index(order, "later-build"); a < 0 || b < 0 || a > b {
+			t.Errorf("a build a test started stood behind one that came after its run: %v", order)
+		}
+	})
 }
 
 // asked is the run id of the build on record as asked for in a folder.

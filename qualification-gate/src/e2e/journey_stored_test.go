@@ -256,6 +256,19 @@ func TestJourneyWhatIsStored(t *testing.T) {
 		}
 	})
 
+	j.step("a setup command that fails for its code is no fault of the machine", func(t *testing.T) {
+		j.clear()
+		setup := func(cmd string) {
+			j.plan(planOf(nil, space("ws", map[string]any{"setup": []string{cmd}, "b": []string{stepCmd("pass")}})))
+		}
+		setup(stepCmd("fail"))
+		j.say(1, "build", "--workspace", "ws")
+		rows := strings.Split(strings.TrimSpace(readText(t, filepath.Join(j.home, "logs", "builds.jsonl"))), "\n")
+		contains(t, "the record of a failed setup", rows[len(rows)-1], `"status":"fail"`, `"machine_fault":""`)
+		setup("echo getaddrinfo ENOTFOUND registry.npmjs.org && " + stepCmd("fail")) // one that could not fetch is the machine's
+		j.say(2, "build", "--workspace", "ws")
+	})
+
 	j.step("web files a part in another folder builds again keep their time while they are the same", func(t *testing.T) {
 		j.clear()
 		j.write("src.txt", "good\n")
