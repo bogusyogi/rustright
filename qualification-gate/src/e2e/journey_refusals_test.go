@@ -113,13 +113,16 @@ func TestJourneyRefusals(t *testing.T) {
 			if _, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); doc["class_a"] != want {
 				t.Errorf("stored --workspace %s after a build of alpha and beta: class_a %v, want %s", id, doc["class_a"], want)
 			}
+			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); (code == 0) != (doc["status"] == "pass") || (code == 0) != (want == "pass") {
+				t.Errorf("stored --workspace %s: exit %d and status %v, want %s", id, code, doc["status"], want)
+			}
 		}
 		// What failed in the group, and what was never in it, is still no pass.
 		planned(stepCmd("fail"))
 		j.write("src.txt", "a group with a fault\n")
 		j.say(1, "build", "--workspace", "alpha", "--workspace", "beta")
 		for _, id := range []string{"beta", "gamma"} {
-			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); code == 0 {
+			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); code == 0 || doc["status"] != "not-stored" {
 				t.Errorf("stored --workspace %s is a pass, and it failed or was not in the group: %v", id, doc)
 			}
 		}
@@ -152,7 +155,9 @@ func TestJourneyRefusals(t *testing.T) {
 		j.each([][]string{{"bogus"}, {"serve"}, {"run"}, {"package", "--workspace", "alpha"}, {"preflight", "--mistyped"}, {"build", "--mistyped"}, {"build", "--workspace", "alpha", "--mistyped"},
 			{"stored", "--mistyped"}, {"lock", "--mistyped"}, {"build", "--to", "nowhere"}, {"build", "--workspace", "alpha", "--to", "publish"}, {"build", "--workspace", "alpha", "--to", "test"},
 			{"ci", "--to", "build"}, {"ci", "--workspace", "alpha", "--to", "package"}, {"stored", "--to", "ci"}, {"status"}, {"wait"}, {"cancel"},
-			{"preflight", "--commit", strings.Repeat("0", 40)}},
+			{"preflight", "--commit", strings.Repeat("0", 40)}, {"build", "--workspace", "alpha", "--commit"}, {"build", "--workspace", "alpha", "--commit", "HEAD", "--commit", "HEAD"},
+			{"build", "--workspace", "alpha", "--to", "build", "--to=package"},
+			{"preflight", ".", "more"}, {"build", ".", "more", "--workspace", "alpha"}, {"stored", ".", "more"}},
 			func(args []string, code int, said string) {
 				if code != 2 || strings.Contains(said, `"status": "pass"`) {
 					t.Errorf("gate %v: exit %d, not 2 (%s)", args, code, said)

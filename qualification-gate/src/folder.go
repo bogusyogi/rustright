@@ -150,6 +150,8 @@ func holdFolder(route, root, sha string) *folderHold {
 	id := either(detachedID != "", detachedID, newID())
 	held = &folderHold{lock: &OsLock{path: p("running", id+".lock")},
 		rec: M{"run_id": id, "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid()}}
+	stepsFile = stepsOf(id)
+	_ = os.MkdirAll(filepath.Dir(stepsFile), 0o755)
 	return held
 }
 
@@ -157,7 +159,10 @@ func holdFolder(route, root, sha string) *folderHold {
 func (h *folderHold) enter() string {
 	if h.on {
 		return ""
-	} else if h.on = acquireSoon(h.lock); !h.on {
+	}
+	liveRuns("asked") // what a dead run left is ended before this one works in the folder
+	liveRuns("running")
+	if h.on = acquireSoon(h.lock); !h.on {
 		return "could not hold the folder"
 	}
 	h.rec["started_at"] = time.Now().UTC().Format(time.RFC3339)
@@ -174,6 +179,7 @@ func (h *folderHold) leave() {
 		remove(p("running", str(h.rec, "run_id")+".json"))
 		h.lock.release()
 		remove(h.lock.path)
+		remove(stepsOf(str(h.rec, "run_id")))
 	}
 }
 
@@ -220,12 +226,19 @@ func runOf(id string) string {
 	return either(!strings.ContainsAny(id, `/\`) && isFile(p("jobs", id, "run")), strings.TrimSpace(readText(p("jobs", id, "run"))), id)
 }
 
-// liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed.
+// liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed,
+// and what it had started is ended: a compiler outlived its killed build and wrote the same build folder as the next one (23 December 2026).
 func liveRuns(dir string) (runs []M) {
 	files, _ := filepath.Glob(p(dir, "*.json"))
 	for _, file := range files {
 		rec := readJSON(file)
 		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
+			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
+			id := strings.TrimSuffix(filepath.Base(file), ".json")
+			if pid, _ := num(rec, "pid"); pid > 1 && leaderStart(int(pid)) == "" && !lockHeld(p("asked", id+".lock")) && !lockHeld(p("running", id+".lock")) {
+				endOrphans(id)
+				remove(stepsOf(id))
+			}
 			remove(file)
 			remove(lock)
 		} else if rec != nil {

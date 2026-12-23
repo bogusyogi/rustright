@@ -137,6 +137,9 @@ func parseArgs(args []string, valueFlags, boolFlags []string) (*parsed, error) {
 				i++
 				value = args[i]
 			}
+			if len(out.val[name]) > 0 && name != "workspace" && out.val[name][0] != "" { // the last one won: --commit A --commit B built B
+				return nil, fmt.Errorf("--%s is given twice", name)
+			}
 			out.val[name] = append(out.val[name], value)
 		default:
 			return nil, fmt.Errorf("unknown option %s", a)
@@ -506,6 +509,7 @@ func cmdStored(args []string) int {
 		return exitUsage
 	}
 	out["workspaces"] = spaces
+	out["status"] = either(code == exitOK, "pass", "not-stored") // the whole answer: class_a is the checks alone, and a crate that failed can have it
 	printJSON(out)
 	return code
 }

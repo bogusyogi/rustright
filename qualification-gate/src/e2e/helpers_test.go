@@ -83,7 +83,8 @@ func gateJSONIn(t *testing.T, b *envBox, dir string, args ...string) (int, map[s
 
 func checkRows(doc map[string]any) map[string]map[string]any {
 	rows := map[string]map[string]any{}
-	for _, c := range doc["checks"].([]any) {
+	list, _ := doc["checks"].([]any) // a request that failed before its checks has none, and a panic here ended every journey beside it (the Dell, 23 December 2026)
+	for _, c := range list {
 		rows[c.(map[string]any)["id"].(string)] = c.(map[string]any)
 	}
 	return rows

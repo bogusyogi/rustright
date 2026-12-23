@@ -120,10 +120,12 @@ func leaderStart(pid int) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", either(runtime.GOOS == "linux", "-q", "-p"), strconv.Itoa(pid))
-	cmd.WaitDelay = time.Second
+	cmd.Env, cmd.WaitDelay = append(os.Environ(), "LC_ALL=C"), time.Second // one spelling of the time, whoever asks
 	out, _ := cmd.Output()
 	if len(out) == 0 && runtime.GOOS == "darwin" {
-		out, _ = exec.CommandContext(ctx, "/bin/ps", cmd.Args[1:]...).Output()
+		cmd = exec.CommandContext(ctx, "/bin/ps", cmd.Args[1:]...)
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, _ = cmd.Output()
 	}
 	wall := strings.TrimSpace(string(out))
 	if _, fields := procStat(pid); len(fields) > 19 {
