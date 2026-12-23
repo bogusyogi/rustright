@@ -235,7 +235,10 @@ func TestScopeSize(t *testing.T) {
 	// RightPass, 23 December 2026: web files one part builds again, the same, keep their times, or the next part's tests find its crate stale; CodeRight: the status of a folder names what waits in line (9925).
 	// 23 December 2026, "Preflight is strictly non compile" and "fix every issue with the gate": lints and type checks open Class B, every part is
 	// linted before one is compiled, a build that cannot pass gives the line back, and a repository that goes through CI is not built here (10060).
-	const limit = 10060
+	// The same words again: the crates of a build are linted by one command, which had made each shared library up to three times over; an app's release
+	// check runs for the part that builds it; a pass says when tests were not run (10160).
+	// ViewRight, the same day: a crate without tests is not compiled a second time for them, and a setup's files are read side by side (10200).
+	const limit = 10200
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

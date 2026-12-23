@@ -101,7 +101,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		return nil, nil, "", err
 	}
 	harness := strings.HasSuffix(ws.ID, "-e2e") || strings.HasSuffix(crate, "e2e") || strings.HasSuffix(crate, "qa/steps")
-	app, packReads := f.releaseSteps(dir, crate, setup, over.releaseApp)
+	app, packReads := f.releaseSteps(ws.ID, dir, crate, setup, over.releaseApp)
 	if over.releaseApp && app == nil {
 		return nil, nil, "", fmt.Errorf("workspace %s: release_app needs right-release.config.json or .mjs and a package.json pinning @rightkit/release 0.6.120 or later at or above it", ws.ID)
 	}
@@ -138,13 +138,16 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		compile := either(len(app) > 0, nil, wrap("cargo build"+sel+" --locked --release")) // the app build compiles the crate itself
 		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
 		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(append(compile, app...), journeys...)
+		tested := harness || over.onePass || f.hasTests(crate, own)
 		if over.onePass {
 			b = wrap(noRunCmd)
+		} else if !tested { // the build step compiles it, and there is nothing else to compile
+			b = wrap("cargo clippy" + sel + " --all-targets --no-deps --locked --release -- -D warnings")
 		}
 		if f.cfg.docTests && hasLib && !harness { // doc tests compile as they run, so they run in the compile stage
 			b = append(b, wrap("cargo test"+sel+" --locked --release --doc")...)
 		}
-		if !harness { // a harness is compiled here and run against the installed app elsewhere
+		if !harness && tested { // a harness is compiled here and run against the installed app elsewhere
 			tests = wrap("cargo test" + sel + " --locked --release --no-fail-fast " + targets)
 		}
 	}
@@ -181,9 +184,12 @@ func (f *finder) releaseChecks() (checks []outCheck) {
 		if !rightKitFrom(f.read, at, 23) {
 			continue
 		}
-		for _, sys := range rightKitSystems {
-			checks = append(checks, outCheck{ID: "release-" + cargoID(at), Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
-				Cmd: "pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + sys[0]})
+		// Each is about the workspace that builds the app: asked of every build, a version already sealed stopped CodeRight's iPhone builds (23 December 2026).
+		for i, ws := range f.apps[at] {
+			for _, sys := range rightKitSystems {
+				checks = append(checks, outCheck{ID: "release-" + cargoID(at) + either(i > 0, "-"+ws, ""), Workspace: ws, Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
+					Cmd: "pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + sys[0]})
+			}
 		}
 	}
 	return checks
@@ -278,15 +284,15 @@ func rightKitFrom(read func(string) string, dir string, rc int) bool {
 }
 
 // releaseSteps builds the app crate (Tauri, or release_app) unsigned into its "app" output from its right-release.config's folder, installing it unless the setup does.
-func (f *finder) releaseSteps(dir, crate string, setup []any, wanted bool) (steps []any, reads []string) {
+func (f *finder) releaseSteps(id, dir, crate string, setup []any, wanted bool) (steps []any, reads []string) {
 	at, config, flag := f.above(dir, rightKitConfigs...)
 	if config == "" || !RightKitReady(f.read, at) || !wanted && !f.files[path.Join(crate, "tauri.conf.json")] { // the app's crate (a Tauri one, or named by release_app), not another crate of its workspace
 		return nil, nil
 	}
 	if f.apps == nil {
-		f.apps = map[string]bool{}
+		f.apps = map[string][]string{}
 	}
-	f.apps[at] = true
+	f.apps[at] = append(f.apps[at], id)
 	install, deps, web := "pnpm "+flag+"install --frozen-lockfile && ", "", false
 	for _, step := range setup {
 		s, _ := step.(outStep)
@@ -347,6 +353,29 @@ func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []st
 			Outputs: []string{path.Join(relative(dir, at), "node_modules")}}}
 	}
 	return setup, build, either(len(build) > 0, []string{manifest}, nil)
+}
+
+// mayBeTest is what a test or a macro that writes tests looks like, in an attribute or a macro's name and not in a string. Anything like one counts.
+// Doc examples do not: they have a step of their own. A file named by its path is read too, wherever it is.
+var (
+	mayBeTest = regexp.MustCompile(`(?m)#!?\[(?:[^\]"]|"[^"]*")*?test|^[^/"\n]*?\w*(?:test|quickcheck)\w*!\s*[({\[]|\binclude!`)
+	pathOf    = regexp.MustCompile(`#!?\[(?:[^\]"]|"[^"]*")*?\bpath\s*=\s*(?:"([^"]*\.rs)")?`)
+)
+
+// hasTests is whether a crate can have a test. The main crate of eight apps has none, and each build compiled the whole app a second time to run
+// nothing: 228 of the 907 seconds of ViewRight's build on the Dell (23 December 2026).
+func (f *finder) hasTests(crate, manifest string) bool {
+	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.all, func(name string) bool {
+		return strings.HasSuffix(name, ".rs") && f.owner(name) == crate && (strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name))
+	})
+}
+
+func (f *finder) testIn(crate, name string) bool {
+	text := f.read(name)
+	return mayBeTest.MatchString(text) || slices.ContainsFunc(pathOf.FindAllStringSubmatch(text, -1), func(m []string) bool {
+		to := path.Join(path.Dir(name), m[1])
+		return !f.files[to] || f.owner(to) != crate && (pathOf.MatchString(f.read(to)) || mayBeTest.MatchString(f.read(to)))
+	})
 }
 
 // named is what a crate's sources and build script name beyond it, scanned once for all the crates that reach it.

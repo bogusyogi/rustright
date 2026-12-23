@@ -89,7 +89,7 @@ type finder struct {
 	used  map[string]bool
 	all   []string            // every committed file, sorted
 	names map[string][]string // a crate's named files (named), once
-	apps  map[string]bool     // the folders whose right-release.config builds an app (releaseSteps)
+	apps  map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
 }
