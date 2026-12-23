@@ -409,7 +409,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
 	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
 	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
-	after, first := "", ""
+	after, first, linted := "", "", []string(nil)
 	for _, linting := range []bool{true, false} {
 		broken := ""
 		for i, ws := range selected {
@@ -427,16 +427,22 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 				r.waited = deadline - began - stepTimeoutS
 				return exitUsage, nil
 			}
-			if broken == "" && (part.job["failed"] == true || str(part.done, "status") == "fail" || str(part.done, "status") == "refused") {
-				broken = ws.ID
+			if part.job["failed"] == true || str(part.done, "status") == "fail" || str(part.done, "status") == "refused" {
+				broken = either(broken == "", ws.ID, broken)
+				if linting {
+					linted = append(linted, ws.ID)
+				}
 			}
-			if !linting && !onGitHub() {
+			if !linting && !onGitHub() && len(linted) == 0 && ok {
 				first = broken
 			}
 		}
 		if linting && !onGitHub() {
 			after = broken
 		}
+	}
+	if say && len(linted) > 0 { // 0.6.27 gave the lane's sentence for a lint error, and named a clean crate (RightKit, 23 December 2026)
+		fmt.Println("lint errors in " + strings.Join(linted, ", ") + ": nothing was compiled, and these are the lint errors of every part")
 	}
 	if say && first != "" {
 		fmt.Println(either(after != "", "stopped after "+first+" failed: another build waited for the compile lane, so the parts after it were not compiled and this list of errors is not complete",

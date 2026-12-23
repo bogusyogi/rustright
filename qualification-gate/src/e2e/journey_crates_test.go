@@ -197,6 +197,9 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		core := readText(t, filepath.Join(j.repo, "core", "src", "lib.rs"))
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
 		j.write("core/src/lib.rs", core+"\npub fn late() -> u32 {\n    return 1;\n}\n")
+		if said := j.say(1, all...); !strings.Contains(said, "lint errors in jrn_core, jrn_other: nothing was compiled") || strings.Contains(said, "another build waited") || strings.Contains(said, "went on after") {
+			t.Errorf("a build that ends at its lint errors says so, names the crates that have them, and says nothing of the lane:\n%s", said)
+		}
 		doc := j.ask(1, all...)
 		for _, id := range []string{"jrn_core", "jrn_other"} {
 			if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "b:2 not-run", "build:1 not-run"}) {
