@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.34"
+var version = "0.6.35"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -53,7 +53,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
   gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
                           Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
-                          in the repository's main checkout, not in a worktree. An edit does not stop it: it ends, names
+                          in the repository's main folder: no clone, no worktree. An edit does not stop it: it ends, names
                           the files that changed, and stores no pass
   gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion

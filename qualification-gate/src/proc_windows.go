@@ -211,7 +211,12 @@ func ownsTrees() bool {
 	return ok
 }
 
-func endGroup(pid int)           {}
+func endGroup(pid int) {}
+
+// giveWay does nothing here. Windows gives a lower priority no time at all while a compile wants every core: on the busy Dell a test step of
+// a few milliseconds was stopped at its limit of 15 s (24 December 2026), as a compile had been two days before.
+func giveWay(*exec.Cmd) {}
+
 func leaderStart(pid int) string { return "" }
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
@@ -259,6 +264,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 // OsLock opens the file with no sharing; Windows releases it if we die.
 type OsLock struct {
 	path string
+	last bool // it goes behind everyone who waits, whenever its run came
 	h    syscall.Handle
 	held bool
 }

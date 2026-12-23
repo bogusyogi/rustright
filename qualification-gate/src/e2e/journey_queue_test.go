@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,8 +82,24 @@ func (r *run) passes(what string) {
 func (r *run) says(wants ...string) {
 	r.t.Helper()
 	for _, want := range wants {
-		until(r.t, "the run says "+want, func() bool { return strings.Contains(r.err(), want) })
+		r.reaches("the run says "+want, func() bool { return strings.Contains(r.err(), want) })
 	}
+}
+
+// reaches waits for what a run does before it ends. A run that has ended does it no more: the test then fails at once, with what the run said.
+func (r *run) reaches(what string, ok func() bool) {
+	r.t.Helper()
+	until(r.t, what, func() bool {
+		select {
+		case <-r.ended:
+			if !ok() {
+				r.t.Fatalf("the run ended, and this never happened: %s\n%s%s", what, r.out(), r.err())
+			}
+			return true
+		default:
+			return ok()
+		}
+	})
 }
 
 func until(t *testing.T, what string, ok func() bool) {
@@ -581,6 +598,70 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 	})
 
+	j.step("the tests of a build are compiled after its crates, and an app's build waits for one such compile at most", func(t *testing.T) {
+		delete(j.env, "GATE_ARRIVED")
+		j.clear()
+		clear(ours)
+		holdFirst := j.held(filepath.Join(j.tmp, "hold-first-tests"))
+		parts := func(label, hold string) map[string]any {
+			var all []map[string]any
+			for _, id := range []string{"one", "two"} {
+				step := func(what string) string { return stepCmd("step", j.ledger, label+"-"+id+what, "src.txt", "0") }
+				all = append(all, space(id, map[string]any{"kind": "cargo", "tests": []string{stepCmd("pass")}, "build": []string{step("-crate") + " && " + stepCmd("pass", "cargo")},
+					"b": []string{step("-tests") + " && " + stepCmd("hold", hold) + " && " + stepCmd("pass", "cargo test --release")}}))
+			}
+			return planOf(nil, all...)
+		}
+		begin := func(label, hold string) *run {
+			b := lay(j.project("last-"+label), label, noHold, noHold)
+			b.plan(parts(label, hold))
+			r := b.start(b.repo, "build", "--workspace", "one", "--workspace", "two")
+			ours[strconv.Itoa(r.cmd.Process.Pid)] = true
+			return r
+		}
+		busy := begin("busy", holdFirst)
+		busy.reaches("its tests are compiled", func() bool { return strings.Contains(j.noted(), "busy-one-tests") })
+		app := begin("app", noHold)
+		waiting(t, 1)
+		_ = os.Remove(holdFirst)
+		busy.passes("the build whose tests were being compiled")
+		app.passes("the app's build")
+		order := strings.Split(j.noted(), ",")
+		at := func(label string) int { return slices.Index(order, label) }
+		if at("busy-two-crate") < 0 || at("busy-two-crate") > at("busy-one-tests") {
+			t.Errorf("tests were compiled before every crate was: %v", order)
+		}
+		if at("app-two-crate") < 0 || at("app-two-crate") > at("busy-two-tests") {
+			t.Errorf("an app's build stood behind more than one compile of another build's tests: %v", order)
+		}
+	})
+
+	j.step("tests run at a lower priority than compiles, and on Windows, which would starve them, at the same", func(t *testing.T) {
+		j.clear()
+		standardStub(j.write)
+		level := func(name string) (cmd, file string) {
+			file = filepath.Join(j.tmp, name+"-priority")
+			if runtime.GOOS == "windows" {
+				return `powershell -NoProfile -Command "(Get-Process -Id $PID).PriorityClass" > "` + file + `"`, file
+			}
+			return `ps -o nice= -p $$ > "` + file + `"`, file
+		}
+		building, builds := level("build")
+		testing, tests := level("test")
+		j.plan(planOf(nil, space("ws", map[string]any{"build": []string{building}, "tests": []string{testing}})))
+		j.say(0, "build", "--workspace", "ws")
+		b, s := strings.TrimSpace(readText(t, builds)), strings.TrimSpace(readText(t, tests))
+		low := s == b && b != "" // Windows
+		if runtime.GOOS != "windows" {
+			was, _ := strconv.Atoi(b)
+			is, err := strconv.Atoi(s)
+			low = err == nil && is > was
+		}
+		if !low {
+			t.Errorf("a build step ran at %q and a test step at %q", b, s)
+		}
+	})
+
 	// Gate's own tests stood behind every app for each crate they compiled. A test step is told when its run came, and a build it starts takes that place.
 	j.step("a build a test starts keeps the place of the run that tests", func(t *testing.T) {
 		delete(j.env, "GATE_ARRIVED") // of a run that tests this suite
@@ -636,4 +717,60 @@ func asked(t *testing.T, home, dir string) string {
 	}
 	t.Fatalf("no build is recorded for %s in %v", dir, records)
 	return ""
+}
+
+// A repository is built in one folder: the one of its own name in the workspace (Adrian, 24 December 2026).
+func TestJourneyOneFolderToBuildIn(t *testing.T) {
+	j := newJourney(t)
+	version, root := goToolchain(t), filepath.Join(j.tmp, "workspace")
+	bin := filepath.Join(j.tmp, "gate-rooted"+exeExt)
+	c := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.reposRoot="+root, "-o", bin, ".")
+	c.Dir, c.Env = "..", append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	if raw, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("a gate with a workspace of its own: %v\n%s", err, raw)
+	}
+	j.bin = bin
+	copyOf := func(dir, origin string) *envBox { // each is a repository of its own, as a clone is
+		b := j.project(dir)
+		b.write("main.go", "package main\n\nfunc main() {}\n")
+		b.write("go.mod", "module tool\n\ngo 1.21\n")
+		standardStub(b.write)
+		b.plan(planOf(nil, map[string]any{"id": "tool", "dir": ".", "kind": "go", "toolchain": version, "reads": []string{"main.go", "go.mod"}, "build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}}))
+		b.commit("a tool")
+		if origin != "" {
+			b.git("remote", "add", "origin", origin)
+		}
+		return b
+	}
+	const origin = "https://github.com/someone/Tool.git"
+	ask := []string{"build", "--workspace", "tool"}
+
+	j.step("the folder of its own name is built, and so is the workspace itself", func(t *testing.T) {
+		copyOf("workspace", "git@github.com:someone/everything.git").say(0, ask...)
+		copyOf("workspace/tool", origin).say(0, ask...)
+	})
+	j.step("a clone elsewhere, a second one beside the first and one with no origin are refused by name, and may still be checked", func(t *testing.T) {
+		for dir, from := range map[string]string{"scratch/tool": origin, "workspace/tool-release-standard": origin, "workspace/deeper/tool": origin, "workspace/unnamed": ""} {
+			b := copyOf(dir, from)
+			for _, verb := range []string{"build", "ci"} {
+				contains(t, verb+" in "+dir, b.say(2, verb, "--workspace", "tool"), "not-the-main-folder", filepath.Base(dir))
+			}
+			b.say(0, "preflight", "--workspace", "tool")
+		}
+	})
+	j.step("no link and no variable leads round it", func(t *testing.T) {
+		clone := copyOf("scratch/linked", "https://github.com/someone/linked.git")
+		link := filepath.Join(root, "linked")
+		if runtime.GOOS == "windows" {
+			if raw, err := exec.Command("cmd", "/c", "mklink", "/J", link, clone.repo).CombinedOutput(); err != nil {
+				t.Fatalf("mklink: %v %s", err, raw)
+			}
+		} else if err := os.Symlink(clone.repo, link); err != nil {
+			t.Fatal(err)
+		}
+		clone.env["GATE_REPOS_ROOT"] = filepath.Dir(clone.repo)
+		if code, _, said := clone.gateIn(link, ask...); code != 2 || !strings.Contains(said, "not-the-main-folder") {
+			t.Errorf("a build through a link into the workspace: %d %s", code, said)
+		}
+	})
 }

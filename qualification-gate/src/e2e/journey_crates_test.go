@@ -133,9 +133,9 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		}
 		want := []string{
 			"clippy -p jrn_app -p jrn_core -p jrn_other --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings",
+			"build -p jrn_other --locked --release",
 			"test -p jrn_other --locked --release --no-run --lib --bins --tests --message-format=json-diagnostic-rendered-ansi",
 			"test --doc -p jrn_other --release",
-			"build -p jrn_other --locked --release",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("the final Cargo arguments:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -202,7 +202,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		}
 		doc := j.ask(1, all...)
 		for _, id := range []string{"jrn_core", "jrn_other"} {
-			if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "b:2 not-run", "build:1 not-run"}) {
+			if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "build:1 not-run", "b:2 not-run"}) {
 				t.Errorf("%s, which has a lint error: %v", id, got)
 			}
 		}
@@ -219,16 +219,43 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		j.write("core/src/lib.rs", core)
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	})
+	j.step("a test that ends its own program with exit code 0 is no pass", func(t *testing.T) {
+		was := readText(t, filepath.Join(j.repo, "other", "src", "lib.rs"))
+		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_quits() {\n        std::process::exit(0);\n    }\n\n    #[test]\n    fn b_fails() {\n        assert_eq!(super::one(), 2);\n    }\n}\n")
+		contains(t, "the build of a crate whose test quits", j.say(1, "build", "--workspace", "jrn_other"), "workspace jrn_other: fail", "jrn_other-", "2 tests were announced and no result came")
+		j.write("other/src/lib.rs", was)
+	})
+	j.step("a stored compile whose test programs are gone is compiled again", func(t *testing.T) {
+		was, fails := readText(t, filepath.Join(j.repo, "other", "src", "lib.rs")), filepath.Join(j.tmp, "fails-other")
+		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn holds() {\n        assert!(!std::path::Path::new(\"../../fails-other\").exists());\n    }\n}\n")
+		if err := os.WriteFile(fails, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		j.say(1, "build", "--workspace", "jrn_other") // compiled and stored, and its tests fail
+		_ = os.Remove(fails)
+		units, _ := filepath.Glob(filepath.Join(j.buildDir(), "*", "*", "build", "jrn_other"))
+		more, _ := filepath.Glob(filepath.Join(j.buildDir(), "*", "build", "jrn_other"))
+		if units = append(units, more...); len(units) == 0 {
+			t.Fatalf("no unit of the crate in %s", j.buildDir())
+		}
+		for _, dir := range units {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		j.say(0, "build", "--workspace", "jrn_other")
+		j.write("other/src/lib.rs", was)
+	})
 	j.step("a part that does not compile is named, and the parts after it are compiled only while nobody waits", func(t *testing.T) {
 		app, other := readText(t, filepath.Join(j.repo, "app", "src", "lib.rs")), readText(t, filepath.Join(j.repo, "other", "src", "lib.rs"))
 		j.write("app/src/lib.rs", app+"\n#[cfg(not(clippy))]\ncompile_error!(\"seen by the compiler alone\");\n")
 		j.write("other/src/lib.rs", other+"\npub fn two() -> u32 {\n    2\n}\n")
 		doc := j.ask(1, all...)
-		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "b:2 fail") {
+		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "build:1 fail") {
 			t.Errorf("the part that does not compile: %v", got)
 		}
 		// an app of this machine may stand in the same line just then: the build then ends there (the queue journey holds both cases)
-		if got := statuses(doc, "jrn_other"); !slices.Equal(got, []string{"b:1 pass", "b:2 not-run", "build:1 not-run"}) && !slices.Contains(got, "build:1 pass") {
+		if got := statuses(doc, "jrn_other"); !slices.Equal(got, []string{"b:1 pass", "build:1 not-run", "b:2 not-run"}) && !slices.Contains(got, "build:1 pass") {
 			t.Errorf("the part after it: %v", got)
 		}
 		j.write("app/src/lib.rs", app)
@@ -328,10 +355,10 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		j.write(".gitignore", "target/\nnode_modules/\nwant.txt\n")
 		says("20")
 		building := j.start(j.repo, "build", "--workspace", "jrn_app")
-		building.says("jrn_app b:2 runs, log ")
-		_, log, _ := strings.Cut(building.err(), "jrn_app b:2 runs, log ")
+		building.says("jrn_app build:1 runs, log ")
+		_, log, _ := strings.Cut(building.err(), "jrn_app build:1 runs, log ")
 		log, _, _ = strings.Cut(log, "\n")
-		until(t, "Cargo compiles the crate", func() bool {
+		building.reaches("Cargo compiles the crate", func() bool {
 			raw, _ := os.ReadFile(strings.TrimSpace(log))
 			return strings.Contains(string(raw), "--crate-name jrn_core")
 		})

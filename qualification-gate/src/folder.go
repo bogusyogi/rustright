@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -36,6 +37,41 @@ func mainFolder(root string) string {
 	}
 	line, _, _ := strings.Cut(first, "\n")
 	return filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
+}
+
+// reposRoot is set in the tests' own programs as they are compiled: the folder their projects lie in, or "any". No variable, flag or setting names it.
+var reposRoot string
+
+// notBuiltHere is why nothing is built in this folder, or nil. A repository has one: the folder of its own name directly under the workspace, or the workspace
+// itself (Adrian, 24 December 2026: "who authorized anyone to build from scratch or anywher other than the main repo's dir"). No clone, scratch
+// folder or worktree. A machine without that folder, such as a runner (whose disk may be D: too), has no such limit.
+func notBuiltHere(root string) error {
+	if main := mainFolder(root); main != "" {
+		return buildsInOnePlace(root, main)
+	}
+	home := either(reposRoot != "", reposRoot, map[string]string{"darwin": "/Volumes/D/claude", "windows": `D:\Claude`}[runtime.GOOS])
+	workspace, err := os.Stat(home)
+	if home == "any" || err != nil && reposRoot == "" {
+		return nil
+	}
+	here := realPath(root)
+	is := func(dir string) bool {
+		at, statErr := os.Stat(dir)
+		return err == nil && statErr == nil && os.SameFile(at, workspace)
+	}
+	if is(here) {
+		return nil
+	}
+	origin, _ := gitLine(root, "remote", "get-url", "origin")
+	name := strings.TrimSuffix(strings.TrimRight(strings.ReplaceAll(origin, "\\", "/"), "/"), ".git")
+	name = name[strings.LastIndexAny(name, "/:")+1:]
+	if name == "" {
+		return refusal{fmt.Sprintf("not-the-main-folder: %s has no origin, so Gate cannot tell whose folder it is. A repository is built only in %s, in the folder of its own name", here, home)}
+	}
+	if is(filepath.Dir(here)) && strings.EqualFold(filepath.Base(here), name) {
+		return nil
+	}
+	return refusal{fmt.Sprintf("not-the-main-folder: %s is another copy of %s, and a repository is built only in its own folder, %s. Bring the branch there and build it there. gate preflight runs here", here, name, filepath.Join(home, strings.ToLower(name)))}
 }
 
 func setupMarks(rkey, root, owner string) string {
@@ -149,7 +185,7 @@ var held *folderHold
 func holdFolder(route, root, sha string) *folderHold {
 	id := either(detachedID != "", detachedID, newID())
 	held = &folderHold{lock: &OsLock{path: p("running", id+".lock")},
-		rec: M{"run_id": id, "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid()}}
+		rec: M{"run_id": id, "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid(), "pid_start": leaderStart(os.Getpid())}}
 	stepsFile = stepsOf(id)
 	_ = os.MkdirAll(filepath.Dir(stepsFile), 0o755)
 	return held
@@ -186,6 +222,7 @@ func (h *folderHold) leave() {
 // claimBuild refuses a run, before it waits for anything, when another run of the same command has one of its workspaces
 // of this repository queued or running, in any folder and of any commit: the owner cancels that one or waits for it.
 func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release func(), err error) {
+	liveRuns("asked")                               // what dead runs left is ended first: it can take longer than others wait for the lock below
 	one := &OsLock{path: p("asked", "asking.lock")} // two that ask at the same moment are looked at one after the other
 	if !acquireSoon(one) {
 		return nil, fmt.Errorf("could not look at the builds already asked for")
@@ -210,7 +247,7 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 		return nil, fmt.Errorf("could not record the build")
 	}
 	rec := M{"repo_key": rkey, "workspaces": ids, "started_at": time.Now().UTC().Format(time.RFC3339)}
-	for _, k := range []string{"run_id", "route", "commit", "folder", "pid"} {
+	for _, k := range []string{"run_id", "route", "commit", "folder", "pid", "pid_start"} {
 		rec[k] = h.rec[k]
 	}
 	release = func() { remove(file); mine.release(); remove(mine.path) }
@@ -235,9 +272,15 @@ func liveRuns(dir string) (runs []M) {
 		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
 			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
 			id := strings.TrimSuffix(filepath.Base(file), ".json")
-			if pid, _ := num(rec, "pid"); pid > 1 && leaderStart(int(pid)) == "" && !lockHeld(p("asked", id+".lock")) && !lockHeld(p("running", id+".lock")) {
-				endOrphans(id)
-				remove(stepsOf(id))
+			holds := func(dir string) bool { at := p(dir, id+".lock"); return exists(at) && lockHeld(at) }
+			if pid, _ := num(rec, "pid"); pid > 1 && !holds("asked") && !holds("running") {
+				if now := leaderStart(int(pid)); now == "" || str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // the pid may be another's by now
+					endOrphans(id)
+					remove(stepsOf(id))
+				} else if left := stepsLeft(id); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
+					eprint(fmt.Sprintf("left running: %s of run %s in %s, whose process %d gave up its lock but still exists", left, id, str(rec, "folder"), int(pid)))
+					continue
+				}
 			}
 			remove(file)
 			remove(lock)

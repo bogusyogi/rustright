@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.34 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.35 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -516,6 +516,35 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		if strings.Contains(said, "waiting for") || !exists(filepath.Join(j.home, "go-build")) {
 			t.Errorf("a build with no Rust stood in the line, or has no Go cache of its own: %s", said)
 		}
+	})
+
+	j.step("it is built and tested while its own repository compiles and tests something else, and both are stored", func(t *testing.T) {
+		hold := filepath.Join(j.tmp, "hold-same-repo")
+		_ = j.held(hold)
+		slow := map[string]any{"id": "slow", "dir": ".", "kind": "node", "reads": []string{"main.go"}, "build": []string{stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}
+		j.plan(planOf(nil, goWorkspace(map[string]any{"build": []string{"go build -o " + os.DevNull + " ."}, "tests": []string{"go test -count=1 ."}}), slow))
+		other := j.start(j.repo, "build", "--workspace", "slow")
+		until(t, "the other build of the repository is at work", func() bool {
+			at, _ := j.ask(0, "status", "--folder", j.repo)["running"].([]any)
+			return len(at) == 1
+		})
+		tool := j.start(j.repo, "build", "--workspace", "tool")
+		until(t, "the Go build ends or waits", func() bool {
+			select {
+			case <-tool.ended:
+				return true
+			default:
+				return strings.Contains(tool.err(), "waiting for")
+			}
+		})
+		if strings.Contains(tool.err(), "waiting for") {
+			t.Errorf("a Go build waited for a build of its own repository: %s", tool.err())
+		}
+		_ = os.Remove(hold) // only now can the other build end
+		tool.passes("the Go build beside another of its repository")
+		other.passes("the build beside a Go build")
+		j.say(0, "stored", "--workspace", "tool")
+		j.say(0, "stored", "--workspace", "slow")
 	})
 
 	j.step("a failing Go test is named, for the caller and in the run", func(t *testing.T) {

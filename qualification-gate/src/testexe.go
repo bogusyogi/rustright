@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -317,6 +318,18 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		}
 	}
 	return code, time.Since(started).Seconds(), false, true
+}
+
+// testExesKept says whether the programs this build step made for the tests are still there: a stored compile whose test programs are gone is compiled again.
+func testExesKept(target, cmd string) bool {
+	_, c, keeps := noRunCommand(cmd)
+	if !keeps {
+		return true
+	}
+	all := map[string]testSet{}
+	readJSONInto(testExesFile(target), &all)
+	set, found := all[c.selection()]
+	return found && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
 }
 
 // libraryVariable is where the platform's loader looks for the libraries a test executable links.

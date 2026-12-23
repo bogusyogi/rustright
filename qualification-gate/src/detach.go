@@ -58,6 +58,19 @@ func endOrphans(id string) {
 		}
 	}
 }
+
+// stepsLeft names the steps of a run that are still going.
+func stepsLeft(id string) string {
+	var left []string
+	for _, line := range splitLines(readText(stepsOf(id))) {
+		pid, start, _ := strings.Cut(line, " ")
+		if n, err := strconv.Atoi(pid); err == nil && start != "" && leaderStart(n) == start {
+			left = append(left, "process "+pid)
+		}
+	}
+	return strings.Join(left, ", ")
+}
+
 func detachLock(id string) string { return p("runs", id+".lock") }
 
 // runState says how an exit code ends a run.

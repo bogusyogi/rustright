@@ -121,10 +121,14 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	c.Env = env.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
+	tests := env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" // Go's tests may start builds, and a compile is never lowered. The others: they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
 	if err := tree.start(c); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		tree.close()
 		return 127, since(), false
+	}
+	if tests {
+		giveWay(c)
 	}
 	if stepsFile != "" {
 		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid)))
@@ -172,7 +176,8 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		code = c.ProcessState.ExitCode()
 	}
 	if code < 0 {
-		code = 1 // ended by a signal
+		code = 1
+		fmt.Fprintf(out, "\ngate: the program did not end by itself: %v\n", c.ProcessState) // killed: its own output says nothing of that
 	}
 	return code, since(), false
 }

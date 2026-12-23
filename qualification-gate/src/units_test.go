@@ -769,3 +769,78 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 		t.Errorf("with no names: %v", got)
 	}
 }
+
+// Two programs that print at the same time mix their lines (RightKit's logs, 23 December 2026): the numbers still find the one that quit.
+func TestARustTestProgramThatQuitIsNamed(t *testing.T) {
+	const one, two = "     Running unittests src/lib.rs (a)\nrunning 6 tests\ntest a ... running 1 test\n", "     Running tests/b.rs (b)\nrunning 59 tests\ntest c ... ok\n"
+	const results = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out\ntest result: ok. 4 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out\n"
+	if said := quitTests(one + results); said != "" {
+		t.Errorf("programs that all gave a result: %s", said)
+	}
+	if said := quitTests(one + two + results); !strings.HasPrefix(said, "Running tests/b.rs (b): 59 tests") {
+		t.Errorf("the program that quit: %q", said)
+	}
+	// a program Gate starts itself, and a test in it that starts the program again and ends that on purpose (rightkit-crash)
+	const own, child, end = "$ /x/crash-1f\nrunning 5 tests\n", "running 1 test\n", "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+	if said := quitTests(own + child + end); said != "" {
+		t.Errorf("a child that a test ended: %s", said)
+	}
+	if said := quitTests(own + child); !strings.HasPrefix(said, "/x/crash-1f: 5 tests") {
+		t.Errorf("the program that quit, by its path: %q", said)
+	}
+}
+
+// A compile of tests lets everyone go first, and not for ever.
+func TestACompileOfTestsWaitsNoLongerThanItsLimit(t *testing.T) {
+	was := testsWaitAtMost
+	defer func() { testsWaitAtMost = was }()
+	testsWaitAtMost = 300 * time.Millisecond
+	path := filepath.Join(t.TempDir(), "lane.lock")
+	later := &OsLock{path: filepath.Join(path+".queue", fmt.Sprintf("%020d-1", time.Now().UnixNano()))} // a build that came after this run and before its tests
+	if !later.acquire() {
+		t.Fatal("no ticket")
+	}
+	defer later.release()
+	time.Sleep(2 * time.Millisecond)
+	tests := &OsLock{path: path, last: true}
+	try, leave := tests.inTurn("the lane")
+	defer leave()
+	if try() {
+		t.Fatal("a compile of tests went before a build that waits")
+	}
+	time.Sleep(350 * time.Millisecond)
+	if !try() {
+		t.Error("a compile of tests still waits after its limit")
+	}
+	tests.release()
+}
+
+// `gate ci` and a build of one Go workspace share its outputs folder; two workspaces do not.
+func TestAGoWorkspaceIsBuiltByOneRunAtATime(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	a, b := &Workspace{ID: "a", Kind: "go"}, &Workspace{ID: "b", Kind: "go"}
+	r := &stageRun{rkey: "k"}
+	free, err := r.lockBuilds([]*Workspace{a}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.lockBuilds([]*Workspace{b}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	second := make(chan bool)
+	go func() {
+		if again, err := r.lockBuilds([]*Workspace{a}, false); err == nil {
+			again()
+		}
+		close(second)
+	}()
+	select {
+	case <-second:
+		t.Error("two runs built one Go workspace at once")
+	case <-time.After(300 * time.Millisecond):
+	}
+	free()
+	<-second
+}

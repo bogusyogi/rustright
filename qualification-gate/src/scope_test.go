@@ -256,7 +256,10 @@ func TestScopeSize(t *testing.T) {
 	// 23 December 2026: gate stored finds the preflight of a workspace that was built in a group (10438).
 	// 23 December 2026: gate stored says its whole answer in one word (10439).
 	// 23 December 2026: what a killed build had started is ended, and an option given twice is refused (10460).
-	const limit = 10460
+	// 23 December 2026: Go builds wait for no build of their repository, and Rust tests are compiled last and run at a lower priority; a Rust test program that
+	// quit is no pass, and a leftover that stays is named (10576).
+	// 24 December 2026: test compiles stand last in line, and a repository is built only in its own folder (10670).
+	const limit = 10670
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -313,7 +316,7 @@ func TestScopeSettings(t *testing.T) {
 		// read by the services
 		"GATE_HOME", "GATE_DISK_FLOOR_MB",
 		// set for steps and gate-internal CI dispatch
-		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
+		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_KIND", "GATE_LANE", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
 		// GATE_ARRIVED since 23 December: when the run that tests came, so that the builds its tests start stand right after it in line
 		"GATE_ARRIVED",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
