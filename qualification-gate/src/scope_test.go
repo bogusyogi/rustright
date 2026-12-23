@@ -238,7 +238,9 @@ func TestScopeSize(t *testing.T) {
 	// The same words again: the crates of a build are linted by one command, which had made each shared library up to three times over; an app's release
 	// check runs for the part that builds it; a pass says when tests were not run (10160).
 	// ViewRight, the same day: a crate without tests is not compiled a second time for them, and a setup's files are read side by side (10200).
-	const limit = 10200
+	// 23 December 2026, an audit: the gate compiled an app crate for no target and right-release for the machine's triple, so Cargo kept two
+	// layouts and compiled the dependencies once for each. Every Cargo workspace's own steps now name the same triple (10220).
+	const limit = 10220
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

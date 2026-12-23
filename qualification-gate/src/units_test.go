@@ -698,3 +698,17 @@ func TestAFailedSetupIsNamedForWhatFailed(t *testing.T) {
 		}
 	}
 }
+
+// The app build names the machine's triple; the gate reads the same one from rustc for its own steps (23 December 2026:
+// two layouts in the build folder, the dependencies compiled once for each).
+func TestHostTripleIsRustcsHost(t *testing.T) {
+	said := "0:rustc 1.100.1 (abc 2026-11-01)\nbinary: rustc\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nsha256:00"
+	if got := hostTriple([]string{"1.100.1", said, "0:cargo 1.100.1"}); got != "aarch64-apple-darwin" {
+		t.Errorf("host = %q", got)
+	}
+	for _, none := range [][]string{nil, {"1.100.1"}, {"1.100.1", "error:could not run", ""}} {
+		if got := hostTriple(none); got != "" {
+			t.Errorf("hostTriple(%v) = %q, want nothing", none, got)
+		}
+	}
+}

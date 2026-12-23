@@ -98,6 +98,9 @@ type Workspace struct {
 	Reads    []string `json:"reads"`
 	TimeoutS int      `json:"timeout_s"`
 	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
+	// HostTarget: right-release builds apps and sidecars for the machine's triple (--target), so the gate's own Cargo steps do too. Without it
+	// Cargo kept two layouts in the build folder: 956 of 957 crates were compiled for both (the Mac, 23 December 2026).
+	HostTarget bool `json:"host_target,omitempty"`
 	// Kind "node" grants no Rust or native compilation and inherits no Rust toolchain or Cargo identity. An omitted kind or "cargo" remains compile-capable, including
 	// scripts that invoke Cargo indirectly. Go uses a pinned offline module, optional executable build and direct QA.
 	Kind      string `json:"kind,omitempty"`

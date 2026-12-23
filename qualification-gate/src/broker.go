@@ -72,6 +72,16 @@ func copyTree(src, dest string) error {
 // RR-02 shares Cargo intermediates across workspaces. Final targets stay private.
 func buildDir() string { return sharedPath("cargo-build") }
 
+// hostTriple is the machine's own target as `rustc -vV` names it in a workspace's toolchain, or nothing.
+func hostTriple(toolchain []string) string {
+	if len(toolchain) < 2 {
+		return ""
+	}
+	_, rest, _ := strings.Cut(toolchain[1], "\nhost: ")
+	host, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(host)
+}
+
 // unfinishedFile is there once a step has not passed or a runner has stopped since the build folder was looked at:
 // Cargo may have been stopped there before it recorded what it compiled (the lab, 15 December 2026).
 func unfinishedFile() string { return sharedPath("cargo-unfinished") }
@@ -340,6 +350,13 @@ func execute(job M, jobDir string, pause func()) M {
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
+	// A step list that names an output under release/ or debug/ keeps Cargo's layout without a target: its file would not be where it says.
+	inProfileFolder := func(s Step) bool {
+		return slices.ContainsFunc(s.Outputs, func(o string) bool { return strings.HasPrefix(o, "release/") || strings.HasPrefix(o, "debug/") })
+	}
+	if host := hostTriple(cfg.workspaceContext(ws).Toolchain); ws.HostTarget && host != "" && !slices.ContainsFunc(ws.Build, inProfileFolder) {
+		env["CARGO_BUILD_TARGET"] = host
+	}
 	if v := minimumMacOS(repo, sha, ws.Dir); v != "" && env["MACOSX_DEPLOYMENT_TARGET"] == "" {
 		env["MACOSX_DEPLOYMENT_TARGET"] = v
 	}

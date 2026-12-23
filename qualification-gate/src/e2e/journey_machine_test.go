@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.19 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.20 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -170,7 +170,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	}
 	plant := func(t *testing.T) (marks []string) { // a file in each unit folder of the crate tells whether the folder was taken out
 		t.Helper()
-		units, _ := filepath.Glob(filepath.Join(j.buildDir(), "release", "build", "jrn_base", "*"))
+		units, _ := filepath.Glob(filepath.Join(j.buildDir(), "*", "release", "build", "jrn_base", "*")) // under the machine's triple: every Cargo step names it
 		if len(units) == 0 {
 			t.Fatal("no units of jrn_base in the shared build folder")
 		}

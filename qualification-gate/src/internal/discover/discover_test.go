@@ -712,6 +712,9 @@ func TestRightKitStepsDerived(t *testing.T) {
 	for _, w := range doc["workspaces"].([]any) {
 		m := w.(map[string]any)
 		id := m["id"].(string)
+		if m["host_target"] != true { // right-release names the triple, so every Cargo workspace does: one layout, compiled once
+			t.Errorf("%s: host_target = %v", id, m["host_target"])
+		}
 		if got := strs(m["package"]); got != nil {
 			t.Errorf("nothing is derived in the package stage: %v", got)
 		}
