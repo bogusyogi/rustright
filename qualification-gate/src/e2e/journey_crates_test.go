@@ -421,12 +421,12 @@ fn says_whose_it_is() {
 		first.say(0, ask...)
 	})
 
-	// A command Gate cannot take apart is run by Cargo itself, in the shared folder.
+	// A command Gate cannot take apart, such as one with a redirection, is run by Cargo itself, in the shared folder.
 	j.step("tests that Cargo runs are no pass once another checkout took the crate", func(t *testing.T) {
 		source(first, "first", "\npub fn last() {}\n")
 		source(second, "second", "\npub fn last() {}\n")
 		first.plan(planOf(nil, map[string]any{"id": "jrn_twin", "dir": ".", "kind": "cargo", "reads": []string{"twin", "Cargo.toml", "Cargo.lock"},
-			"b": []string{"cargo test --release --locked --offline --no-run"}, "tests": []string{`cargo test --release --locked --offline "--tests"`}}))
+			"b": []string{"cargo test --release --locked --offline --no-run"}, "tests": []string{"cargo test --release --locked --offline --tests 2>&1"}}))
 		_ = os.Remove(filepath.Join(j.tmp, "ran-first"))
 		j.held(hold)
 		testing := first.start(first.repo, ask...)
