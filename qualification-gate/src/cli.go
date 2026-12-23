@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.33"
+var version = "0.6.34"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -445,10 +445,16 @@ func cmdStored(args []string) int {
 	}
 	tree, _ := treeOf(repo, sha)
 	named := a.val["workspace"] // what is asked about, else what this commit's preflight was asked for
-	if doc := readJSON(resultFile(rkey, tree, "preflight")); len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
+	doc := readJSON(resultFile(rkey, tree, "preflight"))
+	if len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
 		named = strs(doc["named"])
 	}
-	classA := either(classAPassed(repo, sha, cfg, named), "pass", "none")
+	passed := classAPassed(repo, sha, cfg, named)
+	if !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) {
+		// A named check is stored under all the workspaces it was asked for: a crate built in a group of 7 had "no preflight", and could not be published (RightKit, 23 December 2026).
+		passed = classAPassed(repo, sha, cfg, strs(doc["named"]))
+	}
+	classA := either(passed, "pass", "none")
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, tree, "preflight"),
 		"build_digest": resultDigest(rkey, tree, "build"), "test_digest": resultDigest(rkey, tree, "test"), "tests_status": "not-required"},
 		either(classA == "pass", exitOK, exitFailed)

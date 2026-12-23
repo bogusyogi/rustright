@@ -1,4 +1,4 @@
-const VERSION = "0.6.33";
+const VERSION = "0.6.34";
 
 const POSIX_MANIFEST_SIGNER_PUB = `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEP76iPsuy+mxxZQ/D2/XOaJEqYK1H
@@ -72,6 +72,7 @@ export default {
       ],
       activationArgs: ["version", "--install-bin"],
       postSwapArgs: ["version", "--install-bin"],
+      windowsSwitchWaitSeconds: 3600, // a build begun during the download failed two installs on the Dell (23 December 2026)
       statusArgs: ["version", "--json"],
       expectedStatusKind: "gate-version",
       expectedStatus: "complete",
