@@ -406,13 +406,19 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	r.lintTogether(to, selected, jobs)
-	after := "" // the part that failed first: a build that cannot pass gives the line back (on GitHub, which has none, it goes on)
+	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
+	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
+	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
+	after, first := "", ""
 	for _, linting := range []bool{true, false} {
 		broken := ""
 		for i, ws := range selected {
 			part := &parts[i]
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
 				continue
+			}
+			if after == "" && first != "" && othersWait() {
+				after = first
 			}
 			part.job["after"], part.job["deadline"] = after, deadline
 			part.done, _ = part.next()
@@ -424,13 +430,17 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if broken == "" && (part.job["failed"] == true || str(part.done, "status") == "fail" || str(part.done, "status") == "refused") {
 				broken = ws.ID
 			}
-			if !linting && after == "" && !onGitHub() {
-				after = broken
+			if !linting && !onGitHub() {
+				first = broken
 			}
 		}
-		if after == "" && !onGitHub() {
+		if linting && !onGitHub() {
 			after = broken
 		}
+	}
+	if say && first != "" {
+		fmt.Println(either(after != "", "stopped after "+first+" failed: another build waited for the compile lane, so the parts after it were not compiled and this list of errors is not complete",
+			"went on after "+first+" failed: no other build waited for the compile lane, and these are the errors of every part"))
 	}
 	leaveLane()
 	finish := func(part *part) {

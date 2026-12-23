@@ -449,6 +449,48 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		c.say(0, both...)
 	})
 
+	// A build that could no longer pass went on compiling while others waited, 123 minutes in one night (Adrian, 23 December 2026); and
+	// ViewRight needed three rounds for four errors, since each build stopped at its first (23 December 2026).
+	j.step("after a part fails the build gives the line back to one who waits, and goes on while nobody does", func(t *testing.T) {
+		b, c := others["B"], others["C"]
+		broken := func(label, hold string) {
+			plan := noLimit(cfg(label, noHold, noHold)) // parts are built by name: "more" fails first, "ws" comes after it
+			note := func(name string) string { return stepCmd("step", j.ledger, label+name, "src.txt", "0") }
+			spaces := plan["workspaces"].([]map[string]any)
+			spaces[1]["build"] = []string{note("-build") + " && " + stepCmd("hold", hold) + " && " + stepCmd("fail", "1")}
+			spaces[0]["build"] = []string{note("-later")}
+			b.write("src.txt", label+"\n")
+			b.plan(plan)
+		}
+		holdB := j.held(filepath.Join(j.tmp, "hold-b3"))
+		broken("B3", holdB)
+		c.write("src.txt", "behind a build that fails\n")
+		c.plan(cfg("C3", noHold, noHold))
+		cut := begin("B", b)
+		j.awaits("B3-build")
+		next := begin("C", c)
+		waiting(t, 1)
+		_ = os.Remove(holdB)
+		if cut.ends() == 0 {
+			t.Error("a build with a failed part ended as a pass")
+		}
+		next.passes("the build that waited behind the failed one")
+		cut.guard.Lock()
+		said := cut.stdout.String()
+		cut.guard.Unlock()
+		if ran("B3-later") || !strings.Contains(said, "stopped after more failed: another build waited") {
+			t.Errorf("with a build waiting, the part after the failed one was built or the cut list is not named (%s):\n%s", j.noted(), said)
+		}
+		broken("B4", noHold)
+		said = b.say(1, both...)
+		if strings.Contains(said, "stopped after more failed") { // an app of this machine stood in the same line just then
+			return
+		}
+		if !ran("B4-later") || !strings.Contains(said, "went on after more failed") || !strings.Contains(said, "workspace ws: pass") {
+			t.Errorf("with nobody waiting, the other part was not built (%s):\n%s", j.noted(), said)
+		}
+	})
+
 	// Gate's own tests stood behind every app for each crate they compiled. A test step is told when its run came, and a build it starts takes that place.
 	j.step("a build a test starts keeps the place of the run that tests", func(t *testing.T) {
 		delete(j.env, "GATE_ARRIVED") // of a run that tests this suite
