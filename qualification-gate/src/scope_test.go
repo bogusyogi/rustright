@@ -246,7 +246,8 @@ func TestScopeSize(t *testing.T) {
 	// 23 December 2026, the owner's rule on flags: each flag also goes to Pulse's watchdog chat, on every system (10269).
 	// Adrian, 23 December 2026: crates' tests ran one after another; a repository can have them run side by side (10304).
 	// 23 December 2026: after a failed part a build goes on while nobody waits for the lane, and says which of the two happened (10323).
-	const limit = 10323
+	// 23 December 2026: a build that ends at its lint errors says so and names the crates that have them (10329).
+	const limit = 10329
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
