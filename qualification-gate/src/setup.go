@@ -3,6 +3,8 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,6 +23,39 @@ func setupOutputs(cwd string, outputs []string) M {
 		}
 	}
 	return found
+}
+
+// keptTimes notes the declared outputs before a setup step, and its answer gives what the step made again the same its old time: Cargo goes by
+// the time, so web files built twice made a crate compiled between the two stale. A folder is the same with the same names in it.
+func keptTimes(cwd string, outputs []string) func() {
+	each := func(do func(path, digest string, at time.Time)) {
+		for _, rel := range outputs {
+			if filepath.Base(rel) == "node_modules" { // pnpm leaves what is there, and it is large
+				continue
+			}
+			_ = filepath.WalkDir(filepath.Join(cwd, filepath.FromSlash(rel)), func(path string, d fs.DirEntry, err error) error {
+				if err != nil || !d.IsDir() && !d.Type().IsRegular() {
+					return nil
+				}
+				if info, err := d.Info(); err == nil && d.IsDir() {
+					names, _ := os.ReadDir(path)
+					do(path, fmt.Sprint(names), info.ModTime())
+				} else if err == nil {
+					do(path, fileDigest(path), info.ModTime())
+				}
+				return nil
+			})
+		}
+	}
+	was, times := map[string]string{}, map[string]time.Time{}
+	each(func(path, digest string, at time.Time) { was[path], times[path] = digest, at })
+	return func() {
+		each(func(path, digest string, at time.Time) {
+			if digest != "" && was[path] == digest && !at.Equal(times[path]) {
+				_ = os.Chtimes(path, times[path], times[path])
+			}
+		})
+	}
 }
 
 // untracked is the files and folders in the checkout that its commit does not have.
@@ -111,7 +146,9 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
 		before := untracked(cwd)
+		keep := keptTimes(cwd, step.Outputs)
 		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit)
+		keep()
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		problem := ""
 		if code == 0 {

@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -90,12 +91,46 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 		if rows["bad"]["status"] != "fail" || rows["bad"]["cached"] == true || rows["slow"]["status"] != "fail" || rows["slow"]["seconds"].(float64) > 20 {
 			t.Errorf("the failed checks: %v", rows)
 		}
+		if why := fmt.Sprint(rows["bad"]["reason"], ",", rows["slow"]["reason"], ",", rows["lost"]["reason"]); why != ",timed-out,tool-missing" {
+			t.Errorf("why each did not pass: %s", why)
+		}
 		contains(t, "the limit that ended it", readText(t, fmt.Sprint(rows["slow"]["log"])),
 			"over the 1 s wall-clock cap: its own limit, or what was left of the request's 3600 s of work. Time in line is not counted.")
 		j.plan(planOf([]map[string]any{check("bad", stepCmd("pass"))}))
 		if doc := j.ask(0, "preflight"); doc["status"] != "pass" {
 			t.Errorf("the fixed check: %v", doc)
 		}
+	})
+
+	j.step("a check of one workspace runs only when that one is named", func(t *testing.T) {
+		j.clear()
+		j.write("a/in.txt", "1\n")
+		j.write("b/in.txt", "1\n")
+		j.plan(planOf([]map[string]any{check("of-a", j.note("of-a"), "workspace", "wa", "reads", []string{"a"}), check("of-b", j.note("of-b"), "workspace", "wb", "reads", []string{"b"}),
+			check("of-all", j.note("of-all"), "reads", []string{"src.txt"})},
+			map[string]any{"id": "wa", "dir": "a", "kind": "node", "reads": []string{"a"}, "b": []string{stepCmd("pass")}},
+			map[string]any{"id": "wb", "dir": "b", "kind": "node", "reads": []string{"b"}, "b": []string{stepCmd("pass")}}))
+		ask := func(name, ran, rows string) {
+			t.Helper()
+			_ = os.WriteFile(j.ledger, nil, 0o644)
+			doc := j.ask(0, "preflight", "--workspace", name)
+			var shown []string
+			for _, row := range asList(doc["checks"]) {
+				if id := row["id"].(string); id != "standard" {
+					shown = append(shown, id)
+				}
+			}
+			did := strings.Split(j.noted(), ",")
+			sort.Strings(did)
+			if strings.Join(did, ",") != ran || strings.Join(shown, ",") != rows {
+				t.Errorf("%s: ran %v of %v, want %s of %s", name, did, shown, ran, rows)
+			}
+		}
+		ask("wa", "of-a,of-all", "of-a,of-all")
+		ask("wb", "of-b", "of-a,of-b,of-all") // the same files: what was asked for before stays asked, and is not run again
+		j.write("b/in.txt", "2\n")
+		ask("wa", "", "of-a,of-all")
+		ask("wb", "of-b", "of-a,of-b,of-all")
 	})
 
 	j.step("a check that edits is named and its neighbour keeps its pass", func(t *testing.T) {

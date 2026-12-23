@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -186,6 +187,72 @@ func (f *finder) releaseChecks() (checks []outCheck) {
 		}
 	}
 	return checks
+}
+
+// lintConfigs is each linter's own settings file: a package that has one and names no `lint` script is linted all the same.
+var lintConfigs = []struct{ dep, cmd, files string }{
+	{"@biomejs/biome", "pnpm exec biome lint .", "biome.json biome.jsonc"},
+	{"eslint", "pnpm exec eslint .", "eslint.config.js eslint.config.mjs eslint.config.cjs eslint.config.ts .eslintrc.js .eslintrc.cjs .eslintrc.json"},
+}
+
+// lintChecks runs every lint and TypeScript type check (the `typecheck` script, else tsc beside a tsconfig.json) the repository has, in Stage 1: each package.json's `lint` script, else the linter whose settings lie
+// beside it, and RightKit's shared rules (rightkit-lint.json) through the first package that has them. Each app had to list its own
+// lint in .gate.toml, some did not, and a lint error cost them a full compile (Adrian, 22 December 2026: "lint should be in
+// preflight"). installs is what the lints need first: one setup step for each lockfile, so that no two of them install into one folder at once.
+func (f *finder) lintChecks() (checks []outCheck, installs []any) {
+	config, sharedDone := "", false
+	for _, name := range f.all {
+		if path.Base(name) == "rightkit-lint.json" && !f.ignored(path.Dir(name)) && !f.excluded(path.Dir(name), "") && (config == "" || len(name) < len(config)) {
+			config = name
+		}
+	}
+	installed := map[string]bool{}
+	for _, name := range f.all {
+		dir := path.Dir(name)
+		if path.Base(name) != "package.json" || f.ignored(dir) || f.excluded(dir, cargoID(dir)) {
+			continue
+		}
+		var pkg struct{ Scripts, Dependencies, DevDependencies map[string]string }
+		manifest := f.read(name)
+		if json.Unmarshal([]byte(manifest), &pkg) != nil {
+			continue
+		}
+		at, lock, _ := f.above(dir, "pnpm-lock.yaml")
+		has := func(dep string) bool { return pkg.Dependencies[dep]+pkg.DevDependencies[dep] != "" }
+		cmd := either(pkg.Scripts["lint"] != "", "pnpm run lint", "")
+		for _, own := range lintConfigs {
+			if cmd == "" && has(own.dep) && slices.ContainsFunc(strings.Fields(own.files), func(file string) bool { return f.files[path.Join(dir, file)] }) {
+				cmd = own.cmd
+			}
+		}
+		shared := config != "" && !sharedDone && has("@rightkit/lint")
+		types := either(pkg.Scripts["typecheck"] != "", "pnpm run typecheck", either(has("typescript") && f.files[path.Join(dir, "tsconfig.json")], "pnpm exec tsc --noEmit", ""))
+		if lock == "" || cmd+types == "" && !shared {
+			continue
+		}
+		if types != "" && !strings.Contains(manifest, `"workspace:`) { // a package beside it has its types only once built: its own build checks these
+			checks = append(checks, outCheck{ID: f.unique("types-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: types})
+		}
+		if cmd != "" {
+			checks = append(checks, outCheck{ID: f.unique("lint-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: cmd})
+		}
+		if shared {
+			sharedDone = true
+			checks = append(checks, outCheck{ID: f.unique("lint-rightkit"), Dir: dirOf(dir), Reads: []string{"."},
+				Cmd: "pnpm exec rightkit-lint check --root " + relative(dir, path.Dir(config))})
+		}
+		if !installed[at] {
+			installed[at] = true
+			reads := []string{path.Join(at, "package.json"), lock}
+			for _, more := range []string{"pnpm-workspace.yaml", ".npmrc"} {
+				if f.files[path.Join(at, more)] {
+					reads = append(reads, path.Join(at, more))
+				}
+			}
+			installs = append(installs, outStep{Cmd: "pnpm " + either(at == ".", "", "--dir "+at+" ") + "install --frozen-lockfile", Reads: reads})
+		}
+	}
+	return checks, installs
 }
 
 // RightKitReady is whether dir's package.json pins @rightkit/release 0.6.120 or later (an rc counts), the release whose build-app and

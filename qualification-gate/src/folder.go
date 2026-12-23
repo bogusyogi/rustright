@@ -42,6 +42,10 @@ func setupMarks(rkey, root, owner string) string {
 	return p("builds", rkey, "folders", folderKey(root), "setup", owner)
 }
 
+// setupOwner is whose setup a workspace's is: every crate of its folder with the same steps. Made again for the second crate, the same
+// web files had a new time, and the first one's tests found their crate stale (MailRight).
+func (w *Workspace) setupOwner() string { return digestOf([]any{cleanOrDot(w.Dir), w.Setup}) }
+
 // folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
 // gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
 func folderDiffers(root, tree string, only ...string) ([]string, error) {
@@ -231,11 +235,12 @@ func liveRuns(dir string) (runs []M) {
 	return runs
 }
 
-// runsIn is what works in the checkout a path is in.
-func runsIn(path string) []M {
-	runs, live := []M{}, liveRuns("running")
-	if len(live) == 0 {
-		return runs
+// runsIn is what works in the checkout a path is in, and what waits in line to.
+func runsIn(path string) (runs, waiting []M) {
+	runs, waiting = []M{}, []M{}
+	live, asked := liveRuns("running"), liveRuns("asked")
+	if len(live)+len(asked) == 0 {
+		return runs, waiting
 	}
 	at, _ := filepath.Abs(path)
 	for !isDir(at) && filepath.Dir(at) != at { // a file, or one about to be made
@@ -243,9 +248,13 @@ func runsIn(path string) []M {
 	}
 	root, err := toplevel(at)
 	if err != nil {
-		return runs
+		return runs, waiting
 	}
-	return append(runs, slices.DeleteFunc(live, func(rec M) bool { return str(rec, "folder") != realPath(root) })...)
+	elsewhere := func(rec M) bool { return str(rec, "folder") != realPath(root) }
+	runs = append(runs, slices.DeleteFunc(live, elsewhere)...)
+	return runs, append(waiting, slices.DeleteFunc(asked, func(rec M) bool { // a build that works keeps its record of having asked
+		return elsewhere(rec) || slices.ContainsFunc(runs, func(run M) bool { return run["run_id"] == rec["run_id"] })
+	})...)
 }
 
 // cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.

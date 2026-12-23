@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // notStored is the steps of a workspace that `gate stored` names as not stored.
@@ -228,8 +229,8 @@ func TestJourneyWhatIsStored(t *testing.T) {
 		a := ran("the first files", "setup,compile", "root")
 		j.write("lock.txt", "two\n") // a file setup and the build read
 		b := ran("the next files", "setup,compile", "root")
-		ran("the workspace beside it", "setup", "beside")
-		ran("the same again", "", "root") // the time of the last install, written into the folder both use, makes no setup stale
+		ran("the workspace beside it", "", "beside") // one folder is prepared once: made again, the web files had a new time and MailRight's tests found their crate stale
+		ran("the same again", "", "root")            // the time of the last install, written into the folder both use, makes no setup stale
 		for _, doc := range []map[string]any{a, b} {
 			if code, doc := stored(t, "--commit", doc["tree"].(string), "--workspace", "root", "--to", "build"); code != 0 || notStored(doc, "root") != "[]" {
 				t.Errorf("not both are stored after both were built: %d %v", code, doc)
@@ -252,6 +253,34 @@ func TestJourneyWhatIsStored(t *testing.T) {
 		j.say(0, build("build", "ws")...)
 		if got := readText(t, filepath.Join(j.repo, "dep-installed.txt")); got != "good\n" || j.noted() != "dep,built,dep,built" {
 			t.Errorf("a changed setup product was trusted: %q, ran %s", got, j.noted())
+		}
+	})
+
+	j.step("web files a part in another folder builds again keep their time while they are the same", func(t *testing.T) {
+		j.clear()
+		j.write("src.txt", "good\n")
+		j.write("sub/own.txt", "x\n")
+		j.write(".gitignore", "web-installed.txt\n")
+		web := filepath.Join(j.repo, "web-installed.txt")
+		at := func() time.Time {
+			info, err := os.Stat(web)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return info.ModTime()
+		}
+		j.plan(planOf(nil, space("app", map[string]any{"setup": []any{makes(stepCmd("setup", j.ledger, "web", "src.txt"), "web-installed.txt")}, "b": []string{stepCmd("pass")}}),
+			space("contracts", map[string]any{"dir": "sub", "setup": []any{makes(stepCmd("setup", j.ledger, "../web", "../src.txt"), "../web-installed.txt")}, "b": []string{stepCmd("pass")}})))
+		j.say(0, build("build", "app")...)
+		first := at()
+		j.say(0, build("build", "contracts")...) // RightPass: a crate compiled before this was stale after it, and its tests were refused
+		if j.noted() != "web,../web" || !at().Equal(first) {
+			t.Errorf("ran %q; the same files are of %v, not of %v", j.noted(), at(), first)
+		}
+		j.write("src.txt", "next\n")
+		j.say(0, build("build", "contracts")...)
+		if got := readText(t, web); got != "next\n" || at().Equal(first) {
+			t.Errorf("other files kept the old time: %q of %v", got, at())
 		}
 	})
 

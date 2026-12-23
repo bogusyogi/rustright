@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.15"
+var version = "0.6.16"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -189,7 +189,7 @@ func printSteps(steps []M, indent string) {
 			extra = fmt.Sprintf("  %.1f s%s", s, str(step, "crates"))
 		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
-		if status == "fail" {
+		if stopped(step) {
 			if log := str(step, "log"); log != "" {
 				fmt.Printf("%s         log: %s\n", indent, log)
 			}
@@ -266,14 +266,17 @@ func normalizeTo(to string) (string, bool) {
 }
 
 // cmdStatus is `gate status <run_id> [--json]`: a detached run as it stands now; with --folder PATH, what works in the
-// checkout that path is in.
+// checkout that path is in, and what waits in line to.
 func cmdStatus(args []string) int {
 	a, err := parseArgs(args, []string{"folder"}, []string{"json"})
 	if err == nil && len(a.pos) == 0 && a.one("folder", "") != "" {
-		runs := runsIn(a.one("folder", ""))
-		a.show(M{"running": runs}, func(M) {
-			for _, run := range runs {
-				fmt.Printf("%s of %s is running in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), str(run, "folder"), str(run, "run_id"))
+		runs, waiting := runsIn(a.one("folder", ""))
+		a.show(M{"running": runs, "waiting": waiting}, func(M) {
+			for n, run := range append(runs, waiting...) {
+				fmt.Printf("%s of %s %s in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), either(n < len(runs), "is running", "waits in line"), str(run, "folder"), str(run, "run_id"))
+			}
+			if len(runs)+len(waiting) == 0 {
+				fmt.Println("nothing runs or waits in " + a.one("folder", ""))
 			}
 		})
 		return exitOK
@@ -554,12 +557,13 @@ func inspectSteps(a *parsed) int {
 	cfg, source, err := resolveConfig(repo, sha)
 	if err != nil {
 		printJSON(M{"commit": sha, "error": err.Error()})
-		return exitOK
+		return exitUsage
 	}
 	list := func(in []string) []string { return append([]string{}, in...) }
 	checks, workspaces := []M{}, []M{}
 	for _, c := range cfg.Checks {
-		checks = append(checks, M{"id": c.ID, "kind": c.Kind, "dir": c.Dir, "cmd": c.Cmd, "reads": list(c.Reads), "standard": c.Standard})
+		checks = append(checks, M{"id": c.ID, "kind": c.Kind, "dir": c.Dir, "cmd": c.Cmd, "reads": list(c.Reads), "standard": c.Standard,
+			"workspace": c.Workspace, "reads_commit": c.ReadsCommit, "timeout_s": c.TimeoutS})
 	}
 	for _, w := range cfg.Workspaces {
 		ws := M{"id": w.ID, "kind": w.Kind, "dir": w.Dir, "reads": list(w.Reads)}

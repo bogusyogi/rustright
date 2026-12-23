@@ -32,11 +32,15 @@ func TestJourneyRefusals(t *testing.T) {
 			"a duplicate check id":              "[[check]]\nid = \"a\"\ncmd = \"x\"\n[[check]]\nid = \"a\"\ncmd = \"x\"\n",
 			"a read that leaves the repository": "[[check]]\nid = \"a\"\ncmd = \"x\"\nreads = [\"../outside\"]\n",
 			"a step longer than an hour":        "[[check]]\nid = \"a\"\ncmd = \"x\"\ntimeout_s = 99999\n",
+			"a check of a workspace not there":  "[[check]]\nid = \"a\"\ncmd = \"x\"\nworkspace = \"alhpa\"\n",
 			"a system that does not exist":      "[[check]]\nid = \"a\"\ncmd = \"x\"\nsystems = [\"win\"]\n",
 		} {
 			j.write(".gate.toml", text)
 			if code, out, errOut := j.gate("preflight", "--json"); code != 2 || strings.Contains(out, `"status": "pass"`) || strings.TrimSpace(out+errOut) == "" {
 				t.Errorf("%s: exit %d, not 2: %s %s", name, code, out, errOut)
+			}
+			if plan := j.ask(2, "preflight", "--dry-run"); plan["error"] == nil { // it said the error and ended as a success
+				t.Errorf("%s: the dry run: %v", name, plan)
 			}
 		}
 		j.write(".gate.toml", "[[check]]\nid = \"from-toml\"\ncmd = '"+stepCmd("pass")+"'\n")
@@ -146,6 +150,9 @@ func TestJourneyRefusals(t *testing.T) {
 			space("there", map[string]any{"systems": []string{anotherSystem}, "b": []string{j.note("foreign-workspace")}}),
 			space("untested", map[string]any{"build": []string{j.note("untested")}, "tests": []any{foreign}})))
 		plan := j.ask(0, "preflight", "--dry-run")
+		if row := checkRows(plan)["here"]; row["workspace"] != "" || row["reads_commit"] != false || row["timeout_s"].(float64) <= 0 {
+			t.Errorf("a check in the plan: %v", row)
+		}
 		if shown, _ := at(plan, "workspaces", 0, "build").([]any); len(shown) != 1 || at(shown, 0, "cmd") != j.note("built-"+here) {
 			t.Errorf("the plan for %s: %v", here, shown)
 		}

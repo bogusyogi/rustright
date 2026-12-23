@@ -37,19 +37,19 @@ var arrived, turns = time.Now(), atomic.Int64{}
 // the oldest tries the lock. The ticket of a waiter that died is held by nobody, and is removed. Call leave when done waiting.
 // A waiter says on stderr what it waits for and how many are in front, and at the end how long it took.
 func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
-	dir, came, told := l.path+".queue", time.Now(), false
+	dir, came, said, count := l.path+".queue", time.Now(), 0, time.Time{}
 	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", arrived.UnixNano()+turns.Add(1), os.Getpid()))}
 	acquireSoon(mine)
 	return func() bool {
-			front, held := 0, false
-			waiting, _ := os.ReadDir(dir) // by name
+			front, held, all := 0, false, !time.Now().Before(count) // all are counted every 5 s; between, one in front is enough to wait
+			waiting, _ := os.ReadDir(dir)                           // by name
 			for _, w := range waiting {
 				older := filepath.Join(dir, w.Name())
 				if older >= mine.path {
 					break
 				} else if lockHeld(older) {
-					if front, held = front+1, true; told {
-						break // how many was said already: one in front is enough to wait
+					if front, held = front+1, true; !all {
+						break
 					}
 				} else {
 					_ = os.Remove(older)
@@ -58,15 +58,17 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 			if !held && l.acquire() {
 				return true
 			}
-			if !told {
-				told = true
-				eprint(fmt.Sprintf("waiting for %s, %d in front", what, front+1))
+			if all {
+				if count = time.Now().Add(5 * time.Second); front+1 != said {
+					said = front + 1
+					eprint(fmt.Sprintf("waiting for %s, %d in front", what, said))
+				}
 			}
 			return false
 		}, func() {
 			mine.release()
 			_ = os.Remove(mine.path)
-			if told {
+			if said > 0 {
 				eprint(fmt.Sprintf("waited %.0f s for %s", time.Since(came).Seconds(), what))
 			}
 		}

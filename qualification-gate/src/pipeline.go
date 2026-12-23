@@ -61,7 +61,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A step that declares its own reads is keyed on them, not the workspace's (D11): a file only one step reads reruns only that step.
 	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
 	ctx := cfg.workspaceContext(ws)
-	setup, err := setupKeys(repo, sha, ws.Setup, "workspace:"+ws.ID, ctx)
+	setup, err := setupKeys(repo, sha, ws.Setup, ws.setupOwner(), ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	rkey, keyErr := repoKey(repo)
 	if keyErr == nil {
 		base := p("builds", rkey)
-		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.ID), "workspace:"+ws.ID, ctx)
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		used(marker, base)

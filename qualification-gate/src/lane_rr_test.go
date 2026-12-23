@@ -39,6 +39,11 @@ func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
 	if d, _ := num(job, "deadline"); d-now() < left/2 || d-now() > left+0.1 {
 		t.Fatalf("after its wait the job has %.2f s, want the %.2f s it had", d-now(), left)
 	}
+	// A step the clock left no time to start is not a failure of the code, and the run is still no pass (CodeRight, 22 December 2026).
+	late := runSteps(M{"id": "late", "repo": t.TempDir(), "deadline": now() - 1}, []planStep{{Name: "test:1", Class: "test", Key: "late", Run: true}}, false, t.TempDir(), Env{}, t.TempDir(), &Workspace{ID: "ws", TimeoutS: 60}, "", t.TempDir())
+	if len(late) != 1 || late[0]["status"] != "not-run" || late[0]["reason"] != "over-deadline" || !stopped(late[0]) {
+		t.Fatalf("a step that never started was reported as %v", late)
+	}
 }
 
 // L292: Adrian hears of a build when it passes 10 minutes of work or 30 in line, while it still runs, and once for each.

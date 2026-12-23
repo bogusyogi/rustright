@@ -312,6 +312,11 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		if held := j.runningIn(b.repo); len(held) != 0 {
 			t.Errorf("a build that waits in line holds its folder: %v", held)
 		}
+		if doc := j.ask(0, "status", "--folder", b.repo); at(doc, "waiting", 0, "route") != "build" { // CodeRight waited 73 minutes and was told nothing
+			t.Errorf("a build that waits in line is not named: %v", doc)
+		}
+		contains(t, "the status of a folder whose build waits", j.say(0, "status", "--folder", b.repo), "waits in line")
+		contains(t, "the status of a folder with nothing asked for", j.say(0, "status", "--folder", c.repo), "nothing runs or waits")
 		third := begin("C", c)
 		waiting(t, 2)
 		// The same build again is refused at once, beside one that runs and beside one that waits, and names it.

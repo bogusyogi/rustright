@@ -3,7 +3,7 @@ exclude = ["qualification-gate/fixture-app", "qualification-gate/sample-app"]
 
 [workspace.qualification-gate-src]
 toolchain = "go1.27.5"
-timeout_s = 3300
+timeout_s = 3600
 extra_reads = ["qualification-gate/sample-app"]
 # The gate's own binary, built and stored by the gate, stamped with the commit; signing stays in @rightkit/release.
 build = [
@@ -14,7 +14,8 @@ tests = [
   "go vet ./...",
   # -count=1: the gate stores results itself. To cache one, Go looks again at every file the tests touched: 10 minutes of a Dell run.
   # All packages at once. The journeys build the gate themselves: Go's test cache does not see that its source changed.
-  "go test -v -count=1 -timeout=45m ./...",
+  # The limit covers the wait too: the journeys that compile Rust take their turn in the machine's one line, behind the apps' builds.
+  "go test -v -count=1 -timeout=58m ./...",
 ]
 
 [ci]

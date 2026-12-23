@@ -372,8 +372,8 @@ func execute(job M, jobDir string, compiled func()) M {
 	}
 	report, failed := []M{}, false
 	prepare := func() {
-		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID),
-			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, "workspace:"+wsID, cfg.workspaceContext(ws))
+		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()),
+			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, ws.setupOwner(), cfg.workspaceContext(ws))
 		for _, step := range steps {
 			if step["status"] == "changed" {
 				job["changed"] = step["edited"]
@@ -446,7 +446,7 @@ func execute(job M, jobDir string, compiled func()) M {
 				leaveLane()
 			} else if other = moved(); other != nil {
 				return
-			} else if time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, wsID), "workspace:"+wsID, cfg.workspaceContext(ws)) {
+			} else if time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws)) {
 				prepare() // what it made was changed while this run waited
 			}
 		}
@@ -471,7 +471,7 @@ func execute(job M, jobDir string, compiled func()) M {
 	rewrittenOutputs(target, built, report)
 	compiled()
 	for _, entry := range report {
-		failed = failed || entry["status"] == "fail"
+		failed = failed || stopped(entry)
 	}
 	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
 	// changed setting had 30 of 52 app test steps rebuild crates beside another build's compile (ViewRight, HeardRight, 22 December 2026).
@@ -482,13 +482,13 @@ func execute(job M, jobDir string, compiled func()) M {
 	}
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
 	for _, entry := range report {
-		failed = failed || entry["status"] == "fail"
+		failed = failed || stopped(entry)
 	}
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
 		compile(packed)
 	}
-	failed = slices.ContainsFunc(report, func(entry M) bool { return entry["status"] == "fail" })
+	failed = slices.ContainsFunc(report, stopped)
 	return M{"status": either(failed, "fail", either(job["changed"] != nil, "changed", "pass")), "edited": job["changed"], "steps": report, "target": target,
 		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
@@ -582,6 +582,9 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 	return refs, ""
 }
 
+// stopped says a step failed, or never started because the request's time was over: neither run is a pass.
+func stopped(entry M) bool { return entry["status"] == "fail" || entry["reason"] == "over-deadline" }
+
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
 	ws *Workspace, sha, target string) []M {
 	report, repo := []M{}, str(job, "repo")
@@ -613,8 +616,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			remove(cachePath(step.Key))
 			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
 			if capFor(job, ws) < 1 {
-				entry["status"], entry["reason"] = "fail", "over-deadline"
-				entry["tail"] = "the request's time (G16) ran out before this step started"
+				entry["status"], entry["reason"], entry["tail"] = "not-run", "over-deadline", "the request's time (G16) ran out before this step started"
 				report = append(report, entry)
 				failed = true
 				continue

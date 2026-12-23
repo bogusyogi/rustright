@@ -843,6 +843,39 @@ func TestAnAppsReleaseIsCheckedBeforeAnythingCompiles(t *testing.T) {
 	}
 }
 
+// "lint should be in preflight" (Adrian, 22 December 2026): no app names its lint in .gate.toml; the gate finds each one and installs for them once.
+func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
+	files := []string{"app/package.json", `{"scripts":{"lint":"biome lint ."},"devDependencies":{"@rightkit/lint":"1.0.0"}}`, "app/pnpm-lock.yaml", "lock\n", "app/.npmrc", "x=y\n", "rightkit-lint.json", "{}\n",
+		"app/web/package.json", `{"devDependencies":{"eslint":"9.0.0","@rightkit/lint":"1.0.0"}}`, "app/web/eslint.config.js", "\n", // settings and no script
+		"app/typed/package.json", `{"scripts":{"typecheck":"tsc -b"}}`, "site/tsconfig.json", "{}\n", "plain/tsconfig.json", "{}\n",
+		"app/linked/package.json", `{"scripts":{"typecheck":"tsc"},"devDependencies":{"near":"workspace:*"}}`, // types: a script; a tsconfig with TypeScript; one without
+		"site/package.json", `{"devDependencies":{"@biomejs/biome":"2.0.0","typescript":"6.0.0"}}`, "site/pnpm-lock.yaml", "lock\n", "site/biome.json", "{}\n",
+		"plain/package.json", `{"devDependencies":{"eslint":"9.0.0"}}`, "plain/pnpm-lock.yaml", "lock\n", // a linter without settings
+		"loose/package.json", `{"scripts":{"lint":"eslint ."}}`, // no lockfile to install from
+		"app/fixtures/bad/package.json", `{"scripts":{"lint":"false"}}`, "old/package.json", `{"scripts":{"lint":"false"}}`, "old/pnpm-lock.yaml", "lock\n",
+		"core/Cargo.toml", pkg, "core/Cargo.lock", "\n", "core/src/lib.rs", "\n", ".gate.toml", "exclude = [\"old\"]\n"}
+	doc, _, _ := run(t, kv(files...))
+	var got []string
+	for _, c := range doc["checks"].([]any) {
+		if m := c.(map[string]any); strings.HasPrefix(m["id"].(string), "lint-") || strings.HasPrefix(m["id"].(string), "types-") {
+			got = append(got, fmt.Sprint(m["id"], " in ", m["dir"], ": ", m["cmd"]))
+		}
+	}
+	want := []string{"lint-app in app: pnpm run lint", "lint-rightkit in app: pnpm exec rightkit-lint check --root ..",
+		"types-app-typed in app/typed: pnpm run typecheck",
+		"lint-app-web in app/web: pnpm exec eslint .", "types-site in site: pnpm exec tsc --noEmit", "lint-site in site: pnpm exec biome lint ."}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lints found:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got := fmt.Sprint(doc["setup"]); strings.Count(got, "install --frozen-lockfile") != 2 || !strings.Contains(got, "--dir app ") || !strings.Contains(got, "app/.npmrc") || !strings.Contains(got, "--dir site ") {
+		t.Errorf("one install for each lockfile: %s", got)
+	}
+	set, read := repo(kv("core/Cargo.toml", pkg, "core/Cargo.lock", "\n", "core/src/lib.rs", "\n", ".gate.toml", "[[check]]\nid = \"lint-app\"\ncmd = \"true\"\nreads = [\"core\"]\n"))
+	if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), "the gate's own") {
+		t.Errorf("a hand-written lint-* check: %v", err)
+	}
+}
+
 func TestRightKitReleaseAppNamesANonTauriAppCrate(t *testing.T) {
 	files := []string{"package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`, "right-release.config.mjs", "export default {}\n", "crates/hub/Cargo.toml", pkg, "crates/hub/Cargo.lock", "\n",
 		"crates/hub/src/main.rs", "fn main() {}\n"}
