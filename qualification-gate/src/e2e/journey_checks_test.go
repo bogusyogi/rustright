@@ -317,6 +317,37 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 	j := newJourney(t)
 
+	// RightKit, 23 December 2026: a version raise of one crate reran the tests of its CI scripts in every build, 31 to 261 s on the Dell.
+	j.step("a check does not read what its reads exclude, and an entry that names nothing is refused", func(t *testing.T) {
+		j.clear()
+		j.write("src/a.txt", "one\n")
+		j.write("src/versions.json", "{\"v\": 1}\n")
+		j.write("src/made/out.txt", "one\n")
+		with := func(reads string) {
+			j.write(".gate.toml", "[[check]]\nid = \"skipper\"\ncmd = '"+j.note("skipper")+"'\nreads = ["+reads+"]\n")
+		}
+		with(`"src", "!src/versions.json", "!src/made"`)
+		ran := func(why string, want bool) {
+			t.Helper()
+			_ = os.WriteFile(j.ledger, nil, 0o644)
+			j.ask(0, "preflight")
+			if got := j.noted() == "skipper"; got != want {
+				t.Errorf("%s: the check ran %v, want %v", why, got, want)
+			}
+		}
+		ran("the first time", true)
+		ran("nothing changed", false)
+		j.write("src/versions.json", "{\"v\": 2}\n")
+		j.write("src/made/out.txt", "two\n")
+		ran("the excluded file and folder changed", false)
+		j.write("src/a.txt", "two\n")
+		ran("a file beside them changed", true)
+		for reads, want := range map[string]string{`"src/*.json"`: "names nothing", `"src", "!docs/notes.md"`: "lies in no folder this check reads", `"src", "!src/*.json"`: "names nothing"} {
+			with(reads)
+			contains(t, "reads = ["+reads+"]", j.say(2, "preflight"), want, "checks[")
+		}
+	})
+
 	j.step("the machine's folder, cores and priority, whatever the caller says", func(t *testing.T) {
 		mine := filepath.Join(j.tmp, "mine")
 		for _, name := range []string{"CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR", "GATE_CACHE_DIR", "GATE_BUILD_DIR", "GATE_TARGET_DIR"} {
