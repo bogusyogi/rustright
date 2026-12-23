@@ -99,7 +99,9 @@ func (r *stageRun) runPreflight() error {
 		return refusal{"could not fingerprint the machine: " + err.Error()}
 	}
 	logDir := p("logs", "checks", r.rkey, r.sha[:12])
-	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "tree") == r.tree { // what this commit was already asked for stays asked
+	// What this commit was already asked for, and passed, stays asked: its checks are stored. A set that failed is not carried over, or a
+	// fault in one workspace would refuse every workspace asked for after it on the same commit (OD-31).
+	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "tree") == r.tree && str(before, "status") == "pass" {
 		for _, id := range strs(before["named"]) {
 			if !slices.Contains(r.named, id) && r.cfg.workspace(id) != nil {
 				r.named = append(r.named, id)

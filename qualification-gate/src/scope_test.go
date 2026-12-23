@@ -301,7 +301,9 @@ func TestScopeSettings(t *testing.T) {
 		// GATE_ARRIVED since 23 December: when the run that tests came, so that the builds its tests start stand right after it in line
 		"GATE_ARRIVED",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
-		"GATE_BUILD_DIR"}
+		"GATE_BUILD_DIR",
+		// GATE_WORKSPACES since 23 December: the workspaces asked for, told to a check marked named (OD-31)
+		"GATE_WORKSPACES"}
 	// GATE_CACHE_DIR (0.6.4 to 0.6.12) named the shared folder; since 22 December 2026 it is fixed in shared.go and nothing changes it.
 	// GATE_SOURCE_REPO, given to the pinned standard check alone, went with that program (v0.6 migration S8).
 	// GATE_TOKENS, the shared token pool of 5 December 2026, went with Revision 3's one compile at a time.

@@ -48,6 +48,7 @@ type outCheck struct {
 	Lint      bool     `json:"lint,omitempty"` // Class B: it runs first in a build, and never in preflight
 
 	ReadsCommit bool `json:"reads_commit,omitempty"`
+	Named       bool `json:"named,omitempty"` // it reads GATE_WORKSPACES and checks only what those workspaces need
 }
 
 type outWS struct {

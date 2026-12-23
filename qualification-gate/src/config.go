@@ -77,15 +77,18 @@ func (w *WorkspaceInput) UnmarshalJSON(raw []byte) error {
 }
 
 type Check struct {
-	ReadsCommit bool     `json:"reads_commit,omitempty"`
-	ID          string   `json:"id"`
-	Workspace   string   `json:"workspace,omitempty"` // the workspace it is about, "" for the whole repository
-	Cmd         string   `json:"cmd"`
-	Dir         string   `json:"dir"`
-	Kind        string   `json:"kind,omitempty"`
-	Reads       []string `json:"reads"`
-	TimeoutS    int      `json:"timeout_s"`
-	Lint        bool     `json:"lint,omitempty"` // Class B: a build runs it before it joins the line, and preflight never does
+	ReadsCommit bool `json:"reads_commit,omitempty"`
+	// Named: a check of the whole repository that is told which workspaces were asked for (GATE_WORKSPACES, ids by spaces, empty for all)
+	// and checks only what they need. Adrian, 22 December 2026 (OD-31): "on the pre-flight also has to be named". Its pass holds for those names.
+	Named     bool     `json:"named,omitempty"`
+	ID        string   `json:"id"`
+	Workspace string   `json:"workspace,omitempty"` // the workspace it is about, "" for the whole repository
+	Cmd       string   `json:"cmd"`
+	Dir       string   `json:"dir"`
+	Kind      string   `json:"kind,omitempty"`
+	Reads     []string `json:"reads"`
+	TimeoutS  int      `json:"timeout_s"`
+	Lint      bool     `json:"lint,omitempty"` // Class B: a build runs it before it joins the line, and preflight never does
 	// The standard check: the gate's own rules (standard.go), run in-process over the commit.
 	Standard bool     `json:"standard,omitempty"`
 	Systems  []string `json:"systems,omitempty"` // read, then used to leave out the checks of other systems

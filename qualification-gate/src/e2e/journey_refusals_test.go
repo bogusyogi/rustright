@@ -67,6 +67,36 @@ func TestJourneyRefusals(t *testing.T) {
 		}
 		j.clear()
 	})
+	// Adrian, 22 December 2026 (OD-31): "on the pre-flight also has to be named". A check of the whole repository had no way to know which
+	// workspaces were asked for, so RightKit's ran every rule for a build of one Go workspace (23 December 2026).
+	j.step("a named check of the whole repository is told which workspaces were asked for", func(t *testing.T) {
+		j.clear()
+		j.plan(planOf(nil, space("alpha", map[string]any{"build": []string{j.note("alpha-built")}}), space("beta", map[string]any{"build": []string{j.note("beta-built")}}),
+			space("gamma", map[string]any{"build": []string{j.note("gamma-built")}})))
+		j.write(".gate.toml", readText(t, filepath.Join(j.repo, ".gate.toml"))+"\n[[check]]\nid = \"whole\"\ncmd = '"+stepCmd("envdump", j.ledger, "check", "GATE_WORKSPACES")+"'\nreads = [\"src.txt\"]\nnamed = true\n")
+		j.write("src.txt", "x\n")
+		told := func(args ...string) (int, any) {
+			j.ask(0, append([]string{"preflight"}, args...)...)
+			seen := j.ledgerEvents("env")
+			if len(seen) == 0 {
+				return 0, nil
+			}
+			return len(seen), at(seen[len(seen)-1], "env", "GATE_WORKSPACES")
+		}
+		if n, got := told("--workspace", "alpha"); n != 1 || got != "alpha" {
+			t.Errorf("one named: it ran %d times and was told %q", n, got)
+		}
+		if n, got := told("--workspace", "beta", "--workspace", "alpha"); n != 2 || got != "alpha beta" {
+			t.Errorf("two named: the pass for one was used, or it was told %q (ran %d)", got, n)
+		}
+		if n, got := told("--workspace", "alpha", "--workspace", "beta"); n != 2 || got != "alpha beta" {
+			t.Errorf("the same two again: its pass was not kept, or it was told %q (ran %d)", got, n)
+		}
+		if n, got := told(); n != 3 || got != "" && got != nil {
+			t.Errorf("none named: it was told %q (ran %d)", got, n)
+		}
+		j.clear()
+	})
 	verbs := []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 	two := func() {
 		j.clear()
