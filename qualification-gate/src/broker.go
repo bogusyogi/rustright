@@ -327,7 +327,12 @@ func execute(job M, jobDir string, pause func()) M {
 		return refuse("step-list-changed: the step list in force is not the " +
 			"one this job was checked under; run the gate again")
 	}
-	if !classAPassed(repo, sha, cfg, []string{ws.ID}) {
+	// A named check's pass is kept under all the names asked for: asked with this workspace alone, a build of two was always refused (0.6.22 to 0.6.24).
+	asked := strings.Fields(str(job, "named"))
+	if !slices.Contains(asked, ws.ID) {
+		asked = []string{ws.ID}
+	}
+	if !classAPassed(repo, sha, cfg, asked) {
 		return refuse("class-a-not-passed: Class A has no stored pass for " +
 			"every check of this workspace at this commit")
 	}

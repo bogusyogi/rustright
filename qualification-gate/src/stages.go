@@ -271,8 +271,7 @@ func cmdBuild(args []string) int {
 	for doc == nil {
 		pass, err := run.preflightInTurn(false)
 		if err == nil && pass && release == nil {
-			// Waiting behind a build of the same repository is waiting in line: it was in neither figure, so it was never flagged (23 December 2026).
-			asked := now()
+			asked := now() // waiting behind a build of the same repository is waiting in line: it was in neither figure, so never flagged
 			run.began = either(run.began == 0, asked, run.began)
 			release, err = run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
 			if run.waited += now() - asked; err == nil {
@@ -393,7 +392,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3}
+			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "named": strings.Join(r.named, " ")}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
