@@ -199,10 +199,10 @@ var lintConfigs = []struct{ dep, cmd, files string }{
 // the script. It stopped RightKit's and ViewRight's whole preflight (23 December 2026). What the app allows still runs.
 const lintInstall = "--config.strict-dep-builds=false install --frozen-lockfile"
 
-// lintChecks runs every lint and TypeScript type check (the `typecheck` script, else tsc beside a tsconfig.json) the repository has, in Stage 1: each package.json's `lint` script, else the linter whose settings lie
+// lintChecks runs every lint and TypeScript type check (the `typecheck` script, else tsc beside a tsconfig.json) the repository has, first in Class B: each package.json's `lint` script, else the linter whose settings lie
 // beside it, and RightKit's shared rules (rightkit-lint.json) through the first package that has them. Each app had to list its own
-// lint in .gate.toml, some did not, and a lint error cost them a full compile (Adrian, 22 December 2026: "lint should be in
-// preflight"). installs is what the lints need first: one setup step for each lockfile, so that no two of them install into one folder at once.
+// lint in .gate.toml, some did not, and a lint error cost them a full compile. A day in preflight was a mistake: "Preflight is
+// strictly non compile" (Adrian, 23 December 2026). installs is what the lints need first: one setup step for each lockfile, so that no two of them install into one folder at once.
 func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 	config, sharedDone := "", false
 	for _, name := range f.all {
@@ -235,14 +235,14 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 			continue
 		}
 		if types != "" && !strings.Contains(manifest, `"workspace:`) { // a package beside it has its types only once built: its own build checks these
-			checks = append(checks, outCheck{ID: f.unique("types-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: types})
+			checks = append(checks, outCheck{Lint: true, ID: f.unique("types-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: types})
 		}
 		if cmd != "" {
-			checks = append(checks, outCheck{ID: f.unique("lint-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: cmd})
+			checks = append(checks, outCheck{Lint: true, ID: f.unique("lint-" + cargoID(dir)), Dir: dirOf(dir), Reads: []string{"."}, Cmd: cmd})
 		}
 		if shared {
 			sharedDone = true
-			checks = append(checks, outCheck{ID: f.unique("lint-rightkit"), Dir: dirOf(dir), Reads: []string{"."},
+			checks = append(checks, outCheck{Lint: true, ID: f.unique("lint-rightkit"), Dir: dirOf(dir), Reads: []string{"."},
 				Cmd: "pnpm exec rightkit-lint check --root " + relative(dir, path.Dir(config))})
 		}
 		if !installed[at] {

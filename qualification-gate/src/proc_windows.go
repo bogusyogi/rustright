@@ -215,7 +215,20 @@ func endGroup(pid int)           {}
 func leaderStart(pid int) string { return "" }
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
-func stopRun(pid int) { killRun(pid) }
+// stopRun asks, as SIGTERM does: Windows has no signal for a process without a console, so the request is a file its run looks for. The run was
+// killed instead, and one that lived a moment longer than its step stored a failure over the pass it had (the Dell, 23 December 2026).
+func stopRun(pid int) { _ = writeBytes(p("stops", strconv.Itoa(pid)), nil) }
+
+func onStopRequest(stop func()) {
+	request := p("stops", strconv.Itoa(os.Getpid()))
+	remove(request) // of an earlier process with this number
+	go func() {
+		for ; !isFile(request); time.Sleep(200 * time.Millisecond) {
+		}
+		remove(request)
+		stop()
+	}()
+}
 
 func killRun(pid int) {
 	c := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")

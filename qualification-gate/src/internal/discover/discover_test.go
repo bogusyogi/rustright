@@ -843,7 +843,7 @@ func TestAnAppsReleaseIsCheckedBeforeAnythingCompiles(t *testing.T) {
 	}
 }
 
-// "lint should be in preflight" (Adrian, 22 December 2026): no app names its lint in .gate.toml; the gate finds each one and installs for them once.
+// "Preflight is strictly non compile" (Adrian, 23 December 2026): the lints are marked for Class B, and no app names its lint in .gate.toml; the gate finds each one and installs for them once.
 func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
 	files := []string{"app/package.json", `{"scripts":{"lint":"biome lint ."},"devDependencies":{"@rightkit/lint":"1.0.0"}}`, "app/pnpm-lock.yaml", "lock\n", "app/.npmrc", "x=y\n", "rightkit-lint.json", "{}\n",
 		"app/web/package.json", `{"devDependencies":{"eslint":"9.0.0","@rightkit/lint":"1.0.0"}}`, "app/web/eslint.config.js", "\n", // settings and no script
@@ -858,6 +858,9 @@ func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
 	var got []string
 	for _, c := range doc["checks"].([]any) {
 		if m := c.(map[string]any); strings.HasPrefix(m["id"].(string), "lint-") || strings.HasPrefix(m["id"].(string), "types-") {
+			if m["lint"] != true {
+				t.Errorf("%v would run in preflight", m["id"])
+			}
 			got = append(got, fmt.Sprint(m["id"], " in ", m["dir"], ": ", m["cmd"]))
 		}
 	}
@@ -867,7 +870,7 @@ func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the lints found:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got := fmt.Sprint(doc["setup"]); strings.Count(got, "--config.strict-dep-builds=false install --frozen-lockfile") != 2 || !strings.Contains(got, "--dir app ") || !strings.Contains(got, "app/.npmrc") || !strings.Contains(got, "--dir site ") {
+	if got := fmt.Sprint(doc["lint_setup"]); strings.Count(got, "--config.strict-dep-builds=false install --frozen-lockfile") != 2 || !strings.Contains(got, "--dir app ") || !strings.Contains(got, "app/.npmrc") || !strings.Contains(got, "--dir site ") {
 		t.Errorf("one install for each lockfile: %s", got)
 	}
 	set, read := repo(kv("core/Cargo.toml", pkg, "core/Cargo.lock", "\n", "core/src/lib.rs", "\n", ".gate.toml", "[[check]]\nid = \"lint-app\"\ncmd = \"true\"\nreads = [\"core\"]\n"))

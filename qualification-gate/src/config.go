@@ -85,6 +85,7 @@ type Check struct {
 	Kind        string   `json:"kind,omitempty"`
 	Reads       []string `json:"reads"`
 	TimeoutS    int      `json:"timeout_s"`
+	Lint        bool     `json:"lint,omitempty"` // Class B: a build runs it before it joins the line, and preflight never does
 	// The standard check: the gate's own rules (standard.go), run in-process over the commit.
 	Standard bool     `json:"standard,omitempty"`
 	Systems  []string `json:"systems,omitempty"` // read, then used to leave out the checks of other systems
@@ -134,6 +135,7 @@ type Config struct {
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
 	Setup        []Step      `json:"setup"`
+	LintSetup    []Step      `json:"lint_setup,omitempty"` // what the lints need installed
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
 	repo, sha    string      // where the list came from; unset for a list that was only parsed
@@ -343,7 +345,7 @@ func parseConfig(text, name string) (*Config, error) {
 	var problems []string
 	var unknown []string
 	for key := range top {
-		if !slices.Contains([]string{"checks", "workspaces", "setup", "fingerprints", "env", "ci"}, key) {
+		if !slices.Contains([]string{"checks", "workspaces", "setup", "lint_setup", "fingerprints", "env", "ci"}, key) {
 			unknown = append(unknown, key)
 		}
 	}
@@ -464,7 +466,7 @@ func parseConfig(text, name string) (*Config, error) {
 	}
 	cfg.Workspaces = keptWS
 	problems = append(problems, inputProblems(cfg.Workspaces)...)
-	cfg.Setup = steps(cfg.Setup, "setup", "", &problems)
+	cfg.Setup, cfg.LintSetup = steps(cfg.Setup, "setup", "", &problems), steps(cfg.LintSetup, "lint_setup", "", &problems)
 	if len(problems) > 0 {
 		return nil, &ConfigError{problems}
 	}

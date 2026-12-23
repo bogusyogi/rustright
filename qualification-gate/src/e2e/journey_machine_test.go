@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.17 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.18 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -519,7 +519,7 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		contains(t, "the standard", j.say(1, "standard"), "P1 tools/x/Cargo.toml", "P2 ")
 	})
 
-	j.step("a lint error stops the build before anything compiles, with no line in the step list", func(t *testing.T) {
+	j.step("a lint is no part of preflight, and stops a build before it compiles, with no line in the step list", func(t *testing.T) {
 		j.clear()
 		j.write("package.json", `{"name":"toy","private":true,"scripts":{"lint":"node lint.mjs"}}`)
 		j.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
@@ -530,17 +530,25 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.plan(planOf(nil, map[string]any{"id": "ws", "dir": "app", "kind": "node", "reads": []string{"app"}, "b": []string{j.note("built")}}))
 		lint := func(code int) string {
 			t.Helper()
-			row := checkRows(j.ask(code, "preflight", "--workspace", "ws"))["lint-root"]
-			return fmt.Sprint(row["status"], " ", row["cached"])
+			if row := checkRows(j.ask(0, "preflight", "--workspace", "ws"))["lint-root"]; row != nil {
+				t.Errorf("preflight ran a lint: %v", row)
+			}
+			said := j.say(code, "build", "--workspace", "ws")
+			for _, line := range strings.Split(said, "\n") {
+				if f := strings.Fields(line); len(f) > 1 && f[1] == "lint-root" {
+					return f[0]
+				}
+			}
+			return "none: " + said
 		}
-		if got := lint(1); got != "fail false" {
+		if got := lint(1); got != "fail" {
 			t.Errorf("the lint error: %v", got)
 		}
-		if j.ask(1, "build", "--workspace", "ws"); j.noted() != "" {
+		if j.noted() != "" {
 			t.Errorf("a build began with a lint error: %s", j.noted())
 		}
 		j.write("page.js", "// clean\n")
-		if got := lint(0) + ", " + lint(0); got != "pass false, pass true" {
+		if got := lint(0) + ", " + lint(0); got != "pass, cached" {
 			t.Errorf("the lint of clean files, twice: %v", got)
 		}
 	})

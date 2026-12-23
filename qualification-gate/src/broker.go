@@ -274,7 +274,8 @@ func copyOutputs(target string, step planStep) string {
 }
 
 // execute runs one job: one workspace of one commit, Stage 2 under the compile lane and Stage 3 outside it.
-func execute(job M, jobDir string, compiled func()) M {
+// It pauses twice: linted, then compiled. job["after"] then names the part of this build that failed, and it goes no further.
+func execute(job M, jobDir string, pause func()) M {
 	repo, sha := str(job, "repo"), str(job, "commit")
 	wsID, to := str(job, "workspace"), str(job, "to")
 	if repo == "" || sha == "" || wsID == "" || to == "" || stageIndex(to) < 1 {
@@ -370,7 +371,7 @@ func execute(job M, jobDir string, compiled func()) M {
 	if ws.OnePass {           // every step of the workspace, the tests too: Cargo must find in each what the others built
 		env["RUSTC_WORKSPACE_WRAPPER"], env["CLIPPY_ARGS"] = "clippy-driver", "-Dwarnings__CLIPPY_HACKERY__"
 	}
-	report, failed := []M{}, false
+	report, prepared, failed := []M{}, 0, false
 	prepare := func() {
 		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()),
 			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, ws.setupOwner(), cfg.workspaceContext(ws))
@@ -379,7 +380,8 @@ func execute(job M, jobDir string, compiled func()) M {
 				job["changed"] = step["edited"]
 			}
 		}
-		if report, failed = steps, !ok; failed {
+		report, prepared, failed = append(steps, report[prepared:]...), len(steps), failed || !ok
+		if !ok {
 			noteUnfinished()
 		}
 	}
@@ -410,7 +412,7 @@ func execute(job M, jobDir string, compiled func()) M {
 		prepare()
 	}
 	env = env.with("GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
-	var built, tests, packed []planStep
+	var lints, built, tests, packed []planStep
 	for _, step := range steps {
 		switch step.Class {
 		case "test":
@@ -418,11 +420,16 @@ func execute(job M, jobDir string, compiled func()) M {
 		case "package":
 			packed = append(packed, step)
 		default:
-			built = append(built, step)
+			if isLint.MatchString(step.Cmd) {
+				lints = append(lints, step)
+			} else {
+				built = append(built, step)
+			}
 		}
 	}
 	rust := ws.Kind != "node" && ws.Kind != "go" && usesCargo(repo, sha, steps)
 	var other M
+	linted := false
 	compile := func(built []planStep) {
 		compiles := false
 		for _, step := range built {
@@ -446,8 +453,8 @@ func execute(job M, jobDir string, compiled func()) M {
 				leaveLane()
 			} else if other = moved(); other != nil {
 				return
-			} else if time.Since(asked) > time.Second && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws)) {
-				prepare() // what it made was changed while this run waited
+			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws)) {
+				prepare() // what it made was changed while this run waited, or by the part linted after it
 			}
 		}
 		if why != "" {
@@ -464,21 +471,25 @@ func execute(job M, jobDir string, compiled func()) M {
 		}
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 	}
-	compile(built)
-	if other != nil {
-		return other
+	// Every part is linted before one is compiled, so one build names every lint and type error of the app (Adrian, 23 December 2026: of 50
+	// failed builds 20 had one, and agents fixed them one build at a time).
+	for _, steps := range [][]planStep{lints, built} {
+		compile(steps)
+		if other != nil {
+			return other
+		}
+		failed = failed || slices.ContainsFunc(report, stopped)
+		job["failed"], linted = failed, true
+		pause()
+		failed = failed || str(job, "after") != ""
 	}
 	rewrittenOutputs(target, built, report)
-	compiled()
-	for _, entry := range report {
-		failed = failed || stopped(entry)
-	}
 	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
 	// changed setting had 30 of 52 app test steps rebuild crates beside another build's compile (ViewRight, HeardRight, 22 December 2026).
 	testEnv := env
 	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
 		self, _ := os.Executable()
-		testEnv = env.with("GATE_LANE", "test", "RUSTC_WRAPPER", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
+		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
 	for _, entry := range report {
@@ -489,9 +500,15 @@ func execute(job M, jobDir string, compiled func()) M {
 		compile(packed)
 	}
 	failed = slices.ContainsFunc(report, stopped)
+	if after := str(job, "after"); after != "" && !failed {
+		return M{"status": "not-run", "steps": report, "reason": "not built further: " + after + " failed first"}
+	}
 	return M{"status": either(failed, "fail", either(job["changed"] != nil, "changed", "pass")), "edited": job["changed"], "steps": report, "target": target,
 		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
+
+// isLint is Class B's Rust lint, which compiles.
+var isLint = regexp.MustCompile(`\bcargo\s+clippy\b`)
 
 var namesCargo = regexp.MustCompile(`\b(?:cargo|rustc)\b`)
 
@@ -710,10 +727,14 @@ var missingSystemLibrary = regexp.MustCompile("(?m)^[ \\t]+The system library `[
 // macOS or an antivirus refused the compiler a file of the machine's build folder: macOS did so to three files in one second, and the next build wrote them.
 var refusedWrite = regexp.MustCompile(`could not write output to [^\r\n]+: (?:Operation not permitted|Permission denied|Access is denied)`)
 
+// unreachable is a setup step that could not fetch. Any other command of a setup that fails is a fault of the code it prepares: each was
+// called the machine's, and the owner of the code was told nothing was wrong with it (23 December 2026).
+var unreachable = regexp.MustCompile(`ENOTFOUND|ETIMEDOUT|ECONNRE|EAI_AGAIN|ERR_PNPM_META_FETCH_FAIL|[Cc]ould not resolve host`)
+
 // Map terminal results to Legion's pass, code-failure, refused, cancelled and infrastructure outcomes.
 func outcomeOf(result M) string {
 	switch str(result, "status") {
-	case "pass", "refused", "cancelled", "changed":
+	case "pass", "refused", "cancelled", "changed", "not-run":
 		return str(result, "status")
 	case "fail":
 		for _, step := range objs(result["steps"]) {
@@ -723,7 +744,8 @@ func outcomeOf(result M) string {
 				_, failure, _ := strings.Cut("\n"+tail, "\nerror: failed to run custom build command for `")
 				_, stderr, _ := strings.Cut(failure, "\n  --- stderr\n")
 				missing := code == 101 && step["timed_out"] != true && (missingSystemLibrary.MatchString(stderr) || refusedWrite.MatchString(tail))
-				if strings.HasPrefix(str(step, "name"), "setup:") || missing || toolMissing(int(code), tail) {
+				setup := strings.HasPrefix(str(step, "name"), "setup:") && (step["cmd"] == nil || step["reason"] != nil || step["timed_out"] == true || unreachable.MatchString(tail))
+				if setup || missing || toolMissing(int(code), tail) {
 					return "infrastructure"
 				}
 				return "code-failure"

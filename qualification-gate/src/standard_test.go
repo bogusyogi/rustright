@@ -138,7 +138,7 @@ func TestStandardRulesAreACheckRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		rkey, _ := repoKey(r.dir)
-		got, err := classARun(r.dir, sha, cfg, nil, rkey, t.TempDir(), now()+120)
+		got, err := classARun(r.dir, sha, cfg, nil, false, rkey, t.TempDir(), now()+120)
 		if err != nil {
 			t.Fatal(err)
 		}
