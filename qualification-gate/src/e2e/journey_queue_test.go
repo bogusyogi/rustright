@@ -82,8 +82,24 @@ func (r *run) passes(what string) {
 func (r *run) says(wants ...string) {
 	r.t.Helper()
 	for _, want := range wants {
-		until(r.t, "the run says "+want, func() bool { return strings.Contains(r.err(), want) })
+		r.reaches("the run says "+want, func() bool { return strings.Contains(r.err(), want) })
 	}
+}
+
+// reaches waits for what a run does before it ends. A run that has ended does it no more: the test then fails at once, with what the run said.
+func (r *run) reaches(what string, ok func() bool) {
+	r.t.Helper()
+	until(r.t, what, func() bool {
+		select {
+		case <-r.ended:
+			if !ok() {
+				r.t.Fatalf("the run ended, and this never happened: %s\n%s%s", what, r.out(), r.err())
+			}
+			return true
+		default:
+			return ok()
+		}
+	})
 }
 
 func until(t *testing.T, what string, ok func() bool) {
@@ -592,7 +608,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			for _, id := range []string{"one", "two"} {
 				step := func(what string) string { return stepCmd("step", j.ledger, label+"-"+id+what, "src.txt", "0") }
 				all = append(all, space(id, map[string]any{"kind": "cargo", "tests": []string{stepCmd("pass")}, "build": []string{step("-crate") + " && " + stepCmd("pass", "cargo")},
-					"b": []string{step("-tests") + " && " + stepCmd("hold", hold) + " && " + stepCmd("pass", "cargo test")}}))
+					"b": []string{step("-tests") + " && " + stepCmd("hold", hold) + " && " + stepCmd("pass", "cargo test --release")}}))
 			}
 			return planOf(nil, all...)
 		}
@@ -604,7 +620,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			return r
 		}
 		busy := begin("busy", holdFirst)
-		j.awaits("busy-one-tests")
+		busy.reaches("its tests are compiled", func() bool { return strings.Contains(j.noted(), "busy-one-tests") })
 		app := begin("app", noHold)
 		waiting(t, 1)
 		_ = os.Remove(holdFirst)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,6 +26,7 @@ type testExe struct {
 	Dir     string `json:"dir"`
 	Pkg     string `json:"pkg"`
 	Version string `json:"version"`
+	Kept    string `json:"kept"` // this build's own name for the file: another checkout's build takes Exe away, or puts its own there
 }
 
 // testSet is what one `cargo test --no-run` selection built.
@@ -250,6 +252,9 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
 	}
+	if err := keepFiles(filepath.Join(target, ".gate-tests", digestOf(c.selection())), exes); err != nil {
+		return "could not keep the test executables: " + err.Error()
+	}
 	set := testSet{Exes: exes, Lib: lib}
 	rc := shellCommand("rustc --print target-libdir")
 	rc.Env, rc.Dir = env.list(), cwd // under the build's environment, so the build's toolchain
@@ -298,17 +303,21 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		if filepath.IsAbs(e.Dir) {
 			dir = e.Dir
 		}
-		if !isFile(e.Exe) {
-			appendLog(logPath, "gate: the test executable "+e.Exe+" is not there: ask for the build again")
+		if !isFile(e.Kept) {
+			appendLog(logPath, "gate: the test executable "+e.Kept+" is not there: ask for the build again")
 			return 127, time.Since(started).Seconds(), false, true
 		}
-		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
+		args := append(append([]string{e.Kept}, c.filters...), c.tail...)
 		exeEnv := env.with(c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
-		exeEnv = withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir)
+		exeEnv = withPath(exeEnv, libraryVariable(), filepath.Dir(e.Kept), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir)
 		exeEnv = withPath(exeEnv, "PATH", noCargoDir())
 		left := timeoutS - time.Since(started).Seconds()
 		c2, _, out := runLogged(strings.Join(args, " "), false, dir, exeEnv, logPath, left, args...)
+		if c2 != 0 && !isFile(e.Kept) { // macOS kills a program whose file goes away as it starts, without a word (RightKit, 23 December 2026)
+			appendLog(logPath, "gate: the test executable "+e.Kept+" was taken away while it ran: ask for the build again")
+			return 127, time.Since(started).Seconds(), false, true
+		}
 		if c2 != 0 {
 			code = either(out, 124, 101)
 			if out || !c.fail {
@@ -317,6 +326,55 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		}
 	}
 	return code, time.Since(started).Seconds(), false, true
+}
+
+// keepFiles gives the test executables, and the libraries that lie beside them, a second name in this build's own folder while the compile lane is
+// held. The machine's one build folder holds a package for one checkout at a time (members.go): the next build in line took away the programs a
+// build was still testing, and could have put its own there (RightKit, 23 December 2026). The files of the build before go.
+func keepFiles(root string, exes []testExe) error {
+	before, _ := os.ReadDir(root)
+	dir := filepath.Join(root, fmt.Sprint(time.Now().UnixNano()))
+	keep := func(from, to string) error {
+		if err := os.Link(from, to); err == nil {
+			return nil
+		}
+		return copyFile(from, to) // another disk, or one without links
+	}
+	for i := range exes {
+		from := filepath.Dir(exes[i].Exe)
+		own := filepath.Join(dir, fmt.Sprint(i))
+		if err := os.MkdirAll(own, 0o755); err != nil {
+			return err
+		}
+		exes[i].Kept = filepath.Join(own, filepath.Base(exes[i].Exe))
+		if err := keep(exes[i].Exe, exes[i].Kept); err != nil {
+			return err
+		}
+		beside, _ := os.ReadDir(from)
+		for _, e := range beside {
+			if ext := filepath.Ext(e.Name()); e.Type().IsRegular() && (ext == ".dll" || ext == ".dylib" || ext == ".so") {
+				if err := keep(filepath.Join(from, e.Name()), filepath.Join(own, e.Name())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, e := range before {
+		_ = os.RemoveAll(filepath.Join(root, e.Name())) // one that still runs stays until the next build
+	}
+	return nil
+}
+
+// testExesKept says whether what this build step made for the tests is still there: a stored compile whose test programs are gone is compiled again.
+func testExesKept(target, cmd string) bool {
+	_, c, keeps := noRunCommand(cmd)
+	if !keeps {
+		return true
+	}
+	all := map[string]testSet{}
+	readJSONInto(testExesFile(target), &all)
+	set, found := all[c.selection()]
+	return found && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Kept) })
 }
 
 // libraryVariable is where the platform's loader looks for the libraries a test executable links.

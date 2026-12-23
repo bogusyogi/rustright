@@ -121,7 +121,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
 			hit := passed && (setupOK || !runner) // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
 			if class != "test" && runner {        // tests reuse their verdict after compiler capacity is released
-				hit = hit && str(lastBuilt, stepName(class, n)) == k
+				hit = hit && str(lastBuilt, stepName(class, n)) == k && testExesKept(outputsDir(rkey, ws.ID), step.Cmd)
 			}
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
 			// a test's deleted or altered output was answered as stored).

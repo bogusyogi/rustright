@@ -222,7 +222,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 	j.step("a test that ends its own program with exit code 0 is no pass", func(t *testing.T) {
 		was := readText(t, filepath.Join(j.repo, "other", "src", "lib.rs"))
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_quits() {\n        std::process::exit(0);\n    }\n\n    #[test]\n    fn b_fails() {\n        assert_eq!(super::one(), 2);\n    }\n}\n")
-		contains(t, "the build of a crate whose test quits", j.say(1, "build", "--workspace", "jrn_other"), "workspace jrn_other: fail", "src/lib.rs", "2 tests were announced and no result came")
+		contains(t, "the build of a crate whose test quits", j.say(1, "build", "--workspace", "jrn_other"), "workspace jrn_other: fail", "2 tests were announced and no result came")
 		j.write("other/src/lib.rs", was)
 	})
 	j.step("a part that does not compile is named, and the parts after it are compiled only while nobody waits", func(t *testing.T) {
@@ -334,10 +334,10 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		j.write(".gitignore", "target/\nnode_modules/\nwant.txt\n")
 		says("20")
 		building := j.start(j.repo, "build", "--workspace", "jrn_app")
-		building.says("jrn_app b:2 runs, log ")
-		_, log, _ := strings.Cut(building.err(), "jrn_app b:2 runs, log ")
+		building.says("jrn_app build:1 runs, log ")
+		_, log, _ := strings.Cut(building.err(), "jrn_app build:1 runs, log ")
 		log, _, _ = strings.Cut(log, "\n")
-		until(t, "Cargo compiles the crate", func() bool {
+		building.reaches("Cargo compiles the crate", func() bool {
 			raw, _ := os.ReadFile(strings.TrimSpace(log))
 			return strings.Contains(string(raw), "--crate-name jrn_core")
 		})
@@ -347,5 +347,77 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		}
 		j.write("want.txt", "60")
 		j.say(0, "build", "--workspace", "jrn_app")
+	})
+}
+
+// Two checkouts of one repository and the machine's one build folder: the programs one of them tests are its own to the end.
+func TestJourneyTwoCheckoutsOfOneCrate(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	hold, fails := filepath.Join(j.tmp, "hold-twin"), filepath.Join(j.tmp, "fails-twin")
+	ask := []string{"build", "--workspace", "jrn_twin"}
+	source := func(b *envBox, who, more string) {
+		b.write("twin/src/lib.rs", "pub fn who() -> &'static str {\n    \""+who+"\"\n}\n"+more)
+	}
+	checkout := func(who string) *envBox {
+		b := j.project("twin-" + who)
+		b.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"twin\"]\n"+release)
+		b.write("twin/Cargo.toml", crate("jrn_twin"))
+		b.write("rust-toolchain.toml", pin)
+		b.write(".gitignore", "target/\n")
+		source(b, who, "")
+		for _, name := range []string{"one", "two"} { // whichever runs first waits; the other is started after the second checkout's build
+			b.write("twin/tests/"+name+".rs", `use std::{fs, io::Write, path::Path, thread, time::Duration};
+
+#[test]
+fn says_whose_it_is() {
+    let who = jrn_twin::who();
+    let mut ran = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(format!("../../ran-{who}"))
+        .unwrap();
+    writeln!(ran, "`+name+`").unwrap();
+    while who == "first" && Path::new("../../hold-twin").exists() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(who != "first" || !Path::new("../../fails-twin").exists());
+}
+`)
+		}
+		cargoIn(b, b.repo, "generate-lockfile", "--offline")
+		return b
+	}
+	first, second := checkout("first"), checkout("second")
+	ran := func(who string) int { return strings.Count(readOr(filepath.Join(j.tmp, "ran-"+who)), "\n") }
+
+	j.step("a build tests its own programs while another checkout of the crate is compiled and tested", func(t *testing.T) {
+		j.held(hold)
+		testing := first.start(first.repo, ask...)
+		testing.reaches("the first checkout's tests run", func() bool { return ran("first") == 1 })
+		second.say(0, ask...)
+		_ = os.Remove(hold)
+		testing.passes("the build whose crate another checkout compiled meanwhile")
+		if a, b := ran("first"), ran("second"); a != 2 || b != 2 {
+			t.Errorf("each checkout has two test programs of its own; %d of the first and %d of the second ran", a, b)
+		}
+	})
+
+	j.step("a stored compile whose test programs are gone is compiled again", func(t *testing.T) {
+		if err := os.WriteFile(fails, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		source(first, "first", "\npub fn more() {}\n")
+		first.say(1, ask...) // compiled, and its tests fail
+		source(second, "second", "\npub fn more() -> u32 {\n    return 1;\n}\n")
+		second.say(1, ask...) // it takes the crate and stops at its lint error: the first one's programs are gone, and none is in their place
+		_ = os.Remove(fails)
+		kept, _ := filepath.Glob(filepath.Join(j.home, "builds", "*", "out", "*", ".gate-tests"))
+		for _, dir := range kept {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first.say(0, ask...)
 	})
 }

@@ -543,7 +543,8 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		_ = os.Remove(hold) // only now can the other build end
 		tool.passes("the Go build beside another of its repository")
 		other.passes("the build beside a Go build")
-		j.say(0, "stored", "--workspace", "tool", "--workspace", "slow")
+		j.say(0, "stored", "--workspace", "tool")
+		j.say(0, "stored", "--workspace", "slow")
 	})
 
 	j.step("a failing Go test is named, for the caller and in the run", func(t *testing.T) {

@@ -179,7 +179,8 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		code = c.ProcessState.ExitCode()
 	}
 	if code < 0 {
-		code = 1 // ended by a signal
+		code = 1
+		fmt.Fprintf(out, "\ngate: the program did not end by itself: %v\n", c.ProcessState) // killed: its own output says nothing of that
 	}
 	return code, since(), false
 }

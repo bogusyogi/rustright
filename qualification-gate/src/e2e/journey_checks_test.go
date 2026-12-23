@@ -415,7 +415,8 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 			t.Fatalf("want the caller and six steps: %v", said)
 		}
 		for _, step := range said[1:] {
-			if step["value"] != said[0]["value"] {
+			// the tests' own priority is measured in the queue journey: this suite is itself run as a test
+			if step["where"] != "tests" && step["value"] != said[0]["value"] {
 				t.Errorf("%v runs at priority %v, its caller at %v", step["where"], step["value"], said[0]["value"])
 			}
 		}
