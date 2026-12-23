@@ -213,6 +213,32 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 		}
 	})
 
+	j.step("tests of two workspaces run side by side only where the repository says so", func(t *testing.T) {
+		for _, key := range []string{"", "parallel_tests = true\n"} {
+			j.clear()
+			j.write("src.txt", "beside: "+key) // else the second round's tests are stored passes
+			var spaces []map[string]any
+			for _, id := range []string{"a", "b"} {
+				test := j.note(id+"-start") + " && " + stepCmd("sleep", "3") + " && " + j.note(id+"-end")
+				spaces = append(spaces, map[string]any{"id": id, "dir": ".", "kind": "cargo", "reads": []string{"src.txt"},
+					"b": []string{stepCmd("pass")}, "tests": []string{test}})
+			}
+			j.plan(planOf(nil, spaces...))
+			j.write(".gate.toml", key+readText(t, filepath.Join(j.repo, ".gate.toml")))
+			j.commit("two workspaces with tests")
+			_ = os.WriteFile(j.ledger, nil, 0o644)
+			said := j.say(0, "build", "--workspace", "a", "--workspace", "b")
+			ran := strings.Split(j.noted(), ",")
+			together := key != "" && runtime.NumCPU() >= 3 // below three cores the gate has one job
+			if len(ran) != 4 || strings.HasSuffix(ran[1], "-start") != together {
+				t.Errorf("with %q the tests ran as %v", key, ran)
+			}
+			if a, b := strings.Index(said, "workspace a: pass"), strings.Index(said, "workspace b: pass"); a < 0 || b < a {
+				t.Errorf("the answers are not in the order named:\n%s", said)
+			}
+		}
+	})
+
 	j.step("no command waits for somebody to type", func(t *testing.T) {
 		j.clear()
 		reader := either(runtime.GOOS == "windows", "sort", "cat") // ends only at the end of its input

@@ -11,6 +11,7 @@ import (
 type gateConfig struct {
 	env, fingerprints, exclude []string
 	includeGo, docTests        bool // docTests: each library crate's doc tests run with its compile (cargo test --doc)
+	parallelTests              bool // workspaces' tests run side by side: only where no two share a port or app data
 	ci                         *outCI
 	checks                     []outCheck
 	setup                      []any
@@ -151,7 +152,7 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		return nil, err
 	}
 	r := &reader{}
-	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "doc_tests", "ci", "check", "workspace", "setup")
+	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "doc_tests", "parallel_tests", "ci", "check", "workspace", "setup")
 	cfg.env, cfg.fingerprints, cfg.exclude = r.list(top["env"], "'env'"), r.list(top["fingerprints"], "'fingerprints'"), r.list(top["exclude"], "'exclude'")
 	for _, name := range cfg.env {
 		if forbidden.MatchString(name) {
@@ -159,6 +160,7 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		}
 	}
 	cfg.docTests = r.flag(top["doc_tests"], "'doc_tests'")
+	cfg.parallelTests = r.flag(top["parallel_tests"], "'parallel_tests'")
 	if top["include_go"] != nil {
 		cfg.includeGo = r.flag(top["include_go"], "'include_go'")
 	}

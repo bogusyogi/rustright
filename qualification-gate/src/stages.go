@@ -433,11 +433,41 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	leaveLane()
-	for i, ws := range selected {
-		part := parts[i]
-		part.job["after"], part.job["deadline"] = after, deadline
+	finish := func(part *part) {
 		for ok := true; part.done == nil && ok; {
 			part.done, ok = part.next()
+		}
+	}
+	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
+	// so, neighbours with only tests left run side by side. One that builds here (node, go, a package) runs alone, after those before it.
+	ran := make([]chan struct{}, len(selected))
+	beside := func(i int) bool {
+		return r.cfg.Parallel && to == "build" && selected[i].Kind != "node" && selected[i].Kind != "go" && parts[i].done == nil
+	}
+	for i, ws := range selected {
+		if ran[i] == nil && beside(i) {
+			noCargoDir() // made once first: a test could run a half-written stand-in
+			queue := make(chan int, len(selected))
+			for j := i; j < len(selected) && beside(j); j++ {
+				parts[j].job["after"], parts[j].job["deadline"], ran[j] = after, deadline, make(chan struct{})
+				queue <- j
+			}
+			close(queue)
+			for range min(budgetNow(), len(queue)) {
+				go func() {
+					for j := range queue {
+						finish(&parts[j])
+						close(ran[j])
+					}
+				}()
+			}
+		}
+		part := &parts[i]
+		if ran[i] != nil {
+			<-ran[i] // answered for and printed in the order they were named
+		} else {
+			part.job["after"], part.job["deadline"] = after, deadline
+			finish(part)
 		}
 		leaveLane()
 		deadline, _ = num(part.job, "deadline")

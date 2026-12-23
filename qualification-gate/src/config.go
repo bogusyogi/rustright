@@ -144,13 +144,15 @@ type Config struct {
 	LintSetup    []Step      `json:"lint_setup,omitempty"` // what the lints need installed
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
-	repo, sha    string      // where the list came from; unset for a list that was only parsed
-	ctxMu        sync.Mutex
-	ctxFor       map[string]Context
-	probeOnly    bool              // preflight probes required tools but never installs workload toolchains
-	deadline     float64           // this request's original time limit also bounds installation and its lock wait
-	ctxErr       map[string]error  // a folder whose context could not be made: the request stops (checkContext)
-	said         map[string]string // what each tool answered in this request, by command, folder and environment
+	// Parallel: this repository's tests may run beside those of its other workspaces.
+	Parallel  bool   `json:"parallel_tests,omitempty"`
+	repo, sha string // where the list came from; unset for a list that was only parsed
+	ctxMu     sync.Mutex
+	ctxFor    map[string]Context
+	probeOnly bool              // preflight probes required tools but never installs workload toolchains
+	deadline  float64           // this request's original time limit also bounds installation and its lock wait
+	ctxErr    map[string]error  // a folder whose context could not be made: the request stops (checkContext)
+	said      map[string]string // what each tool answered in this request, by command, folder and environment
 }
 
 // CI names the committed workflow and ref used by ci and remote.
@@ -351,7 +353,7 @@ func parseConfig(text, name string) (*Config, error) {
 	var problems []string
 	var unknown []string
 	for key := range top {
-		if !slices.Contains([]string{"checks", "workspaces", "setup", "lint_setup", "fingerprints", "env", "ci"}, key) {
+		if !slices.Contains([]string{"checks", "workspaces", "setup", "lint_setup", "fingerprints", "env", "ci", "parallel_tests"}, key) {
 			unknown = append(unknown, key)
 		}
 	}
