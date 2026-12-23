@@ -272,8 +272,8 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	if main := mainFolder(run.repo); main != "" {
-		return refused(a, buildsInOnePlace(run.repo, main))
+	if err := notBuiltHere(run.repo); err != nil {
+		return refused(a, err)
 	}
 	if why := needsCommit(run.repo, run.sha, "a package"); why != "" && a.one("to", "build") == "package" {
 		return refused(a, refusal{why})
@@ -858,8 +858,8 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	if main := mainFolder(run.repo); main != "" && route == "ci" {
-		return refused(a, buildsInOnePlace(run.repo, main))
+	if err := notBuiltHere(run.repo); err != nil && route == "ci" {
+		return refused(a, err)
 	}
 	holdFolder(route, run.repo, run.sha)
 	defer func() { held.leave() }()

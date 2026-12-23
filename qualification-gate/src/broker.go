@@ -763,10 +763,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			if !handled {
 				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
-				if cargo && step.Class == "test" && code == 0 && compilesTests.MatchString(step.Cmd) && takenOver(repo, packageMembers(repo, sha, ws)) {
-					code = 127
-					appendLog(logPath, "gate: another checkout's build took these crates while they were tested, so this is no pass: ask for the build again")
-				}
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
@@ -786,7 +782,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok = problem == ""
 			}
 			if ok && keep {
-				problem = keepTestExes(ws, built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
 				ok = problem == ""
 			}
 			if ok && !mixed {

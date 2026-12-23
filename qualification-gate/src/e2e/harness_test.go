@@ -112,8 +112,8 @@ func TestMain(m *testing.M) {
 		testStepBin = filepath.Join(shared, "teststep"+exeExt)
 	} else {
 		wd, _ := os.Getwd()
-		build(gateBin, srcDir)
-		build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9")
+		build(gateBin, srcDir, "-ldflags", "-X main.reposRoot=any")
+		build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9 -X main.reposRoot=any")
 		build(testStepBin, wd)
 	}
 

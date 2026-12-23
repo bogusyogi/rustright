@@ -718,3 +718,59 @@ func asked(t *testing.T, home, dir string) string {
 	t.Fatalf("no build is recorded for %s in %v", dir, records)
 	return ""
 }
+
+// A repository is built in one folder: the one of its own name in the workspace (Adrian, 24 December 2026).
+func TestJourneyOneFolderToBuildIn(t *testing.T) {
+	j := newJourney(t)
+	version, root := goToolchain(t), filepath.Join(j.tmp, "workspace")
+	bin := filepath.Join(j.tmp, "gate-rooted"+exeExt)
+	c := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.reposRoot="+root, "-o", bin, ".")
+	c.Dir, c.Env = "..", append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	if raw, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("a gate with a workspace of its own: %v\n%s", err, raw)
+	}
+	j.bin = bin
+	copyOf := func(dir, origin string) *envBox { // each is a repository of its own, as a clone is
+		b := j.project(dir)
+		b.write("main.go", "package main\n\nfunc main() {}\n")
+		b.write("go.mod", "module tool\n\ngo 1.21\n")
+		standardStub(b.write)
+		b.plan(planOf(nil, map[string]any{"id": "tool", "dir": ".", "kind": "go", "toolchain": version, "reads": []string{"main.go", "go.mod"}, "build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}}))
+		b.commit("a tool")
+		if origin != "" {
+			b.git("remote", "add", "origin", origin)
+		}
+		return b
+	}
+	const origin = "https://github.com/someone/Tool.git"
+	ask := []string{"build", "--workspace", "tool"}
+
+	j.step("the folder of its own name is built, and so is the workspace itself", func(t *testing.T) {
+		copyOf("workspace", "git@github.com:someone/everything.git").say(0, ask...)
+		copyOf("workspace/tool", origin).say(0, ask...)
+	})
+	j.step("a clone elsewhere, a second one beside the first and one with no origin are refused by name, and may still be checked", func(t *testing.T) {
+		for dir, from := range map[string]string{"scratch/tool": origin, "workspace/tool-release-standard": origin, "workspace/deeper/tool": origin, "workspace/unnamed": ""} {
+			b := copyOf(dir, from)
+			for _, verb := range []string{"build", "ci"} {
+				contains(t, verb+" in "+dir, b.say(2, verb, "--workspace", "tool"), "not-the-main-folder", filepath.Base(dir))
+			}
+			b.say(0, "preflight", "--workspace", "tool")
+		}
+	})
+	j.step("no link and no variable leads round it", func(t *testing.T) {
+		clone := copyOf("scratch/linked", "https://github.com/someone/linked.git")
+		link := filepath.Join(root, "linked")
+		if runtime.GOOS == "windows" {
+			if raw, err := exec.Command("cmd", "/c", "mklink", "/J", link, clone.repo).CombinedOutput(); err != nil {
+				t.Fatalf("mklink: %v %s", err, raw)
+			}
+		} else if err := os.Symlink(clone.repo, link); err != nil {
+			t.Fatal(err)
+		}
+		clone.env["GATE_REPOS_ROOT"] = filepath.Dir(clone.repo)
+		if code, _, said := clone.gateIn(link, ask...); code != 2 || !strings.Contains(said, "not-the-main-folder") {
+			t.Errorf("a build through a link into the workspace: %d %s", code, said)
+		}
+	})
+}

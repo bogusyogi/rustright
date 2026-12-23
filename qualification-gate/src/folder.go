@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -36,6 +37,41 @@ func mainFolder(root string) string {
 	}
 	line, _, _ := strings.Cut(first, "\n")
 	return filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
+}
+
+// reposRoot is set in the tests' own programs as they are compiled: the folder their projects lie in, or "any". No variable, flag or setting names it.
+var reposRoot string
+
+// notBuiltHere is why nothing is built in this folder, or nil. A repository has one: the folder of its own name directly under the workspace, or the workspace
+// itself (Adrian, 24 December 2026: "who authorized anyone to build from scratch or anywher other than the main repo's dir"). No clone, scratch
+// folder or worktree. A machine without that folder, such as a runner (whose disk may be D: too), has no such limit.
+func notBuiltHere(root string) error {
+	if main := mainFolder(root); main != "" {
+		return buildsInOnePlace(root, main)
+	}
+	home := either(reposRoot != "", reposRoot, map[string]string{"darwin": "/Volumes/D/claude", "windows": `D:\Claude`}[runtime.GOOS])
+	workspace, err := os.Stat(home)
+	if home == "any" || err != nil && reposRoot == "" {
+		return nil
+	}
+	here := realPath(root)
+	is := func(dir string) bool {
+		at, statErr := os.Stat(dir)
+		return err == nil && statErr == nil && os.SameFile(at, workspace)
+	}
+	if is(here) {
+		return nil
+	}
+	origin, _ := gitLine(root, "remote", "get-url", "origin")
+	name := strings.TrimSuffix(strings.TrimRight(strings.ReplaceAll(origin, "\\", "/"), "/"), ".git")
+	name = name[strings.LastIndexAny(name, "/:")+1:]
+	if name == "" {
+		return refusal{fmt.Sprintf("not-the-main-folder: %s has no origin, so Gate cannot tell whose folder it is. A repository is built only in %s, in the folder of its own name", here, home)}
+	}
+	if is(filepath.Dir(here)) && strings.EqualFold(filepath.Base(here), name) {
+		return nil
+	}
+	return refusal{fmt.Sprintf("not-the-main-folder: %s is another copy of %s, and a repository is built only in its own folder, %s. Bring the branch there and build it there. gate preflight runs here", here, name, filepath.Join(home, strings.ToLower(name)))}
 }
 
 func setupMarks(rkey, root, owner string) string {
