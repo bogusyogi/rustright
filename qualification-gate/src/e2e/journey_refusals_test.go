@@ -71,9 +71,12 @@ func TestJourneyRefusals(t *testing.T) {
 	// workspaces were asked for, so RightKit's ran every rule for a build of one Go workspace (23 December 2026).
 	j.step("a named check of the whole repository is told which workspaces were asked for", func(t *testing.T) {
 		j.clear()
-		j.plan(planOf(nil, space("alpha", map[string]any{"build": []string{j.note("alpha-built")}}), space("beta", map[string]any{"build": []string{j.note("beta-built")}}),
-			space("gamma", map[string]any{"build": []string{j.note("gamma-built")}})))
-		j.write(".gate.toml", readText(t, filepath.Join(j.repo, ".gate.toml"))+"\n[[check]]\nid = \"whole\"\ncmd = '"+stepCmd("envdump", j.ledger, "check", "GATE_WORKSPACES")+"'\nreads = [\"src.txt\"]\nnamed = true\n")
+		planned := func(beta string) {
+			j.plan(planOf(nil, space("alpha", map[string]any{"build": []string{j.note("alpha-built")}}), space("beta", map[string]any{"build": []string{beta}}),
+				space("gamma", map[string]any{"build": []string{j.note("gamma-built")}})))
+			j.write(".gate.toml", readText(t, filepath.Join(j.repo, ".gate.toml"))+"\n[[check]]\nid = \"whole\"\ncmd = '"+stepCmd("envdump", j.ledger, "check", "GATE_WORKSPACES")+"'\nreads = [\"src.txt\"]\nnamed = true\n")
+		}
+		planned(j.note("beta-built"))
 		j.write("src.txt", "x\n")
 		told := func(args ...string) (int, any) {
 			j.ask(0, append([]string{"preflight"}, args...)...)
@@ -103,6 +106,24 @@ func TestJourneyRefusals(t *testing.T) {
 		if j.say(0, "build", "--workspace", "beta"); !strings.HasSuffix(j.noted(), "alpha-built,beta-built") {
 			t.Errorf("one built after the other: %q", j.noted())
 		}
+		// RightKit, 23 December 2026: rightkit-logs was built in a group of 7, and "gate stored --workspace rightkit-logs" knew no preflight of it: no crate could be published.
+		j.write("src.txt", "a group\n")
+		j.say(0, "build", "--workspace", "alpha", "--workspace", "beta")
+		for id, want := range map[string]string{"alpha": "pass", "beta": "pass", "gamma": "none"} {
+			if _, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); doc["class_a"] != want {
+				t.Errorf("stored --workspace %s after a build of alpha and beta: class_a %v, want %s", id, doc["class_a"], want)
+			}
+		}
+		// What failed in the group, and what was never in it, is still no pass.
+		planned(stepCmd("fail"))
+		j.write("src.txt", "a group with a fault\n")
+		j.say(1, "build", "--workspace", "alpha", "--workspace", "beta")
+		for _, id := range []string{"beta", "gamma"} {
+			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); code == 0 {
+				t.Errorf("stored --workspace %s is a pass, and it failed or was not in the group: %v", id, doc)
+			}
+		}
+		planned(j.note("beta-built"))
 		j.write(".gate.toml", strings.Replace(readText(t, filepath.Join(j.repo, ".gate.toml")), "id = \"whole\"\ncmd = '", "id = \"whole\"\ncmd = '"+stepCmd("fail")+" && ", 1))
 		contains(t, "a build whose named check fails", j.say(1, "build", "--workspace", "alpha", "--workspace", "beta"), "whole")
 		j.clear()
