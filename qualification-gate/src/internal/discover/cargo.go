@@ -195,6 +195,10 @@ var lintConfigs = []struct{ dep, cmd, files string }{
 	{"eslint", "pnpm exec eslint .", "eslint.config.js eslint.config.mjs eslint.config.cjs eslint.config.ts .eslintrc.js .eslintrc.cjs .eslintrc.json"},
 }
 
+// lintInstall is an install that a dependency whose install script the app has not decided on does not stop: no lint or type check needs
+// the script. It stopped RightKit's and ViewRight's whole preflight (23 December 2026). What the app allows still runs.
+const lintInstall = "--config.strict-dep-builds=false install --frozen-lockfile"
+
 // lintChecks runs every lint and TypeScript type check (the `typecheck` script, else tsc beside a tsconfig.json) the repository has, in Stage 1: each package.json's `lint` script, else the linter whose settings lie
 // beside it, and RightKit's shared rules (rightkit-lint.json) through the first package that has them. Each app had to list its own
 // lint in .gate.toml, some did not, and a lint error cost them a full compile (Adrian, 22 December 2026: "lint should be in
@@ -249,7 +253,7 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 					reads = append(reads, path.Join(at, more))
 				}
 			}
-			installs = append(installs, outStep{Cmd: "pnpm " + either(at == ".", "", "--dir "+at+" ") + "install --frozen-lockfile", Reads: reads})
+			installs = append(installs, outStep{Cmd: "pnpm " + either(at == ".", "", "--dir "+at+" ") + lintInstall, Reads: reads})
 		}
 	}
 	return checks, installs

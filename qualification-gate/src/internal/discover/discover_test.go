@@ -867,7 +867,7 @@ func TestEveryLintIsFoundWithoutAStepList(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the lints found:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got := fmt.Sprint(doc["setup"]); strings.Count(got, "install --frozen-lockfile") != 2 || !strings.Contains(got, "--dir app ") || !strings.Contains(got, "app/.npmrc") || !strings.Contains(got, "--dir site ") {
+	if got := fmt.Sprint(doc["setup"]); strings.Count(got, "--config.strict-dep-builds=false install --frozen-lockfile") != 2 || !strings.Contains(got, "--dir app ") || !strings.Contains(got, "app/.npmrc") || !strings.Contains(got, "--dir site ") {
 		t.Errorf("one install for each lockfile: %s", got)
 	}
 	set, read := repo(kv("core/Cargo.toml", pkg, "core/Cargo.lock", "\n", "core/src/lib.rs", "\n", ".gate.toml", "[[check]]\nid = \"lint-app\"\ncmd = \"true\"\nreads = [\"core\"]\n"))
