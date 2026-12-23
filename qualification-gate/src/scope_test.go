@@ -247,7 +247,8 @@ func TestScopeSize(t *testing.T) {
 	// Adrian, 23 December 2026: crates' tests ran one after another; a repository can have them run side by side (10304).
 	// 23 December 2026: after a failed part a build goes on while nobody waits for the lane, and says which of the two happened (10323).
 	// 23 December 2026: a build that ends at its lint errors says so and names the crates that have them (10329).
-	const limit = 10329
+	// Adrian, 16 October 2026: a build says how long its workspaces took before, from the runs on record (10357).
+	const limit = 10357
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

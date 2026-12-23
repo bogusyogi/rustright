@@ -380,6 +380,15 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 		return M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "worked_seconds": now() - began - waited, "in_line_seconds": waited}
 	}, tellAdrian)()
+	asked := make([]string, len(selected))
+	for i, ws := range selected {
+		asked[i] = ws.ID
+	}
+	slices.Sort(asked)
+	expect, of := forecast(r.repo, strings.Join(asked, " "))
+	if say && of > 0 {
+		eprint(fmt.Sprintf("expect about %.0f s of work: the middle of the last %d passing builds of these workspaces on this machine", expect, of))
+	}
 	lints, ok := r.lint(deadline, say)
 	if !ok && r.tries < 3 && folderProblem(r.repo, r.sha) != "" {
 		return exitUsage, nil
@@ -535,7 +544,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	took, waited := now()-began, deadline-began-stepTimeoutS
 	if say {
-		fmt.Printf("took %.0f s, %.0f s of it in line\n", took, waited)
+		fmt.Printf("took %.0f s, %.0f s of it in line%s\n", took, waited, either(of > 0, fmt.Sprintf(" (about %.0f s of work was expected)", expect), ""))
 	}
 	if status == "changed" {
 		eprint("built, but files changed while it worked: " + someOf(changed) + ". What it made can be used and is in " + outputsDir(r.rkey, selected[0].ID) +
@@ -552,7 +561,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
-		"crates_built": built, "crates_reused": reused}
+		"crates_built": built, "crates_reused": reused, "workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect)}
 	record, _ := json.Marshal(row)
 	appendLine(p("logs", "builds.jsonl"), string(record))
 	if machine != "" {
@@ -625,6 +634,25 @@ func tellFlags(every time.Duration, row func() M, tell func(string)) func() {
 		}
 	}()
 	return func() { close(stop); <-done }
+}
+
+// forecast is how long these workspaces of this repository took to build here: the middle of their last five passing builds, and how many it
+// had. Adrian, 16 October 2026: "We should be able to properly estimate how long a build will take, capture and refine constantly".
+func forecast(repo, asked string) (float64, int) {
+	var took []float64
+	raw, _ := os.ReadFile(p("logs", "builds.jsonl"))
+	for _, line := range splitLines(string(raw)) {
+		row := M{}
+		if _ = json.Unmarshal([]byte(line), &row); str(row, "repo") == repo && str(row, "workspaces") == asked && str(row, "status") == "pass" {
+			worked, _ := num(row, "worked_seconds")
+			took = append(took, worked)
+		}
+	}
+	if took = took[max(0, len(took)-5):]; len(took) == 0 {
+		return 0, 0
+	}
+	slices.Sort(took)
+	return took[len(took)/2], len(took)
 }
 
 // tellAdrian puts a flag in this build's output, in logs/flags.log, on the Mac on the screen and in Pulse's watchdog chat.

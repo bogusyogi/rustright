@@ -415,6 +415,27 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		if n := strings.Count(flagged, "FLAG"); n != 3 {
 			t.Errorf("%d flags, want 3: %s", n, flagged)
 		}
+		// Adrian, 16 October 2026: a build's time is estimated from the measured runs before it, and each run refines it.
+		e := others["E"]
+		last := func() map[string]any {
+			var row map[string]any
+			lines := strings.Split(strings.TrimSpace(readText(t, log)), "\n")
+			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &row)
+			return row
+		}
+		e.write("src.txt", "never built with a record\n")
+		if said := e.say(0, both...); strings.Contains(said, "was expected") {
+			t.Errorf("a build with no earlier run was given an estimate:\n%s", said)
+		}
+		first := last()
+		for _, worked := range []int{40, 500, 60} {
+			row, _ := json.Marshal(map[string]any{"at": now, "repo": first["repo"], "workspaces": first["workspaces"], "status": "pass", "worked_seconds": worked})
+			_ = os.WriteFile(log, []byte(readText(t, log)+string(row)+"\n"), 0o644)
+		}
+		e.write("src.txt", "built with four runs on record\n")
+		if said := e.say(0, both...); first["workspaces"] != "more ws" || !strings.Contains(said, "(about 60 s of work was expected)") || last()["forecast_seconds"] != 60.0 {
+			t.Errorf("the estimate is the middle of the runs on record (%v, %v):\n%s", first["workspaces"], last()["forecast_seconds"], said)
+		}
 	})
 
 	j.step("a build that is cancelled or killed gives its place to the next", func(t *testing.T) {
