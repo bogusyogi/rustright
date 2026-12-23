@@ -244,7 +244,8 @@ func TestScopeSize(t *testing.T) {
 	// repository counts as waiting, and a build's row holds what the shared build folder gave it (10235).
 	// A web package's lint and type checks are asked only of a workspace that reads that package (OD-31, 10250).
 	// 23 December 2026, the owner's rule on flags: each flag also goes to Pulse's watchdog chat, on every system (10269).
-	const limit = 10269
+	// Adrian, 23 December 2026: crates' tests ran one after another; a repository can have them run side by side (10304).
+	const limit = 10304
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

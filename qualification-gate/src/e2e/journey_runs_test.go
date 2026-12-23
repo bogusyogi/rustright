@@ -217,11 +217,12 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 		for _, key := range []string{"", "parallel_tests = true\n"} {
 			j.clear()
 			j.write("src.txt", "beside: "+key) // else the second round's tests are stored passes
+			standardStub(j.write)              // a Cargo workspace needs its manifest; the steps are the test's own
 			var spaces []map[string]any
 			for _, id := range []string{"a", "b"} {
 				test := j.note(id+"-start") + " && " + stepCmd("sleep", "3") + " && " + j.note(id+"-end")
 				spaces = append(spaces, map[string]any{"id": id, "dir": ".", "kind": "cargo", "reads": []string{"src.txt"},
-					"b": []string{stepCmd("pass")}, "tests": []string{test}})
+					"b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}, "tests": []string{test}})
 			}
 			j.plan(planOf(nil, spaces...))
 			j.write(".gate.toml", key+readText(t, filepath.Join(j.repo, ".gate.toml")))
