@@ -254,7 +254,8 @@ func TestScopeSize(t *testing.T) {
 	// 23 December 2026: the standard's rule on Cargo.lock is asked only of a build that names a Cargo workspace (10416).
 	// 23 December 2026: a request whose time ran out says so, with what finished and what did not (10432).
 	// 23 December 2026: gate stored finds the preflight of a workspace that was built in a group (10438).
-	const limit = 10438
+	// 23 December 2026: gate stored says its whole answer in one word (10439).
+	const limit = 10439
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -506,6 +506,7 @@ func cmdStored(args []string) int {
 		return exitUsage
 	}
 	out["workspaces"] = spaces
+	out["status"] = either(code == exitOK, "pass", "not-stored") // the whole answer: class_a is the checks alone, and a crate that failed can have it
 	printJSON(out)
 	return code
 }

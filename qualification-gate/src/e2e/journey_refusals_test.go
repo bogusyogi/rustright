@@ -113,13 +113,16 @@ func TestJourneyRefusals(t *testing.T) {
 			if _, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); doc["class_a"] != want {
 				t.Errorf("stored --workspace %s after a build of alpha and beta: class_a %v, want %s", id, doc["class_a"], want)
 			}
+			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); (code == 0) != (doc["status"] == "pass") || (code == 0) != (want == "pass") {
+				t.Errorf("stored --workspace %s: exit %d and status %v, want %s", id, code, doc["status"], want)
+			}
 		}
 		// What failed in the group, and what was never in it, is still no pass.
 		planned(stepCmd("fail"))
 		j.write("src.txt", "a group with a fault\n")
 		j.say(1, "build", "--workspace", "alpha", "--workspace", "beta")
 		for _, id := range []string{"beta", "gamma"} {
-			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); code == 0 {
+			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build", "--workspace", id); code == 0 || doc["status"] != "not-stored" {
 				t.Errorf("stored --workspace %s is a pass, and it failed or was not in the group: %v", id, doc)
 			}
 		}
