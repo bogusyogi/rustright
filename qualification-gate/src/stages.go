@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"iter"
@@ -580,13 +581,31 @@ func tellFlags(every time.Duration, row func() M, tell func(string)) func() {
 	return func() { close(stop); <-done }
 }
 
-// tellAdrian puts a flag in this build's output, in logs/flags.log and, on the Mac, on the screen.
+// tellAdrian puts a flag in this build's output, in logs/flags.log, on the Mac on the screen and in Pulse's watchdog chat.
 func tellAdrian(flag string) {
 	eprint("FLAG " + flag + ". Report this to Adrian now.")
 	logLine("flags", flag)
 	if runtime.GOOS == "darwin" {
 		_ = exec.Command("osascript", "-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"Gate\"", "-e", "end run", flag).Run()
 	}
+	tellPulse(flag)
+}
+
+// tellPulse sends a flag to Adrian's watchdog chat on every system, since 23 December 2026. Best effort: 5 seconds at most, errors ignored.
+func tellPulse(flag string) {
+	helper := either(runtime.GOOS == "windows", filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Pulse", "Helpers", "pulse.exe"), "/Applications/Pulse.app/Contents/Helpers/pulse")
+	// the e2e tests' stand-in comes first on PATH, as osascript does
+	if found, err := exec.LookPath("pulse"); err == nil {
+		helper = found
+	}
+	if _, err := os.Stat(helper); err != nil || onGitHub() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, helper, "chat", "send", "watchdog", "--stdin")
+	cmd.Stdin = strings.NewReader(flag)
+	_ = cmd.Run()
 }
 
 // keepEarlier puts into this run's records the workspaces that an earlier build of the same commit made and this one did not name. Each

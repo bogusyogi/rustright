@@ -378,6 +378,9 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		if notices := readOr(j.ledger + ".notices"); runtime.GOOS == "darwin" && !strings.Contains(notices, "a fault of the machine") {
 			t.Errorf("the notices did not go to the tests' stand-in: %q", notices)
 		}
+		if chat := readOr(j.ledger + ".chat"); !strings.Contains(chat, "watchdog") || !strings.Contains(chat, "a fault of the machine") {
+			t.Errorf("the flags did not go to the watchdog stand-in: %q", chat)
+		}
 	})
 
 	j.step("generated code and a command line of 32767 characters", func(t *testing.T) {
