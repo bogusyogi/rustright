@@ -201,6 +201,7 @@ func takeLane(lane *OsLock, job M) string {
 	inLineSince.Store(time.Now().UnixNano())
 	why := takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
 	inLine.Add(time.Now().UnixNano() - inLineSince.Swap(0))
+	liveRuns("asked") // the build in front may have been killed while this one waited: its compiler is ended first
 	if d, ok := num(job, "deadline"); ok {
 		job["deadline"] = d + now() - came
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -110,5 +111,33 @@ func TestCancellationEndsAChildInAnotherSession(t *testing.T) {
 	}
 	if err := other.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("unrelated session was signalled: %v", err)
+	}
+}
+
+// Old gate's toolchain-key tests: the same pin with another compiler behind it is another key, or a pass made by one compiler is reused for the other.
+func TestAnotherCompilerUnderTheSamePinIsAnotherKey(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("README.md", "root\n")
+	sha := r.commit()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	key := func(version string) string {
+		for _, tool := range []string{"rustc", "cargo"} {
+			if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\necho "+tool+" "+version+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx := (&Config{repo: r.dir, sha: sha, probeOnly: true}).contextFor(".", "", true)
+		if !strings.Contains(strings.Join(ctx.Toolchain, " "), version) {
+			t.Fatalf("the compiler's own answer is not in the context: %v", ctx.Toolchain)
+		}
+		return cacheKey("build", "x", "cargo build", nil, Extra{Dir: ".", Context: ctx})
+	}
+	first := key("1.90.0")
+	if key("1.90.0") != first || key("1.91.0") == first {
+		t.Error("the key does not follow the compiler")
 	}
 }

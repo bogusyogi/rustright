@@ -237,6 +237,34 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		_ = os.Remove(hold)
 		j.say(0, ask...)
 	})
+
+	// Old gate's build-ownership tests: each step leads a session of its own, so a compiler outlived its killed build and wrote the same build folder as the next one.
+	j.step("what a killed build had started is ended before the next build compiles", func(t *testing.T) {
+		_ = j.held(hold)
+		_ = os.Remove(hold + ".pid")
+		waits := func() (pid int) {
+			until(t, "the build step waits", func() bool {
+				raw, _ := os.ReadFile(hold + ".pid")
+				pid, _ = strconv.Atoi(string(raw))
+				return pid > 0
+			})
+			return pid
+		}
+		j.write("src/a.txt", "a build that is killed\n")
+		killed := j.start(j.repo, ask...)
+		left := waits()
+		if err := killed.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		killed.ends()
+		_ = os.Remove(hold + ".pid")
+		next := j.start(j.repo, ask...)
+		if now := waits(); now == left || pidAlive(left) {
+			t.Errorf("the step of the killed build (pid %d) still runs beside that of the next (pid %d)", left, now)
+		}
+		_ = os.Remove(hold)
+		next.passes("the build after a killed one")
+	})
 }
 
 // Several projects build at once: one compiles at a time in the order they came, whole builds at a time, and everything else goes on.

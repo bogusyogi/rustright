@@ -137,6 +137,9 @@ func parseArgs(args []string, valueFlags, boolFlags []string) (*parsed, error) {
 				i++
 				value = args[i]
 			}
+			if len(out.val[name]) > 0 && name != "workspace" { // the last one won: --commit A --commit B built B
+				return nil, fmt.Errorf("--%s is given twice", name)
+			}
 			out.val[name] = append(out.val[name], value)
 		default:
 			return nil, fmt.Errorf("unknown option %s", a)

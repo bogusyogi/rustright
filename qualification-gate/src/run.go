@@ -92,7 +92,7 @@ func (e Env) list() []string {
 // A run told to stop (an interrupt, or `gate cancel`) ends the owned process tree, as do timeouts and normal command completion.
 var endOnStop bool
 
-// stepsFile, in a detached run, lists the steps it started (pid and start time) for endOrphans.
+// stepsFile lists the steps this run started (pid and start time) for endOrphans.
 var stepsFile string
 
 // For a signing step, execute the named program directly to bind its PID.

@@ -300,6 +300,7 @@ func main() {
 		// it: that is a failure, said as one, never a pass (Gate boss, 12 December: a hold that passed by itself
 		// after a minute let a job pass and its request answer early).
 		// A build step of a repository with Rust holds the machine's one compile line, which the apps wait in: never for long.
+		_ = os.WriteFile(args[0]+".pid", []byte(strconv.Itoa(os.Getpid())), 0o644) // who waits, for a test that asks whether it was ended
 		limit := 40 * time.Minute
 		if list, _ := os.ReadFile(".gate.toml"); os.Getenv("GATE_LANE") == "build" && strings.Contains(string(list), "cargo") {
 			limit = 2 * time.Minute
