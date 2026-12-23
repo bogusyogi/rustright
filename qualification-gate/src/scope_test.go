@@ -250,7 +250,8 @@ func TestScopeSize(t *testing.T) {
 	// Adrian, 16 October 2026: a build says how long its workspaces took before, from the runs on record (10357).
 	// 23 December 2026: a check's reads take exact paths only, and "!path" leaves a file or folder out (10395).
 	// 23 December 2026: Cargo's lock and format checks are asked only of a Cargo workspace (10402).
-	const limit = 10402
+	// 23 December 2026: a root package's checks are not asked of a Go workspace that reads its own folder alone (10406).
+	const limit = 10406
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

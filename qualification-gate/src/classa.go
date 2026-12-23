@@ -114,14 +114,18 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 
 // ofOnePackage is a lint or type check Gate wrote for one web package, asked only of a workspace that reads its folder (OD-31: RightKit's Go build ran 22).
 func (c *Check) ofOnePackage() bool {
-	return c.Lint && c.Workspace == "" && c.ID != "lint-rightkit" && (strings.HasPrefix(c.ID, "types-") || strings.HasPrefix(c.ID, "lint-"))
+	return c.Lint && c.Workspace == "" && (strings.HasPrefix(c.ID, "types-") || strings.HasPrefix(c.ID, "lint-"))
 }
 
-// touches is whether a workspace's folder, or anything it reads, is the folder, in it, or around it.
+// touches is whether a workspace's folder, or anything it reads, is the folder, in it, or around it. Every folder is in the repository's
+// root, so of a package there a Go workspace is asked only when it reads outside its own folder: MailRight's Go journeys ran the app's
+// web lint, whose install failed on a pnpm lock that waited for RightKit's publish (23 December 2026).
 func (w *Workspace) touches(dir string) bool {
-	dir = cleanOrDot(dir)
+	dir, own := cleanOrDot(dir), cleanOrDot(w.Dir)
 	return slices.ContainsFunc(append([]string{w.Dir}, w.Reads...), func(read string) bool {
-		read = cleanOrDot(read)
+		if read = cleanOrDot(read); dir == "." && w.Kind == "go" && own != "." {
+			return read != own && !strings.HasPrefix(read, own+"/")
+		}
 		return read == "." || dir == "." || read == dir || strings.HasPrefix(read, dir+"/") || strings.HasPrefix(dir, read+"/")
 	})
 }
