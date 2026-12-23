@@ -21,6 +21,7 @@ var detachedID string
 var stopping atomic.Bool
 
 func watchStopSignals() {
+	onStopRequest(func() { stopping.Store(true) })
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, stopSignals()...)
 	go func() {
