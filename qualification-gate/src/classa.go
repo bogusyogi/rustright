@@ -18,6 +18,7 @@ type planItem struct {
 	hit    bool
 	key    string
 	inputs [][2]string
+	names  string // of a named check: the workspaces asked for, by spaces; "" for all
 }
 
 // Of the checks that are about one workspace, only those of the workspaces named (nil: all) are asked. One changed crate of RightKit had
@@ -62,6 +63,12 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
 		if check.needsNoSetup() { // a changed npm lockfile had every crate's format checked again
 			item.extra.Setup = nil
+		}
+		if check.Named {
+			if slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return !slices.Contains(named, ws.ID) }) { // all of them is "": everything
+				item.names = strings.Join(slices.Sorted(slices.Values(named)), " ")
+			}
+			item.extra.Context.Fingerprints = append([][2]string{{"named-workspaces", item.names}}, item.extra.Context.Fingerprints...)
 		}
 		if check.ReadsCommit {
 			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", sha}}, item.extra.Context.Fingerprints...)
@@ -124,6 +131,9 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 		return outcome{127, 0, false, logPath}
 	}
 	limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
+	if check.Named {
+		env = env.with("GATE_WORKSPACES", item.names)
+	}
 	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, min(limit, max(deadline-now(), 0.001)))
 	return outcome{code, seconds, timedOut, logPath}
 }
