@@ -197,3 +197,29 @@ func TestTheMachinesCargoConfigurationIsInTheKey(t *testing.T) {
 		t.Fatal("another linker gave the same key")
 	}
 }
+
+// Old gate's verdict-cache tests: a record of a pass that was cut short, or is of another key, is no pass, and the next pass writes it whole.
+func TestABrokenRecordOfAPassIsNoPass(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	key := cacheKey("check", "x", "true", nil, Extra{Dir: "."})
+	put := func() { cachePut(key, "check", "x", "c", "", 1, "true", nil, Extra{Dir: "."}) }
+	if put(); !cacheGet(key) {
+		t.Fatal("a stored pass is not found")
+	}
+	whole, err := os.ReadFile(cachePath(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"", string(whole[:len(whole)/2]), strings.Replace(string(whole), key, "another", 1)} {
+		if err := os.WriteFile(cachePath(key), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if cacheGet(key) {
+			t.Errorf("a broken record is a pass: %q", text)
+		}
+	}
+	if put(); !cacheGet(key) {
+		t.Error("the next pass did not replace the broken record")
+	}
+}

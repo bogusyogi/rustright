@@ -156,7 +156,8 @@ func TestJourneyRefusals(t *testing.T) {
 			{"stored", "--mistyped"}, {"lock", "--mistyped"}, {"build", "--to", "nowhere"}, {"build", "--workspace", "alpha", "--to", "publish"}, {"build", "--workspace", "alpha", "--to", "test"},
 			{"ci", "--to", "build"}, {"ci", "--workspace", "alpha", "--to", "package"}, {"stored", "--to", "ci"}, {"status"}, {"wait"}, {"cancel"},
 			{"preflight", "--commit", strings.Repeat("0", 40)}, {"build", "--workspace", "alpha", "--commit"}, {"build", "--workspace", "alpha", "--commit", "HEAD", "--commit", "HEAD"},
-			{"build", "--workspace", "alpha", "--to", "build", "--to=package"}},
+			{"build", "--workspace", "alpha", "--to", "build", "--to=package"},
+			{"preflight", ".", "more"}, {"build", ".", "more", "--workspace", "alpha"}, {"stored", ".", "more"}},
 			func(args []string, code int, said string) {
 				if code != 2 || strings.Contains(said, `"status": "pass"`) {
 					t.Errorf("gate %v: exit %d, not 2 (%s)", args, code, said)

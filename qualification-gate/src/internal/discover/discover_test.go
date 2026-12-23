@@ -282,6 +282,18 @@ func TestPathDependenciesIncludesAndBuildScripts(t *testing.T) {
 	wantIn(t, "lock reads", strs(checkOf(t, doc, "lock-root")["reads"]), "app/Cargo.toml", "shared/util/Cargo.toml")
 }
 
+// Old gate's call-content tests: a crate that takes a path dependency from [workspace.dependencies] names no path of its own, and is still built again when it changes.
+func TestADependencyInheritedFromTheWorkspaceIsRead(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"app\", \"util\"]\n\n[workspace.dependencies]\nutil = { path = \"util\" }\n",
+		"Cargo.lock", "\n",
+		"app/Cargo.toml", named("app")+"[dependencies]\nutil = { workspace = true }\n",
+		"app/src/lib.rs", "\n",
+		"util/Cargo.toml", named("util"),
+		"util/src/lib.rs", "\n"))
+	wantIn(t, "reads", strs(workspace(t, doc, "app")["reads"]), "app", "util")
+}
+
 func TestRootPackageReadsItsFilesNotTheWholeRepository(t *testing.T) {
 	doc, _, _ := run(t, kv(
 		"Cargo.toml", pkg,
