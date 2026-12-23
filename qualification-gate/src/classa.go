@@ -91,8 +91,7 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 	return out, nil
 }
 
-// ofOnePackage is a lint or type check Gate wrote for one web package. It is asked only of a workspace that reads that package's folder: a
-// build of RightKit's Go workspace ran 22 packages' type checks, and a fault in any would have refused it (OD-31, 23 December 2026).
+// ofOnePackage is a lint or type check Gate wrote for one web package, asked only of a workspace that reads its folder (OD-31: RightKit's Go build ran 22).
 func (c *Check) ofOnePackage() bool {
 	return c.Lint && c.Workspace == "" && c.ID != "lint-rightkit" && (strings.HasPrefix(c.ID, "types-") || strings.HasPrefix(c.ID, "lint-"))
 }

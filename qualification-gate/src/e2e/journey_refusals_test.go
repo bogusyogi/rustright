@@ -95,6 +95,10 @@ func TestJourneyRefusals(t *testing.T) {
 		if n, got := told(); n != 3 || got != "" && got != nil {
 			t.Errorf("none named: it was told %q (ran %d)", got, n)
 		}
+		// 0.6.22 to 0.6.24 refused every build of two workspaces here: the broker asked for the check's pass under one name.
+		j.say(0, "build", "--workspace", "alpha", "--workspace", "beta")
+		j.write(".gate.toml", strings.Replace(readText(t, filepath.Join(j.repo, ".gate.toml")), "id = \"whole\"\ncmd = '", "id = \"whole\"\ncmd = '"+stepCmd("fail")+" && ", 1))
+		contains(t, "a build whose named check fails", j.say(1, "build", "--workspace", "alpha", "--workspace", "beta"), "whole")
 		j.clear()
 	})
 	verbs := []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
