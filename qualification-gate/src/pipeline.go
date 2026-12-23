@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 type planStep struct {
@@ -149,33 +151,54 @@ func lastBuiltFile(rkey, wsID string) string {
 // fileEvidence is every file below root as a sealed output: its digest and mode, or the link it is. A file the gate
 // cannot read is an error, not a gap.
 func fileEvidence(root string) (M, error) {
-	files := M{}
+	type file struct {
+		rel, path, value string
+		mode             os.FileMode
+	}
+	var found []*file
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(root, path)
-		if err != nil {
+		if err != nil || info.IsDir() {
 			return err
 		}
-		if info.IsDir() {
-			return nil
-		}
-		link, err := os.Readlink(path)
-		value := "link to " + link
-		if err != nil {
-			if !info.Mode().IsRegular() {
+		one := &file{rel: rel, path: path, mode: info.Mode()}
+		if !one.mode.IsRegular() {
+			link, err := os.Readlink(path)
+			if err != nil {
 				return fmt.Errorf("%s is not a regular file", rel)
 			}
-			if value = fileDigest(path); value == "" {
-				return fmt.Errorf("%s could not be read", rel)
-			}
-			value += ":" + info.Mode().String()
+			one.value = "link to " + link
 		}
-		files[filepath.ToSlash(rel)] = value
+		found = append(found, one)
 		return nil
 	})
-	return files, err
+	if err != nil {
+		return nil, err
+	}
+	// Read side by side: one by one an app's node_modules took 35 seconds on the Dell, before and after its lint (23 December 2026).
+	var next atomic.Int64
+	var readers sync.WaitGroup
+	for range runtime.NumCPU() {
+		readers.Go(func() {
+			for n := next.Add(1) - 1; n < int64(len(found)); n = next.Add(1) - 1 {
+				if one := found[n]; one.value == "" {
+					one.value = fileDigest(one.path)
+				}
+			}
+		})
+	}
+	readers.Wait()
+	files := M{}
+	for _, one := range found {
+		if one.value == "" {
+			return nil, fmt.Errorf("%s could not be read", one.rel)
+		}
+		files[filepath.ToSlash(one.rel)] = one.value + either(one.mode.IsRegular(), ":"+one.mode.String(), "")
+	}
+	return files, nil
 }
 
 func fileDigest(path string) string {

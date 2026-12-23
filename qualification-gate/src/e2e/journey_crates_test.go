@@ -42,6 +42,8 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 	app("1")
 	j.write("other/Cargo.toml", crate("jrn_other"))
 	j.write("other/src/lib.rs", "pub fn one( ) -> u32 { 1 }\n") // its format is wrong, and nobody asks about it yet
+	j.write("app/tests/adds.rs", "#[test]\nfn is_more_than_none() {\n    assert!(jrn_app::three() > 0);\n}\n")
+	j.write("other/tests/one.rs", "#[test]\nfn is_one() {\n    assert_eq!(jrn_other::one(), 1);\n}\n")
 	j.write("shared/msg.txt", "one\n")
 	j.write("docs/readme.md", "docs\n")
 	j.write("npm.lock", "a\n")
@@ -271,6 +273,16 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		}
 	})
 
+	j.step("a crate without a test is not compiled a second time for tests", func(t *testing.T) {
+		if got := statuses(j.ask(0, "build", "--workspace", "jrn_extra"), "jrn_extra"); !slices.Equal(got, []string{"b:1 pass", "build:1 pass"}) {
+			t.Errorf("a crate that has no test: %v", got)
+		}
+		j.write("extra/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_one() {\n        assert_eq!(super::one(), 1);\n    }\n}\n")
+		doc := j.ask(0, "build", "--workspace", "jrn_extra")
+		if got := statuses(doc, "jrn_extra"); !slices.Contains(got, "b:2 pass") || !strings.Contains(fmt.Sprint(at(doc, "test", "outcomes")), "jrn_extra") {
+			t.Errorf("the same crate once it has one: %v", got)
+		}
+	})
 	j.step("a passing build says that an end-to-end crate's tests were not run", func(t *testing.T) {
 		members(`"core", "app", "other", "extra", "jrn-e2e"`)
 		j.write("jrn-e2e/Cargo.toml", crate("jrn-e2e"))

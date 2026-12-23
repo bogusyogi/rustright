@@ -138,13 +138,16 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		compile := either(len(app) > 0, nil, wrap("cargo build"+sel+" --locked --release")) // the app build compiles the crate itself
 		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
 		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(append(compile, app...), journeys...)
+		tested := harness || over.onePass || f.hasTests(crate, own)
 		if over.onePass {
 			b = wrap(noRunCmd)
+		} else if !tested { // the build step compiles it, and there is nothing else to compile
+			b = wrap("cargo clippy" + sel + " --all-targets --no-deps --locked --release -- -D warnings")
 		}
 		if f.cfg.docTests && hasLib && !harness { // doc tests compile as they run, so they run in the compile stage
 			b = append(b, wrap("cargo test"+sel+" --locked --release --doc")...)
 		}
-		if !harness { // a harness is compiled here and run against the installed app elsewhere
+		if !harness && tested { // a harness is compiled here and run against the installed app elsewhere
 			tests = wrap("cargo test" + sel + " --locked --release --no-fail-fast " + targets)
 		}
 	}
@@ -350,6 +353,29 @@ func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []st
 			Outputs: []string{path.Join(relative(dir, at), "node_modules")}}}
 	}
 	return setup, build, either(len(build) > 0, []string{manifest}, nil)
+}
+
+// mayBeTest is what a test or a macro that writes tests looks like, in an attribute or a macro's name and not in a string. Anything like one counts.
+// Doc examples do not: they have a step of their own. A file named by its path is read too, wherever it is.
+var (
+	mayBeTest = regexp.MustCompile(`(?m)#!?\[(?:[^\]"]|"[^"]*")*?test|^[^/"\n]*?\w*(?:test|quickcheck)\w*!\s*[({\[]|\binclude!`)
+	pathOf    = regexp.MustCompile(`#!?\[(?:[^\]"]|"[^"]*")*?\bpath\s*=\s*(?:"([^"]*\.rs)")?`)
+)
+
+// hasTests is whether a crate can have a test. The main crate of eight apps has none, and each build compiled the whole app a second time to run
+// nothing: 228 of the 907 seconds of ViewRight's build on the Dell (23 December 2026).
+func (f *finder) hasTests(crate, manifest string) bool {
+	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.all, func(name string) bool {
+		return strings.HasSuffix(name, ".rs") && f.owner(name) == crate && (strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name))
+	})
+}
+
+func (f *finder) testIn(crate, name string) bool {
+	text := f.read(name)
+	return mayBeTest.MatchString(text) || slices.ContainsFunc(pathOf.FindAllStringSubmatch(text, -1), func(m []string) bool {
+		to := path.Join(path.Dir(name), m[1])
+		return !f.files[to] || f.owner(to) != crate && (pathOf.MatchString(f.read(to)) || mayBeTest.MatchString(f.read(to)))
+	})
 }
 
 // named is what a crate's sources and build script name beyond it, scanned once for all the crates that reach it.

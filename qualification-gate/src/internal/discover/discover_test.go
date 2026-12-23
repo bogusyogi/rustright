@@ -3,6 +3,7 @@ package discover
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -113,12 +114,12 @@ func rustRepo() map[string]string {
 		"Cargo.lock", "# lock\n",
 		"rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n",
 		"core/Cargo.toml", named("rk-core"),
-		"core/src/lib.rs", "pub fn f() {}\n",
+		"core/src/lib.rs", "pub fn f() {}\n\n#[test]\nfn t() {}\n",
 		"crates/log/Cargo.toml", named("rk-log"),
 		"crates/log/src/lib.rs", "\n",
 		"crates/ffi/Cargo.toml", named("rk-ffi"),
 		"app/Cargo.toml", named("app")+"[dependencies]\ncore = { path = \"../core\" }\n",
-		"app/src/main.rs", "fn main() {}\n",
+		"app/src/main.rs", "fn main() {}\n\n#[test]\nfn t() {}\n",
 		"docs/readme.md", "docs\n")
 }
 
@@ -369,7 +370,7 @@ func TestGateTOMLReplacesAStageAndDefinesWorkspaces(t *testing.T) {
 		"Cargo.lock", "\n",
 		"src/main.rs", "\n",
 		"win/Cargo.toml", pkg,
-		"win/src/main.rs", "\n",
+		"win/src/main.rs", "#[test]\nfn t() {}\n",
 		"web/package.json", "{}",
 		".gate.toml", `
 [workspace.root]
@@ -424,6 +425,37 @@ func TestStepsAtACratelessWorkspaceReadAllItsCrates(t *testing.T) {
 	files[".gate.toml"] = "[workspace.tools]\ndir = \".\"\nkind = \"cargo\"\nbuild = [\"cargo build -p app\"]\n"
 	doc, _, _ := run(t, files)
 	wantIn(t, "tools reads", strs(workspace(t, doc, "tools")["reads"]), "app", "core", "crates/log")
+}
+
+// The main crate of eight apps has no test, and each build compiled the whole app a second time to run none (ViewRight, 23 December 2026).
+// Whatever may be a test counts as one: a crate whose tests were missed would pass without them.
+func TestACrateWithoutTestsCompilesNone(t *testing.T) {
+	for source, want := range map[string]bool{
+		"fn main() {}\n": false, "// the latest contest! (a test)\nfn attest() {}\n#[derive(Debug)]\nstruct A;\n": false,
+		"#[test]\nfn t() {}\n": true, "#[tokio::test(flavor = \"multi_thread\")]\nasync fn t() {}\n": true, "#[cfg(\n    test\n)]\nmod t;\n": true, "#[cfg_attr(test, ignore)]\nfn f() {}\n": true,
+		"#[rstest]\nfn t() {}\n": true, "proptest! {\n}\n": true, "quickcheck::quickcheck! {}\n": true, "make_tests!(a);\n": true, "include!(\"cases.rs\");\n": true,
+		"#[path = \"../../shared.rs\"]\nmod shared;\n": true, "/// ```\n/// f();\n/// ```\npub fn f() {}\n": false,
+		"#[serde(rename = \"latest\")]\nstruct A;\n": false, "#[cfg(all(feature = \"a\", test))]\nmod t;\n": true,
+	} {
+		doc, _, _ := run(t, kv("Cargo.toml", named("one"), "Cargo.lock", "\n", "src/lib.rs", source))
+		ws := workspace(t, doc, "root")
+		if got := len(strs(ws["b"])) == 2 && len(strs(ws["tests"])) == 1; got != want || !want && (len(strs(ws["b"])) != 1 || len(strs(ws["tests"])) != 0 || len(strs(ws["build"])) != 1) {
+			t.Errorf("%q: tests found %v, want %v: %v", source, got, want, ws)
+		}
+	}
+	split := kv("Cargo.toml", named("one"), "Cargo.lock", "\n", "src/lib.rs", "#[path = \"a_b.rs\"]\nmod b;\n", "src/a_b.rs", "\n")
+	if doc, _, _ := run(t, split); len(strs(workspace(t, doc, "root")["tests"])) != 0 {
+		t.Error("a module in a file of another name is not a test")
+	}
+	for name, files := range map[string]map[string]string{"a tests folder": kv("tests/a.rs", "fn main() {}\n"),
+		"a test in a file it names": kv("src/lib.rs", "#[path = \"../shared/a.rs\"]\nmod a;\n", "shared/a.rs", "#[test]\nfn t() {}\n"), "a named test": kv("Cargo.toml", named("one")+"[[test]]\nname = \"a\"\npath = \"a.rs\"\n", "a.rs", "fn main() {}\n")} {
+		all := kv("Cargo.toml", named("one"), "Cargo.lock", "\n", "src/lib.rs", "\n")
+		maps.Copy(all, files)
+		doc, _, _ := run(t, all)
+		if ws := workspace(t, doc, "root"); len(strs(ws["tests"])) != 1 {
+			t.Errorf("%s: %v", name, ws)
+		}
+	}
 }
 
 func TestDocTestsRunWithEachLibraryCratesCompile(t *testing.T) {
