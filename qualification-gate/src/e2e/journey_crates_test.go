@@ -222,7 +222,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 	j.step("a test that ends its own program with exit code 0 is no pass", func(t *testing.T) {
 		was := readText(t, filepath.Join(j.repo, "other", "src", "lib.rs"))
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_quits() {\n        std::process::exit(0);\n    }\n\n    #[test]\n    fn b_fails() {\n        assert_eq!(super::one(), 2);\n    }\n}\n")
-		contains(t, "the build of a crate whose test quits", j.say(1, "build", "--workspace", "jrn_other"), "workspace jrn_other: fail", "/jrn_other-", "2 tests were announced and no result came")
+		contains(t, "the build of a crate whose test quits", j.say(1, "build", "--workspace", "jrn_other"), "workspace jrn_other: fail", "jrn_other-", "2 tests were announced and no result came")
 		j.write("other/src/lib.rs", was)
 	})
 	j.step("a stored compile whose test programs are gone is compiled again", func(t *testing.T) {

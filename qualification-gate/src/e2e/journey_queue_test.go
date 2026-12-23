@@ -636,7 +636,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 	})
 
-	j.step("tests run at a lower priority than compiles", func(t *testing.T) {
+	j.step("tests run at a lower priority than compiles, and on Windows, which would starve them, at the same", func(t *testing.T) {
 		j.clear()
 		standardStub(j.write)
 		level := func(name string) (cmd, file string) {
@@ -651,7 +651,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		j.plan(planOf(nil, space("ws", map[string]any{"build": []string{building}, "tests": []string{testing}})))
 		j.say(0, "build", "--workspace", "ws")
 		b, s := strings.TrimSpace(readText(t, builds)), strings.TrimSpace(readText(t, tests))
-		low := s == "BelowNormal"
+		low := s == b && b != "" // Windows
 		if runtime.GOOS != "windows" {
 			was, _ := strconv.Atoi(b)
 			is, err := strconv.Atoi(s)

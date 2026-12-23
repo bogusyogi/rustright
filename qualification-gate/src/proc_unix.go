@@ -118,7 +118,6 @@ func giveWay(c *exec.Cmd) {
 		_ = syscall.Setpriority(syscall.PRIO_PGRP, c.Process.Pid, either(runtime.GOOS == "linux", 20-was, was)+10)
 	}
 }
-func startLow(*exec.Cmd) {}
 
 func ownsTrees() bool { return true }
 

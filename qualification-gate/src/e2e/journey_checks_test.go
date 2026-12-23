@@ -416,7 +416,7 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 		}
 		for _, step := range said[1:] {
 			// the tests' own priority is measured in the queue journey: this suite is itself run as a test
-			if step["where"] != "tests" && step["value"] != said[0]["value"] {
+			if (step["where"] != "tests" || runtime.GOOS == "windows") && step["value"] != said[0]["value"] {
 				t.Errorf("%v runs at priority %v, its caller at %v", step["where"], step["value"], said[0]["value"])
 			}
 		}

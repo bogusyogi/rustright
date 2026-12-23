@@ -211,11 +211,12 @@ func ownsTrees() bool {
 	return ok
 }
 
-func endGroup(pid int)  {}
+func endGroup(pid int) {}
+
+// giveWay does nothing here. Windows gives a lower priority no time at all while a compile wants every core: on the busy Dell a test step of
+// a few milliseconds was stopped at its limit of 15 s (24 December 2026), as a compile had been two days before.
 func giveWay(*exec.Cmd) {}
 
-// startLow makes a step, and all it starts, below normal priority. Windows takes that as it is made.
-func startLow(c *exec.Cmd)       { c.SysProcAttr.CreationFlags |= 0x00004000 }
 func leaderStart(pid int) string { return "" }
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
