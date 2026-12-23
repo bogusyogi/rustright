@@ -252,7 +252,8 @@ func TestScopeSize(t *testing.T) {
 	// 23 December 2026: Cargo's lock and format checks are asked only of a Cargo workspace (10402).
 	// 23 December 2026: a root package's checks are not asked of a Go workspace that reads its own folder alone (10406).
 	// 23 December 2026: the standard's rule on Cargo.lock is asked only of a build that names a Cargo workspace (10416).
-	const limit = 10416
+	// 23 December 2026: a request whose time ran out says so, with what finished and what did not (10432).
+	const limit = 10432
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

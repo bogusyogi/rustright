@@ -683,6 +683,18 @@ func TestATestsBuildsKeepTheirRunsPlace(t *testing.T) {
 	}
 }
 
+// HeardRight on the Dell, 23 December 2026: 16 crates took over the 3600 s one request may work, and the crate that was never started
+// was reported as "a fault of the machine".
+func TestAWorkspaceTheRequestsTimeDidNotReachIsNoFaultOfTheMachine(t *testing.T) {
+	late := M{"status": "fail", "steps": []M{{"name": "b:1", "status": "not-run", "reason": "over-deadline"}}}
+	if got := outcomeOf(late); got != "over-limit" {
+		t.Errorf("a workspace whose steps the request's time did not reach: %s, want over-limit", got)
+	}
+	if got := outcomeOf(M{"status": "fail", "steps": []M{{"name": "b:1", "status": "not-run"}}}); got != "infrastructure" {
+		t.Errorf("a failure with no failed step and no limit: %s, want infrastructure", got)
+	}
+}
+
 // A setup command that fails is a fault of the code it prepares; one that could not fetch, or did not get to run, is the machine's.
 func TestAFailedSetupIsNamedForWhatFailed(t *testing.T) {
 	for want, steps := range map[string][]M{
