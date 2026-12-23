@@ -541,9 +541,12 @@ func standardCommit(repo, sha string) ([]string, error) {
 }
 
 // standardRow runs the standard as a preflight row: its lines in the row's log, exit 1 for a rule broken.
-func standardRow(repo, sha, logPath string) outcome {
+func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	began := time.Now()
 	broken, err := standardCommit(repo, sha)
+	if noCargo {
+		broken = slices.DeleteFunc(broken, func(line string) bool { return strings.Contains(line, "remains in Cargo.lock") })
+	}
 	text, code := "app standard: met\n", 0
 	if err != nil {
 		text, code = "gate standard: "+err.Error()+"\n", 2

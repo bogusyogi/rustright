@@ -13,12 +13,13 @@ import (
 
 // planItem is what one Class A check needs at a commit: nothing (a pass is stored) or a run.
 type planItem struct {
-	check  *Check
-	extra  Extra
-	hit    bool
-	key    string
-	inputs [][2]string
-	names  string // of a named check: the workspaces asked for, by spaces; "" for all
+	noCargo bool // the standard row of a build that names no Cargo workspace: what it says of Cargo.lock is not asked
+	check   *Check
+	extra   Extra
+	hit     bool
+	key     string
+	inputs  [][2]string
+	names   string // of a named check: the workspaces asked for, by spaces; "" for all
 }
 
 // Of the checks that are about one workspace, only those of the workspaces named (nil: all) are asked. One changed crate of RightKit had
@@ -86,6 +87,12 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		if check.Standard {
 			// The gate's own rules over the commit: no tool, setup or toolchain is part of its answer.
 			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}, {"gate", ownDigest()}}}}
+			// ScrapeRight's Go journeys were refused for crates its Cargo.lock could drop only after RightKit's publish (23 December 2026).
+			if item.noCargo = named != nil && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
+				return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node"
+			}); item.noCargo {
+				item.extra.Context.Fingerprints = append(item.extra.Context.Fingerprints, [2]string{"cargo-locks", "not asked"})
+			}
 		}
 		for _, path := range check.Reads {
 			name := cleanOrDot(path)
@@ -263,7 +270,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				slots <- struct{}{}
 				defer func() { <-slots }()
 				if item.check.Standard {
-					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"))
+					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"), item.noCargo)
 					return
 				}
 				began[i] = time.Now()
