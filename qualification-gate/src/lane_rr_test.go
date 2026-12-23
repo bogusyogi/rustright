@@ -4,6 +4,7 @@ package main
 // the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
 
 import (
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -74,5 +75,17 @@ func TestABuildPastALimitIsFlaggedWhileItRuns(t *testing.T) {
 	}
 	if len(told) != 0 {
 		t.Fatalf("told twice: %s", <-told)
+	}
+}
+
+func TestAStepSaysWhatItBuiltAndWhatItReused(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "b.log")
+	_ = writeBytes(log, []byte("$ cargo build\n       Fresh a v1.0.0\n       Fresh b v1.0.0\n       Fresh c v1.0.0\n       Dirty d v1.0.0: the file changed\n   Compiling d v1.0.0\n"))
+	if got := crateCount(log); got != "  crates: 1 built, 3 reused (75%)" {
+		t.Fatalf("the crates of a step: %q", got)
+	}
+	_ = writeBytes(log, []byte("$ go test ./...\nok\n"))
+	if got := crateCount(log); got != "" {
+		t.Fatalf("a step without Cargo counted crates: %q", got)
 	}
 }

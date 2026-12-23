@@ -249,7 +249,8 @@ func TestScopeSize(t *testing.T) {
 	// 23 December 2026: a build that ends at its lint errors says so and names the crates that have them (10329).
 	// Adrian, 16 October 2026: a build says how long its workspaces took before, from the runs on record (10357).
 	// 23 December 2026: a check's reads take exact paths only, and "!path" leaves a file or folder out (10395).
-	const limit = 10395
+	// 23 December 2026: Cargo's lock and format checks are asked only of a Cargo workspace (10402).
+	const limit = 10402
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
