@@ -78,13 +78,13 @@ func (r *stageRun) preflightPassed() bool {
 
 // runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
 // failed workspace and not a dead gate.
-func runWorkspace(job M, compiled func()) (result M) {
+func runWorkspace(job M, pause func()) (result M) {
 	defer func() {
 		if r := recover(); r != nil {
 			result = M{"status": "fail", "steps": []M{}, "reason": fmt.Sprintf("the gate stopped on an error: %v", r)}
 		}
 	}()
-	return execute(job, p("jobs", str(job, "id")), compiled)
+	return execute(job, p("jobs", str(job, "id")), pause)
 }
 
 // preflight is Stage 0 and 1: the snapshot, and every check of the commit under the rustc tripwire. A check that
@@ -106,7 +106,7 @@ func (r *stageRun) runPreflight() error {
 			}
 		}
 	}
-	classA, err := classARun(r.repo, r.sha, r.cfg, r.named, r.rkey, logDir, started+stepTimeoutS)
+	classA, err := classARun(r.repo, r.sha, r.cfg, r.named, false, r.rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return refusal{err.Error()}
 	}
@@ -242,6 +242,9 @@ func cmdBuild(args []string) int {
 	if main := mainFolder(run.repo); main != "" {
 		return refused(a, buildsInOnePlace(run.repo, main))
 	}
+	if why := onlyInCI(run.repo); why != "" {
+		return refused(a, refusal{why})
+	}
 	if why := needsCommit(run.repo, run.sha, "a package"); why != "" && a.one("to", "build") == "package" {
 		return refused(a, refusal{why})
 	}
@@ -374,6 +377,10 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 		return M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "worked_seconds": now() - began - waited, "in_line_seconds": waited}
 	}, tellAdrian)()
+	lints, ok := r.lint(deadline, say)
+	if !ok && r.tries < 3 && folderProblem(r.repo, r.sha) != "" {
+		return exitUsage, nil
+	}
 	type part struct {
 		job  M
 		next func() (M, bool)
@@ -388,22 +395,43 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
 		}
-		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops once: compiled, not yet tested
+		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops twice: linted, and compiled
 		defer stop()
 		parts[i] = part{job: job, next: next}
-		if ws.Kind != "node" && ws.Kind != "go" {
-			parts[i].done, _ = next()
-			deadline, _ = num(job, "deadline") // with the time it waited in line
-			if str(parts[i].done, "status") == "moved" {
+		if !ok {
+			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
+		}
+	}
+	after := "" // the part that failed first: a build that cannot pass gives the line back (on GitHub, which has none, it goes on)
+	for _, linting := range []bool{true, false} {
+		broken := ""
+		for i, ws := range selected {
+			part := &parts[i]
+			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
+				continue
+			}
+			part.job["after"], part.job["deadline"] = after, deadline
+			part.done, _ = part.next()
+			deadline, _ = num(part.job, "deadline") // with the time it waited in line
+			if str(part.done, "status") == "moved" {
 				r.waited = deadline - began - stepTimeoutS
 				return exitUsage, nil
 			}
+			if broken == "" && (part.job["failed"] == true || str(part.done, "status") == "fail" || str(part.done, "status") == "refused") {
+				broken = ws.ID
+			}
+			if !linting && after == "" && !onGitHub() {
+				after = broken
+			}
+		}
+		if after == "" && !onGitHub() {
+			after = broken
 		}
 	}
 	leaveLane()
 	for i, ws := range selected {
 		part := parts[i]
-		part.job["deadline"] = deadline
+		part.job["after"], part.job["deadline"] = after, deadline
 		for ok := true; part.done == nil && ok; {
 			part.done, ok = part.next()
 		}
@@ -425,7 +453,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 				fmt.Println("  " + reason)
 			}
 		}
-		if outcome := outcomeOf(result); outcome != "pass" && outcome != "changed" {
+		if outcome := outcomeOf(result); outcome != "pass" && outcome != "changed" && outcome != "not-run" {
 			code = max(code, either(outcome == "code-failure", exitFailed, exitUsage))
 			machine = either(outcome == "infrastructure", ws.ID, machine)
 		}
@@ -435,11 +463,17 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	build, test := r.buildDoc(selected, results), r.testDoc(selected, results)
 	status := either(build["status"] == "pass" && test["status"] == "pass", "pass", either(code == exitOK && changed != nil, "changed", "fail"))
+	if stopping.Load() && status == "fail" { // its owner stopped it: neither the code nor the machine failed, and what is stored of these files stays
+		status, machine = "cancelled", ""
+	}
 	r.keepEarlier(build, test)
-	err := writeJSON(resultFile(r.rkey, r.tree, "build"), build)
-	test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
-	if err2 := writeJSON(resultFile(r.rkey, r.tree, "test"), test); err == nil {
-		err = err2
+	var err error
+	if status != "cancelled" {
+		err = writeJSON(resultFile(r.rkey, r.tree, "build"), build)
+		test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
+		if err2 := writeJSON(resultFile(r.rkey, r.tree, "test"), test); err == nil {
+			err = err2
+		}
 	}
 	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
 	if err != nil { // a result nobody can read back is no pass (L116)
@@ -462,6 +496,36 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
 		"build_digest": resultDigest(r.rkey, r.tree, "build"), "test_digest": resultDigest(r.rkey, r.tree, "test"), "build": build, "test": test}
+}
+
+// lint runs the web lints and type checks, which open Class B: they take no place in the line, and a build with a lint error never joins it.
+func (r *stageRun) lint(deadline float64, say bool) (steps []M, ok bool) {
+	doc, err := classARun(r.repo, r.sha, r.cfg, r.named, true, r.rkey, p("logs", "checks", r.rkey, r.sha[:12]), deadline)
+	if err != nil {
+		return []M{{"name": "lint", "status": "fail", "reason": err.Error()}}, false
+	}
+	for _, row := range objs(doc["checks"]) {
+		row["name"] = row["id"]
+		steps = append(steps, row)
+	}
+	if steps = append(objs(doc["setup"]), steps...); say {
+		printSteps(steps, "")
+	}
+	return steps, doc["status"] == "pass"
+}
+
+// onGitHub is a hosted runner: it has no line that others wait in.
+func onGitHub() bool { return os.Getenv("GITHUB_ACTIONS") == "true" }
+
+// onlyInCI is why this repository is not built on this machine, or "": RightKit goes through CI, and its builds stood in front of the
+// apps' (Adrian, 23 December 2026, OD-35). Its own .rightkit-local-build.json says so; a Linux container has no line.
+func onlyInCI(repo string) string {
+	var own struct{ Queue, Reason string }
+	raw := readText(filepath.Join(repo, ".rightkit-local-build.json"))
+	if raw == "" || onGitHub() || runtime.GOOS == "linux" || json.Unmarshal([]byte(raw), &own) != nil || own.Queue != "never" {
+		return ""
+	}
+	return "ci-only: this repository is not built on this machine. Push the commit and use its CI, or a cloud chat that compiles on Linux: " + own.Reason
 }
 
 // flagsOf is what Adrian is told of a build. His limits, 22 December 2026: 10 minutes of work, 30 of waiting in line. The wait is no
@@ -655,6 +719,9 @@ func runCI(a *parsed, route string) int {
 		return refused(a, err)
 	}
 	if why := either(needsCommit(run.repo, run.sha, "CI") != "", needsCommit(run.repo, run.sha, "CI"), ciStartable(run.repo, run.sha)); why != "" {
+		return refused(a, refusal{why})
+	}
+	if why := onlyInCI(run.repo); why != "" && route == "ci" {
 		return refused(a, refusal{why})
 	}
 	slug, why := remoteSource(run.repo, run.sha)

@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -166,6 +167,43 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	})
 
+	statuses := func(doc map[string]any, id string) (out []string) {
+		steps, _ := at(doc, "build", "workspaces", id, "steps").([]any)
+		for _, step := range steps {
+			out = append(out, fmt.Sprint(at(step, "name"), " ", at(step, "status")))
+		}
+		return out
+	}
+	j.step("one build names the lint errors of every part, and compiles none of them", func(t *testing.T) {
+		core := readText(t, filepath.Join(j.repo, "core", "src", "lib.rs"))
+		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
+		j.write("core/src/lib.rs", core+"\npub fn late() -> u32 {\n    return 1;\n}\n")
+		doc := j.ask(1, all...)
+		for _, id := range []string{"jrn_core", "jrn_other"} {
+			if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "b:2 not-run", "b:3 not-run", "build:1 not-run"}) {
+				t.Errorf("%s, which has a lint error: %v", id, got)
+			}
+		}
+		if got := statuses(doc, "jrn_app"); slices.Contains(got, "b:2 pass") || slices.Contains(got, "build:1 pass") {
+			t.Errorf("a part was compiled in a build that could not pass: %v", got)
+		}
+		j.write("core/src/lib.rs", core)
+		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	})
+	j.step("a part that does not compile ends the build, and the parts after it are not compiled", func(t *testing.T) {
+		app, other := readText(t, filepath.Join(j.repo, "app", "src", "lib.rs")), readText(t, filepath.Join(j.repo, "other", "src", "lib.rs"))
+		j.write("app/src/lib.rs", app+"\n#[cfg(not(clippy))]\ncompile_error!(\"seen by the compiler alone\");\n")
+		j.write("other/src/lib.rs", other+"\npub fn two() -> u32 {\n    2\n}\n")
+		doc := j.ask(1, all...)
+		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "b:2 fail") {
+			t.Errorf("the part that does not compile: %v", got)
+		}
+		if got := statuses(doc, "jrn_other"); !slices.Equal(got, []string{"b:1 pass", "b:2 not-run", "b:3 not-run", "build:1 not-run"}) {
+			t.Errorf("the part after it: %v", got)
+		}
+		j.write("app/src/lib.rs", app)
+		j.write("other/src/lib.rs", other)
+	})
 	j.step("a removed file that a crate includes is named", func(t *testing.T) {
 		if err := os.Remove(filepath.Join(j.repo, "shared", "msg.txt")); err != nil {
 			t.Fatal(err)

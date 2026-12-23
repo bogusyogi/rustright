@@ -45,6 +45,7 @@ type outCheck struct {
 	Reads     []string `json:"reads,omitempty"`
 	Systems   []string `json:"systems,omitempty"`
 	TimeoutS  int      `json:"timeout_s,omitempty"`
+	Lint      bool     `json:"lint,omitempty"` // Class B: it runs first in a build, and never in preflight
 
 	ReadsCommit bool `json:"reads_commit,omitempty"`
 }
@@ -77,6 +78,7 @@ type document struct {
 	Env          []string   `json:"env,omitempty"`
 	CI           *outCI     `json:"ci,omitempty"`
 	Setup        []any      `json:"setup,omitempty"`
+	LintSetup    []any      `json:"lint_setup,omitempty"`
 }
 
 type finder struct {
@@ -134,7 +136,7 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		}
 	}
 	doc := document{Checks: append([]outCheck{{ID: "standard", Standard: true}}, checks...), Workspaces: workspaces,
-		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: append(f.installs, cfg.setup...)}
+		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: cfg.setup, LintSetup: f.installs}
 	doc.Checks = append(doc.Checks, cfg.checks...)
 	if cfg.ci != nil {
 		doc.CI = cfg.ci

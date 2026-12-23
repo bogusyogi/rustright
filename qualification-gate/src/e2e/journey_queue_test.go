@@ -201,6 +201,11 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 	})
 
 	j.step("a build is cancelled from another terminal and says so once", func(t *testing.T) {
+		stored := func() string {
+			_, doc := gateJSON(t, j.envBox, "stored", "--to", "build")
+			return fmt.Sprint(doc["build_status"], " ", doc["tests_status"])
+		}
+		before := stored()
 		_ = j.held(hold)
 		building := j.start(j.repo, ask...)
 		j.awaits("built")
@@ -209,6 +214,11 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		if building.ends() == 0 || len(j.runningIn(j.repo)) != 0 {
 			t.Error("a cancelled build passed, or still holds the folder")
 		}
+		if after := stored(); after != before {
+			t.Errorf("a cancelled build replaced what is stored of these files: %s, before it %s", after, before)
+		}
+		rows := strings.Split(strings.TrimSpace(readText(t, filepath.Join(j.home, "logs", "builds.jsonl"))), "\n")
+		contains(t, "the record of a cancelled build", rows[len(rows)-1], `"status":"cancelled"`, `"machine_fault":""`)
 	})
 
 	j.step("a build that was killed does not block the next", func(t *testing.T) {

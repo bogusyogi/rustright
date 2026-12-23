@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -31,7 +32,18 @@ func acquireSoon(lock *OsLock) bool {
 
 // arrived is when this run came, and turns how often it has waited: the parts of one build keep the build's place in line. Each part
 // joined the back of it, and ViewRight's five waited 973 s for 16 s of work (22 December 2026).
-var arrived, turns = time.Now(), atomic.Int64{}
+// A build that a test of another run starts comes just after that run, and not behind everyone who came since: Gate's own tests stood behind
+// every app for each crate they compile, ran out of their hour twice, and kept a finished fix from the Dell for four hours (23 December 2026).
+var arrived, turns = arrival(time.Now(), os.Getenv("GATE_ARRIVED")), atomic.Int64{}
+
+func arrival(came time.Time, parent string) time.Time {
+	ns, err := strconv.ParseInt(parent, 10, 64)
+	if since := came.UnixNano() - ns; err != nil || since < 0 || since > int64(2*stepTimeoutS)*1e9 {
+		return came
+	} else {
+		return time.Unix(0, ns+since/1e3) // the runs of one test keep their order
+	}
+}
 
 // inTurn takes a lock in the order its runs came: each waiter holds a ticket named by its run's arrival beside the lock, and only
 // the oldest tries the lock. The ticket of a waiter that died is held by nobody, and is removed. Call leave when done waiting.

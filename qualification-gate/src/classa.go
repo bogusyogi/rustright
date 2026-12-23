@@ -22,17 +22,22 @@ type planItem struct {
 
 // Of the checks that are about one workspace, only those of the workspaces named (nil: all) are asked. One changed crate of RightKit had
 // all 259 checked (Adrian, 22 December 2026: only the crates named, never the whole repository).
-func planChecks(repo, sha string, cfg *Config, named []string) ([]*planItem, error) {
+// lint asks for the lints, which are Class B, and otherwise they are left out.
+func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*planItem, error) {
 	if err := cfg.checkGoPins(); err != nil {
 		return nil, err
 	}
-	setup, err := setupKeys(repo, sha, cfg.Setup, "checks", cfg.checkSetupContext())
+	steps, owner := cfg.setupOfChecks(lint)
+	setup, err := setupKeys(repo, sha, steps, owner, cfg.checkSetupContext())
 	if err != nil {
 		return nil, err
 	}
 	// One Git query names the blob of everything the checks read.
 	var union []string
 	for _, check := range cfg.Checks {
+		if check.Lint != lint {
+			continue
+		}
 		for _, path := range check.Reads {
 			if name := cleanOrDot(path); !slices.Contains(union, name) {
 				union = append(union, name)
@@ -50,7 +55,7 @@ func planChecks(repo, sha string, cfg *Config, named []string) ([]*planItem, err
 	var out []*planItem
 	for i := range cfg.Checks {
 		check := &cfg.Checks[i]
-		if check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
+		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
 			continue
 		}
 		item := &planItem{check: check,
@@ -76,13 +81,21 @@ func planChecks(repo, sha string, cfg *Config, named []string) ([]*planItem, err
 	return out, nil
 }
 
+// setupOfChecks is what the checks of preflight, or the lints, need made first, and whose it is.
+func (c *Config) setupOfChecks(lint bool) ([]Step, string) {
+	if lint {
+		return append(slices.Clone(c.LintSetup), c.Setup...), "lints"
+	}
+	return c.Setup, "checks"
+}
+
 // needsNoSetup is whether a check is one Gate writes that runs only Cargo over committed files, or its own rules.
 func (c *Check) needsNoSetup() bool {
 	return c.Standard || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-")
 }
 
 func classAPassed(repo, sha string, cfg *Config, named []string) bool {
-	planned, err := planChecks(repo, sha, cfg, named)
+	planned, err := planChecks(repo, sha, cfg, named, false)
 	if err != nil {
 		return false
 	}
@@ -145,9 +158,9 @@ func setOf(names []string) map[string]bool {
 
 // classARun runs every check that is not already satisfied, in the checkout, which must hold the commit. The
 // standard check reads the commit itself, so it alone needs nothing of the folder.
-func classARun(repo, sha string, cfg *Config, named []string, rkey, logDir string, deadline float64) (M, error) {
+func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, logDir string, deadline float64) (M, error) {
 	started := time.Now()
-	planned, err := planChecks(repo, sha, cfg, named)
+	planned, err := planChecks(repo, sha, cfg, named, lint)
 	if err != nil {
 		return nil, err
 	}
@@ -177,8 +190,9 @@ func classARun(repo, sha string, cfg *Config, named []string, rkey, logDir strin
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
 		env = tripwireEnv(env)                                                                                         // a check that tries to compile Rust is refused: Stage 1 compiles nothing
 		if slices.ContainsFunc(todo, func(item *planItem) bool { return !item.check.needsNoSetup() }) {
-			setupReport, setupOK = setupRun(repo, sha, cfg.Setup, repo, setupMarks(rkey, repo, "checks"),
-				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, "checks", cfg.checkSetupContext())
+			steps, owner := cfg.setupOfChecks(lint)
+			setupReport, setupOK = setupRun(repo, sha, steps, repo, setupMarks(rkey, repo, owner),
+				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, owner, cfg.checkSetupContext())
 		}
 	}
 	if len(todo) > 0 && !setupOK {

@@ -233,7 +233,9 @@ func TestScopeSize(t *testing.T) {
 	// "lint should be in preflight": the gate finds and runs every lint itself, and crates of one folder share one preparation (9860).
 	// "validate this and fix it?": a check names its workspace, says why it did not pass, and type checks are found as lints are (9880).
 	// RightPass, 23 December 2026: web files one part builds again, the same, keep their times, or the next part's tests find its crate stale; CodeRight: the status of a folder names what waits in line (9925).
-	const limit = 9925
+	// 23 December 2026, "Preflight is strictly non compile" and "fix every issue with the gate": lints and type checks open Class B, every part is
+	// linted before one is compiled, a build that cannot pass gives the line back, and a repository that goes through CI is not built here (10060).
+	const limit = 10060
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -291,6 +293,8 @@ func TestScopeSettings(t *testing.T) {
 		"GATE_HOME", "GATE_DISK_FLOOR_MB",
 		// set for steps and gate-internal CI dispatch
 		"GATE_COMMIT", "GATE_EXECUTABLE", "GATE_JOBS", "GATE_LANE", "GATE_TARGET_DIR", "GATE_TRIPWIRE", "GATE_WORKSPACE",
+		// GATE_ARRIVED since 23 December: when the run that tests came, so that the builds its tests start stand right after it in line
+		"GATE_ARRIVED",
 		// GATE_BUILD_DIR since 12 December: the machine's build folder, named for RightKit's in-step check
 		"GATE_BUILD_DIR"}
 	// GATE_CACHE_DIR (0.6.4 to 0.6.12) named the shared folder; since 22 December 2026 it is fixed in shared.go and nothing changes it.

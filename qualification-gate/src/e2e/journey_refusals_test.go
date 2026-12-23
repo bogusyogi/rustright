@@ -55,6 +55,21 @@ func TestJourneyRefusals(t *testing.T) {
 		}
 	})
 
+	j.step("a repository that goes through CI is checked here and not built", func(t *testing.T) {
+		if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Skip("CI and a container build it")
+		}
+		j.clear()
+		j.plan(planOf(nil, map[string]any{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src.txt"}, "b": []string{j.note("built")}}))
+		j.write("src.txt", "x\n")
+		j.write(".rightkit-local-build.json", `{"allow":"build-test-publish","queue":"never","reason":"OD-35"}`)
+		j.ask(0, "preflight", "--workspace", "ws")
+		contains(t, "a local build", j.say(2, "build", "--workspace", "ws"), "ci-only", "OD-35")
+		nothingRan(t)
+		j.write(".rightkit-local-build.json", `{"allow":"build-test-publish"}`)
+		j.say(0, "build", "--workspace", "ws")
+		j.clear()
+	})
 	verbs := []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 	two := func() {
 		j.clear()

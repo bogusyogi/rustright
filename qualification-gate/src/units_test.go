@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -269,7 +270,7 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	planned, err := planChecks(r.dir, sha, cfg, nil)
+	planned, err := planChecks(r.dir, sha, cfg, nil, false)
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}
@@ -662,6 +663,38 @@ func TestCapacityIsEightyPercentOfTheCoresAndEveryCoreWhenHosted(t *testing.T) {
 		}
 		if got := jobsFor(cores, true); got != cores {
 			t.Errorf("%d cores on a hosted runner: %d jobs, want every core", cores, got)
+		}
+	}
+}
+
+// A test's builds come right after the run that tests, in the order they were started, whatever joined the line meanwhile.
+func TestATestsBuildsKeepTheirRunsPlace(t *testing.T) {
+	parent := time.Now().Add(-time.Hour)
+	ns := strconv.FormatInt(parent.UnixNano(), 10)
+	first, second, app := arrival(time.Now(), ns), arrival(time.Now().Add(time.Second), ns), parent.Add(time.Minute)
+	if !first.After(parent) || !second.After(first) || !second.Before(app) {
+		t.Errorf("parent %v, first %v, second %v, an app a minute later %v", parent, first, second, app)
+	}
+	for _, bad := range []string{"", "x", "1", strconv.FormatInt(time.Now().Add(time.Hour).UnixNano(), 10)} { // no place is given to a made-up time
+		if now := time.Now(); !arrival(now, bad).Equal(now) {
+			t.Errorf("%q moved a run in the line", bad)
+		}
+	}
+}
+
+// A setup command that fails is a fault of the code it prepares; one that could not fetch, or did not get to run, is the machine's.
+func TestAFailedSetupIsNamedForWhatFailed(t *testing.T) {
+	for want, steps := range map[string][]M{
+		"code-failure": {{"cmd": "pnpm run prepare", "exit": 1, "tail": "error TS2305: no exported member"}},
+		"infrastructure": {{"cmd": "pnpm install", "exit": 1, "tail": "request failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org"},
+			{"cmd": "pnpm install", "exit": 1, "tail": "", "timed_out": true}, {"cmd": "pnpm install", "reason": "over-deadline"},
+			{"exit": 1, "tail": "another setup of this folder did not end"}},
+	} {
+		for _, step := range steps {
+			step["name"], step["status"] = "setup:1", "fail"
+			if got := outcomeOf(M{"status": "fail", "steps": []M{step}}); got != want {
+				t.Errorf("%v: %s, want %s", step, got, want)
+			}
 		}
 	}
 }
