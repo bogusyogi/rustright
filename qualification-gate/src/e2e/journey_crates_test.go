@@ -180,7 +180,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		j.write("core/src/lib.rs", core+"\npub fn late() -> u32 {\n    return 1;\n}\n")
 		doc := j.ask(1, all...)
 		for _, id := range []string{"jrn_core", "jrn_other"} {
-			if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "b:2 not-run", "b:3 not-run", "build:1 not-run"}) {
+			if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "b:2 not-run", "build:1 not-run"}) {
 				t.Errorf("%s, which has a lint error: %v", id, got)
 			}
 		}
@@ -198,7 +198,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "b:2 fail") {
 			t.Errorf("the part that does not compile: %v", got)
 		}
-		if got := statuses(doc, "jrn_other"); !slices.Equal(got, []string{"b:1 pass", "b:2 not-run", "b:3 not-run", "build:1 not-run"}) {
+		if got := statuses(doc, "jrn_other"); !slices.Equal(got, []string{"b:1 pass", "b:2 not-run", "build:1 not-run"}) {
 			t.Errorf("the part after it: %v", got)
 		}
 		j.write("app/src/lib.rs", app)
