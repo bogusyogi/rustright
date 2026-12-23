@@ -129,7 +129,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 			}
 		}
 		want := []string{
-			"clippy -p jrn_other --all-targets --no-deps --locked --release -- -D warnings",
+			"clippy -p jrn_app -p jrn_core -p jrn_other --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings",
 			"test -p jrn_other --locked --release --no-run --lib --bins --tests --message-format=json-diagnostic-rendered-ansi",
 			"test --doc -p jrn_other --release",
 			"build -p jrn_other --locked --release",
@@ -184,8 +184,15 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 				t.Errorf("%s, which has a lint error: %v", id, got)
 			}
 		}
-		if got := statuses(doc, "jrn_app"); slices.Contains(got, "b:2 pass") || slices.Contains(got, "build:1 pass") {
-			t.Errorf("a part was compiled in a build that could not pass: %v", got)
+		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "b:1 pass") || slices.Contains(got, "b:2 pass") || slices.Contains(got, "build:1 pass") {
+			t.Errorf("a part was compiled in a build that could not pass, or its own lint was not run: %v", got)
+		}
+		for id, not := range map[string]string{"jrn_core": "other/src", "jrn_other": "core/src"} { // linted by one command, and each is told its own error
+			steps, _ := at(doc, "build", "workspaces", id, "steps").([]any)
+			tail := strings.ReplaceAll(fmt.Sprint(at(steps[0], "tail")), "\\", "/")
+			if !strings.Contains(tail, strings.TrimPrefix(id, "jrn_")+"/src/lib.rs") || strings.Contains(tail, not) {
+				t.Errorf("what %s is told:\n%s", id, tail)
+			}
 		}
 		j.write("core/src/lib.rs", core)
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")

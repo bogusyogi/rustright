@@ -173,6 +173,7 @@ type cargoMessage struct {
 		Test bool `json:"test"`
 	} `json:"profile"`
 	Message struct {
+		Level    string `json:"level"`
 		Rendered string `json:"rendered"`
 	} `json:"message"`
 }

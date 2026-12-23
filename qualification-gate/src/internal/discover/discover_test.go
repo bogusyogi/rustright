@@ -835,7 +835,7 @@ func TestAnAppsReleaseIsCheckedBeforeAnythingCompiles(t *testing.T) {
 			}
 		}
 		asks := func(system, platform string) string {
-			return "shell app[" + system + "] <nil> pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + platform
+			return "app app[" + system + "] <nil> pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + platform
 		}
 		if want != slices.Equal(got, []string{asks("macos", "mac"), asks("windows", "win")}) || !want && got != nil {
 			t.Errorf("pin %s: %v", pin, got)

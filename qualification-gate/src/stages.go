@@ -386,7 +386,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		next func() (M, bool)
 		done M
 	}
-	parts := make([]part, len(selected))
+	parts, jobs := make([]part, len(selected)), make([]M, len(selected))
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
@@ -397,11 +397,12 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops twice: linted, and compiled
 		defer stop()
-		parts[i] = part{job: job, next: next}
+		parts[i], jobs[i] = part{job: job, next: next}, job
 		if !ok {
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
+	r.lintTogether(to, selected, jobs)
 	after := "" // the part that failed first: a build that cannot pass gives the line back (on GitHub, which has none, it goes on)
 	for _, linting := range []bool{true, false} {
 		broken := ""

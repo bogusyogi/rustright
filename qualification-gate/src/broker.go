@@ -657,6 +657,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var timedOut, handled bool
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
+			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
+				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
 			}
 			if !handled {
 				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
