@@ -183,6 +183,15 @@ func leaveLane() {
 	}
 }
 
+// othersWait says whether another build stands in line for the compile lane this run holds.
+func othersWait() bool {
+	if ownLane == nil {
+		return false
+	}
+	waiting, _ := os.ReadDir(ownLane.path + ".queue")
+	return slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(ownLane.path+".queue", w.Name())) })
+}
+
 // Time in line is not the request's: its deadline (G16) moves on by the wait, or a build failed because another ran first.
 func takeLane(lane *OsLock, job M) string {
 	if ownLane != nil {

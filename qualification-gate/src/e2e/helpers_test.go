@@ -104,7 +104,7 @@ func cargoCalls(t *testing.T, b *envBox) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\necho \"$CARGO_TARGET_DIR|$CARGO_BUILD_BUILD_DIR|$*\" >> '" + calls + "'\nexec '" + real + "' \"$@\"\n"
+	script := "#!/bin/sh\necho \"$CARGO_TARGET_DIR|$CARGO_BUILD_BUILD_DIR|$*\" >> '" + calls + "'\necho \"$CARGO_BUILD_TARGET $1\" >> '" + calls + ".host'\nexec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "cargo"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

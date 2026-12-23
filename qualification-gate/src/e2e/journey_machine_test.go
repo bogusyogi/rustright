@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.26 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.27 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -562,6 +562,28 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.write("page.js", "// clean\n")
 		if got := lint(0) + ", " + lint(0); got != "pass, cached" {
 			t.Errorf("the lint of clean files, twice: %v", got)
+		}
+	})
+
+	// RightKit, 23 December 2026: a build of its Go workspace ran the lint and type checks of every web package (OD-31).
+	j.step("a package's lint is asked only of a workspace that reads that package", func(t *testing.T) {
+		j.clear()
+		j.write("web/package.json", `{"name":"web","private":true,"scripts":{"lint":"node lint.mjs"}}`)
+		j.write("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
+		j.write("web/lint.mjs", "console.error(\"web: a lint error\"); process.exit(1);\n")
+		j.write(".gitignore", "node_modules/\n")
+		j.write("app/notes.txt", "beside a web package\n")
+		j.write("pages/notes.txt", "x\n")
+		j.plan(planOf(nil, map[string]any{"id": "ws", "dir": "app", "kind": "node", "reads": []string{"app"}, "b": []string{j.note("app-built")}},
+			map[string]any{"id": "site", "dir": "pages", "kind": "node", "reads": []string{"pages", "web"}, "b": []string{j.note("site-built")}}))
+		if said := j.say(0, "build", "--workspace", "ws"); strings.Contains(said, "lint-web") || j.noted() != "app-built" {
+			t.Errorf("a workspace that reads nothing of web was asked its lint, or was not built (%s):\n%s", j.noted(), said)
+		}
+		if said := j.say(1, "build", "--workspace", "site"); !strings.Contains(said, "lint-web") || j.noted() != "app-built" {
+			t.Errorf("the workspace of web was not asked its lint, or was built with the error (%s):\n%s", j.noted(), said)
+		}
+		if said := j.say(1, "build", "--workspace", "ws", "--workspace", "site"); !strings.Contains(said, "lint-web") { // a build names its workspaces: all of them
+			t.Errorf("a build of every workspace was not asked every package's lint:\n%s", said)
 		}
 	})
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local release of the gate: build the five natives, sign on the Mac and on the Dell, finalize, sign the manifest, verify, upload.
 // Run from the primary checkout on the Mac: `node tools/release-local.mjs [--no-upload]`. See RELEASING.md.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -87,7 +87,14 @@ try {
     copyFileSync(path.join(src, "dist/native", t, "bin/gate"), path.join(notary, t, "gate"));
   }
   run("ditto", ["-c", "-k", notary, path.join(tmp, "notary.zip")]);
-  run("node", [path.join(RK, "notarize-macos.mjs"), "--no-staple", "--profile", NOTARY_PROFILE, "--receipt", path.join(tmp, "macos-notarize.json"), path.join(tmp, "notary.zip")]);
+  // Apple's answer took 164 and 499 seconds on 23 December 2026 and changes no byte of the binaries (--no-staple): the Dell works meanwhile.
+  const notarized = new Promise((done) => {
+    const child = spawn("node", [path.join(RK, "notarize-macos.mjs"), "--no-staple", "--profile", NOTARY_PROFILE, "--receipt", path.join(tmp, "macos-notarize.json"), path.join(tmp, "notary.zip")], { stdio: ["ignore", "pipe", "pipe"] });
+    let said = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => { said += chunk; });
+    child.on("error", (error) => done(`notarize: ${error.message}`));
+    child.on("close", (code) => done(code === 0 ? "" : `notarize failed (${code}):\n${said.trim().split("\n").slice(-20).join("\n")}`));
+  });
 
   step("Windows: sign gate.exe and finalize on the Dell");
   const dellTemp = ssh("[IO.Path]::GetTempPath()");
@@ -101,6 +108,10 @@ try {
   dellRun("finalize", `-Dir ${dellDir}`);
   mkdirSync(out, { recursive: true });
   for (const sub of ["dist/archives", "dist/direct-release"]) run("scp", ["-q", `${DELL}:${remote}/src/${sub}/*`, out]);
+
+  step("Apple's answer on the macOS binaries");
+  const refused = await notarized;
+  if (refused) fail(refused);
 
   step("sign release-manifest.sig (ECDSA P-256) and verify");
   let pem;

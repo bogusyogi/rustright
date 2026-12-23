@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -139,6 +140,22 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("the final Cargo arguments:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
+		// One build folder per machine (OD-27): every compile is told this machine's own target, so a build for another
+		// target never empties what the everyday build left (23 December 2026, 0.6.20).
+		out, _ := exec.Command("rustc", "-vV").Output()
+		_, host, _ := strings.Cut(string(out), "host: ")
+		host, _, _ = strings.Cut(host, "\n")
+		compiles := 0
+		for _, line := range strings.Split(strings.TrimSpace(readText(t, calls+".host")), "\n") {
+			if given, verb, _ := strings.Cut(line, " "); verb == "build" || verb == "test" || verb == "clippy" {
+				if compiles++; host == "" || given != strings.TrimSpace(host) {
+					t.Errorf("cargo %s was given the target %q, this machine is %q", verb, given, host)
+				}
+			}
+		}
+		if compiles == 0 {
+			t.Error("no compile of this build was seen, so its target is not known")
+		}
 	})
 	j.step("a document nobody compiles builds nothing", func(t *testing.T) {
 		j.write("docs/readme.md", "docs, edited\n")
@@ -199,7 +216,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		j.write("core/src/lib.rs", core)
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	})
-	j.step("a part that does not compile ends the build, and the parts after it are not compiled", func(t *testing.T) {
+	j.step("a part that does not compile is named, and the parts after it are compiled only while nobody waits", func(t *testing.T) {
 		app, other := readText(t, filepath.Join(j.repo, "app", "src", "lib.rs")), readText(t, filepath.Join(j.repo, "other", "src", "lib.rs"))
 		j.write("app/src/lib.rs", app+"\n#[cfg(not(clippy))]\ncompile_error!(\"seen by the compiler alone\");\n")
 		j.write("other/src/lib.rs", other+"\npub fn two() -> u32 {\n    2\n}\n")
@@ -207,7 +224,8 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "b:2 fail") {
 			t.Errorf("the part that does not compile: %v", got)
 		}
-		if got := statuses(doc, "jrn_other"); !slices.Equal(got, []string{"b:1 pass", "b:2 not-run", "build:1 not-run"}) {
+		// an app of this machine may stand in the same line just then: the build then ends there (the queue journey holds both cases)
+		if got := statuses(doc, "jrn_other"); !slices.Equal(got, []string{"b:1 pass", "b:2 not-run", "build:1 not-run"}) && !slices.Contains(got, "build:1 pass") {
 			t.Errorf("the part after it: %v", got)
 		}
 		j.write("app/src/lib.rs", app)
