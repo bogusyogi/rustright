@@ -769,3 +769,15 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 		t.Errorf("with no names: %v", got)
 	}
 }
+
+// Two programs that print at the same time mix their lines (RightKit's logs, 23 December 2026): the numbers still find the one that quit.
+func TestARustTestProgramThatQuitIsNamed(t *testing.T) {
+	const one, two = "     Running unittests src/lib.rs (a)\nrunning 6 tests\ntest a ... running 1 test\n", "     Running tests/b.rs (b)\nrunning 59 tests\ntest c ... ok\n"
+	const results = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out\ntest result: ok. 4 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out\n"
+	if said := quitTests(one + results); said != "" {
+		t.Errorf("programs that all gave a result: %s", said)
+	}
+	if said := quitTests(one + two + results); !strings.HasPrefix(said, "Running tests/b.rs (b): 59 tests") {
+		t.Errorf("the program that quit: %q", said)
+	}
+}

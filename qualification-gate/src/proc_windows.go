@@ -211,7 +211,11 @@ func ownsTrees() bool {
 	return ok
 }
 
-func endGroup(pid int)           {}
+func endGroup(pid int)  {}
+func giveWay(*exec.Cmd) {}
+
+// startLow makes a step, and all it starts, below normal priority. Windows takes that as it is made.
+func startLow(c *exec.Cmd)       { c.SysProcAttr.CreationFlags |= 0x00004000 }
 func leaderStart(pid int) string { return "" }
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
@@ -259,6 +263,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 // OsLock opens the file with no sharing; Windows releases it if we die.
 type OsLock struct {
 	path string
+	last bool // it goes behind everyone who waits, whenever its run came
 	h    syscall.Handle
 	held bool
 }

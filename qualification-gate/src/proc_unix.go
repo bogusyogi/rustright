@@ -112,6 +112,14 @@ func (t *procTree) endAll(c *exec.Cmd, finished bool) {
 
 func (t *procTree) close() {}
 
+// giveWay lowers the priority of a step that has started, and of all it starts: ten steps below this process.
+func giveWay(c *exec.Cmd) {
+	if was, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0); err == nil {
+		_ = syscall.Setpriority(syscall.PRIO_PGRP, c.Process.Pid, either(runtime.GOOS == "linux", 20-was, was)+10)
+	}
+}
+func startLow(*exec.Cmd) {}
+
 func ownsTrees() bool { return true }
 
 // Retain the display time but bind Linux ownership to start ticks since boot.
@@ -170,6 +178,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 // Kernel file locks are released on process exit.
 type OsLock struct {
 	path string
+	last bool // it goes behind everyone who waits, whenever its run came
 	f    *os.File
 }
 

@@ -50,7 +50,11 @@ func arrival(came time.Time, parent string) time.Time {
 // A waiter says on stderr what it waits for and how many are in front, and at the end how long it took.
 func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	dir, came, said, count := l.path+".queue", time.Now(), 0, time.Time{}
-	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", arrived.UnixNano()+turns.Add(1), os.Getpid()))}
+	place := arrived.UnixNano() + turns.Add(1)
+	if l.last {
+		place = came.UnixNano()
+	}
+	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", place, os.Getpid()))}
 	acquireSoon(mine)
 	return func() bool {
 			front, held, all := 0, false, !time.Now().Before(count) // all are counted every 5 s; between, one in front is enough to wait

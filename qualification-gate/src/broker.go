@@ -181,15 +181,23 @@ func leaveLane() {
 		ownLane.release()
 		ownLane = nil
 	}
+	if testTurn != nil {
+		testTurn.release()
+		testTurn = nil
+	}
 }
+
+// testTurn is held by the one compile of tests that may stand in the compile lane or wait for it. It takes a new place behind everyone
+// there and leaves after each part, so a build of an app never waits for more than one ("they don't fight for resources", Adrian, 23 December 2026).
+var testTurn *OsLock
+
+const testsWaitAtMost = 30 * time.Minute
 
 // othersWait says whether another build stands in line for the compile lane this run holds.
 func othersWait() bool {
-	if ownLane == nil {
-		return false
-	}
-	waiting, _ := os.ReadDir(ownLane.path + ".queue")
-	return slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(ownLane.path+".queue", w.Name())) })
+	queue := laneLock().path + ".queue"
+	waiting, _ := os.ReadDir(queue)
+	return slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name())) })
 }
 
 // Time in line is not the request's: its deadline (G16) moves on by the wait, or a build failed because another ran first.
@@ -199,7 +207,16 @@ func takeLane(lane *OsLock, job M) string {
 	}
 	came := now()
 	inLineSince.Store(time.Now().UnixNano())
-	why := takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
+	why := ""
+	if lane.last {
+		turn := &OsLock{path: sharedPath("compile-tests.lock")}
+		if why = takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond); why == "" {
+			testTurn = turn
+		}
+	}
+	if why == "" {
+		why = takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
+	}
 	inLine.Add(time.Now().UnixNano() - inLineSince.Swap(0))
 	liveRuns("asked") // the build in front may have been killed while this one waited: its compiler is ended first
 	if d, ok := num(job, "deadline"); ok {
@@ -444,7 +461,7 @@ func execute(job M, jobDir string, pause func()) M {
 		prepare()
 	}
 	env = env.with("GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
-	var lints, built, tests, packed []planStep
+	var lints, built, testing, tests, packed []planStep
 	for _, step := range steps {
 		switch step.Class {
 		case "test":
@@ -454,6 +471,8 @@ func execute(job M, jobDir string, pause func()) M {
 		default:
 			if isLint.MatchString(step.Cmd) {
 				lints = append(lints, step)
+			} else if compilesTests.MatchString(step.Cmd) {
+				testing = append(testing, step)
 			} else {
 				built = append(built, step)
 			}
@@ -462,7 +481,7 @@ func execute(job M, jobDir string, pause func()) M {
 	rust := ws.Kind != "node" && ws.Kind != "go" && usesCargo(repo, sha, steps)
 	var other M
 	linted := false
-	compile := func(built []planStep) {
+	compile := func(built []planStep, last bool) {
 		compiles := false
 		for _, step := range built {
 			compiles = compiles || step.Run
@@ -475,6 +494,11 @@ func execute(job M, jobDir string, pause func()) M {
 		// before the tests, which compile nothing.
 		// Until this run has compiled something, it is not at work in the folder while it waits, and looks again when its turn comes.
 		lane, asked := laneLock(), time.Now()
+		// A build that has waited half an hour, Adrian's limit for the line, goes behind nobody new any more: its tests are compiled too.
+		if lane.last = last && inLine.Load() < int64(testsWaitAtMost); last {
+			leaveLane()
+			defer leaveLane()
+		}
 		if !held.compiled {
 			held.leave()
 		}
@@ -505,8 +529,8 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	// Every part is linted before one is compiled, so one build names every lint and type error of the app (Adrian, 23 December 2026: of 50
 	// failed builds 20 had one, and agents fixed them one build at a time).
-	for _, steps := range [][]planStep{lints, built} {
-		compile(steps)
+	for i, steps := range [][]planStep{lints, built, testing} {
+		compile(steps, i == 2)
 		if other != nil {
 			return other
 		}
@@ -529,7 +553,7 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
-		compile(packed)
+		compile(packed, false)
 	}
 	failed = slices.ContainsFunc(report, stopped)
 	if after := str(job, "after"); after != "" && !failed {
@@ -541,6 +565,41 @@ func execute(job M, jobDir string, pause func()) M {
 
 // isLint is Class B's Rust lint, which compiles.
 var isLint = regexp.MustCompile(`\bcargo\s+clippy\b`)
+
+var (
+	testsAnnounced = regexp.MustCompile(`(?m)running (\d+) tests?\s*$`)
+	testsCounted   = regexp.MustCompile(`test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured`)
+	testProgram    = regexp.MustCompile(`(?m)^\s*(?:Running|Doc-tests) .+$`)
+)
+
+// quitTests says which Rust test program announced its tests and gave no result for them: one that calls exit(0) halfway ends as a pass, and
+// Cargo sees the exit code alone. Announcements and results are matched by number, for programs that print at the same time.
+func quitTests(log string) string {
+	counted := map[int]int{}
+	for _, m := range testsCounted.FindAllStringSubmatch(log, -1) {
+		total := 0
+		for _, n := range m[1:] {
+			v, _ := strconv.Atoi(n)
+			total += v
+		}
+		counted[total]++
+	}
+	announced := testsAnnounced.FindAllStringSubmatchIndex(log, -1)
+	for i := len(announced) - 1; i >= 0; i-- { // the result that is missing is of the last one of that number
+		n, _ := strconv.Atoi(log[announced[i][2]:announced[i][3]])
+		if counted[n]--; counted[n] < 0 {
+			who := "a test program"
+			if named := testProgram.FindAllString(log[:announced[i][0]], -1); len(named) > 0 {
+				who = strings.TrimSpace(named[len(named)-1])
+			}
+			return fmt.Sprintf("%s: %d tests were announced and no result came for them, so this is no pass: a test ended the program itself", who, n)
+		}
+	}
+	return ""
+}
+
+// compilesTests is Class B's compile of Rust tests, doc tests included. It comes after everything an app needs.
+var compilesTests = regexp.MustCompile(`\bcargo\s+test\b`)
 
 var namesCargo = regexp.MustCompile(`\b(?:cargo|rustc)\b`)
 
@@ -708,6 +767,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				job["changed"] = edited
 			}
 			mixed := job["changed"] != nil
+			if ok && compilesTests.MatchString(step.Cmd) {
+				problem = quitTests(readText(logPath))
+				ok = problem == ""
+			}
 			if ok && keep {
 				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
 				ok = problem == ""

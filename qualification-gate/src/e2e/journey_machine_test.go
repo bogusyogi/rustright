@@ -518,6 +518,34 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		}
 	})
 
+	j.step("it is built and tested while its own repository compiles and tests something else, and both are stored", func(t *testing.T) {
+		hold := filepath.Join(j.tmp, "hold-same-repo")
+		_ = j.held(hold)
+		slow := map[string]any{"id": "slow", "dir": ".", "kind": "node", "reads": []string{"main.go"}, "build": []string{stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}
+		j.plan(planOf(nil, goWorkspace(map[string]any{"build": []string{"go build -o " + os.DevNull + " ."}, "tests": []string{"go test -count=1 ."}}), slow))
+		other := j.start(j.repo, "build", "--workspace", "slow")
+		until(t, "the other build of the repository is at work", func() bool {
+			at, _ := j.ask(0, "status", "--folder", j.repo)["running"].([]any)
+			return len(at) == 1
+		})
+		tool := j.start(j.repo, "build", "--workspace", "tool")
+		until(t, "the Go build ends or waits", func() bool {
+			select {
+			case <-tool.ended:
+				return true
+			default:
+				return strings.Contains(tool.err(), "waiting for")
+			}
+		})
+		if strings.Contains(tool.err(), "waiting for") {
+			t.Errorf("a Go build waited for a build of its own repository: %s", tool.err())
+		}
+		_ = os.Remove(hold) // only now can the other build end
+		tool.passes("the Go build beside another of its repository")
+		other.passes("the build beside a Go build")
+		j.say(0, "stored", "--workspace", "tool", "--workspace", "slow")
+	})
+
 	j.step("a failing Go test is named, for the caller and in the run", func(t *testing.T) {
 		j.write("main_test.go", "package main\n\nimport \"testing\"\n\nfunc TestBroken(t *testing.T) { t.Fatal(\"broken on purpose\") }\n")
 		j.plan(planOf(nil, goWorkspace(map[string]any{"tests": []string{"go test ./..."}})))

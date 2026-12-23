@@ -121,10 +121,17 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	c.Env = env.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
+	tests := env["GATE_LANE"] == "test" // they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
+	if tests {
+		startLow(c)
+	}
 	if err := tree.start(c); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		tree.close()
 		return 127, since(), false
+	}
+	if tests {
+		giveWay(c)
 	}
 	if stepsFile != "" {
 		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid)))

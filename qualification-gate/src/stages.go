@@ -271,7 +271,9 @@ func cmdBuild(args []string) int {
 	var doc M
 	for doc == nil {
 		pass, err := run.preflightInTurn(false)
-		if err == nil && pass && release == nil {
+		// A build of Go alone waits for no build of its repository, and none waits for it: its tests stood behind Rust compiles (Adrian, 23 December 2026).
+		onlyGo := !slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" })
+		if err == nil && pass && release == nil && !onlyGo {
 			asked := now() // waiting behind a build of the same repository is waiting in line: it was in neither figure, so never flagged
 			run.began = either(run.began == 0, asked, run.began)
 			release, err = run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
@@ -407,7 +409,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
 		}
-		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops twice: linted, and compiled
+		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops three times: linted, compiled, and its tests compiled
 		defer stop()
 		parts[i], jobs[i] = part{job: job, next: next}, job
 		if !ok {
@@ -419,7 +421,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
 	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
 	after, first, linted := "", "", []string(nil)
-	for _, linting := range []bool{true, false} {
+	for _, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		broken := ""
 		for i, ws := range selected {
 			part := &parts[i]
@@ -528,9 +530,15 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if stopping.Load() && status == "fail" { // its owner stopped it: neither the code nor the machine failed, and what is stored of these files stays
 		status, machine = "cancelled", ""
 	}
-	r.keepEarlier(build, test)
 	var err error
-	if status != "cancelled" {
+	if status != "cancelled" { // read and written as one: two builds of the repository can end at once
+		var written func()
+		if written, err = r.lockRepo(p("builds", r.rkey, "results.lock"), "another build's results to be written"); err == nil {
+			defer written()
+		}
+	}
+	r.keepEarlier(build, test)
+	if err == nil && status != "cancelled" {
 		err = writeJSON(resultFile(r.rkey, r.tree, "build"), build)
 		test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
 		if err2 := writeJSON(resultFile(r.rkey, r.tree, "test"), test); err == nil {

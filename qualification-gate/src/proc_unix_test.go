@@ -141,3 +141,40 @@ func TestAnotherCompilerUnderTheSamePinIsAnotherKey(t *testing.T) {
 		t.Error("the key does not follow the compiler")
 	}
 }
+
+// Second reader, 23 December 2026: a dead run whose process still answers, or whose pid is another's by now, left its step running unnamed.
+func TestALeftoverIsEndedOnlyWhenItsRunIsProvenDead(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	step := exec.Command("sleep", "60")
+	step.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := step.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = step.Wait(); close(ended) }()
+	defer func() { _ = step.Process.Kill() }()
+	const id = "01-run"
+	_ = os.MkdirAll(filepath.Dir(stepsOf(id)), 0o755)
+	appendLine(stepsOf(id), fmt.Sprintf("%d %s", step.Process.Pid, leaderStart(step.Process.Pid)))
+	record := func(start string) {
+		if err := writeJSON(p("running", id+".json"), M{"run_id": id, "folder": "x", "pid": os.Getpid(), "pid_start": start}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(leaderStart(os.Getpid()))
+	liveRuns("running")
+	if stepsLeft(id) == "" || !isFile(p("running", id+".json")) {
+		t.Error("the step of a run whose process exists was ended, or is not on record any more")
+	}
+	record("another time")
+	liveRuns("running")
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("the step of a run whose pid is another process's by now goes on")
+	}
+	if isFile(p("running", id+".json")) || exists(p("asked", id+".lock")) {
+		t.Error("the dead run left a record or a lock file")
+	}
+}

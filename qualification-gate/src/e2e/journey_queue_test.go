@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -578,6 +579,70 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 		if !ran("B4-later") || !strings.Contains(said, "went on after more failed") || !strings.Contains(said, "workspace ws: pass") {
 			t.Errorf("with nobody waiting, the other part was not built (%s):\n%s", j.noted(), said)
+		}
+	})
+
+	j.step("the tests of a build are compiled after its crates, and an app's build waits for one such compile at most", func(t *testing.T) {
+		delete(j.env, "GATE_ARRIVED")
+		j.clear()
+		clear(ours)
+		holdFirst := j.held(filepath.Join(j.tmp, "hold-first-tests"))
+		parts := func(label, hold string) map[string]any {
+			var all []map[string]any
+			for _, id := range []string{"one", "two"} {
+				step := func(what string) string { return stepCmd("step", j.ledger, label+"-"+id+what, "src.txt", "0") }
+				all = append(all, space(id, map[string]any{"kind": "cargo", "tests": []string{stepCmd("pass")}, "build": []string{step("-crate") + " && " + stepCmd("pass", "cargo")},
+					"b": []string{step("-tests") + " && " + stepCmd("hold", hold) + " && " + stepCmd("pass", "cargo test")}}))
+			}
+			return planOf(nil, all...)
+		}
+		begin := func(label, hold string) *run {
+			b := lay(j.project("last-"+label), label, noHold, noHold)
+			b.plan(parts(label, hold))
+			r := b.start(b.repo, "build", "--workspace", "one", "--workspace", "two")
+			ours[strconv.Itoa(r.cmd.Process.Pid)] = true
+			return r
+		}
+		busy := begin("busy", holdFirst)
+		j.awaits("busy-one-tests")
+		app := begin("app", noHold)
+		waiting(t, 1)
+		_ = os.Remove(holdFirst)
+		busy.passes("the build whose tests were being compiled")
+		app.passes("the app's build")
+		order := strings.Split(j.noted(), ",")
+		at := func(label string) int { return slices.Index(order, label) }
+		if at("busy-two-crate") < 0 || at("busy-two-crate") > at("busy-one-tests") {
+			t.Errorf("tests were compiled before every crate was: %v", order)
+		}
+		if at("app-two-crate") < 0 || at("app-two-crate") > at("busy-two-tests") {
+			t.Errorf("an app's build stood behind more than one compile of another build's tests: %v", order)
+		}
+	})
+
+	j.step("tests run at a lower priority than compiles", func(t *testing.T) {
+		j.clear()
+		standardStub(j.write)
+		level := func(name string) (cmd, file string) {
+			file = filepath.Join(j.tmp, name+"-priority")
+			if runtime.GOOS == "windows" {
+				return `powershell -NoProfile -Command "(Get-Process -Id $PID).PriorityClass" > "` + file + `"`, file
+			}
+			return `ps -o nice= -p $$ > "` + file + `"`, file
+		}
+		building, builds := level("build")
+		testing, tests := level("test")
+		j.plan(planOf(nil, space("ws", map[string]any{"build": []string{building}, "tests": []string{testing}})))
+		j.say(0, "build", "--workspace", "ws")
+		b, s := strings.TrimSpace(readText(t, builds)), strings.TrimSpace(readText(t, tests))
+		low := s == "BelowNormal"
+		if runtime.GOOS != "windows" {
+			was, _ := strconv.Atoi(b)
+			is, err := strconv.Atoi(s)
+			low = err == nil && is > was
+		}
+		if !low {
+			t.Errorf("a build step ran at %q and a test step at %q", b, s)
 		}
 	})
 
