@@ -76,6 +76,18 @@ func claimMembers(rkey, folder string, members map[string]string) string {
 	return ""
 }
 
+// takenOver says whether another checkout has built one of these packages since this one did.
+func takenOver(repo string, members map[string]string) bool {
+	rkey, err := repoKey(repo)
+	known := readJSON(membersFile())
+	for name, dir := range members {
+		if was, _ := known[name].(map[string]any); err != nil || was != nil && (was["repo_key"] != rkey || was["rel_dir"] != dir || was["folder"] != folderKey(repo)) {
+			return true
+		}
+	}
+	return false
+}
+
 // evictUnits takes a package's units out of the shared build folder. Cargo 1.100 keeps each in build/<name>/<hash>,
 // under the profile, and under the target triple when there is one. Registry crates and other names are left alone.
 func evictUnits(name string) error {

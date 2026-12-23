@@ -121,7 +121,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	c.Env = env.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
-	tests := env["GATE_LANE"] == "test" // they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
+	tests := env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" // Go's tests may start builds, and a compile is never lowered. The others: they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
 	if tests {
 		startLow(c)
 	}

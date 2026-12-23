@@ -247,7 +247,7 @@ func appendLog(path, text string) {
 
 // keepTestExes is what the build step does once Cargo has built the tests: keep the executables, and run the
 // library's doctests while the compile lane is still held. It returns why the step must fail, or "".
-func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
+func keepTestExes(ws *Workspace, c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
 	exes, lib, err := readNoRunLog(logPath, cwd)
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
@@ -264,6 +264,15 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
 	all[c.selection()] = set
+	for old := range all { // of a step the workspace no longer has
+		if !slices.ContainsFunc(slices.Concat(ws.steps("b"), ws.steps("build")), func(s Step) bool {
+			_, c, keeps := noRunCommand(s.Cmd)
+			return keeps && c.selection() == old
+		}) {
+			delete(all, old)
+			_ = os.RemoveAll(filepath.Join(target, ".gate-tests", digestOf(old)))
+		}
+	}
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the test executables: " + err.Error()
 	}
@@ -335,10 +344,10 @@ func keepFiles(root string, exes []testExe) error {
 	before, _ := os.ReadDir(root)
 	dir := filepath.Join(root, fmt.Sprint(time.Now().UnixNano()))
 	keep := func(from, to string) error {
-		if err := os.Link(from, to); err == nil {
+		if runtime.GOOS != "windows" && os.Link(from, to) == nil {
 			return nil
 		}
-		return copyFile(from, to) // another disk, or one without links
+		return copyFile(from, to) // another disk; and Windows lets nobody take away a file that runs, under any of its names
 	}
 	for i := range exes {
 		from := filepath.Dir(exes[i].Exe)

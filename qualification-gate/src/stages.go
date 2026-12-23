@@ -197,6 +197,36 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 	return err == nil && r.preflight["status"] == "pass", err
 }
 
+// lockBuilds is one build at a time of the repository's Rust, and of each of its Go workspaces: each has an outputs folder of its own. A build of
+// Go alone waits only for one that builds the same workspace. The locks are taken in one order, so two builds never wait for each other.
+func (r *stageRun) lockBuilds(selected []*Workspace, rust bool) (func(), error) {
+	var paths []string
+	for _, ws := range selected {
+		if ws.Kind == "go" {
+			paths = append(paths, p("builds", r.rkey, "go-"+ws.ID+".lock"))
+		}
+	}
+	slices.Sort(paths)
+	if rust {
+		paths = append([]string{p("builds", r.rkey, "stage.lock")}, paths...)
+	}
+	var held []func()
+	release := func() {
+		for _, free := range held {
+			free()
+		}
+	}
+	for _, path := range paths {
+		free, err := r.lockRepo(path, "the build before it in this repository")
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, free)
+	}
+	return release, nil
+}
+
 // lockRepo is one run at a time for what the lock names: the builds and tests of a repository share its outputs
 // folders. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo(path, what string) (func(), error) {
@@ -273,10 +303,10 @@ func cmdBuild(args []string) int {
 		pass, err := run.preflightInTurn(false)
 		// A build of Go alone waits for no build of its repository, and none waits for it: its tests stood behind Rust compiles (Adrian, 23 December 2026).
 		onlyGo := !slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" })
-		if err == nil && pass && release == nil && !onlyGo {
+		if err == nil && pass && release == nil {
 			asked := now() // waiting behind a build of the same repository is waiting in line: it was in neither figure, so never flagged
 			run.began = either(run.began == 0, asked, run.began)
-			release, err = run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
+			release, err = run.lockBuilds(selected, !onlyGo)
 			if run.waited += now() - asked; err == nil {
 				defer release()
 			}
@@ -854,7 +884,7 @@ func runCI(a *parsed, route string) int {
 	} else if !pass {
 		return run.reportPreflight(a)
 	}
-	release, err := run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
+	release, err := run.lockBuilds(selected, true)
 	if err != nil {
 		return refused(a, err)
 	}

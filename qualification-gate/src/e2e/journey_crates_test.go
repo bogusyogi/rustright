@@ -222,7 +222,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 	j.step("a test that ends its own program with exit code 0 is no pass", func(t *testing.T) {
 		was := readText(t, filepath.Join(j.repo, "other", "src", "lib.rs"))
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_quits() {\n        std::process::exit(0);\n    }\n\n    #[test]\n    fn b_fails() {\n        assert_eq!(super::one(), 2);\n    }\n}\n")
-		contains(t, "the build of a crate whose test quits", j.say(1, "build", "--workspace", "jrn_other"), "workspace jrn_other: fail", "2 tests were announced and no result came")
+		contains(t, "the build of a crate whose test quits", j.say(1, "build", "--workspace", "jrn_other"), "workspace jrn_other: fail", "/jrn_other-", "2 tests were announced and no result came")
 		j.write("other/src/lib.rs", was)
 	})
 	j.step("a part that does not compile is named, and the parts after it are compiled only while nobody waits", func(t *testing.T) {
@@ -419,5 +419,22 @@ fn says_whose_it_is() {
 			}
 		}
 		first.say(0, ask...)
+	})
+
+	// A command Gate cannot take apart is run by Cargo itself, in the shared folder.
+	j.step("tests that Cargo runs are no pass once another checkout took the crate", func(t *testing.T) {
+		source(first, "first", "\npub fn last() {}\n")
+		source(second, "second", "\npub fn last() {}\n")
+		first.plan(planOf(nil, map[string]any{"id": "jrn_twin", "dir": ".", "kind": "cargo", "reads": []string{"twin", "Cargo.toml", "Cargo.lock"},
+			"b": []string{"cargo test --release --locked --offline --no-run"}, "tests": []string{`cargo test --release --locked --offline "--tests"`}}))
+		_ = os.Remove(filepath.Join(j.tmp, "ran-first"))
+		j.held(hold)
+		testing := first.start(first.repo, ask...)
+		testing.reaches("the first checkout's tests run", func() bool { return ran("first") == 1 })
+		second.say(0, ask...)
+		_ = os.Remove(hold)
+		if code := testing.ends(); code != 2 || !strings.Contains(testing.out(), "another checkout's build took these crates") {
+			t.Errorf("exit %d\n%s%s", code, testing.out(), testing.err())
+		}
 	})
 }

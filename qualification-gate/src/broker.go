@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -191,7 +192,8 @@ func leaveLane() {
 // there and leaves after each part, so a build of an app never waits for more than one ("they don't fight for resources", Adrian, 23 December 2026).
 var testTurn *OsLock
 
-const testsWaitAtMost = 30 * time.Minute
+// testsWaitAtMost is how long one such compile lets others go first. Then it takes its run's own place, and the next one starts at the back again.
+var testsWaitAtMost = 30 * time.Minute
 
 // othersWait says whether another build stands in line for the compile lane this run holds.
 func othersWait() bool {
@@ -460,7 +462,7 @@ func execute(job M, jobDir string, pause func()) M {
 		}
 		prepare()
 	}
-	env = env.with("GATE_LANE", "build", "CARGO_TERM_VERBOSE", "true")
+	env = env.with("GATE_LANE", "build", "GATE_KIND", ws.Kind, "CARGO_TERM_VERBOSE", "true")
 	var lints, built, testing, tests, packed []planStep
 	for _, step := range steps {
 		switch step.Class {
@@ -495,7 +497,7 @@ func execute(job M, jobDir string, pause func()) M {
 		// Until this run has compiled something, it is not at work in the folder while it waits, and looks again when its turn comes.
 		lane, asked := laneLock(), time.Now()
 		// A build that has waited half an hour, Adrian's limit for the line, goes behind nobody new any more: its tests are compiled too.
-		if lane.last = last && inLine.Load() < int64(testsWaitAtMost); last {
+		if lane.last = last; last {
 			leaveLane()
 			defer leaveLane()
 		}
@@ -569,11 +571,12 @@ var isLint = regexp.MustCompile(`\bcargo\s+clippy\b`)
 var (
 	testsAnnounced = regexp.MustCompile(`(?m)running (\d+) tests?\s*$`)
 	testsCounted   = regexp.MustCompile(`test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured`)
-	testProgram    = regexp.MustCompile(`(?m)^\s*(?:Running|Doc-tests) .+$`)
+	testProgram    = regexp.MustCompile(`(?m)^(?:\s*(?:Running|Doc-tests)|\$) .+$`)
 )
 
 // quitTests says which Rust test program announced its tests and gave no result for them: one that calls exit(0) halfway ends as a pass, and
-// Cargo sees the exit code alone. Announcements and results are matched by number, for programs that print at the same time.
+// Cargo sees the exit code alone. Announcements and results are matched by number, for programs that print at the same time. Only a program's
+// first announcement is its own: a test may start its program again, print through it and end it on purpose.
 func quitTests(log string) string {
 	counted := map[int]int{}
 	for _, m := range testsCounted.FindAllStringSubmatch(log, -1) {
@@ -584,13 +587,20 @@ func quitTests(log string) string {
 		}
 		counted[total]++
 	}
-	announced := testsAnnounced.FindAllStringSubmatchIndex(log, -1)
+	programs, announced := testProgram.FindAllStringIndex(log, -1), testsAnnounced.FindAllStringSubmatchIndex(log, -1)
+	of := func(at int) int { // the program whose output this is in
+		return sort.Search(len(programs), func(k int) bool { return programs[k][0] > at }) - 1
+	}
 	for i := len(announced) - 1; i >= 0; i-- { // the result that is missing is of the last one of that number
+		program := of(announced[i][0])
+		if i > 0 && program >= 0 && of(announced[i-1][0]) == program {
+			continue
+		}
 		n, _ := strconv.Atoi(log[announced[i][2]:announced[i][3]])
 		if counted[n]--; counted[n] < 0 {
 			who := "a test program"
-			if named := testProgram.FindAllString(log[:announced[i][0]], -1); len(named) > 0 {
-				who = strings.TrimSpace(named[len(named)-1])
+			if program >= 0 {
+				who = strings.TrimPrefix(strings.TrimSpace(log[programs[program][0]:programs[program][1]]), "$ ")
 			}
 			return fmt.Sprintf("%s: %d tests were announced and no result came for them, so this is no pass: a test ended the program itself", who, n)
 		}
@@ -753,6 +763,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			if !handled {
 				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
+				if cargo && step.Class == "test" && code == 0 && compilesTests.MatchString(step.Cmd) && takenOver(repo, packageMembers(repo, sha, ws)) {
+					code = 127
+					appendLog(logPath, "gate: another checkout's build took these crates while they were tested, so this is no pass: ask for the build again")
+				}
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
@@ -772,7 +786,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok = problem == ""
 			}
 			if ok && keep {
-				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				problem = keepTestExes(ws, built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
 				ok = problem == ""
 			}
 			if ok && !mixed {
