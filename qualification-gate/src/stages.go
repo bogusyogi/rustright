@@ -543,6 +543,18 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		status, code = "fail", exitUsage
 	}
 	took, waited := now()-began, deadline-began-stepTimeoutS
+	if say && status == "fail" && now() >= deadline {
+		var done, left []string
+		for _, ws := range selected {
+			if st := str(results[ws.ID], "status"); st == "pass" {
+				done = append(done, ws.ID)
+			} else {
+				left = append(left, ws.ID)
+			}
+		}
+		fmt.Printf("the %d s of work one request may take (G16) ran out: %d finished (%s), %d not finished or not reached (%s). Ask for those again: what is built is reused\n",
+			stepTimeoutS, len(done), strings.Join(done, " "), len(left), strings.Join(left, " "))
+	}
 	if say {
 		fmt.Printf("took %.0f s, %.0f s of it in line%s\n", took, waited, either(of > 0, fmt.Sprintf(" (about %.0f s of work was expected)", expect), ""))
 	}

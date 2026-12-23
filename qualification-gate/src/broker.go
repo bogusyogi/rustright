@@ -785,5 +785,9 @@ func outcomeOf(result M) string {
 			}
 		}
 	}
+	if strings.HasPrefix(str(result, "reason"), "over-deadline") ||
+		slices.ContainsFunc(objs(result["steps"]), func(step M) bool { return str(step, "reason") == "over-deadline" }) {
+		return "over-limit" // the request's own time ran out: neither its code nor the machine failed (HeardRight on the Dell, 23 December 2026)
+	}
 	return "infrastructure"
 }
