@@ -59,6 +59,13 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
 			continue
 		}
+		// Cargo's own checks are asked only of a Cargo workspace under that manifest: a Go build was refused for a Cargo.lock whose crates
+		// were not published yet, and no app could compile its Go journeys (ScrapeRight and RightPass, 23 December 2026).
+		if cargos := strings.HasPrefix(check.ID, "lock-") || strings.HasPrefix(check.ID, "fmt-"); named != nil && cargos && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
+			return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node" && ws.touches(check.Dir)
+		}) {
+			continue
+		}
 		if named != nil && check.ofOnePackage() && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return slices.Contains(named, ws.ID) && ws.touches(check.Dir) }) {
 			continue
 		}

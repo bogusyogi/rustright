@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.30 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.31 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -473,6 +473,24 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.say(0, "preflight")
 		j.write(".gate.toml", "[workspace.probe]\ndir = \".\"\nkind = \"go\"\ntoolchain = \""+version+"\"\n")
 		contains(t, "the steps of a Go module", j.say(0, "preflight", "--dry-run"), "go test -count=1 -timeout=55m ./...")
+	})
+
+	// ScrapeRight and RightPass, 23 December 2026: a build of Go workspaces alone was refused for a Cargo.lock that could not be refreshed.
+	j.step("a Cargo lock that is out of date stops the crate it is of, and no Go workspace beside it", func(t *testing.T) {
+		requireCargo(t)
+		j.write("side/Cargo.toml", "[package]\nname = \"side\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[profile.release]\nstrip = \"symbols\"\n")
+		j.write("side/Cargo.lock", "version = 4\n\n[[package]]\nname = \"side\"\nversion = \"0.0.9\"\n")
+		j.write("side/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+		j.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+		j.write(".gate.toml", "[workspace.probe]\ndir = \".\"\nkind = \"go\"\ntoolchain = \""+version+"\"\n") // the crate is found by its manifest
+		if said := j.say(0, "build", "--workspace", "probe"); strings.Contains(said, "lock-side") || !strings.Contains(said, "workspace probe: pass") {
+			t.Errorf("a Go workspace was asked about a crate's lock, or was not built:\n%s", said)
+		}
+		if code, out, errOut := j.gate("build", "--workspace", "side"); code == 0 || !strings.Contains(out+errOut, "lock-side") {
+			t.Errorf("a crate with a lock that is out of date was built (exit %d):\n%s%s", code, out, errOut)
+		}
+		_ = os.RemoveAll(filepath.Join(j.repo, "side"))
+		_ = os.Remove(filepath.Join(j.repo, "rust-toolchain.toml"))
 	})
 
 	j.step("it builds, stores and tests while another project compiles Rust", func(t *testing.T) {
