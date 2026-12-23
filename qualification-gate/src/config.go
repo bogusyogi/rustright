@@ -87,6 +87,7 @@ type Check struct {
 	Dir       string   `json:"dir"`
 	Kind      string   `json:"kind,omitempty"`
 	Reads     []string `json:"reads"`
+	Skips     []string `json:"skips,omitempty"` // "!path" of reads: files and folders inside what it reads that it does not
 	TimeoutS  int      `json:"timeout_s"`
 	Lint      bool     `json:"lint,omitempty"` // Class B: a build runs it before it joins the line, and preflight never does
 	// The standard check: the gate's own rules (standard.go), run in-process over the commit.
@@ -404,7 +405,30 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+`: 'kind' is "cargo", "go" or "node"`)
 		}
 		if !check.Standard {
+			// An entry is one exact file or folder. A pattern named no path, so its check never ran again after its first pass; and "!path" takes
+			// a file or folder out of a folder the check reads (RightKit, 23 December 2026: a version raise reran its scripts' tests in every build).
+			var skips []string
+			check.Reads = slices.DeleteFunc(check.Reads, func(entry string) bool {
+				path, skip := strings.CutPrefix(entry, "!")
+				if strings.ContainsAny(path, "*?[") || skip && path == "" {
+					problems = append(problems, fmt.Sprintf("%s: 'reads' entry %q names nothing: an entry is one exact file or folder, never a pattern", where, entry))
+				} else if skip {
+					skips = append(skips, path)
+				}
+				return skip
+			})
 			check.Reads = reads(check.Reads, where, &problems)
+			for _, skip := range skips {
+				if name := cleanOrDot(skip); badPath(skip) || !slices.ContainsFunc(check.Reads, func(read string) bool {
+					folder := cleanOrDot(read)
+					return folder == "." && name != "." || strings.HasPrefix(name, folder+"/")
+				}) {
+					problems = append(problems, fmt.Sprintf("%s: 'reads' exclusion %q lies in no folder this check reads", where, "!"+skip))
+				} else {
+					check.Skips = append(check.Skips, name)
+				}
+			}
+			slices.Sort(check.Skips)
 		}
 		check.TimeoutS, check.Systems = timeout(check.TimeoutS, checkTimeoutS, where, &problems), nil
 		kept = append(kept, check)
