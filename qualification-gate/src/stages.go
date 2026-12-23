@@ -271,7 +271,11 @@ func cmdBuild(args []string) int {
 	for doc == nil {
 		pass, err := run.preflightInTurn(false)
 		if err == nil && pass && release == nil {
-			if release, err = run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository"); err == nil {
+			// Waiting behind a build of the same repository is waiting in line: it was in neither figure, so it was never flagged (23 December 2026).
+			asked := now()
+			run.began = either(run.began == 0, asked, run.began)
+			release, err = run.lockRepo(p("builds", run.rkey, "stage.lock"), "the build before it in this repository")
+			if run.waited += now() - asked; err == nil {
 				defer release()
 			}
 		}
@@ -491,7 +495,18 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		eprint("built, but files changed while it worked: " + someOf(changed) + ". What it made can be used and is in " + outputsDir(r.rkey, selected[0].ID) +
 			". No pass is stored, so it is no release: run the gate again for that, and only what changed is compiled")
 	}
-	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine}
+	// What the shared build folder gave this build: asked of every build's row since 23 December 2026, when a wasted cache could only be found by reading step logs.
+	built, reused := 0, 0
+	for _, result := range results {
+		for _, step := range objs(result["steps"]) {
+			var b, u int
+			if n, _ := fmt.Sscanf(strings.TrimSpace(str(step, "crates")), "crates: %d built, %d reused", &b, &u); n == 2 {
+				built, reused = built+b, reused+u
+			}
+		}
+	}
+	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
+		"crates_built": built, "crates_reused": reused}
 	record, _ := json.Marshal(row)
 	appendLine(p("logs", "builds.jsonl"), string(record))
 	if machine != "" {
