@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -710,5 +711,48 @@ func TestHostTripleIsRustcsHost(t *testing.T) {
 		if got := hostTriple(none); got != "" {
 			t.Errorf("hostTriple(%v) = %q, want nothing", none, got)
 		}
+	}
+}
+
+// RightKit on 23 December 2026: its Go workspace ax reads ["ax"], release-package reads its own folder, HeardRight's crates read
+// files inside tauri-app-next. A package's lint and type checks are asked only of a workspace that reads that package.
+func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
+	ax := Workspace{ID: "ax-go", Dir: "ax", Reads: []string{"ax"}}
+	release := Workspace{ID: "release-package", Dir: "packages/release", Reads: []string{"package.json", "packages/ci", "packages/release", "pnpm-lock.yaml"}}
+	crate := Workspace{ID: "heardright_core", Dir: "tauri-app-next", Reads: []string{"rust-toolchain.toml", "tauri-app-next/Cargo.toml", "tauri-app-next/heardright_core"}}
+	for _, c := range []struct {
+		ws   Workspace
+		dir  string
+		want bool
+	}{{ax, "packages/agent-ui-web", false}, {ax, "packages/release", false}, {release, "packages/release", true}, {release, "packages/ci", true},
+		{release, "packages/config", false}, {crate, "tauri-app-next", true}, {ax, ".", true}} {
+		if got := c.ws.touches(c.dir); got != c.want {
+			t.Errorf("%s and %s: %v", c.ws.ID, c.dir, got)
+		}
+	}
+	for id, want := range map[string]bool{"types-packages-config": true, "lint-tauri-app-next": true, "lint-rightkit": false, "fmt-ax": false} {
+		if got := (&Check{ID: id, Lint: true}).ofOnePackage(); got != want {
+			t.Errorf("%s: %v", id, got)
+		}
+	}
+	cfg := &Config{Workspaces: []Workspace{ax, release}, Checks: []Check{
+		{ID: "types-packages-config", Lint: true, Dir: "packages/config", Cmd: "x"}, {ID: "types-packages-release", Lint: true, Dir: "packages/release", Cmd: "x"}}}
+	asked := func(named []string) (ids []string) {
+		for i := range cfg.Checks {
+			c := &cfg.Checks[i]
+			if !(named != nil && c.ofOnePackage() && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return slices.Contains(named, ws.ID) && ws.touches(c.Dir) })) {
+				ids = append(ids, c.ID)
+			}
+		}
+		return ids
+	}
+	if got := asked([]string{"ax-go"}); len(got) != 0 {
+		t.Errorf("ax was asked %v", got)
+	}
+	if got := asked([]string{"release-package"}); !slices.Equal(got, []string{"types-packages-release"}) {
+		t.Errorf("release-package was asked %v", got)
+	}
+	if got := asked(nil); len(got) != 2 {
+		t.Errorf("with no names: %v", got)
 	}
 }
