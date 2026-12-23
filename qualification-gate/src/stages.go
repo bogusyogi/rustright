@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"iter"
@@ -432,11 +433,41 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	leaveLane()
-	for i, ws := range selected {
-		part := parts[i]
-		part.job["after"], part.job["deadline"] = after, deadline
+	finish := func(part *part) {
 		for ok := true; part.done == nil && ok; {
 			part.done, ok = part.next()
+		}
+	}
+	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
+	// so, neighbours with only tests left run side by side. One that builds here (node, go, a package) runs alone, after those before it.
+	ran := make([]chan struct{}, len(selected))
+	beside := func(i int) bool {
+		return r.cfg.Parallel && to == "build" && selected[i].Kind != "node" && selected[i].Kind != "go" && parts[i].done == nil
+	}
+	for i, ws := range selected {
+		if ran[i] == nil && beside(i) {
+			noCargoDir() // made once first: a test could run a half-written stand-in
+			queue := make(chan int, len(selected))
+			for j := i; j < len(selected) && beside(j); j++ {
+				parts[j].job["after"], parts[j].job["deadline"], ran[j] = after, deadline, make(chan struct{})
+				queue <- j
+			}
+			close(queue)
+			for range min(budgetNow(), len(queue)) {
+				go func() {
+					for j := range queue {
+						finish(&parts[j])
+						close(ran[j])
+					}
+				}()
+			}
+		}
+		part := &parts[i]
+		if ran[i] != nil {
+			<-ran[i] // answered for and printed in the order they were named
+		} else {
+			part.job["after"], part.job["deadline"] = after, deadline
+			finish(part)
 		}
 		leaveLane()
 		deadline, _ = num(part.job, "deadline")
@@ -580,13 +611,31 @@ func tellFlags(every time.Duration, row func() M, tell func(string)) func() {
 	return func() { close(stop); <-done }
 }
 
-// tellAdrian puts a flag in this build's output, in logs/flags.log and, on the Mac, on the screen.
+// tellAdrian puts a flag in this build's output, in logs/flags.log, on the Mac on the screen and in Pulse's watchdog chat.
 func tellAdrian(flag string) {
 	eprint("FLAG " + flag + ". Report this to Adrian now.")
 	logLine("flags", flag)
 	if runtime.GOOS == "darwin" {
 		_ = exec.Command("osascript", "-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"Gate\"", "-e", "end run", flag).Run()
 	}
+	tellPulse(flag)
+}
+
+// tellPulse sends a flag to Adrian's watchdog chat on every system, since 23 December 2026. Best effort: 5 seconds at most, errors ignored.
+func tellPulse(flag string) {
+	helper := either(runtime.GOOS == "windows", filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Pulse", "Helpers", "pulse.exe"), "/Applications/Pulse.app/Contents/Helpers/pulse")
+	// the e2e tests' stand-in comes first on PATH, as osascript does
+	if found, err := exec.LookPath("pulse"); err == nil {
+		helper = found
+	}
+	if _, err := os.Stat(helper); err != nil || onGitHub() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, helper, "chat", "send", "watchdog", "--stdin")
+	cmd.Stdin = strings.NewReader(flag)
+	_ = cmd.Run()
 }
 
 // keepEarlier puts into this run's records the workspaces that an earlier build of the same commit made and this one did not name. Each

@@ -97,6 +97,12 @@ func TestJourneyRefusals(t *testing.T) {
 		}
 		// 0.6.22 to 0.6.24 refused every build of two workspaces here: the broker asked for the check's pass under one name.
 		j.say(0, "build", "--workspace", "alpha", "--workspace", "beta")
+		// The same checks refused B built alone after A at the same files: the preflight adds the names it already passed to the names asked for.
+		j.write("src.txt", "again\n")
+		j.say(0, "build", "--workspace", "alpha")
+		if j.say(0, "build", "--workspace", "beta"); !strings.HasSuffix(j.noted(), "alpha-built,beta-built") {
+			t.Errorf("one built after the other: %q", j.noted())
+		}
 		j.write(".gate.toml", strings.Replace(readText(t, filepath.Join(j.repo, ".gate.toml")), "id = \"whole\"\ncmd = '", "id = \"whole\"\ncmd = '"+stepCmd("fail")+" && ", 1))
 		contains(t, "a build whose named check fails", j.say(1, "build", "--workspace", "alpha", "--workspace", "beta"), "whole")
 		j.clear()

@@ -13,7 +13,7 @@ Install or update `gate` directly from GitHub Releases (packaged via `@rightkit/
 
 **macOS (`arm64` / `x86_64`) & Linux (`x86_64` / `arm64`):**
 ```sh
-curl -fsSL https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh
+curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh
 ```
 *(Installs under `~/Library/Application Support/RustRight/release` on macOS or `~/.local/share/RustRight/release` on Linux, verifies Apple Developer ID `6KLGD3LLKF` / signed release manifest + SHA-256, and activates `~/Library/RustRight/bin/gate` on macOS or `~/.local/bin/gate` on Linux.)*
 
@@ -24,7 +24,7 @@ irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 
 *(Verifies Microsoft Artifact Signing catalog + Authenticode signature + SHA-256, installs under `%LOCALAPPDATA%\RustRight\release`, and activates `%LOCALAPPDATA%\RustRight\bin\gate.exe`.)*
 
 To pin a specific tag in place of `latest`:
-`curl -fsSL https://github.com/bogusyogi/rustright/releases/download/v0.6.7/install.sh | sh -s -- --version 0.6.7 --non-interactive`
+`curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/download/v0.6.7/install.sh | sh -s -- --version 0.6.7 --non-interactive`
 
 ## What It Does (Four Stages)
 

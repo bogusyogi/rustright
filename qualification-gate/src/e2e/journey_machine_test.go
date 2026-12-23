@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.25 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.26 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -368,6 +368,15 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		j.say(0, "build", "--workspace", "app")
 	})
 
+	// On the Dell a setting in front made the command one Gate did not read: Cargo was run for it, with the setting, and had to compile.
+	j.step("a test command with a setting in front runs the tests the build made", func(t *testing.T) {
+		j.write("build.rs", "fn main() {\n    println!(\"cargo:rerun-if-env-changed=SSOT_SETTING\");\n"+
+			"    println!(\"cargo:rustc-env=SSOT_SEEN={}\", std::env::var(\"SSOT_SETTING\").unwrap_or_default());\n}\n")
+		setting := either(runtime.GOOS == "windows", "set SSOT_SETTING=1&& ", "SSOT_SETTING=1 ")
+		app(map[string]any{"b": []string{compile, test + " --no-run"}, "tests": []string{setting + test}})
+		j.say(0, "build", "--workspace", "app")
+	})
+
 	j.step("a library or a file the machine withholds is the machine's fault", func(t *testing.T) {
 		for _, why := range []string{"The system library `ssot-absent` required by crate `ssot-nolib` was not found.",
 			"error: could not write output to /cache/tauri.rcgu.o: Operation not permitted (os error 1)"} {
@@ -377,6 +386,9 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		}
 		if notices := readOr(j.ledger + ".notices"); runtime.GOOS == "darwin" && !strings.Contains(notices, "a fault of the machine") {
 			t.Errorf("the notices did not go to the tests' stand-in: %q", notices)
+		}
+		if chat := readOr(j.ledger + ".chat"); !strings.Contains(chat, "watchdog") || !strings.Contains(chat, "a fault of the machine") {
+			t.Errorf("the flags did not go to the watchdog stand-in: %q", chat)
 		}
 	})
 
@@ -550,6 +562,32 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.write("page.js", "// clean\n")
 		if got := lint(0) + ", " + lint(0); got != "pass, cached" {
 			t.Errorf("the lint of clean files, twice: %v", got)
+		}
+	})
+
+	j.step("the release check is asked of the part that builds the app, and of no other", func(t *testing.T) {
+		j.clear()
+		j.write("app/package.json", `{"devDependencies":{"@rightkit/release":"0.6.121"}}`)
+		j.write("app/right-release.config.mjs", "export default {};\n")
+		j.write("app/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+		j.write("app/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`)
+		j.write("app/src-tauri/src/main.rs", "fn main() {}\n")
+		j.write("tool/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+		for dir, name := range map[string]string{"app/src-tauri": "shell", "tool": "tool"} {
+			j.write(dir+"/Cargo.toml", crate(name))
+			j.write(dir+"/Cargo.lock", "version = 4\n")
+		}
+		asked := 0
+		for id, row := range checkRows(j.ask(0, "preflight", "--dry-run")) {
+			if strings.HasPrefix(id, "release-") {
+				asked++
+				if row["workspace"] != "app" {
+					t.Errorf("%s is asked of %q, not of the app alone", id, row["workspace"])
+				}
+			}
+		}
+		if asked == 0 && runtime.GOOS != "linux" { // RightKit releases for macOS and Windows
+			t.Error("no release check is planned for the app")
 		}
 	})
 
