@@ -53,6 +53,8 @@ func endOrphans(id string) {
 		pid, start, _ := strings.Cut(line, " ")
 		if n, err := strconv.Atoi(pid); err == nil && start != "" && leaderStart(n) == start {
 			endGroup(n)
+			for end := time.Now().Add(2 * time.Second); leaderStart(n) == start && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			}
 		}
 	}
 }

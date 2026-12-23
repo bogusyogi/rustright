@@ -159,7 +159,10 @@ func holdFolder(route, root, sha string) *folderHold {
 func (h *folderHold) enter() string {
 	if h.on {
 		return ""
-	} else if h.on = acquireSoon(h.lock); !h.on {
+	}
+	liveRuns("asked") // what a dead run left is ended before this one works in the folder
+	liveRuns("running")
+	if h.on = acquireSoon(h.lock); !h.on {
 		return "could not hold the folder"
 	}
 	h.rec["started_at"] = time.Now().UTC().Format(time.RFC3339)
@@ -230,7 +233,12 @@ func liveRuns(dir string) (runs []M) {
 	for _, file := range files {
 		rec := readJSON(file)
 		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
-			endOrphans(strings.TrimSuffix(filepath.Base(file), ".json"))
+			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
+			id := strings.TrimSuffix(filepath.Base(file), ".json")
+			if pid, _ := num(rec, "pid"); pid > 1 && leaderStart(int(pid)) == "" && !lockHeld(p("asked", id+".lock")) && !lockHeld(p("running", id+".lock")) {
+				endOrphans(id)
+				remove(stepsOf(id))
+			}
 			remove(file)
 			remove(lock)
 		} else if rec != nil {

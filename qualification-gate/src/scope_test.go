@@ -255,8 +255,8 @@ func TestScopeSize(t *testing.T) {
 	// 23 December 2026: a request whose time ran out says so, with what finished and what did not (10432).
 	// 23 December 2026: gate stored finds the preflight of a workspace that was built in a group (10438).
 	// 23 December 2026: gate stored says its whole answer in one word (10439).
-	// 23 December 2026: what a killed build had started is ended, and an option given twice is refused (10448).
-	const limit = 10448
+	// 23 December 2026: what a killed build had started is ended, and an option given twice is refused (10460).
+	const limit = 10460
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

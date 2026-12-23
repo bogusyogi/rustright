@@ -264,6 +264,46 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		}
 		_ = os.Remove(hold)
 		next.passes("the build after a killed one")
+
+		// And when the next build was in line already, of another workspace, as the one in front was killed.
+		_ = j.held(hold)
+		_ = os.Remove(hold + ".pid")
+		both := func(id string) map[string]any {
+			return map[string]any{"id": id, "dir": ".", "kind": "node", "reads": []string{"src"}, "build": []string{stepCmd("hold", hold)}}
+		}
+		j.plan(planOf(nil, both("ws"), both("ws2")))
+		killed = j.start(j.repo, ask...)
+		left = waits()
+		next = j.start(j.repo, "build", "--workspace", "ws2")
+		until(t, "the second build is in line", func() bool {
+			line, _ := j.ask(0, "status", "--folder", j.repo)["waiting"].([]any)
+			return len(line) == 1
+		})
+		_ = os.Remove(hold + ".pid")
+		if err := killed.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		killed.ends()
+		if now := waits(); now == left || pidAlive(left) {
+			t.Errorf("the step of the killed build (pid %d) still runs beside that of the build in line (pid %d)", left, now)
+		}
+		// A live build whose lock file is gone is not taken for a dead one: its process is there.
+		locks, _ := filepath.Glob(filepath.Join(j.home, "running", "*.lock"))
+		if len(locks) != 1 {
+			t.Errorf("the locks of one running build: %v", locks)
+		}
+		for _, lock := range locks {
+			_ = os.Remove(lock)
+		}
+		_ = j.runningIn(j.repo)
+		_ = j.runningIn(j.repo)
+		_ = os.Remove(hold)
+		next.passes("a live build that was looked at while its lock file was gone")
+	})
+
+	j.step("an empty --commit is the files on disk, detached or not", func(t *testing.T) {
+		j.say(0, "build", "--workspace", "ws", "--commit", "")
+		j.say(0, "wait", detached(t, j.envBox, "build", "--workspace", "ws2", "--commit", ""))
 	})
 }
 
