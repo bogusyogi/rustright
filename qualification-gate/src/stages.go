@@ -242,9 +242,6 @@ func cmdBuild(args []string) int {
 	if main := mainFolder(run.repo); main != "" {
 		return refused(a, buildsInOnePlace(run.repo, main))
 	}
-	if why := onlyInCI(run.repo); why != "" {
-		return refused(a, refusal{why})
-	}
 	if why := needsCommit(run.repo, run.sha, "a package"); why != "" && a.one("to", "build") == "package" {
 		return refused(a, refusal{why})
 	}
@@ -521,17 +518,6 @@ func (r *stageRun) lint(deadline float64, say bool) (steps []M, ok bool) {
 // onGitHub is a hosted runner: it has no line that others wait in.
 func onGitHub() bool { return os.Getenv("GITHUB_ACTIONS") == "true" }
 
-// onlyInCI is why this repository is not built on this machine, or "": RightKit goes through CI, and its builds stood in front of the
-// apps' (Adrian, 23 December 2026, OD-35). Its own .rightkit-local-build.json says so; a Linux container has no line.
-func onlyInCI(repo string) string {
-	var own struct{ Queue, Reason string }
-	raw := readText(filepath.Join(repo, ".rightkit-local-build.json"))
-	if raw == "" || onGitHub() || runtime.GOOS == "linux" || json.Unmarshal([]byte(raw), &own) != nil || own.Queue != "never" {
-		return ""
-	}
-	return "ci-only: this repository is not built on this machine. Push the commit and use its CI, or a cloud chat that compiles on Linux: " + own.Reason
-}
-
 // flagsOf is what Adrian is told of a build. His limits, 22 December 2026: 10 minutes of work, 30 of waiting in line. The wait is no
 // part of the build's own time, and is kept beside it.
 func flagsOf(row M) (flags []string) {
@@ -723,9 +709,6 @@ func runCI(a *parsed, route string) int {
 		return refused(a, err)
 	}
 	if why := either(needsCommit(run.repo, run.sha, "CI") != "", needsCommit(run.repo, run.sha, "CI"), ciStartable(run.repo, run.sha)); why != "" {
-		return refused(a, refusal{why})
-	}
-	if why := onlyInCI(run.repo); why != "" && route == "ci" {
 		return refused(a, refusal{why})
 	}
 	slug, why := remoteSource(run.repo, run.sha)

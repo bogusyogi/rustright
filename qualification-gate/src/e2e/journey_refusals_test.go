@@ -55,22 +55,16 @@ func TestJourneyRefusals(t *testing.T) {
 		}
 	})
 
-	j.step("a repository that goes through CI is checked here and not built", func(t *testing.T) {
+	// Adrian, 23 December 2026: "who would ... block when cache is warm locally and we can build anytime when machines aren't busy?" The 0.6.18
+	// refusal (ci-only) read his words about waiting behind app builds as a ban. A repository builds here whatever that file says.
+	j.step("a repository that also has CI is built here like any other", func(t *testing.T) {
 		j.clear()
 		j.plan(planOf(nil, map[string]any{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src.txt"}, "b": []string{j.note("built")}}))
 		j.write("src.txt", "x\n")
 		j.write(".rightkit-local-build.json", `{"allow":"build-test-publish","queue":"never","reason":"OD-35"}`)
-		j.ask(0, "preflight", "--workspace", "ws")
-		if runtime.GOOS == "linux" || os.Getenv("GITHUB_ACTIONS") == "true" { // its CI and a cloud chat's container do build it
-			if j.say(0, "build", "--workspace", "ws"); j.noted() != "built" {
-				t.Errorf("its CI did not build it: %q", j.noted())
-			}
-		} else {
-			contains(t, "a local build", j.say(2, "build", "--workspace", "ws"), "ci-only", "OD-35")
-			nothingRan(t)
+		if j.say(0, "build", "--workspace", "ws"); j.noted() != "built" {
+			t.Errorf("it was not built here: %q", j.noted())
 		}
-		j.write(".rightkit-local-build.json", `{"allow":"build-test-publish"}`)
-		j.say(0, "build", "--workspace", "ws")
 		j.clear()
 	})
 	verbs := []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
