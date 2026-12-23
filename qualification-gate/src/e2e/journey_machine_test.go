@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.32 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.33 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -479,7 +479,7 @@ func TestJourneyGoAndWeb(t *testing.T) {
 	j.step("a Cargo lock that is out of date stops the crate it is of, and no Go workspace beside it", func(t *testing.T) {
 		requireCargo(t)
 		j.write("side/Cargo.toml", "[package]\nname = \"side\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[profile.release]\nstrip = \"symbols\"\n")
-		j.write("side/Cargo.lock", "version = 4\n\n[[package]]\nname = \"side\"\nversion = \"0.0.9\"\n")
+		j.write("side/Cargo.lock", "version = 4\n\n[[package]]\nname = \"side\"\nversion = \"0.0.9\"\n\n[[package]]\nname = \"moved-out\"\nversion = \"0.1.0\"\n") // and a crate that is no longer here
 		j.write("side/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 		j.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
 		j.write(".gate.toml", "[workspace.probe]\ndir = \".\"\nkind = \"go\"\ntoolchain = \""+version+"\"\n") // the crate is found by its manifest
