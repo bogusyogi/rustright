@@ -718,6 +718,7 @@ func TestHostTripleIsRustcsHost(t *testing.T) {
 // files inside tauri-app-next. A package's lint and type checks are asked only of a workspace that reads that package.
 func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 	ax := Workspace{ID: "ax-go", Dir: "ax", Reads: []string{"ax"}}
+	axGo := Workspace{ID: "ax-go", Dir: "ax", Kind: "go", Reads: []string{"ax"}} // a Go workspace that reads its own folder alone
 	release := Workspace{ID: "release-package", Dir: "packages/release", Reads: []string{"package.json", "packages/ci", "packages/release", "pnpm-lock.yaml"}}
 	crate := Workspace{ID: "heardright_core", Dir: "tauri-app-next", Reads: []string{"rust-toolchain.toml", "tauri-app-next/Cargo.toml", "tauri-app-next/heardright_core"}}
 	for _, c := range []struct {
@@ -725,12 +726,12 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 		dir  string
 		want bool
 	}{{ax, "packages/agent-ui-web", false}, {ax, "packages/release", false}, {release, "packages/release", true}, {release, "packages/ci", true},
-		{release, "packages/config", false}, {crate, "tauri-app-next", true}, {ax, ".", true}} {
+		{release, "packages/config", false}, {crate, "tauri-app-next", true}, {ax, ".", true}, {axGo, ".", false}, {crate, ".", true}} {
 		if got := c.ws.touches(c.dir); got != c.want {
 			t.Errorf("%s and %s: %v", c.ws.ID, c.dir, got)
 		}
 	}
-	for id, want := range map[string]bool{"types-packages-config": true, "lint-tauri-app-next": true, "lint-rightkit": false, "fmt-ax": false} {
+	for id, want := range map[string]bool{"types-packages-config": true, "lint-tauri-app-next": true, "lint-rightkit": true, "fmt-ax": false} {
 		if got := (&Check{ID: id, Lint: true}).ofOnePackage(); got != want {
 			t.Errorf("%s: %v", id, got)
 		}

@@ -40,7 +40,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.31 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.32 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -602,6 +602,27 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		}
 		if said := j.say(1, "build", "--workspace", "ws", "--workspace", "site"); !strings.Contains(said, "lint-web") { // a build names its workspaces: all of them
 			t.Errorf("a build of every workspace was not asked every package's lint:\n%s", said)
+		}
+	})
+
+	// MailRight, 23 December 2026: its Go journeys could not be built, because the app's web lint was asked of them and its install
+	// failed on a pnpm lock that waited for RightKit's publish.
+	j.step("a pnpm lock that is out of date stops the web part, and no Go workspace in its own folder", func(t *testing.T) {
+		j.clear()
+		j.write("package.json", `{"name":"app","private":true,"scripts":{"lint":"node lint.mjs"},"dependencies":{"not-in-the-lock":"1.0.0"}}`)
+		j.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
+		j.write("lint.mjs", "process.exit(0);\n")
+		j.write(".gitignore", "node_modules/\n")
+		j.write("qa/go/go.mod", "module "+name+"/qa\n\ngo "+strings.TrimPrefix(version, "go")+"\n")
+		j.write("qa/go/main.go", "package main\n\nfunc main() {}\n")
+		j.write("ui/page.js", "// a page\n")
+		j.plan(planOf(nil, map[string]any{"id": "journeys", "dir": "qa/go", "kind": "go", "toolchain": version, "reads": []string{"qa/go"}, "build": []string{j.note("go-built")}, "tests": []string{stepCmd("pass")}},
+			map[string]any{"id": "ui", "dir": "ui", "kind": "node", "reads": []string{"ui", "package.json"}, "b": []string{j.note("ui-built")}}))
+		if said := j.say(0, "build", "--workspace", "journeys"); strings.Contains(said, "lint-root") || strings.Contains(said, "pnpm") || j.noted() != "go-built" {
+			t.Errorf("a Go workspace in its own folder was asked the web part's lint, pnpm ran, or it was not built (%s):\n%s", j.noted(), said)
+		}
+		if code, out, errOut := j.gate("build", "--workspace", "ui"); code == 0 || !strings.Contains(out+errOut, "pnpm") || j.noted() != "go-built" {
+			t.Errorf("the web part was built on a pnpm lock that is out of date (exit %d, %s):\n%s%s", code, j.noted(), out, errOut)
 		}
 	})
 
