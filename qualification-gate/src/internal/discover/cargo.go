@@ -108,7 +108,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	journeySetup, journeys, journeyReads := f.journeySteps(dir, crate)
 	setup = append(setup, journeySetup...)
 	reads = collapse(append(append(append(append(reads, more...), packReads...), journeyReads...), over.extraReads...))
-	ws.Reads, ws.OnePass = reads, over.onePass
+	ws.Reads, ws.OnePass, ws.HostTarget = reads, over.onePass, true
 	feat := ""
 	if over.features != "" {
 		feat = " --features " + over.features

@@ -170,7 +170,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	}
 	plant := func(t *testing.T) (marks []string) { // a file in each unit folder of the crate tells whether the folder was taken out
 		t.Helper()
-		units, _ := filepath.Glob(filepath.Join(j.buildDir(), "release", "build", "jrn_base", "*"))
+		units, _ := filepath.Glob(filepath.Join(j.buildDir(), "*", "release", "build", "jrn_base", "*")) // under the machine's triple: every Cargo step names it
 		if len(units) == 0 {
 			t.Fatal("no units of jrn_base in the shared build folder")
 		}

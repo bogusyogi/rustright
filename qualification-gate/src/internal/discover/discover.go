@@ -51,19 +51,20 @@ type outCheck struct {
 }
 
 type outWS struct {
-	ID        string   `json:"id"`
-	Dir       string   `json:"dir"`
-	Kind      string   `json:"kind,omitempty"`
-	Toolchain string   `json:"toolchain,omitempty"`
-	OnePass   bool     `json:"one_pass,omitempty"`
-	TimeoutS  int      `json:"timeout_s,omitempty"`
-	Systems   []string `json:"systems,omitempty"`
-	Reads     []string `json:"reads"`
-	Setup     []any    `json:"setup,omitempty"`
-	B         []any    `json:"b,omitempty"`
-	Build     []any    `json:"build,omitempty"`
-	Package   []any    `json:"package,omitempty"`
-	Tests     []any    `json:"tests"`
+	ID         string   `json:"id"`
+	Dir        string   `json:"dir"`
+	Kind       string   `json:"kind,omitempty"`
+	Toolchain  string   `json:"toolchain,omitempty"`
+	OnePass    bool     `json:"one_pass,omitempty"`
+	HostTarget bool     `json:"host_target,omitempty"`
+	TimeoutS   int      `json:"timeout_s,omitempty"`
+	Systems    []string `json:"systems,omitempty"`
+	Reads      []string `json:"reads"`
+	Setup      []any    `json:"setup,omitempty"`
+	B          []any    `json:"b,omitempty"`
+	Build      []any    `json:"build,omitempty"`
+	Package    []any    `json:"package,omitempty"`
+	Tests      []any    `json:"tests"`
 }
 
 type outCI struct {
