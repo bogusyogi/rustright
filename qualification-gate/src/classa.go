@@ -58,13 +58,14 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		ids[pair[0]] = pair[1]
 	}
 	var out []*planItem
+	cfg.ctxMu.Lock()
+	history := cfg.history
+	cfg.ctxMu.Unlock()
 	historyKey := sync.OnceValues(func() (string, error) {
-		trunk, _ := gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}")
-		if commitExists(repo, sha) {
-			return sha + ":" + trunk, nil
+		if history != "" {
+			return history, nil
 		}
-		head, err := headOf(repo)
-		return sha + ":" + trunk + ":" + head, err
+		return historyOf(repo, sha, trunkOf(repo))
 	})
 	for i := range cfg.Checks {
 		check := &cfg.Checks[i]
@@ -210,6 +211,26 @@ func classAPassed(repo, sha string, cfg *Config, named []string) bool {
 		}
 	}
 	return len(planned) > 0
+}
+
+func trunkOf(repo string) string {
+	trunk, _ := gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}")
+	return trunk
+}
+
+// historyOf names what a check that reads history was asked about: the files, the trunk they were compared with, and for files that are no
+// commit the one they lie on. A run asks once and keeps it: a fetch, or a commit of the same files, had refused every build that was waiting.
+func historyOf(repo, sha, trunk string) (string, error) {
+	if commitExists(repo, sha) {
+		return sha + ":" + trunk, nil
+	}
+	head, err := headOf(repo)
+	return sha + ":" + trunk + ":" + head, err
+}
+
+// readsHistory is whether a check of this step list reads the repository's history.
+func (c *Config) readsHistory() bool {
+	return slices.ContainsFunc(c.Checks, func(check Check) bool { return check.ReadsCommit && !check.Standard })
 }
 
 type outcome struct {

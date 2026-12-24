@@ -30,6 +30,7 @@ func resultDigest(rkey, tree, name string) string {
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
 	repo, sha, tree, rkey, source string
+	trunk                         string // origin/main when the checks were asked, for a list whose checks read history
 	cfg                           *Config
 	classA                        M
 	preflight                     M
@@ -72,10 +73,22 @@ func openRun(a *parsed) (*stageRun, error) {
 	return run, nil
 }
 
+// holdHistory takes the repository's history as it is now for the rest of this run.
+func (r *stageRun) holdHistory() (err error) {
+	if r.cfg.history, r.trunk = "", ""; r.cfg.readsHistory() {
+		r.trunk = trunkOf(r.repo)
+		r.cfg.history, err = historyOf(r.repo, r.sha, r.trunk)
+	}
+	return err
+}
+
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
 func (r *stageRun) preflightPassed() bool {
 	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) {
 		return false // the machine is asked anew by every build that asks for the app
+	}
+	if r.holdHistory() != nil {
+		return false
 	}
 	doc := readJSON(resultFile(r.rkey, r.tree, "preflight"))
 	return str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
@@ -104,6 +117,9 @@ func (r *stageRun) runPreflight() error {
 	if err := r.cfg.checkContext(false, "check", nil); err != nil {
 		return refusal{"could not fingerprint the machine: " + err.Error()}
 	}
+	if err := r.holdHistory(); err != nil {
+		return refusal{"cannot resolve the history the checks read: " + err.Error()}
+	}
 	logDir := p("logs", "checks", r.rkey, r.sha[:12])
 	// What this commit was already asked for, and passed, stays asked: its checks are stored. A set that failed is not carried over, or a
 	// fault in one workspace would refuse every workspace asked for after it on the same commit (OD-31).
@@ -131,7 +147,7 @@ func (r *stageRun) runPreflight() error {
 		checks = append(checks, M{"id": row["id"], "status": status, "seconds": seconds, "log": log, "cached": row["status"] == "cached", "reason": str(row, "reason")})
 	}
 	r.classA = classA
-	r.preflight = M{"schema": "rustright.preflight/1", "commit": r.sha, "tree": r.tree, "named": append([]string{}, r.named...), "status": either(pass == len(checks), "pass", "fail"),
+	r.preflight = M{"schema": "rustright.preflight/1", "commit": r.sha, "tree": r.tree, "trunk": r.trunk, "named": append([]string{}, r.named...), "status": either(pass == len(checks), "pass", "fail"),
 		"checks": checks, "counts": M{"pass": pass, "fail": len(checks) - pass, "total": len(checks)}}
 	r.hostFault = noTool > 0 && noTool == len(checks)-pass
 	if err := writeJSON(resultFile(r.rkey, r.tree, "snapshot"), M{"schema": "rustright.snapshot/1", "repo": r.repo, "repo_key": r.rkey,
@@ -470,7 +486,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": strings.Join(r.named, " ")}
+			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": strings.Join(r.named, " "), "history": r.cfg.history}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
@@ -482,23 +498,22 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
-	r.compileTogether(to, selected, jobs)
+	r.lintTogether(to, selected, jobs)
 	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
 	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
 	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
 	after, first, linted := "", "", []string(nil)
-	for round, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
+	for _, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		broken := ""
 		for i, ws := range selected {
 			part := &parts[i]
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
 				continue
 			}
-			made := compiledWith(part.job, []string{"", "cargo build", "cargo test"}[round]) // it costs the line nothing more, so it keeps its result
-			if after == "" && first != "" && !made && othersWait() {
+			if after == "" && first != "" && othersWait() {
 				after = first
 			}
-			part.job["after"], part.job["deadline"] = either(made, "", after), deadline
+			part.job["after"], part.job["deadline"] = after, deadline
 			part.done, _ = part.next()
 			deadline, _ = num(part.job, "deadline") // with the time it waited in line
 			if str(part.done, "status") == "moved" {

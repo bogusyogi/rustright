@@ -452,6 +452,9 @@ func cmdStored(args []string) int {
 	if len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
 		named = strs(doc["named"])
 	}
+	if str(doc, "tree") == tree && doc["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
+		cfg.history, _ = historyOf(repo, sha, str(doc, "trunk"))
+	}
 	passed := classAPassed(repo, sha, cfg, named)
 	if !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) {
 		// A named check is stored under all the workspaces it was asked for: a crate built in a group of 7 had "no preflight", and could not be published (RightKit, 23 December 2026).

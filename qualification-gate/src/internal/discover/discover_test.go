@@ -575,10 +575,22 @@ func TestTOMLReader(t *testing.T) {
 	if string(out) != want {
 		t.Errorf("got  %s\nwant %s", out, want)
 	}
-	for _, bad := range []string{"a = \n", "a = 1\na = 2\n", "[t]\n[t]\n", "a = \"\"\"x\"\"\"\n", "a = 1 2\n", "a = [1 2]\n", "= 1\n", "a = nope\n"} {
+	for _, bad := range []string{"a = \n", "a = 1\na = 2\n", "[t]\n[t]\n", "a = \"\"\"x\n", "a = 1.\n", "a = 1.2.3\n", "a = 2026-12-25\n", "a = 1 2\n", "a = [1 2]\n", "= 1\n", "a = nope\n"} {
 		if _, err := parseTOML(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+// A journeys.toml that cannot be read is refused, so what TOML allows in one must be read.
+func TestTOMLReaderNumbersAndLongStrings(t *testing.T) {
+	got, err := parseTOML("a = 1.5\nb = -2e3\nc = \"\"\"\none \\\n    two\nsays \"hi\"\"\"\"\nd = '''\nlit\\eral\n'''\ne = \"\"\n[[t]]\nn = 1_0.2_5\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(got)
+	if want := `{"a":1.5,"b":-2000,"c":"one two\nsays \"hi\"","d":"lit\\eral\n","e":"","t":[{"n":10.25}]}`; string(out) != want {
+		t.Errorf("got  %s\nwant %s", out, want)
 	}
 }
 

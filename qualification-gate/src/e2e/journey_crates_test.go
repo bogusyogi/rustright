@@ -132,10 +132,10 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 			}
 		}
 		want := []string{
-			"clippy -p jrn_other --all-targets --no-deps --locked --release -- -D warnings",
-			"build -p jrn_app -p jrn_core -p jrn_other --locked --release --keep-going --message-format=json-diagnostic-rendered-ansi",
-			"test -p jrn_app -p jrn_core -p jrn_other --locked --release --no-run --lib --bins --tests --no-fail-fast --message-format=json-diagnostic-rendered-ansi",
-			"test -p jrn_app -p jrn_core -p jrn_other --locked --release --doc --no-fail-fast",
+			"clippy -p jrn_app -p jrn_core -p jrn_other --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings",
+			"build -p jrn_other --locked --release",
+			"test -p jrn_other --locked --release --no-run --lib --bins --tests --message-format=json-diagnostic-rendered-ansi",
+			"test --doc -p jrn_other --release",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("the final Cargo arguments:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -209,7 +209,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "b:1 pass") || slices.Contains(got, "b:2 pass") || slices.Contains(got, "build:1 pass") {
 			t.Errorf("a part was compiled in a build that could not pass, or its own lint was not run: %v", got)
 		}
-		for id, not := range map[string]string{"jrn_core": "other/src", "jrn_other": "core/src"} { // each is told its own error
+		for id, not := range map[string]string{"jrn_core": "other/src", "jrn_other": "core/src"} { // linted by one command, and each is told its own error
 			steps, _ := at(doc, "build", "workspaces", id, "steps").([]any)
 			tail := strings.ReplaceAll(fmt.Sprint(at(steps[0], "tail")), "\\", "/")
 			if !strings.Contains(tail, strings.TrimPrefix(id, "jrn_")+"/src/lib.rs") || strings.Contains(tail, not) {
@@ -371,165 +371,93 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 	})
 }
 
-// Many crates in one build, as RightKit's are: some name features, one depends on another, one has a program. Each is linted alone, which compiles
-// it with its own features, and then one command compiles them and one their tests. Compiled one by one, RightKit's crates took 516 of the 700
-// minutes of 707 builds (24 December 2026).
-func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
+// Many crates in one build, as RightKit's are: some name features, one has an error, and one depends on the one with the error. The clean ones were
+// linted again one after another, and each read the step list of the whole repository again (24 December 2026: 38 crates, 449 s, none compiled).
+func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
 	requireCargo(t)
 	j := newJourney(t)
-	names := []string{"many_bad", "many_gated", "many_plain", "many_shared", "many_tool", "many_top"}
+	names := []string{"many_bad", "many_clean", "many_gated", "many_plain", "many_top"}
 	list, asked := "", []string{"build"}
 	for _, name := range names {
-		id, deps := j.ownCrate(name), ""
+		id := j.ownCrate(name)
 		list, asked = list+", \""+name+"\"", append(asked, "--workspace", id)
-		if on := map[string]string{"many_top": "many_bad", "many_gated": "many_shared", "many_plain": "many_shared"}[name]; on != "" {
-			deps = "\n[dependencies]\n" + j.ownCrate(on) + " = { path = \"../" + on + "\"" + either(name == "many_gated", ", features = [\"extra\"]", "") + " }\n"
-		}
-		j.write(name+"/Cargo.toml", crate(id)+either(name == "many_gated", "\n[features]\nmore = []\n", either(name == "many_shared", "\n[features]\nextra = []\n", ""))+deps)
+		j.write(name+"/Cargo.toml", crate(id)+either(name == "many_gated", "\n[features]\nmore = []\n", "")+
+			either(name == "many_top", "\n[dependencies]\n"+j.ownCrate("many_bad")+" = { path = \"../many_bad\" }\n", ""))
+		j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	}
-	bad, shared, tool := j.ownCrate("many_bad"), j.ownCrate("many_shared"), j.ownCrate("many_tool")
-	// lib is a crate's library with a test and a doc test of its own; n makes its files new.
-	lib := func(name, n, more string) {
-		j.write(name+"/src/lib.rs", "/// ```\n/// assert_eq!("+j.ownCrate(name)+"::one(), "+n+");\n/// ```\npub fn one() -> u32 {\n    "+n+"\n}\n"+more+
-			"\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_"+name+"() {\n        assert_eq!(super::one(), "+n+");\n    }\n}\n")
-	}
-	const extra = "\n#[cfg(feature = \"extra\")]\npub fn extra() -> u32 {\n    9\n}\n"
-	all := func(n string) {
-		for _, name := range names {
-			lib(name, n, either(name == "many_shared", extra, ""))
-		}
-	}
-	j.write("many_tool/src/main.rs", "fn main() {\n    println!(\"{}\", "+tool+"::one());\n}\n")
-	j.write("many_tool/tests/runs.rs", "#[test]\nfn its_program_runs() {\n    let program = env!(\"CARGO_BIN_EXE_"+tool+"\");\n    let out = std::process::Command::new(program).output().unwrap();\n"+
-		"    let said = String::from_utf8_lossy(&out.stdout);\n    assert_eq!(said.trim(), "+tool+"::one().to_string());\n}\n")
+	bad, gated := j.ownCrate("many_bad"), j.ownCrate("many_gated")
 	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
 	ownPin := pin + "# " + filepath.Base(j.tmp) + "\n" // no other run has asked rustup for it
 	j.write("rust-toolchain.toml", ownPin)
 	j.write(".gitignore", "target/\n")
-	j.write(".gate.toml", "doc_tests = true\n[workspace."+j.ownCrate("many_gated")+"]\nfeatures = \"more\"\n")
-	all("1")
+	j.write(".gate.toml", "[workspace."+gated+"]\nfeatures = \"more\"\n")
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
-	calls := cargoCalls(t, j.envBox)
-	// build is one build of all of them: what each Cargo command compiled, as its verb and the crates it named, and how each crate's steps ended.
-	build := func(t *testing.T, code int) (commands []string, ended map[string]string, doc map[string]any) {
+	calls := ""
+	if runtime.GOOS != "windows" {
+		calls = cargoCalls(t, j.envBox)
+	}
+	// lints is each Clippy command of one build, as the crates it named, and how each crate's lint ended.
+	lints := func(t *testing.T, code int) (commands []string, ended map[string]string) {
 		t.Helper()
 		_ = os.Remove(calls)
-		doc = j.ask(code, asked...)
+		doc := j.ask(code, asked...)
 		ended = map[string]string{}
 		for _, name := range names {
 			steps, _ := at(doc, "build", "workspaces", j.ownCrate(name), "steps").([]any)
-			for _, step := range steps {
-				ended[name] += fmt.Sprint(at(step, "name"), " ", at(step, "status"), "; ")
-			}
+			ended[name] = fmt.Sprint(at(steps[0], "name"), " ", at(steps[0], "status"))
+		}
+		if calls == "" {
+			return nil, ended
 		}
 		for _, line := range strings.Split(readText(t, calls), "\n") {
-			if parts := strings.SplitN(line, "|", 3); len(parts) == 3 && regexp.MustCompile(`^(build|test|clippy) `).MatchString(parts[2]) {
-				verb, _, _ := strings.Cut(parts[2], " ")
-				if verb == "test" && strings.Contains(parts[2], "--doc") {
-					verb = "doc"
-				}
-				named := ""
-				for _, m := range regexp.MustCompile(`-p (\w+?)_\w{6}\b`).FindAllStringSubmatch(parts[2], -1) {
-					named += " " + strings.TrimPrefix(m[1], "many_")
-				}
-				commands = append(commands, verb+named)
+			if _, args, _ := strings.Cut(line, "|clippy "); args != "" {
+				command, _, _ := strings.Cut(args, " --all-targets")
+				commands = append(commands, strings.NewReplacer("-p ", "", strings.TrimPrefix(bad, "many_bad"), "").Replace(command))
 			}
 		}
-		return commands, ended, doc
+		return commands, ended
 	}
 	want := func(t *testing.T, got []string, all ...string) {
 		t.Helper()
-		if !slices.Equal(got, all) {
-			t.Errorf("the compiles of one build:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(all, "\n"))
+		if calls != "" && !slices.Equal(got, all) {
+			t.Errorf("the lints of one build:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(all, "\n"))
 		}
 	}
-	lints := []string{"clippy bad", "clippy gated", "clippy plain", "clippy shared", "clippy tool", "clippy top"}
-	const six = " bad gated plain shared tool top"
-	const passed = "b:1 pass; build:1 pass; b:2 pass; b:3 pass; "
+	const gatedAlone = "many_gated --features more" // beside the others its feature would be theirs
 
-	j.step("each is linted alone, and one command compiles them, one their tests and one their doc tests", func(t *testing.T) {
-		got, ended, doc := build(t, 0)
-		want(t, got, append(slices.Clone(lints), "build"+six, "build tool", "test"+six, "doc"+six, "test tool")...)
+	j.step("an error in one crate has only that crate linted alone", func(t *testing.T) {
+		j.write("many_bad/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
+		got, ended := lints(t, 1)
+		want(t, got, "many_bad many_clean many_plain many_top", "many_clean many_plain many_top", "many_bad", gatedAlone)
 		for _, name := range names {
-			if !strings.HasPrefix(ended[name], passed) {
-				t.Errorf("%s: %s", name, ended[name])
-			}
-		}
-		rows, _ := at(doc, "test", "outcomes").([]any)
-		ran := map[string]string{}
-		for _, row := range rows {
-			ran[fmt.Sprint(at(row, "workspace"))] += readText(t, fmt.Sprint(at(row, "log")))
-		}
-		for _, name := range names { // its own tests, not another's
-			if log := ran[j.ownCrate(name)]; strings.Count(log, "tests::is_many_") != 1 || !strings.Contains(log, "tests::is_"+name+" ... ok") {
-				t.Errorf("the tests of %s:\n%s", name, log)
+			if ended[name] != either(name == "many_bad", "b:1 fail", "b:1 pass") {
+				t.Errorf("the lint of %s: %s", name, ended[name])
 			}
 		}
 	})
-	j.step("a crate that does not compile names itself, and the others keep their result", func(t *testing.T) {
-		all("2")
-		lib("many_bad", "2", "\n#[cfg(not(clippy))]\ncompile_error!(\"seen by the compiler alone\");\n")
-		_, ended, _ := build(t, 1)
+	j.step("a crate that does not compile takes with it only what depends on it", func(t *testing.T) {
+		j.write("many_bad/src/lib.rs", "pub fn one() -> u32 {\n    \"1\"\n}\n")
+		for _, name := range names[1:] { // else their stored lints answer
+			j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    2\n}\n")
+		}
+		got, ended := lints(t, 1)
+		want(t, got, "many_bad many_clean many_plain many_top", "many_clean many_plain many_top",
+			"many_clean many_plain", "many_bad", gatedAlone, "many_top")
 		for _, name := range names {
-			// many_top reads many_bad. Another build may wait in the line; then nothing more is compiled: not many_top, nor many_tool, which is built by
-			// its own command for its program, and no tests.
-			compiled := strings.HasPrefix(ended[name], "b:1 pass; build:1 pass; ")
-			if fails := name == "many_bad" || name == "many_top"; fails && compiled || !fails && !compiled && name != "many_tool" || strings.Contains(ended[name], "build:1 fail") && !fails ||
-				name == "many_bad" && !strings.Contains(ended[name], "build:1 fail") {
-				t.Errorf("%s: %s", name, ended[name])
+			if ended[name] != either(name == "many_bad" || name == "many_top", "b:1 fail", "b:1 pass") {
+				t.Errorf("the lint of %s: %s", name, ended[name])
 			}
 		}
 	})
-	j.step("a crate that compiles only beside another is caught", func(t *testing.T) { // many_gated turns the feature on, many_plain does not ask for it
-		all("3")
-		lib("many_plain", "3", "\npub fn more() -> u32 {\n    "+shared+"::extra()\n}\n")
-		_, ended, _ := build(t, 1)
+	j.step("an error behind a feature is found with the others", func(t *testing.T) {
 		for _, name := range names {
-			if strings.HasPrefix(ended[name], "b:1 fail") != (name == "many_plain") {
-				t.Errorf("%s: %s", name, ended[name])
-			}
+			j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    3\n}\n"+either(name == "many_gated", "\n#[cfg(feature = \"more\")]\npub fn two() -> u32 {\n    return 2;\n}\n", ""))
 		}
-	})
-	j.step("a crate whose own lint leaves its tests out is not compiled beside another", func(t *testing.T) { // only the full lint reads the test
-		all("4")
-		plain, gate := j.ownCrate("many_plain"), readText(t, filepath.Join(j.repo, ".gate.toml"))
-		j.write(".gate.toml", gate+"[workspace."+plain+"]\nb = [\"cargo clippy -p "+plain+" --locked --release\", \"cargo test -p "+plain+" --locked --release --no-run --lib --bins --tests\"]\n")
-		j.write("many_plain/tests/more.rs", "#[test]\nfn more() {\n    assert_eq!("+shared+"::extra(), 9);\n}\n")
-		_, ended, _ := build(t, 1)
+		_, ended := lints(t, 1)
 		for _, name := range names {
-			if strings.Contains(ended[name], "fail") != (name == "many_plain") {
-				t.Errorf("%s: %s", name, ended[name])
+			if ended[name] != either(name == "many_gated", "b:1 fail", "b:1 pass") {
+				t.Errorf("the lint of %s: %s", name, ended[name])
 			}
-		}
-		j.write(".gate.toml", gate)
-		_ = os.RemoveAll(filepath.Join(j.repo, "many_plain", "tests"))
-	})
-	j.step("a doc test that fails is named, and only its crate fails", func(t *testing.T) {
-		all("5")
-		j.write("many_bad/src/lib.rs", strings.Replace(readText(t, filepath.Join(j.repo, "many_bad", "src", "lib.rs")), bad+"::one(), 5", bad+"::one(), 6", 1))
-		_, ended, _ := build(t, 1)
-		for _, name := range names {
-			if strings.Contains(ended[name], "fail") != (name == "many_bad") {
-				t.Errorf("%s: %s", name, ended[name])
-			}
-		}
-	})
-	j.step("a file that changed under the one command and is back as it was leaves no crate of it a pass", func(t *testing.T) {
-		note := filepath.Join(j.repo, "notes.txt")
-		j.write("notes.txt", "as it was\n")
-		all("6")
-		// Beside the one command that builds them all the file is edited, and beside many_tool's own command it is put back.
-		edits := filepath.Join(j.tmp, "cargo-shim", "edits.txt")
-		if err := os.WriteFile(edits, []byte(note), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = os.Remove(edits) }()
-		_, ended, _ := build(t, 5)
-		if got := readText(t, note); got != "as it was\n" {
-			t.Fatalf("the file was not put back: %s", got)
-		}
-		if top := ended["many_top"]; !strings.HasPrefix(top, "b:1 pass; build:1 changed; ") {
-			t.Errorf("many_top, compiled while a file was another: %s", top)
 		}
 	})
 	j.step("a build has rustup install the toolchain the files pin", func(t *testing.T) { // preflight only asks whether it is there
@@ -550,15 +478,87 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 	j.step("the step list is read once, however many crates a build has", func(t *testing.T) {
 		traced := filepath.Join(j.tmp, "git-trace.json")
 		reads := func(n string, ids ...string) int {
-			all(n)
+			for _, name := range names {
+				j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    "+n+"\n}\n")
+			}
 			_ = os.Remove(traced)
 			j.env["GIT_TRACE2_EVENT"] = traced
 			defer delete(j.env, "GIT_TRACE2_EVENT")
 			j.ask(0, ids...)
 			return strings.Count(readText(t, traced), `"cat-file","--batch"]`)
 		}
-		if one, six := reads("7", slices.Clone(asked[:3])...), reads("8", asked...); one == 0 || six > one {
-			t.Errorf("the files of the commit were read %d times for one crate and %d times for six", one, six)
+		if one, five := reads("4", slices.Clone(asked[:3])...), reads("5", asked...); one == 0 || five > one {
+			t.Errorf("the files of the commit were read %d times for one crate and %d times for five", one, five)
+		}
+	})
+}
+
+// Two crates of one build: what one turns on in a library, or in the other, is no part of the other's own build and tests. Compiled by one
+// command, their features add up, and both cases passed (the review of 0.6.36, 25 December 2026).
+func TestJourneyACrateIsBuiltAndTestedWithItsOwnFeatures(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	names := []string{"own_library", "own_asks", "own_uses", "own_quiet", "own_loud"}
+	id := map[string]string{}
+	list := ""
+	for _, name := range names {
+		id[name] = j.ownCrate(name)
+		list += ", \"" + name + "\""
+	}
+	on := func(name, features string) string {
+		return id[name] + " = { path = \"../" + name + "\"" + features + " }\n"
+	}
+	const extra = ", features = [\"extra\"]"
+	// Each has a test of its own, as a crate that is compiled with others had.
+	const tested = "\n#[cfg(test)]\nmod its {\n    #[test]\n    fn own() {\n        assert_ne!(module_path!(), \"\");\n    }\n}\n"
+	feature := "\n[features]\nextra = []\n"
+	j.write("own_library/Cargo.toml", crate(id["own_library"])+feature)
+	j.write("own_library/src/lib.rs", "#[cfg(feature = \"extra\")]\npub fn extra() -> u32 {\n    9\n}\n"+tested)
+	j.write("own_asks/Cargo.toml", crate(id["own_asks"])+"\n[dependencies]\n"+on("own_library", extra))
+	j.write("own_asks/src/lib.rs", "pub fn asks() -> u32 {\n    "+id["own_library"]+"::extra()\n}\n"+tested)
+	// The feature is asked for by its tests alone, so its lint, which reads the tests too, is clean and its build is not.
+	j.write("own_uses/Cargo.toml", crate(id["own_uses"])+"\n[dependencies]\n"+on("own_library", "")+"\n[dev-dependencies]\n"+on("own_library", extra))
+	j.write("own_uses/src/lib.rs", "pub fn uses() -> u32 {\n    "+id["own_library"]+"::extra()\n}\n"+tested)
+	j.write("own_quiet/Cargo.toml", crate(id["own_quiet"])+feature)
+	j.write("own_quiet/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\n#[cfg(all(test, not(feature = \"extra\")))]\nmod tests {\n    #[test]\n    fn without_the_feature() {\n        assert_eq!(super::one(), 2);\n    }\n}\n"+tested)
+	j.write("own_loud/Cargo.toml", crate(id["own_loud"])+"\n[dependencies]\n"+on("own_quiet", extra))
+	j.write("own_loud/src/lib.rs", "pub fn loud() -> u32 {\n    "+id["own_quiet"]+"::one()\n}\n"+tested)
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
+	j.write("rust-toolchain.toml", pin)
+	j.write(".gitignore", "target/\n")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+	// failed is the first failed step of each crate of a build of these.
+	failed := func(t *testing.T, crates ...string) map[string]string {
+		t.Helper()
+		asked := []string{"build"}
+		for _, name := range crates {
+			asked = append(asked, "--workspace", id[name])
+		}
+		doc, out := j.ask(1, asked...), map[string]string{}
+		for _, name := range crates {
+			steps, _ := at(doc, "build", "workspaces", id[name], "steps").([]any)
+			for _, step := range steps {
+				if at(step, "status") == "fail" && out[name] == "" {
+					out[name] = fmt.Sprint(at(step, "name"))
+				}
+			}
+			rows, _ := at(doc, "test", "outcomes").([]any)
+			for _, row := range rows {
+				if at(row, "workspace") == id[name] && at(row, "status") == "fail" && out[name] == "" {
+					out[name] = "test"
+				}
+			}
+		}
+		return out
+	}
+	j.step("a feature its tests alone ask for does not build it", func(t *testing.T) {
+		if got := failed(t, "own_library", "own_asks", "own_uses"); len(got) != 1 || got["own_uses"] != "build:1" {
+			t.Errorf("the failed steps: %v, want build:1 of own_uses", got)
+		}
+	})
+	j.step("a test that another crate's feature would leave out is run", func(t *testing.T) {
+		if got := failed(t, "own_quiet", "own_loud"); len(got) != 1 || got["own_quiet"] != "test" {
+			t.Errorf("the failed steps: %v, want the test of own_quiet", got)
 		}
 	})
 }
