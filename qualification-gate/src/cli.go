@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.35"
+var version = "0.6.36"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -451,6 +451,9 @@ func cmdStored(args []string) int {
 	doc := readJSON(resultFile(rkey, tree, "preflight"))
 	if len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
 		named = strs(doc["named"])
+	}
+	if str(doc, "tree") == tree && doc["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
+		cfg.history, _ = historyOf(repo, sha, str(doc, "trunk"))
 	}
 	passed := classAPassed(repo, sha, cfg, named)
 	if !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) {

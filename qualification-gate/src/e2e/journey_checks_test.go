@@ -514,3 +514,34 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 		}
 	})
 }
+
+// The trunk moves while a build waits and again after it passed: a fetch does it, and so does a push of the commit itself. The build had then
+// been refused for want of its own preflight, and what it stored was no longer found (the review of 0.6.36, 25 December 2026).
+func TestJourneyTheTrunkMovesUnderABuild(t *testing.T) {
+	j := newJourney(t)
+	const trunk = "git update-ref refs/remotes/origin/main "
+	j.write("src.txt", "one\n")
+	j.plan(planOf(nil, space("ws", map[string]any{"build": []string{stepCmd("pass")}})))
+	// The check moves the trunk itself, which is what a fetch between the checks and the build's turn does.
+	j.write(".gate.toml", readText(t, filepath.Join(j.repo, ".gate.toml"))+"\n[[check]]\nid = \"history\"\ncmd = '"+trunk+"HEAD && "+j.note("history")+"'\nreads = [\"src.txt\"]\nreads_commit = true\n")
+	first := j.commit("a check that reads history")
+	j.step("the build goes on under what its checks were asked", func(t *testing.T) {
+		if doc := j.ask(0, "build", "--workspace", "ws"); at(doc, "build", "status") != "pass" {
+			t.Errorf("the build: %v", at(doc, "build"))
+		}
+	})
+	j.step("what it stored is found after the trunk has moved again", func(t *testing.T) {
+		j.write("other.txt", "two\n")
+		second := j.commit("another")
+		j.git("update-ref", "refs/remotes/origin/main", second)
+		j.ask(0, "stored", "--commit", first, "--to", "build", "--workspace", "ws")
+	})
+	j.step("a new preflight asks the check anew", func(t *testing.T) {
+		j.git("reset", "-q", "--hard", first)
+		_ = os.WriteFile(j.ledger, nil, 0o644)
+		j.ask(0, "preflight", "--workspace", "ws")
+		if got := j.noted(); !strings.Contains(got, "history") {
+			t.Errorf("the check was answered from another trunk: %q", got)
+		}
+	})
+}

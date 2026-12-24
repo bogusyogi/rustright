@@ -130,11 +130,6 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 	return c, true
 }
 
-// selected is the crate and its features, without the profile.
-func (c cargoTest) selected() string {
-	return strings.Join(slices.DeleteFunc(slices.Clone(c.sel), func(word string) bool { return word == "--release" }), " ")
-}
-
 func (c cargoTest) selection() string { return strings.Join(c.sel, " ") }
 
 // wanted says whether `cargo test` with these target flags runs this executable: no flag runs every kind but benchmarks.
@@ -251,7 +246,7 @@ func appendLog(path, text string) {
 
 // keepTestExes is what the build step does once Cargo has built the tests: keep the executables, and run the
 // library's doctests while the compile lane is still held. It returns why the step must fail, or "".
-func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64, docs func(cmd string) bool) string {
+func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
 	exes, lib, err := readNoRunLog(logPath, cwd)
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
@@ -268,7 +263,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the test executables: " + err.Error()
 	}
-	if !lib || docs("cargo test "+c.selected()+docFlags) {
+	if !lib {
 		return ""
 	}
 	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc"), c.sel...), " ")

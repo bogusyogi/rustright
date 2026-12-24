@@ -1,10 +1,11 @@
 package discover
 
-// A minimal TOML reader for .gate.toml: comments, strings (basic and literal), booleans, integers, arrays that may
-// span lines, inline tables, [table], [[array of tables]] and dotted keys. Anything else is refused, not guessed.
+// A minimal TOML reader for .gate.toml: comments, strings (basic and literal, also of many lines), booleans, integers, floats, arrays
+// that may span lines, inline tables, [table], [[array of tables]] and dotted keys. Anything else is refused, not guessed.
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -17,6 +18,8 @@ type tomlParser struct {
 	cur  map[string]any
 	seen map[string]bool // tables written with a [header], by path
 }
+
+var tomlFloat = regexp.MustCompile(`^[+-]?[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9][0-9_]*)?$`)
 
 // ParseTOML reads a manifest for the gate's standard rules, with the same reader.
 func ParseTOML(text string) (map[string]any, error) { return parseTOML(text) }
@@ -217,15 +220,41 @@ func (p *tomlParser) pair(into map[string]any) error {
 func (p *tomlParser) str() (string, error) {
 	quote := p.s[p.i]
 	if strings.HasPrefix(p.s[p.i:], strings.Repeat(string(quote), 3)) {
-		return "", fmt.Errorf("multi-line strings are not supported")
+		return p.lines(quote)
 	}
 	p.i++
+	return p.until(string(quote))
+}
+
+// lines is a string of many lines, between three quotes. The newline after the opening ones is no part of it.
+func (p *tomlParser) lines(quote byte) (string, error) {
+	p.i += 3
+	if strings.HasPrefix(p.s[p.i:], "\n") {
+		p.i++
+	}
+	text, err := p.until(strings.Repeat(string(quote), 3))
+	for n := 0; err == nil && n < 2 && p.i < len(p.s) && p.s[p.i] == quote; n++ { // a quote or two may stand right before the closing ones
+		text += string(quote)
+		p.i++
+	}
+	return text, err
+}
+
+// until reads a string up to its closing quotes.
+func (p *tomlParser) until(closing string) (string, error) {
+	quote, many := closing[0], len(closing) > 1
 	var out strings.Builder
-	for p.i < len(p.s) && p.s[p.i] != '\n' {
+	for p.i < len(p.s) && (many || p.s[p.i] != '\n') {
 		c := p.s[p.i]
+		if many && c == '\\' && quote == '"' { // a backslash at the end of a line leaves out the newline and the blanks after it
+			if rest := strings.TrimLeft(p.s[p.i+1:], " \t"); strings.HasPrefix(rest, "\n") {
+				p.i = len(p.s) - len(strings.TrimLeft(rest, " \t\n"))
+				continue
+			}
+		}
 		switch {
-		case c == quote:
-			p.i++
+		case strings.HasPrefix(p.s[p.i:], closing):
+			p.i += len(closing)
 			return out.String(), nil
 		case c == '\\' && quote == '"':
 			if p.i+1 >= len(p.s) {
@@ -333,5 +362,8 @@ func (p *tomlParser) value() (any, error) {
 	if n, err := strconv.ParseInt(strings.ReplaceAll(word, "_", ""), 10, 64); err == nil {
 		return n, nil
 	}
-	return nil, fmt.Errorf("%q is not a string, boolean, integer, array or table", word)
+	if tomlFloat.MatchString(word) {
+		return strconv.ParseFloat(strings.ReplaceAll(word, "_", ""), 64)
+	}
+	return nil, fmt.Errorf("%q is not a string, boolean, number, array or table", word)
 }

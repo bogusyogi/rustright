@@ -357,6 +357,7 @@ func execute(job M, jobDir string, pause func()) M {
 	if deadline, ok := num(job, "deadline"); ok {
 		cfg.ctxMu.Lock() // the crates of a build share it
 		cfg.deadline = deadline
+		cfg.history = str(job, "history")
 		cfg.ctxMu.Unlock()
 	}
 	if err := cfg.checkContext(true, to, []string{wsID}); err != nil {
@@ -779,18 +780,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var code int
 			var seconds float64
 			var timedOut, handled bool
-			// The time a shared command takes is all its crates', so only the request's own limit ends it.
-			shared := func(l *together, cmd, log string) (int, float64, bool, bool) {
-				code, seconds, timedOut, done := l.run(cmd, cwd, env, log, capFor(job, &Workspace{TimeoutS: stepTimeoutS}), func() ([]string, error) { return folderDiffers(repo, tree) })
-				if done && len(l.edited) > 0 {
-					job["changed"] = l.edited
-				}
-				return code, seconds, timedOut, done
-			}
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
-			} else if l := sharedWith(job, step.Cmd); l != nil {
-				code, seconds, timedOut, handled = shared(l, step.Cmd, logPath)
+			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
+				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
 			}
 			if !handled {
 				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
@@ -807,22 +800,15 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			} else if len(edited) > 0 {
 				job["changed"] = edited
 			}
+			mixed := job["changed"] != nil
 			if ok && compilesTests.MatchString(step.Cmd) {
 				problem = quitTests(readText(logPath))
 				ok = problem == ""
 			}
 			if ok && keep {
-				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, func(cmd string) bool {
-					l := sharedWith(job, cmd)
-					if l == nil {
-						return false
-					}
-					code, _, _, done := shared(l, cmd, strings.TrimSuffix(logPath, ".log")+"-doc.log")
-					return done && code == 0
-				})
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
 				ok = problem == ""
 			}
-			mixed := job["changed"] != nil
 			if ok && !mixed {
 				problem = copyOutputs(target, step)
 				ok = problem == ""
