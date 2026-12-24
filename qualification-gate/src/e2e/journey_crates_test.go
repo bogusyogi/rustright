@@ -387,7 +387,8 @@ func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
 	}
 	bad, gated := j.ownCrate("many_bad"), j.ownCrate("many_gated")
 	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
-	j.write("rust-toolchain.toml", pin)
+	ownPin := pin + "# " + filepath.Base(j.tmp) + "\n" // no other run has asked rustup for it
+	j.write("rust-toolchain.toml", ownPin)
 	j.write(".gitignore", "target/\n")
 	j.write(".gate.toml", "[workspace."+gated+"]\nfeatures = \"more\"\n")
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
@@ -457,6 +458,21 @@ func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
 			if ended[name] != either(name == "many_gated", "b:1 fail", "b:1 pass") {
 				t.Errorf("the lint of %s: %s", name, ended[name])
 			}
+		}
+	})
+	j.step("a build has rustup install the toolchain the files pin", func(t *testing.T) { // preflight only asks whether it is there
+		asked := 0
+		files, _ := filepath.Glob(filepath.Join(j.sharedDir("toolchains"), "*", "rust-toolchain.toml"))
+		for _, file := range files {
+			if text, _ := os.ReadFile(file); string(text) == ownPin {
+				if _, err := os.Stat(filepath.Join(filepath.Dir(file), ".installed")); err == nil {
+					asked++
+				}
+				t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(file)) })
+			}
+		}
+		if asked == 0 {
+			t.Error("no build of these crates let rustup install their toolchain")
 		}
 	})
 	j.step("the step list is read once, however many crates a build has", func(t *testing.T) {

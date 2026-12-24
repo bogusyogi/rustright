@@ -13,7 +13,7 @@ import (
 // jointLint is one Clippy command for the crates of a build that are linted alike. Linted one by one, each crate chose the features of
 // its libraries alone, and Cargo made 177 libraries 451 times in one build (23 December 2026). It answers for lints alone, and only for a
 // crate that is clean: one with an error is judged by its own command, so what another crate's features do to it is never its error. Each
-// crate is still compiled by itself in the step after.
+// crate is still compiled by itself in the step after. A lint that fails only without a feature another crate of the build turns on is missed.
 type jointLint struct {
 	names    []string
 	features map[string]string // of a crate, as its own command names them
@@ -68,7 +68,9 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 	if l == nil || m == nil {
 		return 0, 0, false, false
 	}
-	for names, round := l.names, 1; !l.ran && len(names) > 1; round++ {
+	first := !l.ran
+	l.ran = true // also when it runs out of time: the crates after this one then run their own commands
+	for names, round := l.names, 1; first && len(names) > 1; round++ {
 		log := filepath.Join(filepath.Dir(logPath), fmt.Sprintf("lints-%d.log", round))
 		code, took, late := runLogged(l.command(names), false, cwd, env, log, limit-seconds)
 		if seconds += took; late {
@@ -105,7 +107,6 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 		}
 		names = rest
 	}
-	l.ran = true
 	if !l.clean[m[1]] {
 		return 0, seconds, false, false
 	}

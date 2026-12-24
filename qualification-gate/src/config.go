@@ -883,6 +883,17 @@ func (c *Config) checkContext(stage2 bool, to string, only []string) error {
 	return c.checkGoPins()
 }
 
+// stepList is the step list of a build's crates, read when the first of them starts: RightKit's 133 workspaces take 2 s, and each crate read
+// them again. It is not preflight's own, which installs no toolchain.
+type stepList func() (*Config, string, error)
+
+func readOnce(repo, sha string) stepList {
+	var cfg *Config
+	source, err := "", error(nil)
+	read := sync.OnceFunc(func() { cfg, source, err = resolveConfig(repo, sha) })
+	return func() (*Config, string, error) { read(); return cfg, source, err }
+}
+
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
 func resolveConfig(repo, sha string) (*Config, string, error) {
 	files, blobs, err := commitFiles(repo, sha)
