@@ -261,7 +261,9 @@ func TestScopeSize(t *testing.T) {
 	// 24 December 2026: test compiles stand last in line, and a repository is built only in its own folder (10670).
 	// 24 December 2026, the audit's faults (L332 to L346): locks that cannot be opened, the ends of runs in the foreground, lints asked by what a
 	// workspace reads, and the marker of a killed compile (10898).
-	const limit = 10898
+	// RightKit's crates, 24 December 2026: each is linted alone, and one command compiles many, one their tests, one their doc tests (11044).
+	// The same day, a Dell too busy to answer: a Go that is silent is not a Go of another version (11061).
+	const limit = 11061
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -141,7 +141,9 @@ func goReady(ws *Workspace, cwd string, env Env, left float64) string {
 	c := exec.Command(goBin, "env", "GOVERSION")
 	c.Dir, c.Env = cwd, env.list()
 	quiet(c)
-	if code, out, _ := capture(c, time.Duration(min(left, 30)*float64(time.Second))); code != 0 || strings.TrimSpace(out) != ws.Toolchain {
+	if code, out, ok := capture(c, time.Duration(min(left, goAnswerS)*float64(time.Second))); !ok {
+		return "workspace " + ws.ID + ": " + goSilent
+	} else if code != 0 || strings.TrimSpace(out) != ws.Toolchain {
 		return fmt.Sprintf("workspace %s pins Go %s; this machine's go is %q", ws.ID, ws.Toolchain, strings.TrimSpace(out))
 	}
 	return ""
@@ -337,7 +339,11 @@ func execute(job M, jobDir string, pause func()) M {
 	if why := diskShort(); why != "" {
 		return refuse(why)
 	}
-	cfg, source, err := resolveConfig(repo, sha)
+	list, _ := job["list"].(stepList)
+	if list == nil {
+		list = readOnce(repo, sha)
+	}
+	cfg, source, err := list()
 	if err != nil {
 		if _, bad := err.(*ConfigError); bad {
 			return refuse("bad step list: " + err.Error())
@@ -349,7 +355,9 @@ func execute(job M, jobDir string, pause func()) M {
 		return refuse(fmt.Sprintf("the step list declares no workspace %q", wsID))
 	}
 	if deadline, ok := num(job, "deadline"); ok {
+		cfg.ctxMu.Lock() // the crates of a build share it
 		cfg.deadline = deadline
+		cfg.ctxMu.Unlock()
 	}
 	if err := cfg.checkContext(true, to, []string{wsID}); err != nil {
 		return refuse(err.Error())
@@ -771,10 +779,18 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var code int
 			var seconds float64
 			var timedOut, handled bool
+			// The time a shared command takes is all its crates', so only the request's own limit ends it.
+			shared := func(l *together, cmd, log string) (int, float64, bool, bool) {
+				code, seconds, timedOut, done := l.run(cmd, cwd, env, log, capFor(job, &Workspace{TimeoutS: stepTimeoutS}), func() ([]string, error) { return folderDiffers(repo, tree) })
+				if done && len(l.edited) > 0 {
+					job["changed"] = l.edited
+				}
+				return code, seconds, timedOut, done
+			}
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
-			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
-				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
+			} else if l := sharedWith(job, step.Cmd); l != nil {
+				code, seconds, timedOut, handled = shared(l, step.Cmd, logPath)
 			}
 			if !handled {
 				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
@@ -791,15 +807,22 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			} else if len(edited) > 0 {
 				job["changed"] = edited
 			}
-			mixed := job["changed"] != nil
 			if ok && compilesTests.MatchString(step.Cmd) {
 				problem = quitTests(readText(logPath))
 				ok = problem == ""
 			}
 			if ok && keep {
-				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, func(cmd string) bool {
+					l := sharedWith(job, cmd)
+					if l == nil {
+						return false
+					}
+					code, _, _, done := shared(l, cmd, strings.TrimSuffix(logPath, ".log")+"-doc.log")
+					return done && code == 0
+				})
 				ok = problem == ""
 			}
+			mixed := job["changed"] != nil
 			if ok && !mixed {
 				problem = copyOutputs(target, step)
 				ok = problem == ""

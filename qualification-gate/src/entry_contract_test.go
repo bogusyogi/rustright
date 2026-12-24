@@ -237,3 +237,31 @@ func TestStoredBuildStatusTellsFailedFromNeverRun(t *testing.T) {
 		}
 	}
 }
+
+// L350: a Go that did not answer is not a Go of another version.
+func TestAGoThatDoesNotAnswerIsNotAnotherVersion(t *testing.T) {
+	slowTool(t, "go")
+	env, began := stepEnv(nil).with("SLOW_TOOL", "60s"), now()
+	if _, why := fetchGoBin("go1.27.5", env, now()+1); why != goSilent {
+		t.Errorf("a silent go: %q", why)
+	}
+	ws := Workspace{ID: "go", Dir: ".", Kind: "go", Toolchain: "go1.27.5"}
+	if why := goReady(&ws, t.TempDir(), env, 1); !strings.HasSuffix(why, goSilent) {
+		t.Errorf("a silent go before a build: %q", why)
+	}
+	if took := now() - began; took > 20 {
+		t.Errorf("a go that is silent was asked for %.0f s with 2 s left", took)
+	}
+	// Preflight asks through a fingerprint. A go that does not start is as silent, and takes no minute to show it.
+	for _, dir := range filepath.SplitList(os.Getenv("PATH"))[:1] {
+		if err := os.WriteFile(filepath.Join(dir, "go"+exeSuffix), []byte("no program"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newRepo(t)
+	r.write("go.mod", "module example.com/m\ngo 1.27.5\n")
+	cfg := &Config{repo: r.dir, sha: r.commit(), probeOnly: true, Workspaces: []Workspace{ws}, Checks: []Check{{ID: "vet", Dir: ".", Kind: "go"}}}
+	if err := cfg.checkGoPins(); err == nil || !strings.HasSuffix(err.Error(), goSilent) {
+		t.Errorf("a go that does not start, in preflight: %v", err)
+	}
+}
