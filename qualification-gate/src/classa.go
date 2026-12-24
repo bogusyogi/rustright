@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// planItem is what one Class A check needs at a commit: nothing (a pass is stored) or a run.
 type planItem struct {
 	noCargo bool // the standard row of a build that names no Cargo workspace: what it says of Cargo.lock is not asked
 	check   *Check
@@ -25,7 +24,6 @@ type planItem struct {
 
 // Of the checks that are about one workspace, only those of the workspaces named (nil: all) are asked. One changed crate of RightKit had
 // all 259 checked (Adrian, 22 December 2026: only the crates named, never the whole repository).
-// lint asks for the lints, which are Class B, and otherwise they are left out.
 func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*planItem, error) {
 	if err := cfg.checkGoPins(); err != nil {
 		return nil, err
@@ -40,7 +38,6 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		made[owner] = keys
 		return keys, err
 	}
-	// One Git query names the blob of everything the checks read.
 	var union []string
 	for _, check := range cfg.Checks {
 		if check.Lint != lint {
@@ -61,6 +58,14 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		ids[pair[0]] = pair[1]
 	}
 	var out []*planItem
+	historyKey := sync.OnceValues(func() (string, error) {
+		trunk, _ := gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}")
+		if commitExists(repo, sha) {
+			return sha + ":" + trunk, nil
+		}
+		head, err := headOf(repo)
+		return sha + ":" + trunk + ":" + head, err
+	})
 	for i := range cfg.Checks {
 		check := &cfg.Checks[i]
 		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
@@ -88,13 +93,15 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 			}
 			item.extra.Context.Fingerprints = append([][2]string{{"named-workspaces", item.names}}, item.extra.Context.Fingerprints...)
 		}
-		if check.ReadsCommit {
-			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", sha}}, item.extra.Context.Fingerprints...)
+		if check.ReadsCommit && !check.Standard {
+			history, err := historyKey()
+			if err != nil {
+				return nil, fmt.Errorf("cannot resolve the history baseline for check %s: %w", check.ID, err)
+			}
+			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", history}}, item.extra.Context.Fingerprints...)
 		}
 		if check.Standard {
-			// The gate's own rules over the commit: no tool, setup or toolchain is part of its answer.
 			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}, {"gate", ownDigest()}}}}
-			// ScrapeRight's Go journeys were refused for crates its Cargo.lock could drop only after RightKit's publish (23 December 2026).
 			if item.noCargo = named != nil && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
 				return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node"
 			}); item.noCargo {
@@ -126,8 +133,6 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 	return out, nil
 }
 
-// ofTheMachine is a check of what a release asks of this machine (the signing identity, the disk, the credentials, the registry), which no file
-// of the commit tells: a pass of last week does not answer it.
 func (c *Check) ofTheMachine() bool { return c.Workspace != "" && strings.HasPrefix(c.ID, "release-") }
 
 // asksPackage is whether a build of the named workspaces asks the lint and types of the web package in dir: when one of them reads the package,
@@ -152,7 +157,6 @@ func (w *Workspace) readsPackage(dir string) bool {
 	})
 }
 
-// ofOnePackage is a lint or type check Gate wrote for one web package, asked only of a workspace that reads its folder (OD-31: RightKit's Go build ran 22).
 func (c *Check) ofOnePackage() bool {
 	return c.Lint && c.Workspace == "" && (strings.HasPrefix(c.ID, "types-") || strings.HasPrefix(c.ID, "lint-"))
 }
@@ -232,7 +236,6 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	return outcome{code, seconds, timedOut, logPath}
 }
 
-// changedAt is when a file last changed; for one that was deleted, its folder.
 func changedAt(name string) time.Time {
 	for {
 		if info, err := os.Lstat(name); err == nil {
@@ -246,7 +249,6 @@ func changedAt(name string) time.Time {
 	}
 }
 
-// ownDigest is this program by its content: another gate judges a commit anew (L36).
 var ownDigest = sync.OnceValue(func() string {
 	exe, _ := os.Executable()
 	return fileDigest(exe)
@@ -260,8 +262,6 @@ func setOf(names []string) map[string]bool {
 	return out
 }
 
-// classARun runs every check that is not already satisfied, in the checkout, which must hold the commit. The
-// standard check reads the commit itself, so it alone needs nothing of the folder.
 func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, logDir string, deadline float64) (M, error) {
 	started := time.Now()
 	planned, err := planChecks(repo, sha, cfg, named, lint)
