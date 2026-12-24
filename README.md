@@ -1,15 +1,15 @@
-# RustRight (`gate` 0.6.7)
+# RustRight (`gate` 0.6.35)
 
 Read [desktop release decisions](DESKTOP-RELEASE-DECISIONS.md) before changing qualification or reuse.
 
 
-RustRight is the local build gate and compile queue for Rust, Go, and Node/Tauri repositories. It is a single Go binary (`gate`) using only the Go standard library — **zero daemons, zero compiler shims, zero `gate.json` files, and zero signing inside the gate**.
+RustRight is the local build gate and compile lane for Rust, Go, and Node/Tauri repositories. It runs on your own machine. It is a single Go binary (`gate`) using only the Go standard library. It runs no daemon or resident service, and it does no signing: release signing belongs to `@rightkit/release`.
 
-**Status: Production (`v0.6.7`).**
+**Status: `v0.6.35`, the latest release (published 23 December 2026).**
 
 ## Install & Update (One Command)
 
-Install or update `gate` directly from GitHub Releases (packaged via `@rightkit/release direct-release` with atomic versioned swap, health verification, rollback, and host `PATH` binary placement):
+Install or update `gate` directly from GitHub Releases (packaged via `@rightkit/release direct-release`; the installer activates the `gate` binary on the `PATH`):
 
 **macOS (`arm64` / `x86_64`) & Linux (`x86_64` / `arm64`):**
 ```sh
@@ -24,26 +24,24 @@ irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 
 *(Verifies Microsoft Artifact Signing catalog + Authenticode signature + SHA-256, installs under `%LOCALAPPDATA%\RustRight\release`, and activates `%LOCALAPPDATA%\RustRight\bin\gate.exe`.)*
 
 To pin a specific tag in place of `latest`:
-`curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/download/v0.6.7/install.sh | sh -s -- --version 0.6.7 --non-interactive`
+`curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/download/v0.6.35/install.sh | sh -s -- --version 0.6.35 --non-interactive`
 
 ## What It Does (Four Stages)
 
-1. **Stage 0 & 1 (`gate preflight`):** Reads the exact Git commit (never the dirty working tree), discovers workspaces natively from `Cargo.toml`, `go.mod`, and `package.json` plus optional `.gate.toml` overrides (`gate.json` is retired and refused), runs `gate standard`, and executes compile-free Class A checks with a `GATE_TRIPWIRE` guard ensuring zero compilers run during preflight.
-2. **Stage 2 (`gate build` — compile lane):** Holds one account-wide file lock (`compile.lock`) at ~80% CPU capacity (`max(1, floor(0.8 * cores))`), sharing one warm `CARGO_BUILD_BUILD_DIR` while isolating per-workspace `CARGO_TARGET_DIR` and compiling Rust tests with `--no-run`.
-3. **Stage 3 (`gate build` — test execution):** Releases the compile lock immediately and runs compiled test binaries and Go tests outside the compile lane.
+1. **Stage 0 & 1 (`gate preflight`):** Checks the files on disk, committed or not (only a package, a push and CI need a commit), discovers workspaces natively from `Cargo.toml` and `go.mod`, reads `package.json` for pnpm steps and release apps, and applies optional `.gate.toml` overrides (`gate.json` is retired and refused). It runs `gate standard` and the compile-free checks, with a `GATE_TRIPWIRE` guard that makes any compile during preflight fail.
+2. **Stage 2 (`gate build`, compile lane):** Takes one account-wide lock (`compile-lane.lock`) in the shared build folder, so one compile lane runs at a time. Cargo gets `max(1, cores*8/10)` jobs. Workspaces share one warm `CARGO_BUILD_BUILD_DIR` while each keeps its own `CARGO_TARGET_DIR`, and Rust tests are compiled with `--no-run`.
+3. **Stage 3 (`gate build`, test execution):** Runs the compiled Rust test programs and the Go tests from what Stage 2 kept. Go workspaces take no compile lane.
 4. **Stage 4 (`gate ci` / `gate remote`):** Dispatches and watches the commit-bound GitHub Actions workflow to conclusion.
 
 ## Machine settings
 
-Set both once in the account's environment (shell profile), on the disk you build on:
-
-- `GATE_HOME`: the gate's own results, runs and stored passes (default `~/.simple-gate`).
-- The build folder is not a setting: one for the machine, `/Volumes/D/RustRight/cache` on the Mac and `D:\RustRightGate\cache` on Windows. `gate doctor` prints it.
+- `GATE_HOME` (optional): the gate's own results, runs and stored passes. The default is the home recorded by `gate doctor --set-home`, else `~/.simple-gate`.
+- The shared build folder is not a setting: the gate uses one folder per machine. `gate doctor` prints that folder and reports the toolchain, the disk and the home this gate needs.
 
 ## Commands
 
 ```sh
-gate preflight [repo] [--commit SHA] [--dry-run] [--detach] [--json]
+gate preflight [repo] [--commit SHA] --workspace ID... [--dry-run] [--detach] [--json]
 gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
 gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
 gate remote [repo] [--commit SHA] [--detach] [--json]
@@ -51,11 +49,12 @@ gate lock [repo] [--workspace ID]... [--offline] [--json]
 gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]
 gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]
 gate standard [repo]
-gate doctor [repo]
+gate doctor [repo | --set-home PATH]
 gate wait <run_id>... [--timeout S]
 gate status <run_id> [--json]
+gate status --folder PATH [--json]
 gate cancel <run_id>
-gate standin unblock|status
+gate standin block FOLDER...|unblock|status
 gate version [--json] [--install-bin [--to PATH]]
 ```
 
@@ -63,25 +62,26 @@ gate version [--json] [--install-bin [--to PATH]]
 refuses and lists the repository's workspaces. There is no build-all; to build every workspace, name every one.
 
 Every crate of a Cargo workspace is its own gate workspace, named by its package (`gate build . --workspace rightkit-fs`).
-Its preflight format check is its own too (`fmt-<crate>`: `cargo fmt -p <crate> -- --check`, since 0.6.6), so a large
+Its preflight format check is its own too (`fmt-<crate>`: `cargo fmt -p <crate> -- --check`), so a large
 workspace stays under Windows' command-line limit; the lock check stays one per `Cargo.lock`.
 It runs in its Cargo workspace with `-p <crate>` and is keyed on the crate, what it reaches by path, and the workspace's
 `Cargo.toml`, `Cargo.lock` and tool configs, so a change to one crate builds and tests that crate and the crates that
 depend on it, never the rest. A package at the Cargo workspace's own root keeps the folder's id (`root` at the
-repository root). `gate fetch` and `gate lock` run once for each `Cargo.lock`. `doc_tests = true` at the top of
-`.gate.toml` adds each library crate's `cargo test -p <crate> --doc` to its compile.
+repository root). The crates of one Cargo workspace share its `Cargo.lock`, which `gate fetch` fetches once. `doc_tests = true` at the top of
+`.gate.toml` adds each library crate's doc tests (`cargo test … --doc`) to its compile.
 
 ## Where Things Are
 
 | Path | Description |
 | --- | --- |
-| `qualification-gate/src/` | The `gate` Go binary (~8,330 non-test lines, Go stdlib only, pinned by `scope_test.go`). |
+| `qualification-gate/src/` | The `gate` Go binary (10,670 non-test lines, the limit pinned by `scope_test.go`; Go standard library only, `go.mod` has no requirements). |
 | `qualification-gate/src/internal/discover/` | Native compile-free manifest discovery + `.gate.toml` loader. |
 | `qualification-gate/src/e2e/` | Black-box Go E2E suite against real Git repos and real Cargo. |
-| `qualification-gate/ARCHITECTURE.md` | Four-stage architecture, cache keys, capacity, and storage layout. |
+| `qualification-gate/ARCHITECTURE.md` | Four-stage architecture, step lists, capacity, and what the gate writes. |
 | `qualification-gate/V06-EVIDENCE.md` | Old (`0.5.0`) vs. new (`0.6.3`) comparison, four-stage contract, and verification evidence ledger. |
+| `RELEASING.md` | How a release is made: the local release is the default. |
 | `right-release.config.mjs` | Declarative `@rightkit/release` `direct-release` packaging & bootstrap contract. |
-| `.github/workflows/release.yml` | Cross-OS Go build, `@rightkit/release` macOS + Windows CI signing/notarization, and GitHub Release publication. |
+| `.github/workflows/release.yml` | Manual (`workflow_dispatch`) CI release: cross-OS Go build, macOS and Windows signing through `@rightkit/release`, and GitHub Release publication. |
 
 ## Build & Test From Source
 
