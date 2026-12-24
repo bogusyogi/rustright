@@ -215,9 +215,6 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 	})
 
 	j.step("a build in the foreground that does not answer is ended before its cancel says so", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("a process is stopped where it is with a signal")
-		}
 		j.clear()
 		_ = j.held(hold)
 		_ = os.Remove(hold + ".pid")

@@ -103,7 +103,11 @@ func TestTestExeTheLogIsReadAsAPersonReadsItAndKeepsTheTestExecutables(t *testin
 
 // L335: a test step that names one program by name passed when the build had made no such program: nothing ran.
 func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
-	target, self := t.TempDir(), must(os.Executable()) // this program runs, and has no test of the name asked for below
+	target := t.TempDir()
+	self, err := os.Executable() // this program runs, and has no test of the name asked for below
+	if err != nil {
+		t.Fatal(err)
+	}
 	built := testSet{Exes: []testExe{{Name: "there", Kind: "test", Exe: self}}}
 	if err := writeJSON(testExesFile(target), map[string]testSet{"--release": built}); err != nil {
 		t.Fatal(err)

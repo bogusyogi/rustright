@@ -549,9 +549,6 @@ func TestJourneyGoAndWeb(t *testing.T) {
 
 	// CodeRight's iPhone engine, 24 December 2026: a web workspace whose step is `cargo build` compiled beside the app at work.
 	j.step("a web part that names Cargo in a step takes its turn in the compile line, and gives it back before its tests", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("the line is held on macOS and Linux only")
-		}
 		release := holdLane(t, j.envBox)
 		defer release()
 		hold := j.held(filepath.Join(j.tmp, "hold-phone-tests"))
