@@ -337,7 +337,12 @@ func execute(job M, jobDir string, pause func()) M {
 	if why := diskShort(); why != "" {
 		return refuse(why)
 	}
-	cfg, source, err := resolveConfig(repo, sha)
+	cfg, source, err := (*Config)(nil), "", error(nil)
+	if run, _ := job["run"].(*stageRun); run != nil { // read once for a build: RightKit's 133 workspaces took 2 s to read, again for each crate
+		cfg, source = run.cfg, run.source
+	} else {
+		cfg, source, err = resolveConfig(repo, sha)
+	}
 	if err != nil {
 		if _, bad := err.(*ConfigError); bad {
 			return refuse("bad step list: " + err.Error())

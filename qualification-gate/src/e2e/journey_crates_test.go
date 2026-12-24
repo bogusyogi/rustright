@@ -370,3 +370,109 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		j.say(0, "build", "--workspace", "jrn_app")
 	})
 }
+
+// Many crates in one build, as RightKit's are: some name features, one has an error, and one depends on the one with the error. The clean ones were
+// linted again one after another, and each read the step list of the whole repository again (24 December 2026: 38 crates, 449 s, none compiled).
+func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	names := []string{"many_bad", "many_clean", "many_gated", "many_plain", "many_top"}
+	list, asked := "", []string{"build"}
+	for _, name := range names {
+		id := j.ownCrate(name)
+		list, asked = list+", \""+name+"\"", append(asked, "--workspace", id)
+		j.write(name+"/Cargo.toml", crate(id)+either(name == "many_gated", "\n[features]\nmore = []\n", "")+
+			either(name == "many_top", "\n[dependencies]\n"+j.ownCrate("many_bad")+" = { path = \"../many_bad\" }\n", ""))
+		j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	}
+	bad, gated := j.ownCrate("many_bad"), j.ownCrate("many_gated")
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
+	j.write("rust-toolchain.toml", pin)
+	j.write(".gitignore", "target/\n")
+	j.write(".gate.toml", "[workspace."+gated+"]\nfeatures = \"more\"\n")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+	calls := ""
+	if runtime.GOOS != "windows" {
+		calls = cargoCalls(t, j.envBox)
+	}
+	// lints is each Clippy command of one build, as the crates it named, and how each crate's lint ended.
+	lints := func(t *testing.T, code int) (commands []string, ended map[string]string) {
+		t.Helper()
+		_ = os.Remove(calls)
+		doc := j.ask(code, asked...)
+		ended = map[string]string{}
+		for _, name := range names {
+			steps, _ := at(doc, "build", "workspaces", j.ownCrate(name), "steps").([]any)
+			ended[name] = fmt.Sprint(at(steps[0], "name"), " ", at(steps[0], "status"))
+		}
+		if calls == "" {
+			return nil, ended
+		}
+		for _, line := range strings.Split(readText(t, calls), "\n") {
+			if _, args, _ := strings.Cut(line, "|clippy "); args != "" {
+				command, _, _ := strings.Cut(args, " --all-targets")
+				commands = append(commands, strings.NewReplacer("-p ", "", strings.TrimPrefix(bad, "many_bad"), "").Replace(command))
+			}
+		}
+		return commands, ended
+	}
+	want := func(t *testing.T, got []string, all ...string) {
+		t.Helper()
+		if calls != "" && !slices.Equal(got, all) {
+			t.Errorf("the lints of one build:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(all, "\n"))
+		}
+	}
+	const features = " --features many_gated/more"
+
+	j.step("an error in one crate has only that crate linted alone", func(t *testing.T) {
+		j.write("many_bad/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
+		got, ended := lints(t, 1)
+		want(t, got, "many_bad many_clean many_gated many_plain many_top"+features, "many_clean many_gated many_plain many_top"+features, "many_bad")
+		for _, name := range names {
+			if ended[name] != either(name == "many_bad", "b:1 fail", "b:1 pass") {
+				t.Errorf("the lint of %s: %s", name, ended[name])
+			}
+		}
+	})
+	j.step("a crate that does not compile takes with it only what depends on it", func(t *testing.T) {
+		j.write("many_bad/src/lib.rs", "pub fn one() -> u32 {\n    \"1\"\n}\n")
+		for _, name := range names[1:] { // else their stored lints answer
+			j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    2\n}\n")
+		}
+		got, ended := lints(t, 1)
+		want(t, got, "many_bad many_clean many_gated many_plain many_top"+features, "many_clean many_gated many_plain many_top"+features,
+			"many_clean many_gated many_plain"+features, "many_bad", "many_top")
+		for _, name := range names {
+			if ended[name] != either(name == "many_bad" || name == "many_top", "b:1 fail", "b:1 pass") {
+				t.Errorf("the lint of %s: %s", name, ended[name])
+			}
+		}
+	})
+	j.step("an error behind a feature is found with the others", func(t *testing.T) {
+		for _, name := range names {
+			j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    3\n}\n"+either(name == "many_gated", "\n#[cfg(feature = \"more\")]\npub fn two() -> u32 {\n    return 2;\n}\n", ""))
+		}
+		_, ended := lints(t, 1)
+		for _, name := range names {
+			if ended[name] != either(name == "many_gated", "b:1 fail", "b:1 pass") {
+				t.Errorf("the lint of %s: %s", name, ended[name])
+			}
+		}
+	})
+	j.step("the step list is read once, however many crates a build has", func(t *testing.T) {
+		traced := filepath.Join(j.tmp, "git-trace.json")
+		reads := func(n string, ids ...string) int {
+			for _, name := range names {
+				j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    "+n+"\n}\n")
+			}
+			_ = os.Remove(traced)
+			j.env["GIT_TRACE2_EVENT"] = traced
+			defer delete(j.env, "GIT_TRACE2_EVENT")
+			j.ask(0, ids...)
+			return strings.Count(readText(t, traced), `"cat-file","--batch"]`)
+		}
+		if one, five := reads("4", slices.Clone(asked[:3])...), reads("5", asked...); one == 0 || five > one {
+			t.Errorf("the files of the commit were read %d times for one crate and %d times for five", one, five)
+		}
+	})
+}
