@@ -168,6 +168,9 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		}
 		_ = os.Remove(hold)
 		first.passes("the build that was asked first")
+		if j.say(0, "wait", id); runStatusOf(t, j.envBox, id)["state"] != "pass" {
+			t.Errorf("a build that ended is asked about by its id: %v", runStatusOf(t, j.envBox, id))
+		}
 		if left := j.runningIn(j.repo); len(left) != 0 || j.noted() != "built" {
 			t.Errorf("an ended build still holds the folder, or another ran: %v %s", left, j.noted())
 		}
@@ -208,13 +211,15 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		j.write("src/a.txt", "a third set of files\n")
 		building := j.start(j.repo, ask...)
 		j.awaits("built")
+		id := fmt.Sprint(at(j.runningIn(j.repo), 0, "run_id"))
 		j.write("src/a.txt", "half an edit\n")
 		_ = os.Remove(filepath.Join(j.repo, "local.env")) // the test after this build step needs it
 		_ = os.Remove(hold)
 		if code := building.ends(); code != 1 || !strings.Contains(building.out(), "files changed while this ran, which may be why: src/a.txt") {
 			t.Errorf("a failure after an edit: %d\n%s%s", code, building.out(), building.err())
 		}
-		j.write("local.env", "kept out of git\n")
+		j.write("local.env", "kept out of git\n") // before the next question: the steps after this one need it
+		j.say(1, "wait", id)                      // whoever waits for a build that failed is told so, also after it ended
 	})
 
 	j.step("a build is cancelled from another terminal and says so once", func(t *testing.T) {
@@ -230,6 +235,9 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		j.say(0, "cancel", id)
 		if building.ends() == 0 || len(j.runningIn(j.repo)) != 0 {
 			t.Error("a cancelled build passed, or still holds the folder")
+		}
+		if j.say(2, "wait", id); runStatusOf(t, j.envBox, id)["state"] != "cancelled" {
+			t.Errorf("the end of a cancelled build: %v", runStatusOf(t, j.envBox, id))
 		}
 		if after := stored(); after != before {
 			t.Errorf("a cancelled build replaced what is stored of these files: %s, before it %s", after, before)
@@ -321,6 +329,25 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 	j.step("an empty --commit is the files on disk, detached or not", func(t *testing.T) {
 		j.say(0, "build", "--workspace", "ws", "--commit", "")
 		j.say(0, "wait", detached(t, j.envBox, "build", "--workspace", "ws2", "--commit", ""))
+	})
+
+	// It was refused after its wait, where the same build in the foreground goes on (OD-20).
+	j.step("a detached build whose files change while it waits builds them as they are then", func(t *testing.T) {
+		_ = j.held(hold)
+		_ = os.Remove(hold + ".pid")
+		j.write("src/a.txt", "the build in front\n")
+		first := j.start(j.repo, ask...)
+		until(t, "the build in front is at work", func() bool { return readOr(hold+".pid") != "" })
+		id := detached(t, j.envBox, "build", "--workspace", "ws2")
+		until(t, "the detached build is in line", func() bool {
+			line, _ := j.ask(0, "status", "--folder", j.repo)["waiting"].([]any)
+			return len(line) == 1
+		})
+		j.write("src/a.txt", "edited while it waited\n")
+		_ = os.Remove(hold)
+		first.ends()
+		j.say(0, "wait", id, "--timeout", "2400")
+		j.say(0, "stored", "--workspace", "ws2", "--to", "build")
 	})
 }
 
@@ -544,11 +571,20 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			t.Error("a cancelled build ended as a pass")
 		}
 		j.awaits("C2-build")
+		// Cargo was ended before it recorded what it compiled: such a unit passed for built in the next build, with test programs of older code.
+		half := filepath.Join(j.buildDir(), "release", "build", j.ownCrate("half"))
+		t.Cleanup(func() { _ = os.RemoveAll(half) })
+		if err := os.MkdirAll(filepath.Join(half, "0", "fingerprint"), 0o755); err != nil || os.WriteFile(filepath.Join(half, "0", "fingerprint", "lib-half"), nil, 0o644) != nil {
+			t.Fatal("leaving a unit half made", err)
+		}
 		if err := killed.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
 		killed.ends()
 		last.passes("the build already in line, after the one in front was killed")
+		if exists(filepath.Join(half, "0")) {
+			t.Error("the build after a killed one compiled beside the units that one had left half made")
+		}
 		if left := j.runningIn(c.repo); len(left) != 0 {
 			t.Errorf("a killed run still holds its folder: %v", left)
 		}

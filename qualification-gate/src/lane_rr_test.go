@@ -89,3 +89,33 @@ func TestAStepSaysWhatItBuiltAndWhatItReused(t *testing.T) {
 		t.Fatalf("a step without Cargo counted crates: %q", got)
 	}
 }
+
+// L333: a lock whose file cannot be opened was taken for one another build holds, and a build waited for ever for nobody.
+func TestALockThatCannotBeOpenedIsNamedAndNotWaitedFor(t *testing.T) {
+	was := lockFaultFor
+	defer func() { lockFaultFor = was }()
+	lockFaultFor = 200 * time.Millisecond
+	file := filepath.Join(t.TempDir(), "a-file")
+	_ = writeBytes(file, nil)
+	path := filepath.Join(file, "lane.lock") // below a file: it can never be made
+	if why := takeJobLock(&OsLock{path: path}, M{"deadline": now() + 5}, "the lane", 10*time.Millisecond); !strings.Contains(why, path) {
+		t.Errorf("the lane's lock cannot be opened, and the build was told %q", why)
+	}
+	// One that is held is waited for, however long.
+	held := &OsLock{path: filepath.Join(t.TempDir(), "held.lock")}
+	if !held.acquire() {
+		t.Fatal("no lock")
+	}
+	defer held.release()
+	if why := takeJobLock(&OsLock{path: held.path}, M{"deadline": now() + 1}, "the lane", 10*time.Millisecond); !strings.HasPrefix(why, "over-deadline") {
+		t.Errorf("a lock that another holds: %q", why)
+	}
+}
+
+// L334: the time behind another build of the same repository counted as work, so a build that had only waited was flagged as slow.
+func TestTheWaitBehindABuildOfTheSameRepositoryIsNoWork(t *testing.T) {
+	r := &stageRun{repo: "/x/app", sha: "aaaaaaaaaaaa", began: now() - 1900, waited: 1850}
+	if got := flagsOf(r.soFar()); len(got) != 1 || !strings.Contains(got[0], "waited in line over 30 minutes") {
+		t.Errorf("a build that waited 1850 s of its 1900: %v", got)
+	}
+}

@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// lockFaultFor is how long a lock's file may fail to open before whoever waits for it is told why, and stops waiting.
+var lockFaultFor = 10 * time.Second
+
 // lockHeld is true when some live process holds that lock.
 func lockHeld(path string) bool {
 	probe := &OsLock{path: path}

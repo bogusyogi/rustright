@@ -770,6 +770,35 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 	}
 }
 
+// L337: every crate of a Cargo workspace at the repository's root has that root as its folder, so each of RightKit's 300 crates was asked the lint and
+// types of all 21 web packages, and refused for an error in any. A package that nobody reads is still asked: else its lint never ran.
+func TestACrateIsAskedOnlyTheLintsOfThePackagesItReads(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	for _, name := range []string{"package.json", "packages/ui/package.json", "packages/alone/package.json", "crates/logs/src/lib.rs", "src-tauri/src/main.rs"} {
+		r.write(name, "{}\n")
+	}
+	sha := r.commit()
+	lint := func(id, dir string) Check { return Check{ID: id, Lint: true, Dir: dir, Cmd: "x", Reads: []string{"."}} }
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Checks: []Check{lint("lint-root", ""), lint("lint-packages-ui", "packages/ui"), lint("types-packages-alone", "packages/alone")},
+		Workspaces: []Workspace{{ID: "logs", Dir: ".", Reads: []string{"Cargo.toml", "crates/logs"}}, {ID: "shell", Dir: ".", Reads: []string{"package.json", "src-tauri"}},
+			{ID: "ui", Dir: "packages/ui", Kind: "node", Reads: []string{"packages/ui"}}}}
+	for id, want := range map[string]string{"logs": "types-packages-alone", "shell": "lint-root types-packages-alone", "ui": "lint-packages-ui"} {
+		planned, err := planChecks(r.dir, sha, cfg, []string{id}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range planned {
+			got = append(got, item.check.ID)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s was asked %v, want %s", id, got, want)
+		}
+	}
+}
+
 // Two programs that print at the same time mix their lines (RightKit's logs, 23 December 2026): the numbers still find the one that quit.
 func TestARustTestProgramThatQuitIsNamed(t *testing.T) {
 	const one, two = "     Running unittests src/lib.rs (a)\nrunning 6 tests\ntest a ... running 1 test\n", "     Running tests/b.rs (b)\nrunning 59 tests\ntest c ... ok\n"

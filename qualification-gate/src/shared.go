@@ -24,8 +24,13 @@ func sharedPath(parts ...string) string {
 // 2026: "there is one build gate, and it hardcodes the dir"). A machine without that disk, such as a runner, uses its account's own.
 func fixedRoot() (string, error) {
 	at := map[string][2]string{"darwin": {"/Volumes/D", "RustRight/cache"}, "windows": {`D:\`, "RustRightGate/cache"}}[runtime.GOOS]
-	if disk, err := os.Stat(at[0]); at[0] != "" && err == nil && disk.IsDir() {
-		return filepath.Join(at[0], filepath.FromSlash(at[1])), nil
+	return rootOn(at[0], at[1])
+}
+
+// rootOn is the build folder on a disk; disk is "" on a system that has none of its own for builds.
+func rootOn(disk, folder string) (string, error) {
+	if at, err := os.Stat(disk); disk != "" && err == nil && at.IsDir() {
+		return filepath.Join(disk, filepath.FromSlash(folder)), nil
 	}
 	if user := accountHome(); user != "" {
 		return filepath.Join(user, ".cache", "RustRight"), nil

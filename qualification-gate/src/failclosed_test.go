@@ -223,3 +223,36 @@ func TestABrokenRecordOfAPassIsNoPass(t *testing.T) {
 		t.Error("the next pass did not replace the broken record")
 	}
 }
+
+// L336: what a release asks of the machine (the signing identity, the disk, the credentials, the registry) was answered from a pass of last week, since the files were the same.
+func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	ran := filepath.Join(t.TempDir(), "ran")
+	says := func(word string) string { return "echo " + word + " >> " + ran }
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}, {ID: "tool", Dir: "."}},
+		Checks: []Check{{ID: "release-app", Workspace: "app", Cmd: says("machine"), Reads: []string{"."}}, {ID: "files", Cmd: says("files"), Reads: []string{"."}}}}
+	defer func() { held = nil }()
+	for range 2 {
+		if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
+			t.Fatalf("the checks: %v %v", doc, err)
+		}
+	}
+	if said := readText(ran); strings.Count(said, "machine") != 2 || strings.Count(said, "files") != 1 {
+		t.Errorf("asked twice, the checks ran:\n%s", said)
+	}
+	if !classAPassed(r.dir, sha, cfg, []string{"app"}) { // `gate stored` still tells what passed
+		t.Error("the pass of a release check is not on record")
+	}
+	tree, _ := treeOf(r.dir, sha)
+	_ = writeJSON(resultFile("k", tree, "preflight"), M{"status": "pass", "tree": tree, "named": []string{"app", "tool"}})
+	for id, want := range map[string]bool{"app": false, "tool": true} {
+		if got := (&stageRun{repo: r.dir, sha: sha, tree: tree, rkey: "k", cfg: cfg, named: []string{id}}).preflightPassed(); got != want {
+			t.Errorf("a build of %s stands on the stored preflight: %v, want %v", id, got, want)
+		}
+	}
+}

@@ -405,13 +405,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	r.began = either(r.began == 0, now(), r.began)
 	began := r.began
 	deadline, results, code, machine := began+r.waited+stepTimeoutS, map[string]M{}, exitOK, ""
-	defer tellFlags(5*time.Second, func() M {
-		waited := float64(inLine.Load()) / 1e9
-		if since := inLineSince.Load(); since != 0 {
-			waited += time.Since(time.Unix(0, since)).Seconds()
-		}
-		return M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "worked_seconds": now() - began - waited, "in_line_seconds": waited}
-	}, tellAdrian)()
+	defer tellFlags(5*time.Second, r.soFar, tellAdrian)()
 	asked := make([]string, len(selected))
 	for i, ws := range selected {
 		asked[i] = ws.ID
@@ -619,6 +613,15 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
 		"build_digest": resultDigest(r.rkey, r.tree, "build"), "test_digest": resultDigest(r.rkey, r.tree, "test"), "build": build, "test": test}
+}
+
+// soFar is how long the running build has worked and how long it has waited, for the flags.
+func (r *stageRun) soFar() M {
+	waited := float64(inLine.Load()) / 1e9
+	if since := inLineSince.Load(); since != 0 {
+		waited += time.Since(time.Unix(0, since)).Seconds()
+	}
+	return M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "worked_seconds": now() - r.began - waited, "in_line_seconds": waited}
 }
 
 // lint runs the web lints and type checks, which open Class B: they take no place in the line, and a build with a lint error never joins it.
