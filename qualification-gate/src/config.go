@@ -545,9 +545,9 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	if known, ok := c.said[id]; ok {
 		return known
 	}
-	value := "error:could not run"
+	value := didNotRun
 	cmd.Dir, cmd.Env = where, env
-	if code, out, ok := capture(cmd, 30*time.Second); ok {
+	if code, out, ok := capture(cmd, goAnswerS*time.Second); ok {
 		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
 	}
 	// An in-place replacement can report exactly the same rustc version.
@@ -687,6 +687,9 @@ func (c *Config) contextOfCheck(check *Check) Context {
 }
 
 // Check the same local Go fingerprint used for the cache key. A different version must fail before either running a check or reusing its pass.
+// didNotRun stands for the answer of a tool that did not start or did not answer in time.
+const didNotRun = "error:could not run"
+
 func (c *Config) checkGoPins() error {
 	for i := range c.Checks {
 		check := &c.Checks[i]
@@ -702,6 +705,9 @@ func (c *Config) checkGoPins() error {
 			if len(identity) >= 2 {
 				line, _, _ := strings.Cut(identity[1], "\n")
 				version = strings.TrimSuffix(line, "\r")
+			}
+			if version == didNotRun {
+				return fmt.Errorf("check %s: workspace %s: %s", check.ID, ws.ID, goSilent)
 			}
 			if version != "0:"+ws.Toolchain {
 				return fmt.Errorf("check %s: workspace %s pins Go %s, local Go probe returned %q", check.ID, ws.ID, ws.Toolchain, version)

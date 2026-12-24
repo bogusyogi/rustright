@@ -212,7 +212,7 @@ func cargoManifest(src, dir string) string {
 
 // goSilent is said of a Go that did not answer. On a Dell with much to do three questions went unanswered for 15 s each, and the build was refused
 // for a Go of the wrong version, "" (24 December 2026).
-const goSilent, goAnswerS = "go gave no answer in time: this machine is too busy, which says nothing of its version. Run the gate again", 60.0
+const goSilent, goAnswerS = "go did not start, or gave no answer in time, as on a machine that is too busy. That says nothing of its version: run the gate again", 60.0
 
 func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	realGo := realTool("go")
@@ -257,7 +257,7 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 			return cand, ""
 		}
 	}
-	return "", fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got)
+	return "", either(silent, goSilent, fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got))
 }
 
 func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64) (M, int) {
