@@ -9,7 +9,15 @@ import (
 	"testing"
 )
 
-func killGroup(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) }
+// freeze stops a process where it is: it answers nothing, and holds what it holds.
+func freeze(pid int) error { return syscall.Kill(pid, syscall.SIGSTOP) }
+
+func killGroup(pid int) error {
+	if pid <= 1 {
+		return syscall.ESRCH // the group of 0 is the tests' own
+	}
+	return syscall.Kill(-pid, syscall.SIGKILL)
+}
 
 // holdLane takes the machine's one compile line, as another project's build would.
 func holdLane(t *testing.T, b *envBox) (release func()) {

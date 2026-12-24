@@ -193,11 +193,12 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 			two := stepCmd("child", pids[0], "60") + " & " + stepCmd("child", pids[1], "60") + " & wait"
 			j.plan(planOf(nil, space("ws", map[string]any{"b": []string{two}})))
 			id := detached(t, j.envBox, "build", "--workspace", "ws")
-			gone := []int{int(runStatusOf(t, j.envBox, id)["pid"].(float64))}
+			gone := []int{0}
 			for _, file := range pids {
 				until(t, "the step starts "+file, func() bool { return strings.TrimSpace(readOr(file)) != "" })
 				gone = append(gone, must(strconv.Atoi(strings.TrimSpace(readOr(file)))))
 			}
+			gone[0] = int(runStatusOf(t, j.envBox, id)["pid"].(float64)) // now, not when it was asked for: it had no pid yet, and killing the group of 0 ended the tests themselves
 			if how == "cancel" {
 				j.say(0, "cancel", id)
 			} else if err := killGroup(gone[0]); err != nil {
@@ -211,6 +212,30 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 				t.Errorf("after %s: %v", how, doc)
 			}
 		}
+	})
+
+	j.step("a build in the foreground that does not answer is ended before its cancel says so", func(t *testing.T) {
+		j.clear()
+		_ = j.held(hold)
+		_ = os.Remove(hold + ".pid")
+		j.plan(planOf(nil, space("ws", map[string]any{"build": []string{stepCmd("hold", hold)}})))
+		stuck := j.start(j.repo, "build", "--workspace", "ws")
+		until(t, "its step runs", func() bool { return readOr(hold+".pid") != "" })
+		id, _ := at(j.runningIn(j.repo), 0, "run_id").(string)
+		if err := freeze(stuck.cmd.Process.Pid); err != nil {
+			t.Fatal(err)
+		}
+		j.say(0, "cancel", id)
+		select {
+		case <-stuck.ended:
+		case <-time.After(5 * time.Second):
+			_ = stuck.cmd.Process.Kill()
+			t.Error("the cancel said the build was ended, and it was not")
+		}
+		if left := j.runningIn(j.repo); len(left) != 0 {
+			t.Errorf("a cancelled build still holds the folder: %v", left)
+		}
+		wait(2, id)
 	})
 
 	j.step("tests of two workspaces run side by side only where the repository says so", func(t *testing.T) {

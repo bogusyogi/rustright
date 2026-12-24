@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,10 +30,15 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 	if err := cfg.checkGoPins(); err != nil {
 		return nil, err
 	}
-	steps, owner := cfg.setupOfChecks(lint)
-	setup, err := setupKeys(repo, sha, steps, owner, cfg.checkSetupContext())
-	if err != nil {
-		return nil, err
+	made := map[string][]string{} // the keys of each setup, by its owner
+	setupOf := func(check *Check) ([]string, error) {
+		steps, owner := cfg.setupOfChecks(lint, []*Check{check})
+		if keys, known := made[owner]; known {
+			return keys, nil
+		}
+		keys, err := setupKeys(repo, sha, steps, owner, cfg.checkSetupContext())
+		made[owner] = keys
+		return keys, err
 	}
 	// One Git query names the blob of everything the checks read.
 	var union []string
@@ -40,8 +46,8 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		if check.Lint != lint {
 			continue
 		}
-		for _, path := range check.Reads {
-			if name := cleanOrDot(path); !slices.Contains(union, name) {
+		for _, read := range check.Reads {
+			if name := cleanOrDot(read); !slices.Contains(union, name) {
 				union = append(union, name)
 			}
 		}
@@ -67,13 +73,14 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		}) {
 			continue
 		}
-		if named != nil && check.ofOnePackage() && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return slices.Contains(named, ws.ID) && ws.touches(check.Dir) }) {
+		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check, named) {
 			continue
 		}
-		item := &planItem{check: check,
-			extra: Extra{Dir: cleanOrDot(check.Dir), Setup: setup, Context: cfg.contextOfCheck(check)}}
-		if check.needsNoSetup() { // a changed npm lockfile had every crate's format checked again
-			item.extra.Setup = nil
+		item := &planItem{check: check, extra: Extra{Dir: cleanOrDot(check.Dir), Context: cfg.contextOfCheck(check)}}
+		if !check.needsNoSetup() { // a changed npm lockfile had every crate's format checked again
+			if item.extra.Setup, err = setupOf(check); err != nil {
+				return nil, err
+			}
 		}
 		if check.Named {
 			if slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return !slices.Contains(named, ws.ID) }) { // all of them is "": everything
@@ -94,8 +101,8 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 				item.extra.Context.Fingerprints = append(item.extra.Context.Fingerprints, [2]string{"cargo-locks", "not asked"})
 			}
 		}
-		for _, path := range check.Reads {
-			name := cleanOrDot(path)
+		for _, read := range check.Reads {
+			name := cleanOrDot(read)
 			id, inside := ids[name], func(path, folder string) bool {
 				return folder == "." || path == folder || strings.HasPrefix(path, folder+"/")
 			}
@@ -119,6 +126,32 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 	return out, nil
 }
 
+// ofTheMachine is a check of what a release asks of this machine (the signing identity, the disk, the credentials, the registry), which no file
+// of the commit tells: a pass of last week does not answer it.
+func (c *Check) ofTheMachine() bool { return c.Workspace != "" && strings.HasPrefix(c.ID, "release-") }
+
+// asksPackage is whether a build of the named workspaces asks the lint and types of the web package in dir: when one of them reads the package,
+// its package.json or a file in it. Every crate of a Cargo workspace at the root has the root as its folder, and none is asked all 21 of
+// RightKit's for that. A package that no workspace reads is asked of every one that touches it, or nobody would ever ask it. So is the
+// suite's shared lint, which reads the whole repository from the one package it is run in.
+func (c *Config) asksPackage(check *Check, named []string) bool {
+	of := func(does func(*Workspace, string) bool, any bool) bool {
+		return slices.ContainsFunc(c.Workspaces, func(ws Workspace) bool { return (any || slices.Contains(named, ws.ID)) && does(&ws, check.Dir) })
+	}
+	if !strings.HasPrefix(check.ID, "lint-rightkit") && of((*Workspace).readsPackage, true) {
+		return of((*Workspace).readsPackage, false)
+	}
+	return of((*Workspace).touches, false)
+}
+
+func (w *Workspace) readsPackage(dir string) bool {
+	dir = cleanOrDot(dir)
+	return slices.ContainsFunc(w.Reads, func(read string) bool {
+		read = cleanOrDot(read)
+		return read == "." || read == dir || read == path.Join(dir, "package.json") || strings.HasPrefix(dir, read+"/") || dir != "." && strings.HasPrefix(read, dir+"/")
+	})
+}
+
 // ofOnePackage is a lint or type check Gate wrote for one web package, asked only of a workspace that reads its folder (OD-31: RightKit's Go build ran 22).
 func (c *Check) ofOnePackage() bool {
 	return c.Lint && c.Workspace == "" && (strings.HasPrefix(c.ID, "types-") || strings.HasPrefix(c.ID, "lint-"))
@@ -137,12 +170,24 @@ func (w *Workspace) touches(dir string) bool {
 	})
 }
 
-// setupOfChecks is what the checks of preflight, or the lints, need made first, and whose it is.
-func (c *Config) setupOfChecks(lint bool) ([]Step, string) {
-	if lint {
-		return append(slices.Clone(c.LintSetup), c.Setup...), "lints"
+// setupOfChecks is what these checks of preflight, or these lints, need made first, and whose it is. A lint needs only the lockfiles at or above
+// its package: that of a package beside it, out of date, refused every build of the repository. One above counts too: RightPass's web and
+// extension check files that lie outside their folders.
+func (c *Config) setupOfChecks(lint bool, asked []*Check) ([]Step, string) {
+	if !lint {
+		return c.Setup, "checks"
 	}
-	return c.Setup, "checks"
+	steps := slices.DeleteFunc(slices.Clone(c.LintSetup), func(step Step) bool {
+		return len(step.Reads) > 0 && !slices.ContainsFunc(asked, func(check *Check) bool {
+			at, dir := path.Dir(cleanOrDot(step.Reads[0])), cleanOrDot(check.Dir) // the folder of the package.json beside the lockfile
+			return !check.ofOnePackage() || at == "." || at == dir || strings.HasPrefix(dir, at+"/")
+		})
+	})
+	owner := "lints"
+	if len(steps) != len(c.LintSetup) {
+		owner += "-" + digestOf(steps)
+	}
+	return append(steps, c.Setup...), owner
 }
 
 // needsNoSetup is whether a check is one Gate writes that runs only Cargo over committed files, or its own rules.
@@ -226,7 +271,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 	results := map[string]M{}
 	var todo []*planItem
 	for _, item := range planned {
-		if item.hit {
+		if item.hit && (!item.check.ofTheMachine() || slices.Contains(cfg.carried, item.check.Workspace)) {
 			results[item.check.ID] = M{"id": item.check.ID, "status": "cached"}
 		} else {
 			todo = append(todo, item)
@@ -249,7 +294,11 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		env = stepEnv(cfg.Env).with("GATE_COMMIT", sha, "GATE_HOME", home(), "GATE_LANE", "check").with(goEnv("1")...) // a check is one place
 		env = tripwireEnv(env)                                                                                         // a check that tries to compile Rust is refused: Stage 1 compiles nothing
 		if slices.ContainsFunc(todo, func(item *planItem) bool { return !item.check.needsNoSetup() }) {
-			steps, owner := cfg.setupOfChecks(lint)
+			checks := make([]*Check, len(todo))
+			for i, item := range todo {
+				checks[i] = item.check
+			}
+			steps, owner := cfg.setupOfChecks(lint, checks)
 			setupReport, setupOK = setupRun(repo, sha, steps, repo, setupMarks(rkey, repo, owner),
 				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, owner, cfg.checkSetupContext())
 		}

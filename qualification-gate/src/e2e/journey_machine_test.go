@@ -547,6 +547,28 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.say(0, "stored", "--workspace", "slow")
 	})
 
+	// CodeRight's iPhone engine, 24 December 2026: a web workspace whose step is `cargo build` compiled beside the app at work.
+	j.step("a web part that names Cargo in a step takes its turn in the compile line, and gives it back before its tests", func(t *testing.T) {
+		release := holdLane(t, j.envBox)
+		defer release()
+		hold := j.held(filepath.Join(j.tmp, "hold-phone-tests"))
+		lay := func(b *envBox, id, tests string) *run {
+			b.clear()
+			b.plan(planOf(nil, space(id, map[string]any{"kind": "node", "build": []string{b.note(id+"-compiled") + " && " + stepCmd("pass", "cargo build --release --locked")}, "tests": []string{tests}})))
+			return b.start(b.repo, "build", "--workspace", id)
+		}
+		phone := lay(j.project("phone"), "phone", stepCmd("hold", hold))
+		phone.says("waiting for the machine's compile lane")
+		if j.noted() != "" {
+			t.Errorf("it compiled while another project held the line: %s", j.noted())
+		}
+		release()
+		until(t, "its tests run", func() bool { return readOr(hold+".pid") != "" })
+		lay(j.project("beside"), "beside", stepCmd("pass")).passes("a build beside the tests of a web part")
+		_ = os.Remove(hold)
+		phone.passes("the web part that compiles Rust")
+	})
+
 	j.step("a failing Go test is named, for the caller and in the run", func(t *testing.T) {
 		j.write("main_test.go", "package main\n\nimport \"testing\"\n\nfunc TestBroken(t *testing.T) { t.Fatal(\"broken on purpose\") }\n")
 		j.plan(planOf(nil, goWorkspace(map[string]any{"tests": []string{"go test ./..."}})))
@@ -632,6 +654,47 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		if said := j.say(1, "build", "--workspace", "ws", "--workspace", "site"); !strings.Contains(said, "lint-web") { // a build names its workspaces: all of them
 			t.Errorf("a build of every workspace was not asked every package's lint:\n%s", said)
 		}
+	})
+
+	j.step("an error in one package, or its lock out of date, stops only the workspaces that read it", func(t *testing.T) {
+		j.clear()
+		for dir, text := range map[string][2]string{"web": {"", "console.error(\"web: a lint error\"); process.exit(1);\n"}, "stale": {`,"dependencies":{"not-in-the-lock":"1.0.0"}`, "process.exit(0);\n"}} {
+			j.write(dir+"/package.json", `{"name":"`+dir+`","private":true,"scripts":{"lint":"node lint.mjs"}`+text[0]+`}`)
+			j.write(dir+"/pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
+			j.write(dir+"/lint.mjs", text[1])
+		}
+		j.write(".gitignore", "node_modules/\n")
+		var spaces []map[string]any
+		for id, reads := range map[string][]string{"ws": {"app"}, "site": {"pages", "web"}, "old": {"past", "stale"}} {
+			j.write(reads[0]+"/notes.txt", "x\n")
+			spaces = append(spaces, map[string]any{"id": id, "dir": reads[0], "kind": "node", "reads": reads, "b": []string{j.note(id + "-built")}})
+		}
+		j.plan(planOf(nil, spaces...))
+		if said := j.say(1, "build", "--workspace", "site"); !strings.Contains(said, "web: a lint error") || strings.Contains(said, "OUTDATED_LOCKFILE") {
+			t.Errorf("the lint error of web is not what stopped the workspace that reads it:\n%s", said)
+		}
+		if j.say(0, "build", "--workspace", "ws"); j.noted() != "ws-built" { // on the same files, whose lint of web just failed
+			t.Errorf("a workspace that reads neither was not built: %s", j.noted())
+		}
+		if code, out, errOut := j.gate("build", "--workspace", "old"); code == 0 || !strings.Contains(out+errOut, "OUTDATED_LOCKFILE") {
+			t.Errorf("the workspace that reads the package with the stale lock was built (exit %d):\n%s%s", code, out, errOut)
+		}
+	})
+
+	// Rightsites, 24 December 2026: ten packages with type checks and no workspace, so nothing ever ran them.
+	j.step("a repository with lints and no workspace is linted by a build", func(t *testing.T) {
+		j.clear()
+		j.write("package.json", `{"name":"sites","private":true,"scripts":{"lint":"node lint.mjs"}}`)
+		j.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
+		j.write("lint.mjs", "console.error(\"sites: a lint error\"); process.exit(1);\n")
+		j.write(".gitignore", "node_modules/\n")
+		j.write(".gate.toml", "# only lints\n")
+		contains(t, "a preflight that leaves lints out", j.say(0, "preflight"), "gate build")
+		contains(t, "a build of lints alone", j.say(1, "build"), "lint-root", "sites: a lint error")
+		j.write("lint.mjs", "process.exit(0);\n")
+		j.say(0, "build")
+		j.write(".gate.toml", "[workspace.other]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"lint.mjs\"]\nsystems = [\""+either(runtime.GOOS == "windows", "macos", "windows")+"\"]\nbuild = [\"node lint.mjs\"]\n")
+		contains(t, "a build where only another system builds", j.say(2, "build"), "no workspace of this commit builds on this system")
 	})
 
 	// MailRight, 23 December 2026: its Go journeys could not be built, because the app's web lint was asked of them and its install

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -309,7 +310,7 @@ func main() {
 			_, err := os.Stat(args[0])
 			if os.IsNotExist(err) {
 				return
-			} else if err != nil {
+			} else if err != nil && !(runtime.GOOS == "windows" && os.IsPermission(err)) { // Windows says so of a file that is being removed
 				fmt.Println("hold:", err)
 				os.Exit(1)
 			} else if time.Now().After(end) {

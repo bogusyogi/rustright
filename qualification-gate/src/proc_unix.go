@@ -159,6 +159,9 @@ func killRun(pid int) {
 			_ = p.Kill()
 		}
 	}
+	if pid > 1 {
+		_ = syscall.Kill(pid, syscall.SIGKILL) // one in the foreground is in the group of the shell or script that started it
+	}
 	endGroup(pid)
 }
 
@@ -179,18 +182,26 @@ type OsLock struct {
 	path string
 	last bool // it goes behind everyone who waits, whenever its run came
 	f    *os.File
+	lockFault
 }
 
 func (l *OsLock) acquire() bool {
 	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
 	if err != nil {
+		l.note(err)
 		return false
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
+		if err == syscall.EWOULDBLOCK || err == syscall.EINTR { // another run holds it
+			l.note(nil)
+		} else { // this disk gives no locks
+			l.note(&os.PathError{Op: "lock", Path: l.path, Err: err})
+		}
 		return false
 	}
+	l.note(nil)
 	l.f = f
 	return true
 }

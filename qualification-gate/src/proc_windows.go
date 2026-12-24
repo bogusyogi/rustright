@@ -267,6 +267,7 @@ type OsLock struct {
 	last bool // it goes behind everyone who waits, whenever its run came
 	h    syscall.Handle
 	held bool
+	lockFault
 }
 
 func (l *OsLock) acquire() bool {
@@ -277,6 +278,12 @@ func (l *OsLock) acquire() bool {
 	}
 	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil,
 		syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	const sharingViolation = syscall.Errno(32) // another run holds it
+	if err != nil && err != sharingViolation {
+		l.note(&os.PathError{Op: "open", Path: l.path, Err: err})
+	} else {
+		l.note(nil)
+	}
 	if err != nil {
 		return false
 	}

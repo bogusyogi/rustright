@@ -17,6 +17,10 @@ import (
 // detachedID is the run id this process was started under with --detach, or "".
 var detachedID string
 
+// pinned is a detached run whose command named no commit: Gate gave it the files of that moment, and like the same run in the foreground it goes on
+// with the files as they are when they change before anything is compiled.
+var pinned bool
+
 // stopping is set once the run is told to stop (an interrupt, or `gate cancel`); steps and waits end when it is.
 var stopping atomic.Bool
 
@@ -111,7 +115,7 @@ func detachRun(route string, a *parsed, args []string) int {
 	if a.one("commit", "") == "" { // the run is of the files as they are now, not as they are when it starts
 		child = append(child, "--commit", sha)
 	}
-	rec := M{"run_id": id, "pid": 0, "repo": repo, "commit": sha, "route": route, "state": "running", "status": "running",
+	rec := M{"run_id": id, "pinned": a.one("commit", "") == "", "pid": 0, "repo": repo, "commit": sha, "route": route, "state": "running", "status": "running",
 		"started_at": time.Now().UTC().Format(time.RFC3339), "log": p("runs", id+".log"), "args": child}
 	if err := writeJSON(detachFile(id), rec); err != nil {
 		return refused(a, err)
@@ -141,7 +145,29 @@ func finishRun(id, state string, code int, why string) {
 	if why != "" {
 		rec["reason"] = why
 	}
+	if held != nil && detachedID == id {
+		rec["commit"] = held.rec["commit"] // of the files it built
+	}
 	_ = writeJSON(detachFile(id), rec)
+}
+
+// ended keeps how a run in the foreground ended, for whoever waits for it by its id: `gate wait` knew it only while it ran.
+func ended(code int) int {
+	if held != nil && held.known {
+		state := either(stopping.Load() && code != exitOK, "cancelled", runState(code))
+		recordEnd(held.rec, state, either(state == "cancelled", exitUsage, code), "")
+	}
+	return code
+}
+
+// recordEnd writes the end of a run that has no record of being detached.
+func recordEnd(run M, state string, code int, why string) {
+	rec := maps.Clone(run)
+	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
+	if why != "" {
+		rec["reason"] = why
+	}
+	_ = writeJSON(detachFile(str(run, "run_id")), rec)
 }
 
 // runDetached is the child: it holds the run's lock for as long as it lives, writes its output to the run's log, runs
@@ -154,7 +180,7 @@ func runDetached(id string) (code int) {
 		return exitDown
 	}
 	defer lock.release()
-	stepsFile, detachedID = stepsOf(id), id
+	stepsFile, detachedID, pinned = stepsOf(id), id, rec["pinned"] == true
 	rec["pid"] = os.Getpid()
 	_ = writeJSON(detachFile(id), rec)
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
@@ -177,16 +203,16 @@ func runStatus(id string) (rec M, ok bool) {
 	if strings.ContainsAny(id, `/\`) {
 		return nil, false
 	}
-	if !isFile(detachFile(id)) { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
-		id = runOf(id)
+	id = runOf(id)
+	for end := time.Now().Add(time.Second); !isFile(detachFile(id)); time.Sleep(50 * time.Millisecond) { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
 		live := append(liveRuns("running"), liveRuns("asked")...)
-		at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
-		if at < 0 {
+		if at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id }); at >= 0 {
+			rec = maps.Clone(live[at])
+			rec["state"], rec["status"] = "running", "running"
+			return rec, true
+		} else if time.Now().After(end) { // a run gives up its folder a moment before it writes how it ended
 			return nil, false
 		}
-		rec = maps.Clone(live[at])
-		rec["state"], rec["status"] = "running", "running"
-		return rec, true
 	}
 	rec = readJSON(detachFile(id))
 	for end := time.Now().Add(2 * time.Second); rec == nil && time.Now().Before(end); rec = readJSON(detachFile(id)) {

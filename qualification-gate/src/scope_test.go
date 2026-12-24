@@ -259,7 +259,9 @@ func TestScopeSize(t *testing.T) {
 	// 23 December 2026: Go builds wait for no build of their repository, and Rust tests are compiled last and run at a lower priority; a Rust test program that
 	// quit is no pass, and a leftover that stays is named (10576).
 	// 24 December 2026: test compiles stand last in line, and a repository is built only in its own folder (10670).
-	const limit = 10670
+	// 24 December 2026, the audit's faults (L332 to L346): locks that cannot be opened, the ends of runs in the foreground, lints asked by what a
+	// workspace reads, and the marker of a killed compile (10898).
+	const limit = 10898
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

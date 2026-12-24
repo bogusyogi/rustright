@@ -321,7 +321,9 @@ func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []st
 	at, manifest, flag := f.above(dir, "journeys.toml")
 	doc, err := parseTOML(f.read(manifest))
 	critical, list, adapters := map[any]string{}, []any(nil), map[any]string{}
-	if manifest != "" && err == nil {
+	if manifest != "" && err != nil {
+		f.unread = fmt.Errorf("%s cannot be read, so its journeys would not be built: %v", manifest, err)
+	} else if manifest != "" {
 		list, _ = doc["journey"].([]any)
 		all, _ := doc["adapter"].([]any)
 		for _, item := range all {

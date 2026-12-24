@@ -94,3 +94,25 @@ func TestRustupOwnershipAndDeadlineSurviveAnotherGateHome(t *testing.T) {
 		t.Fatalf("another Rust installation accepted the old success marker: %v", err)
 	}
 }
+
+// L332: with the D disk away, a build went to a second build folder, compile lane and registry in the account's own folder, and the rule of one
+// folder for each repository was off. Only a hosted runner has no such disk.
+func TestAMachineWithoutItsDiskBuildsNothing(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "")
+	gone := filepath.Join(t.TempDir(), "D")
+	if at, err := rootOn(gone, "RustRight/cache"); err == nil || !strings.Contains(err.Error(), gone) {
+		t.Errorf("without its disk the machine builds in %q (%v)", at, err)
+	}
+	if at, err := rootOn("", ""); err != nil || !filepath.IsAbs(at) { // Linux
+		t.Errorf("a system with no disk of its own for builds: %q %v", at, err)
+	}
+	sharedRoot = func() (string, error) { return rootOn(gone, "RustRight/cache") }
+	defer func() { sharedRoot = fixedRoot }()
+	if err := notBuiltHere(newRepo(t).dir); err == nil || !strings.Contains(err.Error(), gone) {
+		t.Errorf("a build without the machine's disk is not refused for it: %v", err)
+	}
+	t.Setenv("GITHUB_ACTIONS", "true")
+	if at, err := rootOn(gone, "RustRight/cache"); err != nil || !filepath.IsAbs(at) {
+		t.Errorf("a hosted runner has no such disk: %q %v", at, err)
+	}
+}

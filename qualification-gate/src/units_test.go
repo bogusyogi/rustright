@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -697,6 +698,9 @@ func TestAWorkspaceTheRequestsTimeDidNotReachIsNoFaultOfTheMachine(t *testing.T)
 
 // A setup command that fails is a fault of the code it prepares; one that could not fetch, or did not get to run, is the machine's.
 func TestAFailedSetupIsNamedForWhatFailed(t *testing.T) {
+	if got := outcomeOf(M{"status": "fail", "steps": []M{{"name": "lane", "status": "fail", "reason": "lock-fault: a lock's file cannot be opened"}}}); got != "infrastructure" {
+		t.Errorf("a lock that cannot be opened: %s", got)
+	}
 	for want, steps := range map[string][]M{
 		"code-failure": {{"cmd": "pnpm run prepare", "exit": 1, "tail": "error TS2305: no exported member"}},
 		"infrastructure": {{"cmd": "pnpm install", "exit": 1, "tail": "request failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org"},
@@ -753,7 +757,7 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 	asked := func(named []string) (ids []string) {
 		for i := range cfg.Checks {
 			c := &cfg.Checks[i]
-			if !(named != nil && c.ofOnePackage() && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return slices.Contains(named, ws.ID) && ws.touches(c.Dir) })) {
+			if !(named != nil && c.ofOnePackage() && !cfg.asksPackage(c, named)) {
 				ids = append(ids, c.ID)
 			}
 		}
@@ -767,6 +771,49 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 	}
 	if got := asked(nil); len(got) != 2 {
 		t.Errorf("with no names: %v", got)
+	}
+}
+
+// L337: every crate of a Cargo workspace at the repository's root has that root as its folder, so each of RightKit's 300 crates was asked the lint and
+// types of all 21 web packages, and refused for an error in any. A package that nobody reads is still asked: else its lint never ran.
+func TestACrateIsAskedOnlyTheLintsOfThePackagesItReads(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	for _, name := range []string{"package.json", "packages/ui/package.json", "packages/alone/package.json", "crates/logs/src/lib.rs", "src-tauri/src/main.rs"} {
+		r.write(name, "{}\n")
+	}
+	sha := r.commit()
+	lint := func(id, dir string) Check { return Check{ID: id, Lint: true, Dir: dir, Cmd: "x", Reads: []string{"."}} }
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Checks: []Check{lint("lint-root", ""), lint("lint-packages-ui", "packages/ui"), lint("lint-rightkit", "packages/ui"), lint("types-packages-alone", "packages/alone")},
+		Workspaces: []Workspace{{ID: "logs", Dir: ".", Reads: []string{"Cargo.toml", "crates/logs"}}, {ID: "shell", Dir: ".", Reads: []string{"package.json", "src-tauri"}},
+			{ID: "ui", Dir: "packages/ui", Kind: "node", Reads: []string{"packages/ui"}}}}
+	for id, want := range map[string]string{"logs": "lint-rightkit types-packages-alone", "shell": "lint-root lint-rightkit types-packages-alone", "ui": "lint-packages-ui lint-rightkit"} {
+		planned, err := planChecks(r.dir, sha, cfg, []string{id}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range planned {
+			got = append(got, item.check.ID)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s was asked %v, want %s", id, got, want)
+		}
+	}
+	// What each is installed from: the lockfiles at or above it, and none beside it.
+	for _, at := range []string{".", "packages/ui", "packages/alone"} {
+		cfg.LintSetup = append(cfg.LintSetup, Step{Cmd: at, Reads: []string{path.Join(at, "package.json"), path.Join(at, "pnpm-lock.yaml")}})
+	}
+	for i, want := range []string{".", ". packages/ui"} {
+		steps, _ := cfg.setupOfChecks(true, []*Check{&cfg.Checks[i]})
+		var got []string
+		for _, step := range steps {
+			got = append(got, step.Cmd)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s is installed from %v, want %s", cfg.Checks[i].ID, got, want)
+		}
 	}
 }
 

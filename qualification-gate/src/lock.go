@@ -9,6 +9,30 @@ import (
 	"time"
 )
 
+// lockFaultFor is how long a lock's file may fail to open before whoever waits for it is told why, and stops waiting.
+var lockFaultFor = 10 * time.Second
+
+// lockFault is why a lock's file could not be opened, and since when. That is no other run holding it, and waiting does not mend it.
+type lockFault struct {
+	err   error
+	since time.Time
+}
+
+func (f *lockFault) note(err error) {
+	if err != nil && f.err == nil {
+		f.since = time.Now()
+	}
+	f.err = err
+}
+
+// lasting is a fault that has gone on for too long to be a file about to be removed, or nil.
+func (f *lockFault) lasting() error {
+	if f.err == nil || time.Since(f.since) < lockFaultFor {
+		return nil
+	}
+	return fmt.Errorf("lock-fault: a lock's file cannot be opened, and no other run holds it: %w", f.err)
+}
+
 // lockHeld is true when some live process holds that lock.
 func lockHeld(path string) bool {
 	probe := &OsLock{path: path}
@@ -64,21 +88,27 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 				mine = &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", arrived.UnixNano()+turns.Add(1), os.Getpid()))}
 				acquireSoon(mine)
 			}
+			var blocked error
 			front, held, all := 0, false, !time.Now().Before(count) // all are counted every 5 s; between, one in front is enough to wait
 			waiting, _ := os.ReadDir(dir)                           // by name
 			for _, w := range waiting {
 				older := filepath.Join(dir, w.Name())
 				if older >= mine.path {
 					break
-				} else if lockHeld(older) {
-					if front, held = front+1, true; !all {
-						break
-					}
-				} else {
+				}
+				ticket := &OsLock{path: older}
+				if ticket.acquire() {
+					ticket.release()
 					_ = os.Remove(older)
+				} else if ticket.err != nil {
+					blocked = ticket.err
+				} else if front, held = front+1, true; !all {
+					break
 				}
 			}
-			if !held && l.acquire() {
+			if held || blocked != nil {
+				l.note(either(held, nil, blocked)) // behind a run that lives the wait is right, whatever else is there
+			} else if l.acquire() {
 				return true
 			}
 			if all {

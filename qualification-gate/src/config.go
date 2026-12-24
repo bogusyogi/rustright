@@ -150,6 +150,8 @@ type Config struct {
 	repo, sha string // where the list came from; unset for a list that was only parsed
 	ctxMu     sync.Mutex
 	ctxFor    map[string]Context
+	elsewhere int               // workspaces that only another system builds
+	carried   []string          // workspaces of an earlier request of the same files, whose stored checks stand
 	probeOnly bool              // preflight probes required tools but never installs workload toolchains
 	deadline  float64           // this request's original time limit also bounds installation and its lock wait
 	ctxErr    map[string]error  // a folder whose context could not be made: the request stops (checkContext)
@@ -445,6 +447,7 @@ func parseConfig(text, name string) (*Config, error) {
 			continue
 		}
 		if !thisSystem(ws.Systems, where, &problems) {
+			cfg.elsewhere++
 			continue
 		}
 		if seen[ws.ID] {

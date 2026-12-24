@@ -349,11 +349,11 @@ func cmdCancel(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
+	if id := runOf(args[0]); !isFile(detachFile(id)) && cancelHeld(id) { // in the foreground
+		fmt.Printf("cancelled run %s\n", args[0])
+		return exitOK
+	}
 	if _, ok := runStatus(args[0]); !ok {
-		if cancelHeld(args[0]) {
-			fmt.Printf("cancelled run %s\n", args[0])
-			return exitOK
-		}
 		eprint("gate cancel: no such run: " + args[0])
 		return exitUsage
 	}
@@ -661,13 +661,13 @@ func cliMain(args []string) int {
 	}
 	switch args[0] {
 	case "preflight":
-		return cmdPreflight(rest)
+		return ended(cmdPreflight(rest))
 	case "build":
-		return cmdBuild(rest)
+		return ended(cmdBuild(rest))
 	case "ci":
-		return cmdCI(rest)
+		return ended(cmdCI(rest))
 	case "remote":
-		return cmdRemote(rest)
+		return ended(cmdRemote(rest))
 	case "wait":
 		return cmdWait(rest)
 	case "status":

@@ -110,6 +110,33 @@ func TestJourneyCI(t *testing.T) {
 		}
 	})
 
+	j.step("remote compiles nothing, and waits for no build of its repository", func(t *testing.T) {
+		hold := j.held(filepath.Join(j.tmp, "hold-build"))
+		j.git("checkout", "-q", "-B", "slow", sha)
+		defer func() { j.git("checkout", "-q", "-B", "work", sha) }()
+		j.writeConfig(map[string]any{"workspaces": []map[string]any{space("ws", map[string]any{"build": []string{stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}})}, "ci": map[string]any{"workflow": "ci.yml"}})
+		slow := j.commit("a build that takes long")
+		j.git("update-ref", "refs/remotes/origin/slow", slow)
+		says("completed " + slow + " success")
+		building := j.start(j.repo, "build", "--workspace", "ws")
+		until(t, "the build is at work", func() bool { return readOr(hold+".pid") != "" })
+		going := j.start(j.repo, remote...)
+		until(t, "remote ends or waits", func() bool {
+			select {
+			case <-going.ended:
+				return true
+			default:
+				return strings.Contains(going.err(), "waiting for")
+			}
+		})
+		if strings.Contains(going.err(), "waiting for") {
+			t.Errorf("gate remote stood behind a build: %s", going.err())
+		}
+		_ = os.Remove(hold)
+		going.passes("gate remote beside a build")
+		building.passes("the build beside it")
+	})
+
 	j.step("the run starts on the branch that holds the commit", func(t *testing.T) {
 		says("completed " + sha + " success")
 		for _, branch := range []string{"claude/one-crate", "main"} {

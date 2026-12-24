@@ -7,7 +7,7 @@ A release is a GitHub Release on `bogusyogi/rustright`: five native archives, an
 Signing credentials live on the Mac and the Dell, so the release runs from the Mac:
 
 1. Bump `VERSION` in `right-release.config.mjs` and `version` in `qualification-gate/src/cli.go`. Merge to `main`.
-2. On `main`, at `origin/main`, with a clean tree, build the commit: `gate build . --commit <sha> --workspace qualification-gate-src`. The release refuses to run without that stored pass.
+2. On `main`, at `origin/main`, with a clean tree, build the commit: `gate build . --commit <sha> --workspace qualification-gate-src`. Build the same commit on the Dell too. The release refuses to run without both stored passes.
 3. Run `node tools/release-local.mjs`. Add `--no-upload` for a dry run that does everything but create the release.
 
 The driver does, in order:

@@ -95,6 +95,7 @@ type finder struct {
 	apps  map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
+	unread   error // a file that says what to build and could not be read: the repository is refused
 }
 
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
@@ -444,7 +445,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	if workspaces == nil {
 		workspaces = []outWS{}
 	}
-	return workspaces, checks, nil
+	return workspaces, checks, f.unread
 }
 
 func dirOf(dir string) string {

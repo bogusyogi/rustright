@@ -956,3 +956,19 @@ func TestRightKitReleaseAppNamesANonTauriAppCrate(t *testing.T) {
 		t.Errorf("release_app without right-release.config: %v", err)
 	}
 }
+
+// L338: a journeys.toml with a mistake in it was read as one with no journeys: the app passed, and its journeys were never built.
+func TestAJourneyListThatCannotBeReadIsRefused(t *testing.T) {
+	files := kv("package.json", `{"devDependencies":{"@rightkit/release":"0.6.121"}}`, "right-release.config.mjs", "export default {};\n", "pnpm-lock.yaml", "lock\n",
+		"src-tauri/Cargo.toml", named("shell"), "src-tauri/Cargo.lock", "\n", "src-tauri/src/main.rs", "fn main() {}\n", "src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
+		"journeys.toml", "[[journey]\nid = \"open\"\n")
+	set, read := repo(files)
+	if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), "journeys.toml") {
+		t.Errorf("a journeys.toml that is no TOML: %v", err)
+	}
+	files["journeys.toml"] = "[[journey]]\nid = \"open\"\n"
+	set, read = repo(files)
+	if _, _, _, err := Discover(set, read); err != nil {
+		t.Errorf("one that is: %v", err)
+	}
+}

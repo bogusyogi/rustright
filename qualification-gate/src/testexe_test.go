@@ -100,3 +100,31 @@ func TestTestExeTheLogIsReadAsAPersonReadsItAndKeepsTheTestExecutables(t *testin
 		t.Fatalf("the log a person reads:\n%s", text)
 	}
 }
+
+// L335: a test step that names one program by name passed when the build had made no such program: nothing ran.
+func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
+	target := t.TempDir()
+	self, err := os.Executable() // this program runs, and has no test of the name asked for below
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := testSet{Exes: []testExe{{Name: "there", Kind: "test", Exe: self}}}
+	if err := writeJSON(testExesFile(target), map[string]testSet{"--release": built}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(cmd string) (int, string) {
+		log := filepath.Join(target, "log")
+		_ = os.Remove(log)
+		code, _, _, handled := runTestExes(cmd, target, target, Env{}, log, 60)
+		if !handled {
+			t.Fatalf("%s was not read", cmd)
+		}
+		return code, readText(log)
+	}
+	if code, log := run("cargo test --release --test there --test gone -- -test.run=NoSuchTest"); code == 0 || !strings.Contains(log, "gate: no test program gone") {
+		t.Errorf("a test program that was never built: exit %d\n%s", code, log)
+	}
+	if code, log := run("cargo test --release --lib"); code != 0 { // every crate is asked for its library's tests, and one may have none
+		t.Errorf("a kind of program that the crate has none of: exit %d\n%s", code, log)
+	}
+}
