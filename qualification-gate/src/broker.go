@@ -89,9 +89,13 @@ func unfinishedFile() string { return sharedPath("cargo-unfinished") }
 
 func noteUnfinished() { _ = writeBytes(unfinishedFile(), nil) }
 
+// compilingFile is there while a build compiles. One that finds it there as it begins knows that the build before it was killed, or the
+// machine stopped: that one could leave no note (24 December 2026). The compile lane lets one build at a time write it.
+func compilingFile() string { return sharedPath("cargo-compiling") }
+
 // After interruption, drop stale units under the compile lease so Cargo rebuilds dependents before testing.
 func clearUnfinished() {
-	if !exists(unfinishedFile()) {
+	if !exists(unfinishedFile()) && !exists(compilingFile()) {
 		return
 	}
 	left := false // the note stays until every unfinished unit is out, so a sweep that stops is done again
@@ -115,6 +119,7 @@ func clearUnfinished() {
 	}
 	if !left {
 		remove(unfinishedFile())
+		remove(compilingFile())
 	}
 }
 
@@ -169,6 +174,9 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 		}
 		if held {
 			return ""
+		}
+		if err := lock.lasting(); err != nil {
+			return err.Error()
 		}
 		time.Sleep(poll)
 	}
@@ -480,7 +488,8 @@ func execute(job M, jobDir string, pause func()) M {
 			}
 		}
 	}
-	rust := ws.Kind != "node" && ws.Kind != "go" && usesCargo(repo, sha, steps)
+	web := ws.Kind == "node" || ws.Kind == "go" // it compiles Rust only where a step says so, whatever crates lie beside it
+	rust := !web && usesCargo(repo, sha, steps) || web && slices.ContainsFunc(steps, func(s planStep) bool { return s.Class != "test" && namesCargo.MatchString(s.Cmd) })
 	var other M
 	linted := false
 	compile := func(built []planStep, last bool) {
@@ -522,7 +531,10 @@ func execute(job M, jobDir string, pause func()) M {
 			return
 		}
 		held.compiled = true
-		clearUnfinished()
+		if clearUnfinished(); !exists(compilingFile()) { // it stays while a unit could not be taken out
+			_ = writeBytes(compilingFile(), nil)
+			defer remove(compilingFile())
+		}
 		if why := claimMembers(rkey, folderKey(repo), packageMembers(repo, sha, ws)); why != "" {
 			report = append(report, M{"name": "members", "status": "fail", "reason": "member-clash", "tail": why})
 			failed = true
@@ -540,6 +552,9 @@ func execute(job M, jobDir string, pause func()) M {
 		job["failed"], linted = failed, true
 		pause()
 		failed = failed || str(job, "after") != ""
+	}
+	if web {
+		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
 	rewrittenOutputs(target, built, report)
 	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
@@ -846,6 +861,9 @@ func outcomeOf(result M) string {
 	case "fail":
 		for _, step := range objs(result["steps"]) {
 			if str(step, "status") == "fail" {
+				if strings.HasPrefix(str(step, "reason"), "lock-fault") {
+					return "infrastructure"
+				}
 				code, _ := num(step, "exit")
 				tail := strings.ReplaceAll(str(step, "tail"), "\r\n", "\n")
 				_, failure, _ := strings.Cut("\n"+tail, "\nerror: failed to run custom build command for `")

@@ -286,6 +286,12 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	if !found {
 		return 0, 0, false, false
 	}
+	for i, name := range c.name { // Cargo itself refuses a program it does not know; here nothing ran, and that passed
+		if name != "" && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return e.Kind == c.kinds[i] && e.Name == name }) {
+			appendLog(logPath, fmt.Sprintf("$ %s\ngate: no test program %s (%s) was built, so nothing would be tested", cmd, name, c.kinds[i]))
+			return 101, 0, false, true
+		}
+	}
 	started := time.Now()
 	var run []testExe
 	for _, e := range set.Exes {

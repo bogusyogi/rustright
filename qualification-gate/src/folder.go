@@ -46,6 +46,9 @@ var reposRoot string
 // itself (Adrian, 24 December 2026: "who authorized anyone to build from scratch or anywher other than the main repo's dir"). No clone, scratch
 // folder or worktree. A machine without that folder, such as a runner (whose disk may be D: too), has no such limit.
 func notBuiltHere(root string) error {
+	if _, err := sharedRoot(); err != nil {
+		return refusal{err.Error()}
+	}
 	if main := mainFolder(root); main != "" {
 		return buildsInOnePlace(root, main)
 	}
@@ -176,6 +179,7 @@ type folderHold struct {
 	rec      M
 	on       bool
 	compiled bool // the run has compiled in this folder: from then on it keeps it to the end
+	known    bool // its id was there for others to read
 }
 
 // held is the claim of this process's run. A gate process runs one route on one checkout.
@@ -201,6 +205,7 @@ func (h *folderHold) enter() string {
 	if h.on = acquireSoon(h.lock); !h.on {
 		return "could not hold the folder"
 	}
+	h.known = true
 	h.rec["started_at"] = time.Now().UTC().Format(time.RFC3339)
 	if err := writeJSON(p("running", str(h.rec, "run_id")+".json"), h.rec); err != nil {
 		h.leave()
@@ -255,6 +260,7 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 		release()
 		return nil, err
 	}
+	h.known = true
 	return release, nil
 }
 
@@ -262,6 +268,9 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 func runOf(id string) string {
 	return either(!strings.ContainsAny(id, `/\`) && isFile(p("jobs", id, "run")), strings.TrimSpace(readText(p("jobs", id, "run"))), id)
 }
+
+// holdsIn is whether a run of this home holds its lock in that folder of it. The lock's file is not made by asking.
+func holdsIn(dir, id string) bool { at := p(dir, id+".lock"); return exists(at) && lockHeld(at) }
 
 // liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed,
 // and what it had started is ended: a compiler outlived its killed build and wrote the same build folder as the next one (23 December 2026).
@@ -272,11 +281,13 @@ func liveRuns(dir string) (runs []M) {
 		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
 			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
 			id := strings.TrimSuffix(filepath.Base(file), ".json")
-			holds := func(dir string) bool { at := p(dir, id+".lock"); return exists(at) && lockHeld(at) }
-			if pid, _ := num(rec, "pid"); pid > 1 && !holds("asked") && !holds("running") {
+			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
 				if now := leaderStart(int(pid)); now == "" || str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // the pid may be another's by now
 					endOrphans(id)
 					remove(stepsOf(id))
+					if !isFile(detachFile(id)) {
+						recordEnd(rec, "cancelled", exitUsage, "the run's process ended without a result")
+					}
 				} else if left := stepsLeft(id); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
 					eprint(fmt.Sprintf("left running: %s of run %s in %s, whose process %d gave up its lock but still exists", left, id, str(rec, "folder"), int(pid)))
 					continue
@@ -322,15 +333,20 @@ func cancelHeld(id string) bool {
 		return false
 	}
 	pid, _ := num(live[at], "pid")
-	lock := p("asked", id+".lock")
-	if !lockHeld(lock) {
-		lock = p("running", id+".lock")
+	ends := func(within time.Duration) bool { // a build holds both: one while it is in line and at work, one while it works in the folder
+		for end := time.Now().Add(within); holdsIn("asked", id) || holdsIn("running", id); time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(end) {
+				return false
+			}
+		}
+		return true
 	}
 	stopRun(int(pid))
-	for end := time.Now().Add(20 * time.Second); lockHeld(lock) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-	}
-	if lockHeld(lock) {
+	if !ends(20 * time.Second) {
 		killRun(int(pid))
+		ends(5 * time.Second)
 	}
+	liveRuns("asked") // what a killed one left is ended, and its end recorded, before anyone is told
+	liveRuns("running")
 	return true
 }

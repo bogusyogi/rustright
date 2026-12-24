@@ -57,6 +57,9 @@ if (run("git", ["status", "--porcelain"]).stdout.trim()) fail("the working tree 
 if (run("gate", ["stored", ".", "--commit", sha, "--workspace", "qualification-gate-src", "--to", "build"], { allowFail: true }).status !== 0) {
   fail(`no passing stored gate build for ${sha}: run  gate build . --commit ${sha} --workspace qualification-gate-src`);
 }
+if (run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright' --commit ${sha} --workspace qualification-gate-src --to build; exit $LASTEXITCODE`], { allowFail: true }).status !== 0) {
+  fail(`the Dell has no passing stored gate build for ${sha}: bring D:\\Claude\\rustright to it and run the same gate build there`);
+}
 if (upload && run("gh", ["release", "view", tag, "--repo", config.directRelease.repository], { allowFail: true }).status === 0) fail(`${tag} already exists`);
 console.log(`${config.directRelease.product} ${version} at ${sha}`);
 

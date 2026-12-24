@@ -33,10 +33,12 @@ type stageRun struct {
 	cfg                           *Config
 	classA                        M
 	preflight                     M
-	named                         []string // the workspaces asked for, and no others
+	named                         []string // the workspaces whose checks stand behind this run: those asked for, and those these files passed for before
+	asked                         []string // the workspaces asked for, and no others
 	hostFault                     bool     // every failed check failed for want of a program on this machine
 	began, waited                 float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
 	tries                         int      // those times
+	inLineBefore                  int64    // of the time in the compile line, what waited counts already
 }
 
 // refusal is a request the stages cannot start: a usage or precondition fault, exit 2.
@@ -72,6 +74,9 @@ func openRun(a *parsed) (*stageRun, error) {
 
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
 func (r *stageRun) preflightPassed() bool {
+	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) {
+		return false // the machine is asked anew by every build that asks for the app
+	}
 	doc := readJSON(resultFile(r.rkey, r.tree, "preflight"))
 	return str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
 		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named)
@@ -105,7 +110,7 @@ func (r *stageRun) runPreflight() error {
 	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "tree") == r.tree && str(before, "status") == "pass" {
 		for _, id := range strs(before["named"]) {
 			if !slices.Contains(r.named, id) && r.cfg.workspace(id) != nil {
-				r.named = append(r.named, id)
+				r.named, r.cfg.carried = append(r.named, id), append(r.cfg.carried, id)
 			}
 		}
 	}
@@ -227,6 +232,11 @@ func (r *stageRun) lockBuilds(selected []*Workspace, rust bool) (func(), error) 
 	return release, nil
 }
 
+// needsRust is whether a build takes the lock of its repository's Rust: one of Go workspaces alone does not.
+func needsRust(selected []*Workspace) bool {
+	return slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" })
+}
+
 // lockRepo is one run at a time for what the lock names: the builds and tests of a repository share its outputs
 // folders. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo(path, what string) (func(), error) {
@@ -237,6 +247,9 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 		if stopping.Load() {
 			return nil, refusal{"cancelled while it waited for " + what}
 		}
+		if err := lock.lasting(); err != nil {
+			return nil, refusal{err.Error()}
+		}
 	}
 	return lock.release, nil
 }
@@ -246,6 +259,9 @@ func (r *stageRun) reportPreflight(a *parsed) int {
 		printJSON(r.preflight)
 	} else {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
+		if len(r.cfg.Workspaces) == 0 && r.hasLints() {
+			eprint("the web lints and type checks are no part of preflight: gate build runs them")
+		}
 	}
 	if r.hostFault { // Node was not on PATH, and 80 checks were reported as broken code (RightPass, 22 December 2026)
 		eprint("tool-missing: a program these checks start is not on PATH here. This says nothing about the code.")
@@ -284,6 +300,9 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	if len(run.cfg.Workspaces) == 0 && run.hasLints() && a.one("to", "build") == "build" {
+		return run.lintAlone(a)
+	}
 	if len(selected) == 0 {
 		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be built"})
 	}
@@ -302,11 +321,10 @@ func cmdBuild(args []string) int {
 	for doc == nil {
 		pass, err := run.preflightInTurn(false)
 		// A build of Go alone waits for no build of its repository, and none waits for it: its tests stood behind Rust compiles (Adrian, 23 December 2026).
-		onlyGo := !slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" })
 		if err == nil && pass && release == nil {
 			asked := now() // waiting behind a build of the same repository is waiting in line: it was in neither figure, so never flagged
 			run.began = either(run.began == 0, asked, run.began)
-			release, err = run.lockBuilds(selected, !onlyGo)
+			release, err = run.lockBuilds(selected, needsRust(selected))
 			if run.waited += now() - asked; err == nil {
 				defer release()
 			}
@@ -320,7 +338,7 @@ func cmdBuild(args []string) int {
 		} else if run.tries < 3 && !stopping.Load() {
 			why = folderProblem(run.repo, run.sha)
 		}
-		if why == "" || a.one("commit", "") != "" || a.one("to", "build") == "package" { // it is asked for one commit, and no other files will do
+		if why == "" || a.one("commit", "") != "" && !pinned || a.one("to", "build") == "package" { // it is asked for one commit, and no other files will do
 			if err == nil && pass {
 				err = refusal{folderProblem(run.repo, run.sha)}
 			}
@@ -330,6 +348,7 @@ func cmdBuild(args []string) int {
 			return run.reportPreflight(a) // Stage 2 does not start on files that failed Stage 1
 		}
 		eprint("files changed before anything was compiled: they are checked and built as they are now")
+		delete(a.val, "commit") // Gate's own, of a detached run
 		next, err := openRun(a)
 		if err == nil {
 			selected, err = next.selected(a.val["workspace"], false)
@@ -344,6 +363,27 @@ func cmdBuild(args []string) int {
 		printJSON(doc)
 	}
 	return code
+}
+
+func (r *stageRun) hasLints() bool {
+	return slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.Lint })
+}
+
+// lintAlone is the build of a repository that has web lints and no workspace: rightsites' ten type checks were run by nothing (24 December 2026).
+func (r *stageRun) lintAlone(a *parsed) int {
+	if pass, err := r.preflightInTurn(false); err != nil {
+		return refused(a, err)
+	} else if !pass {
+		return r.reportPreflight(a)
+	}
+	steps, ok := r.lint(now()+stepTimeoutS, !a.flag["json"])
+	status := either(ok, "pass", "fail")
+	if a.flag["json"] {
+		printJSON(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps})
+	} else {
+		fmt.Println("lints: " + status + ". This repository has no workspace, so nothing was compiled")
+	}
+	return either(ok, exitOK, exitFailed)
 }
 
 // notStoredBeside is the commit's other workspaces that no build of it has passed. A release asks for every one, which was
@@ -389,7 +429,7 @@ func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 		if ws.DeclaredTests > 0 && len(ws.Tests) == 0 {
 			return nil, refusal{fmt.Sprintf("workspace %q has no tests for %s", ws.ID, strings.Replace(runtime.GOOS, "darwin", "macos", 1))}
 		}
-		out, r.named = append(out, ws), append(r.named, ws.ID)
+		out, r.named, r.asked = append(out, ws), append(r.named, ws.ID), append(r.asked, ws.ID)
 	}
 	sort.SliceStable(out, func(i, j int) bool { // a workspace comes after the ones whose outputs it takes
 		return slices.ContainsFunc(out[j].Inputs, func(in WorkspaceInput) bool { return in.Workspace == out[i].ID })
@@ -404,6 +444,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	var changed []string
 	r.began = either(r.began == 0, now(), r.began)
 	began := r.began
+	r.inLineBefore = inLine.Load()
 	deadline, results, code, machine := began+r.waited+stepTimeoutS, map[string]M{}, exitOK, ""
 	defer tellFlags(5*time.Second, r.soFar, tellAdrian)()
 	asked := make([]string, len(selected))
@@ -617,7 +658,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 
 // soFar is how long the running build has worked and how long it has waited, for the flags.
 func (r *stageRun) soFar() M {
-	waited := float64(inLine.Load()) / 1e9
+	waited := r.waited + float64(inLine.Load()-r.inLineBefore)/1e9
 	if since := inLineSince.Load(); since != 0 {
 		waited += time.Since(time.Unix(0, since)).Seconds()
 	}
@@ -626,7 +667,7 @@ func (r *stageRun) soFar() M {
 
 // lint runs the web lints and type checks, which open Class B: they take no place in the line, and a build with a lint error never joins it.
 func (r *stageRun) lint(deadline float64, say bool) (steps []M, ok bool) {
-	doc, err := classARun(r.repo, r.sha, r.cfg, r.named, true, r.rkey, p("logs", "checks", r.rkey, r.sha[:12]), deadline)
+	doc, err := classARun(r.repo, r.sha, r.cfg, r.asked, true, r.rkey, p("logs", "checks", r.rkey, r.sha[:12]), deadline)
 	if err != nil {
 		return []M{{"name": "lint", "status": "fail", "reason": err.Error()}}, false
 	}
@@ -887,9 +928,11 @@ func runCI(a *parsed, route string) int {
 	} else if !pass {
 		return run.reportPreflight(a)
 	}
-	release, err := run.lockBuilds(selected, true)
-	if err != nil {
-		return refused(a, err)
+	release := func() {} // remote compiles nothing here, and waits for nobody who does
+	if route == "ci" {
+		if release, err = run.lockBuilds(selected, needsRust(selected)); err != nil {
+			return refused(a, err)
+		}
 	}
 	defer leaveLane()
 	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.tree, "preflight")}

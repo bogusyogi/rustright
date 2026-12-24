@@ -697,6 +697,9 @@ func TestAWorkspaceTheRequestsTimeDidNotReachIsNoFaultOfTheMachine(t *testing.T)
 
 // A setup command that fails is a fault of the code it prepares; one that could not fetch, or did not get to run, is the machine's.
 func TestAFailedSetupIsNamedForWhatFailed(t *testing.T) {
+	if got := outcomeOf(M{"status": "fail", "steps": []M{{"name": "lane", "status": "fail", "reason": "lock-fault: a lock's file cannot be opened"}}}); got != "infrastructure" {
+		t.Errorf("a lock that cannot be opened: %s", got)
+	}
 	for want, steps := range map[string][]M{
 		"code-failure": {{"cmd": "pnpm run prepare", "exit": 1, "tail": "error TS2305: no exported member"}},
 		"infrastructure": {{"cmd": "pnpm install", "exit": 1, "tail": "request failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org"},
@@ -753,7 +756,7 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 	asked := func(named []string) (ids []string) {
 		for i := range cfg.Checks {
 			c := &cfg.Checks[i]
-			if !(named != nil && c.ofOnePackage() && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool { return slices.Contains(named, ws.ID) && ws.touches(c.Dir) })) {
+			if !(named != nil && c.ofOnePackage() && !cfg.asksPackage(c.Dir, named)) {
 				ids = append(ids, c.ID)
 			}
 		}

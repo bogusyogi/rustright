@@ -554,7 +554,7 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		hold := j.held(filepath.Join(j.tmp, "hold-phone-tests"))
 		lay := func(b *envBox, id, tests string) *run {
 			b.clear()
-			b.plan(planOf(nil, space(id, map[string]any{"kind": "node", "build": []string{b.note(id+"-compiled") + " && " + stepCmd("pass", "cargo build")}, "tests": []string{tests}})))
+			b.plan(planOf(nil, space(id, map[string]any{"kind": "node", "build": []string{b.note(id+"-compiled") + " && " + stepCmd("pass", "cargo build --release --locked")}, "tests": []string{tests}})))
 			return b.start(b.repo, "build", "--workspace", id)
 		}
 		phone := lay(j.project("phone"), "phone", stepCmd("hold", hold))

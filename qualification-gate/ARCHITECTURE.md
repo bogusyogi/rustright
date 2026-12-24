@@ -1,20 +1,20 @@
-# How the gate is built (0.6.10)
+# How the gate is built (0.6.35 and after)
 
 The gate is one Go binary with no dependency outside the standard library. Every verb runs in the process that was
-started: there is no resident service, no broker, no queue, no runner process and no compiler stand-in. A run that must
+started: there is no resident service and no runner process. Builds wait for each other on lock files, in the order they came. A run that must
 outlive its caller is `--detach`, which starts the same verb as a process of its own and gives its run id.
 See `../README.md` for the CLI surface and `V06-EVIDENCE.md` for the `0.5.0` → `0.6.3` architecture comparison and
 recorded verification evidence.
 
 ## The four stages
 
-| Stage | Verb | What it does | Writes under `<GATE_HOME>/results/<repo_key>/<commit>/` |
+| Stage | Verb | What it does | Writes under `<GATE_HOME>/results/<repo_key>/<tree>/` |
 | --- | --- | --- | --- |
-| 0 | `gate preflight` | Reads the commit (never the working tree), finds its step list, records the snapshot. | `snapshot.json` |
-| 1 | `gate preflight` | Runs every check that compiles nothing; a check that tries to compile fails. Passes are cached. | `preflight.json` |
-| 2 | `gate build` | Needs a passing preflight and builds only the workspaces named with `--workspace` (none named is refused, listing them; to build all, name all). Compiles one workspace at a time (the compile lane is a lock of the user account's cache folder); `--to package` also runs the `package` steps. | `build.json` |
-| 3 | `gate build` | Runs the tests from what Stage 2 kept; Go workspaces take no compile lane. | `test.json` |
-| 4 | `gate ci`, `gate remote` | `ci` is Stages 1 to 3 and then the commit's CI workflow, watched to its conclusion; `remote` is Stage 1 and the workflow. | `ci.json` |
+| 0 | `gate preflight` | Names the files on disk, committed or not, by the tree git gives them, finds their step list, records the snapshot. | `snapshot.json` |
+| 1 | `gate preflight` | Runs every check that compiles nothing; a check that tries to compile fails. Passes are cached, except what a release asks of the machine (`release-*`), which every build of the app asks again. Web lints and type checks are left to `gate build`. | `preflight.json` |
+| 2 | `gate build` | Needs a passing preflight, runs the web lints and type checks of the packages those workspaces read, and builds only the workspaces named with `--workspace` (none named is refused, listing them; to build all, name all). One build compiles Rust at a time on the machine (the compile lane, a lock beside the shared build folder), whatever the kind of the workspace whose step names Cargo. A repository with lints and no workspace is linted; `--to package` also runs the `package` steps. | `build.json` |
+| 3 | `gate build` | Runs the tests from what Stage 2 kept; tests take no compile lane. | `test.json` |
+| 4 | `gate ci`, `gate remote` | `ci` is Stages 1 to 3 and then the commit's CI workflow, watched to its conclusion; `remote` is Stage 1 and the workflow, and waits for no local build. | `ci.json` |
 
 Each file carries the digest of the one before it (`preflight_digest`, `build_digest`, `test_digest`), so
 `gate stored` can say whether a commit's record is whole. A commit whose `test.json` lacks a passing outcome for a
@@ -32,41 +32,43 @@ Every list runs the app standard (`gate standard`) as its first check, in the ga
 (P1 to P6, R1 to R5, W1, B1, B2) read the whole commit; R5 reads the parsed `.gate.toml` and refuses a `package` or `extra_package` key (an app declares no package step) and any command that runs `right-release` or `journeys-build` (file lists such as `reads` are not commands); it refuses an app that writes RightKit's unsigned-app build (`right-release build-app`, output `app`, in the build stage) or release-journeys steps, which discovery derives from `right-release.config.*` and `journeys.toml`. Steps get only the machine's own environment plus what the list
 names under `env`; that value is part of every cache key.
 
-## The exact commit
+## The files it works on
 
-A check or step reads a private copy of the committed files it declares in `reads`; an uncommitted edit changes no
-answer. A step's answer is cached under a key of its command, its inputs, its environment and the gate's inputs, so a
+Checks and steps run in the caller's own checkout, on the files as they are, and nothing is copied. A repository is built only in its own
+folder of the workspace. An edit before anything is compiled is taken in; one after that does not stop the build, which then stores no pass.
+A step's answer is cached under a key of its command, its inputs, its environment and the gate's inputs, so a
 repeat of a passed step runs nothing, and an edit to a file nothing reads runs nothing. A failed step is never cached.
 
 ## Capacity and refusals
 
 Capacity is `max(1, floor(0.8 * cores))` on a person's machine, and every core on a hosted Linux runner
 (`GITHUB_ACTIONS=true`). There is one other limit: a refusal when free disk is under the floor (5 GB, `GATE_DISK_FLOOR_MB`).
-There is no memory prediction or sampling. Only a step's own time cap stops a running step; `gate cancel` stops a
-detached run and the process groups of the steps it recorded.
+There is no memory prediction or sampling. Only a step's own time cap stops a running step; `gate cancel` stops any
+run by its id, with the process groups of the steps it recorded.
 
-## Detached runs
+## Runs on record
 
 `--detach` writes `runs/<id>.json` (state, pid, route, commit, log) and a lock the run holds while it lives. `gate status`
 and `gate wait` read that file; a run whose process died is closed out by whoever looks next, and the process groups of
-its recorded steps are ended. `gate wait` relays the run's exit code, or 4 on a timeout.
+its recorded steps are ended. `gate wait` relays the run's exit code, or 4 on a timeout. A run
+in the foreground writes the same file when it ends, so its id can be asked for too.
 
 ## What the gate writes
 
 Everything is under `GATE_HOME` (by default the home recorded with `gate doctor --set-home`, else `.simple-gate` in the
 account's home folder), except the compile lane, the shared Cargo build folder (`cargo-build/`) and the member registry. A machine
 has one folder for those, written into the gate: `/Volumes/D/RustRight/cache` on the Mac and `D:\RustRightGate\cache` on Windows.
-No variable, profile, record or flag changes it. A machine without that disk, such as a hosted runner, uses `.cache/RustRight` in
+No variable, profile, record or flag changes it. While that disk is away nothing is built. Linux and hosted runners use `.cache/RustRight` in
 the home the system records for the account. `gate doctor` prints the folder, and the disk floor is checked on the disks of both
 `GATE_HOME` and that folder.
 
 | Folder | Holds |
 | --- | --- |
 | `results/` | The stage files above, by repository key and commit. |
-| `runs/` | Detached runs: record, log, step processes. |
+| `runs/` | Runs: how each ended, and the log and step processes of a detached one. |
 | `jobs/` | One run's step logs. |
 | `cache/`, `artifacts/` | Stored passes, and the outputs they stand on. |
-| `builds/` | Owned copies of committed source and per-workspace output targets. |
+| `builds/` | Per-workspace output targets, locks and setup marks. |
 | `logs/`, `state/` | Check logs and small state files. |
 
 Files are written whole or not at all (a temporary file moved into place); reading, replacing and removing are tried
@@ -87,5 +89,5 @@ again for up to a second, because Windows refuses to replace an open file.
 
 ## Tests
 
-`go test ./...` in `qualification-gate/src` runs the unit tests and `./e2e`, which builds the gate and runs each
+`gate build . --workspace qualification-gate-src` runs the unit tests and `./e2e`, which builds the gate and runs each
 journey of the stage contract against real git repositories and real Cargo in an isolated home.
