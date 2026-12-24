@@ -4,9 +4,7 @@ package main
 // the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -126,15 +124,7 @@ func TestTheWaitBehindABuildOfTheSameRepositoryIsNoWork(t *testing.T) {
 func TestTheTimeOfOneCommandForManyCrates(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
-	bin := t.TempDir()
-	raw, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "cargo"+either(runtime.GOOS == "windows", ".exe", "")), raw, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	slowTool(t, "cargo")
 	repo := newRepo(t)
 	repo.write("a.txt", "a\n")
 	sha := repo.commit()
@@ -145,7 +135,7 @@ func TestTheTimeOfOneCommandForManyCrates(t *testing.T) {
 		for i, crate := range l.names {
 			job := M{"id": newID(), "repo": repo.dir, "repo_key": "r", "deadline": deadline, "together": []*together{l}, "crate": crate}
 			step := planStep{Name: "build:1", Class: "build", Cmd: "cargo build -p " + crate + " --locked --release", Key: crate + takes, Run: true}
-			out[i] = runSteps(job, []planStep{step}, false, repo.dir, stepEnv(nil).with("SLOW_CARGO", takes), t.TempDir(), &Workspace{ID: crate, TimeoutS: 1}, sha, t.TempDir())[0]
+			out[i] = runSteps(job, []planStep{step}, false, repo.dir, stepEnv(nil).with("SLOW_TOOL", takes), t.TempDir(), &Workspace{ID: crate, TimeoutS: 1}, sha, t.TempDir())[0]
 		}
 		return out
 	}

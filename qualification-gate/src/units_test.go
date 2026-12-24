@@ -477,14 +477,27 @@ func TestAFileBeingReplacedIsStillRead(t *testing.T) {
 	}
 }
 
+// slowTool puts a program of this name first in PATH that does nothing for as long as SLOW_TOOL says.
+func slowTool(t *testing.T, name string) {
+	t.Helper()
+	bin := t.TempDir()
+	raw, err := os.ReadFile(os.Args[0])
+	if err == nil {
+		err = os.WriteFile(filepath.Join(bin, name+exeSuffix), raw, 0o755)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
-	if strings.HasPrefix(filepath.Base(os.Args[0]), "cargo") { // the Cargo of a test of time: it takes this long and finds nothing wrong
-		took, _ := time.ParseDuration(os.Getenv("SLOW_CARGO"))
+	if took, err := time.ParseDuration(os.Getenv("SLOW_TOOL")); err == nil { // the Cargo or Go of a test of time: it takes this long and finds nothing wrong
 		time.Sleep(took)
 		os.Exit(0)
 	}

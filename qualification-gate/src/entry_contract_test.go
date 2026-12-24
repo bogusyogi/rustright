@@ -237,3 +237,15 @@ func TestStoredBuildStatusTellsFailedFromNeverRun(t *testing.T) {
 		}
 	}
 }
+
+// L350: a Go that did not answer is not a Go of another version.
+func TestAGoThatDoesNotAnswerIsNotAnotherVersion(t *testing.T) {
+	slowTool(t, "go")
+	env, began := stepEnv(nil).with("SLOW_TOOL", "60s"), now()
+	if _, why := fetchGoBin("go1.27.5", env, now()+1); why != goSilent {
+		t.Errorf("a silent go: %q", why)
+	}
+	if took := now() - began; took > 20 {
+		t.Errorf("a go that is silent was asked for %.0f s with 1 s left", took)
+	}
+}

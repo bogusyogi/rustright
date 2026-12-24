@@ -210,11 +210,16 @@ func cargoManifest(src, dir string) string {
 	return ""
 }
 
+// goSilent is said of a Go that did not answer. On a Dell with much to do three questions went unanswered for 15 s each, and the build was refused
+// for a Go of the wrong version, "" (24 December 2026).
+const goSilent, goAnswerS = "go gave no answer in time: this machine is too busy, which says nothing of its version. Run the gate again", 60.0
+
 func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	realGo := realTool("go")
 	if realGo == "" {
 		return "", "go is not installed on this machine"
 	}
+	silent := false
 	probe := func(in Env, bin string, args ...string) string {
 		left := deadline - now()
 		if left <= 0 {
@@ -223,7 +228,8 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 		c := exec.Command(bin, args...)
 		c.Env = in.with("GOTOOLCHAIN", "local").list()
 		quiet(c)
-		if code, out, ok := capture(c, time.Duration(min(left, 15)*float64(time.Second))); ok && code == 0 {
+		code, out, ok := capture(c, time.Duration(min(left, goAnswerS)*float64(time.Second)))
+		if silent = !ok; ok && code == 0 {
 			return strings.TrimSpace(out)
 		}
 		return ""
@@ -231,6 +237,9 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	got := probe(env, realGo, "env", "GOVERSION")
 	if toolchain == "" || got == toolchain {
 		return realGo, ""
+	}
+	if silent {
+		return "", goSilent
 	}
 	// Check Go's cached toolchain layout (GOMODCACHE/golang.org/toolchain@v0.0.1-<tc>.<os>-<arch>/bin/go).
 	var roots []string
