@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -756,7 +757,7 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 	asked := func(named []string) (ids []string) {
 		for i := range cfg.Checks {
 			c := &cfg.Checks[i]
-			if !(named != nil && c.ofOnePackage() && !cfg.asksPackage(c.Dir, named)) {
+			if !(named != nil && c.ofOnePackage() && !cfg.asksPackage(c, named)) {
 				ids = append(ids, c.ID)
 			}
 		}
@@ -784,10 +785,10 @@ func TestACrateIsAskedOnlyTheLintsOfThePackagesItReads(t *testing.T) {
 	}
 	sha := r.commit()
 	lint := func(id, dir string) Check { return Check{ID: id, Lint: true, Dir: dir, Cmd: "x", Reads: []string{"."}} }
-	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Checks: []Check{lint("lint-root", ""), lint("lint-packages-ui", "packages/ui"), lint("types-packages-alone", "packages/alone")},
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Checks: []Check{lint("lint-root", ""), lint("lint-packages-ui", "packages/ui"), lint("lint-rightkit", "packages/ui"), lint("types-packages-alone", "packages/alone")},
 		Workspaces: []Workspace{{ID: "logs", Dir: ".", Reads: []string{"Cargo.toml", "crates/logs"}}, {ID: "shell", Dir: ".", Reads: []string{"package.json", "src-tauri"}},
 			{ID: "ui", Dir: "packages/ui", Kind: "node", Reads: []string{"packages/ui"}}}}
-	for id, want := range map[string]string{"logs": "types-packages-alone", "shell": "lint-root types-packages-alone", "ui": "lint-packages-ui"} {
+	for id, want := range map[string]string{"logs": "lint-rightkit types-packages-alone", "shell": "lint-root lint-rightkit types-packages-alone", "ui": "lint-packages-ui lint-rightkit"} {
 		planned, err := planChecks(r.dir, sha, cfg, []string{id}, true)
 		if err != nil {
 			t.Fatal(err)
@@ -798,6 +799,20 @@ func TestACrateIsAskedOnlyTheLintsOfThePackagesItReads(t *testing.T) {
 		}
 		if strings.Join(got, " ") != want {
 			t.Errorf("%s was asked %v, want %s", id, got, want)
+		}
+	}
+	// What each is installed from: the lockfiles at or above it, and none beside it.
+	for _, at := range []string{".", "packages/ui", "packages/alone"} {
+		cfg.LintSetup = append(cfg.LintSetup, Step{Cmd: at, Reads: []string{path.Join(at, "package.json"), path.Join(at, "pnpm-lock.yaml")}})
+	}
+	for i, want := range []string{".", ". packages/ui"} {
+		steps, _ := cfg.setupOfChecks(true, []*Check{&cfg.Checks[i]})
+		var got []string
+		for _, step := range steps {
+			got = append(got, step.Cmd)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s is installed from %v, want %s", cfg.Checks[i].ID, got, want)
 		}
 	}
 }

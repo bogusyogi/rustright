@@ -232,8 +232,8 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	r := newRepo(t)
 	r.write("a.txt", "x\n")
 	sha := r.commit()
-	ran := filepath.Join(t.TempDir(), "ran")
-	says := func(word string) string { return "echo " + word + " >> " + ran }
+	ran := filepath.Join(t.TempDir(), "ran-") // a file for each: they run at once, and Windows lets one write at a time
+	says := func(word string) string { return "echo " + word + " >> " + ran + word }
 	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}, {ID: "tool", Dir: "."}},
 		Checks: []Check{{ID: "release-app", Workspace: "app", Cmd: says("machine"), Reads: []string{"."}}, {ID: "files", Cmd: says("files"), Reads: []string{"."}}}}
 	defer func() { held = nil }()
@@ -242,8 +242,8 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 			t.Fatalf("the checks: %v %v", doc, err)
 		}
 	}
-	if said := readText(ran); strings.Count(said, "machine") != 2 || strings.Count(said, "files") != 1 {
-		t.Errorf("asked twice, the checks ran:\n%s", said)
+	if machine, files := readText(ran+"machine"), readText(ran+"files"); strings.Count(machine, "machine") != 2 || strings.Count(files, "files") != 1 {
+		t.Errorf("asked twice, the checks ran:\n%s%s", machine, files)
 	}
 	if !classAPassed(r.dir, sha, cfg, []string{"app"}) { // `gate stored` still tells what passed
 		t.Error("the pass of a release check is not on record")

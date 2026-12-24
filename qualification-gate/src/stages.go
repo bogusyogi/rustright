@@ -259,7 +259,7 @@ func (r *stageRun) reportPreflight(a *parsed) int {
 		printJSON(r.preflight)
 	} else {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
-		if len(r.cfg.Workspaces) == 0 && r.hasLints() {
+		if r.lintsAlone() {
 			eprint("the web lints and type checks are no part of preflight: gate build runs them")
 		}
 	}
@@ -300,7 +300,7 @@ func cmdBuild(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	if len(run.cfg.Workspaces) == 0 && run.hasLints() && a.one("to", "build") == "build" {
+	if run.lintsAlone() && a.one("to", "build") == "build" {
 		return run.lintAlone(a)
 	}
 	if len(selected) == 0 {
@@ -365,8 +365,9 @@ func cmdBuild(args []string) int {
 	return code
 }
 
-func (r *stageRun) hasLints() bool {
-	return slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.Lint })
+// lintsAlone is a repository that has web lints and no workspace, here or on another system.
+func (r *stageRun) lintsAlone() bool {
+	return len(r.cfg.Workspaces) == 0 && r.cfg.elsewhere == 0 && slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.Lint })
 }
 
 // lintAlone is the build of a repository that has web lints and no workspace: rightsites' ten type checks were run by nothing (24 December 2026).

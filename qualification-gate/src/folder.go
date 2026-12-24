@@ -279,6 +279,9 @@ func liveRuns(dir string) (runs []M) {
 	for _, file := range files {
 		rec := readJSON(file)
 		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
+			if !exists(file) { // it ended between the two looks: a run takes its record away before it gives up its lock
+				continue
+			}
 			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
 			id := strings.TrimSuffix(filepath.Base(file), ".json")
 			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {

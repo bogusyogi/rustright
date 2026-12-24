@@ -73,7 +73,7 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		}) {
 			continue
 		}
-		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check.Dir, named) {
+		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check, named) {
 			continue
 		}
 		item := &planItem{check: check, extra: Extra{Dir: cleanOrDot(check.Dir), Context: cfg.contextOfCheck(check)}}
@@ -132,12 +132,16 @@ func (c *Check) ofTheMachine() bool { return c.Workspace != "" && strings.HasPre
 
 // asksPackage is whether a build of the named workspaces asks the lint and types of the web package in dir: when one of them reads the package,
 // its package.json or a file in it. Every crate of a Cargo workspace at the root has the root as its folder, and none is asked all 21 of
-// RightKit's for that. A package that no workspace reads is asked of every one that touches it, or nobody would ever ask it.
-func (c *Config) asksPackage(dir string, named []string) bool {
+// RightKit's for that. A package that no workspace reads is asked of every one that touches it, or nobody would ever ask it. So is the
+// suite's shared lint, which reads the whole repository from the one package it is run in.
+func (c *Config) asksPackage(check *Check, named []string) bool {
 	of := func(does func(*Workspace, string) bool, any bool) bool {
-		return slices.ContainsFunc(c.Workspaces, func(ws Workspace) bool { return (any || slices.Contains(named, ws.ID)) && does(&ws, dir) })
+		return slices.ContainsFunc(c.Workspaces, func(ws Workspace) bool { return (any || slices.Contains(named, ws.ID)) && does(&ws, check.Dir) })
 	}
-	return of((*Workspace).readsPackage, false) || !of((*Workspace).readsPackage, true) && of((*Workspace).touches, false)
+	if !strings.HasPrefix(check.ID, "lint-rightkit") && of((*Workspace).readsPackage, true) {
+		return of((*Workspace).readsPackage, false)
+	}
+	return of((*Workspace).touches, false)
 }
 
 func (w *Workspace) readsPackage(dir string) bool {
@@ -166,30 +170,20 @@ func (w *Workspace) touches(dir string) bool {
 	})
 }
 
-// setupOfChecks is what these checks of preflight, or these lints, need made first, and whose it is. A lint needs only the install of the lockfile
-// nearest above its package: the lockfile of another one, out of date, refused every build of the repository.
+// setupOfChecks is what these checks of preflight, or these lints, need made first, and whose it is. A lint needs only the lockfiles at or above
+// its package: that of a package beside it, out of date, refused every build of the repository. One above counts too: RightPass's web and
+// extension check files that lie outside their folders.
 func (c *Config) setupOfChecks(lint bool, asked []*Check) ([]Step, string) {
 	if !lint {
 		return c.Setup, "checks"
 	}
-	folder := func(step Step) string { return path.Dir(cleanOrDot(step.Reads[0])) } // of the package.json beside the lockfile
-	all := slices.ContainsFunc(c.LintSetup, func(step Step) bool { return len(step.Reads) == 0 }) ||
-		slices.ContainsFunc(asked, func(check *Check) bool { return !check.ofOnePackage() }) // written by the repository: it may use any of them
-	needed := map[string]bool{}
-	for _, check := range asked {
-		nearest := ""
-		for _, step := range c.LintSetup {
-			if all {
-				break
-			}
-			at, dir := folder(step), cleanOrDot(check.Dir)
-			if at == "." && nearest == "" || (at == dir || strings.HasPrefix(dir, at+"/")) && (nearest == "." || len(at) > len(nearest)) {
-				nearest = at
-			}
-		}
-		needed[nearest] = true
-	}
-	steps, owner := slices.DeleteFunc(slices.Clone(c.LintSetup), func(step Step) bool { return !all && !needed[folder(step)] }), "lints"
+	steps := slices.DeleteFunc(slices.Clone(c.LintSetup), func(step Step) bool {
+		return len(step.Reads) > 0 && !slices.ContainsFunc(asked, func(check *Check) bool {
+			at, dir := path.Dir(cleanOrDot(step.Reads[0])), cleanOrDot(check.Dir) // the folder of the package.json beside the lockfile
+			return !check.ofOnePackage() || at == "." || at == dir || strings.HasPrefix(dir, at+"/")
+		})
+	})
+	owner := "lints"
 	if len(steps) != len(c.LintSetup) {
 		owner += "-" + digestOf(steps)
 	}

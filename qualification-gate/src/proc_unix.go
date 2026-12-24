@@ -188,16 +188,20 @@ type OsLock struct {
 func (l *OsLock) acquire() bool {
 	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
-	if l.note(err); err != nil {
+	if err != nil {
+		l.note(err)
 		return false
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		if err != syscall.EWOULDBLOCK && err != syscall.EINTR { // no other run holds it: this disk gives no locks
+		if err == syscall.EWOULDBLOCK || err == syscall.EINTR { // another run holds it
+			l.note(nil)
+		} else { // this disk gives no locks
 			l.note(&os.PathError{Op: "lock", Path: l.path, Err: err})
 		}
 		return false
 	}
+	l.note(nil)
 	l.f = f
 	return true
 }
