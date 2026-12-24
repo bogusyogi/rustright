@@ -392,10 +392,7 @@ func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
 	j.write(".gitignore", "target/\n")
 	j.write(".gate.toml", "[workspace."+gated+"]\nfeatures = \"more\"\n")
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
-	calls := ""
-	if runtime.GOOS != "windows" {
-		calls = cargoCalls(t, j.envBox)
-	}
+	calls := cargoCalls(t, j.envBox)
 	// lints is each Clippy command of one build, as the crates it named, and how each crate's lint ended.
 	lints := func(t *testing.T, code int) (commands []string, ended map[string]string) {
 		t.Helper()
@@ -405,9 +402,6 @@ func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
 		for _, name := range names {
 			steps, _ := at(doc, "build", "workspaces", j.ownCrate(name), "steps").([]any)
 			ended[name] = fmt.Sprint(at(steps[0], "name"), " ", at(steps[0], "status"))
-		}
-		if calls == "" {
-			return nil, ended
 		}
 		for _, line := range strings.Split(readText(t, calls), "\n") {
 			if _, args, _ := strings.Cut(line, "|clippy "); args != "" {
@@ -419,7 +413,7 @@ func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
 	}
 	want := func(t *testing.T, got []string, all ...string) {
 		t.Helper()
-		if calls != "" && !slices.Equal(got, all) {
+		if !slices.Equal(got, all) {
 			t.Errorf("the lints of one build:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(all, "\n"))
 		}
 	}
@@ -458,6 +452,29 @@ func TestJourneyManyCratesAreLintedTogether(t *testing.T) {
 			if ended[name] != either(name == "many_gated", "b:1 fail", "b:1 pass") {
 				t.Errorf("the lint of %s: %s", name, ended[name])
 			}
+		}
+	})
+	j.step("a file that changed under one crate's compile and is back as it was leaves that crate no pass", func(t *testing.T) {
+		note, edits := filepath.Join(j.repo, "notes.txt"), filepath.Join(j.tmp, "cargo-shim", "edits.txt")
+		j.write("notes.txt", "as it was\n")
+		for _, name := range names {
+			j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    6\n}\n")
+		}
+		clean := j.ownCrate("many_clean")
+		if err := os.WriteFile(edits, []byte(clean+"\n"+note), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Remove(edits) }()
+		doc := j.ask(5, "build", "--workspace", clean, "--workspace", j.ownCrate("many_plain"))
+		if got := readText(t, note); got != "as it was\n" {
+			t.Fatalf("the file was not put back: %s", got)
+		}
+		steps, _ := at(doc, "build", "workspaces", clean, "steps").([]any)
+		if !slices.ContainsFunc(steps, func(step any) bool { return at(step, "name") == "build:1" && at(step, "status") == "changed" }) {
+			t.Errorf("many_clean, compiled while a file was another: %v", steps)
+		}
+		if code, _ := gateJSON(t, j.envBox, "stored", "--workspace", clean, "--to", "build"); code == 0 {
+			t.Error("a pass is stored for it")
 		}
 	})
 	j.step("a build has rustup install the toolchain the files pin", func(t *testing.T) { // preflight only asks whether it is there

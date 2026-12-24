@@ -115,8 +115,8 @@ func liveBlueprint(mode, selfDir, sub, root string) {
 
 func nowSec() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
-// recordCargo notes the call and hands it to the real Cargo, whose path lies beside this program. Where edits.txt names a file, the command that
-// builds many crates runs with that file edited, and a build of one crate puts it back.
+// recordCargo notes the call and hands it to the real Cargo, whose path lies beside this program. Where edits.txt names a crate and a file, the
+// build of that crate runs with the file edited, and the build of any other puts it back.
 func recordCargo(dir string) {
 	args, calls := strings.Join(os.Args[1:], " "), filepath.Join(filepath.Dir(dir), "cargo-calls.log")
 	note := func(file, line string) {
@@ -132,12 +132,13 @@ func recordCargo(dir string) {
 	}
 	note(calls, os.Getenv("CARGO_TARGET_DIR")+"|"+os.Getenv("CARGO_BUILD_BUILD_DIR")+"|"+args)
 	note(calls+".host", os.Getenv("CARGO_BUILD_TARGET")+" "+strings.SplitN(args, " ", 2)[0])
-	if file, err := os.ReadFile(filepath.Join(dir, "edits.txt")); err == nil && strings.HasPrefix(args, "build ") {
+	if edits, err := os.ReadFile(filepath.Join(dir, "edits.txt")); err == nil && strings.HasPrefix(args, "build ") {
+		crate, file, _ := strings.Cut(string(edits), "\n")
 		text := "as it was\n"
-		if strings.Contains(args, "--keep-going") {
+		if strings.HasPrefix(args, "build -p "+crate+" ") {
 			text = "edited\n"
 		}
-		if err := os.WriteFile(string(file), []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(97)
 		}
