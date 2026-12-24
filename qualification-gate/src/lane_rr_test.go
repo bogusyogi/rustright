@@ -4,7 +4,9 @@ package main
 // the commit per repository, one compile at a time on the machine, and one deadline per request (RR-02 to RR-05).
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -117,5 +119,42 @@ func TestTheWaitBehindABuildOfTheSameRepositoryIsNoWork(t *testing.T) {
 	r := &stageRun{repo: "/x/app", sha: "aaaaaaaaaaaa", began: now() - 1900, waited: 1850}
 	if got := flagsOf(r.soFar()); len(got) != 1 || !strings.Contains(got[0], "waited in line over 30 minutes") {
 		t.Errorf("a build that waited 1850 s of its 1900: %v", got)
+	}
+}
+
+// L349: one command does the work of many crates, so no crate's own time ends it, and the request's does: it is then a failure and never a pass.
+func TestTheTimeOfOneCommandForManyCrates(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	bin := t.TempDir()
+	raw, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "cargo"+either(runtime.GOOS == "windows", ".exe", "")), raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	repo := newRepo(t)
+	repo.write("a.txt", "a\n")
+	sha := repo.commit()
+	// built is how the build of a crate and then of its neighbour ended. The crates allow themselves a second each.
+	built := func(takes string, left float64) (out [2]M) {
+		l := &together{verb: "cargo build", flags: " --locked --release", names: []string{"a", "b"}, features: map[string]string{}, reads: map[string][]string{}, made: map[string]string{}}
+		deadline := now() + left
+		for i, crate := range l.names {
+			job := M{"id": newID(), "repo": repo.dir, "repo_key": "r", "deadline": deadline, "together": []*together{l}, "crate": crate}
+			step := planStep{Name: "build:1", Class: "build", Cmd: "cargo build -p " + crate + " --locked --release", Key: crate + takes, Run: true}
+			out[i] = runSteps(job, []planStep{step}, false, repo.dir, stepEnv(nil).with("SLOW_CARGO", takes), t.TempDir(), &Workspace{ID: crate, TimeoutS: 1}, sha, t.TempDir())[0]
+		}
+		return out
+	}
+	if got := built("2s", 60); got[0]["status"] != "pass" || got[1]["status"] != "pass" {
+		t.Errorf("a command of two crates took longer than one of them may: %v", got)
+	}
+	began := time.Now()
+	got := built("60s", 3)
+	if got[0]["status"] != "fail" || got[0]["timed_out"] != true || got[1]["status"] != "not-run" || got[1]["reason"] != "over-deadline" || time.Since(began) > 30*time.Second {
+		t.Errorf("the request's time ran out under the one command, after %s: %v", time.Since(began), got)
 	}
 }

@@ -483,6 +483,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "cargo") { // the Cargo of a test of time: it takes this long and finds nothing wrong
+		took, _ := time.ParseDuration(os.Getenv("SLOW_CARGO"))
+		time.Sleep(took)
+		os.Exit(0)
+	}
 	// These tests may themselves run as a step of a gate (the gate builds itself through the gate): a compile a
 	// test has refused on purpose is not a refusal in that step, and its lease and lane are not these tests'.
 	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_TRIPWIRE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {

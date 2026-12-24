@@ -490,9 +490,23 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 			}
 		}
 	})
-	j.step("a doc test that fails is named, and only its crate fails", func(t *testing.T) {
+	j.step("a crate whose own lint leaves its tests out is not compiled beside another", func(t *testing.T) { // only the full lint reads the test
 		all("4")
-		j.write("many_bad/src/lib.rs", strings.Replace(readText(t, filepath.Join(j.repo, "many_bad", "src", "lib.rs")), bad+"::one(), 4", bad+"::one(), 5", 1))
+		plain, gate := j.ownCrate("many_plain"), readText(t, filepath.Join(j.repo, ".gate.toml"))
+		j.write(".gate.toml", gate+"[workspace."+plain+"]\nb = [\"cargo clippy -p "+plain+" --locked --release\", \"cargo test -p "+plain+" --locked --release --no-run --lib --bins --tests\"]\n")
+		j.write("many_plain/tests/more.rs", "#[test]\nfn more() {\n    assert_eq!("+shared+"::extra(), 9);\n}\n")
+		_, ended, _ := build(t, 1)
+		for _, name := range names {
+			if strings.Contains(ended[name], "fail") != (name == "many_plain") {
+				t.Errorf("%s: %s", name, ended[name])
+			}
+		}
+		j.write(".gate.toml", gate)
+		_ = os.RemoveAll(filepath.Join(j.repo, "many_plain", "tests"))
+	})
+	j.step("a doc test that fails is named, and only its crate fails", func(t *testing.T) {
+		all("5")
+		j.write("many_bad/src/lib.rs", strings.Replace(readText(t, filepath.Join(j.repo, "many_bad", "src", "lib.rs")), bad+"::one(), 5", bad+"::one(), 6", 1))
 		_, ended, _ := build(t, 1)
 		for _, name := range names {
 			if strings.Contains(ended[name], "fail") != (name == "many_bad") {
@@ -503,7 +517,7 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 	j.step("a file that changed under the one command and is back as it was leaves no crate of it a pass", func(t *testing.T) {
 		note := filepath.Join(j.repo, "notes.txt")
 		j.write("notes.txt", "as it was\n")
-		all("5")
+		all("6")
 		// Beside the one command that builds them all the file is edited, and beside many_tool's own command it is put back.
 		edits := filepath.Join(j.tmp, "cargo-shim", "edits.txt")
 		if err := os.WriteFile(edits, []byte(note), 0o644); err != nil {
@@ -543,7 +557,7 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 			j.ask(0, ids...)
 			return strings.Count(readText(t, traced), `"cat-file","--batch"]`)
 		}
-		if one, six := reads("6", slices.Clone(asked[:3])...), reads("7", asked...); one == 0 || six > one {
+		if one, six := reads("7", slices.Clone(asked[:3])...), reads("8", asked...); one == 0 || six > one {
 			t.Errorf("the files of the commit were read %d times for one crate and %d times for six", one, six)
 		}
 	})
