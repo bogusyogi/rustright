@@ -42,7 +42,7 @@ func (r *stageRun) compileTogether(to string, selected []*Workspace, jobs []M) {
 			continue
 		}
 		lint, build := ofOneCrate.FindStringSubmatch(ws.B[0].Cmd), ofOneCrate.FindStringSubmatch(ws.Build[0].Cmd)
-		if lint == nil || build == nil || lint[1] != "cargo clippy" || !slices.Equal(lint[2:4], build[2:4]) {
+		if lint == nil || build == nil || lint[1] != "cargo clippy" || !strings.HasPrefix(lint[4], " --all-targets ") || !slices.Equal(lint[2:4], build[2:4]) {
 			continue
 		}
 		plan, err := workspacePlan(r.repo, r.sha, r.cfg, ws, to, true)
