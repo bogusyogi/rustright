@@ -115,11 +115,51 @@ func liveBlueprint(mode, selfDir, sub, root string) {
 
 func nowSec() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
+// recordCargo notes the call and hands it to the real Cargo, whose path lies beside this program. Where edits.txt names a file, the command that
+// builds many crates runs with that file edited, and a build of one crate puts it back.
+func recordCargo(dir string) {
+	args, calls := strings.Join(os.Args[1:], " "), filepath.Join(filepath.Dir(dir), "cargo-calls.log")
+	note := func(file, line string) {
+		out, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, err = out.WriteString(line + "\n")
+			_ = out.Close()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "the call of Cargo could not be recorded:", err)
+			os.Exit(97)
+		}
+	}
+	note(calls, os.Getenv("CARGO_TARGET_DIR")+"|"+os.Getenv("CARGO_BUILD_BUILD_DIR")+"|"+args)
+	note(calls+".host", os.Getenv("CARGO_BUILD_TARGET")+" "+strings.SplitN(args, " ", 2)[0])
+	if file, err := os.ReadFile(filepath.Join(dir, "edits.txt")); err == nil && strings.HasPrefix(args, "build ") {
+		text := "as it was\n"
+		if strings.Contains(args, "--keep-going") {
+			text = "edited\n"
+		}
+		if err := os.WriteFile(string(file), []byte(text), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(97)
+		}
+	}
+	real, _ := os.ReadFile(filepath.Join(dir, "real.txt"))
+	cmd := exec.Command(string(real), os.Args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); cmd.ProcessState == nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(127)
+	}
+	os.Exit(cmd.ProcessState.ExitCode())
+}
+
 func main() {
 	// Mock `gh` / `membrane` modes when invoked under those executable names.
 	selfPath, _ := os.Executable()
 	selfDir := filepath.Dir(selfPath)
 	exe := strings.ToLower(strings.TrimSuffix(filepath.Base(selfPath), ".exe"))
+	if exe == "cargo" {
+		recordCargo(selfDir)
+	}
 	if exe == "membrane" {
 		// Blueprint provider protocol: responds to `membrane blueprint status` and `membrane blueprint findings get`.
 		sub := "status"

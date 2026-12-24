@@ -14,13 +14,14 @@ import (
 // one, each crate chose the features of its libraries alone and Cargo made them again for each: 516 of the 700 minutes that 707 builds of one
 // crate took (24 December 2026). Together the features add up, so a crate that compiles only beside another would pass; that is why a crate is
 // in it only when its lint, which compiles it with its own features alone, is a step of its own. It answers only for a crate it has compiled
-// without an error, and one with an error is judged by its own command.
+// without an error, and one with an error is judged by its own command. No lint reads a doc test: one that needs what another crate turns on passes.
 type together struct {
 	verb, flags string // before the crates, and after them and their features
 	names       []string
 	features    map[string]string // of a crate, as its own command names them
 	reads       map[string][]string
 	ran         bool
+	edited      []string          // files that changed while it ran: what it made is of no one set of files, for any of its crates
 	made        map[string]string // what Cargo said of each crate that is done
 }
 
@@ -37,7 +38,11 @@ var (
 func (r *stageRun) compileTogether(to string, selected []*Workspace, jobs []M) {
 	alike := map[string]*together{}
 	for i, ws := range selected {
-		if len(ws.B) < 2 || !strings.HasPrefix(ws.B[0].Cmd, "cargo clippy -p ") || len(ws.Build) != 1 || !ofOneCrate.MatchString(ws.Build[0].Cmd) || len(ws.Inputs)+len(ws.Package) > 0 {
+		if len(ws.B) < 2 || len(ws.Build) != 1 || len(ws.Inputs)+len(ws.Package) > 0 {
+			continue
+		}
+		lint, build := ofOneCrate.FindStringSubmatch(ws.B[0].Cmd), ofOneCrate.FindStringSubmatch(ws.Build[0].Cmd)
+		if lint == nil || build == nil || lint[1] != "cargo clippy" || !slices.Equal(lint[2:4], build[2:4]) {
 			continue
 		}
 		plan, err := workspacePlan(r.repo, r.sha, r.cfg, ws, to, true)
@@ -47,7 +52,7 @@ func (r *stageRun) compileTogether(to string, selected []*Workspace, jobs []M) {
 		var shared []*together
 		for _, step := range plan {
 			m := ofOneCrate.FindStringSubmatch(step.Cmd)
-			if m == nil || !step.Run || m[1] == "cargo clippy" || len(step.Outputs) > 0 || (m[1] == "cargo build") != (m[4] == " --locked --release") {
+			if m == nil || !step.Run || !slices.Equal(lint[2:4], m[2:4]) || m[1] == "cargo clippy" || len(step.Outputs) > 0 || (m[1] == "cargo build") != (m[4] == " --locked --release") {
 				continue
 			}
 			for _, flags := range either(strings.Contains(m[4], "--no-run"), []string{m[4], docFlags}, []string{m[4]}) { // the step that compiles the tests runs the doc tests too
@@ -60,7 +65,7 @@ func (r *stageRun) compileTogether(to string, selected []*Workspace, jobs []M) {
 				}
 			}
 		}
-		jobs[i]["together"], jobs[i]["crate"] = shared, ofOneCrate.FindStringSubmatch(ws.Build[0].Cmd)[2]
+		jobs[i]["together"], jobs[i]["crate"] = shared, lint[2]
 	}
 }
 
@@ -76,12 +81,12 @@ func sharedWith(job M, cmd string) *together {
 	return nil
 }
 
-// compiledWith is whether a command shared with others has already done this for the crate of the job.
+// compiledWith is whether a command shared with others has already compiled this for the crate of the job.
 func compiledWith(job M, verb string) bool {
 	shared, _ := job["together"].([]*together)
 	return slices.ContainsFunc(shared, func(l *together) bool {
 		_, done := l.made[str(job, "crate")]
-		return done && l.verb == verb
+		return done && l.verb == verb && l.flags != docFlags
 	})
 }
 
@@ -99,7 +104,7 @@ func (l *together) command(names []string) string {
 
 // run compiles them all for the first crate that asks, and answers for each that is done. While some have errors it asks again for the others,
 // for Cargo may not have reached them: first without the crates that have one, then without what reads those.
-func (l *together) run(cmd, cwd string, env Env, logPath string, limit float64) (code int, seconds float64, timedOut, handled bool) {
+func (l *together) run(cmd, cwd string, env Env, logPath string, limit float64, differs func() ([]string, error)) (code int, seconds float64, timedOut, handled bool) {
 	name := ofOneCrate.FindStringSubmatch(cmd)[2]
 	first := !l.ran
 	l.ran = true // also when it runs out of time: the crates after this one then run their own commands
@@ -142,6 +147,12 @@ func (l *together) run(cmd, cwd string, env Env, logPath string, limit float64) 
 			break
 		}
 		names = rest
+	}
+	if first {
+		var err error
+		if l.edited, err = differs(); err != nil {
+			clear(l.made)
+		}
 	}
 	said, done := l.made[name]
 	if !done {

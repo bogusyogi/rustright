@@ -94,9 +94,6 @@ func checkRows(doc map[string]any) map[string]map[string]any {
 // and its arguments.
 func cargoCalls(t *testing.T, b *envBox) string {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Fatal("the cargo shim is a shell script")
-	}
 	real, err := exec.LookPath("cargo")
 	if err != nil {
 		t.Fatal(err)
@@ -105,9 +102,14 @@ func cargoCalls(t *testing.T, b *envBox) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\necho \"$CARGO_TARGET_DIR|$CARGO_BUILD_BUILD_DIR|$*\" >> '" + calls + "'\necho \"$CARGO_BUILD_TARGET $1\" >> '" + calls + ".host'\nexec '" + real + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "cargo"), []byte(script), 0o755); err != nil {
+	raw, err := os.ReadFile(testStepBin)
+	if err != nil {
 		t.Fatal(err)
+	}
+	for name, text := range map[string][]byte{"cargo" + exeExt: raw, "real.txt": []byte(real)} {
+		if err := os.WriteFile(filepath.Join(dir, name), text, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b.env["PATH"] = dir + string(os.PathListSeparator) + b.env["PATH"]
 	return calls

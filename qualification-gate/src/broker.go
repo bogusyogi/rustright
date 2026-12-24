@@ -777,10 +777,18 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var code int
 			var seconds float64
 			var timedOut, handled bool
+			// The time a shared command takes is all its crates', so only the request's own limit ends it.
+			shared := func(l *together, cmd, log string) (int, float64, bool, bool) {
+				code, seconds, timedOut, done := l.run(cmd, cwd, env, log, capFor(job, &Workspace{TimeoutS: stepTimeoutS}), func() ([]string, error) { return folderDiffers(repo, tree) })
+				if done && len(l.edited) > 0 {
+					job["changed"] = l.edited
+				}
+				return code, seconds, timedOut, done
+			}
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
 			} else if l := sharedWith(job, step.Cmd); l != nil {
-				code, seconds, timedOut, handled = l.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
+				code, seconds, timedOut, handled = shared(l, step.Cmd, logPath)
 			}
 			if !handled {
 				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
@@ -797,7 +805,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			} else if len(edited) > 0 {
 				job["changed"] = edited
 			}
-			mixed := job["changed"] != nil
 			if ok && compilesTests.MatchString(step.Cmd) {
 				problem = quitTests(readText(logPath))
 				ok = problem == ""
@@ -808,11 +815,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					if l == nil {
 						return false
 					}
-					code, _, _, done := l.run(cmd, cwd, env, strings.TrimSuffix(logPath, ".log")+"-doc.log", capFor(job, ws))
+					code, _, _, done := shared(l, cmd, strings.TrimSuffix(logPath, ".log")+"-doc.log")
 					return done && code == 0
 				})
 				ok = problem == ""
 			}
+			mixed := job["changed"] != nil
 			if ok && !mixed {
 				problem = copyOutputs(target, step)
 				ok = problem == ""

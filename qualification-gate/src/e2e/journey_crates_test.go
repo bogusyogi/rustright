@@ -409,10 +409,7 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 	j.write(".gate.toml", "doc_tests = true\n[workspace."+j.ownCrate("many_gated")+"]\nfeatures = \"more\"\n")
 	all("1")
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
-	calls := ""
-	if runtime.GOOS != "windows" {
-		calls = cargoCalls(t, j.envBox)
-	}
+	calls := cargoCalls(t, j.envBox)
 	// build is one build of all of them: what each Cargo command compiled, as its verb and the crates it named, and how each crate's steps ended.
 	build := func(t *testing.T, code int) (commands []string, ended map[string]string, doc map[string]any) {
 		t.Helper()
@@ -424,9 +421,6 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 			for _, step := range steps {
 				ended[name] += fmt.Sprint(at(step, "name"), " ", at(step, "status"), "; ")
 			}
-		}
-		if calls == "" {
-			return nil, ended, doc
 		}
 		for _, line := range strings.Split(readText(t, calls), "\n") {
 			if parts := strings.SplitN(line, "|", 3); len(parts) == 3 && regexp.MustCompile(`^(build|test|clippy) `).MatchString(parts[2]) {
@@ -445,7 +439,7 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 	}
 	want := func(t *testing.T, got []string, all ...string) {
 		t.Helper()
-		if calls != "" && !slices.Equal(got, all) {
+		if !slices.Equal(got, all) {
 			t.Errorf("the compiles of one build:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(all, "\n"))
 		}
 	}
@@ -506,6 +500,24 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 			}
 		}
 	})
+	j.step("a file that changed under the one command and is back as it was leaves no crate of it a pass", func(t *testing.T) {
+		note := filepath.Join(j.repo, "notes.txt")
+		j.write("notes.txt", "as it was\n")
+		all("5")
+		// Beside the one command that builds them all the file is edited, and beside many_tool's own command it is put back.
+		edits := filepath.Join(j.tmp, "cargo-shim", "edits.txt")
+		if err := os.WriteFile(edits, []byte(note), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Remove(edits) }()
+		_, ended, _ := build(t, 5)
+		if got := readText(t, note); got != "as it was\n" {
+			t.Fatalf("the file was not put back: %s", got)
+		}
+		if top := ended["many_top"]; !strings.HasPrefix(top, "b:1 pass; build:1 changed; ") {
+			t.Errorf("many_top, compiled while a file was another: %s", top)
+		}
+	})
 	j.step("a build has rustup install the toolchain the files pin", func(t *testing.T) { // preflight only asks whether it is there
 		asked := 0
 		files, _ := filepath.Glob(filepath.Join(j.sharedDir("toolchains"), "*", "rust-toolchain.toml"))
@@ -531,7 +543,7 @@ func TestJourneyManyCratesAreCompiledTogether(t *testing.T) {
 			j.ask(0, ids...)
 			return strings.Count(readText(t, traced), `"cat-file","--batch"]`)
 		}
-		if one, six := reads("5", slices.Clone(asked[:3])...), reads("6", asked...); one == 0 || six > one {
+		if one, six := reads("6", slices.Clone(asked[:3])...), reads("7", asked...); one == 0 || six > one {
 			t.Errorf("the files of the commit were read %d times for one crate and %d times for six", one, six)
 		}
 	})
