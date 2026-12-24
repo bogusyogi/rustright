@@ -482,22 +482,23 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
-	r.lintTogether(to, selected, jobs)
+	r.compileTogether(to, selected, jobs)
 	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
 	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
 	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
 	after, first, linted := "", "", []string(nil)
-	for _, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
+	for round, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		broken := ""
 		for i, ws := range selected {
 			part := &parts[i]
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
 				continue
 			}
-			if after == "" && first != "" && othersWait() {
+			made := compiledWith(part.job, []string{"", "cargo build", "cargo test"}[round]) // it costs the line nothing more, so it keeps its result
+			if after == "" && first != "" && !made && othersWait() {
 				after = first
 			}
-			part.job["after"], part.job["deadline"] = after, deadline
+			part.job["after"], part.job["deadline"] = either(made, "", after), deadline
 			part.done, _ = part.next()
 			deadline, _ = num(part.job, "deadline") // with the time it waited in line
 			if str(part.done, "status") == "moved" {

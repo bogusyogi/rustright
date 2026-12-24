@@ -779,8 +779,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var timedOut, handled bool
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
-			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
-				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
+			} else if l := sharedWith(job, step.Cmd); l != nil {
+				code, seconds, timedOut, handled = l.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
 			}
 			if !handled {
 				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
@@ -803,7 +803,14 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok = problem == ""
 			}
 			if ok && keep {
-				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, func(cmd string) bool {
+					l := sharedWith(job, cmd)
+					if l == nil {
+						return false
+					}
+					code, _, _, done := l.run(cmd, cwd, env, strings.TrimSuffix(logPath, ".log")+"-doc.log", capFor(job, ws))
+					return done && code == 0
+				})
 				ok = problem == ""
 			}
 			if ok && !mixed {
