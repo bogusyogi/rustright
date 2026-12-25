@@ -54,46 +54,9 @@ func cmdFetch(args []string) int {
 }
 
 func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
-	ensureHome()
-	repo, err := toplevel(path)
-	if err != nil {
-		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
-	}
-	sha, err := filesAsked(repo, rev)
-	if err != nil {
-		return M{"status": "error", "error": "no such commit: " + err.Error()}, exitUsage
-	}
-	cfg, source, err := resolveConfig(repo, sha)
-	rkey, kerr := repoKey(repo)
-	if err != nil || kerr != nil {
-		return M{"status": "error", "error": fmt.Sprintf("cannot read step list: %v %v", err, kerr)}, exitFailed
-	}
-	selected, err := selectWorkspaces(cfg, want, sha)
-	if err != nil {
-		return M{"status": "error", "error": err.Error()}, exitUsage
-	}
-	changes, _ := dirty(repo)
-	reply := M{"repo": repo, "commit": sha, "steps_from": source, "uncommitted": len(changes), "status": "pass", "workspaces": []M{}}
-	if len(selected) == 0 {
-		return reply, exitOK
-	}
-	lock := &OsLock{path: p("builds", rkey, "fetch.lock")}
-	if !acquireSoon(lock) {
-		return M{"status": "error", "error": "another fetch is already running for this repository"}, exitFailed
-	}
-	defer lock.release()
-	if edited := manifestsEdited(repo, sha); edited != "" {
-		return M{"status": "error", "error": edited}, exitUsage
-	}
-	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
-		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
-	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	return forEach(repo, sha, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
-		return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline, lock)
-	})
+	return execDependency(path, rev, "fetch", want, false, timeoutS)
 }
 
-// forEach fetches or locks for one workspace after another, until the time is over. Each has a row, and those that read one lock file share its first pass.
 func forEach(repo, sha string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
 	results, code, over := []M{}, exitOK, false
 	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
@@ -371,14 +334,25 @@ func cmdLock(args []string) int {
 }
 
 func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
+	return execDependency(path, "", "lock", want, offline, timeoutS)
+}
+
+func execDependency(path, rev, lane string, want []string, offline bool, timeoutS int) (M, int) {
 	ensureHome()
 	repo, err := toplevel(path)
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
-	sha, err := diskID(repo)
+	var sha, problem string
+	if lane == "fetch" {
+		sha, err = filesAsked(repo, rev)
+		problem = "no such commit: "
+	} else {
+		sha, err = diskID(repo)
+		problem = "cannot read the files: "
+	}
 	if err != nil {
-		return M{"status": "error", "error": "cannot read the files: " + err.Error()}, exitUsage
+		return M{"status": "error", "error": problem + err.Error()}, exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)
 	rkey, kerr := repoKey(repo)
@@ -389,19 +363,33 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	if err != nil {
 		return M{"status": "error", "error": err.Error()}, exitUsage
 	}
-	reply := M{"repo": repo, "commit": sha, "steps_from": source, "offline": offline, "status": "pass", "workspaces": []M{}}
+	reply := M{"repo": repo, "commit": sha, "steps_from": source, "status": "pass", "workspaces": []M{}}
+	if lane == "fetch" {
+		changes, _ := dirty(repo)
+		reply["uncommitted"] = len(changes)
+	} else {
+		reply["offline"] = offline
+	}
 	if len(selected) == 0 {
 		return reply, exitOK
 	}
-	lock := &OsLock{path: p("builds", rkey, "lock.lock")}
+	lock := &OsLock{path: p("builds", rkey, lane+".lock")}
 	if !acquireSoon(lock) {
-		return M{"status": "error", "error": "another lock refresh is already running for this repository"}, exitFailed
+		return M{"status": "error", "error": either(lane == "fetch", "another fetch is already running for this repository", "another lock refresh is already running for this repository")}, exitFailed
 	}
 	defer lock.release()
-	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "lock",
+	if lane == "fetch" {
+		if edited := manifestsEdited(repo, sha); edited != "" {
+			return M{"status": "error", "error": edited}, exitUsage
+		}
+	}
+	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", lane,
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	return forEach(repo, sha, selected, reply, deadline, func(ws *Workspace, _ string) (M, int) {
+	return forEach(repo, sha, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
+		if lane == "fetch" {
+			return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline, lock)
+		}
 		return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline)
 	})
 }

@@ -117,6 +117,28 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 
 func (c cargoTest) selection() string { return strings.Join(c.sel, " ") }
 
+func (c cargoTest) scope() []string {
+	scope := make([]string, len(c.kinds))
+	for i, kind := range c.kinds {
+		scope[i] = kind + "/" + c.name[i]
+	}
+	slices.Sort(scope)
+	return scope
+}
+
+func (c cargoTest) key() string { return c.selection() + "\x00" + strings.Join(c.scope(), " ") }
+
+// An empty producer selects Cargo's default targets; a finite set cannot prove default coverage.
+func coversTestScope(built, want []string) bool {
+	if len(built) == 0 {
+		built = []string{"lib/", "bin/", "test/"}
+	}
+	return slices.Contains(built, "all/") || len(want) != 0 && !slices.ContainsFunc(want, func(target string) bool {
+		kind, _, _ := strings.Cut(target, "/")
+		return !slices.Contains(built, target) && !slices.Contains(built, kind+"/")
+	})
+}
+
 // wanted says whether `cargo test` with these target flags runs this executable: no flag runs every kind but benchmarks.
 func (c cargoTest) wanted(e testExe) bool {
 	if len(c.kinds) == 0 {
@@ -246,7 +268,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
-	all[c.selection()] = set
+	all[c.key()] = set
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the test executables: " + err.Error()
 	}
@@ -269,9 +291,20 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
-	set, found := all[c.selection()]
-	if !found {
-		return 0, 0, false, false
+	key, prefix := c.key(), c.selection()+"\x00"
+	set, exact := all[key]
+	if !exact {
+		best := ""
+		for k, candidate := range all {
+			scope, same := strings.CutPrefix(k, prefix)
+			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) {
+				best, set = k, candidate
+			}
+		}
+		if best == "" {
+			appendLine(logPath, "$ "+cmd+"\ngate: the build did not keep this test target scope")
+			return 101, 0, false, true
+		}
 	}
 	if i := c.missingNamedTarget(set.Exes); i >= 0 { // Cargo itself refuses a program it does not know
 		appendLine(logPath, fmt.Sprintf("$ %s\ngate: no test program %s (%s) was built, so nothing would be tested", cmd, c.name[i], c.kinds[i]))
@@ -332,7 +365,7 @@ func testExesKept(target, cmd string) bool {
 	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
-	set, found := all[c.selection()]
+	set, found := all[c.key()]
 	return found && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
 }
 
@@ -356,15 +389,7 @@ func withPath(env Env, name string, dirs ...string) Env {
 			key = k
 		}
 	}
-	list := []string{}
-	for _, d := range dirs {
-		if d != "" {
-			list = append(list, d)
-		}
-	}
-	if old := out[key]; old != "" {
-		list = append(list, old)
-	}
+	list := slices.DeleteFunc(append(slices.Clone(dirs), out[key]), func(d string) bool { return d == "" })
 	out[key] = strings.Join(list, string(os.PathListSeparator))
 	return out
 }

@@ -137,8 +137,9 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 // keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass
 // (clippy as the compiler) when the workspace asks for it. The build of a library's own tests runs its doctests with --locked since 0.6.37: a pass from before is none of that.
 func keyedCmd(cmd string, onePass bool) string {
-	_, c, keeps := noRunCommand(cmd)
-	return cmd + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
+	c, cargo := parseCargoTest(cmd)
+	keeps := cargo && c.noRun && !c.doc && !c.hasFormat
+	return cmd + either(cargo && !c.doc && (!c.noRun || keeps), "\x00retained-test-scope", "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
 }
 
 // outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's.

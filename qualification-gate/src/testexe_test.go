@@ -113,7 +113,7 @@ func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	built := testSet{Exes: []testExe{{Name: "there", Kind: "test", Exe: self}}}
-	if err := writeJSON(testExesFile(target), map[string]testSet{"--release": built}); err != nil {
+	if err := writeJSON(testExesFile(target), map[string]testSet{"--release\x00": built}); err != nil {
 		t.Fatal(err)
 	}
 	run := func(cmd string) (int, string) {
@@ -145,7 +145,7 @@ func TestTestExeOnlyTestBuildsThatMayHoldALibraryAreKeyedAnew(t *testing.T) {
 		"cargo build -p a --locked --release":                              false,
 		"cargo clippy -p a --all-targets --no-deps --locked --release":     false,
 	} {
-		if got := keyedCmd(cmd, false) != cmd; got != anew {
+		if got := strings.Contains(keyedCmd(cmd, false), "\x00doctests --locked"); got != anew {
 			t.Errorf("%q is keyed anew: %v, want %v", cmd, got, anew)
 		}
 	}
@@ -206,7 +206,7 @@ func TestAFailedStepNamesEachProgram(t *testing.T) {
 			}
 			set.Exes = append(set.Exes, testExe{Name: pkg, Kind: "test", Exe: exe, Pkg: pkg})
 		}
-		if err := writeJSON(testExesFile(target), map[string]testSet{"--release": set}); err != nil {
+		if err := writeJSON(testExesFile(target), map[string]testSet{"--release\x00test/": set}); err != nil {
 			t.Fatal(err)
 		}
 		logPath := filepath.Join(target, "log")
@@ -294,7 +294,7 @@ func TestALongLogIsNotReadWhole(t *testing.T) {
 		for _, pkg := range pkgs {
 			set.Exes = append(set.Exes, testExe{Name: pkg, Kind: "test", Exe: self, Pkg: pkg})
 		}
-		if err := writeJSON(testExesFile(target), map[string]testSet{"--release": set}); err != nil {
+		if err := writeJSON(testExesFile(target), map[string]testSet{"--release\x00test/": set}); err != nil {
 			t.Fatal(err)
 		}
 		var before, after runtime.MemStats
@@ -326,22 +326,22 @@ func TestNamedTestBuildRequiresItsRetainedProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write := func(exes ...testExe) {
+	write := func(cmd string, exes ...testExe) {
 		t.Helper()
-		if err := writeJSON(testExesFile(target), map[string]testSet{"--release": {Exes: exes}}); err != nil {
+		if err := writeJSON(testExesFile(target), map[string]testSet{cmd: {Exes: exes}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	const named = "cargo test --release --no-run --test wanted"
-	write(testExe{Name: "other", Kind: "test", Exe: program})
+	write("--release\x00test/wanted", testExe{Name: "other", Kind: "test", Exe: program})
 	if testExesKept(target, named) {
 		t.Error("a differently named retained program cannot satisfy the named build")
 	}
-	write(testExe{Name: "wanted", Kind: "test", Exe: program})
+	write("--release\x00test/wanted", testExe{Name: "wanted", Kind: "test", Exe: program})
 	if !testExesKept(target, named) {
 		t.Error("the named program exists and should permit reuse")
 	}
-	write()
+	write("--release\x00lib/")
 	if !testExesKept(target, "cargo test --release --no-run --lib") {
 		t.Error("an unnamed library selection can legitimately have no program")
 	}

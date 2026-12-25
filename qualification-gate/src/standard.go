@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -87,15 +88,6 @@ func isFixturePath(rel string) bool {
 		}
 	}
 	return false
-}
-
-func stdSorted(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // stdPlain is a TOML text with each line spelled one way: 'a' as "a", one space each side of the first =, and no comment behind it.
@@ -253,7 +245,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			broken = append(broken, line)
 		}
 	}
-	all := stdSorted(files)
+	all := slices.Sorted(maps.Keys(files))
 	committed := func(p string) bool {
 		p = strings.Trim(path.Clean(p), "/")
 		return files[p] || slices.ContainsFunc(all, func(f string) bool { return strings.HasPrefix(f, p+"/") })
@@ -318,9 +310,9 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	}
 
 	// P1, P5: one release profile in every Cargo root the workspaces compile, and no other profile.
-	for _, rel := range stdSorted(setOfKeys(manifests)) {
+	for _, rel := range slices.Sorted(maps.Keys(manifests)) {
 		tables := stdProfiles(manifests[rel])
-		for _, name := range stdSorted(setOfKeys(tables)) {
+		for _, name := range slices.Sorted(maps.Keys(tables)) {
 			var own []string
 			for _, line := range tables[name] {
 				if !stdDefaults[line] && !(name == "release" && line == stdRelease) {
@@ -452,14 +444,6 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 }
 
 var stdLockName = regexp.MustCompile(`(?m)^name = "([^"]+)"`)
-
-func setOfKeys[V any](m map[string]V) map[string]bool {
-	out := map[string]bool{}
-	for k := range m {
-		out[k] = true
-	}
-	return out
-}
 
 // stdManifest is the package a Cargo.toml in dir names, the committed manifests its paths reach, and whether a path in it leaves the commit's files.
 func stdManifest(text, dir string, files map[string]bool) (name string, leaves bool, reached []string) {

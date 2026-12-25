@@ -35,6 +35,8 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 				}
 			}
 			store("preflight", M{"schema": "rustright.preflight/1", "commit": donor.sha, "tree": donor.tree, "status": "pass", "named": []string{alpha.ID, beta.ID}})
+			donor.preflightDigest = resultDigest(donor.rkey, donor.tree, "preflight")
+			current.preflightDigest = donor.preflightDigest
 			donorBuild, donorTest := donor.buildDoc([]*Workspace{&alpha}, receipt(alpha)), donor.testDoc([]*Workspace{&alpha}, receipt(alpha))
 			store("build", donorBuild)
 			donorTest["build_digest"] = resultDigest(donor.rkey, donor.tree, "build")
