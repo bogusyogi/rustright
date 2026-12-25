@@ -2,7 +2,9 @@ package discover
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 )
 
 // Guard (row 1 and 2 of the planning repair): on a made-up repository, what a crate names and whether it has tests are
@@ -54,32 +56,44 @@ func TestCrateNamesAndTestsOfAMadeUpRepository(t *testing.T) {
 	}
 }
 
-// Benchmark guard (row 1 of the planning repair): planning 300 crates of 80 files each takes less than ten times what
-// planning 30 crates takes. Today each crate scans every file of the repository, so the time grows faster than the crates.
-func TestPlanningGrowsLessThanTheSquareOfTheCrates(t *testing.T) {
-	small := planAll(30, 80).NsPerOp()
-	large := planAll(300, 80).NsPerOp()
-	if small <= 0 || large >= 10*small {
-		t.Errorf("planning 300 crates took %d ns and 30 crates %d ns: more than ten times", large, small)
-	}
-}
-
-// planAll is the benchmark of Discover on a made-up repository of crates, each with perCrate source files.
-func planAll(crates, perCrate int) testing.BenchmarkResult {
-	files, text := map[string]bool{}, map[string]string{}
-	for i := range crates {
+// P009: planning looks through every source file, 4.3 s on RightKit (26 December 2026), because a slow pattern read all of them. It may take
+// at most thirty times what a plain look for one word in the same text takes; the pattern took several hundred times that.
+func TestPlanningReadsSourcesQuickly(t *testing.T) {
+	line := "    let value = compute(first, second).map(|x| x + 1); // a line like any other in a source file\n"
+	source := strings.Repeat(line, 200)
+	files, text, all := map[string]bool{}, map[string]string{}, []string{}
+	for i := range 300 {
 		dir := fmt.Sprintf("c%03d", i)
 		files[dir+"/Cargo.toml"], text[dir+"/Cargo.toml"] = true, fmt.Sprintf("[package]\nname = \"c%03d\"\n", i)
-		for j := range perCrate {
+		for j := range 20 {
 			name := fmt.Sprintf("%s/src/f%02d.rs", dir, j)
-			files[name], text[name] = true, "fn f() {}\n"
+			files[name], text[name] = true, source
+			all = append(all, name)
 		}
 	}
-	return testing.Benchmark(func(b *testing.B) {
-		for range b.N {
-			if _, _, _, err := Discover(files, func(rel string) string { return text[rel] }); err != nil {
-				b.Fatal(err)
+	quickest := func(run func()) time.Duration {
+		best := time.Hour
+		for range 3 {
+			began := time.Now()
+			run()
+			best = min(best, time.Since(began))
+		}
+		return best
+	}
+	plain := quickest(func() {
+		for _, name := range all {
+			if strings.Contains(text[name], "include_") {
+				t.Fatal("the made-up source has no such word")
 			}
 		}
 	})
+	planned := quickest(func() {
+		if _, _, _, err := Discover(files, func(rel string) string { return text[rel] }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("a plain look: %v, planning: %v", plain, planned)
+	if planned > 30*plain {
+		t.Errorf("planning took %v where a plain look through the same sources takes %v: more than thirty times", planned, plain)
+	}
 }
