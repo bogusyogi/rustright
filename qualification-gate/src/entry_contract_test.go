@@ -26,6 +26,7 @@ func TestStoredStageNames(t *testing.T) {
 func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 	isolateAccountCache(t) // pinned toolchains are made in the account's shared directory, not in the gate home
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n")
@@ -65,6 +66,7 @@ func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
 		t.Skip("the stand-in compilers are shell scripts")
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("a.txt", "x\n")
@@ -167,6 +169,7 @@ func TestCopyBinaryReplacesTheInstalledBytes(t *testing.T) {
 
 func TestGoWorkspaceResolvesCachedGoToolchainAndDoctorAgrees(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	realGo := realTool("go")
 	if realGo == "" {
@@ -227,6 +230,7 @@ func fmtQuote(s string) string {
 // one (Legion, 18 December: fetch passed in 0.02 s, then build found no module).
 func TestGoFetchDownloadsIntoTheModuleCacheBuildReads(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	realGo := realTool("go")
 	if realGo == "" {

@@ -10,6 +10,7 @@ import (
 // P006: a workspace whose key equals a stored pass, but whose result is missing from the target, is named as a miss with the part that differs.
 func TestP006(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("a.txt", "x\n")
@@ -68,6 +69,7 @@ func TestP006(t *testing.T) {
 // file list of the workspace cannot be read, while its build step reads tags.
 func TestP005(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("a.txt", "x\n")

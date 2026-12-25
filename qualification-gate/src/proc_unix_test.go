@@ -118,6 +118,7 @@ func TestCancellationEndsAChildInAnotherSession(t *testing.T) {
 func TestAnotherCompilerUnderTheSamePinIsAnotherKey(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("README.md", "root\n")
@@ -145,6 +146,7 @@ func TestAnotherCompilerUnderTheSamePinIsAnotherKey(t *testing.T) {
 // Second reader, 23 December 2026: a dead run whose process still answers, or whose pid is another's by now, left its step running unnamed.
 func TestALeftoverIsEndedOnlyWhenItsRunIsProvenDead(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	step := exec.Command("sleep", "60")
 	step.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

@@ -10,6 +10,7 @@ import (
 // P183 guards what works: a second preflight of one commit with an unchanged tree finds the first one's pass stored, and answers it.
 func TestP183(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	defer func() { held = nil }()
 	r := newRepo(t)
@@ -41,6 +42,7 @@ func TestP183(t *testing.T) {
 // The second start names a workspace the stored pass does not cover, so the pass is not taken.
 func TestStoredPreflightSaysWhyNotTaken(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	defer func() { held = nil }()
 	r := newRepo(t)

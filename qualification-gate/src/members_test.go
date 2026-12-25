@@ -45,6 +45,7 @@ func TestMembersAreReadFromTheCommitsManifests(t *testing.T) {
 func TestMembersReassignWipesOnceInTheRegistry(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	unit := func(name, hash string) string {
 		dir := filepath.Join(buildDir(), "release", "build", name, hash)

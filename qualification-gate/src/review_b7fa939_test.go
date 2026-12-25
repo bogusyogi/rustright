@@ -14,6 +14,7 @@ import (
 // name and nothing else; and "ci" has two keys.
 func TestTheCIRefIsABranchNameAndCIHasNoOtherKey(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	named := func(ci string) (string, error) {

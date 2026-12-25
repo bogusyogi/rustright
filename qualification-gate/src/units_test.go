@@ -251,6 +251,7 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 	r := newRepo(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	cfg := &Config{}
 	for i := 0; i < 200; i++ {
 		dir := "d" + string(rune('a'+i%20))
@@ -287,6 +288,7 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 // scope, or a second row, is refused.
 func TestTheStandardCheckIsARowOfEveryStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	resolve := func(body string) (*Config, string, error) {
@@ -318,6 +320,7 @@ func TestTheStandardCheckIsARowOfEveryStepList(t *testing.T) {
 // gate.json is retired: a commit that holds one is refused, with or without a .gate.toml beside it.
 func TestACommittedGateJSONIsRefused(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("gate.json", `{"checks": [`+standardCheck+`, {"id": "a", "cmd": "true"}]}`)
@@ -338,6 +341,7 @@ func TestACommittedGateJSONIsRefused(t *testing.T) {
 // The workflow `--to ci` starts is the one the commit's .gate.toml names, and only a plain file name is taken.
 func TestTheCIWorkflowIsNamedByTheCommitsStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	named := func(ci string) (string, string, error) {
@@ -593,6 +597,7 @@ func TestAStoredOutputThatLostItsModeIsNotReused(t *testing.T) {
 		t.Skip("no executable bit on Windows")
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	target := t.TempDir()
 	_ = os.WriteFile(filepath.Join(target, "app"), []byte("binary"), 0o755)
 	step := planStep{Key: "0123456789abcdef", Outputs: []string{"app"}}
@@ -612,6 +617,7 @@ func TestLinksInAStoredOutputStayLinks(t *testing.T) {
 		t.Skip("links need privileges on Windows")
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	target := t.TempDir()
 	fw := filepath.Join(target, "App.framework")
 	_ = os.MkdirAll(filepath.Join(fw, "Versions", "A"), 0o755)
@@ -797,6 +803,7 @@ func TestAPackagesLintIsAskedOnlyOfAWorkspaceThatReadsIt(t *testing.T) {
 func TestACrateIsAskedOnlyTheLintsOfThePackagesItReads(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	r := newRepo(t)
 	for _, name := range []string{"package.json", "packages/ui/package.json", "packages/alone/package.json", "crates/logs/src/lib.rs", "src-tauri/src/main.rs"} {
 		r.write(name, "{}\n")
@@ -883,6 +890,7 @@ func TestACompileOfTestsWaitsNoLongerThanItsLimit(t *testing.T) {
 // `gate ci` and a build of one Go workspace share its outputs folder; two workspaces do not.
 func TestAGoWorkspaceIsBuiltByOneRunAtATime(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	a, b := &Workspace{ID: "a", Kind: "go"}, &Workspace{ID: "b", Kind: "go"}
 	r := &stageRun{rkey: "k"}
 	free, err := r.lockBuilds([]*Workspace{a}, true)
