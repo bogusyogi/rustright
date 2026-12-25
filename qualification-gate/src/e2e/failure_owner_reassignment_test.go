@@ -6,8 +6,8 @@ import (
 )
 
 func TestFailureListRefusesUnreviewedGateOwnerReassignment(t *testing.T) {
-	rows, ids, names := readFailureList(t), readRequiredFailureIDs(t), gateTestNames(t)
-	if problems := failureListProblems(rows, ids, names); len(problems) != 0 {
+	rows, bindings, names := readFailureList(t), readRequiredFailureBindings(t), gateTestNames(t)
+	if problems := failureListProblems(rows, bindings, names); len(problems) != 0 {
 		t.Fatalf("unchanged catalogue rejected: %v", problems)
 	}
 
@@ -26,7 +26,7 @@ func TestFailureListRefusesUnreviewedGateOwnerReassignment(t *testing.T) {
 		mutated := append([][]string(nil), rows...)
 		mutated[i+1] = append([]string(nil), row...)
 		mutated[i+1][1], mutated[i+1][5] = "release", witness
-		for _, problem := range failureListProblems(mutated, ids, names) {
+		for _, problem := range failureListProblems(mutated, bindings, names) {
 			if strings.Contains(problem, id) {
 				return
 			}
