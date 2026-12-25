@@ -293,6 +293,27 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 		if !in("a-compile-end", "a-test") || !in("b-compile-end", "b-test-start") || !in("b-test-end", "c-build") {
 			t.Errorf("a part was tested before it was compiled, or a build that runs alone did not: %v", ran)
 		}
+		// The tests of b took 2 s, so they are compiled first from then on. A build whose tests are all stored has no time to say.
+		log, all := filepath.Join(j.home, "logs", "builds.jsonl"), slices.Sorted(slices.Values(ran))
+		again := func(src, first, then string) {
+			t.Helper()
+			j.write("src.txt", src)
+			_ = os.WriteFile(j.ledger, nil, 0o644)
+			said := j.say(0, "build", "--workspace", "a", "--workspace", "b", "--workspace", "c")
+			if ran = strings.Split(j.noted(), ","); !in(first+"-compile-start", then+"-compile-start") || !slices.Equal(slices.Sorted(slices.Values(ran)), all) {
+				t.Errorf("%s: want %s compiled before %s and the same steps as at first: %v", src, first, then, ran)
+			}
+			if x, y, z := strings.Index(said, "workspace a: pass"), strings.Index(said, "workspace b: pass"), strings.Index(said, "workspace c: pass"); x < 0 || x > y || y > z {
+				t.Errorf("%s: the parts are not answered for in their order:\n%s", src, said)
+			}
+		}
+		again("with a time on record", "b", "a")
+		j.say(0, "build", "--workspace", "a", "--workspace", "b", "--workspace", "c")
+		again("after a build that ran no test", "b", "a")
+		if err := os.WriteFile(log, []byte("no record\n{\"repo\":"+strconv.Quote(j.repo)+`,"status":"pass","test_seconds":7}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		again("with a record that cannot be read", "a", "b")
 	})
 
 	j.step("no command waits for somebody to type", func(t *testing.T) {
