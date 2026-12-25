@@ -135,6 +135,94 @@ class P235(unittest.TestCase):
         self.assertIn("const assets = [...new Set([...config.directRelease.assets.map((a) => a.name), ...MANIFESTS])]", text)
 
 
+class P136(unittest.TestCase):
+    # Guards for Gate's own workflows: they pass today and go red when their part is taken out (26 December 2026).
+    CONSOLIDATED = ".github/workflows/consolidated-gate-qualification.yml"
+    RELEASE = ".github/workflows/release.yml"
+
+    def test_the_script_tests_are_a_step_of_the_small_job(self):
+        text = read(self.CONSOLIDATED)
+        self.assertIn("      - name: The tests of the scripts\n", text)
+        self.assertIn("python3 -m unittest discover -s .github/scripts -p '*_test.py'", text)
+
+    def test_the_qualification_has_one_dispatch_trigger_with_its_three_inputs(self):
+        text = read(self.CONSOLIDATED)
+        self.assertEqual(text.count("\non:\n"), 1)
+        self.assertEqual(text.count("\n  workflow_dispatch:\n"), 1)
+        for name in ("expected_sha", "expected_tree", "request_id"):
+            self.assertIn(f"\n      {name}:\n", text)
+        for other in ("push", "pull_request", "schedule"):
+            self.assertNotIn(f"\n  {other}:", text)
+
+    def test_every_action_is_pinned_to_a_full_commit(self):
+        for path in (self.CONSOLIDATED, self.RELEASE):
+            for line in read(path).splitlines():
+                if line.strip().startswith("- uses:") or line.strip().startswith("uses:"):
+                    self.assertRegex(line, r"@[0-9a-f]{40}\b", path)
+
+    def test_each_job_needs_what_it_reads(self):
+        release = read(self.RELEASE)
+        self.assertIn("  build-natives:\n    needs: [require-qualification]\n", release)
+        self.assertIn("  sign-macos:\n    needs: [build-natives]\n", release)
+        self.assertIn("  finalize-and-publish:\n    needs: [build-natives, sign-macos]\n", release)
+        qualification = read(self.CONSOLIDATED)
+        self.assertIn("    needs: plan\n", qualification)
+        self.assertIn("    needs: [plan, test]\n", qualification)
+
+    def test_each_job_holds_only_the_permissions_it_needs(self):
+        release = read(self.RELEASE)
+        self.assertIn("permissions:\n  contents: read\n", release)
+        self.assertIn("    permissions:\n      contents: write\n      id-token: write\n", release)
+        self.assertIn("    permissions:\n      contents: read\n      actions: read\n", release)
+        qualification = read(self.CONSOLIDATED)
+        self.assertIn("permissions:\n  contents: read\n", qualification)
+        self.assertNotIn("contents: write", qualification)
+        self.assertNotIn("id-token", qualification)
+
+
+class P234(unittest.TestCase):
+    def test_an_existing_release_is_resumed_and_never_overwritten(self):
+        # A release an earlier run made is resumed: its files are kept, the missing ones uploaded, and no upload overwrites (26 December 2026).
+        text = read("tools/release-local.mjs")
+        self.assertNotIn("already exists", text)
+        self.assertIn('"release", "upload", tag', text)
+        self.assertIn("nothing is overwritten", text)
+        self.assertNotIn("--clobber", text)
+
+
+class P236(unittest.TestCase):
+    def test_the_dell_picks_node_by_version_number_and_says_a_missing_nvm_folder(self):
+        # Text check: PowerShell is not on the machine that runs this, so the sort itself is run on the Dell (26 December 2026).
+        text = read("tools/release-dell.ps1")
+        self.assertNotIn("Sort-Object Name -Descending", text)
+        self.assertIn("Sort-Object { [version]($_.Name.Substring(1)) } -Descending", text)
+        self.assertIn("no nvm folder at", text)
+
+
+class P094(unittest.TestCase):
+    def test_the_race_step_judges_a_json_stream_with_the_qualification_verdict(self):
+        text = read(".github/workflows/consolidated-gate-qualification.yml")
+        self.assertIn("go test -race -count=1 -json", text)
+        self.assertIn("qualify.py verdict", text)
+
+    def test_a_skip_is_red_and_only_a_passing_run_is_green(self):
+        qualify = os.path.join(ROOT, ".github", "scripts", "qualify.py")
+        with tempfile.TemporaryDirectory() as folder:
+            skipped = os.path.join(folder, "skipped.json")
+            with open(skipped, "w", encoding="utf-8") as handle:
+                handle.write('{"Action": "pass", "Test": "TestB"}\n{"Action": "skip", "Test": "TestA"}\n')
+            green = os.path.join(folder, "green.json")
+            with open(green, "w", encoding="utf-8") as handle:
+                handle.write('{"Action": "pass", "Test": "TestB"}\n')
+            red = subprocess.run([sys.executable, qualify, "verdict", skipped, "0"], text=True, capture_output=True, timeout=60)
+            self.assertEqual(red.returncode, 1, red.stderr)
+            self.assertIn("skipped: TestA", red.stderr)
+            failed_exit = subprocess.run([sys.executable, qualify, "verdict", green, "1"], text=True, capture_output=True, timeout=60)
+            self.assertEqual(failed_exit.returncode, 1, failed_exit.stderr)
+            ok = subprocess.run([sys.executable, qualify, "verdict", green, "0"], text=True, capture_output=True, timeout=60)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+
 class P098(unittest.TestCase):
     def test_ci_installs_the_version_the_config_names(self):
         # Both release jobs read one pin from right-release.config.mjs, and no version is written into the workflow (26 December 2026).

@@ -12,7 +12,11 @@ param(
   [string]$ReleaseDir = 'D:\Claude\rightkit\packages\release'
 )
 $ErrorActionPreference = 'Stop'
-$nvm = Get-ChildItem "$env:LOCALAPPDATA\nvm" -Directory | Where-Object { $_.Name -like 'v*' } | Sort-Object Name -Descending | Select-Object -First 1
+$nvmRoot = "$env:LOCALAPPDATA\nvm"
+if (-not (Test-Path -LiteralPath $nvmRoot)) { throw "no nvm folder at $nvmRoot: install Node with nvm for Windows, then run this again" }
+# Versions are sorted as numbers: as text, v9 would beat v22 (P236, 26 December 2026).
+$nvm = Get-ChildItem -LiteralPath $nvmRoot -Directory | Where-Object { $_.Name -match '^v\d+\.\d+\.\d+$' } | Sort-Object { [version]($_.Name.Substring(1)) } -Descending | Select-Object -First 1
+if (-not $nvm) { throw "no Node version folder under $nvmRoot" }
 $env:Path = $nvm.FullName + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 
 function Run([string]$what, [scriptblock]$command) {

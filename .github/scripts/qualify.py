@@ -257,10 +257,25 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("plan").add_argument("--root", default=".")
     commands.add_parser("run").add_argument("--root", default=".")
+    check = commands.add_parser("verdict", help="judge a saved go test -json stream, given go test's exit code (P094, 26 December 2026)")
+    check.add_argument("file")
+    check.add_argument("code", type=int)
     args = parser.parse_args(argv)
     try:
         if args.command == "plan":
             plan(args.root, os.environ.get("GITHUB_REF", ""))
+            return 0
+        if args.command == "verdict":
+            events, problems = [], []
+            with open(args.file, encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    seen, wrong = read_events(line)
+                    events += seen
+                    problems += wrong
+            problems += verdict(events, args.code, [], "linux")  # the race run is Linux only
+            if problems:
+                raise Refused("the run is red: " + "; ".join(problems))
+            print("qualify: the run passed")
             return 0
         return run(args.root, os.environ.get("ENTRY", ""))
     except Refused as error:
