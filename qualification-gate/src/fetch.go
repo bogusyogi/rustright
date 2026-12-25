@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -280,6 +281,21 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	return "", either(silent, goSilent, fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got))
 }
 
+// goReplaceTarget is the local folder a go.mod replace names: "=> ./x" or "=> ../x" or "=> /x".
+var goReplaceTarget = regexp.MustCompile(`=>\s*("?)([./][^\s"]*)`)
+
+// goReplaceOutside names the first replace in the workspace's go.mod whose folder lies outside the commit, or "" when none does.
+func goReplaceOutside(repo, sha, dir string) string {
+	text, _ := readCommitFile(repo, sha, path.Join(dir, "go.mod"))
+	for _, m := range goReplaceTarget.FindAllStringSubmatch(text, -1) {
+		target := path.Clean(path.Join(dir, m[2]))
+		if target == ".." || strings.HasPrefix(target, "../") || path.IsAbs(target) {
+			return "replace " + m[2] + " in go.mod points outside the commit; the fetch does not read files the commit does not hold"
+		}
+	}
+	return ""
+}
+
 func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64) (M, int) {
 	kind := either(ws.Kind != "", ws.Kind, "cargo")
 	lockAt := ""
@@ -319,6 +335,9 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 		cwd = filepath.Join(repo, filepath.FromSlash(ws.Dir))
 		if !isFile(filepath.Join(cwd, "go.mod")) {
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "no go.mod found for workspace " + ws.ID}, exitFailed
+		}
+		if why := goReplaceOutside(repo, sha, ws.Dir); why != "" { // P078: no file outside the commit is read for a replace
+			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": why}, exitFailed
 		}
 		env = env.with("GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod")) // the cache build reads with GOPROXY=off
 		for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPROXY", "GOSUMDB", "GONOSUMDB", "GOPRIVATE"} {
