@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // The members are read from the commit's manifests as text, below the workspace's folder, and a name two manifests
@@ -67,4 +68,24 @@ func TestMembersReassignWipesOnceInTheRegistry(t *testing.T) {
 	if got, _ := readJSON(membersFile())["app"].(map[string]any); got["repo_key"] != "key-two" || got["rel_dir"] != "." {
 		t.Fatalf("the registry: %v", readJSON(membersFile()))
 	}
+}
+
+// A part tested beside the compiles of others loses none of its time to what those wait in line (the review of 0.6.37): its deadline was set
+// before they waited. What it waited itself is in its deadline already.
+func TestTimeInLineOfOtherPartsIsNotATestsTime(t *testing.T) {
+	ws, before := &Workspace{TimeoutS: 3600}, inLine.Load()
+	defer func() { inLine.Store(before); inLineSince.Store(0) }()
+	job := M{"deadline": now() + 10, "in_line": inLineS()}
+	near := func(what string, want float64) {
+		if got := capFor(job, ws); got < want-2 || got > want+2 {
+			t.Errorf("%s: %.0f s are left, not %.0f", what, got, want)
+		}
+	}
+	near("nobody waited", 10)
+	inLine.Add(int64(100 * time.Second))
+	near("another part waited 100 s", 110)
+	inLineSince.Store(time.Now().Add(-50 * time.Second).UnixNano())
+	near("and one waits since 50 s", 160)
+	delete(job, "in_line")
+	near("a part that is compiled goes by its deadline alone", 10)
 }

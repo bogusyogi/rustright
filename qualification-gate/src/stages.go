@@ -522,6 +522,13 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			}
 		})
 	}
+	compiled := []int(nil) // with only tests left, and not yet handed to a tester
+	start := func() {
+		for _, i := range compiled {
+			tests <- i
+		}
+		compiled = nil
+	}
 	noMore := sync.OnceFunc(func() { close(tests) })
 	defer testers.Wait() // before the parts are stopped
 	defer noMore()
@@ -558,8 +565,11 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 				first = broken
 			}
 			if turn == 2 && part.done == nil && r.cfg.Parallel && to == "build" {
-				ran[i] = make(chan struct{})
-				tests <- i
+				ran[i], part.job["in_line"] = make(chan struct{}), inLineS()
+				compiled = append(compiled, i)
+				if held == nil || held.compiled { // until this run has compiled something it leaves the folder while it waits, and may start anew
+					start()
+				}
 			}
 		}
 		if linting && !onGitHub() {
@@ -574,6 +584,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			"went on after "+first+" failed: no other build waited for the compile lane, and these are the errors of every part"))
 	}
 	leaveLane()
+	start()
 	noMore()
 	for range min(either(budget > 1, budget-1, 1), len(tests)) {
 		tester()
@@ -586,9 +597,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			testers.Wait()
 			part.job["after"], part.job["deadline"] = after, deadline
 			finish(part)
+			deadline, _ = num(part.job, "deadline")
 		}
 		leaveLane()
-		deadline, _ = num(part.job, "deadline")
 		result := part.done
 		if str(result, "status") == "moved" {
 			r.waited = deadline - began - stepTimeoutS
@@ -684,10 +695,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 
 // soFar is how long the running build has worked and how long it has waited, for the flags.
 func (r *stageRun) soFar() M {
-	waited := r.waited + float64(inLine.Load()-r.inLineBefore)/1e9
-	if since := inLineSince.Load(); since != 0 {
-		waited += time.Since(time.Unix(0, since)).Seconds()
-	}
+	waited := r.waited + inLineS() - float64(r.inLineBefore)/1e9
 	return M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "worked_seconds": now() - r.began - waited, "in_line_seconds": waited}
 }
 
@@ -731,6 +739,15 @@ func flagsOf(row M) (flags []string) {
 
 // inLine is how long this run has waited for the compile lane, and inLineSince when its present wait began (0: it does not wait).
 var inLine, inLineSince atomic.Int64
+
+// inLineS is that wait in seconds, the present one with it.
+func inLineS() float64 {
+	waited := float64(inLine.Load()) / 1e9
+	if since := inLineSince.Load(); since != 0 {
+		waited += time.Since(time.Unix(0, since)).Seconds()
+	}
+	return waited
+}
 
 // tellFlags tells each limit once, the moment the running build passes it and not when it ends. Call what it returns at the end.
 func tellFlags(every time.Duration, row func() M, tell func(string)) func() {
