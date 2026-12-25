@@ -52,17 +52,15 @@ func (b *blobReader) start() {
 		return
 	}
 	stdout, err := c.StdoutPipe()
+	if err == nil {
+		err = c.Start()
+	}
 	if b.err = err; err != nil {
 		_ = b.in.Close()
 		b.in = nil
 		return
 	}
-	if b.err = c.Start(); b.err == nil {
-		b.cmd, b.out = c, bufio.NewReader(stdout)
-	} else {
-		_ = b.in.Close()
-		b.in = nil
-	}
+	b.cmd, b.out = c, bufio.NewReader(stdout)
 }
 
 func (b *blobReader) read(rel string) string {

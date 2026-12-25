@@ -149,18 +149,10 @@ func parseArgs(args []string, valueFlags, boolFlags []string) (*parsed, error) {
 }
 
 func objs(v any) []M {
-	var out []M
-	switch list := v.(type) {
-	case []M:
+	if list, ok := v.([]M); ok {
 		return list
-	case []any:
-		for _, item := range list {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
 	}
-	return out
+	return jsonItems[M](v)
 }
 
 func short(v any) string {
@@ -459,10 +451,18 @@ func cmdStored(args []string) int {
 		passed = classAPassed(repo, sha, cfg, strs(doc["named"]), false)
 	}
 	classA := either(passed, "pass", "none")
+	stage := func(name string) (M, string) {
+		var receipt M
+		raw := readJSONInto(resultFile(rkey, tree, name), &receipt)
+		if raw == nil {
+			return nil, resultDigest(rkey, tree, name) // a malformed existing record must not fall back to the verdict cache
+		}
+		return receipt, sha256Hex(raw)
+	}
+	build, buildDigest := stage("build")
+	tests, testDigest := stage("test")
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
-		"build_digest": resultDigest(rkey, tree, "build"), "test_digest": resultDigest(rkey, tree, "test"), "tests_status": "not-required"},
-		either(classA == "pass", exitOK, exitFailed)
-	build := readJSON(resultFile(rkey, tree, "build"))
+		"build_digest": buildDigest, "test_digest": testDigest, "tests_status": "not-required"}, either(classA == "pass", exitOK, exitFailed)
 	out["build_status"] = storedBuildStatus(build, tree, "")
 	if to != "check" && build != nil && (out["preflight_digest"] != build["preflight_digest"] || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
 		var admitted M
@@ -477,6 +477,14 @@ func cmdStored(args []string) int {
 		code = exitFailed // its build is its lints, and leaves no build.json
 	}
 	spaces, required, legacy := M{}, map[string]bool{}, "pass"
+	verdict := map[string]string{} // an outputless test can still be attested by the exact, linked Stage 3 record
+	if str(build, "commit") == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+		for _, row := range objs(tests["outcomes"]) {
+			if str(row, "status") == "pass" {
+				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
+			}
+		}
+	}
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
 			continue
@@ -493,7 +501,11 @@ func cmdStored(args []string) int {
 		}
 		for _, step := range steps {
 			if step.Class == "test" {
-				required[ws.ID+"\x00"+step.Name] = true
+				id := ws.ID + "\x00" + step.Name
+				required[id] = true
+				if len(step.Outputs) == 0 && step.Key != "" && verdict[id] == step.Key {
+					continue
+				}
 				if !step.Hit && legacy == "pass" {
 					legacy = "missing" // no stage record to read: a test the cache does not hold as passed has no outcome
 				}
@@ -516,7 +528,7 @@ func cmdStored(args []string) int {
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			out["tests_status"] = testsStatus(rkey, tree, required)
+			out["tests_status"] = linkedTestsStatus(tests, tree, buildDigest, required)
 			code = either(out["tests_status"] != "pass", exitUsage, code)
 		} else { // no record: the cache's word on each test, and the exit codes this verb always had
 			out["tests_status"] = legacy
@@ -543,11 +555,10 @@ func storedBuildStatus(doc M, tree, workspace string) string {
 	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
-// testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
+// linkedTestsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
 // build.json beside it. A test that failed, is pending or cancelled, or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
-func testsStatus(rkey, tree string, required map[string]bool) string {
-	doc := readJSON(resultFile(rkey, tree, "test"))
-	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != resultDigest(rkey, tree, "build") {
+func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]bool) string {
+	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != buildDigest {
 		return "missing"
 	}
 	status := "pass"

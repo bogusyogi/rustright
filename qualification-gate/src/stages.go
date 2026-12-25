@@ -927,7 +927,7 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 				log = str(step, "log")
 			}
 			pass += either(status == "pass", 1, 0)
-			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": log})
+			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": log, "key": str(ran[name], "key")})
 		}
 	}
 	return M{"schema": "rustright.test/1", "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
