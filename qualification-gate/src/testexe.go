@@ -209,7 +209,8 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 			name, version := packageOf(m.PackageID, m.ManifestPath)
 			kind := "test"
 			if len(m.Target.Kind) > 0 {
-				kind = either(strings.Contains(strings.Join(m.Target.Kind, " "), "lib"), "lib", m.Target.Kind[0])
+				kinds := strings.Join(m.Target.Kind, " ") // to Cargo a proc-macro is a library too
+				kind = either(strings.Contains(kinds, "lib") || strings.Contains(kinds, "proc-macro"), "lib", m.Target.Kind[0])
 			}
 			lib = lib || m.Target.Doctest
 			exes = append(exes, testExe{Name: m.Target.Name, Kind: kind, Exe: m.Executable, Dir: filepath.ToSlash(dir), Pkg: name, Version: version})

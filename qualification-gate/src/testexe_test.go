@@ -317,3 +317,24 @@ func TestALongLogIsNotReadWhole(t *testing.T) {
 		t.Errorf("the end of the log: %d bytes were used\n%s", used, tail)
 	}
 }
+
+// To Cargo a proc-macro crate is a library: `--lib` tests it. Gate built its tests and left them out: no program ran, and that passed (audits of 26 December 2026).
+func TestAMacroCratesTestsAreALibrarys(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	all, _ := parseCargoTest("cargo test -p m --release --lib --bins --tests")
+	for kind, want := range map[string]string{`"proc-macro"`: "lib", `"lib"`: "lib", `"cdylib","rlib"`: "lib", `"bin"`: "bin", `"test"`: "test", `"bench"`: "bench", `"example"`: "example"} {
+		log := filepath.Join(dir, "b.log")
+		line := `{"reason":"compiler-artifact","package_id":"path+file:///w/m#0.1.0","manifest_path":"` + dir + `/m/Cargo.toml","executable":"` + dir + `/t/m-1","target":{"name":"m","kind":[` + kind + `]},"profile":{"test":true}}`
+		if err := os.WriteFile(log, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		exes, _, err := readNoRunLog(log, dir)
+		if err != nil || len(exes) != 1 || exes[0].Kind != want {
+			t.Errorf("%s: %v %v, want %s", kind, exes, err, want)
+			continue
+		}
+		if ran := all.wanted(exes[0]); ran != (want == "lib" || want == "bin" || want == "test") {
+			t.Errorf("%s: the derived test step runs it: %v", kind, ran)
+		}
+	}
+}
