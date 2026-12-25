@@ -1,12 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTestExeOnlyAPlainCargoTestIsRead(t *testing.T) {
@@ -144,5 +147,129 @@ func TestTestExeOnlyTestBuildsThatMayHoldALibraryAreKeyedAnew(t *testing.T) {
 		if got := keyedCmd(cmd, false) != cmd; got != anew {
 			t.Errorf("%q is keyed anew: %v, want %v", cmd, got, anew)
 		}
+	}
+}
+
+// TestAProgramOfAStep is no test: TestAFailedStepNamesEachProgram starts this program again, and it does what the package it is told to be of does.
+func TestAProgramOfAStep(t *testing.T) {
+	switch os.Getenv("CARGO_PKG_NAME") {
+	case "fails":
+		fmt.Println("thread main panicked: the shop is shut")
+		os.Exit(7)
+	case "fails-loudly":
+		for i := range 200 {
+			fmt.Println("noise", i, strings.Repeat("x", 100))
+		}
+		fmt.Println("the last word of the loud one")
+		os.Exit(9)
+	case "silent":
+		os.Exit(3)
+	case "passes":
+		for i := range 60 {
+			fmt.Println("test number", i, "... ok")
+		}
+		os.Exit(0)
+	case "windows-status":
+		status := uint32(0xC0000139)
+		os.Exit(int(status))
+	case "killed":
+		self, _ := os.FindProcess(os.Getpid())
+		_ = self.Kill()
+		time.Sleep(time.Minute)
+	case "hangs":
+		fmt.Println("waiting for a lock")
+		time.Sleep(time.Minute)
+	}
+}
+
+// A test program that failed was hidden by the output of a later one that passed, and its exit code was kept nowhere (RightKit's hosted Windows, 25 December 2026).
+func TestAFailedStepNamesEachProgram(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	step := func(flags string, limit float64, pkgs ...string) (code int, timedOut bool, tail, log string) {
+		t.Helper()
+		target := t.TempDir()
+		var set testSet
+		for _, pkg := range pkgs { // each has a path of its own, as Cargo's have
+			exe := filepath.Join(folder, pkg+exeSuffix)
+			if !isFile(exe) {
+				if err := copyFile(self, exe); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(exe, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set.Exes = append(set.Exes, testExe{Name: pkg, Kind: "test", Exe: exe, Pkg: pkg})
+		}
+		if err := writeJSON(testExesFile(target), map[string]testSet{"--release": set}); err != nil {
+			t.Fatal(err)
+		}
+		logPath := filepath.Join(target, "log")
+		code, _, timedOut, handled := runTestExes("cargo test --release "+flags+"--tests -- -test.run=TestAProgramOfAStep", target, target, Env{}, logPath, limit)
+		if !handled {
+			t.Fatal("the step was not read")
+		}
+		return code, timedOut, logTail(logPath), readText(logPath)
+	}
+	status := func(code uint32) string {
+		return either(runtime.GOOS == "windows", fmt.Sprintf("exit status 0x%08X", code), fmt.Sprintf("exit status %d", code))
+	}
+	named := func(pkg, how string) string {
+		return "gate: FAILED " + filepath.Join(folder, pkg+exeSuffix) + ": " + how
+	}
+	has := func(what, text string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q:\n%s", what, want, text)
+			}
+		}
+	}
+
+	code, timedOut, tail, _ := step("--no-fail-fast ", 60, "fails", "passes")
+	if code != 101 || timedOut {
+		t.Errorf("a failure and then a pass: exit %d, timed out %v", code, timedOut)
+	}
+	has("a failure before a program that passes with 60 lines", tail, named("fails", status(7)), "the shop is shut")
+
+	code, _, tail, _ = step("--no-fail-fast ", 60, "fails", "passes", "fails-loudly", "silent", "passes")
+	if _, report, _ := strings.Cut(tail, "gate: FAILED "); code != 101 || strings.Contains(report, "... ok") || strings.Contains(report, "noise 100 ") {
+		t.Errorf("three failures: exit %d\n%s", code, tail)
+	}
+	has("three failures", tail, named("fails", status(7)), "the shop is shut", named("fails-loudly", status(9)), "the last word of the loud one", named("silent", status(3)))
+
+	code, _, tail, log := step("", 60, "fails", "passes")
+	if code != 101 || strings.Contains(log, "... ok") {
+		t.Errorf("without --no-fail-fast the step ends at the first failure: exit %d\n%s", code, log)
+	}
+	has("a step that ends at its first failure", tail, named("fails", status(7)))
+
+	code, timedOut, tail, log = step("--no-fail-fast ", 3, "fails", "hangs", "passes")
+	if code != 124 || !timedOut || strings.Contains(log, "... ok") {
+		t.Errorf("a program over the time: exit %d, timed out %v\n%s", code, timedOut, log)
+	}
+	has("a failure and then a program over the time", tail, named("fails", status(7)), "the shop is shut", named("hangs", "timed out"), "waiting for a lock")
+	if strings.Contains(tail, named("hangs", "exit")) {
+		t.Errorf("a program that was stopped is told as one that ended:\n%s", tail)
+	}
+
+	if code, _, _, log = step("--no-fail-fast ", 60, "passes"); code != 0 || strings.Contains(log, "FAILED") {
+		t.Errorf("a step that passes: exit %d\n%s", code, log)
+	}
+	if runtime.GOOS == "windows" {
+		_, _, tail, _ = step("--no-fail-fast ", 60, "windows-status", "passes")
+		has("a program Windows could not load", tail, named("windows-status", "exit status 0xC0000139"))
+	} else {
+		_, _, tail, _ = step("--no-fail-fast ", 60, "killed", "passes")
+		has("a program that was killed", tail, named("killed", "signal: killed"))
+	}
+	many := slices.Repeat([]string{"fails"}, 27)
+	_, _, tail, _ = step("--no-fail-fast ", 60, append(many, "passes")...)
+	if n := strings.Count(tail, "gate: FAILED "); n != 27 {
+		t.Errorf("27 failed and the report names %d:\n%s", n, tail)
 	}
 }

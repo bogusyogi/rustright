@@ -222,13 +222,6 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	return exes, lib, os.WriteFile(logPath, []byte(out.String()), 0o644)
 }
 
-func appendLog(path, text string) {
-	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		fmt.Fprintln(f, text)
-		f.Close()
-	}
-}
-
 // keepTestExes is what the build step does once Cargo has built the tests: keep the executables, and run the
 // library's doctests while the compile lane is still held. It returns why the step must fail, or "".
 func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
@@ -273,25 +266,24 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	}
 	for i, name := range c.name { // Cargo itself refuses a program it does not know; here nothing ran, and that passed
 		if name != "" && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return e.Kind == c.kinds[i] && e.Name == name }) {
-			appendLog(logPath, fmt.Sprintf("$ %s\ngate: no test program %s (%s) was built, so nothing would be tested", cmd, name, c.kinds[i]))
+			appendLine(logPath, fmt.Sprintf("$ %s\ngate: no test program %s (%s) was built, so nothing would be tested", cmd, name, c.kinds[i]))
 			return 101, 0, false, true
 		}
 	}
 	started := time.Now()
-	var run []testExe
-	for _, e := range set.Exes {
-		if (!c.doc || len(c.kinds) > 0) && c.wanted(e) {
-			run = append(run, e)
+	run := slices.DeleteFunc(set.Exes, func(e testExe) bool { return c.doc && len(c.kinds) == 0 || !c.wanted(e) })
+	var failed [][2]string // each program that failed, with how it ended and what it said last
+	defer func() {
+		for _, f := range failed { // at the log's end, where a later program that passed hid them (RightKit, 25 December 2026), and together no more than logTail shows
+			said := strings.Join(lastN(splitLines(f[1]), max(0, 28/len(failed)-1)), "\n")
+			appendLine(logPath, strings.TrimSpace(f[0]+"\n"+said[max(0, len(said)-max(0, 7500/len(failed)-300)):]))
 		}
-	}
-	appendLog(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build; the doctests ran in the build stage", cmd, len(run)))
+	}()
+	appendLine(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build; the doctests ran in the build stage", cmd, len(run)))
 	for _, e := range run {
-		dir := filepath.Join(cwd, filepath.FromSlash(e.Dir))
-		if filepath.IsAbs(e.Dir) {
-			dir = e.Dir
-		}
+		dir := either(filepath.IsAbs(e.Dir), e.Dir, filepath.Join(cwd, filepath.FromSlash(e.Dir)))
 		if !isFile(e.Exe) {
-			appendLog(logPath, "gate: the test executable "+e.Exe+" is not there: ask for the build again")
+			appendLine(logPath, "gate: the test executable "+e.Exe+" is not there: ask for the build again")
 			return 127, time.Since(started).Seconds(), false, true
 		}
 		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
@@ -300,8 +292,17 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		exeEnv = withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir)
 		exeEnv = withPath(exeEnv, "PATH", noCargoDir())
 		left := timeoutS - time.Since(started).Seconds()
+		from := len(readText(logPath) + "$ " + strings.Join(args, " ") + "\n")
 		c2, _, out := runLogged(strings.Join(args, " "), false, dir, exeEnv, logPath, left, args...)
 		if c2 != 0 {
+			said := logPart(logPath, from, 28, 7200)
+			how := fmt.Sprintf(either(runtime.GOOS == "windows", "exit status 0x%08X", "exit status %d"), uint32(c2))
+			if signal, killed := strings.CutPrefix(strings.Join(lastN(splitLines(said), 1), ""), "gate: the program did not end by itself: "); killed {
+				how = signal
+			} else if out {
+				how = either(stopping.Load(), "stopped with the gate", fmt.Sprintf("timed out after %.0f s", max(0, left)))
+			}
+			failed = append(failed, [2]string{"gate: FAILED " + e.Exe + ": " + how, said})
 			code = either(out, 124, 101)
 			if out || !c.fail {
 				return code, time.Since(started).Seconds(), out, true

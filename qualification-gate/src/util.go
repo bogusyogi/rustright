@@ -227,27 +227,20 @@ func splitLines(text string) []string {
 	return strings.Split(text, "\n")
 }
 
-func logTail(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return ""
-	}
-	start := max(0, st.Size()-64000)
-	buf := make([]byte, st.Size()-start)
-	n, _ := f.ReadAt(buf, start)
+func logTail(path string) string { return logPart(path, 0, 30, 8000) }
+
+// logPart is the last lines of a log from a byte of it on, at most so many and so long.
+func logPart(path string, from, lines, most int) string {
+	text := readText(path)
+	text = text[min(from, len(text)):]
 	var kept []string
-	for _, line := range splitLines(strings.ToValidUTF8(string(buf[:n]), "�")) {
+	for _, line := range splitLines(strings.ToValidUTF8(text[max(0, len(text)-64000):], "�")) {
 		if !bookkeeping(line) {
 			kept = append(kept, line)
 		}
 	}
-	out := strings.Join(lastN(kept, 30), "\n")
-	return out[max(0, len(out)-8000):]
+	out := strings.Join(lastN(kept, lines), "\n")
+	return out[max(0, len(out)-most):]
 }
 
 // jobsFor is the cores the gate uses: 80% of them, rounded down and never fewer than one; every core on a hosted

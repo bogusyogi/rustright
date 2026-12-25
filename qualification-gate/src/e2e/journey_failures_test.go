@@ -2,9 +2,11 @@ package e2e_test
 
 import (
 	"encoding/csv"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -46,5 +48,29 @@ func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
 				t.Errorf("failure %s (%s) has no test: %q is not in Gate's tests", id, row[2], name)
 			}
 		}
+	}
+}
+
+// Two programs of a crate fail and a third passes with many tests: the screen names both, and shows why.
+func TestJourneyFailedTestProgramsAreNamed(t *testing.T) {
+	j := newJourney(t)
+	standardApp(j.envBox, "Cargo.toml", "Cargo.lock", "src", "tests")
+	j.write("Cargo.lock", "version = 4\n\n[[package]]\nname = \"std_app\"\nversion = \"0.1.0\"\n")
+	loud := ""
+	for i := range 40 {
+		loud += fmt.Sprintf("#[test]\nfn fine_%d() {}\n", i)
+	}
+	j.write("tests/a_first.rs", "#[test]\nfn sells() {\n    panic!(\"the shop is shut\");\n}\n")
+	j.write("tests/b_second.rs", "#[test]\nfn quits() {\n    std::process::exit(7);\n}\n")
+	j.write("tests/c_loud.rs", loud)
+	j.commit("two failures and a loud pass")
+	said := j.say(1, "build", "--workspace", "app")
+	for _, want := range []string{"gate: FAILED ", "a_first", "the shop is shut", "b_second", either(runtime.GOOS == "windows", "exit status 0x00000007", "exit status 7")} {
+		if !strings.Contains(said, want) {
+			t.Errorf("a failed test step does not say %q:\n%s", want, said)
+		}
+	}
+	if strings.Count(said, "gate: FAILED ") != 2 {
+		t.Errorf("not the two that failed:\n%s", said)
 	}
 }
