@@ -20,6 +20,7 @@ var (
 	colour     = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 	unitLine   = regexp.MustCompile(`^\s+(Compiling|Checking|Fresh|Dirty) ([\w-]+) v([^\s:]+)(?: \(([^)]*)\))?(?:: (.*))?$`)
 	rustcLine  = regexp.MustCompile("^\\s+Running `(.*)`$")
+	docTool    = regexp.MustCompile(`^\S*rustdoc(?:\.exe)? `)
 	crateName  = regexp.MustCompile(`--crate-name (\w+)`)
 	crateType  = regexp.MustCompile(`--crate-type ([\w-]+)`)
 	feature    = regexp.MustCompile(`feature=\\?"([\w.+/:-]+)\\?"`)
@@ -131,8 +132,8 @@ func (s *step) command(cmd string) {
 
 func (s *step) rustc(cmd string, pending []unit, reasons map[string]string) {
 	name := crateName.FindStringSubmatch(cmd)
-	if name == nil {
-		return // a build script or a test that runs
+	if name == nil || docTool.MatchString(cmd) {
+		return // a build script or a test that runs; rustdoc runs the tests in the documentation and makes no unit
 	}
 	if m := toolchain.FindStringSubmatch(cmd); m != nil {
 		s.toolchain = m[1]

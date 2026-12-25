@@ -269,7 +269,7 @@ func showMisses(db *sql.DB, out io.Writer, name string) error {
 		when u.reason like 'the file%' then 'a file has changed' else substr(u.reason, 1, 100) end, count(*)`+of+`group by 1 order by 2 desc`, r.id); err != nil {
 		return err
 	}
-	if err := table(db, out, "\nCOMPILED\tVERSION\tAS\tTIMES\tFEATURES\tREASON", "", `select package, version, role, count(*), substr(coalesce(nullif(u.features, ''), 'none'), 1, 60), substr(coalesce(max(u.reason), 'none given'), 1, 90)`+of+
+	if err := table(db, out, "\nCOMPILED (a target, where the log names no package)\tVERSION\tAS\tTIMES\tFEATURES\tREASON", "", `select package, version, role, count(*), substr(coalesce(nullif(u.features, ''), 'none'), 1, 60), substr(coalesce(max(u.reason), 'none given'), 1, 90)`+of+
 		`group by 1, 2, 3, 5 order by 4 desc, 1 limit 40`, r.id); err != nil {
 		return err
 	}

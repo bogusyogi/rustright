@@ -154,6 +154,7 @@ const built = "$ cargo build -p shop --locked --release -vv\n" +
 	"       Dirty shop v0.2.2 (/w/shop): the file `src/lib.rs` has changed (1.5s, 1m after last build at 1.2s)\n" +
 	"   Compiling shop v0.2.2 (/w/shop)\n" +
 	"     Running `/r/toolchains/1.100.1-aarch64-apple-darwin/bin/rustc --crate-name shop --edition=2021 src/lib.rs --crate-type lib --emit=dep-info,metadata,link -C opt-level=3 --cfg 'feature=\"fast\"' --cfg 'feature=\"big\"'`\n" +
+	"     Running `/r/toolchains/1.100.1-aarch64-apple-darwin/bin/rustdoc --edition=2021 --crate-type lib --crate-name shop --test src/lib.rs`\n" +
 	"    Finished `release` profile [optimized] target(s) in 1.18s\n"
 
 const broken = "$ cargo test -p shop --locked --release\nrunning 1 test\ntest tests::sells ... FAILED\nerror: test failed, to rerun pass `--lib`\n"
