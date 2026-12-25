@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -130,7 +128,7 @@ func sum(t *testing.T, file string) string {
 
 // fingerprint is every file of a folder with its bytes and its time.
 func fingerprint(t *testing.T, folder string) string {
-	h := sha256.New()
+	var all strings.Builder
 	if err := filepath.WalkDir(folder, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -139,16 +137,16 @@ func fingerprint(t *testing.T, folder string) string {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(h, path, info.Mode(), info.ModTime().UnixNano())
+		raw := []byte{}
 		if e.Type().IsRegular() {
-			raw, _ := os.ReadFile(path)
-			h.Write(raw)
+			raw, _ = os.ReadFile(path)
 		}
+		fmt.Fprintln(&all, path, info.Mode(), info.ModTime().UnixNano(), digest(string(raw))[:12])
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return all.String()
 }
 
 const built = "$ cargo build -p shop --locked --release -vv\n" +
@@ -191,8 +189,8 @@ func TestReadingChangesNothingOfGateAndTheSecondTimeAddsNothing(t *testing.T) {
 	if sum(t, other) != first {
 		t.Error("the same records made another ledger")
 	}
-	if fingerprint(t, g.home) != before {
-		t.Error("Gate's folder was changed")
+	if after := fingerprint(t, g.home); after != before {
+		t.Errorf("Gate's folder was changed\n%s\n%s", before, after)
 	}
 }
 
