@@ -155,3 +155,45 @@ func TestP174Triggers(t *testing.T) {
 		})
 	}
 }
+
+// TestP075 proves the standard holds a commit to gofmt (H1), refuses a committed private key or token (H2) and an npm install script
+// (H3), and that a public key, a formatted file and a script with no install step are not named.
+func TestP075(t *testing.T) {
+	for _, row := range []struct{ when, path, text, want string }{
+		{"an unformatted Go file", "tools/main.go", "package main\nfunc main(){}\n", "[H1]"},
+		{"a formatted Go file", "tools/main.go", "package main\n\nfunc main() {}\n", "[]"},
+		{"a planted private key", "scripts/keys.txt", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAb3BlbnNzaC1rZXktdjEAAAAAb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\n", "[H2]"},
+		{"a placeholder private key in documentation", "docs/setup.md", "APNS_KEY=\"-----BEGIN PRIVATE KEY-----\\nMIGT...\\n-----END PRIVATE KEY-----\"\n", "[]"},
+		{"a public key", "scripts/keys.txt", "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----\n", "[]"},
+		{"an npm install script", "web/package.json", `{"scripts":{"postinstall":"node setup.js"}}` + "\n", "[H3]"},
+		{"an npm build script", "web/package.json", `{"scripts":{"build":"tsc"}}` + "\n", "[]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.write(row.path, row.text)
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
+
+// TestP077 proves the build and env keys of a committed .cargo/config are read: a build folder, a job count, a compiler wrapper or a
+// CARGO_ variable there is P6, and a setting that changes nothing compiled (terminal output) is not.
+func TestP077(t *testing.T) {
+	for _, row := range []struct{ when, conf, want string }{
+		{"a target-dir in [build]", "[build]\ntarget-dir = \"out\"\n", "[P6]"},
+		{"a build-dir in [build]", "[build]\nbuild-dir = \"out\"\n", "[P6]"},
+		{"a job count in [build]", "[build]\njobs = 2\n", "[P6]"},
+		{"a workspace compiler wrapper", "[build]\nrustc-workspace-wrapper = \"/opt/cache/wrap\"\n", "[P6]"},
+		{"a compiler wrapper, which W1 names", "[build]\nrustc-wrapper = \"/opt/cache/wrap\"\n", "[W1]"},
+		{"a CARGO_ variable in [env]", "[env]\nCARGO_TARGET_DIR = \"out\"\n", "[P6]"},
+		{"terminal output", "[term]\nverbose = true\n", "[]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.write(".cargo/config.toml", row.conf)
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
