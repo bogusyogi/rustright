@@ -9,7 +9,8 @@ import (
 
 func TestFetchDeadlineBoundsCopyOfCommittedNodeInputs(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	repo := initFetchRepo(t, map[string]string{"pnpm-lock.yaml": "lockfileVersion: '9.0'\n"})
+	files := map[string]string{"pnpm-lock.yaml": "lockfileVersion: '9.0'\n"}
+	repo := initFetchRepo(t, files)
 	sha, err := gitLine(repo, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
@@ -17,6 +18,13 @@ func TestFetchDeadlineBoundsCopyOfCommittedNodeInputs(t *testing.T) {
 	copyDir := t.TempDir()
 	if err := pnpmLockCopy(repo, sha, ".", copyDir); err != nil || readText(filepath.Join(copyDir, "pnpm-lock.yaml")) != "lockfileVersion: '9.0'\n" {
 		t.Fatalf("control must copy real committed bytes: %v", err)
+	}
+	// The real copy can warm the process-wide Git cache. Run the slow
+	// copy in another repository so its Git reads cannot reuse that answer.
+	repo = initFetchRepo(t, files)
+	sha, err = gitLine(repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
 	}
 	fake, err := os.Executable()
 	if err != nil {

@@ -114,7 +114,9 @@ func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	built := testSet{Exes: []testExe{{Name: "there", Kind: "test", Exe: self}}}
-	if err := writeJSON(testExesFile(target), map[string]testSet{"--release\x00": built}); err != nil {
+	// The library-less control has an exact Stage 2 selection; default
+	// integration-only evidence cannot establish an explicit --lib verdict.
+	if err := writeJSON(testExesFile(target), map[string]testSet{"--release\x00": built, "--release\x00lib/": {}}); err != nil {
 		t.Fatal(err)
 	}
 	run := func(cmd string) (int, string) {
@@ -129,7 +131,7 @@ func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
 	if code, log := run("cargo test --release --test there --test gone -- -test.run=NoSuchTest"); code == 0 || !strings.Contains(log, "gate: no test program gone") {
 		t.Errorf("a test program that was never built: exit %d\n%s", code, log)
 	}
-	if code, log := run("cargo test --release --lib"); code != 0 { // every crate is asked for its library's tests, and one may have none
+	if code, log := run("cargo test --release --lib"); code != 0 || !strings.Contains(log, "0 test executable(s)") {
 		t.Errorf("a kind of program that the crate has none of: exit %d\n%s", code, log)
 	}
 }
