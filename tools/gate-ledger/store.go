@@ -35,6 +35,8 @@ create table attempt (id integer primary key, origin integer not null references
 create index attempt_run on attempt (run);
 create index attempt_crate on attempt (crate, asked);
 create index attempt_job on attempt (origin, job);
+create index attempt_seen on attempt (origin, asked);
+create index attempt_state on attempt (outcome, seconds, run, crate);
 create index attempt_bad on attempt (asked) where outcome != 'pass' and outcome != 'not-run';
 create index attempt_open on attempt (asked) where outcome = 'unknown';
 create index run_commit on run (origin, commit_sha);

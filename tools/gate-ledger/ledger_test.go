@@ -340,15 +340,21 @@ func TestAJobSeenHalfDoneIsReadToItsEndDaysLater(t *testing.T) {
 }
 
 func TestAFolderThatGainsAFileIsReadAgain(t *testing.T) {
-	g, good, _ := example(t)
+	g, _, _ := example(t)
+	g.run("run-e", "running", nil)
+	good := g.job("run-e", "build:1", built)
+	g.pass(good, "build:1", "shop")
 	db := g.ledger()
 	for n := range 5 {
 		g.sync(db)
 		g.put(fmt.Sprintf("jobs/%s/%02d-test-%d.log", good, n+2, n+1), "$ cargo test -p shop --release\n")
 		g.pass(good, fmt.Sprintf("test:%d", n+1), "shop")
 	}
+	g.put("jobs/"+good+"/07-test-6.log", broken)
+	g.run("run-e", "fail", nil) // the sync that reads its end reads its last files too
 	g.sync(db)
-	want(t, db, "6", `select count(*) from attempt where outcome = 'pass' and log != ''`)
+	g.sync(db)
+	want(t, db, "6|1", `select sum(outcome = 'pass') || '|' || sum(outcome = 'unknown') from attempt where job = ?`, good)
 }
 
 func TestNoSecretVariableOrArgumentIsKept(t *testing.T) {

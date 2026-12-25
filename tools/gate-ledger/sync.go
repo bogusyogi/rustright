@@ -39,6 +39,7 @@ type syncer struct {
 	own     bool
 	before  time.Time // the last sync of this home
 	cursors map[string]cursor
+	closed  map[string]bool // jobs of a run that had ended when they were read
 	sizes   map[string]readSize
 	now     time.Time
 	tally
@@ -82,7 +83,7 @@ func syncHome(db *sql.DB, path string, own bool) (*syncer, error) {
 		return nil, fmt.Errorf("the Gate home %s cannot be read: %w", path, err)
 	}
 	defer h.root.Close()
-	s := &syncer{db: db, h: h, own: own, now: time.Now(), cursors: map[string]cursor{}, sizes: map[string]readSize{}}
+	s := &syncer{db: db, h: h, own: own, now: time.Now(), cursors: map[string]cursor{}, sizes: map[string]readSize{}, closed: map[string]bool{}}
 	if err = s.home(); err != nil && s.tx != nil {
 		_ = s.tx.Rollback()
 	}
@@ -116,6 +117,20 @@ func (s *syncer) home() (err error) {
 		s.cursors[path] = c
 	}
 	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	ended, err := s.tx.Query(`select distinct job from run r join attempt a on a.run = r.id where r.origin = ? and r.outcome != 'unknown' and a.asked > ?`, s.origin, seconds(s.before.Add(-jobOver)))
+	if err != nil {
+		return err
+	}
+	for ended.Next() {
+		var job string
+		if err = ended.Scan(&job); err != nil {
+			break
+		}
+		s.closed[job] = true
+	}
+	if err = errors.Join(err, ended.Err(), ended.Close()); err != nil {
 		return err
 	}
 	last := time.Now()
@@ -464,7 +479,7 @@ func (s *syncer) readJobs() error {
 	}
 	names, at, err := s.changed("jobs", func(e os.DirEntry) bool {
 		_, known := s.cursors["jobs/"+e.Name()]
-		return e.IsDir() && !(known && e.Name() < old)
+		return e.IsDir() && !(known && (e.Name() < old || s.closed[e.Name()]))
 	})
 	if err != nil {
 		return err
@@ -477,11 +492,16 @@ func (s *syncer) readJobs() error {
 	if err != nil {
 		return err
 	}
+	var shut []string
 	for open.Next() { // its folder does not change while its last log grows
 		var job, log string
 		var was readSize
 		if err = open.Scan(&job, &log, &was.size, &was.at); err != nil {
 			break
+		}
+		if s.closed[job] {
+			shut = append(shut, log)
+			continue
 		}
 		s.sizes[log] = was
 		if !seen[job] {
@@ -491,6 +511,11 @@ func (s *syncer) readJobs() error {
 	}
 	if err = errors.Join(err, open.Err(), open.Close()); err != nil {
 		return err
+	}
+	for _, log := range shut {
+		if err := s.do(`update log_ref set open = 0 where origin = ? and path = ?`, s.origin, log); err != nil {
+			return err
+		}
 	}
 	for from := 0; from < len(names); from += jobsAtOnce {
 		upTo := min(from+jobsAtOnce, len(names))
