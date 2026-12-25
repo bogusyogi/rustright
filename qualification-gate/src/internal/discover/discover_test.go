@@ -263,6 +263,20 @@ func TestCommittedFrontendNeedsNoSetup(t *testing.T) {
 	wantIn(t, "reads", strs(ws["reads"]), "dist", "src-tauri")
 }
 
+// The folder's .cargo names registries, sources and patches: with another one the same lock file may no longer hold.
+func TestALockCheckReadsCargosSettings(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"app\"]\n",
+		"Cargo.lock", "\n",
+		".cargo/config.toml", "[net]\nretry = 3\n",
+		"app/Cargo.toml", named("app"),
+		"app/src/main.rs", "fn main() {}\n",
+		"other/.cargo/config.toml", "[net]\nretry = 4\n"))
+	reads := strs(checkOf(t, doc, "lock-root")["reads"])
+	wantIn(t, "lock reads", reads, ".cargo", "Cargo.lock")
+	wantOut(t, "lock reads", reads, "other", "other/.cargo")
+}
+
 func TestPathDependenciesIncludesAndBuildScripts(t *testing.T) {
 	doc, _, _ := run(t, kv(
 		"Cargo.toml", "[workspace]\nmembers = [\"app\"]\n",

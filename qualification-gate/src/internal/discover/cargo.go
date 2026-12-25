@@ -91,7 +91,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 			}
 		}
 		if has(path.Join(d, ".cargo")) {
-			reads = append(reads, path.Join(d, ".cargo"))
+			reads, lock = append(reads, path.Join(d, ".cargo")), append(lock, path.Join(d, ".cargo")) // registries, sources and patches
 		}
 	}
 	fmtReads = collapse(append(append([]string{}, reads[:ownLen]...), reads[configs:]...))
