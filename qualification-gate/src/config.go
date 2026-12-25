@@ -310,6 +310,7 @@ var publishing = regexp.MustCompile(strings.Join([]string{
 	`\bright-release\s+(?:\S+\s+)*?sign-\S*(?:\s|$)`,
 	`\bcodesign\b|\brcodesign\b|\bnotarytool\b`,
 	`\bsigntool(?:\.exe)?\b`,
+	`\bsecurity\s+import(?:\s|$)`,
 	`\bdocker\s+(?:\S+\s+)*?push(?:\s|$)`,
 	`\btwine\s+(?:\S+\s+)*?upload(?:\s|$)`,
 }, "|"))
@@ -332,13 +333,29 @@ func publishes(cmd string) string {
 	return ""
 }
 
-// quietSigner is a signing tool asked only to check: codesign's verify and display, and signtool verify.
+// quietSigner is a signing tool asked only to check: codesign's verify and display, rcodesign and signtool verify. A command that
+// asks for a signature is never quiet, whatever else it checks (P179, 26 December 2026).
 func quietSigner(words []string) bool {
-	if slices.Contains(words, "codesign") && slices.ContainsFunc(words, func(w string) bool { return w == "--verify" || w == "-v" || w == "--display" || w == "-d" }) {
-		return true
+	switch {
+	case signs(words):
+		return false
+	case slices.Contains(words, "codesign"):
+		return slices.ContainsFunc(words, func(w string) bool { return w == "--verify" || w == "-v" || w == "--display" || w == "-d" })
+	case slices.Contains(words, "rcodesign"):
+		return slices.Contains(words, "verify")
 	}
 	i := slices.Index(words, "signtool")
 	return i >= 0 && i+1 < len(words) && words[i+1] == "verify"
+}
+
+// signs is whether a command's words ask for a signature: a sign word, or -s and --sign, alone or in a cluster such as -fs.
+func signs(words []string) bool {
+	for _, w := range words {
+		if w == "sign" || w == "-s" || w == "--sign" || strings.HasPrefix(w, "--sign=") || (strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.Contains(w[1:], "s")) {
+			return true
+		}
+	}
+	return false
 }
 
 // ghWritesRelease is a gh api call that writes to a release: its method is not GET, and a field makes it a POST.

@@ -129,3 +129,38 @@ func TestP179Checks(t *testing.T) {
 		}
 	}
 }
+
+// TestP179Quiet proves a signing tool that signs is refused whatever else its command checks, and only a command that asks
+// codesign, rcodesign or signtool to check, without a sign request, is accepted; security import is refused, a read of identities is not.
+func TestP179Quiet(t *testing.T) {
+	step := func(cmd string) string {
+		raw, _ := json.Marshal(cmd)
+		return `{"checks": [{"id": "a", "cmd": "x"}], "workspaces": [{"id": "w", "b": ["cargo clippy --release"], "build": [` + string(raw) + `]}]}`
+	}
+	for _, cmd := range []string{
+		`codesign -s "Developer ID" -v app.app`,
+		"codesign -sDEVID -v app.app",
+		"codesign --sign=DEVID --verify app.app",
+		"codesign -fs DEVID -d app.app",
+		"signtool verify /pa app.exe sign",
+		"rcodesign verify -s DEVID app.app",
+		"security import cert.p12 -k login.keychain",
+	} {
+		if _, err := parseConfig(step(cmd), "plan.json"); err == nil {
+			t.Errorf("%q was accepted: it signs or imports a signing identity", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"codesign --verify app.app",
+		"codesign -v app.app",
+		"codesign -d app.app",
+		"codesign --display --verbose=4 app.app",
+		"signtool verify /pa app.exe",
+		"rcodesign verify app.app",
+		"security find-identity -v -p codesigning",
+	} {
+		if _, err := parseConfig(step(cmd), "plan.json"); err != nil {
+			t.Errorf("%q was refused: %v", cmd, err)
+		}
+	}
+}
