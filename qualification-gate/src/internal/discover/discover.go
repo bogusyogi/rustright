@@ -20,7 +20,7 @@ var (
 	idPattern   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 	featValue   = regexp.MustCompile(`^[A-Za-z0-9_./+,-]+$`)
 	pathValue   = regexp.MustCompile(`\bpath\s*=\s*"([^"]+)"`)
-	included    = regexp.MustCompile(`(?:\binclude(?:_str|_bytes)?!\s*\(\s*|(?:#\[|,\s*)path ?= ?)"([^"]+)"`)
+	included    = regexp.MustCompile(`(?:\binclude(?:_str|_bytes)?!\s*\(\s*|(?:#\[|,\s*)path ?= ?)(?:r#*)?"([^"]+)"`)
 	fromCrate   = regexp.MustCompile(`\binclude(?:_str|_bytes)?!\s*\(\s*concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"/([^"]+)"`)
 	childModule = regexp.MustCompile(`(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;`)
 	rerunPath   = regexp.MustCompile(`cargo::?rerun-if-changed=([^"{}\s)]+)`)
@@ -33,7 +33,7 @@ var (
 )
 
 // Naming is every word by which a Rust file names another file: one that holds none of them is not read for that.
-var Naming = []string{"include!", "include_str!", "include_bytes!", "rerun-if-changed", `path = "`, `path="`, `path ="`, `path= "`}
+var Naming = []string{"include!", "include_str!", "include_bytes!", "rerun-if-changed", `path = "`, `path="`, `path ="`, `path= "`, `path = r`, `path=r`, `path =r`, `path= r`}
 
 type outStep struct {
 	Cmd     string   `json:"cmd"`

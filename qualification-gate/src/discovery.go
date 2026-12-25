@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"gate/internal/discover"
 )
@@ -125,13 +126,32 @@ func namingFiles(repo, sha string) func() map[string]bool {
 	}
 }
 
+// planned counts the step lists made: one for each commit a command reads.
+var planned atomic.Int64
+
+type madePlan struct {
+	text, source string
+	found        bool
+	err          error
+}
+
+var plans sync.Map // repository and commit: its plan, made once however many parts of a command ask
+
 // discoverPlan is the step list internal/discover makes from a commit's files, as JSON, and what it came from.
 func discoverPlan(repo, sha string, files map[string]bool, blobs map[string]string) (plan, source string, found bool, err error) {
-	reader := &blobReader{repo: repo, blobs: blobs}
-	defer reader.close()
-	plan, source, found, err = discover.Discover(files, reader.read, namingFiles(repo, sha))
-	if err == nil && reader.err != nil {
-		err = fmt.Errorf("could not read the commit's files: %v", reader.err)
+	once, _ := plans.LoadOrStore(repo+"\x00"+sha, sync.OnceValue(func() (m madePlan) {
+		planned.Add(1)
+		reader := &blobReader{repo: repo, blobs: blobs}
+		defer reader.close()
+		m.text, m.source, m.found, m.err = discover.Discover(files, reader.read, namingFiles(repo, sha))
+		if m.err == nil && reader.err != nil {
+			m.err = fmt.Errorf("could not read the commit's files: %v", reader.err)
+		}
+		return m
+	}))
+	made := once.(func() madePlan)()
+	if made.err != nil {
+		plans.Delete(repo + "\x00" + sha) // Git may answer the next time
 	}
-	return plan, source, found, err
+	return made.text, made.source, made.found, made.err
 }

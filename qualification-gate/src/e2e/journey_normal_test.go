@@ -309,9 +309,9 @@ func TestJourneyNormalDay(t *testing.T) {
 		says(2, "build", "--workspace", "no-such")
 		// A full disk refuses what would write on it, and not the answer that everything is stored.
 		floor := j.env["GATE_DISK_FLOOR_MB"]
+		defer func() { j.env["GATE_DISK_FLOOR_MB"] = floor }()
 		j.env["GATE_DISK_FLOOR_MB"] = "999999999999"
 		says(0, "build", "--workspace", "app")
-		j.env["GATE_DISK_FLOOR_MB"] = floor
 		if _, _, said := j.gate("stored", "."); number.MatchString(said) {
 			t.Errorf("gate stored runs nothing and has no number:\n%s", said)
 		}
@@ -329,8 +329,8 @@ func TestJourneyNormalDay(t *testing.T) {
 		until(t, "the package waits in line", func() bool { return strings.Contains(going.err(), "waiting for the machine's compile lane") })
 		j.write("src/lib.rs", "//! while it waits\n"+readText(t, lib))
 		release()
-		if code := going.ends(); code == 0 && !strings.Contains(going.out(), "package:1") {
-			t.Errorf("a pass without a package:\n%s\n%s", going.out(), going.err())
+		if code := going.ends(); code != 2 || !strings.Contains(going.out()+going.err(), "folder-changed: src/lib.rs changed") {
+			t.Errorf("exit %d for a package whose files changed:\n%s\n%s", code, going.out(), going.err())
 		}
 		j.commit("the edit")
 		contains(t, "the package of the edit", j.say(0, "build", "--workspace", "app", "--to", "package"), "package:1")

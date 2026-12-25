@@ -88,6 +88,10 @@ func TestOnlyPlainStepsOfNamedCratesTakeAPart(t *testing.T) {
 		"cargo build -p a --release && cargo test -p b --release":                       "a b",
 		"cargo build -p a -F fast -j 4 -r -q -vv":                                       "a",
 		"cargo build --release":                                                         "",
+		"cargo metadata -p a":                                                           "", // these speak of the whole lock file
+		"cargo package -p a":                                                            "",
+		"cargo tree -p a && cargo build -p a --release":                                 "",
+		"cargo build -p a --release\ncat Cargo.lock":                                    "", // a second line is another command
 		"cargo build -p a -pb --release":                                                "", // Cargo reads each of these as two crates
 		"cargo build -p a -p=b --release":                                               "",
 		"cargo build -p a -rpb":                                                         "",

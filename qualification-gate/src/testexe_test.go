@@ -397,12 +397,16 @@ func TestTheKeptProgramsSayWhatWasAskedFor(t *testing.T) {
 			t.Fatal(err)
 		}
 		c, _ := parseCargoTest(cmd)
+		_ = os.Remove(testExesFile(target))
 		if why := keepTestExes(c, target, target, log, Env{}, func() float64 { return 60 }); why != "" {
 			t.Fatal(why)
 		}
 		all := map[string]testSet{}
-		readJSONInto(testExesFile(target), &all)
-		if got := all[c.selection()].Asked; !reflect.DeepEqual(got, want) {
+		if _, there := all[c.selection()]; !readJSONInto(testExesFile(target), &all) || there {
+			t.Fatalf("%s: no list was written", cmd)
+		}
+		kept, there := all[c.selection()]
+		if got := kept.Asked; !there || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q, want %q", cmd, got, want)
 		}
 	}

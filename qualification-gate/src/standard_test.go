@@ -351,3 +351,26 @@ func TestStandardEveryCargoRootHasAPinAtOrAboveIt(t *testing.T) {
 		t.Errorf("each has its own: %s", broken)
 	}
 }
+
+// The plan of a commit was made twice in every preflight, once to know the checks and once inside the standard's: 2 to 4 s each on RightKit.
+func TestTheStandardJudgesThePlanThatWasMade(t *testing.T) {
+	isolateAccountCache(t)
+	r := stdApp(t)
+	sha := r.commit()
+	if _, _, err := resolveConfig(r.dir, sha); err != nil {
+		t.Fatal(err)
+	}
+	made := planned.Load()
+	if lines, err := standardCommit(r.dir, sha); err != nil || len(lines) != 0 {
+		t.Fatalf("the standard: %v %v", lines, err)
+	}
+	if again := planned.Load() - made; again != 0 {
+		t.Errorf("the plan was made %d times more", again)
+	}
+	r.write("app/crates/core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n")
+	r.add(".gate.toml", "\n[workspace.gone]\ndir = \"gone\"\n")
+	next := r.commit()
+	if _, err := standardCommit(r.dir, next); err == nil || planned.Load() == made {
+		t.Errorf("another commit was answered with the first one's plan: %v", err)
+	}
+}

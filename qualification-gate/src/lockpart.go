@@ -118,7 +118,7 @@ func cratesNamed(cmd string) (crates []string) {
 		if len(runs) == 0 && strings.HasPrefix(strings.TrimSpace(part), "set ") {
 			continue
 		}
-		if len(runs) != 1 || strings.ContainsAny(part, ";|`$<>") || strings.ContainsAny(strings.TrimSpace(runs[0].before), " \t") && !strings.HasPrefix(strings.TrimSpace(runs[0].before), "TAURI_CONFIG=") {
+		if len(runs) != 1 || !cargoCompiles[runs[0].verb] || strings.ContainsAny(part, ";|`$<>\r\n") || strings.ContainsAny(strings.TrimSpace(runs[0].before), " \t") && !strings.HasPrefix(strings.TrimSpace(runs[0].before), "TAURI_CONFIG=") {
 			return nil
 		}
 		named := 0

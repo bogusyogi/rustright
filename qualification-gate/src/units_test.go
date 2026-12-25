@@ -983,7 +983,7 @@ func TestCargosOwnChangeOfFolderIsRefused(t *testing.T) {
 		"cargo clippy --release -- -C debuginfo=0":        false, // rustc's
 		"cargo rustc -p a --release -- -C target-cpu=x86": false,
 	} {
-		if why := cargoProblem(cmd, "build"); strings.Contains(why, "changes folder") != bad {
+		if why := cargoProblem(cmd, "build"); bad && !strings.Contains(why, "changes folder") || !bad && why != "" {
 			t.Errorf("%s: %q", cmd, why)
 		}
 	}

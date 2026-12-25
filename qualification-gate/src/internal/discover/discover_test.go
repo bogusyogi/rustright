@@ -270,7 +270,7 @@ func TestCodeTakenFromAnotherCrateIsRead(t *testing.T) {
 		"Cargo.toml", "[workspace]\nmembers = [\"app\", \"other\"]\n",
 		"Cargo.lock", "\n",
 		"app/Cargo.toml", named("app"),
-		"app/src/lib.rs", "#[path = \"../../other/src/hook.rs\"]\nmod hook;\n#[path = \"own.rs\"]\nmod own;\n// #[path = \"../../../out.rs\"]\n#[cfg_attr(windows, path = \"../../shared/win.rs\")]\nmod sys;\ninclude!(\"../../shared/table.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n",
+		"app/src/lib.rs", "#[path = \"../../other/src/hook.rs\"]\nmod hook;\n#[path = \"own.rs\"]\nmod own;\n// #[path = \"../../../out.rs\"]\n#[cfg_attr(windows, path = \"../../shared/win.rs\")]\nmod sys;\nconst R: &str = include_str!(r\"../../shared/raw.txt\");\nconst H: &str = include_str!(r#\"../../shared/hash.txt\"#);\n#[path = r\"../../shared/rawmod.rs\"]\nmod rawmod;\ninclude!(\"../../shared/table.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n",
 		"app/src/own.rs", "const T: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../shared/words.txt\"));\n",
 		"other/Cargo.toml", named("other"),
 		"other/src/lib.rs", "pub fn o() {}\n",
@@ -282,10 +282,13 @@ func TestCodeTakenFromAnotherCrateIsRead(t *testing.T) {
 		"shared/table.rs", "const B: &[u8] = include_bytes!(\"table.bin\");\n",
 		"shared/table.bin", "x\n",
 		"shared/win.rs", "\n",
+		"shared/raw.txt", "\n",
+		"shared/hash.txt", "\n",
+		"shared/rawmod.rs", "\n",
 		"shared/words.txt", "x\n",
 		"shared/unused.txt", "x\n"))
 	reads := strs(workspace(t, doc, "app")["reads"])
-	wantIn(t, "reads", reads, "app", "other/src/hook.rs", "other/src/deeper.rs", "other/src/plain.rs", "shared/table.rs", "shared/table.bin", "shared/words.txt", "shared/win.rs")
+	wantIn(t, "reads", reads, "app", "other/src/hook.rs", "other/src/deeper.rs", "other/src/plain.rs", "shared/table.rs", "shared/table.bin", "shared/words.txt", "shared/win.rs", "shared/raw.txt", "shared/hash.txt", "shared/rawmod.rs")
 	wantOut(t, "reads", reads, "other", "other/src/lib.rs", "other/src/unused.rs", "shared", "shared/unused.txt")
 	if other := strs(workspace(t, doc, "other")["reads"]); slices.ContainsFunc(other, func(r string) bool { return strings.HasPrefix(r, "shared") || r == "app" }) {
 		t.Errorf("the crate it is taken from reads: %v", other)
@@ -1127,8 +1130,8 @@ func TestNoTwoChecksShareAnID(t *testing.T) {
 	for _, row := range doc["checks"].([]any) {
 		check := row.(map[string]any)
 		id := check["id"].(string)
-		for _, system := range append(strs(check["systems"]), either(check["systems"] == nil, "all", "")) {
-			if system != "" && seen[id+" "+system] {
+		for _, system := range either(check["systems"] == nil, []string{"linux", "macos", "windows"}, strs(check["systems"])) {
+			if seen[id+" "+system] {
 				t.Errorf("two checks are %s on %s", id, system)
 			}
 			seen[id+" "+system] = true

@@ -185,10 +185,14 @@ func TestAQuestionOutOfTimeEndsWhoeverHoldsItsOutput(t *testing.T) {
 		t.Skip("perl is not installed here")
 	}
 	for name, last := range map[string]string{"the asked one still runs": "sleep 40", "it has ended": ""} {
+		limit := either(last == "", 10*time.Second, time.Second) // one that has ended is answered 3 s later
 		started := time.Now()
-		_, _, _ = capture(exec.Command("perl", "-MPOSIX", "-e", "if (!fork) { POSIX::setsid(); sleep 25; exit } "+last), time.Second)
-		if took := time.Since(started); took > 12*time.Second {
-			t.Errorf("%s: %.0f s for a question of 1 s", name, took.Seconds())
+		code, out, ok := capture(exec.Command("perl", "-MPOSIX", "-e", "$| = 1; if (!fork) { POSIX::setsid(); sleep 25; exit } print 'asked'; "+last), limit)
+		if ended := last == ""; ok != ended || ended && (code != 0 || out != "asked") {
+			t.Errorf("%s: answered %v with %d %q", name, ok, code, out)
+		}
+		if took := time.Since(started); took > 9*time.Second {
+			t.Errorf("%s: %.0f s for a question of %v", name, took.Seconds(), limit)
 		}
 	}
 }

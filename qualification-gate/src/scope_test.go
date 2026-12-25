@@ -272,7 +272,8 @@ func TestScopeSize(t *testing.T) {
 	// 26 December 2026: what could not be stored is said, and a list that cannot be read is no empty one (11400).
 	// 26 December 2026: code a crate takes from another one is read (11412).
 	// 26 December 2026: Git names the few sources that discovery must read (11445).
-	const limit = 11445
+	// 26 December 2026: the plan of a commit is made once in a command (11450).
+	const limit = 11450
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

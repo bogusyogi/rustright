@@ -221,24 +221,6 @@ func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
 	return table.Cmd, table.Outputs
 }
 
-// standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
-// they are, for a path Cargo's configuration names.
-func standardRules(repo, sha string, files map[string]bool, read func(string) string) ([]string, error) {
-	if files[retiredConfig] {
-		return nil, fmt.Errorf("%s", retiredMessage)
-	}
-	name := ""
-	plan, source, found, err := discover.Discover(files, read, namingFiles(repo, sha))
-	if err != nil {
-		return nil, err
-	}
-	text := plan
-	if name = source; !found {
-		text = "{}"
-	}
-	return standardRulesOnPlan(repo, files, read, name, text)
-}
-
 // standardRulesOnPlan holds the files to the standard, given the step list (JSON) they resolve to.
 func standardRulesOnPlan(repo string, files map[string]bool, read func(string) string, name, text string) ([]string, error) {
 	var steps stdSteps
@@ -542,7 +524,14 @@ func standardCommit(repo, sha string) ([]string, error) {
 	}
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
-	broken, err := standardRules(realPath(repo), sha, files, reader.read)
+	if files[retiredConfig] {
+		return nil, fmt.Errorf("%s", retiredMessage)
+	}
+	text, name, found, err := discoverPlan(repo, sha, files, blobs)
+	if err != nil {
+		return nil, err
+	}
+	broken, err := standardRulesOnPlan(realPath(repo), files, reader.read, name, either(found, text, "{}"))
 	if err == nil && reader.err != nil {
 		err = fmt.Errorf("could not read the commit's files: %v", reader.err)
 	}
