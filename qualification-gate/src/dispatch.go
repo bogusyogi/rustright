@@ -50,15 +50,15 @@ func ghRun(args ...string) (string, error) {
 // ghAPIVersion is the REST version whose dispatch answer names the run it started (workflow_run_id).
 const ghAPIVersion = "2026-03-10"
 
-// ghCall runs gh with these words, no shell between, for at most limit, and gives what it printed (both streams), its exit code, and
-// whether it answered at all within the limit.
+// ghCall gives stdout alone on success, both streams on failure for diagnostics, the exit code, and
+// whether the process answered within the limit.
 func ghCall(limit time.Duration, args ...string) (string, int, bool) {
 	c := exec.Command("gh", args...)
 	quiet(c)
 	var errOut strings.Builder
 	c.Stderr = &errOut
 	code, out, ok := capture(c, limit)
-	return strings.TrimSpace(out + errOut.String()), code, ok
+	return strings.TrimSpace(out + either(ok && code == 0, "", errOut.String())), code, ok
 }
 
 // dispatchWorkflow is the workflow the commit's own gate.json names under "ci", and the ref it is started on.

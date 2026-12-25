@@ -13,11 +13,11 @@ import (
 	"testing"
 )
 
-// L242: deletion used to go unnoticed. Require the exact frozen catalogue IDs.
+// L242: deletion used to go unnoticed. Require the exact frozen catalogue IDs and owners.
 // Gate names are static references, not execution proof; release, rules and Legion
 // references are external and unbound by this test.
 func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
-	for _, problem := range failureListProblems(readFailureList(t), readRequiredFailureIDs(t), gateTestNames(t)) {
+	for _, problem := range failureListProblems(readFailureList(t), readRequiredFailureBindings(t), gateTestNames(t)) {
 		t.Error(problem)
 	}
 }
@@ -56,27 +56,31 @@ func gateTestNames(t *testing.T) map[string]bool {
 
 // Seal each append-only cohort independently: deleting an ID from both files cannot
 // quietly shrink the denominator. See testdata/FAILURE-CATALOGUE.md.
-var failureIDPins = []struct {
+var failureBindingPins = []struct {
 	count  int
 	digest string
 }{
-	{440, "7f7e76f6b93e88be594387791971d520c051f18f28bd216ef6ea59a4b4456129"},
+	{440, "8f896fdb9b8d348d99149a0973ee177457710ea9943ad6e05aa3cfc3ce631e3c"},
 }
 
-func checkFailureIDPins(ids []string) error {
+func checkFailureBindingPins(ids []string) error {
 	offset := 0
 	seen := make(map[string]bool, len(ids))
-	for _, pin := range failureIDPins {
+	for _, pin := range failureBindingPins {
 		end := offset + pin.count
 		if end > len(ids) {
-			return fmt.Errorf("required failure roster missing IDs in cohort starting at row %d", offset+1)
+			return fmt.Errorf("required failure roster missing bindings in cohort starting at row %d", offset+1)
 		}
 		cohort := ids[offset:end]
 		digest := sha256.Sum256([]byte(strings.Join(cohort, "\n") + "\n"))
 		if fmt.Sprintf("%x", digest) != pin.digest {
 			return fmt.Errorf("required failure roster changed in cohort starting at row %d", offset+1)
 		}
-		for _, id := range cohort {
+		for _, binding := range cohort {
+			id, owner, ok := strings.Cut(binding, ":")
+			if !ok || id == "" || (owner != "gate" && owner != "release" && owner != "rules" && owner != "legion") {
+				return fmt.Errorf("required failure roster has invalid binding %q", binding)
+			}
 			if seen[id] {
 				return fmt.Errorf("required failure roster has duplicate ID %s", id)
 			}
@@ -85,19 +89,19 @@ func checkFailureIDPins(ids []string) error {
 		offset = end
 	}
 	if len(ids) != offset {
-		return fmt.Errorf("required failure roster has %d unpinned IDs", len(ids)-offset)
+		return fmt.Errorf("required failure roster has %d unpinned bindings", len(ids)-offset)
 	}
 	return nil
 }
 
-func readRequiredFailureIDs(t *testing.T) []string {
+func readRequiredFailureBindings(t *testing.T) []string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", "required-failure-ids.txt"))
+	data, err := os.ReadFile(filepath.Join("testdata", "required-failure-bindings.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ids := strings.Fields(string(data))
-	if err := checkFailureIDPins(ids); err != nil {
+	if err := checkFailureBindingPins(ids); err != nil {
 		t.Fatal(err)
 	}
 	return ids
@@ -109,9 +113,10 @@ func failureListProblems(rows [][]string, required []string, have map[string]boo
 		return []string{"failure catalogue header does not match its schema"}
 	}
 	var problems []string
-	want, seen := map[string]bool{}, map[string]bool{}
-	for _, id := range required {
-		want[id] = true
+	want, seen := map[string]string{}, map[string]bool{}
+	for _, binding := range required {
+		id, owner, _ := strings.Cut(binding, ":")
+		want[id] = owner
 	}
 	for _, row := range rows[1:] {
 		if len(row) != len(header) {
@@ -123,8 +128,10 @@ func failureListProblems(rows [][]string, required []string, have map[string]boo
 			problems = append(problems, fmt.Sprintf("failure %q is listed twice or has no id", id))
 		}
 		seen[id] = true
-		if !want[id] {
+		if pinnedOwner, ok := want[id]; !ok {
 			problems = append(problems, fmt.Sprintf("unexpected failure %s", id))
+		} else if owner != pinnedOwner {
+			problems = append(problems, fmt.Sprintf("failure %s has owner %q, want frozen owner %q", id, owner, pinnedOwner))
 		}
 		switch owner {
 		case "gate", "release", "rules", "legion":
@@ -137,7 +144,8 @@ func failureListProblems(rows [][]string, required []string, have map[string]boo
 			}
 		}
 	}
-	for _, id := range required {
+	for _, binding := range required {
+		id, _, _ := strings.Cut(binding, ":")
 		if !seen[id] {
 			problems = append(problems, fmt.Sprintf("missing required failure %s", id))
 		}
@@ -146,19 +154,24 @@ func failureListProblems(rows [][]string, required []string, have map[string]boo
 }
 
 func TestFailureRosterRefusesItsOwnDeletionOrSubstitution(t *testing.T) {
-	ids := readRequiredFailureIDs(t)
-	if err := checkFailureIDPins(ids[1:]); err == nil {
+	ids := readRequiredFailureBindings(t)
+	if err := checkFailureBindingPins(ids[1:]); err == nil {
 		t.Fatal("required roster accepted deletion")
 	}
 	replaced := append([]string(nil), ids...)
-	replaced[0] = "L999999"
-	if err := checkFailureIDPins(replaced); err == nil {
+	id, owner, _ := strings.Cut(ids[0], ":")
+	replaced[0] = "L999999:" + owner
+	if err := checkFailureBindingPins(replaced); err == nil {
 		t.Fatal("required roster accepted equal-size substitution")
+	}
+	replaced[0] = id + ":" + either(owner == "gate", "release", "gate")
+	if err := checkFailureBindingPins(replaced); err == nil {
+		t.Fatal("required roster accepted owner-only substitution")
 	}
 }
 
 func TestFailureListRefusesMissingOrReplacedID(t *testing.T) {
-	rows, required, have := readFailureList(t), readRequiredFailureIDs(t), gateTestNames(t)
+	rows, required, have := readFailureList(t), readRequiredFailureBindings(t), gateTestNames(t)
 	if problems := failureListProblems(rows, required, have); len(problems) != 0 {
 		t.Fatalf("unchanged catalogue rejected: %v", problems)
 	}
@@ -191,6 +204,30 @@ func TestFailureListRefusesMissingOrReplacedID(t *testing.T) {
 		return
 	}
 	t.Fatalf("mutation seed %s is absent from catalogue", missingID)
+}
+
+func TestFailureListRefusesOwnerReassignment(t *testing.T) {
+	rows, required, have := readFailureList(t), readRequiredFailureBindings(t), gateTestNames(t)
+	if problems := failureListProblems(rows, required, have); len(problems) != 0 {
+		t.Fatalf("unchanged catalogue rejected: %v", problems)
+	}
+	for i, row := range rows[1:] {
+		if row[0] != "L242" {
+			continue
+		}
+		if row[1] != "gate" {
+			t.Fatal("L242 is not bound to Gate")
+		}
+		mutated := append([][]string(nil), rows...)
+		mutated[i+1] = append([]string(nil), row...)
+		mutated[i+1][1], mutated[i+1][5] = "release", "NonexistentReleaseTest"
+		problems := strings.Join(failureListProblems(mutated, required, have), "\n")
+		if !strings.Contains(problems, `failure L242 has owner "release", want frozen owner "gate"`) {
+			t.Fatalf("owner reassignment without changing IDs was not refused: %q", problems)
+		}
+		return
+	}
+	t.Fatal("mutation seed L242 is absent from catalogue")
 }
 
 // Two programs of a crate fail and a third passes with many tests: the screen names both, and shows why.

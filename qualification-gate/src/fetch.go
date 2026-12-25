@@ -88,36 +88,38 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	return forEach(repo, sha, selected, reply, func(ws *Workspace) (M, int) { return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline) })
+	return forEach(repo, sha, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
+		return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline, lock)
+	})
 }
 
 // forEach fetches or locks for one workspace after another, until the time is over. Each has a row, and those that read one lock file share its first pass.
-func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspace) (M, int)) (M, int) {
+func forEach(repo, sha string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
 	results, code, over := []M{}, exitOK, false
 	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
 	for _, ws := range selected {
-		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws, over)
+		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws, over || now() >= deadline)
+		end := exitOK
 		switch {
 		case over:
 			row["status"], row["tail"] = "not-run", "the time was over before its turn"
+		case now() >= deadline:
+			row["status"], row["tail"], end = "timeout", "request deadline reached", exitTimeout
 		case passed[lock] != "":
 			row["status"], row["reason"] = "skipped", "same "+lock+" as "+passed[lock]
 		case len(failed[lock]) > 1: // tried again once, for a fault that passes; not once for each of 300 crates
 			row["status"], row["tail"] = "fail", lock+" failed for "+strings.Join(failed[lock], " and ")
 		default:
-			var end int
-			row, end = do(ws)
-			over = end == exitTimeout
-			if over && code == exitOK {
-				reply["status"], code = "timeout", exitTimeout
-			} else if end != exitOK && !over {
-				reply["status"], code = "fail", exitFailed
-			}
+			row, end = do(ws, lock)
 			if lock != "" && row["status"] == "pass" {
 				passed[lock] = ws.ID
 			} else if lock != "" && end == exitFailed {
 				failed[lock] = append(failed[lock], ws.ID)
 			}
+		}
+		over = over || end == exitTimeout
+		if end != exitOK && code == exitOK {
+			reply["status"], code = either(over, "timeout", "fail"), either(over, exitTimeout, exitFailed)
 		}
 		results = append(results, row)
 	}
@@ -280,20 +282,14 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	return "", either(silent, goSilent, fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got))
 }
 
-func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64) (M, int) {
+func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64, lock string) (M, int) {
 	kind := either(ws.Kind != "", ws.Kind, "cargo")
-	lockAt := ""
-	if kind == "node" {
-		if lockAt = pnpmLockAbove(repo, sha, ws.Dir); lockAt == "" {
-			return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "no pnpm-lock.yaml at or above " + ws.Dir}, exitOK
-		}
-	}
-	if deadline-now() <= 0 {
-		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
+	if kind == "node" && lock == "" {
+		return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "no pnpm-lock.yaml at or above " + ws.Dir}, exitOK
 	}
 	logPath := p("logs", "fetch", rkey, runID, ws.ID+".log")
 	env := base // it names no workspace: a setting such as ${GATE_WORKSPACE} would make two fetches of one lock differ
-	var cwd, label string
+	var cwd, label, goBin, why string
 	var argv []string
 	switch kind {
 	case "cargo":
@@ -310,6 +306,7 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 		}
 		cwd, label, argv = filepath.Dir(manifest), "cargo fetch --locked", []string{realCargo, "fetch", "--locked", "--manifest-path", manifest}
 	case "node": // into pnpm's store from a copy of the lock, so that the checkout's node_modules is left alone
+		lockAt := path.Dir(lock)
 		cwd, label = p("state", "fetch-"+strings.ReplaceAll(lockAt, "/", "-")+"-"+runID), "pnpm fetch" // one folder for each lock, or ${PWD} would differ
 		defer os.RemoveAll(cwd)
 		if err := pnpmLockCopy(repo, sha, lockAt, cwd); err != nil {
@@ -327,10 +324,7 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 			}
 		}
 		env = env.with("GOTOOLCHAIN", "local", "GOWORK", "off")
-		goBin, why := fetchGoBin(ws.Toolchain, env, deadline)
-		if why != "" {
-			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": why}, exitFailed
-		}
+		goBin, why = fetchGoBin(ws.Toolchain, env, deadline)
 		label, argv = "go mod download", []string{goBin, "mod", "download"}
 	default:
 		return M{"workspace": ws.ID, "kind": kind, "status": "skipped"}, exitOK
@@ -338,6 +332,9 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 	left := deadline - now()
 	if left <= 0 {
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
+	}
+	if why != "" {
+		return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": why}, exitFailed
 	}
 	code, secs, timedOut := runLogged(label, argv != nil, cwd, env, logPath, left, argv...)
 	row, end := endRow(M{"workspace": ws.ID, "kind": kind, "seconds": round3(secs), "log": logPath}, logPath, code, timedOut)
@@ -404,7 +401,9 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "lock",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	return forEach(repo, sha, selected, reply, func(ws *Workspace) (M, int) { return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline) })
+	return forEach(repo, sha, selected, reply, deadline, func(ws *Workspace, _ string) (M, int) {
+		return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline)
+	})
 }
 
 func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bool, deadline float64) (M, int) {

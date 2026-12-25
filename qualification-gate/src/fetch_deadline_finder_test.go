@@ -12,7 +12,13 @@ func TestFetchElapsedBudgetPrecedesMissingNodeLock(t *testing.T) {
 	ws := &Workspace{ID: "web", Dir: "web", Kind: "node"}
 	trace := filepath.Join(t.TempDir(), "git-trace")
 	t.Setenv("GIT_TRACE", filepath.ToSlash(trace))
-	row, code := fetchWorkspace(repo, "HEAD", "fixture", "finder", ws, Env{}, now()+60)
+	run := func(deadline float64) (M, int) {
+		reply, code := forEach(repo, "HEAD", []*Workspace{ws}, M{"status": "pass"}, deadline, func(ws *Workspace, lock string) (M, int) {
+			return fetchWorkspace(repo, "HEAD", "fixture", "finder", ws, Env{}, deadline, lock)
+		})
+		return objs(reply["workspaces"])[0], code
+	}
+	row, code := run(now() + 60)
 	lockProbe := "HEAD:web/pnpm-lock.yaml"
 	if code != exitOK || str(row, "status") != "skipped" || !strings.Contains(str(row, "reason"), "no pnpm-lock.yaml") || !strings.Contains(readText(trace), lockProbe) {
 		t.Fatalf("ordinary missing-lock control: exit=%d row=%v trace=%q", code, row, readText(trace))
@@ -20,7 +26,7 @@ func TestFetchElapsedBudgetPrecedesMissingNodeLock(t *testing.T) {
 
 	trace = filepath.Join(t.TempDir(), "expired-git-trace")
 	t.Setenv("GIT_TRACE", filepath.ToSlash(trace))
-	row, code = fetchWorkspace(repo, "HEAD", "fixture", "finder", ws, Env{}, now()-1)
+	row, code = run(now() - 1)
 	if code != exitTimeout || str(row, "status") != "timeout" || readText(trace) != "" {
 		t.Fatalf("expired budget must not inspect a missing lock: exit=%d row=%v trace=%q", code, row, readText(trace))
 	}
@@ -42,7 +48,7 @@ exit 1
 	originalPath := os.Getenv("PATH")
 	setPath := func(dir string) { t.Setenv("PATH", dir+string(os.PathListSeparator)+originalPath) }
 	setPath(controlBin)
-	row, code := fetchWorkspace(repo, "HEAD", "fixture", "finder", goWS, Env{}, now()+60)
+	row, code := fetchWorkspace(repo, "HEAD", "fixture", "finder", goWS, Env{}, now()+60, "")
 	if code != exitFailed || str(row, "status") != "fail" || !strings.Contains(str(row, "tail"), "pins Go go1.27.5") {
 		t.Fatalf("ordinary wrong-toolchain control: exit=%d row=%v", code, row)
 	}
@@ -57,9 +63,9 @@ exit 1
 	t.Setenv("GIT_TRACE", filepath.ToSlash(trace))
 	deadline := now() + 3
 	var laterCalled bool
-	reply, code := forEach(repo, "HEAD", []*Workspace{goWS, laterWS}, M{"status": "pass"}, func(ws *Workspace) (M, int) {
+	reply, code := forEach(repo, "HEAD", []*Workspace{goWS, laterWS}, M{"status": "pass"}, deadline, func(ws *Workspace, lock string) (M, int) {
 		if ws == goWS {
-			return fetchWorkspace(repo, "HEAD", "fixture", "finder", ws, Env{}, deadline)
+			return fetchWorkspace(repo, "HEAD", "fixture", "finder", ws, Env{}, deadline, lock)
 		}
 		laterCalled = true
 		return M{"workspace": ws.ID, "status": "pass"}, exitOK

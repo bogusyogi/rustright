@@ -843,7 +843,7 @@ func tellPulse(flag string) {
 func (r *stageRun) keepEarlier(build, test M) {
 	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.tree, "build")), readJSON(resultFile(r.rkey, r.tree, "test"))
 	if str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree ||
-		str(wasBuild, "commit") == "" || str(wasBuild, "commit") != str(wasTest, "commit") ||
+		r.sha == "" || str(wasBuild, "commit") != r.sha || str(wasTest, "commit") != r.sha ||
 		str(wasBuild, "run_id") == "" || str(wasBuild, "preflight_digest") == "" || str(wasTest, "build_digest") == "" ||
 		str(wasTest, "build_digest") != resultDigest(r.rkey, r.tree, "build") {
 		return
@@ -852,8 +852,7 @@ func (r *stageRun) keepEarlier(build, test M) {
 	earlier, _ := wasBuild["workspaces"].(M)
 	kept := map[string]bool{}
 	for id, space := range earlier {
-		if ws := r.cfg.workspace(id); ws == nil || str(wasBuild, "commit") != r.sha &&
-			slices.ContainsFunc(slices.Concat(ws.Setup, ws.B, ws.Build, ws.Package, ws.Tests), func(s Step) bool { return stdGit.MatchString(s.Cmd) }) {
+		if r.cfg.workspace(id) == nil {
 			continue
 		}
 		if mine[id] == nil {
