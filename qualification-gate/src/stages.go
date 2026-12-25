@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -450,10 +449,20 @@ func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 		}
 		out, r.named, r.asked = append(out, ws), append(r.named, ws.ID), append(r.asked, ws.ID)
 	}
-	sort.SliceStable(out, func(i, j int) bool { // a workspace comes after the ones whose outputs it takes
-		return slices.ContainsFunc(out[j].Inputs, func(in WorkspaceInput) bool { return in.Workspace == out[i].ID })
-	})
-	return out, nil
+	return inOrder(out), nil
+}
+
+// inOrder puts a workspace after the ones whose outputs it takes; the rest keep their order. A sort cannot: it compares neighbours, and these need not be.
+func inOrder(left []*Workspace) (out []*Workspace) {
+	for left = slices.Clone(left); len(left) > 0; {
+		next := max(0, slices.IndexFunc(left, func(ws *Workspace) bool {
+			return !slices.ContainsFunc(ws.Inputs, func(in WorkspaceInput) bool {
+				return slices.ContainsFunc(left, func(from *Workspace) bool { return from != ws && from.ID == in.Workspace })
+			})
+		}))
+		out, left = append(out, left[next]), slices.Delete(left, next, next+1)
+	}
+	return out
 }
 
 // buildAndTest runs each workspace as the runner runs a job, in this process: Stage 2 of every one that compiles Rust in one turn of

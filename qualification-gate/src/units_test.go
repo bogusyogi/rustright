@@ -943,3 +943,32 @@ func TestCargosVerbIsFoundBehindItsOptions(t *testing.T) {
 		}
 	}
 }
+
+// A workspace comes after the ones whose outputs it takes, however many stand between them; the rest keep their order.
+func TestAWorkspaceComesAfterWhatItTakes(t *testing.T) {
+	ws := func(id string, takes ...string) *Workspace {
+		w := &Workspace{ID: id}
+		for _, from := range takes {
+			w.Inputs = append(w.Inputs, WorkspaceInput{Workspace: from})
+		}
+		return w
+	}
+	for want, in := range map[string][]*Workspace{
+		"":                nil,
+		"a b c":           {ws("a"), ws("b"), ws("c")},
+		"lib app":         {ws("app", "lib"), ws("lib")},
+		"tools lib app":   {ws("app", "lib"), ws("tools"), ws("lib")},
+		"x y lib mid app": {ws("app", "mid"), ws("x"), ws("mid", "lib"), ws("y"), ws("lib")},
+		"b app":           {ws("app", "b", "not-asked-for"), ws("b")},
+		"a b":             {ws("a", "b"), ws("b", "a")}, // a circle is refused where the list is read: here it only must end
+		"itself other":    {ws("itself", "itself"), ws("other")},
+	} {
+		var got []string
+		for _, w := range inOrder(in) {
+			got = append(got, w.ID)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%v, want %s", got, want)
+		}
+	}
+}
