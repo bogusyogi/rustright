@@ -427,5 +427,5 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 	elapsed := round3(time.Since(started).Seconds())
 	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
 		"seconds": elapsed,
-		"counts":  ClassACounts{Total: len(ordered), Cached: cached, Ran: ran, Failed: failed, Skipped: skipped}}, nil
+		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed, "skipped": skipped}}, nil
 }
