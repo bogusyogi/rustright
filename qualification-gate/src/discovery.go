@@ -106,11 +106,30 @@ func (b *blobReader) close() {
 	}
 }
 
+// namingFiles asks Git once for the Rust files of these files that may name another one; nil when it did not answer.
+func namingFiles(repo, sha string) func() map[string]bool {
+	return func() map[string]bool {
+		args := []string{"grep", "-lzF", "-e", "[[package]]"} // every lock has it, so Git ends well also when no source names a file
+		for _, word := range discover.Naming {
+			args = append(args, "-e", word)
+		}
+		said, err := git(repo, append(args, sha, "--", "*.rs", "*Cargo.lock")...)
+		if err != nil {
+			return nil
+		}
+		names := map[string]bool{}
+		for _, name := range strings.Split(said, "\x00") {
+			names[strings.TrimPrefix(name, sha+":")] = true
+		}
+		return names
+	}
+}
+
 // discoverPlan is the step list internal/discover makes from a commit's files, as JSON, and what it came from.
-func discoverPlan(repo string, files map[string]bool, blobs map[string]string) (plan, source string, found bool, err error) {
+func discoverPlan(repo, sha string, files map[string]bool, blobs map[string]string) (plan, source string, found bool, err error) {
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
-	plan, source, found, err = discover.Discover(files, reader.read)
+	plan, source, found, err = discover.Discover(files, reader.read, namingFiles(repo, sha))
 	if err == nil && reader.err != nil {
 		err = fmt.Errorf("could not read the commit's files: %v", reader.err)
 	}

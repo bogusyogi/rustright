@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 var (
@@ -19,7 +20,9 @@ var (
 	idPattern   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 	featValue   = regexp.MustCompile(`^[A-Za-z0-9_./+,-]+$`)
 	pathValue   = regexp.MustCompile(`\bpath\s*=\s*"([^"]+)"`)
-	included    = regexp.MustCompile(`\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"`)
+	included    = regexp.MustCompile(`(?:\binclude(?:_str|_bytes)?!\s*\(\s*|(?:#\[|,\s*)path ?= ?)"([^"]+)"`)
+	fromCrate   = regexp.MustCompile(`\binclude(?:_str|_bytes)?!\s*\(\s*concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"/([^"]+)"`)
+	childModule = regexp.MustCompile(`(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;`)
 	rerunPath   = regexp.MustCompile(`cargo::?rerun-if-changed=([^"{}\s)]+)`)
 	memberList  = regexp.MustCompile(`(?s)\bmembers\s*=\s*\[(.*?)\]`)
 	excludeList = regexp.MustCompile(`(?s)\bexclude\s*=\s*\[(.*?)\]`)
@@ -28,6 +31,9 @@ var (
 	goVersion   = regexp.MustCompile(`(?m)^go\s+(1\.\d+\.\d+)\s*$`)
 	forbidden   = regexp.MustCompile(`(?i)^(CARGO_TARGET_DIR|CARGO_BUILD_BUILD_DIR|CARGO_BUILD_TARGET_DIR|GATE_TARGET_DIR|GATE_BUILD_DIR|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|SCCACHE_.*)$`)
 )
+
+// Naming is every word by which a Rust file names another file: one that holds none of them is not read for that.
+var Naming = []string{"include!", "include_str!", "include_bytes!", "rerun-if-changed", `path = "`, `path="`, `path ="`, `path= "`}
 
 type outStep struct {
 	Cmd     string   `json:"cmd"`
@@ -85,14 +91,15 @@ type document struct {
 }
 
 type finder struct {
-	files map[string]bool
-	read  func(string) string
-	dirs  map[string]bool // every folder that holds a committed file
-	cfg   *gateConfig
-	used  map[string]bool
-	all   []string            // every committed file, sorted
-	names map[string][]string // a crate's named files (named), once
-	apps  map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
+	files  map[string]bool
+	read   func(string) string
+	dirs   map[string]bool // every folder that holds a committed file
+	cfg    *gateConfig
+	used   map[string]bool
+	all    []string               // every committed file, sorted
+	names  map[string][]string    // a crate's named files (named), once
+	naming func() map[string]bool // the Rust files that may name another; nil: any may
+	apps   map[string][]string    // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
 	unread   error // a file that says what to build and could not be read: the repository is refused
@@ -100,7 +107,9 @@ type finder struct {
 
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
 // is not found: there is nothing to run. gate.json is retired and is refused by the callers.
-func Discover(files map[string]bool, read func(rel string) string) (planJSON, source string, found bool, err error) {
+//
+// naming, when it is given, answers which Rust files hold one of the words of Naming, or nil when that is not known: the others are not read.
+func Discover(files map[string]bool, read func(rel string) string, naming ...func() map[string]bool) (planJSON, source string, found bool, err error) {
 	hasTOML := files[".gate.toml"]
 	source = "native-manifests"
 	var cfg *gateConfig
@@ -121,7 +130,10 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		return texts[rel]
 	}
 	f := &finder{files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
-		names: map[string][]string{}}
+		names: map[string][]string{}, naming: func() map[string]bool { return nil }}
+	if len(naming) > 0 {
+		f.naming = sync.OnceValue(naming[0])
+	}
 	for name := range files {
 		for d := path.Dir(name); d != "."; d = path.Dir(d) {
 			f.dirs[d] = true

@@ -910,7 +910,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if files[retiredConfig] {
 		return nil, "", &ConfigError{[]string{retiredMessage}}
 	}
-	text, label, found, err := discoverPlan(repo, files, blobs)
+	text, label, found, err := discoverPlan(repo, sha, files, blobs)
 	if err != nil {
 		return nil, "", &ConfigError{[]string{err.Error()}}
 	}

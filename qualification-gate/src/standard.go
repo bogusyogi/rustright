@@ -223,12 +223,12 @@ func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
 
 // standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
 // they are, for a path Cargo's configuration names.
-func standardRules(repo string, files map[string]bool, read func(string) string) ([]string, error) {
+func standardRules(repo, sha string, files map[string]bool, read func(string) string) ([]string, error) {
 	if files[retiredConfig] {
 		return nil, fmt.Errorf("%s", retiredMessage)
 	}
 	name := ""
-	plan, source, found, err := discover.Discover(files, read)
+	plan, source, found, err := discover.Discover(files, read, namingFiles(repo, sha))
 	if err != nil {
 		return nil, err
 	}
@@ -542,7 +542,7 @@ func standardCommit(repo, sha string) ([]string, error) {
 	}
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
-	broken, err := standardRules(realPath(repo), files, reader.read)
+	broken, err := standardRules(realPath(repo), sha, files, reader.read)
 	if err == nil && reader.err != nil {
 		err = fmt.Errorf("could not read the commit's files: %v", reader.err)
 	}

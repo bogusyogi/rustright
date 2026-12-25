@@ -389,14 +389,37 @@ func (f *finder) named(crate string) []string {
 	if out, ok := f.names[crate]; ok {
 		return out
 	}
-	out := []string{}
+	out, sources, naming := []string{}, []string{}, f.naming()
 	for _, name := range f.all {
-		if !strings.HasSuffix(name, ".rs") || (crate != "." && !strings.HasPrefix(name, crate+"/")) || f.owner(name) != crate {
-			continue
+		if strings.HasSuffix(name, ".rs") && (naming == nil || naming[name]) && (crate == "." || strings.HasPrefix(name, crate+"/")) && f.owner(name) == crate {
+			sources = append(sources, name)
 		}
-		src := f.read(name)
+	}
+	taken := map[string]bool{} // another crate's files that are compiled into this one: what they pull in is looked at too
+	for i := 0; i < len(sources); i++ {
+		name := sources[i]
+		src, dir := f.read(name), path.Dir(name)
+		var pulls []string
 		for _, m := range included.FindAllStringSubmatch(src, -1) {
-			out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
+			pulls = append(pulls, path.Join(dir, m[1]))
+		}
+		for _, m := range fromCrate.FindAllStringSubmatch(src, -1) {
+			pulls = append(pulls, path.Join(crate, m[1]))
+		}
+		if taken[name] {
+			for _, m := range childModule.FindAllStringSubmatch(src, -1) {
+				pulls = append(pulls, path.Join(dir, m[1]+".rs"), path.Join(dir, m[1], "mod.rs"), path.Join(strings.TrimSuffix(name, ".rs"), m[1]+".rs"))
+			}
+		}
+		for _, p := range pulls {
+			p = strings.Join(f.inside(p), "")
+			if p == "" {
+				continue
+			}
+			out = append(out, p)
+			if strings.HasSuffix(p, ".rs") && f.owner(p) != crate && !taken[p] {
+				taken[p], sources = true, append(sources, p)
+			}
 		}
 		if path.Base(name) == "build.rs" {
 			for _, m := range rerunPath.FindAllStringSubmatch(src, -1) {

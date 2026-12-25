@@ -263,6 +263,78 @@ func TestCommittedFrontendNeedsNoSetup(t *testing.T) {
 	wantIn(t, "reads", strs(ws["reads"]), "dist", "src-tauri")
 }
 
+// Rust compiles a file of another crate as its own by #[path], include! and the manifest's folder: rightkit-ledger, Prana's Windows app, Ward and MailRight do, and a
+// change there kept their pass (audits of 25 December 2026). What such a file pulls in counts too.
+func TestCodeTakenFromAnotherCrateIsRead(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"app\", \"other\"]\n",
+		"Cargo.lock", "\n",
+		"app/Cargo.toml", named("app"),
+		"app/src/lib.rs", "#[path = \"../../other/src/hook.rs\"]\nmod hook;\n#[path = \"own.rs\"]\nmod own;\n// #[path = \"../../../out.rs\"]\n#[cfg_attr(windows, path = \"../../shared/win.rs\")]\nmod sys;\ninclude!(\"../../shared/table.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n",
+		"app/src/own.rs", "const T: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../shared/words.txt\"));\n",
+		"other/Cargo.toml", named("other"),
+		"other/src/lib.rs", "pub fn o() {}\n",
+		"other/src/unused.rs", "\n",
+		"other/src/hook.rs", "#[path = \"deeper.rs\"]\nmod deeper;\nmod plain;\n",
+		"other/src/deeper.rs", "include!(\"hook.rs\");\n", // a circle ends
+		"other/src/plain.rs", "\n",
+		"other/src/hook/plain.rs", "\n",
+		"shared/table.rs", "const B: &[u8] = include_bytes!(\"table.bin\");\n",
+		"shared/table.bin", "x\n",
+		"shared/win.rs", "\n",
+		"shared/words.txt", "x\n",
+		"shared/unused.txt", "x\n"))
+	reads := strs(workspace(t, doc, "app")["reads"])
+	wantIn(t, "reads", reads, "app", "other/src/hook.rs", "other/src/deeper.rs", "other/src/plain.rs", "shared/table.rs", "shared/table.bin", "shared/words.txt", "shared/win.rs")
+	wantOut(t, "reads", reads, "other", "other/src/lib.rs", "other/src/unused.rs", "shared", "shared/unused.txt")
+	if other := strs(workspace(t, doc, "other")["reads"]); slices.ContainsFunc(other, func(r string) bool { return strings.HasPrefix(r, "shared") || r == "app" }) {
+		t.Errorf("the crate it is taken from reads: %v", other)
+	}
+}
+
+// Discovery read all 8,352 Rust files of RightKit to find the 394 that name another file: 4 of the 5 seconds before every command. It reads those it is told of.
+func TestOnlySourcesThatNameAFileAreRead(t *testing.T) {
+	files := kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"app\", \"other\"]\n",
+		"Cargo.lock", "\n",
+		"app/Cargo.toml", named("app")+"[lib]\ntest = false\n",
+		"app/src/lib.rs", "include!(\"../../other/src/taken.rs\");\n",
+		"other/Cargo.toml", named("other")+"[lib]\ntest = false\n",
+		"other/src/lib.rs", "pub fn o() {}\n",
+		"other/src/taken.rs", "mod below;\n",
+		"other/src/below.rs", "\n")
+	for i := range 40 {
+		files[fmt.Sprintf("app/src/m%d.rs", i)] = "pub fn f() {}\n"
+	}
+	set, read := repo(files)
+	count := map[string]int{}
+	counted := func(rel string) string { count[rel]++; return read(rel) }
+	whole, _, _, err := Discover(set, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	told, _, _, err := Discover(set, counted, func() map[string]bool { asked++; return map[string]bool{"app/src/lib.rs": true} })
+	if err != nil || told != whole || asked != 1 {
+		t.Fatalf("the plan is another one when it is told (asked %d times): %v", asked, err)
+	}
+	mods := 0
+	for name, n := range count {
+		if strings.Contains(name, "/src/m") {
+			mods++
+		}
+		if n != 1 {
+			t.Errorf("%s was read %d times", name, n)
+		}
+	}
+	if mods != 0 || count["app/src/lib.rs"] != 1 || count["other/src/taken.rs"] != 1 {
+		t.Errorf("%d files that name nothing were read: %v", mods, count)
+	}
+	if blind, _, _, err := Discover(set, read, func() map[string]bool { return nil }); err != nil || blind != whole {
+		t.Errorf("when Git gave no answer every file is read: %v", err)
+	}
+}
+
 // The folder's .cargo names registries, sources and patches: with another one the same lock file may no longer hold.
 func TestALockCheckReadsCargosSettings(t *testing.T) {
 	doc, _, _ := run(t, kv(
