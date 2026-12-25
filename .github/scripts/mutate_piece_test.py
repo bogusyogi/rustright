@@ -146,5 +146,15 @@ class Results(unittest.TestCase):
         self.assertIn("mutate result:", shown.getvalue())
 
 
+class OnePieceOfMany(unittest.TestCase):
+    def test_a_request_for_one_piece_makes_one_job_that_knows_how_many_there_are(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, ".github"))
+            with open(os.path.join(root, ".github", "qualify.json"), "w", encoding="utf-8") as f:
+                f.write('{"systems": ["linux"], "part": "mutate", "pieces": 12, "piece": 2}')
+            matrix = q.matrix_for(q.read_request(root, "refs/heads/some-branch"))["include"]
+        self.assertEqual([(2, 12)], [(entry["piece"], entry["pieces"]) for entry in matrix])
+
+
 if __name__ == "__main__":
     unittest.main()

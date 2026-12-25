@@ -152,7 +152,8 @@ def jobs_for(request):
     if request["part"] == "mutate" and request["piece"] is None:
         return [{"part": "mutate", "piece": number, "test": None, "package": None, "pieces": request["pieces"]}
                 for number in range(1, request["pieces"] + 1)]
-    return [{key: request[key] for key in ("part", "piece", "test", "package")}]
+    keys = ("part", "piece", "test", "package") + (("pieces",) if request["part"] == "mutate" else ())
+    return [{key: request[key] for key in keys}]
 
 
 def names_of(test):
