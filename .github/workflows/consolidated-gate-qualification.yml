@@ -73,7 +73,7 @@ jobs:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
           # the mutate part needs the history back to main (26 December 2026); every other part stays shallow
-          fetch-depth: ${{ matrix.part == 'mutate' && 0 || 1 }}
+          fetch-depth: ${{ matrix.part == 'mutate' && '0' || '1' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.5'
