@@ -108,6 +108,9 @@ func rustHost(t *testing.T) string {
 	return strings.TrimSpace(host)
 }
 
+// clippyLint is the Class B step of a Rust workspace the crates journey gets from discovery: Class B is not optional.
+const clippyLint = "cargo clippy --all-targets --no-deps --locked --release --offline -- -D warnings"
+
 // writeThreeCrates is a chain core, mid and top of one workspace, with the pinned toolchain and a lockfile.
 func writeThreeCrates(j *journey) {
 	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"core\", \"mid\", \"top\"]\n\n[profile.release]\nincremental = true\n")
@@ -130,6 +133,7 @@ func TestP141CommentOnlyEditUnderIncrementalRelease(t *testing.T) {
 		writeThreeCrates(j)
 		j.plan(planOf(nil, space("app", map[string]any{
 			"reads": []string{"core", "mid", "top", "Cargo.toml", "Cargo.lock"},
+			"b":     []string{clippyLint},
 			"build": []map[string]any{makes("cargo build --release --locked --offline", "release/libjrn_top.rlib")},
 		})))
 		j.commit("the crates")
@@ -151,6 +155,7 @@ func TestP140NamedTargetReleaseBuild(t *testing.T) {
 		writeThreeCrates(j)
 		j.plan(planOf(nil, space("app", map[string]any{
 			"reads": []string{"core", "mid", "top", "Cargo.toml", "Cargo.lock"},
+			"b":     []string{clippyLint},
 			"build": []map[string]any{makes("cargo build --release --locked --offline --target "+host, host+"/release/libjrn_top.rlib")},
 		})))
 		j.commit("the crates")
