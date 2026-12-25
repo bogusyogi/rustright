@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bogusyogi/rightkit/rundb"
+	"github.com/bogusyogi/rightkit/rundb/store"
 )
 
 // gate is a made-up Gate home, written as Gate writes it.
@@ -68,7 +73,7 @@ func (g *gate) job(run, step, log string) string {
 }
 
 func (g *gate) pass(job, step, crate string) {
-	key := digest(job + step)
+	key := rundb.Digest(job + step)
 	g.json("cache/"+key[:2]+"/"+key+".json", m{"id": "repo/" + crate + "/" + step, "job": job, "status": "pass", "first_commit": "c0ffee", "seconds": 1.5})
 }
 
@@ -91,15 +96,36 @@ func ask(args ...string) (int, string) {
 	return code, out.String()
 }
 
-func one(t *testing.T, file, query string, args ...any) string {
+// reader is the live ledger, never a snapshot of it.
+func reader(t *testing.T, file string) *store.Session {
 	t.Helper()
-	db, err := openToRead(file)
+	session, err := ledger(options{db: file}, io.Discard).Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if session.Snapshot {
+		t.Fatal("a snapshot answers in place of the ledger")
+	}
+	return session
+}
+
+// writer goes round the ledger's own rules, as another program could.
+func writer(t *testing.T, file string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	return db
+}
+
+func one(t *testing.T, file, query string, args ...any) string {
+	t.Helper()
+	db := reader(t, file)
 	defer db.Close()
 	var v sql.NullString
-	if err := db.QueryRow(query, args...).Scan(&v); err != nil {
+	if err := db.DB.QueryRow(query, args...).Scan(&v); err != nil {
 		t.Fatal(query, err)
 	}
 	return v.String
@@ -114,12 +140,9 @@ func want(t *testing.T, file, expected, query string, args ...any) {
 
 func sum(t *testing.T, file string) string {
 	t.Helper()
-	db, err := openToRead(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := reader(t, file)
 	defer db.Close()
-	text, err := contents(db)
+	text, err := contents(db.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +164,7 @@ func fingerprint(t *testing.T, folder string) string {
 		if e.Type().IsRegular() {
 			raw, _ = os.ReadFile(path)
 		}
-		fmt.Fprintln(&all, path, info.Mode(), info.ModTime().UnixNano(), digest(string(raw))[:12])
+		fmt.Fprintln(&all, path, info.Mode(), info.ModTime().UnixNano(), rundb.Digest(string(raw))[:12])
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -252,10 +275,7 @@ func TestTwoRecordsThatDisagreeAreSetAsideAndTheFirstStands(t *testing.T) {
 	if _, said := ask("status", "--db", db); !strings.Contains(said, "ended as fail, and this says pass") {
 		t.Error(said)
 	}
-	w, err := openToWrite(db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := writer(t, db)
 	defer w.Close()
 	for _, change := range []string{`update attempt set outcome = 'pass' where outcome = 'fail'`, `delete from attempt`, `update run set outcome = 'pass' where outcome = 'fail'`, `delete from run where outcome = 'fail'`} {
 		if _, err := w.Exec(change); err == nil {
@@ -319,10 +339,7 @@ func TestAJobSeenHalfDoneIsReadToItsEndDaysLater(t *testing.T) {
 	db := g.ledger()
 	job := g.job("run-a", "build:1", "$ cargo build -p shop -vv\n   Comp")
 	g.sync(db)
-	w, err := openToWrite(db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := writer(t, db)
 	back := time.Now().Add(-90 * time.Hour)
 	if _, err := w.Exec(`update origin set last_sync = ?`, back.UTC().Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
@@ -376,13 +393,19 @@ func TestNoSecretVariableOrArgumentIsKept(t *testing.T) {
 	if one(t, db, `select excerpt from attempt`) == "" {
 		t.Fatal("no excerpt")
 	}
-	for _, name := range []string{db, db + "-wal"} {
-		raw, _ := os.ReadFile(name)
+	if err := filepath.WalkDir(filepath.Dir(db), func(name string, e fs.DirEntry, err error) error { // its snapshot too
+		if err != nil || e.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(name)
 		for _, secret := range secrets {
 			if bytes.Contains(raw, []byte(secret)) {
 				t.Errorf("%s is in %s\n%s", secret, filepath.Base(name), one(t, db, `select excerpt from attempt`))
 			}
 		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	g.job("run-a", "test:2", "$ x\n"+strings.Repeat("error: é is wrong here and there\n", 500))
 	g.sync(db)
@@ -432,34 +455,33 @@ func TestALedgerThatIsLockedReadOnlyFullOrDamaged(t *testing.T) {
 		g.pass(job, "build:1", "shop")
 	}
 
-	holder, err := openToWrite(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := holder.Begin()
-	if err != nil {
+	holder := writer(t, db)
+	if _, err := holder.Exec("begin immediate"); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	if code, said := ask("sync", "--home", g.home, "--db", db); code != 1 || !strings.Contains(said, "another sync is writing") || time.Since(began) > 10*time.Second {
+	if code, said := ask("sync", "--home", g.home, "--db", db); code != 1 || !strings.Contains(said, "another program is writing") || time.Since(began) > 10*time.Second {
 		t.Error(code, said, time.Since(began))
 	}
 	if code, said := ask("status", "--db", db); code != 0 { // a reader does not wait for a writer
 		t.Error(said)
 	}
-	_ = tx.Rollback()
-
-	var pages int
-	if err := holder.QueryRow("pragma page_count").Scan(&pages); err != nil {
+	if _, err := holder.Exec("rollback"); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := holder.Exec(fmt.Sprintf("pragma max_page_count = %d", pages)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := syncHome(holder, g.home, false); err == nil || !strings.Contains(plain(db, err).Error(), "full") {
-		t.Error("a full disk was not told:", err)
 	}
 	holder.Close()
+
+	at := ledger(options{db: db, homes: []string{g.home}}, io.Discard)
+	fill := at.Fill
+	at.Fill = func(ctx context.Context, db *sql.DB) error {
+		if _, err := db.Exec("pragma max_page_count = 1"); err != nil { // SQLite takes the size it has
+			return err
+		}
+		return fill(ctx, db)
+	}
+	if _, _, err := at.Sync(t.Context()); store.KindOf(err) != store.Full || !strings.Contains(store.Explain(db, err).Error(), "full") {
+		t.Error("a full disk was not told:", err)
+	}
 	if sum(t, db) != whole {
 		t.Error("a sync that failed left a part of its rows")
 	}
@@ -475,20 +497,35 @@ func TestALedgerThatIsLockedReadOnlyFullOrDamaged(t *testing.T) {
 	}
 	g.job("run-z", "build:1", built)
 	if os.Geteuid() != 0 {
-		if code, said := ask("sync", "--home", g.home, "--db", db); code != 1 || !strings.Contains(said, "readonly") {
+		if code, said := ask("sync", "--home", g.home, "--db", db); code != 1 || !strings.Contains(said, "may not be written") {
 			t.Error("a read-only ledger:", code, said)
 		}
 	}
 	_ = os.Chmod(db, 0o644)
 
-	bad := filepath.Join(t.TempDir(), "bad.sqlite")
-	if err := os.WriteFile(bad, bytes.Repeat([]byte("not a database "), 1000), 0o644); err != nil {
+	bad := filepath.Join(t.TempDir(), "bad.sqlite") // it is moved away whole and made anew from Gate's records
+	garbage := bytes.Repeat([]byte("not a database "), 1000)
+	if err := os.WriteFile(bad, garbage, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, said := ask("sync", "--home", g.home, "--db", bad); code == 0 || !strings.Contains(said, "is damaged") {
+	if code, said := ask("sync", "--home", g.home, "--db", bad); code != 0 || !strings.Contains(said, "was made anew") {
 		t.Error(code, said)
 	}
-	if code, said := ask("status", "--db", filepath.Join(t.TempDir(), "none.sqlite")); code != 2 || !strings.Contains(said, "run gate-ledger sync") {
+	again := g.ledger()
+	g.sync(again)
+	if sum(t, bad) != sum(t, again) {
+		t.Error("the ledger made anew is another one")
+	}
+	kept := false
+	_ = filepath.WalkDir(ledger(options{db: bad}, io.Discard).QuarantineDir(), func(path string, _ fs.DirEntry, _ error) error {
+		raw, _ := os.ReadFile(path)
+		kept = kept || bytes.Equal(raw, garbage)
+		return nil
+	})
+	if !kept {
+		t.Error("the damaged file was not kept")
+	}
+	if code, said := ask("status", "--db", filepath.Join(t.TempDir(), "none.sqlite")); code != 2 || !strings.Contains(said, "run a sync first") {
 		t.Error(code, said)
 	}
 }
@@ -511,8 +548,8 @@ func TestASyncThatIsKilledGoesOnWhereItStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	for part := 0; part == 0; time.Sleep(time.Millisecond) {
-		if r, err := openToRead(db); err == nil {
-			_ = r.QueryRow(`select count(*) from attempt`).Scan(&part)
+		if r, err := ledger(options{db: db}, io.Discard).Read(t.Context()); err == nil {
+			_ = r.DB.QueryRow(`select count(*) from attempt`).Scan(&part)
 			r.Close()
 		}
 		if child.ProcessState != nil {
@@ -561,4 +598,94 @@ func TestTheQueriesSayWhatIsKnownAndWhatIsNot(t *testing.T) {
 			t.Errorf("%v was answered: %s", args, said)
 		}
 	}
+}
+
+// A file cut short that grew past its old size with the same first line was taken for the old one (found on 25 December 2026, before the shared module).
+func TestAFileCutShortThatGrewAgainIsReadFromItsStart(t *testing.T) {
+	g := newGate(t)
+	row := func(n int) string {
+		return fmt.Sprintf(`{"at": %d, "commit": "c", "repo": "/w/shop", "status": "pass"}`+"\n", 1000+n)
+	}
+	db := g.ledger()
+	g.put("logs/builds.jsonl", row(1)+row(2)+row(3))
+	g.sync(db)
+	g.put("logs/builds.jsonl", row(1)+row(4)+row(5)+row(6))
+	if _, said := ask("sync", "--home", g.home, "--db", db); !strings.Contains(said, "is another file than before") {
+		t.Error("the gap is not told:", said)
+	}
+	want(t, db, "6", `select count(*) from summary`)
+}
+
+func TestStatusForAProgramNamesTheSharedModule(t *testing.T) {
+	g, _, _ := example(t)
+	db := filepath.Join(t.TempDir(), "a b%#.sqlite")
+	g.sync(db)
+	_, said := ask("status", "--json", "--db", db)
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(said), &doc); err != nil || doc["rundb"] != rundb.Version {
+		t.Fatal(err, said)
+	}
+	for _, name := range []string{"homes", "runs", "steps", "set_aside"} {
+		if part, _ := doc[name].(map[string]any); part["columns"] == nil || part["rows"] == nil {
+			t.Errorf("no %s in %s", name, said)
+		}
+	}
+}
+
+// When the live ledger cannot be read its snapshot answers. That answer is old, and must say so.
+func TestASnapshotAnswersAsHistory(t *testing.T) {
+	g, _, _ := example(t)
+	db := g.ledger()
+	if _, said := ask("sync", "--home", g.home, "--db", db); !strings.Contains(said, "a verified snapshot was made in ") {
+		t.Error("the first snapshot is not told apart from the import:", said)
+	}
+	newer := g.job("run-newer", "build:1", strings.ReplaceAll(built, "shop", "newcomer"))
+	g.pass(newer, "build:1", "newcomer")
+	if _, said := ask("sync", "--home", g.home, "--db", db); strings.Contains(said, "snapshot") {
+		t.Error("a snapshot that is not due:", said)
+	}
+	if _, said := ask("trend", "newcomer", "--db", db); strings.Contains(said, "HISTORICAL") || !strings.Contains(said, "app build") {
+		t.Error("the live ledger:", said)
+	}
+	for _, side := range []string{"-wal", "-shm"} { // SQLite would have to write to read it now
+		if err := os.Remove(db + side); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"trend", "newcomer"}, {"status"}, {"failures"}, {"misses", "run-a"}, {"compare", "run-a", "run-b"}} {
+		_, said := ask(append(args, "--db", db)...)
+		if !strings.HasPrefix(said, "HISTORICAL: ") || !strings.Contains(said, "snapshot of 20") {
+			t.Errorf("%v does not say first that it is history, and of when: %s", args, said)
+		}
+		if strings.Contains(said, "app build") && args[0] == "trend" {
+			t.Errorf("the snapshot holds a row newer than itself: %s", said)
+		}
+	}
+	var doc map[string]any
+	if _, said := ask("status", "--json", "--db", db); json.Unmarshal([]byte(said), &doc) != nil || doc["historical"] != true || doc["snapshot_at"] == nil {
+		t.Error("status for a program:", doc)
+	}
+	g.sync(db)
+	if _, said := ask("trend", "newcomer", "--db", db); strings.Contains(said, "HISTORICAL") || !strings.Contains(said, "app build") {
+		t.Error("after a sync:", said)
+	}
+}
+
+func TestAnImportStandsWhenItsSnapshotFails(t *testing.T) {
+	g, _, _ := example(t)
+	db := g.ledger()
+	g.sync(db)
+	snapshots := ledger(options{db: db}, io.Discard).SnapshotDir()
+	if err := os.RemoveAll(snapshots); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snapshots, []byte("a file where the folder belongs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.job("run-newer", "build:1", built)
+	code, said := ask("sync", "--home", g.home, "--db", db)
+	if code != 0 || !strings.Contains(said, " 1 attempts and ") || !strings.Contains(said, "WARNING: the import above is committed, but no snapshot") {
+		t.Errorf("exit %d: %s", code, said)
+	}
+	want(t, db, "4", `select count(*) from attempt`)
 }

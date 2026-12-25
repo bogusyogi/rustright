@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/bogusyogi/rightkit/rundb"
 )
 
 // accountHome is the account's folder as the system knows it: HOME and LOCALAPPDATA differ from one app to the next.
@@ -92,7 +94,7 @@ func openHome(path string) (*home, error) {
 	}
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
-	return &home{path: path, origin: host + " " + runtime.GOOS + "/" + runtime.GOARCH + " " + digest(filepath.ToSlash(path))[:8], root: root}, nil
+	return &home{path: path, origin: host + " " + runtime.GOOS + "/" + runtime.GOARCH + " " + rundb.Digest(filepath.ToSlash(path))[:8], root: root}, nil
 }
 
 // entries lists a folder of the home, links left out. A folder that is not there is empty.

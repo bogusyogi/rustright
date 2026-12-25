@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,8 +15,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
+
+	"github.com/bogusyogi/rightkit/rundb"
 )
 
 // Gate gives a request an hour of work, and more for what it waited. A log that nothing was written to for logOver has ended, and so has a job as old as jobOver.
@@ -27,7 +27,7 @@ const jobsAtOnce = 200 // jobs read into one transaction
 
 type tally struct {
 	jobs, attempts, logBytes, receipts, runs, summaries, quarantined int64
-	missing, parts                                                   []string
+	missing, gaps, parts                                             []string
 }
 
 // syncer writes what one home has to tell. Rows and the cursor that says they were read are committed together.
@@ -38,39 +38,32 @@ type syncer struct {
 	origin  int64
 	own     bool
 	before  time.Time // the last sync of this home
-	cursors map[string]cursor
+	cursors map[string]rundb.Cursor
 	closed  map[string]bool // jobs of a run that had ended when they were read
 	sizes   map[string]readSize
 	now     time.Time
 	tally
 }
 
-type cursor struct {
-	generation, at, size int64
-	head                 string
-}
-
-func syncAll(o options, out io.Writer) error {
+func syncAll(db *sql.DB, o options, out io.Writer) error {
 	homes, err := gateHomes(o.homes)
 	if err != nil {
 		return err
 	}
-	db, err := openToWrite(o.db)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
 	for _, path := range homes {
 		began := time.Now()
 		s, err := syncHome(db, path, len(o.homes) == 0)
 		if err != nil {
-			return plain(o.db, err)
+			return err
 		}
 		h := s.h
 		fmt.Fprintf(out, "%s: %d jobs, %d attempts and %d bytes of logs read, %d receipts, %d runs, %d build rows, %d set aside, in %d ms (%s)\n", h.origin, s.jobs, s.attempts, s.logBytes,
 			s.receipts, s.runs, s.summaries, s.quarantined, time.Since(began).Milliseconds(), strings.Join(s.parts, ", "))
 		if len(s.missing) > 0 {
 			fmt.Fprintf(out, "  this home has no %s\n", strings.Join(s.missing, ", "))
+		}
+		for _, gap := range s.gaps {
+			fmt.Fprintln(out, "  "+gap)
 		}
 	}
 	return nil
@@ -83,7 +76,7 @@ func syncHome(db *sql.DB, path string, own bool) (*syncer, error) {
 		return nil, fmt.Errorf("the Gate home %s cannot be read: %w", path, err)
 	}
 	defer h.root.Close()
-	s := &syncer{db: db, h: h, own: own, now: time.Now(), cursors: map[string]cursor{}, sizes: map[string]readSize{}, closed: map[string]bool{}}
+	s := &syncer{db: db, h: h, own: own, now: time.Now(), cursors: map[string]rundb.Cursor{}, sizes: map[string]readSize{}, closed: map[string]bool{}}
 	if err = s.home(); err != nil && s.tx != nil {
 		_ = s.tx.Rollback()
 	}
@@ -101,17 +94,17 @@ func (s *syncer) home() (err error) {
 	}
 	s.before, _ = time.Parse(time.RFC3339, before)
 	if err = s.tx.QueryRow(`insert into origin (name, home, first_sync, last_sync) values (?, ?, ?, ?) on conflict (name) do update set last_sync = excluded.last_sync returning id`,
-		s.h.origin, redact(s.h.path), at, at).Scan(&s.origin); err != nil {
+		s.h.origin, rundb.Redact(s.h.path), at, at).Scan(&s.origin); err != nil {
 		return err
 	}
-	rows, err := s.tx.Query(`select path, generation, at, size, head from cursor where origin = ?`, s.origin)
+	rows, err := s.tx.Query(`select path, generation, at, size, head, before from cursor where origin = ?`, s.origin)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var path string
-		var c cursor
-		if err = rows.Scan(&path, &c.generation, &c.at, &c.size, &c.head); err != nil {
+		var c rundb.Cursor
+		if err = rows.Scan(&path, &c.Generation, &c.At, &c.Size, &c.Head, &c.Before); err != nil {
 			break
 		}
 		s.cursors[path] = c
@@ -160,15 +153,15 @@ func (s *syncer) do(query string, args ...any) error {
 	return err
 }
 
-func (s *syncer) keep(path string, c cursor) error {
+func (s *syncer) keep(path string, c rundb.Cursor) error {
 	s.cursors[path] = c
-	return s.do(`insert into cursor values (?, ?, ?, ?, ?, ?, ?) on conflict (origin, path) do update set generation = excluded.generation, at = excluded.at, size = excluded.size,
-		head = excluded.head, parser = excluded.parser`, s.origin, path, c.generation, c.at, c.size, c.head, parserVersion)
+	return s.do(`insert into cursor values (?, ?, ?, ?, ?, ?, ?, ?) on conflict (origin, path) do update set generation = excluded.generation, at = excluded.at, size = excluded.size,
+		head = excluded.head, before = excluded.before, parser = excluded.parser`, s.origin, path, c.Generation, c.At, c.Size, c.Head, c.Before, parserVersion)
 }
 
 // aside notes a record that cannot be read or does not agree with what is known. Neither is used.
 func (s *syncer) aside(path, why string, raw []byte) error {
-	done, err := s.tx.Exec(`insert into quarantine (origin, path, why, sha, seen) values (?, ?, ?, ?, ?) on conflict do nothing`, s.origin, path, cut(redact(why), 300), digest(string(raw)),
+	done, err := s.tx.Exec(`insert into quarantine (origin, path, why, sha, seen) values (?, ?, ?, ?, ?) on conflict do nothing`, s.origin, path, rundb.Cut(rundb.Redact(why), 300), rundb.Digest(string(raw)),
 		s.now.UTC().Format(time.RFC3339))
 	if err == nil {
 		n, _ := done.RowsAffected()
@@ -178,7 +171,7 @@ func (s *syncer) aside(path, why string, raw []byte) error {
 }
 
 // changed gives the entries of a folder that are new or were written since they were read. Each has its cursor, to be kept once it is read.
-func (s *syncer) changed(folder string, wanted func(os.DirEntry) bool) (names []string, at []cursor, err error) {
+func (s *syncer) changed(folder string, wanted func(os.DirEntry) bool) (names []string, at []rundb.Cursor, err error) {
 	all, err := s.h.entries(folder)
 	if err != nil { // it leads out of the home, or may not be read: the rest is still of use
 		return nil, nil, s.aside(folder, err.Error(), nil)
@@ -202,15 +195,15 @@ func (s *syncer) changed(folder string, wanted func(os.DirEntry) bool) (names []
 		if info == nil {
 			continue // it went while this looked
 		}
-		c := cursor{at: info.ModTime().UnixNano()}
+		c := rundb.Cursor{At: info.ModTime().UnixNano()}
 		if !e.IsDir() {
-			c.size = info.Size()
+			c.Size = info.Size()
 		}
 		was, known := s.cursors[folder+"/"+e.Name()]
-		if known && was.at == c.at && was.size == c.size {
+		if known && was.At == c.At && was.Size == c.Size {
 			continue
 		}
-		c.generation = was.generation + 1
+		c.Generation = was.Generation + 1
 		names, at = append(names, e.Name()), append(at, c)
 	}
 	return names, at, nil
@@ -246,14 +239,6 @@ func or(text string) any {
 	return text
 }
 
-func outcomeOf(status string) string {
-	switch status {
-	case "pass", "fail", "cancelled", "refused", "changed", "not-run", "timeout":
-		return status
-	}
-	return "unknown"
-}
-
 func (s *syncer) readRuns() error {
 	s.nothing("runs")
 	names, at, err := s.changed("runs", isJSON)
@@ -284,7 +269,7 @@ func (s *syncer) readRuns() error {
 			continue
 		}
 		dead := false
-		if pid := endless(raw); s.own && pid > 0 && gone(pid) { // it may have written its end just before it went
+		if pid := endless(raw); s.own && pid > 0 && rundb.StateOf(pid, 0) == rundb.ProcessGone { // it may have written its end just before it went
 			raw, err = s.h.read(path)
 			dead = endless(raw) == pid
 		}
@@ -311,7 +296,7 @@ func (s *syncer) readRuns() error {
 		if r.Repo == "" {
 			r.Repo = r.Folder
 		}
-		outcome := outcomeOf(r.State)
+		outcome := rundb.OutcomeOf(r.State)
 		if dead {
 			outcome, r.Reason = "interrupted", "its process is gone, and it wrote no end"
 		} else if outcome == "unknown" && r.Reason == "" {
@@ -325,7 +310,7 @@ func (s *syncer) readRuns() error {
 			err = s.do(`insert into run (origin, run_id, repo, folder, commit_sha, route, workspaces, started, ended, outcome, reason, source) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'runs')
 				on conflict (origin, run_id) do update set repo = excluded.repo, folder = excluded.folder, commit_sha = excluded.commit_sha, route = excluded.route,
 				workspaces = coalesce(excluded.workspaces, workspaces), started = excluded.started, ended = excluded.ended, outcome = excluded.outcome, reason = excluded.reason, source = excluded.source`,
-				s.origin, r.ID, or(repoName(r.Repo)), or(redact(r.Folder)), or(r.Commit), or(r.Route), or(strings.Join(named, " ")), or(r.Started), or(r.Ended), outcome, or(redact(r.Reason)))
+				s.origin, r.ID, or(repoName(r.Repo)), or(rundb.Redact(r.Folder)), or(r.Commit), or(r.Route), or(strings.Join(named, " ")), or(r.Started), or(r.Ended), outcome, or(rundb.Redact(r.Reason)))
 			s.runs++
 		case err == nil && was != outcome:
 			err = s.aside(path, "the run ended as "+was+", and this says "+outcome, raw)
@@ -345,25 +330,15 @@ func endless(raw []byte) int {
 		State string `json:"state"`
 		Ended string `json:"finished_at"`
 	}
-	if json.Unmarshal(raw, &r) != nil || r.Ended != "" || r.Route == "remote" || outcomeOf(r.State) != "unknown" {
+	if json.Unmarshal(raw, &r) != nil || r.Ended != "" || r.Route == "remote" || rundb.OutcomeOf(r.State) != "unknown" {
 		return 0
 	}
 	return r.PID
 }
 
-// gone says that no process has this number. One that has it may be another by now, so the opposite proves nothing.
-func gone(pid int) bool {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(87)) // ERROR_INVALID_PARAMETER: there is none
-	}
-	defer p.Release()
-	return errors.Is(p.Signal(syscall.Signal(0)), os.ErrProcessDone)
-}
-
 func repoName(path string) string { return path[strings.LastIndexAny(path, `/\`)+1:] }
 
-// readSummaries reads the lines added to builds.jsonl. A file that shrank or begins otherwise is a new one, read from its start: a line known already is no new row.
+// readSummaries reads the lines added to builds.jsonl. Another file in its place is read from its start: a line known already is no new row.
 func (s *syncer) readSummaries() error {
 	const path = "logs/builds.jsonl"
 	f, err := s.h.root.Open(path)
@@ -374,65 +349,59 @@ func (s *syncer) readSummaries() error {
 		return err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	was := s.cursors[path]
-	head := make([]byte, 256)
-	n, _ := f.ReadAt(head, 0)
-	head, _, whole := bytes.Cut(head[:n], []byte("\n"))
-	first := digest(string(head))
-	c := was
-	if !whole && n < 256 && was.size == 0 {
-		return nil // its first line is still being written
-	}
-	if was.head != first || info.Size() < was.size {
-		c = cursor{generation: was.generation + 1, head: first}
-	}
-	raw := make([]byte, info.Size()-c.size)
-	if n, err := f.ReadAt(raw, c.size); err != nil && !errors.Is(err, io.EOF) {
-		return err
-	} else {
-		raw = raw[:n]
-	}
-	end := bytes.LastIndexByte(raw, '\n') + 1 // a line that is being written is left for the next time
-	for _, line := range bytes.Split(raw[:end], []byte("\n")) {
-		if line = bytes.TrimSpace(line); len(line) == 0 {
-			continue
-		}
-		var r struct {
-			At         float64  `json:"at"`
-			Repo       string   `json:"repo"`
-			Commit     string   `json:"commit"`
-			Status     string   `json:"status"`
-			Worked     *float64 `json:"worked_seconds"`
-			Queued     *float64 `json:"in_line_seconds"`
-			Forecast   *float64 `json:"forecast_seconds"`
-			Built      *int     `json:"crates_built"`
-			Reused     *int     `json:"crates_reused"`
-			Workspaces string   `json:"workspaces"`
-			Fault      string   `json:"machine_fault"`
-		}
-		if err := json.Unmarshal(line, &r); err != nil || r.At == 0 {
-			if err := s.aside(path, fmt.Sprintf("a line is no build row (%v)", err), line); err != nil {
-				return err
-			}
-			continue
-		}
-		done, err := s.tx.Exec(`insert into summary (origin, at, repo, commit_sha, outcome, worked_s, queued_s, forecast_s, units_compiled, units_fresh, workspaces, machine_fault, row_sha)
-			values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing`, s.origin, r.At, or(repoName(r.Repo)), or(r.Commit), outcomeOf(r.Status), r.Worked, r.Queued, r.Forecast, r.Built,
-			r.Reused, or(r.Workspaces), or(redact(r.Fault)), digest(string(line)))
+	at := s.cursors[path]
+	for more := true; more; {
+		tail, err := rundb.ReadTail(f, at)
 		if err != nil {
 			return err
 		}
-		added, _ := done.RowsAffected()
-		s.summaries += added
+		if tail.Rotated {
+			s.gaps = append(s.gaps, path+" is another file than before: what the old one gained since the last sync was not seen")
+		}
+		if more = tail.More; !more && tail.Rest > 0 {
+			s.gaps = append(s.gaps, fmt.Sprintf("%s ends in %d bytes without a line end: they are read once the line is whole", path, tail.Rest))
+		}
+		for _, line := range tail.Lines {
+			if err := s.readSummary(path, line.Text); err != nil {
+				return err
+			}
+		}
+		if tail.Cursor != at {
+			if err := s.keep(path, tail.Cursor); err != nil {
+				return err
+			}
+		}
+		at = tail.Cursor
 	}
-	if c.size += int64(end); c == was {
-		return nil
+	return nil
+}
+
+func (s *syncer) readSummary(path string, line []byte) error {
+	var r struct {
+		At         float64  `json:"at"`
+		Repo       string   `json:"repo"`
+		Commit     string   `json:"commit"`
+		Status     string   `json:"status"`
+		Worked     *float64 `json:"worked_seconds"`
+		Queued     *float64 `json:"in_line_seconds"`
+		Forecast   *float64 `json:"forecast_seconds"`
+		Built      *int     `json:"crates_built"`
+		Reused     *int     `json:"crates_reused"`
+		Workspaces string   `json:"workspaces"`
+		Fault      string   `json:"machine_fault"`
 	}
-	return s.keep(path, c)
+	if err := json.Unmarshal(line, &r); err != nil || r.At == 0 {
+		return s.aside(path, fmt.Sprintf("a line is no build row (%v)", err), line)
+	}
+	done, err := s.tx.Exec(`insert into summary (origin, at, repo, commit_sha, outcome, worked_s, queued_s, forecast_s, units_compiled, units_fresh, workspaces, machine_fault, row_sha)
+			values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing`, s.origin, r.At, or(repoName(r.Repo)), or(r.Commit), rundb.OutcomeOf(r.Status), r.Worked, r.Queued, r.Forecast, r.Built,
+		r.Reused, or(r.Workspaces), or(rundb.Redact(r.Fault)), rundb.Digest(string(line)))
+	if err != nil {
+		return err
+	}
+	added, _ := done.RowsAffected()
+	s.summaries += added
+	return nil
 }
 
 var stepLog = regexp.MustCompile(`^(?:\d+-)?([a-z]+)-(\d+)\.log$`)
@@ -465,7 +434,7 @@ func seconds(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }
 
 type readJob struct {
 	name string
-	at   cursor
+	at   rundb.Cursor
 	run  string
 	logs []readLog
 	err  error
@@ -539,7 +508,7 @@ func (s *syncer) readJobs() error {
 }
 
 // readJob reads the logs of a job that are new or grew. It touches no database: many run at once.
-func (s *syncer) readJob(name string, at cursor) readJob {
+func (s *syncer) readJob(name string, at rundb.Cursor) readJob {
 	j := readJob{name: name, at: at}
 	files, err := s.h.entries("jobs/" + name)
 	if err != nil {
@@ -561,7 +530,7 @@ func (s *syncer) readJob(name string, at cursor) readJob {
 			continue
 		}
 		if l.raw, l.trouble = s.h.read(path); l.trouble == nil {
-			l.sha = digest(string(l.raw))
+			l.sha = rundb.Digest(string(l.raw))
 			l.step = parseStep(l.raw)
 		}
 		j.logs = append(j.logs, l)
@@ -637,7 +606,7 @@ func (s *syncer) storeLog(j *readJob, l *readLog, path string, run any, asked fl
 	fresh := ""
 	if len(p.fresh) > 0 {
 		list := strings.Join(p.fresh, "\n")
-		fresh = digest(list)
+		fresh = rundb.Digest(list)
 		if err := s.do(`insert into fresh_set values (?, ?) on conflict do nothing`, fresh, list); err != nil {
 			return err
 		}
@@ -723,7 +692,7 @@ func (s *syncer) readReceipts() error {
 		was := s.cursors["cache/"+shard]
 		for _, e := range files {
 			info, err := e.Info()
-			if err != nil || !isJSON(e) || info.ModTime().Add(time.Minute).UnixNano() < was.at { // one may be written before the folder's last change and named after it
+			if err != nil || !isJSON(e) || info.ModTime().Add(time.Minute).UnixNano() < was.At { // one may be written before the folder's last change and named after it
 				continue
 			}
 			path := "cache/" + shard + "/" + e.Name()
@@ -821,7 +790,7 @@ func (s *syncer) readPreflight(folder, repo, tree string) error {
 			continue
 		}
 		if err := s.do(`insert into preflight (origin, repo_key, tree, commit_sha, check_id, outcome, cached, seconds, seen_sha) values (?, ?, ?, ?, ?, ?, 0, ?, ?) on conflict do nothing`,
-			s.origin, repo, tree, or(r.Commit), c.ID, outcomeOf(c.Status), c.Seconds, digest(fmt.Sprint(r.Commit, c.Status, number(c.Seconds)))); err != nil {
+			s.origin, repo, tree, or(r.Commit), c.ID, rundb.OutcomeOf(c.Status), c.Seconds, rundb.Digest(fmt.Sprint(r.Commit, c.Status, number(c.Seconds)))); err != nil {
 			return err
 		}
 	}
@@ -852,7 +821,7 @@ func (s *syncer) readTests(folder, _, tree string) error {
 	}
 	for _, o := range r.Outcomes {
 		part := strings.Split(s.h.within(o.Log), "/")
-		outcome := outcomeOf(o.Status)
+		outcome := rundb.OutcomeOf(o.Status)
 		if len(part) != 3 || outcome == "unknown" || outcome == "not-run" {
 			continue
 		}

@@ -2,7 +2,10 @@ module gate-ledger
 
 go 1.27.5
 
-require modernc.org/sqlite v1.34.5
+require (
+	github.com/bogusyogi/rightkit/rundb v0.0.0-20261225082658-73985a60b580
+	modernc.org/sqlite v1.34.5
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

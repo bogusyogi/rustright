@@ -2,15 +2,17 @@ package main
 
 import (
 	"cmp"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/bogusyogi/rightkit/rundb"
+	"github.com/bogusyogi/rightkit/rundb/store"
 )
 
 // each calls use for every row, with its columns as text and "unknown" for what is not known.
@@ -61,16 +63,19 @@ func table(db *sql.DB, out io.Writer, heading, empty, query string, args ...any)
 
 const when = `strftime('%Y-%m-%d %H:%MZ', `
 
-func showStatus(db *sql.DB, out io.Writer, digests bool) error {
-	for _, q := range [][3]string{
-		{"HOME\tLAST SYNC\tRUNS\tSTEPS\tBUILD ROWS\tLOGS\tLOG BYTES\tFIRST STEP", "no home was read yet", `select name, last_sync, (select count(*) from run where origin = o.id), (select count(*) from attempt where origin = o.id),
+// known are the questions of status: what it calls the answer, the heading, what an empty answer means, and the query.
+var known = [][4]string{
+	{"homes", "HOME\tLAST SYNC\tRUNS\tSTEPS\tBUILD ROWS\tLOGS\tLOG BYTES\tFIRST STEP", "no home was read yet", `select name, last_sync, (select count(*) from run where origin = o.id), (select count(*) from attempt where origin = o.id),
 			(select count(*) from summary where origin = o.id), (select count(*) from log_ref where origin = o.id), (select coalesce(sum(size), 0) from log_ref where origin = o.id),
 			(select ` + when + `min(asked), 'unixepoch') from attempt where origin = o.id) from origin o order by name`},
-		{"\nRUNS THAT ENDED AS\tHOW MANY", "\nno runs", `select case when outcome != 'unknown' then outcome when source = 'jobs' then 'unknown: Gate kept its logs and no record of the run' else 'unknown: it has no end yet' end, count(*) from run group by 1 order by 2 desc`},
-		{"\nSTEPS THAT ENDED AS\tHOW MANY\tWITHOUT A TIME\tWITHOUT A RUN\tWITHOUT A CRATE", "\nno steps", `select outcome, count(*), sum(seconds is null), sum(run is null), sum(crate is null) from attempt group by outcome order by 2 desc`},
-		{"\nSET ASIDE\tHOW MANY\tFOR EXAMPLE", "\nnothing was set aside", `select substr(why, 1, 90), count(*), min(path) from quarantine group by 1 order by 2 desc limit 10`},
-	} {
-		if err := table(db, out, q[0], q[1], q[2]); err != nil {
+	{"runs", "\nRUNS THAT ENDED AS\tHOW MANY", "\nno runs", `select case when outcome != 'unknown' then outcome when source = 'jobs' then 'unknown: Gate kept its logs and no record of the run' else 'unknown: it has no end yet' end, count(*) from run group by 1 order by 2 desc`},
+	{"steps", "\nSTEPS THAT ENDED AS\tHOW MANY\tWITHOUT A TIME\tWITHOUT A RUN\tWITHOUT A CRATE", "\nno steps", `select outcome, count(*), sum(seconds is null), sum(run is null), sum(crate is null) from attempt group by outcome order by 2 desc`},
+	{"set_aside", "\nSET ASIDE\tHOW MANY\tFOR EXAMPLE", "\nnothing was set aside", `select substr(why, 1, 90), count(*), min(path) from quarantine group by 1 order by 2 desc limit 10`},
+}
+
+func showStatus(db *sql.DB, out io.Writer, digests bool) error {
+	for _, q := range known {
+		if err := table(db, out, q[1], q[2], q[3]); err != nil {
 			return err
 		}
 	}
@@ -78,14 +83,32 @@ func showStatus(db *sql.DB, out io.Writer, digests bool) error {
 	if !digests {
 		return nil
 	}
-	sum, err := contents(db)
-	fmt.Fprintln(out, "digest", sum)
+	all, err := contents(db)
+	fmt.Fprintln(out, "digest", rundb.Digest(all))
 	return err
 }
 
-// contents is a digest of all that was imported. Row numbers and the times of the syncs are left out.
+// statusJSON is status for a program. Every value is a text, "unknown" where nothing is known.
+func statusJSON(session *store.Session, out io.Writer) error {
+	answer := map[string]any{"rundb": rundb.Version, "tables": tables, "historical": session.Snapshot}
+	if session.Snapshot { // nothing newer is in it
+		answer["snapshot_at"] = session.At.UTC().Format(time.RFC3339)
+	}
+	for _, q := range known {
+		rows := [][]string{}
+		if err := each(session.DB, func(row []string) { rows = append(rows, slices.Clone(row)) }, q[3]); err != nil {
+			return err
+		}
+		answer[q[0]] = map[string]any{"columns": strings.Split(strings.ToLower(strings.TrimSpace(q[1])), "\t"), "rows": rows}
+	}
+	line, err := json.MarshalIndent(answer, "", "  ")
+	fmt.Fprintln(out, string(line))
+	return err
+}
+
+// contents is all that was imported, always in one order. Row numbers and the times of the syncs are left out.
 func contents(db *sql.DB) (string, error) {
-	sum := sha256.New()
+	var all strings.Builder
 	for _, query := range []string{
 		`select o.name, run_id, repo, folder, commit_sha, tree, route, workspaces, started, ended, outcome, reason, source from run r join origin o on o.id = r.origin order by 1, 2`,
 		`select o.name, at, repo, commit_sha, outcome, worked_s, queued_s, forecast_s, units_compiled, units_fresh, workspaces, machine_fault, row_sha from summary s join origin o on o.id = s.origin order by 1, row_sha`,
@@ -97,11 +120,11 @@ func contents(db *sql.DB) (string, error) {
 		`select o.name, path, size, sha, complete, parser from log_ref l join origin o on o.id = l.origin order by 1, 2`,
 		`select o.name, path, why, sha from quarantine q join origin o on o.id = q.origin order by 1, 2, 3, 4`,
 	} {
-		if err := each(db, func(row []string) { fmt.Fprintf(sum, "%q\n", row) }, query); err != nil {
+		if err := each(db, func(row []string) { fmt.Fprintf(&all, "%q\n", row) }, query); err != nil {
 			return "", err
 		}
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
+	return all.String(), nil
 }
 
 func since(days int) float64 { return float64(time.Now().AddDate(0, 0, -days).Unix()) }
@@ -204,13 +227,12 @@ func (r *oneRun) read(db *sql.DB) error {
 
 var phases = []string{"setup", "lint", "app build", "test compile", "doctest", "test run", "package", "other", "unknown"}
 
-func showCompare(db, other *sql.DB, out io.Writer, a, b string) error {
+func showCompare(db *sql.DB, out io.Writer, a, b string) error {
 	var both [2]*oneRun
 	for i, name := range []string{a, b} {
-		from := []*sql.DB{db, other}[i]
-		r, err := findRun(from, name)
+		r, err := findRun(db, name)
 		if err == nil {
-			err = r.read(from)
+			err = r.read(db)
 		}
 		if err != nil {
 			return err

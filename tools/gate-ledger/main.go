@@ -3,20 +3,25 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
+
+	"github.com/bogusyogi/rightkit/rundb/store"
 )
 
 const usage = `gate-ledger: a history of Gate's own records. It reads them and decides nothing.
 
   gate-ledger sync                       read what is new in Gate's home
-  gate-ledger status [--digest]          what is known and what is missing; the digest is the same for the same records
+  gate-ledger status [--digest | --json] what is known and what is missing; the digest is the same for the same records
   gate-ledger failures [--days N]        failures that come back, the most frequent first
-  gate-ledger compare RUN_A RUN_B        two runs, phase by phase; --with FILE reads RUN_B from another ledger
+  gate-ledger compare RUN_A RUN_B        two runs, phase by phase
   gate-ledger misses RUN                 what Cargo compiled in a run, and why
   gate-ledger trend CRATE [--days N]     how long a crate's steps took, day by day
 
@@ -27,10 +32,11 @@ const usage = `gate-ledger: a history of Gate's own records. It reads them and d
 
 type options struct {
 	homes      []string
-	db, with   string
+	db         string
 	days       int
 	sync       bool
 	digest     bool
+	json       bool
 	positional []string
 }
 
@@ -45,7 +51,7 @@ func parseArgs(args []string) (options, error) {
 	f.SetOutput(io.Discard)
 	f.Var((*list)(&o.homes), "home", "")
 	f.StringVar(&o.db, "db", "", "")
-	f.StringVar(&o.with, "with", "", "")
+	f.BoolVar(&o.json, "json", false, "")
 	f.IntVar(&o.days, "days", 30, "")
 	f.BoolVar(&o.sync, "sync", false, "")
 	f.BoolVar(&o.digest, "digest", false, "")
@@ -88,34 +94,31 @@ func run(args []string, out, errs io.Writer) int {
 			return refuse(err)
 		}
 	}
+	at, session, err := ledger(o, out), (*store.Session)(nil), error(nil)
 	if verb == "sync" || o.sync {
-		if err := syncAll(o, out); err != nil {
-			fmt.Fprintln(errs, "gate-ledger:", err)
+		if session, err = syncNow(at, out); err != nil {
+			fmt.Fprintln(errs, "gate-ledger:", store.Explain(o.db, err))
 			return 1
 		}
-		if verb == "sync" {
-			return 0
-		}
+	} else if session, err = at.Read(context.Background()); err != nil {
+		return refuse(store.Explain(o.db, err))
 	}
-	db, err := openToRead(o.db)
-	if err != nil {
-		return refuse(err)
+	defer session.Close()
+	db := session.DB
+	if session.Snapshot && !o.json {
+		fmt.Fprintf(out, "HISTORICAL: the ledger itself cannot be read. This is its verified snapshot of %s, and nothing newer is in it. A sync brings the rest.\n\n", session.At.UTC().Format(time.RFC3339))
 	}
-	defer db.Close()
 	switch verb {
 	case "status":
-		err = showStatus(db, out, o.digest)
+		if o.json {
+			err = statusJSON(session, out)
+		} else {
+			err = showStatus(db, out, o.digest)
+		}
 	case "failures":
 		err = showFailures(db, out, o.days)
 	case "compare":
-		other := db
-		if o.with != "" {
-			if other, err = openToRead(o.with); err != nil {
-				return refuse(err)
-			}
-			defer other.Close()
-		}
-		err = showCompare(db, other, out, o.positional[0], o.positional[1])
+		err = showCompare(db, out, o.positional[0], o.positional[1])
 	case "misses":
 		err = showMisses(db, out, o.positional[0])
 	case "trend":
@@ -126,4 +129,31 @@ func run(args []string, out, errs io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// syncNow reads what is new and says what else had to be done to the database.
+func syncNow(at *store.Store, out io.Writer) (*store.Session, error) {
+	fill, filled := at.Fill, time.Time{}
+	at.Fill = func(ctx context.Context, db *sql.DB) error {
+		err := fill(ctx, db)
+		filled = time.Now()
+		return err
+	}
+	session, report, err := at.Sync(context.Background())
+	took := time.Since(filled).Milliseconds()
+	if report.Recovered != "" {
+		fmt.Fprintln(out, "an interrupted restore was ended:", report.Recovered)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if report.Restored != nil {
+		fmt.Fprintf(out, "the ledger was damaged or gone and was made anew: %+v\n", *report.Restored)
+	}
+	if report.SnapshotProblem != nil {
+		fmt.Fprintf(out, "WARNING: the import above is committed, but no snapshot of it could be made: %v\n", report.SnapshotProblem)
+	} else if report.SnapshotMade {
+		fmt.Fprintf(out, "a verified snapshot was made in %d ms, after the import\n", took)
+	}
+	return session, nil
 }

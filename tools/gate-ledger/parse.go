@@ -2,19 +2,13 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
-)
 
-func digest(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
-}
+	"github.com/bogusyogi/rightkit/rundb"
+)
 
 var (
 	colour     = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
@@ -59,7 +53,7 @@ func parseStep(raw []byte) step {
 			continue
 		}
 		if m := unitLine.FindStringSubmatch(line); m != nil {
-			u := unit{pkg: m[2], version: m[3], source: sourceKind(m[4]), state: strings.ToLower(m[1]), reason: redact(m[5])}
+			u := unit{pkg: m[2], version: m[3], source: sourceKind(m[4]), state: strings.ToLower(m[1]), reason: rundb.Redact(m[5])}
 			switch m[1] {
 			case "Fresh":
 				s.fresh = append(s.fresh, u.pkg+" "+u.version)
@@ -94,29 +88,16 @@ func parseStep(raw []byte) step {
 		}
 	}
 	if len(bad) > 0 {
-		s.says = signatureOf(bad[0])
-		s.signature = digest(s.says)[:12]
-		for i := range bad {
-			bad[i] = redact(bad[i])
-		}
-		s.excerpt = cut(strings.Join(bad, "\n"), 2048)
+		s.says = rundb.SignatureOf(bad[0])
+		s.signature = rundb.Digest(s.says)[:12]
+		s.excerpt = rundb.Excerpt(strings.Join(bad, "\n"))
 	}
 	slices.Sort(s.fresh)
 	return s
 }
 
 func (s *step) command(cmd string) {
-	words := strings.Fields(cmd)
-	if len(words) == 0 {
-		return
-	}
-	s.tool = strings.TrimSuffix(words[0][strings.LastIndexAny(words[0], `/\`)+1:], ".exe")
-	if len(words) > 1 && slices.Contains([]string{"cargo", "go", "pnpm", "swift", "xcodebuild"}, s.tool) && regexp.MustCompile(`^[a-z][a-z-]*$`).MatchString(words[1]) {
-		s.tool += " " + words[1]
-	}
-	if !regexp.MustCompile(`^[\w. -]{1,40}$`).MatchString(s.tool) {
-		s.tool = "other"
-	}
+	s.tool = rundb.CommandName(strings.Fields(cmd))
 	named := packages.FindAllStringSubmatch(cmd, -1)
 	if len(named) == 1 {
 		s.crate = named[0][1]
@@ -179,55 +160,6 @@ func sourceKind(at string) string {
 		return at
 	}
 	return "path"
-}
-
-var (
-	secretName  = regexp.MustCompile(`(?i)\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|private[_-]?key)[\w-]*)(["']?\s*[:=]\s*)(?:(?:bearer|basic)\s+)?("[^"]*"|'[^']*'|\S+)`)
-	secretShape = regexp.MustCompile(`\b(?:gh[pousr]_\w{16,}|github_pat_\w{16,}|sk-[\w-]{16,}|xox[abprs]-[\w-]{10,}|AKIA[A-Z0-9]{12,}|cio[\w-]{20,}|npm_\w{20,}|eyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]+)?)`)
-	ranCommand  = regexp.MustCompile("(?i)(command line:|exit successfully:|failed to run(?: custom build command for)?|command failed:?|\\$ ).*")
-	bearer      = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}`)
-	inURL       = regexp.MustCompile(`(\w+://)[^/\s@]+@`)
-	urlQuery    = regexp.MustCompile(`(\w+://[^\s?"'` + "`" + `]+)\?[^\s"'` + "`" + `]+`)
-	assigned    = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})=("[^"]*"|'[^']*'|\S+)`)
-	longCode    = regexp.MustCompile(`\b[A-Za-z0-9+/_-]{40,}={0,2}`)
-	personal    = regexp.MustCompile(`(?i)(/Users/|/home/|[A-Z]:\\+Users\\+)[^/\\\s"']+`)
-	numbers     = regexp.MustCompile(`\b\d+(?:\.\d+)*\b`)
-	hexes       = regexp.MustCompile(`\b(?:0x)?[0-9a-f]{8,}\b`)
-	paths       = regexp.MustCompile(`(?:[A-Za-z]:)?[/\\][^\s"'` + "`" + `:]*[/\\]([^\s"'` + "`" + `:/\\]+)`)
-)
-
-// redact takes out what may be a secret, a command with its arguments, the value of a variable or the name of an account.
-func redact(text string) string {
-	text = ranCommand.ReplaceAllString(text, "$1 ***")
-	text = inURL.ReplaceAllString(text, "$1***@")
-	text = urlQuery.ReplaceAllString(text, "$1?***")
-	text = secretName.ReplaceAllString(text, "$1$2***")
-	text = bearer.ReplaceAllString(text, "$1 ***")
-	text = secretShape.ReplaceAllString(text, "***")
-	text = assigned.ReplaceAllString(text, "$1=***")
-	text = personal.ReplaceAllString(text, "$1***")
-	return longCode.ReplaceAllStringFunc(text, func(word string) string {
-		if strings.Contains(word, "/") || !strings.ContainsAny(word, "0123456789") {
-			return word // a path or a long name
-		}
-		return "***"
-	})
-}
-
-// signatureOf is an error without what differs from one time to the next: folders, numbers and codes.
-func signatureOf(line string) string {
-	line = paths.ReplaceAllString(redact(line), "$1")
-	return cut(strings.TrimSpace(numbers.ReplaceAllString(hexes.ReplaceAllString(line, "#"), "#")), 200)
-}
-
-func cut(text string, most int) string {
-	if len(text) <= most {
-		return text
-	}
-	for text = text[:most]; !utf8.ValidString(text); {
-		text = text[:len(text)-1]
-	}
-	return text
 }
 
 // phaseOf names a step's phase from its log's name and its tool. Linking is part of a compile: Gate's logs do not tell it apart.
