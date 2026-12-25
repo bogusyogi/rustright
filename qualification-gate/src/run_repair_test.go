@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,4 +48,33 @@ func TestP040(t *testing.T) {
 			t.Fatal("a pending line held up the end of its run for more than 5 s")
 		}
 	})
+}
+
+// TestP134: a command run without a shell that has quotes or semicolons is refused and never reaches a shell (P134, 26 December 2026).
+func TestP134(t *testing.T) {
+	isolatedGate(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran.txt")
+	for _, cmd := range []string{
+		`echo "a" > "` + marker + `"`,
+		`true; echo ran > "` + marker + `"`,
+	} {
+		logPath := filepath.Join(dir, "step.log")
+		code, _, _ := runLogged(cmd, true, dir, stepEnv(nil), logPath, 30)
+		log := readFileP134(logPath)
+		if code == 0 || !strings.Contains(log, "not plain words") || exists(marker) {
+			t.Errorf("%q: exit %d, marker %v, log %q: a command with quotes or semicolons reached a shell", cmd, code, exists(marker), log)
+		}
+	}
+	if runtime.GOOS != "windows" { // the guard's other side: plain words still run without a shell
+		logPath := filepath.Join(dir, "plain.log")
+		if code, _, _ := runLogged("echo plain", true, dir, stepEnv(nil), logPath, 30); code != 0 || !strings.Contains(readFileP134(logPath), "plain") {
+			t.Errorf("plain words were refused: exit %d", code)
+		}
+	}
+}
+
+func readFileP134(path string) string {
+	raw, _ := os.ReadFile(path)
+	return string(raw)
 }
