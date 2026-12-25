@@ -300,6 +300,9 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			if why := cargoProblem(cmd, class); why != "" { // P6: every Cargo command of every step
 				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
 			}
+			if why := goProblem(cmd); why != "" { // P127: a Go step that clears the caches or sets Go's environment is P6 too
+				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
+			}
 			if cmd, _ := stdStep(raw); stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
 				say("P4", "workspace %s: %q compiles with --all-features; name the features it needs", ws.ID, cmd)
 			}

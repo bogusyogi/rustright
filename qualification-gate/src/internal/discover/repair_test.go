@@ -114,6 +114,9 @@ func TestP226(t *testing.T) {
 	if _, _, _, err := Discover(files, read(`{"scripts":{"lint":"eslint ."}}`)); err != nil {
 		t.Fatalf("a package.json that parses: Discover refused it: %v", err)
 	}
+	if _, _, _, err := Discover(files, read("\ufeff{\"scripts\":{}}")); err != nil {
+		t.Fatalf("a package.json that begins with a byte order mark: Discover refused it: %v", err)
+	}
 	if _, _, _, err := Discover(files, read(`{"scripts":{"lint":"eslint .",}}`)); err == nil || !strings.Contains(err.Error(), "package.json") {
 		t.Fatalf("a package.json with a trailing comma: Discover gave %v, wanted a refusal naming package.json", err)
 	}

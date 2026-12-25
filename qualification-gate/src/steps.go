@@ -139,7 +139,7 @@ type cargoRun struct {
 	args         []string
 }
 
-var cargoCall = regexp.MustCompile(`(?:^|[\s"'(;&|/\\])cargo(?:\.exe)?["']?((?:\s+[^\s&|;]+)+)`)
+var cargoCall = regexp.MustCompile(`(?:^|[\s"'(;&|/\\])cargo(?:\.exe)?["']?((?:[ \t]+[^\s&|;]+)+)`) // A9-1: a line end ends the command; shellRead has already joined a backslash-newline
 
 // cargoValueFlags are Cargo's flags that take the next word as their value when written without "=": that word is no verb.
 var cargoValueFlags = setOf(strings.Fields("-c -f -j -p -z --bench --benches --bin --bins --build-dir --color --config --edition --example --examples " +
@@ -212,6 +212,17 @@ func cargoProblem(cmd, class string) string {
 		case cargoCompiles[run.verb] && !release:
 			return "compiles outside the release profile, so every crate is built a second time: add --release"
 		}
+	}
+	return ""
+}
+
+// goMisuse is a Go command that clears the machine's Go caches, sets Go's environment or runs a -toolexec program (P127).
+var goMisuse = regexp.MustCompile(`(?:^|[\s;&|(])go\s+(?:clean\b|env\s+-[wu]\b|[^;&|]*\s-toolexec\b)`)
+
+// goProblem is why a step's Go command is not allowed, or "" (P127).
+func goProblem(cmd string) string {
+	if goMisuse.MatchString(shellRead(cmd)) {
+		return "clears the machine's Go caches, sets Go's environment or runs a -toolexec program: none of these is a step's"
 	}
 	return ""
 }

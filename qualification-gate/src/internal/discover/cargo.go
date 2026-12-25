@@ -223,7 +223,10 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 		}
 		var pkg struct{ Scripts, Dependencies, DevDependencies map[string]string }
 		manifest := f.read(name)
-		if json.Unmarshal([]byte(manifest), &pkg) != nil {
+		if json.Unmarshal([]byte(strings.TrimPrefix(manifest, "\ufeff")), &pkg) != nil { // P226: refused, not skipped, so its lint and typecheck cannot go silently absent
+			if f.unread == nil {
+				f.unread = fmt.Errorf("%s cannot be read, so its lint and typecheck would not run: fix the JSON", name)
+			}
 			continue
 		}
 		at, lock, _ := f.above(dir, "pnpm-lock.yaml")
@@ -274,8 +277,8 @@ func rightKitFrom(read func(string) string, dir string, rc int) bool {
 	_ = json.Unmarshal([]byte(read(path.Join(dir, "package.json"))), &pkg)
 	v := strings.TrimLeft(either(pkg.DevDependencies["@rightkit/release"] != "", pkg.DevDependencies, pkg.Dependencies)["@rightkit/release"], "^~>=v ")
 	var a, b, c int
-	if n, _ := fmt.Sscanf(v, "%d.%d.%d", &a, &b, &c); n < 3 {
-		return v != ""
+	if n, _ := fmt.Sscanf(v, "%d.%d.%d", &a, &b, &c); n < 3 { // P227: only a spec that is not a version (workspace, link, file) is ready
+		return strings.HasPrefix(v, "workspace:") || strings.HasPrefix(v, "link:") || strings.HasPrefix(v, "file:")
 	}
 	have := rc // no candidate: the release itself
 	_, _ = fmt.Sscanf(v, "0.6.120-rc.%d", &have)
