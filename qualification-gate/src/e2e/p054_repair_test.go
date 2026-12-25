@@ -265,7 +265,7 @@ func TestP054YoungPostingIsNotSentAgain(t *testing.T) {
 	_ = os.Remove(filepath.Join(gh, "gh-dispatch-fails"))
 	_ = os.WriteFile(filepath.Join(gh, "gh-run-27100000001"), []byte("completed "+sha+" success"), 0o644)
 	code, doc := gateJSON(t, j.envBox, "remote", "--json")
-	if code != 2 || doc["status"] != "refused" || !strings.Contains(fmt.Sprint(doc["error"]), "may still be about to show") {
+	if code != 2 || doc["status"] != "refused" || !strings.Contains(fmt.Sprint(doc["ci"]), "may still be about to show") {
 		t.Errorf("the same request asked within seconds: exit %d, %v", code, doc)
 	}
 	if sent := strings.Count(readOr(callLog), "/dispatches"); sent != 1 {
