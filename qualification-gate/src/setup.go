@@ -38,8 +38,12 @@ func keptTimes(cwd string, outputs []string) func() {
 					return nil
 				}
 				if info, err := d.Info(); err == nil && d.IsDir() {
-					names, _ := os.ReadDir(path)
-					do(path, fmt.Sprint(names), info.ModTime())
+					names, _ := os.ReadDir(path) // sorted by name: each entry's name and type, not the addresses fmt would print (P206)
+					listing := make([]string, 0, len(names))
+					for _, entry := range names {
+						listing = append(listing, entry.Name()+" "+entry.Type().String())
+					}
+					do(path, sha256Hex([]byte(strings.Join(listing, "\n"))), info.ModTime())
 				} else if err == nil {
 					do(path, fileDigest(path), info.ModTime())
 				}

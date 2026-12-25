@@ -175,10 +175,14 @@ func (r *stageRun) runPreflight() error {
 
 // refused prints why a stage did not start, and is exit 2.
 func refused(a *parsed, err error) int {
+	reason := err.Error()
+	if strings.TrimSpace(reason) == "" { // P211: a refusal with no reason still says why
+		reason = "the stage did not start, and no reason was recorded: run it again"
+	}
 	if a.flag["json"] {
-		printJSON(M{"status": "refused", "error": err.Error()})
+		printJSON(M{"status": "refused", "error": reason})
 	} else {
-		eprint("refused: " + err.Error())
+		eprint("refused: " + reason)
 	}
 	return exitUsage
 }

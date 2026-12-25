@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// beforeCheck is the test seam of P248: nil in the gate, it is called at the start of each check's goroutine.
+var beforeCheck func(item *planItem)
+
 type planItem struct {
 	noCargo bool // the standard row of a build that names no Cargo workspace: what it says of Cargo.lock is not asked
 	check   *Check
@@ -242,6 +245,7 @@ type outcome struct {
 	seconds  float64
 	timedOut bool
 	logPath  string
+	panicked string // what a check panicked with: its fail, not the gate's end (P248)
 }
 
 // runCheck runs one check in its folder of the checkout. deadline is the request's (G16): a check is never given more time than is left of it.
@@ -550,6 +554,16 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				defer wg.Done()
 				slots <- struct{}{}
 				defer func() { <-slots }()
+				defer func() { // P248: a panic in one check is its own fail; the other checks and the gate go on
+					if r := recover(); r != nil {
+						logPath := filepath.Join(logDir, item.check.ID+".log")
+						appendLine(logPath, fmt.Sprintf("gate: the check panicked: %v", r))
+						outcomes[i] = outcome{code: 1, logPath: logPath, panicked: fmt.Sprint(r)}
+					}
+				}()
+				if beforeCheck != nil {
+					beforeCheck(item)
+				}
 				if item.check.Standard {
 					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"), item.noCargo)
 					return
@@ -615,7 +629,9 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				entry["exit"] = got.code
 				entry["timed_out"] = got.timedOut
 				entry["tail"] = logTail(got.logPath)
-				if got.timedOut {
+				if got.panicked != "" {
+					entry["reason"] = "panicked"
+				} else if got.timedOut {
 					entry["reason"] = "timed-out"
 				} else if toolMissing(got.code, str(entry, "tail")) {
 					entry["reason"] = "tool-missing"
