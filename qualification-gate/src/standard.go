@@ -169,8 +169,13 @@ func stdProfiles(text string) map[string][]string {
 	return found
 }
 
-// stdCode says whether a line of code, not a comment, matches: a comment or a detector's message is no lookup.
-func stdCode(text string, re *regexp.Regexp) bool {
+// stdHashComments are the kinds of file where # opens a comment (shell, Python, PowerShell, YAML); in other kinds a # line is code (P161).
+var stdHashComments = map[string]bool{".sh": true, ".bash": true, ".py": true, ".ps1": true, ".psm1": true, ".yml": true, ".yaml": true}
+
+// stdCode says whether a line of code, not a comment, matches in the file rel: a comment or a detector's message is no lookup.
+func stdCode(rel, text string, re *regexp.Regexp) bool {
+	ext := path.Ext(rel)
+	batch := ext == ".cmd" || ext == ".bat"
 	inBlock := false
 	for _, line := range strings.Split(text, "\n") {
 		code := strings.TrimSpace(line)
@@ -185,7 +190,7 @@ func stdCode(text string, re *regexp.Regexp) bool {
 				break
 			}
 		}
-		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") || strings.HasPrefix(code, "::") || strings.HasPrefix(strings.ToLower(code), "rem ") {
+		if inBlock || strings.HasPrefix(code, "//") || stdHashComments[ext] && strings.HasPrefix(code, "#") || strings.HasPrefix(code, "::") || batch && strings.HasPrefix(strings.ToLower(code), "rem ") {
 			continue
 		}
 		for _, name := range []string{"CARGO_TARGET_DIR", "GATE_TARGET_DIR"} {
@@ -436,6 +441,10 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		if stdMayHoldSecret(body) && stdSecret.MatchString(body) {
 			say("H2", "%s holds a private key or a token: keep secrets out of the commit", rel)
 		}
+		// R6 (26 December 2026; P162): a crate allows every warning only by a crate-level allow(warnings); a named lint is the crate's own choice.
+		if path.Ext(rel) == ".rs" && strings.Contains(body, "warnings") && stdAllowAll.MatchString(body) {
+			say("R6", "%s allows every warning for the whole crate: name the lints it allows", rel)
+		}
 		if base == "package.json" && stdInstalls(body) {
 			say("H3", "%s runs an install script (preinstall, install or postinstall) on every install: the gate refuses it", rel)
 		}
@@ -444,7 +453,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		}
 		// R3: nothing names Cargo's own build folder: what a build made is elsewhere.
 		data := path.Ext(rel) == ".json" && base != "package.json" && !strings.HasPrefix(base, "tauri")
-		if script && !data && stdCode(body, stdTarget) {
+		if script && !data && stdCode(rel, body, stdTarget) {
 			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", rel)
 		}
 		// R4: signing, notarization and installers are @rightkit/release's; RightKit and the gate itself are their home.
@@ -452,7 +461,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		legionLegacySign := files["cmd/legion/main.go"] && (rel == ".github/workflows/go.yml" || rel == "scripts/ci/sign_macos.sh" || rel == "scripts/ci/sign_windows.ps1")
 		swiftRightLegacySign := files["packages/SwiftRightBridge/guard/rightkit-pin.json"] && (rel == ".github/workflows/release-candidate.yml" || rel == "scripts/release/finalize.mjs" || strings.HasPrefix(rel, "qualification/") || strings.HasPrefix(rel, "factory/"))
 		if script && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
-			if stdCode(body, stdBespoke) {
+			if stdCode(rel, body, stdBespoke) {
 				say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
 			}
 		}
@@ -512,7 +521,10 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	for i := 0; i < len(pending); i++ {
 		if rel := pending[i]; !seen[rel] {
 			seen[rel] = true
-			name, leaves, reached := stdManifest(read(rel), path.Dir(rel), files)
+			name, leaves, reached, err := stdManifest(read(rel), path.Dir(rel), files)
+			if err != nil { // named, and the orphan check goes on for the other packages (P232)
+				say("R1", "%s cannot be read as TOML (%v): the orphan check of Cargo.lock goes on for the other packages", rel, err)
+			}
 			names[name], outside = true, outside || leaves
 			pending = append(pending, reached...)
 		}
@@ -534,6 +546,8 @@ var (
 	stdBinary = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".ico": true, ".icns": true, ".woff": true, ".woff2": true,
 		".ttf": true, ".otf": true, ".zip": true, ".gz": true, ".tar": true, ".wasm": true, ".dll": true, ".exe": true, ".so": true, ".dylib": true,
 		".a": true, ".rlib": true, ".pdf": true, ".mp4": true, ".mov": true, ".bin": true}
+	// stdAllowAll is a crate-level allow that names the group of every warning.
+	stdAllowAll = regexp.MustCompile(`#!\[\s*allow\(\s*(?:[^)]*,\s*)?warnings\s*[,)]`)
 	// stdSecret is a private key with a key's body (64 base64 characters or more: a placeholder or a test's stand-in is none), an AWS
 	// access key id or a GitHub token, as the text names them.
 	stdSecret = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*(?:[A-Za-z0-9+/=]\s*){64,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36,}\b`)
@@ -583,10 +597,10 @@ func setOfKeys[V any](m map[string]V) map[string]bool {
 }
 
 // stdManifest is the package a Cargo.toml in dir names, the committed manifests its paths reach, and whether a path in it leaves the commit's files.
-func stdManifest(text, dir string, files map[string]bool) (name string, leaves bool, reached []string) {
+func stdManifest(text, dir string, files map[string]bool) (name string, leaves bool, reached []string, err error) {
 	doc, err := discover.ParseTOML(text)
 	if err != nil {
-		return "", true, nil
+		return "", false, nil, err
 	}
 	if pkg, ok := doc["package"].(map[string]any); ok {
 		name, _ = pkg["name"].(string)
@@ -612,7 +626,7 @@ func stdManifest(text, dir string, files map[string]bool) (name string, leaves b
 		}
 	}
 	walk(doc)
-	return name, leaves, reached
+	return name, leaves, reached, nil
 }
 
 // stdBuildScript: B1, no build script watches or reads the commit; B2, none downloads, writes outside OUT_DIR, or

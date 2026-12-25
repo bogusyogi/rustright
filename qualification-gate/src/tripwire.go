@@ -88,9 +88,23 @@ func expanded(args []string) (out []string) {
 	return out
 }
 
-// realTool is the first program of that name on PATH that is not a gate home's shim (<home>/bin/native).
+// cargoShim names the cargo a script first on PATH, which is no Cargo's own: on Windows a cargo.cmd or cargo.bat takes a step's builds to
+// a broker that no longer exists (rustright#1, restored 26 December 2026; P104). Elsewhere nothing is named, for a script can be rustup's own.
+func cargoShim() string {
+	found, err := exec.LookPath("cargo")
+	if err != nil || exeSuffix == "" {
+		return ""
+	}
+	if ext := strings.ToLower(filepath.Ext(found)); ext == ".cmd" || ext == ".bat" || ext == ".ps1" {
+		return fmt.Sprintf("cargo on this PATH is %s, a script, not Cargo's own: remove it, or its folder from the PATH", found)
+	}
+	return ""
+}
+
+// realTool is the first program of that name on PATH that is not a gate home's shim (<home>/bin/native). On Windows a script of that name
+// is no tool: Cargo, Go and rustc are programs (P104).
 func realTool(name string) string {
-	exts := either(exeSuffix != "", []string{".exe", ".cmd", ".bat"}, []string{""})
+	exts := either(exeSuffix != "", []string{".exe"}, []string{""})
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		for _, ext := range exts {
 			if st, err := os.Stat(filepath.Join(dir, name+ext)); err == nil && !st.IsDir() && !strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") {

@@ -63,11 +63,44 @@ func captureFetchJSON(t *testing.T, args ...string) (int, M) {
 	return code, out
 }
 
+// fakeScript ends the name of the script a stand-in program of writeFakeTool runs on Windows.
+const fakeScript = ".fake.cmd"
+
+func init() {
+	self, err := os.Executable()
+	if err != nil || runtime.GOOS != "windows" {
+		return
+	}
+	script := strings.TrimSuffix(self, ".exe") + fakeScript
+	if !isFile(script) {
+		return
+	}
+	cmd := exec.Command("cmd", append([]string{"/d", "/c", script}, os.Args[1:]...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); cmd.ProcessState == nil {
+		fmt.Fprintln(os.Stderr, "stand-in:", err)
+		os.Exit(1)
+	}
+	os.Exit(cmd.ProcessState.ExitCode())
+}
+
 func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		full := filepath.Join(dir, name+".cmd")
-		if err := os.WriteFile(full, []byte("@echo off\r\n"+cmdBody), 0o755); err != nil {
+		// A tool is a program on Windows, never a script (P104): this test binary under the tool's name runs the script beside it.
+		script, full := filepath.Join(dir, name+fakeScript), filepath.Join(dir, name+".exe")
+		if err := os.WriteFile(script, []byte("@echo off\r\n"+cmdBody), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(self) // a copy: written over later, a link would write over this very program
+		if err == nil {
+			err = os.WriteFile(full, body, 0o755)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		return full
@@ -201,18 +234,6 @@ exit 0
 `,
 		"if \"%~1\"==\"env\" if \"%~2\"==\"GOVERSION\" (echo go1.27.5& exit /b 0)\r\nexit /b 0\r\n")
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if runtime.GOOS == "windows" {
-		// fetchGoBin checks go.exe on Windows; mirror the stub name so isFile matches.
-		wantBin = filepath.Join(tcBinDir, "go.exe")
-		if err := os.WriteFile(wantBin, []byte("stub"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if _, why := fetchGoBin("go1.99.0", Env{"PATH": os.Getenv("PATH")}, now()+15); !strings.Contains(why, "go1.99.0") {
-			t.Fatalf("expected mismatch error for missing toolchain, got %q", why)
-		}
-		return
-	}
-
 	got, why := fetchGoBin("go1.27.5", Env{"PATH": os.Getenv("PATH")}, now()+15)
 	if why != "" || got != wantBin {
 		t.Fatalf("expected cached toolchain %q, got %q (why=%q)", wantBin, got, why)

@@ -197,3 +197,52 @@ func TestP077(t *testing.T) {
 		})
 	}
 }
+
+// TestP232 proves a Cargo.toml that cannot be read is named (R1) and the orphan check goes on for the other packages: an orphaned
+// lock entry still beside a malformed manifest is named too.
+func TestP232(t *testing.T) {
+	r := stdApp(t)
+	r.write("app/crates/broken/Cargo.toml", "[package\nname = \"broken\"\n")
+	r.write("app/Cargo.lock", stdLock+"\n[[package]]\nname = \"removed_member\"\nversion = \"0.1.0\"\n")
+	_, lines := stdBroken(t, r)
+	orphan, malformed := false, false
+	for _, line := range lines {
+		orphan = orphan || strings.Contains(line, "orphaned local package removed_member")
+		malformed = malformed || (strings.HasPrefix(line, "R1 ") && strings.Contains(line, "app/crates/broken/Cargo.toml"))
+	}
+	if !orphan || !malformed {
+		t.Fatalf("a malformed manifest silenced the orphan check or went unnamed: %v", lines)
+	}
+}
+
+// TestP161 proves a JavaScript line that begins with # is code, not a comment: a target/release lookup on one is R3, and the same
+// words in a shell comment are not.
+func TestP161(t *testing.T) {
+	for _, row := range []struct{ when, path, text, want string }{
+		{"a JavaScript line that begins with #", "scripts/read.mjs", "#out = read(\"target/release/app\")\n", "[R3]"},
+		{"a shell comment that names target/release", "scripts/pack.sh", "# copy target/release/app\n", "[]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.write(row.path, row.text)
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
+
+// TestP162 proves a crate that allows every warning for the whole crate, #![allow(warnings)], is named by the standard, and a crate
+// that allows one named lint is not.
+func TestP162(t *testing.T) {
+	for _, row := range []struct{ when, head, want string }{
+		{"a crate that allows every warning", "#![allow(warnings)]\n", "[R6]"},
+		{"a crate that allows one named lint", "#![allow(clippy::unreachable)]\n", "[]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.write("app/crates/core/src/lib.rs", row.head+"pub fn one() -> u32 {\n    1\n}\n")
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
