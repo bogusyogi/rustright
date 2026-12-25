@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,10 +15,15 @@ func TestJourneyDoctestsRunOnce(t *testing.T) {
 	source := func(want string) {
 		j.write("doc/src/lib.rs", "/// ```\n/// assert_eq!(jrn_doc::one(), "+want+");\n/// ```\npub fn one() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_one() {\n        assert_eq!(super::one(), 1);\n    }\n}\n")
 	}
-	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"doc\", \"quiet\"]\n"+release)
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"doc\", \"quiet\", \"only\"]\n"+release)
 	j.write("doc/Cargo.toml", crate("jrn_doc"))
 	j.write("quiet/Cargo.toml", crate("jrn_quiet")+"\n[lib]\ntest = false\n") // its library has doctests and no other test
 	j.write("quiet/src/lib.rs", "/// ```\n/// assert_eq!(jrn_quiet::one(), 1);\n/// ```\npub fn one() -> u32 {\n    1\n}\n")
+	only := func(want string) {
+		j.write("only/src/lib.rs", "/// ```\n/// assert_eq!(jrn_only::one(), "+want+");\n/// ```\npub fn one() -> u32 {\n    1\n}\n")
+	}
+	j.write("only/Cargo.toml", crate("jrn_only")) // no test but its doctests: they are a step of their own
+	only("1")
 	j.write("quiet/tests/one.rs", "#[test]\nfn is_one() {\n    assert_eq!(jrn_quiet::one(), 1);\n}\n")
 	j.write("rust-toolchain.toml", pin)
 	j.write(".gate.toml", "doc_tests = true\n")
@@ -30,7 +36,7 @@ func TestJourneyDoctestsRunOnce(t *testing.T) {
 		calls = cargoCalls(t, j.envBox)
 	}
 	j.step("a doctest that passes runs once", func(t *testing.T) {
-		j.say(0, "build", "--workspace", "jrn_doc", "--workspace", "jrn_quiet")
+		j.say(0, "build", "--workspace", "jrn_doc", "--workspace", "jrn_quiet", "--workspace", "jrn_only")
 		if calls == "" {
 			return
 		}
@@ -40,9 +46,18 @@ func TestJourneyDoctestsRunOnce(t *testing.T) {
 				docs = append(docs, strings.SplitN(call, "|", 3)[2])
 			}
 		}
-		if len(docs) != 2 || docs[0] != "test --doc --locked -p jrn_doc --release" || docs[1] != "test --doc --locked -p jrn_quiet --release" {
+		slices.Sort(docs)
+		if !slices.Equal(docs, []string{"test --doc --locked -p jrn_doc --release", "test --doc --locked -p jrn_quiet --release", "test -p jrn_only --locked --release --doc"}) {
 			t.Errorf("the doctests were run by %q", docs)
 		}
+	})
+	j.step("so does the step of a crate that has nothing else to test", func(t *testing.T) {
+		only("2")
+		for range 2 {
+			contains(t, "a failing doctest step", j.say(1, "build", "--workspace", "jrn_only"), "fail     b:2")
+		}
+		only("1")
+		j.say(0, "build", "--workspace", "jrn_only")
 	})
 	j.step("a doctest that fails leaves no pass", func(t *testing.T) {
 		source("2")
