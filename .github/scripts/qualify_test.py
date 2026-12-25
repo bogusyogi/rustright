@@ -138,24 +138,24 @@ class Letter_C(unittest.TestCase):
     def test_a_name_that_matches_no_test_is_red(self):
         package_only = events({"Action": "pass", "Package": "x"})
         items, _ = q.read_events(package_only)
-        self.assertTrue(q.verdict(items, 0, "TestNope"))
+        self.assertTrue(q.verdict(items, 0, "TestNope", "linux"))
         passing, _ = q.read_events(events({"Action": "run", "Test": "TestP045"},
                                           {"Action": "pass", "Test": "TestP045"}))
-        self.assertEqual([], q.verdict(passing, 0, "TestP045"))
+        self.assertEqual([], q.verdict(passing, 0, "TestP045", "linux"))
         skipped, _ = q.read_events(events({"Action": "skip", "Test": "TestP045"}))
-        self.assertTrue(q.verdict(skipped, 0, "TestP045"))
+        self.assertTrue(q.verdict(skipped, 0, "TestP045", "linux"))
 
     def test_zero_tests_is_red_for_every_part(self):
         items, _ = q.read_events(events({"Action": "pass", "Package": "x"}))
-        self.assertTrue(q.verdict(items, 0, None))
-        self.assertTrue(q.verdict([], 0, None))
-        self.assertEqual([], q.verdict(q.read_events(events({"Action": "pass", "Test": "TestA"}))[0], 0, None))
+        self.assertTrue(q.verdict(items, 0, None, "linux"))
+        self.assertTrue(q.verdict([], 0, None, "linux"))
+        self.assertEqual([], q.verdict(q.read_events(events({"Action": "pass", "Test": "TestA"}))[0], 0, None, "linux"))
 
     def test_a_failure_or_a_non_zero_exit_is_red(self):
         failing, _ = q.read_events(events({"Action": "pass", "Test": "TestA"}, {"Action": "fail", "Test": "TestA"}))
-        self.assertTrue(q.verdict(failing, 0, None))
+        self.assertTrue(q.verdict(failing, 0, None, "linux"))
         passing, _ = q.read_events(events({"Action": "pass", "Test": "TestA"}))
-        self.assertTrue(q.verdict(passing, 1, None))
+        self.assertTrue(q.verdict(passing, 1, None, "linux"))
         garbled, problems = q.read_events("not json")
         self.assertTrue(problems and garbled == [])
 
@@ -251,6 +251,20 @@ class Letter_H(unittest.TestCase):
 class NamesAndLogs(unittest.TestCase):
     def test_a_test_with_another_parameter_name_is_in_the_split(self):
         self.assertEqual(q.TEST_FUNC.findall("func TestA(t *testing.T) {\nfunc TestB(tt *testing.T) {\nfunc TestMain(m *testing.M) {\n"), ["TestA", "TestB"])
+
+    def test_a_skip_nobody_allowed_is_red_and_the_allowed_ones_exist(self):
+        both = lambda name: q.read_events(events({"Action": "pass", "Test": "TestA"}, {"Action": "skip", "Test": name}))[0]
+        allowed = q.MAY_SKIP["windows"][0]
+        self.assertEqual([], q.verdict(both(allowed), 0, None, "windows"))
+        self.assertTrue(q.verdict(both(allowed), 0, None, "linux"))
+        self.assertTrue(q.verdict(both("TestB"), 0, None, "windows"))
+        self.assertTrue(q.verdict(both("TestB/a_step"), 0, None, "windows"))
+        gate = os.path.join(ROOT, q.GATE)
+        text = "".join(read(os.path.join(d, f)) for d in (gate, os.path.join(gate, "e2e")) for f in os.listdir(d) if f.endswith("_test.go"))
+        for name in q.MAY_SKIP["windows"]:
+            top, _, step = name.partition("/")
+            self.assertIn("func " + top + "(", text)
+            self.assertIn(step.replace("_", " "), text)
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,19 @@ TEST_NAME = re.compile(r"Test\w*")
 TEST_FUNC = re.compile(r"^func (Test\w*)\(\w+ \*testing\.T\)", re.MULTILINE)
 
 
+# The only tests that may skip, by system: each needs something that system does not have. Any other skip is red,
+# and a new one is written here with its reason (26 December 2026).
+MAY_SKIP = {"linux": (), "macos": (), "windows": (
+    "TestStageTwoKeysHoldTheCompilersStageOneAsksNone",  # the stand-in compilers are shell scripts
+    "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne",  # the stand-in rustc is a shell script
+    "TestPlanningDoesNotStartAGitProcessPerCheck",  # git is counted through a shell script
+    "TestAStoredOutputThatLostItsModeIsNotReused",  # Windows has no executable bit
+    "TestLinksInAStoredOutputStayLinks",  # links need privileges on Windows
+    # a Unix shell line; the same proof for Windows is still to be written (owner B)
+    "TestJourneyRunsFromAnotherTerminal/cancelling_or_killing_a_build_ends_every_program_its_steps_started",
+)}
+
+
 class Refused(Exception):
     """A request or a run that ends red; the message is the sentence shown to the coder."""
 
@@ -177,7 +190,7 @@ def read_events(text):
     return events, problems
 
 
-def verdict(events, code, must):
+def verdict(events, code, must, system):
     """Problems that make the run red: a failure, a non-zero exit, or no test that passed (or the named one not)."""
     problems, passed = [], set()
     for event in events:
@@ -186,6 +199,8 @@ def verdict(events, code, must):
             problems.append("failed: " + (name or str(event.get("Package", "?"))))
         elif action == "pass" and name:
             passed.add(name)
+        elif action == "skip" and name and name not in MAY_SKIP[system]:
+            problems.append(f"skipped: {name} is not among the tests that may skip on {system}")
     if code != 0:
         problems.append(f"go test exited with {code}")
     if must is None and not passed:
@@ -203,6 +218,7 @@ def run(root, entry_text):
     if not isinstance(entry, dict):
         raise Refused("the run was given no matrix entry")
     request = check_request({"systems": [entry.get("system")], **{key: entry.get(key) for key in FIELDS[1:]}})
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows writes cp1252 otherwise and stops at an arrow
     vet, packages, pattern, must = command(request, list_tests(root))
     gate = os.path.join(root, GATE)
     if vet and subprocess.run(["go", "vet", "./..."], cwd=gate).returncode != 0:
@@ -220,7 +236,7 @@ def run(root, entry_text):
                 if event.get("Output"):
                     sys.stdout.write(event["Output"])
                     sys.stdout.flush()
-    problems += verdict(events, proc.returncode, must)
+    problems += verdict(events, proc.returncode, must, request["systems"][0])
     if problems:
         raise Refused("the run is red: " + "; ".join(problems))
     print("qualify: the run passed" + (f", {must} ran and passed" if must else ""))
