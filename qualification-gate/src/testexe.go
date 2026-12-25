@@ -130,14 +130,6 @@ func (c cargoTest) wanted(e testExe) bool {
 	return false
 }
 
-// docStep says whether one of these steps runs every doctest of this selection, in the same setting: they are then run by it, and not twice.
-func (c cargoTest) docStep(steps []Step) bool {
-	return slices.ContainsFunc(steps, func(s Step) bool {
-		d, ok := parseCargoTest(s.Cmd)
-		return ok && d.doc && !d.noRun && len(d.filters)+len(d.tail)+len(d.kinds) == 0 && slices.Equal(d.vars, c.vars) && slices.Equal(d.sel, c.sel)
-	})
-}
-
 func testExesFile(target string) string { return filepath.Join(target, ".gate-test-exes.json") }
 
 // noRunCommand is the command with Cargo's JSON messages asked for, when it is a plain `cargo test … --no-run`.
@@ -238,8 +230,8 @@ func appendLog(path, text string) {
 }
 
 // keepTestExes is what the build step does once Cargo has built the tests: keep the executables, and run the
-// library's doctests while the compile lane is still held, unless a step of their own runs them (docStep). It returns why the step must fail, or "".
-func keepTestExes(c cargoTest, docStep bool, target, cwd, logPath string, env Env, left func() float64) string {
+// library's doctests while the compile lane is still held. It returns why the step must fail, or "".
+func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
 	exes, lib, err := readNoRunLog(logPath, cwd)
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
@@ -256,7 +248,7 @@ func keepTestExes(c cargoTest, docStep bool, target, cwd, logPath string, env En
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the test executables: " + err.Error()
 	}
-	if !lib || docStep {
+	if !lib {
 		return ""
 	}
 	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), c.sel...), " ")

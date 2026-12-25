@@ -128,21 +128,3 @@ func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
 		t.Errorf("a kind of program that the crate has none of: exit %d\n%s", code, log)
 	}
 }
-
-// 25 December 2026: the doctests of each RightKit crate ran twice, once beside the test build and once by their own step.
-func TestTestExeDoctestsAreLeftToTheStepThatRunsTheSame(t *testing.T) {
-	build, _ := parseCargoTest("cargo test -p a --features x --locked --release --no-run --lib")
-	for cmd, want := range map[string]bool{
-		"cargo test -p a --features x --locked --release --doc":          true,
-		"cargo test -p a --locked --release --doc":                       false, // other features
-		"cargo test -p a --features x --locked --doc":                    false, // another profile
-		"cargo test -p b --features x --locked --release --doc":          false,
-		"cargo test -p a --features x --locked --release --doc one":      false, // some of them
-		"cargo test -p a --features x --locked --release --doc --no-run": false,
-		"cargo test -p a --features x --locked --release":                false,
-	} {
-		if got := build.docStep([]Step{{Cmd: "cargo clippy"}, {Cmd: cmd}}); got != want {
-			t.Errorf("%q runs them: %v, want %v", cmd, got, want)
-		}
-	}
-}

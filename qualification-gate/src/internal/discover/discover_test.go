@@ -474,8 +474,11 @@ func TestDocTestsRunWithEachLibraryCratesCompile(t *testing.T) {
 	files := rustRepo()
 	files[".gate.toml"] = "doc_tests = true\n"
 	doc, _, _ := run(t, files)
-	if b := strs(workspace(t, doc, "rk-core")["b"]); len(b) != 3 || b[2] != "cargo test -p rk-core --locked --release --doc" {
-		t.Errorf("a library crate's b = %v", b)
+	if b := strs(workspace(t, doc, "rk-log")["b"]); len(b) != 2 || b[1] != "cargo test -p rk-log --locked --release --doc" {
+		t.Errorf("b of a library crate with no other tests = %v", b)
+	}
+	if b := strs(workspace(t, doc, "rk-core")["b"]); len(b) != 2 || !strings.Contains(b[1], " --no-run ") { // Gate runs them with this step; a step of their own ran them twice
+		t.Errorf("b of a library crate with tests = %v", b)
 	}
 	if b := strs(workspace(t, doc, "app")["b"]); len(b) != 2 {
 		t.Errorf("a binary crate has doc tests: %v", b)

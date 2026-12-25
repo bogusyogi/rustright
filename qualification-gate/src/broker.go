@@ -810,7 +810,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok = problem == ""
 			}
 			if ok && keep {
-				problem = keepTestExes(built, built.docStep(ws.steps("b")), target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
 				ok = problem == ""
 			}
 			if ok && !mixed {

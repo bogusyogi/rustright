@@ -144,7 +144,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		} else if !tested { // the build step compiles it, and there is nothing else to compile
 			b = wrap("cargo clippy" + sel + " --all-targets --no-deps --locked --release -- -D warnings")
 		}
-		if f.cfg.docTests && hasLib && !harness { // doc tests compile as they run, so they run in the compile stage
+		if f.cfg.docTests && hasLib && !tested { // Gate runs a crate's doc tests as it builds its other tests (keepTestExes); with none, they are a step
 			b = append(b, wrap("cargo test"+sel+" --locked --release --doc")...)
 		}
 		if !harness && tested { // a harness is compiled here and run against the installed app elsewhere
