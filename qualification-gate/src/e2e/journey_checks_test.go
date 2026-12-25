@@ -96,7 +96,7 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 			t.Errorf("why each did not pass: %s", why)
 		}
 		contains(t, "the limit that ended it", readText(t, fmt.Sprint(rows["slow"]["log"])),
-			"over the 1 s wall-clock cap: its own limit, or what was left of the request's 3600 s of work. Time in line is not counted.")
+			"over the 1 s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.")
 		j.plan(planOf([]map[string]any{check("bad", stepCmd("pass"))}))
 		if doc := j.ask(0, "preflight"); doc["status"] != "pass" {
 			t.Errorf("the fixed check: %v", doc)
