@@ -25,6 +25,7 @@ func TestP210(t *testing.T) {
 	os.Stderr = out
 	r.lintTogether("build", []*Workspace{&cfg.Workspaces[0]}, []M{{}})
 	os.Stderr = stderr
+	_ = out.Close() // Windows removes no open file
 	text, _ := os.ReadFile(out.Name())
 	if !strings.Contains(string(text), "core_types") {
 		t.Fatalf("a crate whose plan failed was left out of the joint lint without a word: stderr %q", string(text))

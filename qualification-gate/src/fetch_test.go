@@ -96,14 +96,12 @@ func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if os.Link(self, full) != nil { // another volume, or a file system without links
-			body, err := os.ReadFile(self)
-			if err == nil {
-				err = os.WriteFile(full, body, 0o755)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
+		body, err := os.ReadFile(self) // a copy: written over later, a link would write over this very program
+		if err == nil {
+			err = os.WriteFile(full, body, 0o755)
+		}
+		if err != nil {
+			t.Fatal(err)
 		}
 		return full
 	}
@@ -236,18 +234,6 @@ exit 0
 `,
 		"if \"%~1\"==\"env\" if \"%~2\"==\"GOVERSION\" (echo go1.27.5& exit /b 0)\r\nexit /b 0\r\n")
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if runtime.GOOS == "windows" {
-		// fetchGoBin checks go.exe on Windows; mirror the stub name so isFile matches.
-		wantBin = filepath.Join(tcBinDir, "go.exe")
-		if err := os.WriteFile(wantBin, []byte("stub"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if _, why := fetchGoBin("go1.99.0", Env{"PATH": os.Getenv("PATH")}, now()+15); !strings.Contains(why, "go1.99.0") {
-			t.Fatalf("expected mismatch error for missing toolchain, got %q", why)
-		}
-		return
-	}
-
 	got, why := fetchGoBin("go1.27.5", Env{"PATH": os.Getenv("PATH")}, now()+15)
 	if why != "" || got != wantBin {
 		t.Fatalf("expected cached toolchain %q, got %q (why=%q)", wantBin, got, why)
