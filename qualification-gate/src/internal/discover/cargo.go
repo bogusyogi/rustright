@@ -189,8 +189,9 @@ func (f *finder) releaseChecks() (checks []outCheck) {
 		}
 		// Each is about the workspace that builds the app: asked of every build, a version already sealed stopped CodeRight's iPhone builds (23 December 2026).
 		for i, ws := range f.apps[at] {
+			id := f.unique("release-" + cargoID(at) + either(i > 0, "-"+ws, ""))
 			for _, sys := range rightKitSystems {
-				checks = append(checks, outCheck{ID: "release-" + cargoID(at) + either(i > 0, "-"+ws, ""), Workspace: ws, Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
+				checks = append(checks, outCheck{ID: id, Workspace: ws, Dir: dirOf(at), Systems: []string{sys[1]}, Reads: []string{"."},
 					Cmd: "pnpm install --frozen-lockfile && pnpm exec right-release before-compile --platform " + sys[0]})
 			}
 		}

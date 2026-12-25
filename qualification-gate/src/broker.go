@@ -489,9 +489,9 @@ func execute(job M, jobDir string, pause func()) M {
 		case "package":
 			packed = append(packed, step)
 		default:
-			if isLint.MatchString(step.Cmd) {
+			if runsCargo(step.Cmd, "clippy") {
 				lints = append(lints, step)
-			} else if compilesTests.MatchString(step.Cmd) {
+			} else if runsCargo(step.Cmd, "test", "t") {
 				testing = append(testing, step)
 			} else {
 				built = append(built, step)
@@ -590,9 +590,6 @@ func execute(job M, jobDir string, pause func()) M {
 		"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 }
 
-// isLint is Class B's Rust lint, which compiles.
-var isLint = regexp.MustCompile(`\bcargo\s+clippy\b`)
-
 var (
 	testsAnnounced = regexp.MustCompile(`(?m)running (\d+) tests?\s*$`)
 	testsCounted   = regexp.MustCompile(`test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured`)
@@ -632,9 +629,6 @@ func quitTests(log string) string {
 	}
 	return ""
 }
-
-// compilesTests is Class B's compile of Rust tests, doc tests included. It comes after everything an app needs.
-var compilesTests = regexp.MustCompile(`\bcargo\s+test\b`)
 
 var namesCargo = regexp.MustCompile(`\b(?:cargo|rustc)\b`)
 
@@ -786,7 +780,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var timedOut, handled bool
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
-			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
+			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && runsCargo(step.Cmd, "clippy") {
 				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
 			}
 			if !handled {
@@ -805,7 +799,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				job["changed"] = edited
 			}
 			mixed := job["changed"] != nil
-			if ok && compilesTests.MatchString(step.Cmd) {
+			if ok && runsCargo(step.Cmd, "test", "t") {
 				problem = quitTests(readText(logPath))
 				ok = problem == ""
 			}

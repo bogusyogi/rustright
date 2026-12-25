@@ -118,14 +118,23 @@ type cargoRun struct {
 
 var cargoCall = regexp.MustCompile(`(?:^|[\s"'(;&|/\\])cargo(?:\.exe)?["']?((?:\s+[^\s&|;]+)+)`)
 
+// takesValue are Cargo's own options before its verb that take the word after them.
+var takesValue = setOf(strings.Fields("--config --color -C -Z --manifest-path --target-dir"))
+
+// runsCargo is whether a command runs one of these verbs of Cargo: `cargo +nightly test` and `cargo --locked test` are tests too.
+func runsCargo(cmd string, verbs ...string) bool {
+	return slices.ContainsFunc(cargoRuns(cmd), func(run cargoRun) bool { return slices.Contains(verbs, run.verb) })
+}
+
 func cargoRuns(cmd string) (runs []cargoRun) {
 	for _, m := range cargoCall.FindAllStringSubmatchIndex(cmd, -1) {
-		run := cargoRun{before: cmd[:m[0]]}
+		run, before := cargoRun{before: cmd[:m[0]]}, ""
 		for _, arg := range strings.Fields(cmd[m[2]:m[3]]) {
 			arg = strings.Trim(arg, `"'`)
-			if run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
+			if run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") && !takesValue[before] {
 				run.verb = arg
 			}
+			before = arg
 			if arg == "--" {
 				break
 			}

@@ -1025,3 +1025,31 @@ func TestAnAppsPagesAreReadWhateverItsSetupIs(t *testing.T) {
 		t.Errorf("the derived setup built the pages, and the release tool builds them again:\n%s", cmds)
 	}
 }
+
+// Two checks with one id share one result and one log: the second wrote over the first, and a stale lock could stand as passed.
+func TestNoTwoChecksShareAnID(t *testing.T) {
+	app := `{"build":{"frontendDist":"../dist"}}`
+	release := `{"devDependencies":{"@rightkit/release":"0.6.120"}}`
+	doc, _, _ := run(t, kv(
+		"Cargo.toml", named("one"), "Cargo.lock", "\n", "src/main.rs", "fn main() {}\n", "rust-toolchain.toml", "\n",
+		"app/Cargo.toml", named("two"), "app/Cargo.lock", "\n", "app/src/main.rs", "fn main() {}\n",
+		"app/src-tauri/Cargo.toml", named("three"), "app/src-tauri/Cargo.lock", "\n", "app/src-tauri/src/main.rs", "fn main() {}\n", "app/src-tauri/tauri.conf.json", app,
+		"app/package.json", release, "app/pnpm-lock.yaml", "\n", "app/right-release.config.json", "{}",
+		"a/b/Cargo.toml", named("four"), "a/b/Cargo.lock", "\n", "a/b/src/main.rs", "fn main() {}\n",
+		"a-b/Cargo.toml", named("five"), "a-b/Cargo.lock", "\n", "a-b/src/main.rs", "fn main() {}\n"))
+	seen, locks := map[string]bool{}, 0
+	for _, row := range doc["checks"].([]any) {
+		check := row.(map[string]any)
+		id := check["id"].(string)
+		for _, system := range append(strs(check["systems"]), either(check["systems"] == nil, "all", "")) {
+			if system != "" && seen[id+" "+system] {
+				t.Errorf("two checks are %s on %s", id, system)
+			}
+			seen[id+" "+system] = true
+		}
+		locks += either(strings.HasPrefix(id, "lock-"), 1, 0)
+	}
+	if locks != 5 {
+		t.Errorf("%d lock checks for five lock files: %v", locks, checkIDs(doc))
+	}
+}

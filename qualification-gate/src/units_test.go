@@ -922,3 +922,24 @@ func TestTruthy(t *testing.T) {
 		}
 	}
 }
+
+// A test program that ends itself early is no pass, however Cargo was asked to test, and a lint is a lint.
+func TestCargosVerbIsFoundBehindItsOptions(t *testing.T) {
+	for cmd, want := range map[string][2]bool{
+		"cargo test -p a --locked --release --no-run":                       {true, false},
+		"cargo +nightly test --release":                                     {true, false},
+		"cargo --locked test --release --no-run":                            {true, false},
+		"cargo --config net.offline=true test --release":                    {true, false},
+		"set TAURI_CONFIG={}&& cargo t --release":                           {true, false},
+		"cargo +stable clippy -p a --release":                               {false, true},
+		"cargo --offline clippy --release && cargo --locked test --release": {true, true},
+		"cargo build --release --features test":                             {false, false},
+		"cargo build --release -p test":                                     {false, false},
+		"node cargo-test.mjs":                                               {false, false},
+		"echo test":                                                         {false, false},
+	} {
+		if tests, lints := runsCargo(cmd, "test", "t"), runsCargo(cmd, "clippy"); tests != want[0] || lints != want[1] {
+			t.Errorf("%s: tests %v, lints %v, want %v", cmd, tests, lints, want)
+		}
+	}
+}

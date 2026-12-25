@@ -437,7 +437,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		workspaces = append(workspaces, a.ws)
 	}
 	for _, dir := range sortedKeys(lockOf) {
-		checks = append(checks, outCheck{ID: "lock-" + cargoID(dir), Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(dir), Reads: collapse(lockOf[dir]), Systems: systemsOf[dir]})
+		checks = append(checks, outCheck{ID: f.unique("lock-" + cargoID(dir)), Cmd: "cargo metadata --locked --offline --format-version 1", Dir: dirOf(dir), Reads: collapse(lockOf[dir]), Systems: systemsOf[dir]})
 	}
 	checks = append(checks, f.releaseChecks()...)
 	lints, installs := f.lintChecks()
