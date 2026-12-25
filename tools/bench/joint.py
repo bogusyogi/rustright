@@ -46,13 +46,15 @@ def commands(way, crates):
 
 def go(way, repo, target, crates, tests=False):
     """Runs a way. With tests, the programs that judge are run too, each once."""
+    began = time.monotonic()  # the whole of a way: what fills the folder and what judges
     steps = [dict(cargo(repo, target, args), judges=judges) for args, judges in commands(way, crates)]
+    took = time.monotonic() - began
     judged, failed = [s for s in steps if s["judges"]], []
     for program in dict.fromkeys(exe for s in judged for unit, _, exe in s["units"] if exe and unit[3]) if tests else ():
         if subprocess.run([program], cwd=repo, capture_output=True).returncode:
             failed.append(program)
     compiled = [u for s in steps for u, fresh, _ in s["units"] if not fresh]
-    return {"way": way, "passed": all(s["ok"] for s in judged) and not failed, "s": sum(s["s"] for s in steps), "compiled": compiled,
+    return {"way": way, "passed": all(s["ok"] for s in judged) and not failed, "s": took, "compiled": compiled,
             "judged": sorted({u for s in judged for u, _, _ in s["units"]}), "steps": [(s["args"][0], s["args"][2], round(s["s"], 2), s["ok"], s["judges"]) for s in steps],
             "said": next((s["said"] for s in judged if not s["ok"]), "")}
 
@@ -90,7 +92,8 @@ def sound(said):
 
 
 def timed(repo, out, crates, rounds, cold):
-    """Each way has a target folder of its own. Warm: every way was built once, then the crates' own roots are touched. The order turns each round."""
+    """Each way has a target folder of its own. Before each warm round every folder is brought to the same state by the same commands, those of
+    "filled", which are those of all ways. Then the crates' own roots are touched. The order turns each round. Cold: an empty folder."""
     out = pathlib.Path(out)
     out.mkdir(parents=True)
     roots = [f"crates/{c}/src/{x}.rs" for c in (c.partition(":")[0] for c in crates) for x in ("lib", "main") if os.path.exists(os.path.join(repo, f"crates/{c}/src/{x}.rs"))]
@@ -103,7 +106,7 @@ def timed(repo, out, crates, rounds, cold):
             fail.append(f"{way} did not pass: {first['said'][-600:]}")
     for n in range(0 if fail else rounds):
         for way in WAYS[n % 3:] + WAYS[: n % 3]:
-            go(way, repo, out / way, crates)  # the other ways touched the roots since: this folder catches up, and no time is taken
+            go("filled", repo, out / way, crates)  # and catches up with the roots that the other ways touched; no time is taken
             idle = go(way, repo, out / way, crates)
             if idle["compiled"]:
                 fail.append(f"round {n + 1}, {way}: an unchanged build compiled {len(idle['compiled'])} units, so the cache is not warm")
