@@ -63,12 +63,47 @@ func captureFetchJSON(t *testing.T, args ...string) (int, M) {
 	return code, out
 }
 
+// fakeScript ends the name of the script a stand-in program of writeFakeTool runs on Windows.
+const fakeScript = ".fake.cmd"
+
+func init() {
+	self, err := os.Executable()
+	if err != nil || runtime.GOOS != "windows" {
+		return
+	}
+	script := strings.TrimSuffix(self, ".exe") + fakeScript
+	if !isFile(script) {
+		return
+	}
+	cmd := exec.Command("cmd", append([]string{"/d", "/c", script}, os.Args[1:]...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); cmd.ProcessState == nil {
+		fmt.Fprintln(os.Stderr, "stand-in:", err)
+		os.Exit(1)
+	}
+	os.Exit(cmd.ProcessState.ExitCode())
+}
+
 func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		full := filepath.Join(dir, name+".cmd")
-		if err := os.WriteFile(full, []byte("@echo off\r\n"+cmdBody), 0o755); err != nil {
+		// A tool is a program on Windows, never a script (P104): this test binary under the tool's name runs the script beside it.
+		script, full := filepath.Join(dir, name+fakeScript), filepath.Join(dir, name+".exe")
+		if err := os.WriteFile(script, []byte("@echo off\r\n"+cmdBody), 0o755); err != nil {
 			t.Fatal(err)
+		}
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.Link(self, full) != nil { // another volume, or a file system without links
+			body, err := os.ReadFile(self)
+			if err == nil {
+				err = os.WriteFile(full, body, 0o755)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		return full
 	}
