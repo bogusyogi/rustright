@@ -6,7 +6,7 @@ import (
 )
 
 func TestTheDriverRunsWithoutC(t *testing.T) {
-	db, err := openStore(filepath.Join(t.TempDir(), "a b.sqlite"))
+	db, err := openToWrite(filepath.Join(t.TempDir(), "a b%#.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
