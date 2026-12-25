@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "one", "test": ["TestP110ReleaseChecksOnMacAndWindowsOnly", "TestP168VersionWhileTheLaneIsHeld", "TestP158ChangedPackageCommandReruns"], "package": "./e2e"}
+{"systems": ["linux", "windows"], "part": "one", "test": ["TestP110ReleaseChecksOnThisSystemOnly", "TestP168VersionWhileTheLaneIsHeld", "TestP158ChangedPackageCommandReruns", "TestP141CommentOnlyEditUnderIncrementalRelease", "TestP140NamedTargetReleaseBuild"], "package": "./e2e"}
