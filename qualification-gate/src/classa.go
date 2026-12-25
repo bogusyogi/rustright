@@ -276,7 +276,8 @@ func runFmtTogether(repo string, todo []*planItem, logDir string, env Env, deadl
 	out := map[*planItem]outcome{}
 	groups, order := map[string][]int{}, []string{}
 	for i, item := range todo {
-		if !strings.HasPrefix(item.check.ID, "fmt-") || item.check.Named || !fmtCrate.MatchString(item.check.Cmd) {
+		// a check with a time limit of its own is not shared: its limit is its own, as runCheck gives it
+		if !strings.HasPrefix(item.check.ID, "fmt-") || item.check.Named || item.check.TimeoutS > 0 || !fmtCrate.MatchString(item.check.Cmd) {
 			continue
 		}
 		key := digestOf([]any{item.check.Dir, item.extra.Context})
