@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Guard (row 1 and 2 of the planning repair): on a made-up repository, what a crate names and whether it has tests are
@@ -55,32 +56,35 @@ func TestCrateNamesAndTestsOfAMadeUpRepository(t *testing.T) {
 	}
 }
 
-// P009: each crate follows all crates it needs, and read their manifests again for itself: with 300 crates in a chain the first manifest was read
-// hundreds of times, and planning RightKit took 4.3 s (26 December 2026). However many crates stand above it, a manifest is read a few times.
-func TestPlanningReadsAManifestAFewTimes(t *testing.T) {
-	files, text, reads := map[string]bool{}, map[string]string{}, map[string]int{}
-	add := func(name, body string) { files[name], text[name] = true, body }
-	for i := range 300 {
-		dir := fmt.Sprintf("crates/c%03d", i)
-		manifest := fmt.Sprintf("[package]\nname = \"c%03d\"\nversion = \"0.1.0\"\n\n[dependencies]\n", i)
-		if i > 0 {
-			manifest += fmt.Sprintf("c%03d = { path = \"../c%03d\" }\n", i-1, i-1)
+// P009: each crate follows all crates it needs and took their manifests apart again for itself, 3.6 s in every plan of RightKit (26 December
+// 2026). The size of a manifest must hardly matter then: 200 crates in a chain, with manifests of a real size and with small ones.
+func TestPlanningTakesAManifestApartOnce(t *testing.T) {
+	plan := func(padding string) time.Duration {
+		files, text := map[string]bool{}, map[string]string{}
+		add := func(name, body string) { files[name], text[name] = true, body }
+		for i := range 200 {
+			manifest := fmt.Sprintf("[package]\nname = \"c%03d\"\nversion = \"0.1.0\"\n%s\n[dependencies]\n", i, padding)
+			if i > 0 {
+				manifest += fmt.Sprintf("c%03d = { path = \"../c%03d\" }\n", i-1, i-1)
+			}
+			add(fmt.Sprintf("crates/c%03d/Cargo.toml", i), manifest)
+			add(fmt.Sprintf("crates/c%03d/src/lib.rs", i), "pub fn f() {}\n")
 		}
-		add(dir+"/Cargo.toml", manifest)
-		add(dir+"/src/lib.rs", "pub fn f() {}\n")
-	}
-	add("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
-	add("Cargo.lock", "version = 4\n")
-	if _, _, found, err := Discover(files, func(rel string) string { reads[rel]++; return text[rel] }); err != nil || !found {
-		t.Fatalf("the repository was not planned: %v %v", found, err)
-	}
-	most, name := 0, ""
-	for rel, n := range reads {
-		if strings.HasSuffix(rel, "/Cargo.toml") && n > most {
-			most, name = n, rel
+		add("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
+		add("Cargo.lock", "version = 4\n")
+		best := time.Hour
+		for range 3 {
+			began := time.Now()
+			if _, _, found, err := Discover(files, func(rel string) string { return text[rel] }); err != nil || !found {
+				t.Fatalf("the repository was not planned: %v %v", found, err)
+			}
+			best = min(best, time.Since(began))
 		}
+		return best
 	}
-	if most > 20 {
-		t.Errorf("%s was read %d times in one plan", name, most)
+	small, real := plan(""), plan(strings.Repeat("# a line of a manifest as long as most of them are in a real one\n", 80))
+	t.Logf("small manifests: %v, manifests of 5 KB: %v", small, real)
+	if real > 4*small {
+		t.Errorf("planning took %v with manifests of 5 KB and %v with small ones: they are taken apart again and again", real, small)
 	}
 }
