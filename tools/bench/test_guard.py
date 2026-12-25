@@ -142,16 +142,23 @@ class Guard(unittest.TestCase):
 
     STEPS = [("app build", "till", 3.0, [("till", "fast")], 40), ("app build", "stock", 2.0, [("stock", "fast")], 40), ("test compile", "till", 5.0, [("till", "fast")], 40)]
 
-    def judged(self, steps, samples=None, outcome="pass"):
-        base, run = self.ledger("base.db", self.STEPS), self.ledger("run.db", steps, outcome)
-        at = os.path.join(self.tmp, "samples.jsonl")
+    ROW = {"clock": 160, "watts": 45, "queue": 0, "busy": 30}
+
+    def recording(self, name, rows):
+        at = os.path.join(self.tmp, name)
         with open(at, "w", encoding="utf-8") as f:
-            for row in samples if samples is not None else [{"t": 1000 + i, "clock": 160, "watts": 45, "queue": 0, "busy": 30} for i in range(100)]:
+            for row in rows:
                 f.write(json.dumps(row) + "\n")
             f.write('{"t": 11')  # the recording was stopped in the middle of a line
+        return at, 1000, 1099
+
+    def judged(self, steps, samples=None, outcome="pass"):
+        base, run = self.ledger("base.db", self.STEPS), self.ledger("run.db", steps, outcome)
+        good = [dict(self.ROW, t=1000 + i) for i in range(100)]
+        before, now = self.recording("base.jsonl", good), self.recording("samples.jsonl", good if samples is None else samples)
         for name in self.roots:
             os.utime(os.path.join(self.repo, name))
-        return self.ask("judge", self.repo, self.snap, "--touched", *self.roots, "--base", *base, "--run", *run, "--samples", at, "--began", 1000, "--ended", 1099)
+        return self.ask("judge", self.repo, self.snap, "--touched", *self.roots, "--base", *base, "--run", *run, "--base-samples", *before, "--samples", *now)
 
     def test_the_same_work_is_comparable_whatever_time_it_took(self):
         code, said = self.judged([(p, c, s * 3, u, f) for p, c, s, u, f in self.STEPS])
@@ -186,7 +193,7 @@ class Guard(unittest.TestCase):
         self.assertIn("the timed run compiled nothing", self.judged([(p, c, s, [], f) for p, c, s, _, f in self.STEPS])[1])
 
     def test_the_machine_must_be_recorded_over_the_whole_run(self):
-        row = {"clock": 160, "watts": 45, "queue": 0, "busy": 30}
+        row = self.ROW
         for samples, why in (([], "nothing was recorded"), ([dict(row, t=1000 + i) for i in range(50)], "misses 50 s"), ([dict(row, t=1000 + i, watts=None) for i in range(100)], "lacks watts")):
             with self.subTest(why):
                 code, said = self.judged(self.STEPS, samples)
@@ -194,6 +201,16 @@ class Guard(unittest.TestCase):
                 self.assertIn(why, said)
             for name in "base.db", "run.db":
                 os.remove(os.path.join(self.tmp, name))
+
+    def test_a_machine_that_is_held_back_is_another_machine(self):
+        for held, why in ({"watts": 30}, "another watts: median 45 in the base run, 30 now"), ({"clock": 98}, "another clock: median 160 in the base run, 98 now"):
+            with self.subTest(why):
+                code, said = self.judged(self.STEPS, [dict(self.ROW, t=1000 + i, **(held if i > 25 else {})) for i in range(100)])  # full power for the first 25 s
+                self.assertEqual(code, 3, said)
+                self.assertIn(why, said)
+            for name in "base.db", "run.db":
+                os.remove(os.path.join(self.tmp, name))
+        self.assertEqual(self.judged(self.STEPS, [dict(self.ROW, t=1000 + i, watts=42) for i in range(100)])[0], 0)
 
     def test_a_switch_during_the_run_spoils_the_same_work(self):
         self.git("switch", "-q", "other")

@@ -4,16 +4,17 @@
   guard.py snap REPO OUT --reserved CHAT --reserved CHAT   the checkout as it is, before the warm-up and before each timed run
   guard.py same REPO SNAP [--touched FILE]...              the checkout is still that one, but for the files the run touches itself
   guard.py idle LEDGER RUN                                 an unchanged build compiled nothing: the cache is warm
-  guard.py judge REPO SNAP --touched FILE... --base LEDGER RUN --run LEDGER RUN --samples FILE
+  guard.py judge REPO SNAP --touched FILE... --base LEDGER RUN --run LEDGER RUN --base-samples FILE BEGAN ENDED --samples FILE BEGAN ENDED
 
 Why: on 25 December 2026 another chat switched branches in the checkout and back before a timing. The commit was the same, the times of
 some 4,660 files were not, and Cargo compiled 57 units of the app builds instead of 11. The commit alone proves nothing.
 A LEDGER is a database of gate-ledger. Exit 0: valid. Exit 3: the sample is not valid, and why. That says nothing about the code built.
 """
-import argparse, collections, contextlib, hashlib, json, os, pathlib, sqlite3, subprocess, sys
+import argparse, collections, contextlib, hashlib, json, os, pathlib, sqlite3, statistics, subprocess, sys
 
 RESERVED = 2  # chats that must have agreed to leave the checkout alone
 MOST_GAP = 15  # seconds a recording may miss
+MOST_APART = 0.15  # how far the median power or clock of two runs may differ
 
 
 def git(repo, *args):
@@ -112,21 +113,33 @@ NEEDS = ("clock", "watts", "queue", "busy")
 
 
 def recorded(path, began, ended):
-    """The machine's state over the whole run: one JSON object a line, with t and each of NEEDS."""
+    """The machine's state over the whole run: one JSON object a line, with t and each of NEEDS. Gives what is wrong with it, and the medians."""
     rows = []
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         try:
             rows.append(json.loads(line))
         except ValueError:
             pass  # the last line of a recording that was stopped
-    times = sorted(r["t"] for r in rows if began - MOST_GAP <= r.get("t", 0) <= ended + MOST_GAP)
+    rows = [r for r in rows if began <= r.get("t", 0) <= ended]
+    times = sorted(r["t"] for r in rows)
     if not times:
-        return ["nothing was recorded of the machine during the run"]
+        return ["nothing was recorded of the machine during the run"], {}
     gap = max(b - a for a, b in zip([began, *times], [*times, ended]))
     why = [f"the recording misses {gap:.0f} s of the run"] if gap > MOST_GAP else []
     for what in NEEDS:
         if have := sum(r.get(what) is not None for r in rows) * 100 // len(rows) < 90:
             why.append(f"the recording lacks {what}")
+    known = {what: [r[what] for r in rows if r.get(what) is not None] for what in NEEDS}
+    return why, {what: statistics.median(values) for what, values in known.items() if values}
+
+
+def machine(base, run):
+    """The same power and clock. The Dell drops from 45 W to 30 W, and to 15 W, by itself under load, whatever Windows is set to (25 December 2026)."""
+    (why, a), (more, b) = recorded(*base), recorded(*run)
+    why = [f"base run: {w}" for w in why] + more
+    for what in ("watts", "clock"):
+        if what in a and what in b and abs(a[what] - b[what]) > MOST_APART * max(a[what], b[what]):
+            why.append(f"the machine ran at another {what}: median {a[what]:.0f} in the base run, {b[what]:.0f} now")
     return why
 
 
@@ -143,7 +156,7 @@ def main(args):
     s = sub.add_parser("idle"); s.add_argument("ledger"); s.add_argument("run")
     s = sub.add_parser("judge"); s.add_argument("repo"); s.add_argument("snap"); s.add_argument("--touched", nargs="*", default=[])
     s.add_argument("--base", nargs=2, required=True); s.add_argument("--run", nargs=2, required=True)
-    s.add_argument("--samples", required=True); s.add_argument("--began", type=float, required=True); s.add_argument("--ended", type=float, required=True)
+    s.add_argument("--base-samples", nargs=3, required=True); s.add_argument("--samples", nargs=3, required=True)
     o = p.parse_args(args)
     if o.verb == "snap":
         now = look(o.repo)
@@ -161,7 +174,7 @@ def main(args):
     if o.verb == "same":
         return say(why, "the checkout is as it was")
     base, run = ledger(*o.base), ledger(*o.run)
-    why += work(base, run) + recorded(o.samples, o.began, o.ended)
+    why += work(base, run) + machine(*((at, float(began), float(ended)) for at, began, ended in (o.base_samples, o.samples)))
     for phase in sorted(base["phases"].keys() | run["phases"].keys()):
         a, b = (r["phases"].get(phase, (0, 0))[1] or 0 for r in (base, run))
         print(f"  {phase}: {a:.1f} s in the base run, {b:.1f} s now")
