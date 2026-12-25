@@ -292,8 +292,23 @@ func TestScopeCommands(t *testing.T) {
 	for verb := range directCommands {
 		got = append(got, verb)
 	}
+	// The switch keeps two historical spelling groups. Check the whole group
+	// (and count it exactly once) rather than ignoring additional spellings.
+	var aliases []string
 	for _, m := range regexp.MustCompile(`case ((?:"[^"]+"(?:, )?)+):`).FindAllStringSubmatch(body, -1) {
-		got = append(got, strings.Trim(strings.Split(m[1], ", ")[0], `"`))
+		switch m[1] {
+		case `"--version", "-V"`:
+			aliases = append(aliases, m[1]) // canonical version is already in directCommands
+			continue
+		case `"help", "--help", "-h"`:
+			aliases = append(aliases, m[1])
+			m[1] = `"help"`
+		}
+		got = append(got, strings.Trim(m[1], `"`))
+	}
+	sort.Strings(aliases)
+	if want := []string{`"--version", "-V"`, `"help", "--help", "-h"`}; !reflect.DeepEqual(aliases, want) {
+		t.Fatalf("the command aliases changed.\n got  %v\n want %v", aliases, want)
 	}
 	sort.Strings(got)
 	// "ci" added on 5 December 2026: one request to its end on a machine

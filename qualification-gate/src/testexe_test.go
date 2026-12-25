@@ -156,8 +156,12 @@ func TestTestExeOnlyTestBuildsThatMayHoldALibraryAreKeyedAnew(t *testing.T) {
 
 func TestExplicitDoctestReceiptIsInvalidated(t *testing.T) {
 	const cmd = "cargo test -p a --locked --release --doc"
-	if k := keyedCmd(cmd, false); k != cmd+"\x00retained-test-scope" {
-		t.Errorf("explicit doctest key %q should invalidate the prior unproven receipt", k)
+	if k := keyedCmd(cmd, false); k != cmd+"\x00current-retained-test-scope" {
+		t.Errorf("explicit doctest key %q should invalidate both prior unproven and producer-unbound receipts", k)
+	}
+	const producer = "cargo test -p a --locked --release --test example --no-run"
+	if k := keyedCmd(producer, false); k != producer+"\x00retained-test-scope" {
+		t.Errorf("unchanged Stage 2 evidence should keep its existing cache identity, got %q", k)
 	}
 }
 
