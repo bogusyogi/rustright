@@ -132,8 +132,6 @@ func TestP185(t *testing.T) {
 	root := t.TempDir()
 	sharedRoot = func() (string, error) { return root, nil }
 	t.Cleanup(func() { sharedRoot = fixedRoot })
-	saved := stepsFile // a run points it into this test's home, which is gone afterwards
-	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
 	leaveFolder(t)
 	self, err := os.Executable()
@@ -186,15 +184,16 @@ func isolatedGate(t *testing.T) {
 	root := t.TempDir()
 	sharedRoot = func() (string, error) { return root, nil }
 	t.Cleanup(func() { sharedRoot = fixedRoot })
-	saved := stepsFile // a run points it into this test's home, which is gone afterwards
-	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
 	leaveFolder(t)
 }
 
 // leaveFolder ends this process's claim on a folder with the test: Windows removes no file that is still locked. Call it after GATE_HOME is set.
+// The file of its steps lies in that home too, so the next test must not find its path.
 func leaveFolder(t *testing.T) {
+	saved := stepsFile
 	t.Cleanup(func() {
+		stepsFile = saved
 		if held != nil {
 			held.leave()
 			held = nil
