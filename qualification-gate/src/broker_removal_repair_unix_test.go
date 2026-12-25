@@ -12,6 +12,7 @@ import (
 // stale record stays, and a later plan could answer that record as the step's pass.
 func TestP041UnremovableRecordStepIsNotRun(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	leaveFolder(t)
 	const key = "p041-stored-answer"
