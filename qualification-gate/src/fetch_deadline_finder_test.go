@@ -54,10 +54,13 @@ exit 1
 	}
 
 	probe := filepath.Join(t.TempDir(), "go-probed")
+	probeEnv := Env{"GATE_TEST_GO_PROBE_MARKER": probe}
+	// Write the marker inside PowerShell so a failed launch cannot look like a slow probe.
+	windowsProbe := `"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText($env:GATE_TEST_GO_PROBE_MARKER, 'probe'); Start-Sleep -Seconds 20"`
 	slowBin := t.TempDir()
 	writeFakeTool(t, slowBin, "go",
 		"printf 'probe\\n' > \""+probe+"\"\nsleep 20\nexit 1\n",
-		"echo probe>\""+probe+"\"\r\nping -n 20 127.0.0.1 >nul\r\nexit /b 1\r\n")
+		windowsProbe+"\r\nexit /b 1\r\n")
 	setPath(slowBin)
 	trace := filepath.Join(t.TempDir(), "post-go-trace")
 	t.Setenv("GIT_TRACE", filepath.ToSlash(trace))
