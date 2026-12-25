@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "small"}
+{"systems": ["linux", "windows"], "part": "one", "test": ["TestP110ReleaseChecksOnMacAndWindowsOnly", "TestP168VersionWhileTheLaneIsHeld", "TestP158ChangedPackageCommandReruns"], "package": "./e2e"}
