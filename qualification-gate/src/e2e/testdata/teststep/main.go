@@ -273,6 +273,19 @@ func main() {
 			}
 			switch {
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-422")); err == nil { // GitHub refuses the dispatch: no run starts (P054)
+					fmt.Fprintln(os.Stderr, "gh: Validation Failed (HTTP 422)")
+					os.Exit(1)
+				}
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-started-502")); err == nil { // the run starts, and the answer is a 502 (P054)
+					_, afterRequest, _ := strings.Cut(line, "inputs[request_id]=")
+					_, afterSHA, _ := strings.Cut(line, "inputs[expected_sha]=")
+					request, sha := strings.Fields(afterRequest + " x")[0], strings.Fields(afterSHA + " x")[0]
+					started, _ := filepath.Glob(filepath.Join(selfDir, "gh-started-*"))
+					_ = os.WriteFile(filepath.Join(selfDir, fmt.Sprintf("gh-started-%d", 27100000001+len(started))), []byte(request+" "+sha+"\n"), 0o644)
+					fmt.Fprintln(os.Stderr, "gh: HTTP 502 (the run was started)")
+					os.Exit(1)
+				}
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-fails")); err == nil {
 					fmt.Fprintln(os.Stderr, "gh: HTTP 502 (the run may or may not have started)")
 					os.Exit(1)
@@ -286,6 +299,35 @@ func main() {
 				} else {
 					fmt.Println(`{"workflow_run_id": 27100000001, "run_url": "https://api.github.com/x", "html_url": "https://github.com/x"}`)
 				}
+				return
+			case strings.Contains(endpoint, "/actions/workflows/") && strings.Contains(endpoint, "/runs?"): // the runs of a workflow on a commit, titled by request id (P054)
+				_, head, _ := strings.Cut(endpoint, "head_sha=")
+				head, _, _ = strings.Cut(head, "&")
+				type listed struct {
+					ID      int64  `json:"id"`
+					HeadSHA string `json:"head_sha"`
+					Title   string `json:"display_title"`
+					Status  string `json:"status"`
+				}
+				var answer struct {
+					Runs []listed `json:"workflow_runs"`
+				}
+				files, _ := filepath.Glob(filepath.Join(selfDir, "gh-started-*"))
+				for _, file := range files {
+					var id int64
+					_, _ = fmt.Sscanf(filepath.Base(file), "gh-started-%d", &id)
+					said, _ := os.ReadFile(file) // "<request id> <sha> [status]"; a run with no status is in progress
+					fields := append(strings.Fields(string(said)), "", "")
+					if fields[1] == head {
+						status := fields[2]
+						if status == "" {
+							status = "in_progress"
+						}
+						answer.Runs = append(answer.Runs, listed{ID: id, HeadSHA: head, Title: "ci " + fields[0], Status: status})
+					}
+				}
+				raw, _ := json.Marshal(answer)
+				fmt.Println(string(raw))
 				return
 			case strings.Contains(endpoint, "/actions/runs/") && strings.HasSuffix(endpoint, "/cancel"): // G16: the log records it
 				fmt.Println("{}")

@@ -13,7 +13,24 @@ permissions:
   contents: read
 
 jobs:
+  # A release, dry run or not, needs a green full run of this commit's qualification on GitHub (26 December 2026).
+  require-qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require a green full qualification run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/require_qualification.py "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+
   build-natives:
+    needs: [require-qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

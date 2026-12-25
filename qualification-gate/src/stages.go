@@ -1049,37 +1049,32 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	if _, why := remoteSource(r.repo, r.sha); why != "" { // visibility is read again, as late as it can be
 		return stop("%s", why)
 	}
-	id := newID()
-	answer, code, answered := ghDispatch(slug, wf, ref, id, r.sha, r.tree)
-	var started struct {
-		ID int64 `json:"workflow_run_id"`
+	start, why := r.startRun(slug, wf, ref) // the request is recorded before it is posted, and an unknown answer is cleared up by its run (P054)
+	if why != "" {
+		return stop("%s", why)
 	}
-	switch {
-	case !answered:
-		return stop("the CI dispatch timed out, and whether GitHub started a run is unknown: ask again")
-	case code != 0:
-		return stop("gh ended with an error, and whether GitHub started a run is unknown: ask again\n%s", answer)
-	case json.Unmarshal([]byte(answer), &started) != nil || started.ID <= 0:
-		return stop("GitHub's dispatch answer names no workflow run, so there is none to watch")
-	}
-	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
+	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, start.WorkflowRunID)
 	deadline := time.Now().Add(6 * time.Hour)
-	sent["workflow_run_id"], sent["url"] = started.ID, url
+	sent["workflow_run_id"], sent["url"] = start.WorkflowRunID, url
 	failures, limits := 0, 0
 	for delay := time.Second; ; delay = min(delay*2, 15*time.Second) {
 		pause := delay
-		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),
+		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, start.WorkflowRunID),
 			"--jq", `.status + " " + .head_sha + " " + (.conclusion // "")`)
 		_, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
 		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
 			failures, limits = 0, 0
+			if f[0] == "completed" { // the run has ended, whichever commit it names: the next request for this commit is a new one (P054)
+				start.State = "ended"
+				_ = writeJSON(startFile(r), start)
+			}
 			if f[0] == "completed" && f[1] != r.sha {
 				return stop("the run at %s is of commit %s, not of %s: it says nothing about this commit", url, f[1], r.sha)
 			}
 			if f[0] == "completed" {
 				conclusion := either(len(f) > 2, f[2], "")
-				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
-					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": conclusion}
+				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": start.RequestID, "workflow": wf,
+					"workflow_run_id": start.WorkflowRunID, "url": url, "status": "completed", "conclusion": conclusion}
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
 				}
@@ -1089,12 +1084,12 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 			pause, limits = min(wait, time.Until(deadline)), limits+1
 			eprint(fmt.Sprintf("GitHub limits requests: the next look is at %s, and the run goes on at %s", time.Now().Add(pause).Format("15:04:05"), url))
 		} else if failures++; failures >= 5 {
-			return stop("gh could not read run %d (%s) five times running; the run goes on at %s", started.ID, either(said != "", said, out), url)
+			return stop("gh could not read run %d (%s) five times running; the run goes on at %s", start.WorkflowRunID, either(said != "", said, out), url)
 		}
 		for end := time.Now().Add(pause); time.Now().Before(end) && !stopping.Load(); time.Sleep(100 * time.Millisecond) {
 		}
 		if stopping.Load() || time.Now().After(deadline) { // after the wait: a run that was cancelled in it is not looked at again
-			return stop("stopped watching run %d before it completed; the run goes on at %s", started.ID, url)
+			return stop("stopped watching run %d before it completed; the run goes on at %s", start.WorkflowRunID, url)
 		}
 	}
 }

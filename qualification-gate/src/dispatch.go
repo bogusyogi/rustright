@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -70,7 +71,10 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 		return "", "", fmt.Errorf("the step list names no CI workflow: add a [ci] table with workflow = \"<file>.yml\" to .gate.toml")
 	}
 	// A run is of its ref's head, and the workflow refuses any other commit: one that heads a pushed branch of its own starts there.
-	out, _ := git(repo, "for-each-ref", "--points-at", sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	out, err := git(repo, "for-each-ref", "--points-at", sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	if err != nil { // P052 (26 December 2026): an unread list of branches is no reason to start on the configured ref
+		return "", "", fmt.Errorf("could not list the origin branches of %s, so the ref to start CI on is unknown: %v", short(sha), err)
+	}
 	if heads := slices.DeleteFunc(strings.Fields(out), func(b string) bool { return b == "HEAD" || !validRef.MatchString(b) }); len(heads) > 0 && !slices.Contains(heads, cfg.CI.Ref) {
 		return cfg.CI.Workflow, heads[0], nil
 	}
@@ -177,4 +181,164 @@ func ghDispatch(slug, wf, ref, requestID, sha, tree string) (string, int, bool) 
 	return ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
 		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
 		"-f", "inputs[request_id]="+requestID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
+}
+
+// ciStart is the request to start CI for one commit, written before its dispatch is posted (26 December 2026). Its state is posting (GitHub's
+// answer is unknown, and the request id is what finds a run), posted (GitHub named the run) or ended (the run completed).
+type ciStart struct {
+	Schema        string `json:"schema"`
+	Commit        string `json:"commit"`
+	Tree          string `json:"tree"`
+	Workflow      string `json:"workflow"`
+	RequestID     string `json:"request_id"`
+	Attempt       int    `json:"attempt"`
+	State         string `json:"state"`
+	WorkflowRunID int64  `json:"workflow_run_id"`
+}
+
+// startFile is where the request for this commit's CI is kept, next to its receipt.
+func startFile(r *stageRun) string { return resultFile(r.rkey, r.tree, "start-"+r.sha) }
+
+// liveStatus is what a run that has not ended says of itself on GitHub.
+var liveStatus = map[string]bool{"queued": true, "in_progress": true, "waiting": true, "requested": true, "pending": true}
+
+// newestRun is the newest run of the workflow on the commit that keep accepts by its title and status, 0 when GitHub shows none. An error says the
+// runs could not be read, which is not the same as none.
+func newestRun(slug, wf, sha string, keep func(title, status string) bool) (int64, error) {
+	out, code, ok := ghCall(30*time.Second, "api", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, "repos/"+slug+"/actions/workflows/"+wf+"/runs?head_sha="+sha+"&per_page=100")
+	var listed struct {
+		Runs []struct {
+			ID     int64  `json:"id"`
+			Head   string `json:"head_sha"`
+			Title  string `json:"display_title"`
+			Status string `json:"status"`
+		} `json:"workflow_runs"`
+	}
+	if !ok || code != 0 {
+		return 0, fmt.Errorf("gh could not read the runs (ok=%v code=%d): %s", ok, code, out)
+	}
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
+		return 0, fmt.Errorf("GitHub's runs are not readable: %v", err)
+	}
+	var newest int64
+	for _, run := range listed.Runs {
+		if run.Head == sha && keep(run.Title, run.Status) {
+			newest = max(newest, run.ID)
+		}
+	}
+	return newest, nil
+}
+
+// pollRun asks find every 2 s for up to 20 s, and stops at the first find. It gives the run's id, or 0 with the error of the last look when that
+// look could not be read (a readable look that finds none gives 0 and no error).
+func pollRun(find func() (int64, error)) (int64, error) {
+	var problem error
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(2 * time.Second) {
+		id, err := find()
+		if id > 0 {
+			return id, nil
+		}
+		problem = err
+		if !time.Now().Before(end) || stopping.Load() {
+			return 0, problem
+		}
+	}
+}
+
+// startedRun looks for the run of a request, by its request id in the title.
+func startedRun(slug, wf, sha, requestID string) (int64, error) {
+	return pollRun(func() (int64, error) {
+		return newestRun(slug, wf, sha, func(title, _ string) bool { return strings.Contains(title, requestID) })
+	})
+}
+
+// liveRun looks for a run of the commit that has not ended, whatever its request: a record that cannot be read has no request id to look for.
+func liveRun(slug, wf, sha string) (int64, error) {
+	return pollRun(func() (int64, error) {
+		return newestRun(slug, wf, sha, func(_, status string) bool { return liveStatus[status] })
+	})
+}
+
+// answerStatus is the HTTP status gh names in its error, as in "gh: Not Found (HTTP 404)".
+var answerStatus = regexp.MustCompile(`HTTP (\d{3})\b`)
+
+// refusedByGitHub says that GitHub answered with a 4xx: it started no run, so the request is over and nothing is looked for.
+func refusedByGitHub(answer string) bool {
+	m := answerStatus.FindStringSubmatch(answer)
+	return m != nil && m[1][0] == '4'
+}
+
+// startRun records the request for this commit's CI before it is posted, and gives it with the run it names. A request whose answer is unknown
+// is cleared up by GitHub's runs first: the same request asked again looks for its run before it sends once more. Nothing sent is sent twice.
+func (r *stageRun) startRun(slug, wf, ref string) (ciStart, string) {
+	path := startFile(r)
+	start := ciStart{}
+	if isFile(path) && (json.Unmarshal([]byte(readText(path)), &start) != nil || start.RequestID == "" || start.Commit != r.sha || start.Tree != r.tree) {
+		// Without a request id, GitHub's runs are looked for by state: a live run of this commit is bound, and otherwise a new request replaces the record.
+		id, err := liveRun(slug, wf, r.sha)
+		if id == 0 && err != nil {
+			return start, "the start record " + path + " cannot be read, and GitHub's runs could not be read either: ask again. " + err.Error()
+		}
+		if id > 0 {
+			start = ciStart{Schema: "rustright.ci-start/1", Commit: r.sha, Tree: r.tree, Workflow: wf, RequestID: newID(), Attempt: 1, State: "posted", WorkflowRunID: id}
+			if err := writeJSON(path, start); err != nil {
+				return start, fmt.Sprintf("could not replace the start record: %v", err)
+			}
+			eprint(fmt.Sprintf("the start record %s cannot be read: GitHub shows run %d of this commit live, so it is bound and watched, and the record is replaced", path, id))
+			return start, ""
+		}
+		eprint(fmt.Sprintf("the start record %s cannot be read: GitHub shows no live run of this commit, so a new request is posted and the record is replaced", path))
+		start = ciStart{}
+	}
+	switch {
+	case start.State == "posting" || start.State == "posted" && start.WorkflowRunID == 0:
+		// An earlier answer is unknown: its run is looked for by the request id, and a look that cannot be read stops the request.
+		id, err := startedRun(slug, wf, r.sha, start.RequestID)
+		if id == 0 && err != nil {
+			return start, "GitHub's runs could not be read, so whether the earlier request started a run is unknown: ask again. " + err.Error()
+		}
+		if id > 0 {
+			start.State, start.WorkflowRunID = "posted", id
+			if err := writeJSON(path, start); err != nil {
+				return start, fmt.Sprintf("could not record run %d: %v", id, err)
+			}
+		}
+	case start.State == "posted":
+		return start, ""
+	default:
+		start = ciStart{Schema: "rustright.ci-start/1", Commit: r.sha, Tree: r.tree, Workflow: wf, RequestID: newID()}
+	}
+	if start.State == "posted" {
+		return start, ""
+	}
+	start.Attempt++
+	start.State = "posting"
+	if err := writeJSON(path, start); err != nil {
+		return start, fmt.Sprintf("could not record the start: %v", err)
+	}
+	answer, code, answered := ghDispatch(slug, wf, ref, start.RequestID, r.sha, r.tree)
+	var started struct {
+		ID int64 `json:"workflow_run_id"`
+	}
+	switch {
+	case answered && code == 0 && json.Unmarshal([]byte(answer), &started) == nil && started.ID > 0:
+		start.State, start.WorkflowRunID = "posted", started.ID
+	case answered && code != 0 && refusedByGitHub(answer):
+		start.State = "refused" // a request GitHub refused is over: the next ask for this commit is a new one
+		_ = writeJSON(path, start)
+		return start, "GitHub refused the dispatch, and started no run: " + answer
+	default:
+		id, err := startedRun(slug, wf, r.sha, start.RequestID)
+		if id == 0 {
+			if err != nil {
+				return start, "GitHub's answer to the dispatch is unknown, and the runs could not be read: ask again, and that request looks first. " + err.Error() + "\n" + answer
+			}
+			return start, fmt.Sprintf("GitHub's answer to the dispatch is unknown, and GitHub shows no run for request %s: ask again, and that request looks first\n%s", start.RequestID, answer)
+		}
+		start.State, start.WorkflowRunID = "posted", id
+	}
+	if err := writeJSON(path, start); err != nil {
+		return start, fmt.Sprintf("could not record run %d: %v", start.WorkflowRunID, err)
+	}
+	return start, ""
 }
