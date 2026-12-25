@@ -13,7 +13,7 @@ import (
 func TestP041UnremovableRecordStepIsNotRun(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	defer func() { held = nil }()
+	leaveFolder(t)
 	const key = "p041-stored-answer"
 	cachePut(key, "test", "app/test", "sha", "", 1, "exit", nil, nil)
 	dir := filepath.Dir(cachePath(key))
