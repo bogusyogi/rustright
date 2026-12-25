@@ -38,6 +38,7 @@ func TestP120(t *testing.T) {
 	saved := stepsFile // a run points it into this test's home, which is gone afterwards
 	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "rustc"+exeSuffix), binary, 0o755); err != nil {
 		t.Fatal(err)
@@ -82,6 +83,7 @@ func TestP165(t *testing.T) {
 	saved := stepsFile // a run points it into this test's home, which is gone afterwards
 	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	r := newRepo(t)
 	r.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	sha := r.commit()

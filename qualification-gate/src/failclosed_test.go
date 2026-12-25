@@ -49,6 +49,7 @@ func TestFingerprintCheckFailsClosed(t *testing.T) {
 
 func TestSetupFailsWhenDeclaredOutputMissing(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("a.txt", "hi\n")
@@ -83,6 +84,7 @@ func TestAToolUpdatedBetweenTwoRequestsIsSeenByTheSecond(t *testing.T) {
 func TestAFingerprintThatFailsForOneWorkspaceStopsTheRequest(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("README.md", "root\n")
@@ -102,6 +104,7 @@ func TestAFingerprintThatFailsForOneWorkspaceStopsTheRequest(t *testing.T) {
 func TestAContextThatCannotBeMadeFailsTheRequest(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("rust-toolchain", "1.100.1\n")
@@ -128,6 +131,7 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 		t.Skip("the stand-in rustc here is a shell script")
 	}
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	t.Setenv("RUSTUP_HOME", t.TempDir())
 	ensureHome()
 	if got := stepEnv(nil)["RUSTUP_AUTO_INSTALL"]; got != "0" {
@@ -177,6 +181,7 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 // results of the old linker. That configuration is in every step's key now; the gate's own block in it is not.
 func TestTheMachinesCargoConfigurationIsInTheKey(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	cargoHome := t.TempDir()
 	t.Setenv("CARGO_HOME", cargoHome)
 	ensureHome()
@@ -201,6 +206,7 @@ func TestTheMachinesCargoConfigurationIsInTheKey(t *testing.T) {
 // Old gate's verdict-cache tests: a record of a pass that was cut short, or is of another key, is no pass, and the next pass writes it whole.
 func TestABrokenRecordOfAPassIsNoPass(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	key := cacheKey("check", "x", "true", nil, Extra{Dir: "."})
 	put := func() { cachePut(key, "check", "x", "c", "", 1, "true", nil, Extra{Dir: "."}) }

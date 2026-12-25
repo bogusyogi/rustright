@@ -8,6 +8,7 @@ import (
 // P078: a go.mod whose replace names a folder outside the commit is refused before the fetch reads anything from it.
 func TestP078(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("go.mod", "module example.com/app\n\ngo 1.22\n\nreplace example.com/lib => ../outside\n")

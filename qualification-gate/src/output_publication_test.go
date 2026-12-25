@@ -9,6 +9,7 @@ import (
 
 func TestIncompleteOutputReplacementPreservesPreviousEvidence(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	target := t.TempDir()
 	step := planStep{Key: "outputs", Outputs: []string{"first", "second"}}
 	write := func(name, body string) {
@@ -39,6 +40,7 @@ func TestIncompleteOutputReplacementPreservesPreviousEvidence(t *testing.T) {
 
 func TestOutputDigestWriteFailureRestoresPreviousArtifacts(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	target := t.TempDir()
 	step := planStep{Key: "output-rollback", Outputs: []string{"app"}}
 	product := filepath.Join(target, "app")
@@ -78,6 +80,7 @@ func TestOutputDigestWriteFailureRestoresPreviousArtifacts(t *testing.T) {
 
 func TestClearedOutputLeavesNothingStaleToStore(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	target := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(target, "app"), 0o755); err != nil || os.WriteFile(filepath.Join(target, "app", "old"), []byte("x"), 0o644) != nil {
 		t.Fatal("setup")

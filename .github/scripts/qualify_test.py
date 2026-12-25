@@ -2,6 +2,7 @@
 import collections
 import json
 import os
+import pathlib
 import re
 import shutil
 import sys
@@ -241,12 +242,13 @@ class Letter_G(unittest.TestCase):
 
 
 class Letter_H(unittest.TestCase):
-    def test_the_gate_size_limit_is_13500(self):
-        text = read(SCOPE)
-        self.assertRegex(text, r"(?m)^\tconst limit = 13500$")
-        self.assertIn("26 December 2026: the repairs of the audit", text)
-
-
+    def test_the_gate_size_limit_leaves_no_room(self):
+        # TestScopeSize refuses a Gate over the limit; a limit far above the real size would refuse nothing (26 December 2026).
+        src = pathlib.Path(ROOT, "qualification-gate", "src")
+        limit = int(re.search(r"(?m)^\tconst limit = (\d+)$", (src / "scope_test.go").read_text(encoding="utf-8"))[1])
+        files = [*src.glob("*.go"), *(src / "internal").rglob("*.go")]
+        lines = sum(f.read_bytes().count(b"\n") for f in files if not f.name.endswith("_test.go"))
+        self.assertLessEqual(limit - lines, 100, f"the limit is {limit}, Gate has {lines} lines: lower it")
 
 class NamesAndLogs(unittest.TestCase):
     def test_a_test_with_another_parameter_name_is_in_the_split(self):

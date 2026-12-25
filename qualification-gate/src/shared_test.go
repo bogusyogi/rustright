@@ -44,6 +44,7 @@ func TestTheBuildFolderIsFixedWhateverTheProfile(t *testing.T) {
 func TestRustupOwnershipAndDeadlineSurviveAnotherGateHome(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	t.Setenv("RUSTUP_HOME", t.TempDir())
 	r := newRepo(t)
 	r.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n")
@@ -63,6 +64,7 @@ func TestRustupOwnershipAndDeadlineSurviveAnotherGateHome(t *testing.T) {
 	}
 	defer lock.release()
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	other, otherPin, err := cfg.toolchainDir(".")
 	if err != nil || other != where || otherPin != pin {
 		t.Fatalf("another gate home duplicated the same toolchain request: %q %q %v", where, other, err)

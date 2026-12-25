@@ -4,6 +4,7 @@ import "testing"
 
 func TestDirtyTreeHistoryCheckCacheBindsSourceHead(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	r := newRepo(t)
 	r.write("source.txt", "base one\n")
 	firstHead := r.commit()

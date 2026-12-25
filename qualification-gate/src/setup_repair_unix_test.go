@@ -12,6 +12,7 @@ import (
 func setupFixture(t *testing.T) (cfg *Config, one, two *Workspace, dir, rkey, sha string) {
 	t.Helper()
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write(".gitignore", "node_modules/\n") // the setup's own folder is not an edit of the checkout

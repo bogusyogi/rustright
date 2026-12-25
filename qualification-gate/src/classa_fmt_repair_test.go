@@ -13,6 +13,7 @@ import (
 func TestP003(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	for _, c := range []string{"a", "b", "c"} {
@@ -58,6 +59,7 @@ func fmtStandIn(t *testing.T, repo string, calls string, bad ...string) string {
 func TestP003NamedCrateRedOthersPass(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	for _, c := range []string{"a", "b", "c"} {
@@ -94,6 +96,7 @@ func TestP003NamedCrateRedOthersPass(t *testing.T) {
 func TestP003CrateNeverReachedIsRedWhenItsRunNamesIt(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	for _, c := range []string{"a", "b", "c"} {
@@ -127,6 +130,7 @@ func TestP003CrateNeverReachedIsRedWhenItsRunNamesIt(t *testing.T) {
 func TestP003OwnTimeLimitRunsAlone(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	for _, c := range []string{"a", "b", "c"} {
