@@ -34,13 +34,6 @@ func watchStopSignals() {
 	}()
 }
 
-func stringsOf(v any) []string {
-	if out, ok := v.([]string); ok { // as it is before it has been through a file
-		return out
-	}
-	return strs(v)
-}
-
 // routes are the verbs that can be detached, each the function that runs it here.
 var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": cmdBuild, "ci": cmdCI, "remote": cmdRemote}
 
@@ -179,7 +172,7 @@ func runDetached(id string) (code int) {
 		}
 		finishRun(id, runState(code), code, "")
 	}()
-	return route(stringsOf(rec["args"]))
+	return route(strs(rec["args"]))
 }
 
 // runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
