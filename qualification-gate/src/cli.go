@@ -498,6 +498,11 @@ func cmdStored(args []string) int {
 			}
 		}
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
+		record, _ := build["workspaces"].(M)
+		space, _ := record[ws.ID].(M)
+		if str(build, "tree") == tree && slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") }) {
+			code = exitFailed // a lint is no step of the workspace: one that failed was a pass where every step was stored and there was no test (25 December 2026)
+		}
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)

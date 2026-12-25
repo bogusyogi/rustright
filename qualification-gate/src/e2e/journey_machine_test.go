@@ -632,6 +632,26 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		if got := lint(0) + ", " + lint(0); got != "pass, cached" {
 			t.Errorf("the lint of clean files, twice: %v", got)
 		}
+		// What lints is an input too, and a failure is never kept: it is asked again each time.
+		j.write("lint.mjs", "// another release of the tool\n")
+		if got := lint(0) + ", " + lint(0); got != "pass, cached" {
+			t.Errorf("the lint after its tool changed, twice: %v", got)
+		}
+		for _, script := range []string{"lint", "typecheck"} {
+			id := map[string]string{"lint": "lint-root", "typecheck": "types-root"}[script]
+			j.write("package.json", `{"name":"toy","private":true,"scripts":{"`+script+`":"node lint.mjs"}}`)
+			j.write("lint.mjs", "console.error(\"a stricter rule\"); process.exit(1);\n")
+			for range 2 {
+				contains(t, "the same "+script+" error, asked twice", j.say(1, "build", "--workspace", "ws"), "fail     "+id, "a stricter rule")
+			}
+			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build"); code == 0 || doc["status"] != "not-stored" {
+				t.Errorf("a %s error is stored as a pass: %v", script, doc)
+			}
+			j.write("lint.mjs", "// the rule is gone, for "+script+"\n")
+			contains(t, script+" put right", j.say(0, "build", "--workspace", "ws"), "pass     "+id)
+			contains(t, script+" unchanged", j.say(0, "build", "--workspace", "ws"), "cached   "+id)
+			j.say(0, "stored", "--to", "build")
+		}
 	})
 
 	// RightKit, 23 December 2026: a build of its Go workspace ran the lint and type checks of every web package (OD-31).
