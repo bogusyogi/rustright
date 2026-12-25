@@ -11,9 +11,11 @@ import (
 func TestJourneyWatchedCompletionRequiresAConclusion(t *testing.T) {
 	for _, c := range []struct {
 		name, conclusion, why string
-		wrongCommit           bool
+		wrongCommit, warning  bool
 	}{
 		{name: "exact_commit_without_conclusion", why: "no conclusion"},
+		{name: "exact_commit_with_stderr_but_no_conclusion", why: "no conclusion", warning: true},
+		{name: "exact_commit_with_success_and_stderr", conclusion: "success", warning: true},
 		{name: "wrong_commit_without_conclusion", why: "it says nothing about this commit", wrongCommit: true},
 		{name: "wrong_commit_with_success", conclusion: "success", why: "it says nothing about this commit", wrongCommit: true},
 		{name: "exact_commit_with_success", conclusion: "success"},
@@ -34,6 +36,12 @@ func TestJourneyWatchedCompletionRequiresAConclusion(t *testing.T) {
 			}
 			if err := os.WriteFile(filepath.Join(gh, "gh-run"), []byte("completed "+reported+" "+c.conclusion+"\n"), 0o644); err != nil {
 				t.Fatal(err)
+			}
+
+			if c.warning {
+				if err := os.WriteFile(filepath.Join(gh, "gh-run-stderr"), []byte("warning: local CLI diagnostic\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			code, doc := gateJSON(t, j.envBox, "remote", "--json")
