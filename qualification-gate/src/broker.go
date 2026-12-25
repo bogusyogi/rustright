@@ -379,7 +379,7 @@ func execute(job M, jobDir string, pause func()) M {
 	if !slices.Contains(asked, ws.ID) {
 		asked = []string{ws.ID}
 	}
-	if !classAPassed(repo, sha, cfg, asked) {
+	if !classAPassed(repo, sha, cfg, asked, false) {
 		return refuse("class-a-not-passed: Class A has no stored pass for " +
 			"every check of this workspace at this commit")
 	}

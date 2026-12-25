@@ -710,9 +710,25 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		j.write(".gitignore", "node_modules/\n")
 		j.write(".gate.toml", "# only lints\n")
 		contains(t, "a preflight that leaves lints out", j.say(0, "preflight"), "gate build")
-		contains(t, "a build of lints alone", j.say(1, "build"), "lint-root", "sites: a lint error")
+		stored := func(want string) {
+			t.Helper()
+			if code, doc := gateJSON(t, j.envBox, "stored", "--to", "build"); doc["status"] != want || (code == 0) != (want == "pass") {
+				t.Errorf("gate stored: exit %d, %v, want %s", code, doc, want)
+			}
+		}
+		stored("not-stored") // preflight passed, and nobody has asked the lint
+		for range 2 {
+			contains(t, "a build of lints alone", j.say(1, "build"), "fail     lint-root", "sites: a lint error")
+			stored("not-stored")
+		}
 		j.write("lint.mjs", "process.exit(0);\n")
-		j.say(0, "build")
+		contains(t, "lints put right", j.say(0, "build"), "pass     lint-root")
+		contains(t, "lints unchanged", j.say(0, "build"), "cached   lint-root")
+		stored("pass")
+		j.write("lint.mjs", "// another release of the tool\n")
+		stored("not-stored")
+		contains(t, "lints whose tool changed", j.say(0, "build"), "pass     lint-root")
+		stored("pass")
 		j.write(".gate.toml", "[workspace.other]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"lint.mjs\"]\nsystems = [\""+either(runtime.GOOS == "windows", "macos", "windows")+"\"]\nbuild = [\"node lint.mjs\"]\n")
 		contains(t, "a build where only another system builds", j.say(2, "build"), "no workspace of this commit builds on this system")
 	})

@@ -93,7 +93,7 @@ func (r *stageRun) preflightPassed() bool {
 	}
 	doc := readJSON(resultFile(r.rkey, r.tree, "preflight"))
 	return str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
-		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named)
+		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false)
 }
 
 // runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
