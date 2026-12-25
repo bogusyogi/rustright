@@ -45,7 +45,7 @@ func homeFile() string {
 }
 
 // recordedHome is the home that file names, "" when it names none.
-func recordedHome() string {
+var recordedHome = func() string {
 	c := map[string]string{}
 	raw, _ := os.ReadFile(homeFile())
 	_ = json.Unmarshal(raw, &c)
