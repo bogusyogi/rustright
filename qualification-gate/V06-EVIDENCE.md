@@ -37,7 +37,7 @@ flowchart LR
   S0["Stage 0: Snapshot<br/>Read committed Git tree + .gate.toml / native manifests<br/>-> snapshot.json"] --> S1["Stage 1: gate preflight<br/>gate standard + compile-free Class A checks (GATE_TRIPWIRE)<br/>-> preflight.json"]
   S1 --> S2["Stage 2: gate build (Compile Lane)<br/>Acquire compile.lock · shared CARGO_BUILD_BUILD_DIR · tests --no-run<br/>-> build.json"]
   S2 --> S3["Stage 3: gate build (Tests Outside Lock)<br/>Release compile.lock · run compiled test binaries & Go tests<br/>-> test.json"]
-  S3 --> S4["Stage 4: gate ci / gate remote<br/>Dispatch & watch commit-bound GitHub workflow to conclusion<br/>-> ci.json"]
+  S3 --> S4["Stage 4: gate ci / gate remote<br/>Dispatch & watch commit-bound GitHub workflow to conclusion<br/>-> ci-&lt;commit&gt;.json"]
 ```
 
 Each stage record embeds the SHA-256 digest of its predecessor (`preflight_digest` → `build_digest` → `test_digest`), verified by `gate stored` and `@rightkit/release` seal admission.

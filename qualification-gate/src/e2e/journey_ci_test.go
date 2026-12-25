@@ -1,9 +1,11 @@
 package e2e_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -85,7 +87,7 @@ func TestJourneyCI(t *testing.T) {
 		for conclusion, want := range map[string]int{"failure": 1, "cancelled": 2, "timed_out": 2} {
 			says("completed " + sha + " " + conclusion)
 			code, doc := gateJSON(t, j.envBox, remote...)
-			record := readResult(t, stageDir(t, j.envBox, sha), "ci")
+			record := readResult(t, stageDir(t, j.envBox, sha), "ci-"+sha)
 			if code != want || at(doc, "ci", "conclusion") != conclusion || record["conclusion"] != conclusion {
 				t.Errorf("a %s run: exit %d, want %d: %v", conclusion, code, want, doc)
 			}
@@ -95,11 +97,11 @@ func TestJourneyCI(t *testing.T) {
 		until(t, "the run is watched", func() bool { return strings.Count(calls(), "/actions/runs/") >= 5 })
 		says("completed " + sha + " success")
 		going.passes("a run that completed while it was watched")
-		record := readResult(t, stageDir(t, j.envBox, sha), "ci")
+		record := readResult(t, stageDir(t, j.envBox, sha), "ci-"+sha)
 		if record["schema"] != "rustright.ci/1" || record["commit"] != sha || record["status"] != "completed" || record["conclusion"] != "success" || record["route"] != "remote" ||
 			record["workflow"] != "ci.yml" || record["workflow_run_id"] != float64(27100000001) || record["url"] != "https://github.com/example/app/actions/runs/27100000001" ||
 			record["run_id"] == "" || record["tree"] != j.git("rev-parse", sha+"^{tree}") {
-			t.Errorf("ci.json: %v", record)
+			t.Errorf("the receipt: %v", record)
 		}
 		if j.noted() != "preflight" || dispatches() != before+4 {
 			t.Errorf("four requests ran %q and dispatched %d times", j.noted(), dispatches()-before)
@@ -180,7 +182,7 @@ func TestJourneyCI(t *testing.T) {
 		if doc := j.ask(0, "ci", "--workspace", "ws"); doc["status"] != "pass" || at(doc, "ci", "conclusion") != "success" || dispatches() != before+2 {
 			t.Errorf("gate ci: %v, %d dispatches", doc, dispatches()-before)
 		}
-		for _, name := range []string{"preflight", "build", "test", "ci"} {
+		for _, name := range []string{"preflight", "build", "test", "ci-" + sha} {
 			if readResult(t, stageDir(t, j.envBox, sha), name)["commit"] != sha {
 				t.Errorf("%s.json is not this commit's", name)
 			}
@@ -202,6 +204,143 @@ func TestJourneyCI(t *testing.T) {
 		j.commit("a failing test")
 		if doc := j.ask(1, "ci", "--workspace", "ws"); doc["status"] != "fail" || doc["ci"] != nil || dispatches() != before {
 			t.Errorf("gate ci with a failing test: %v, %d dispatches", doc, dispatches()-before)
+		}
+	})
+}
+
+// Watchdog sent the tips of 12 branches to CI, and Gate refused the second until the first had ended on GitHub (25 December 2026).
+func TestJourneyRemoteRunsSideBySide(t *testing.T) {
+	j := newJourney(t)
+	gh, callLog := j.installMockGH()
+	j.git("remote", "add", "origin", "https://github.com/example/app.git")
+	j.write("src.txt", "one\n")
+	j.writeConfig(map[string]any{"checks": []map[string]any{check("ok", stepCmd("pass"))},
+		"workspaces": []map[string]any{space("ws", map[string]any{"build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}})}, "ci": map[string]any{"workflow": "ci.yml"}})
+	j.write(".github/workflows/ci.yml", startableWorkflow)
+	_ = os.WriteFile(filepath.Join(gh, "gh-by-commit"), nil, 0o644)
+	runOf := func(sha string) int64 { id, _ := strconv.ParseInt(sha[:8], 16, 64); return id + 1 } // as the stand-in numbers it
+	says := func(sha, text string) {
+		at := filepath.Join(gh, fmt.Sprintf("gh-run-%d", runOf(sha)))
+		_ = os.WriteFile(at+".new", []byte(text), 0o644)
+		until(t, "the run's state is told", func() bool { return os.Rename(at+".new", at) == nil })
+	}
+	sent := func(sha string) (n int) {
+		for _, call := range strings.Split(readOr(callLog), "\n") {
+			if strings.Contains(call, "/dispatches") && strings.Contains(call, "expected_sha]="+sha) {
+				n++
+			}
+		}
+		return n
+	}
+	watched := func(sha string) bool {
+		return strings.Contains(readOr(callLog), fmt.Sprintf("/actions/runs/%d", runOf(sha)))
+	}
+	trees := 0
+	ask := func(sha string) *run {
+		trees++
+		dir := filepath.Join(j.tmp, fmt.Sprintf("tree-%d", trees))
+		j.git("worktree", "add", "-q", "--detach", dir, sha)
+		return j.start(dir, "remote", "--json")
+	}
+
+	first := j.commit("one")
+	j.write("src.txt", "two\n")
+	second := j.commit("two")
+	j.git("commit", "-q", "--allow-empty", "-m", "the same files as two")
+	third := j.git("rev-parse", "HEAD")
+	j.write("src.txt", "four\n")
+	fourth := j.commit("four")
+
+	ends := []struct {
+		sha, conclusion string
+		exit            int
+		going           *run
+	}{{first, "success", 0, nil}, {second, "failure", 1, nil}, {third, "cancelled", 2, nil}}
+	// Different commits are watched at the same time. They start outside a step, whose end would stop them.
+	for i := range ends {
+		says(ends[i].sha, "in_progress "+ends[i].sha)
+		ends[i].going = ask(ends[i].sha)
+	}
+	for _, e := range ends {
+		until(t, "the run of "+e.sha+" is watched or has ended", func() bool {
+			select {
+			case <-e.going.ended:
+				return true
+			default:
+				return watched(e.sha)
+			}
+		})
+		if !watched(e.sha) {
+			t.Fatalf("a run was not sent beside another commit's: %s%s", e.going.out(), e.going.err())
+		}
+	}
+
+	j.step("of one commit asked for at the same moment, one is sent and the others name it", func(t *testing.T) {
+		says(fourth, "in_progress "+fourth)
+		var same []*run
+		for range 5 {
+			same = append(same, ask(fourth))
+		}
+		var going *run
+		refused, named := 0, ""
+		until(t, "all but one have ended", func() bool {
+			refused, going = 0, nil
+			for _, r := range same {
+				select {
+				case <-r.ended:
+					refused++
+				default:
+					going = r
+				}
+			}
+			return refused >= 4
+		})
+		until(t, "the one is watched", func() bool { return watched(fourth) })
+		for _, r := range same {
+			if r == going {
+				continue
+			}
+			said := r.out() + r.err()
+			id := cancelNamed.FindStringSubmatch(said)
+			if r.ends() != 2 || !strings.Contains(said, "same-build") || id == nil || named != "" && named != id[1] {
+				t.Errorf("a second run of a commit: %s", said)
+			} else {
+				named = id[1]
+			}
+		}
+		if going == nil || sent(fourth) != 1 {
+			t.Fatalf("%d of 5 were refused and %d were sent", refused, sent(fourth))
+		}
+		says(fourth, "completed "+fourth+" success")
+		going.passes("the one that was sent")
+		ask(fourth).passes("the same commit once its run has ended")
+		if sent(fourth) != 2 {
+			t.Errorf("asked for again it was sent %d times", sent(fourth))
+		}
+	})
+
+	j.step("each run ends with its own result and keeps its own receipt", func(t *testing.T) {
+		for i := len(ends) - 1; i >= 0; i-- { // not in the order they were asked for
+			says(ends[i].sha, "completed "+ends[i].sha+" "+ends[i].conclusion)
+		}
+		ids := map[any]bool{}
+		for _, e := range ends {
+			code, doc := e.going.ends(), map[string]any{}
+			_ = json.Unmarshal([]byte(e.going.out()), &doc)
+			if code != e.exit || sent(e.sha) != 1 {
+				t.Fatalf("%s ended with %d, want %d, and was sent %d times: %v %s", e.conclusion, code, e.exit, sent(e.sha), doc, e.going.err())
+			}
+			receipt := readResult(t, stageDir(t, j.envBox, e.sha), "ci-"+e.sha)
+			for what, said := range map[string]any{"answer": doc["ci"], "receipt": receipt} {
+				of, _ := said.(map[string]any)
+				if of["commit"] != e.sha || of["conclusion"] != e.conclusion || of["workflow_run_id"] != float64(runOf(e.sha)) || of["run_id"] != receipt["run_id"] {
+					t.Errorf("the %s of %s (%s) is another run's: %v", what, e.sha, e.conclusion, said)
+				}
+			}
+			ids[receipt["run_id"]] = true
+		}
+		if len(ids) != len(ends) {
+			t.Errorf("runs share an id: %v", ids)
 		}
 	})
 }
