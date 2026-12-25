@@ -3,7 +3,7 @@
 // Run from the primary checkout on the Mac: `node tools/release-local.mjs [--no-upload]`. See RELEASING.md.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,13 +21,15 @@ const TARGETS = [
   ["linux-arm64", "linux", "arm64", "gate"],
   ["windows-x86_64", "windows", "amd64", "gate.exe"],
 ];
-const NOT_UPLOADED = new Set(["bootstrap-publication-plan.json", "bootstrap-posix-publication-plan.json"]);
+// The manifests and installers uploaded beside the archives: named here, never found by a pattern (26 December 2026).
+const MANIFESTS = ["release-manifest.json", "release-manifest.cat", "release-manifest.sig", "install.sh", "install.ps1", "checksums.json"];
 
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.some((a) => a !== "--no-upload")) {
   console.log("usage: node tools/release-local.mjs [--no-upload]\n  --no-upload  do everything but create the GitHub release (a dry run)");
   process.exit(args.includes("--help") ? 0 : 2);
 }
+if (upload && run("gh", ["release", "view", tag, "--repo", config.directRelease.repository], { allowFail: true }).status === 0) fail(`${tag} already exists`);
 const upload = !args.includes("--no-upload");
 
 const fail = (message) => { throw new Error(message); };
@@ -60,7 +62,6 @@ if (run("gate", ["stored", ".", "--commit", sha, "--workspace", "qualification-g
 if (run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright' --commit ${sha} --workspace qualification-gate-src --to build; exit $LASTEXITCODE`], { allowFail: true }).status !== 0) {
   fail(`the Dell has no passing stored gate build for ${sha}: bring D:\\Claude\\rustright to it and run the same gate build there`);
 }
-if (upload && run("gh", ["release", "view", tag, "--repo", config.directRelease.repository], { allowFail: true }).status === 0) fail(`${tag} already exists`);
 // GitHub's green full qualification of this commit is the receipt; no file of this tool's own (26 December 2026).
 run("python3", [path.join(root, ".github/scripts/require_qualification.py"), sha, "--repo", config.directRelease.repository]);
 console.log(`${config.directRelease.product} ${version} at ${sha}`);
@@ -134,9 +135,9 @@ try {
   step("verify the assets");
   const sums = JSON.parse(readFileSync(path.join(out, "checksums.json"), "utf8")).assets;
   for (const [name, want] of Object.entries(sums)) if (!existsSync(path.join(out, name)) || sha256(path.join(out, name)) !== want) fail(`${name} does not match checksums.json`);
-  const assets = readdirSync(out).filter((name) => !NOT_UPLOADED.has(name)).sort();
-  for (const name of config.directRelease.assets.map((a) => a.name)) if (!assets.includes(name)) fail(`missing archive ${name}`);
-  for (const name of ["release-manifest.json", "release-manifest.cat", "release-manifest.sig", "install.sh", "install.ps1", "checksums.json"]) if (!assets.includes(name)) fail(`missing ${name}`);
+  // P235 (26 December 2026): exactly these files are uploaded, the archives the config names and the manifests above; nothing else in the folder.
+  const assets = [...new Set([...config.directRelease.assets.map((a) => a.name), ...MANIFESTS])].sort();
+  for (const name of assets) if (!existsSync(path.join(out, name))) fail(`missing ${name}`);
   console.log(`${assets.length} assets, ${Object.keys(sums).length} checksums verified`);
 
   if (!upload) console.log(`\n--no-upload: would create ${tag} at ${sha} with\n  ${assets.join("\n  ")}`);

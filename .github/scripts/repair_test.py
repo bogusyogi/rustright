@@ -1,6 +1,7 @@
 """Tests for the release gates P096 (release.yml) and P100 (release-local.mjs), 26 December 2026. Run: python3 -m unittest <this file>."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,30 @@ class P096(unittest.TestCase):
         done = self.check()
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("could not read the runs", done.stderr)
+
+
+class P095(unittest.TestCase):
+    def test_the_full_run_checks_gofmt_and_races_the_small_tests_on_linux(self):
+        # The step is Linux only and runs only without qualify.json, and it fails on any unformatted file (26 December 2026).
+        text = read(".github/workflows/consolidated-gate-qualification.yml")
+        for needle in ("gofmt -l .", "go test -race", "matrix.system == 'linux'", "matrix.part == 'small'", "needs.plan.outputs.has_file != 'true'"):
+            self.assertIn(needle, text)
+
+    def test_gate_source_is_gofmt_clean(self):
+        gofmt = shutil.which("gofmt")
+        if gofmt is None:
+            self.skipTest("gofmt is not on this machine")
+        done = subprocess.run([gofmt, "-l", "."], cwd=os.path.join(ROOT, "qualification-gate", "src"), text=True, capture_output=True, timeout=120)
+        self.assertEqual(done.stdout, "", "not gofmt-formatted: " + done.stdout)
+
+
+class P235(unittest.TestCase):
+    def test_only_the_named_files_are_uploaded(self):
+        # Nothing is uploaded by a pattern over the output folder (26 December 2026).
+        text = read("tools/release-local.mjs")
+        self.assertNotIn("readdirSync", text)
+        self.assertNotIn("NOT_UPLOADED", text)
+        self.assertIn("const assets = [...new Set([...config.directRelease.assets.map((a) => a.name), ...MANIFESTS])]", text)
 
 
 class P100(unittest.TestCase):

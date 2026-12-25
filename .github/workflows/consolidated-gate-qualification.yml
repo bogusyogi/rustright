@@ -114,6 +114,15 @@ jobs:
           ENTRY: ${{ toJSON(matrix) }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: "$PYTHON .github/scripts/qualify.py run --root ."
+      # Linux only, and only in the full run: gofmt over Gate's source, and the race detector over the small tests (26 December 2026).
+      - name: gofmt and the race detector over the small tests
+        if: ${{ matrix.system == 'linux' && matrix.part == 'small' && needs.plan.outputs.has_file != 'true' }}
+        working-directory: qualification-gate/src
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "not gofmt-formatted:" >&2; echo "$unformatted" >&2; exit 1; fi
+          go test -race -count=1 -timeout 20m . ./internal/...
   verdict:
     name: Verdict (a run with a qualify.json file never passes)
     needs: [plan, test]

@@ -71,7 +71,10 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 		return "", "", fmt.Errorf("the step list names no CI workflow: add a [ci] table with workflow = \"<file>.yml\" to .gate.toml")
 	}
 	// A run is of its ref's head, and the workflow refuses any other commit: one that heads a pushed branch of its own starts there.
-	out, _ := git(repo, "for-each-ref", "--points-at", sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	out, err := git(repo, "for-each-ref", "--points-at", sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	if err != nil { // P052 (26 December 2026): an unread list of branches is no reason to start on the configured ref
+		return "", "", fmt.Errorf("could not list the origin branches of %s, so the ref to start CI on is unknown: %v", short(sha), err)
+	}
 	if heads := slices.DeleteFunc(strings.Fields(out), func(b string) bool { return b == "HEAD" || !validRef.MatchString(b) }); len(heads) > 0 && !slices.Contains(heads, cfg.CI.Ref) {
 		return cfg.CI.Workflow, heads[0], nil
 	}
