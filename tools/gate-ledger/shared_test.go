@@ -135,3 +135,78 @@ func TestNoSecondCopyOfTheSharedModule(t *testing.T) {
 		}
 	}
 }
+
+// Nothing of the ledger is exported yet. Its rows, put through the shared export, show what would go out: the paths it finds are gone, and so are
+// secrets and names, but in some places it leaves a path. While it leaves one, no command here may export.
+func TestAnExportOfItsRowsAndWhyThereIsNoneYet(t *testing.T) {
+	g := newGate(t)
+	excerpt := func(line string) string {
+		job := g.job("run-a", "test:1", "$ cargo test -p shop\nerror: "+line+"\n")
+		g.failed("tree-"+job, job, "test:1", "shop")
+		return line
+	}
+	excerpt("no such file: /srv/zebra/shop/a.rs:3:5 token ghp_abcdefghijklmnopqrstuvwxyz012345")
+	excerpt(`no such file: D:\zebra\shop\a.rs`)
+	db := g.ledger()
+	g.sync(db)
+	export := func() string {
+		session := reader(t, db)
+		defer session.Close()
+		rows, err := session.DB.Query(`select attempt_id, crate, outcome, log, excerpt, (select home from origin) from attempt order by asked`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		folder := filepath.Join(t.TempDir(), "export")
+		made, err := rundb.Export(folder, rundb.Manifest{Producer: "gate-ledger", ProducerVersion: "test"}, func(yield func(rundb.Record, error) bool) {
+			for rows.Next() {
+				var id, crate, outcome, log, says, home string
+				err := rows.Scan(&id, &crate, &outcome, &log, &says, &home)
+				data, _ := json.Marshal(m{"crate": crate, "log": home + "/" + log, "excerpt": says})
+				if !yield(rundb.Record{Schema: rundb.RecordVersion, Producer: "gate-ledger", ProducerVersion: "test", OriginID: "a-test", EventID: rundb.Digest(id)[:32], Kind: "gate.step",
+					RunID: "run-a", At: "2026-12-25T01:00:00.000Z", Outcome: outcome, Evidence: rundb.Observed, Repo: home, Data: data}, err) {
+					return
+				}
+			}
+		}, func() []string { return []string{g.home + "/runs is not whole"} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := os.ReadFile(filepath.Join(folder, made.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := os.ReadFile(filepath.Join(folder, rundb.ExportManifest))
+		if err != nil || made.SHA256 != rundb.Digest(string(lines)) || made.Records != strings.Count(string(lines), "\n") || made.Records == 0 {
+			t.Fatalf("the manifest is not of these records: %v %+v", err, made)
+		}
+		return string(lines) + string(manifest)
+	}
+	said := export()
+	for _, never := range []string{"zebra", "ghp_", filepath.Base(g.home), filepath.ToSlash(g.home)} {
+		if strings.Contains(said, never) {
+			t.Errorf("%q would go out:\n%s", never, said)
+		}
+	}
+	if !strings.Contains(said, "no such file: path-") {
+		t.Errorf("the text around a path is gone too:\n%s", said)
+	}
+
+	var left []string
+	for _, line := range []string{excerpt("in `/srv/zebra/a.rs`"), excerpt("see file:///srv/zebra/a.rs"), excerpt("-L/srv/zebra/lib is not there"), excerpt("in /Users/jane-doe/zebra/a.rs")} {
+		if strings.Contains(rundb.HidePaths(rundb.Redact(line)), "zebra") {
+			left = append(left, line)
+		}
+	}
+	g.sync(db)
+	if strings.Contains(export(), "zebra") != (len(left) > 0) {
+		t.Errorf("the export and HidePaths differ on %q", left)
+	}
+	t.Logf("paths that the shared export leaves: %q", left)
+	files, _ := filepath.Glob("*.go")
+	for _, name := range files {
+		if raw, err := os.ReadFile(name); err != nil || len(left) > 0 && !strings.HasSuffix(name, "_test.go") && strings.Contains(string(raw), "rundb.Export") {
+			t.Errorf("%s exports, and paths would go out: %v", name, err)
+		}
+	}
+}
