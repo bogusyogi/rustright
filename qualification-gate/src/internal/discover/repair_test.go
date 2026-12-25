@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Guard (row 1 and 2 of the planning repair): on a made-up repository, what a crate names and whether it has tests are
@@ -56,44 +55,32 @@ func TestCrateNamesAndTestsOfAMadeUpRepository(t *testing.T) {
 	}
 }
 
-// P009: planning looks through every source file, 4.3 s on RightKit (26 December 2026), because a slow pattern read all of them. It may take
-// at most thirty times what a plain look for one word in the same text takes; the pattern took several hundred times that.
-func TestPlanningReadsSourcesQuickly(t *testing.T) {
-	line := "    let value = compute(first, second).map(|x| x + 1); // a line like any other in a source file\n"
-	source := strings.Repeat(line, 200)
-	files, text, all := map[string]bool{}, map[string]string{}, []string{}
+// P009: each crate follows all crates it needs, and read their manifests again for itself: with 300 crates in a chain the first manifest was read
+// hundreds of times, and planning RightKit took 4.3 s (26 December 2026). However many crates stand above it, a manifest is read a few times.
+func TestPlanningReadsAManifestAFewTimes(t *testing.T) {
+	files, text, reads := map[string]bool{}, map[string]string{}, map[string]int{}
+	add := func(name, body string) { files[name], text[name] = true, body }
 	for i := range 300 {
-		dir := fmt.Sprintf("c%03d", i)
-		files[dir+"/Cargo.toml"], text[dir+"/Cargo.toml"] = true, fmt.Sprintf("[package]\nname = \"c%03d\"\n", i)
-		for j := range 20 {
-			name := fmt.Sprintf("%s/src/f%02d.rs", dir, j)
-			files[name], text[name] = true, source
-			all = append(all, name)
+		dir := fmt.Sprintf("crates/c%03d", i)
+		manifest := fmt.Sprintf("[package]\nname = \"c%03d\"\nversion = \"0.1.0\"\n\n[dependencies]\n", i)
+		if i > 0 {
+			manifest += fmt.Sprintf("c%03d = { path = \"../c%03d\" }\n", i-1, i-1)
+		}
+		add(dir+"/Cargo.toml", manifest)
+		add(dir+"/src/lib.rs", "pub fn f() {}\n")
+	}
+	add("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
+	add("Cargo.lock", "version = 4\n")
+	if _, _, found, err := Discover(files, func(rel string) string { reads[rel]++; return text[rel] }); err != nil || !found {
+		t.Fatalf("the repository was not planned: %v %v", found, err)
+	}
+	most, name := 0, ""
+	for rel, n := range reads {
+		if strings.HasSuffix(rel, "/Cargo.toml") && n > most {
+			most, name = n, rel
 		}
 	}
-	quickest := func(run func()) time.Duration {
-		best := time.Hour
-		for range 3 {
-			began := time.Now()
-			run()
-			best = min(best, time.Since(began))
-		}
-		return best
-	}
-	plain := quickest(func() {
-		for _, name := range all {
-			if strings.Contains(text[name], "include_") {
-				t.Fatal("the made-up source has no such word")
-			}
-		}
-	})
-	planned := quickest(func() {
-		if _, _, _, err := Discover(files, func(rel string) string { return text[rel] }); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Logf("a plain look: %v, planning: %v", plain, planned)
-	if planned > 30*plain {
-		t.Errorf("planning took %v where a plain look through the same sources takes %v: more than thirty times", planned, plain)
+	if most > 20 {
+		t.Errorf("%s was read %d times in one plan", name, most)
 	}
 }
