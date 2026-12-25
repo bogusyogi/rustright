@@ -96,6 +96,9 @@ type finder struct {
 
 	installs []any // what the lints need installed first (lintChecks)
 	unread   error // a file that says what to build and could not be read: the repository is refused
+
+	rust  map[string][]string // each crate's own .rs files, by owner (rustOf), once
+	paths map[string][]string // the paths each manifest names (pathsIn), once
 }
 
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
