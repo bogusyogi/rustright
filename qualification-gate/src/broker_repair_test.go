@@ -135,6 +135,7 @@ func TestP185(t *testing.T) {
 	saved := stepsFile // a run points it into this test's home, which is gone afterwards
 	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -188,4 +189,15 @@ func isolatedGate(t *testing.T) {
 	saved := stepsFile // a run points it into this test's home, which is gone afterwards
 	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
+}
+
+// leaveFolder ends this process's claim on a folder with the test: Windows removes no file that is still locked. Call it after GATE_HOME is set.
+func leaveFolder(t *testing.T) {
+	t.Cleanup(func() {
+		if held != nil {
+			held.leave()
+			held = nil
+		}
+	})
 }
