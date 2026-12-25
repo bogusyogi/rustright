@@ -53,11 +53,12 @@ func TestTestExeASelectionIsWhatTheBuildAndTheTestsShare(t *testing.T) {
 	lib, bin, it, bench := testExe{Name: "a", Kind: "lib"}, testExe{Name: "a", Kind: "bin"}, testExe{Name: "it", Kind: "test"}, testExe{Name: "b", Kind: "bench"}
 	all, _ := parseCargoTest("cargo test --release")
 	one, _ := parseCargoTest("cargo test --release --test it")
+	alone, _ := parseCargoTest("cargo test --release --tests") // "all targets that have the test = true manifest flag" (cargo test --help)
 	for _, c := range []struct {
 		test cargoTest
 		exe  testExe
 		want bool
-	}{{all, lib, true}, {all, bin, true}, {all, bench, false}, {tests, it, true}, {tests, bench, false}, {one, it, true}, {one, lib, false}} {
+	}{{all, lib, true}, {all, bin, true}, {all, bench, false}, {tests, it, true}, {tests, bench, false}, {one, it, true}, {one, lib, false}, {alone, lib, true}, {alone, bin, true}, {alone, it, true}, {alone, bench, false}} {
 		if got := c.test.wanted(c.exe); got != c.want {
 			t.Errorf("%v runs %v: %v, want %v", c.test, c.exe, got, c.want)
 		}
@@ -333,8 +334,76 @@ func TestAMacroCratesTestsAreALibrarys(t *testing.T) {
 			t.Errorf("%s: %v %v, want %s", kind, exes, err, want)
 			continue
 		}
-		if ran := all.wanted(exes[0]); ran != (want == "lib" || want == "bin" || want == "test") {
+		// An example is in the list only when its manifest says test = true, and Cargo's --tests then runs it.
+		if ran := all.wanted(exes[0]); ran != (want != "bench") {
 			t.Errorf("%s: the derived test step runs it: %v", kind, ran)
+		}
+	}
+}
+
+// Two steps of one selection keep one list. When the last build made fewer kinds of program than the tests ask for, the rest did not run, and that passed.
+func TestATestStepAsksForNoMoreThanWasBuilt(t *testing.T) {
+	target := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		build, tests string
+		pass         bool
+	}{
+		{"cargo test --release --no-run", "cargo test --release", true},
+		{"cargo test --release --no-run", "cargo test --release --lib --bins --tests", true},
+		{"cargo test --release --lib --bins --tests --no-run", "cargo test --release --no-fail-fast --lib --bins --tests", true},
+		{"cargo test --release --lib --bins --tests --no-run", "cargo test --release", true},
+		{"cargo test --release --tests --no-run", "cargo test --release --lib", true}, // Cargo's --tests is the library and the programs too
+		{"cargo test --release --all-targets --no-run", "cargo test --release --lib --test it", true},
+		{"cargo test --release --lib --no-run", "cargo test --release --lib", true},
+		{"cargo test --release --test it --no-run", "cargo test --release --test it", true},
+		{"cargo test --release --test it --no-run", "cargo test --release --doc", true}, // the doctests ran as it was built
+		{"cargo test --release --bins --no-run", "cargo test --release --bin it", true},
+		{"cargo test --release --tests --no-run", "cargo test --release --bins", true},
+		{"cargo test --release --tests --no-run", "cargo test --release --test it", true},
+		{"cargo test --release --tests --no-run", "cargo test --release --benches", false},
+		{"cargo test --release --lib --no-run", "cargo test --release", false},
+		{"cargo test --release --test it --no-run", "cargo test --release --lib", false},
+		{"cargo test --release --test it --no-run", "cargo test --release", false},
+		{"cargo test --release --lib --no-run", "cargo test --release --lib --bins --tests", false},
+		{"cargo test --release --lib --no-run", "cargo test --release --tests", false},
+	} {
+		built, _ := parseCargoTest(c.build)
+		if err := writeJSON(testExesFile(target), map[string]testSet{built.selection(): {Asked: built.asked(), Exes: []testExe{{Name: "it", Kind: "test", Exe: self}, {Name: "it", Kind: "bin", Exe: self}}}}); err != nil {
+			t.Fatal(err)
+		}
+		log := filepath.Join(target, "log")
+		_ = os.Remove(log)
+		code, _, _, handled := runTestExes(c.tests+" -- -test.run=NoSuchTest", target, target, Env{}, log, 60)
+		if !handled || (code == 0) != c.pass || !c.pass && !strings.Contains(readText(log), "was not built") {
+			t.Errorf("built by %q, asked by %q: exit %d, handled %v\n%s", c.build, c.tests, code, handled, readText(log))
+		}
+	}
+}
+
+// The list of programs says what the build was asked for, or the rule above has nothing to go by.
+func TestTheKeptProgramsSayWhatWasAskedFor(t *testing.T) {
+	target := t.TempDir()
+	log := filepath.Join(target, "log")
+	for cmd, want := range map[string][]string{
+		"cargo test --release --no-run":                           nil,
+		"cargo test --release --test it --lib --no-run":           {"test it", "lib"},
+		"cargo test -p a --release --lib --bins --tests --no-run": {"lib", "bin", "tests"},
+	} {
+		if err := os.WriteFile(log, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, _ := parseCargoTest(cmd)
+		if why := keepTestExes(c, target, target, log, Env{}, func() float64 { return 60 }); why != "" {
+			t.Fatal(why)
+		}
+		all := map[string]testSet{}
+		readJSONInto(testExesFile(target), &all)
+		if got := all[c.selection()].Asked; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %q, want %q", cmd, got, want)
 		}
 	}
 }

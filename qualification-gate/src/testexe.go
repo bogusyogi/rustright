@@ -33,6 +33,7 @@ type testSet struct {
 	Exes   []testExe `json:"exes"`
 	Lib    bool      `json:"lib"` // a library whose doctests there are
 	LibDir string    `json:"libdir"`
+	Asked  []string  `json:"asked,omitempty"` // the kinds and names of program the build was asked for; none: all of them
 }
 
 // cargoTest is a plain `cargo test` command: its settings, what selects what is built and which test targets run, the test-name filters, and what follows `--`.
@@ -47,7 +48,7 @@ type cargoTest struct {
 var (
 	selFlags   = map[string]bool{"--workspace": true, "--all": true, "--release": true, "-r": true, "--all-features": true, "--no-default-features": true}
 	selValues  = map[string]bool{"-p": true, "--package": true, "--exclude": true, "--manifest-path": true, "--profile": true, "--features": true, "-F": true, "--target": true, "--config": true}
-	kindFlags  = map[string]string{"--lib": "lib", "--bins": "bin", "--tests": "test", "--examples": "example", "--benches": "bench", "--all-targets": "all"}
+	kindFlags  = map[string]string{"--lib": "lib", "--bins": "bin", "--tests": "tests", "--examples": "example", "--benches": "bench", "--all-targets": "all"}
 	kindValues = map[string]string{"--bin": "bin", "--test": "test", "--example": "example", "--bench": "bench"}
 	leadWord   = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
 	setWord    = regexp.MustCompile(`^\s*set ([A-Za-z_][A-Za-z0-9_]*)=([^\n&|<>^%!]*)&&\s*`) // the same as Windows' shell has it
@@ -123,11 +124,40 @@ func (c cargoTest) wanted(e testExe) bool {
 		return e.Kind != "bench"
 	}
 	for i, kind := range c.kinds {
-		if (kind == "all" || kind == e.Kind) && (c.name[i] == "" || c.name[i] == e.Name) {
+		if (kind == "all" || kind == "tests" && e.Kind != "bench" || kind == e.Kind) && // --tests: every target Cargo tests by itself, the library and the programs too
+			(c.name[i] == "" || c.name[i] == e.Name) {
 			return true
 		}
 	}
 	return false
+}
+
+// asked is the programs the command names, as "kind name", a kind alone for all of its kind.
+func (c cargoTest) asked() (all []string) {
+	for i, kind := range c.kinds {
+		all = append(all, strings.TrimSpace(kind+" "+c.name[i]))
+	}
+	return all
+}
+
+// unbuilt is what the tests ask for that a build of these programs did not make, or "".
+func (c cargoTest) unbuilt(built []string) string {
+	want := c.asked()
+	if len(built) == 0 || c.doc && len(want) == 0 {
+		return ""
+	}
+	if len(want) == 0 {
+		want = []string{"tests"}
+	}
+	for _, one := range want {
+		kind, _, _ := strings.Cut(one, " ")
+		if !slices.ContainsFunc(built, func(b string) bool {
+			return b == "all" || b == one || b == kind || b == "tests" && (kind == "lib" || kind == "bin" || kind == "test")
+		}) {
+			return one
+		}
+	}
+	return ""
 }
 
 func testExesFile(target string) string { return filepath.Join(target, ".gate-test-exes.json") }
@@ -230,7 +260,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
 	}
-	set := testSet{Exes: exes, Lib: lib}
+	set := testSet{Exes: exes, Lib: lib, Asked: c.asked()}
 	rc := shellCommand("rustc --print target-libdir")
 	rc.Env, rc.Dir = env.list(), cwd // under the build's environment, so the build's toolchain
 	if code, out, ok := capture(rc, 30*time.Second); ok && code == 0 {
@@ -264,6 +294,10 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	set, found := all[c.selection()]
 	if !found {
 		return 0, 0, false, false
+	}
+	if gone := c.unbuilt(set.Asked); gone != "" {
+		appendLine(logPath, fmt.Sprintf("$ %s\ngate: what this step tests (%s) was not built: the last build of this selection made only: %s", cmd, gone, strings.Join(set.Asked, ", ")))
+		return 101, 0, false, true
 	}
 	for i, name := range c.name { // Cargo itself refuses a program it does not know; here nothing ran, and that passed
 		if name != "" && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return e.Kind == c.kinds[i] && e.Name == name }) {
