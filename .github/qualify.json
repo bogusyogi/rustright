@@ -1,1 +1,1 @@
-{"systems": ["linux"], "part": "one", "test": "TestP054", "package": "./e2e"}
+{"systems": ["linux"], "part": "one", "package": "./e2e", "test": ["TestP054", "TestP054SameRequestLooksFirst", "TestP054RefusalAtOnce", "TestP054NewestAttemptNamed", "TestP054EndedRecordDoesNotStopANewAsk", "TestP054UnreadableRecordBindsALiveRun", "TestP054UnreadableRecordWithNoLiveRunPostsAnew"]}

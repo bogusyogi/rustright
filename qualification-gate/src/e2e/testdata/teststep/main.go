@@ -273,6 +273,10 @@ func main() {
 			}
 			switch {
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-422")); err == nil { // GitHub refuses the dispatch: no run starts (P054)
+					fmt.Fprintln(os.Stderr, "gh: Validation Failed (HTTP 422)")
+					os.Exit(1)
+				}
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-started-502")); err == nil { // the run starts, and the answer is a 502 (P054)
 					_, afterRequest, _ := strings.Cut(line, "inputs[request_id]=")
 					_, afterSHA, _ := strings.Cut(line, "inputs[expected_sha]=")
@@ -303,6 +307,7 @@ func main() {
 					ID      int64  `json:"id"`
 					HeadSHA string `json:"head_sha"`
 					Title   string `json:"display_title"`
+					Status  string `json:"status"`
 				}
 				var answer struct {
 					Runs []listed `json:"workflow_runs"`
@@ -311,10 +316,14 @@ func main() {
 				for _, file := range files {
 					var id int64
 					_, _ = fmt.Sscanf(filepath.Base(file), "gh-started-%d", &id)
-					said, _ := os.ReadFile(file)
-					fields := strings.Fields(string(said) + " x")
-					if len(fields) >= 2 && fields[1] == head {
-						answer.Runs = append(answer.Runs, listed{ID: id, HeadSHA: head, Title: "ci " + fields[0]})
+					said, _ := os.ReadFile(file) // "<request id> <sha> [status]"; a run with no status is in progress
+					fields := append(strings.Fields(string(said)), "", "")
+					if fields[1] == head {
+						status := fields[2]
+						if status == "" {
+							status = "in_progress"
+						}
+						answer.Runs = append(answer.Runs, listed{ID: id, HeadSHA: head, Title: "ci " + fields[0], Status: status})
 					}
 				}
 				raw, _ := json.Marshal(answer)
