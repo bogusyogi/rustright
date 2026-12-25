@@ -86,7 +86,12 @@ func TestOnlyPlainStepsOfNamedCratesTakeAPart(t *testing.T) {
 		`set TAURI_CONFIG={"bundle":{"externalBin":null}}&& cargo build -p a --release`: "a",
 		`TAURI_CONFIG='{"bundle":{"externalBin":null}}' cargo build -p a --release`:     "a",
 		"cargo build -p a --release && cargo test -p b --release":                       "a b",
+		"cargo build -p a -F fast -j 4 -r -q -vv":                                       "a",
 		"cargo build --release":                                                         "",
+		"cargo build -p a -pb --release":                                                "", // Cargo reads each of these as two crates
+		"cargo build -p a -p=b --release":                                               "",
+		"cargo build -p a -rpb":                                                         "",
+		"cargo -C ../x build -p a --release":                                            "",
 		"cargo build --workspace -p a --release":                                        "",
 		"cargo build -p a --manifest-path x/Cargo.toml --release":                       "",
 		"cargo build -p a --release && cargo build --release":                           "",

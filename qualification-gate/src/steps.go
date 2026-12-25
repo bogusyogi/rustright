@@ -155,10 +155,11 @@ var (
 // cargoProblem is why a step's Cargo commands are not allowed, or "": each command of a chain is read, under any of Cargo's names for it (L163, L175, LR10-9).
 func cargoProblem(cmd, class string) string {
 	for _, run := range cargoRuns(cmd) {
-		release, folder := false, false
+		release, folder, moves := false, false, false
 		for n, arg := range run.args {
 			next := either(n+1 < len(run.args), run.args[min(n+1, len(run.args)-1)], "")
 			release = release || arg == "--release" || arg == "-r" || arg == "--profile=release" || arg == "--profile" && next == "release"
+			moves = moves || strings.HasPrefix(arg, "-C")
 			folder = folder || strings.HasPrefix(arg, "--target-dir") || strings.HasPrefix(arg, "--build-dir") || strings.HasPrefix(arg, "build.target-dir") || strings.HasPrefix(arg, "build.build-dir")
 		}
 		switch {
@@ -166,7 +167,7 @@ func cargoProblem(cmd, class string) string {
 			return "deletes what the machine has built (cargo clean)"
 		case folder || ownFolder.MatchString(run.before):
 			return "names a build folder of its own: the machine has one"
-		case leavesFolder.MatchString(run.before):
+		case moves || leavesFolder.MatchString(run.before):
 			return "changes folder before it runs Cargo: name the folder as the workspace's 'dir'"
 		case class == "test" && cargoOnly[run.verb]:
 			return "compiles in a test step, which holds no turn in the machine's compile line: move it to 'build'"

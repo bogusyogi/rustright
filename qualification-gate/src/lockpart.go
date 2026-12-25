@@ -130,6 +130,9 @@ func cratesNamed(cmd string) (crates []string) {
 			if joined {
 				crates, named = append(crates, name), named+1
 			}
+			if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && !slices.Contains([]string{"-p", "-r", "-q", "-v", "-vv", "-F", "-j"}, arg) {
+				return nil // -pNAME, -rpNAME, -C FOLDER
+			}
 			if slices.Contains([]string{"--workspace", "--all", "--manifest-path", "--config", "--exclude"}, arg) || strings.HasPrefix(arg, "--manifest-path=") || strings.HasPrefix(arg, "--config=") {
 				return nil
 			}

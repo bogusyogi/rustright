@@ -972,3 +972,19 @@ func TestAWorkspaceComesAfterWhatItTakes(t *testing.T) {
 		}
 	}
 }
+
+// Cargo's own way to change folder is one as much as cd is: what it compiles there is in nobody's reads.
+func TestCargosOwnChangeOfFolderIsRefused(t *testing.T) {
+	for cmd, bad := range map[string]bool{
+		"cargo -C ../x build --release -p a":              true,
+		"cargo +nightly -C../x test --release":            true,
+		"cd ../x && cargo build --release":                true,
+		"cargo build --release -p a":                      false,
+		"cargo clippy --release -- -C debuginfo=0":        false, // rustc's
+		"cargo rustc -p a --release -- -C target-cpu=x86": false,
+	} {
+		if why := cargoProblem(cmd, "build"); strings.Contains(why, "changes folder") != bad {
+			t.Errorf("%s: %q", cmd, why)
+		}
+	}
+}
