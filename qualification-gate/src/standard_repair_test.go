@@ -32,6 +32,60 @@ func TestP122(t *testing.T) {
 	}
 }
 
+// TestP122Verb proves the verb of a Cargo command is the first word that is neither a flag nor a flag's value, that $(which cargo)
+// is cargo, and that a quoted word is the word it spells: a package or an unreleased build is P6, a release clippy beside -p is not.
+func TestP122Verb(t *testing.T) {
+	for _, row := range []struct{ when, build, want string }{
+		{"a manifest path before the verb", "cargo --manifest-path app/Cargo.toml build --workspace --locked", "[P6]"},
+		{"a package flag before package", "cargo -p core_types package --locked", "[P6]"},
+		{"cargo named through which", "$(which cargo) package --locked", "[P6]"},
+		{"a quoted verb", `cargo pack""age --locked`, "[P6]"},
+		{"a package flag before a release clippy", "cargo -p core_types clippy --workspace --locked --release", "[]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.write(".gate.toml", "[workspace.app]\ndir = \"app\"\nb = ['"+row.build+"', 'cargo test --workspace --locked --release --no-run']\n"+
+				"build = ['cargo build --workspace --locked --release']\ntests = ['cargo test --workspace --locked --release']\n")
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
+
+// TestP122Alias proves an alias in a committed .cargo/config.toml that publishes or compiles is P6 with the file named, and one
+// that only reads is not.
+func TestP122Alias(t *testing.T) {
+	for _, row := range []struct{ when, conf, want string }{
+		{"an alias that publishes", "[alias]\nship = \"publish --locked\"\n", "[P6]"},
+		{"an alias that compiles", "[alias]\nlint = [\"clippy\", \"--workspace\"]\n", "[P6]"},
+		{"an alias that only reads", "[alias]\ninfo = \"tree --locked\"\n", "[]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.write(".cargo/config.toml", row.conf)
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
+
+// TestP122InstallSetup proves a setup step that installs a tool with cargo install is judged as before P122, which never judged
+// a setup step, so it is not a compile outside the release profile; a setup step that builds still is.
+func TestP122InstallSetup(t *testing.T) {
+	for _, row := range []struct{ when, setup, want string }{
+		{"a setup step that installs a tool", `setup = ["cargo install --locked cargo-nextest"]`, "[]"},
+		{"a setup step that builds outside the release profile", `setup = ["cargo build --workspace --locked"]`, "[P6]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.write(".gate.toml", "[workspace.app]\ndir = \"app\"\n"+row.setup+"\nb = ['cargo clippy --workspace --locked --release', 'cargo test --workspace --locked --release --no-run']\n"+
+				"build = ['cargo build --workspace --locked --release']\ntests = ['cargo test --workspace --locked --release']\n")
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
+
 // TestP174 proves the two rules of 0a17d4b, written against .gate.toml's [ci]: C1, the workflow it names is committed, started
 // by its workflow_dispatch alone and takes the inputs the gate sends; C2, no other workflow compiles on a trigger of its own.
 func TestP174(t *testing.T) {
@@ -71,6 +125,32 @@ func TestP174(t *testing.T) {
 			r.add(".gate.toml", "\n[ci]\nworkflow = \"ci.yml\"\nref = \"main\"\n")
 			r.write(".github/workflows/ci.yml", good)
 			row.change(r)
+			stdExpect(t, r, row.want, row.when)
+		})
+	}
+}
+
+// TestP174Triggers proves the children of `on:` are read at any indentation, in flow style, as list items, quoted, after a BOM and
+// with a comment: a push in any of those forms is C1, and a dispatch-only workflow written those ways is not.
+func TestP174Triggers(t *testing.T) {
+	dispatch := "  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n" +
+		"      expected_tree:\n        required: true\n      request_id:\n        required: true\n"
+	deep := "name: CI\non:\n    workflow_dispatch:\n        inputs:\n            expected_sha:\n                required: true\n" +
+		"            expected_tree:\n                required: true\n            request_id:\n                required: true\njobs:\n  a:\n    runs-on: x\n"
+	for _, row := range []struct{ when, text, want string }{
+		{"a push four spaces under on", strings.Replace(deep, "on:\n", "on:\n    push:\n", 1), "[C1]"},
+		{"dispatch only, four spaces under on", deep, "[]"},
+		{"a push as a list item", "name: CI\non:\n  - push\n  - workflow_dispatch\njobs:\n  a:\n    runs-on: x\n", "[C1]"},
+		{"a quoted push key", strings.Replace(deep, "on:\n", "on:\n    \"push\":\n", 1), "[C1]"},
+		{"a push in flow style", "name: CI\non: {push: {branches: [main]}, workflow_dispatch: }\njobs:\n  a:\n    runs-on: x\n", "[C1]"},
+		{"a BOM before on, dispatch only", "\ufeffon:\n" + dispatch + "jobs:\n  a:\n    runs-on: x\n", "[]"},
+		{"a comment after on names no trigger", "name: CI\non: # started by push\n" + dispatch + "jobs:\n  a:\n    runs-on: x\n", "[]"},
+	} {
+		row := row
+		t.Run(row.when, func(t *testing.T) {
+			r := stdApp(t)
+			r.add(".gate.toml", "\n[ci]\nworkflow = \"ci.yml\"\nref = \"main\"\n")
+			r.write(".github/workflows/ci.yml", row.text)
 			stdExpect(t, r, row.want, row.when)
 		})
 	}
