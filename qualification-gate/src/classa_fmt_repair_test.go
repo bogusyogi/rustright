@@ -122,3 +122,32 @@ func TestP003CrateNeverReachedIsRedWhenItsRunNamesIt(t *testing.T) {
 		t.Errorf("cargo was called %d times, want 3:\n%s", got, readText(calls))
 	}
 }
+
+// P003: a check with a time limit of its own is not shared: it runs alone under that limit. Here b runs alone and a and c share one run: two calls.
+func TestP003OwnTimeLimitRunsAlone(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	for _, c := range []string{"a", "b", "c"} {
+		r.write(c+"/lib.rs", "pub fn f() {}\n")
+	}
+	sha := r.commit()
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	if err := os.WriteFile(filepath.Join(bin, "cargo"), []byte("#!/bin/sh\necho \"$@\" >> "+calls+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Checks: []Check{
+		{ID: "fmt-a", Dir: ".", Cmd: "cargo fmt -p a -- --check", Reads: []string{"a"}},
+		{ID: "fmt-b", Dir: ".", Cmd: "cargo fmt -p b -- --check", Reads: []string{"b"}, TimeoutS: 900},
+		{ID: "fmt-c", Dir: ".", Cmd: "cargo fmt -p c -- --check", Reads: []string{"c"}},
+	}}
+	defer func() { held = nil }()
+	if doc, err := classARun(r.dir, sha, cfg, nil, false, "k", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
+		t.Fatalf("the fmt checks: %v %v", doc, err)
+	}
+	if got := strings.Count(readText(calls), "\n"); got != 2 {
+		t.Errorf("cargo was called %d times, want 2 (a and c together, b alone):\n%s", got, readText(calls))
+	}
+}
