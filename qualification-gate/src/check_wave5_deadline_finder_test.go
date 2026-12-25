@@ -20,6 +20,14 @@ func TestPreflightQueueMustNotStartAnExpiredCheck(t *testing.T) {
 	if got.code == 0 || !got.timedOut {
 		t.Fatalf("an expired check must not produce passing evidence: %+v", got)
 	}
+	const previous = "earlier attempt: retained for diagnosis\n"
+	if err := os.WriteFile(log, []byte(previous), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got = runCheck(repo, item, logs, stepEnv(nil), now()-1)
+	if got.code != 124 || !got.timedOut || got.logPath != "" || readText(log) != previous {
+		t.Fatalf("an undispatched expired check must not discard or attach an earlier attempt's log: outcome=%+v log=%q", got, readText(log))
+	}
 	// Explicit positive control: this command is normally executable here.
 	got = runCheck(repo, item, logs, stepEnv(nil), now()+10)
 	if got.code != 0 || got.timedOut || readText(log) == "" {

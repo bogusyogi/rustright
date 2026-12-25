@@ -38,10 +38,11 @@ func TestFetchSharesTauriLockAcrossBothConfiguredPaths(t *testing.T) {
 
 func TestFetchCannotCallFailedGitLockLookupMissing(t *testing.T) {
 	repo := initFetchRepo(t, map[string]string{"pnpm-lock.yaml": "committed lock\n"})
+	missing := initFetchRepo(t, map[string]string{"package.json": "{}\n"})
 	selected := []*Workspace{{ID: "web", Dir: ".", Kind: "node"}}
 	original := gitProgram
 	t.Cleanup(func() { gitProgram = original })
-	run := func() (M, int) {
+	run := func(repo string) (M, int) {
 		return forEach(repo, "HEAD", "fetch", selected, M{"status": "pass"}, now()+30, func(ws *Workspace, lock string) (M, int) {
 			if lock == "" {
 				// This path returns the real no-lock classification without IO.
@@ -52,9 +53,13 @@ func TestFetchCannotCallFailedGitLockLookupMissing(t *testing.T) {
 	}
 	// Prove the same path resolves the committed lock when Git works.
 	// No package manager runs in either case.
-	control, code := run()
+	control, code := run(repo)
 	if code != exitOK || len(objs(control["workspaces"])) != 1 || str(objs(control["workspaces"])[0], "lock") != "pnpm-lock.yaml" {
 		t.Fatalf("control: committed lock should be found: exit=%d reply=%v", code, control)
+	}
+	control, code = run(missing)
+	if rows := objs(control["workspaces"]); code != exitOK || len(rows) != 1 || str(rows[0], "status") != "skipped" || !strings.Contains(str(rows[0], "reason"), "no pnpm-lock.yaml") {
+		t.Fatalf("control: genuinely absent lock should remain a skip: exit=%d reply=%v", code, control)
 	}
 	fake, err := os.Executable()
 	if err != nil {
@@ -64,12 +69,13 @@ func TestFetchCannotCallFailedGitLockLookupMissing(t *testing.T) {
 	t.Setenv("FINDER_GIT_TRACE", trace)
 	t.Setenv("FINDER_GIT_LOOKUP_ERROR", "fatal: cannot read fixture object database")
 	gitProgram = func() string { return fake }
-	reply, code := run()
+	reply, code := run(repo)
 	rows := objs(reply["workspaces"])
 	if strings.TrimSpace(readText(trace)) != "HEAD:pnpm-lock.yaml" {
 		t.Fatalf("fixture did not witness the failed Git query: %q", readText(trace))
 	}
-	if code == exitOK || str(reply, "status") == "pass" || len(rows) != 1 || str(rows[0], "status") == "skipped" {
-		t.Fatalf("Git could not determine whether the lock exists; must not certify a skipped fetch: exit=%d reply=%v", code, reply)
+	if code != exitFailed || str(reply, "status") != "fail" || len(rows) != 1 || str(rows[0], "status") != "fail" ||
+		!strings.Contains(str(rows[0], "tail"), "cannot read fixture object database") {
+		t.Fatalf("a witnessed Git read error is an ordinary failure with its cause, not a skip or timeout: exit=%d reply=%v", code, reply)
 	}
 }

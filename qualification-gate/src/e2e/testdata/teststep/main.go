@@ -454,6 +454,13 @@ func main() {
 		_ = os.WriteFile(filepath.Join("node_modules", ".pnpm-workspace-state-v1.json"), []byte(fmt.Sprintf(`{"lastValidatedTimestamp":%d}`, time.Now().UnixNano())), 0o644)
 		appendEvent(args[0], map[string]any{"kind": "check", "label": args[1]})
 		return
+	case "made-from":
+		// Copy the fixture producer's next bytes without changing its command.
+		data, err := os.ReadFile(args[1])
+		if err != nil || os.WriteFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0]), data, 0o644) != nil {
+			os.Exit(1)
+		}
+		return
 	case "made":
 		// made <name> <text>: writes a file into the step's build folder
 		if err := os.WriteFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0]), []byte(args[1]), 0o644); err != nil {

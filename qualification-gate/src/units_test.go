@@ -497,6 +497,38 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
+	if real := os.Getenv("FINDER_FETCH_POSTCHECK_GIT"); real != "" && len(os.Args) > 3 {
+		if slices.Contains(os.Args[3:], "status") {
+			if err := os.WriteFile(os.Getenv("FINDER_FETCH_POSTCHECK_TRACE"), []byte("post-check started"), 0o644); err != nil {
+				os.Exit(2)
+			}
+			time.Sleep(8 * time.Second)
+		}
+		c := exec.Command(real, os.Args[1:]...)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Run(); err != nil {
+			if status, ok := err.(*exec.ExitError); ok {
+				os.Exit(status.ExitCode())
+			}
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_GO_CONTEXT_TRACE"); trace != "" && len(os.Args) > 1 &&
+		(os.Args[1] == "env" || os.Args[1] == "version") {
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+		f.Close()
+		if os.Args[1] == "env" {
+			fmt.Println("go1.27.5")
+		} else {
+			fmt.Println("go version go1.27.5")
+		}
+		os.Exit(0)
+	}
 	if trace := os.Getenv("FINDER_GIT_COPY_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[3] == "ls-tree" {
 		if err := os.WriteFile(trace, []byte("copy started"), 0o644); err != nil {
 			os.Exit(2)
