@@ -1,20 +1,23 @@
 package e2e_test
 
 import (
+	"crypto/sha256"
 	"encoding/csv"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// L242: the suite that guarded these failures was deleted, and nothing failed. testdata/failures.csv is the list of the SSOT
-// (orthic RUSTRIGHT-GATE-ARCHITECTURE-SSOT.md §2): every row names its test, or the step of a journey as `TestJourney… > step`, and each is in this module.
+// L242: deletion used to go unnoticed. Require the exact frozen catalogue IDs.
+// Gate names are static references, not execution proof; release, rules and Legion
+// references are external and unbound by this test.
 func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
-	for _, problem := range failureListProblems(readFailureList(t), gateTestNames(t)) {
+	for _, problem := range failureListProblems(readFailureList(t), readRequiredFailureIDs(t), gateTestNames(t)) {
 		t.Error(problem)
 	}
 }
@@ -31,7 +34,6 @@ func readFailureList(t *testing.T) [][]string {
 		t.Fatal(err)
 	}
 	return rows
-
 }
 
 func gateTestNames(t *testing.T) map[string]bool {
@@ -52,30 +54,112 @@ func gateTestNames(t *testing.T) map[string]bool {
 	return have
 }
 
-func failureListProblems(rows [][]string, have map[string]bool) []string {
-	if len(rows) < 361 { // Historical minimum; mutation tests prove why it is insufficient.
-		return []string{fmt.Sprintf("the list of failures: %d rows", len(rows))}
+// Seal each append-only cohort independently: deleting an ID from both files cannot
+// quietly shrink the denominator. See testdata/FAILURE-CATALOGUE.md.
+var failureIDPins = []struct {
+	count  int
+	digest string
+}{
+	{440, "7f7e76f6b93e88be594387791971d520c051f18f28bd216ef6ea59a4b4456129"},
+}
+
+func checkFailureIDPins(ids []string) error {
+	offset := 0
+	seen := make(map[string]bool, len(ids))
+	for _, pin := range failureIDPins {
+		end := offset + pin.count
+		if end > len(ids) {
+			return fmt.Errorf("required failure roster missing IDs in cohort starting at row %d", offset+1)
+		}
+		cohort := ids[offset:end]
+		digest := sha256.Sum256([]byte(strings.Join(cohort, "\n") + "\n"))
+		if fmt.Sprintf("%x", digest) != pin.digest {
+			return fmt.Errorf("required failure roster changed in cohort starting at row %d", offset+1)
+		}
+		for _, id := range cohort {
+			if seen[id] {
+				return fmt.Errorf("required failure roster has duplicate ID %s", id)
+			}
+			seen[id] = true
+		}
+		offset = end
+	}
+	if len(ids) != offset {
+		return fmt.Errorf("required failure roster has %d unpinned IDs", len(ids)-offset)
+	}
+	return nil
+}
+
+func readRequiredFailureIDs(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "required-failure-ids.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := strings.Fields(string(data))
+	if err := checkFailureIDPins(ids); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func failureListProblems(rows [][]string, required []string, have map[string]bool) []string {
+	header := []string{"id", "owner", "failure", "reported", "what must hold", "tests"}
+	if len(rows) == 0 || !slices.Equal(rows[0], header) {
+		return []string{"failure catalogue header does not match its schema"}
 	}
 	var problems []string
-	seen := map[string]bool{}
+	want, seen := map[string]bool{}, map[string]bool{}
+	for _, id := range required {
+		want[id] = true
+	}
 	for _, row := range rows[1:] {
-		id, owner, tests := row[0], row[1], strings.Split(row[len(row)-1], "; ")
+		if len(row) != len(header) {
+			problems = append(problems, fmt.Sprintf("failure catalogue row has %d columns, want %d", len(row), len(header)))
+			continue
+		}
+		id, owner, tests := row[0], row[1], strings.Split(row[5], "; ")
 		if id == "" || seen[id] {
 			problems = append(problems, fmt.Sprintf("failure %q is listed twice or has no id", id))
 		}
 		seen[id] = true
+		if !want[id] {
+			problems = append(problems, fmt.Sprintf("unexpected failure %s", id))
+		}
+		switch owner {
+		case "gate", "release", "rules", "legion":
+		default:
+			problems = append(problems, fmt.Sprintf("failure %s has unknown owner %q", id, owner))
+		}
 		for _, name := range tests {
 			if strings.TrimSpace(name) == "" || owner == "gate" && !have[name] {
-				problems = append(problems, fmt.Sprintf("failure %s (%s) has no test: %q is not in Gate's tests", id, row[2], name))
+				problems = append(problems, fmt.Sprintf("failure %s (%s) has no test reference: %q", id, row[2], name))
 			}
+		}
+	}
+	for _, id := range required {
+		if !seen[id] {
+			problems = append(problems, fmt.Sprintf("missing required failure %s", id))
 		}
 	}
 	return problems
 }
 
+func TestFailureRosterRefusesItsOwnDeletionOrSubstitution(t *testing.T) {
+	ids := readRequiredFailureIDs(t)
+	if err := checkFailureIDPins(ids[1:]); err == nil {
+		t.Fatal("required roster accepted deletion")
+	}
+	replaced := append([]string(nil), ids...)
+	replaced[0] = "L999999"
+	if err := checkFailureIDPins(replaced); err == nil {
+		t.Fatal("required roster accepted equal-size substitution")
+	}
+}
+
 func TestFailureListRefusesMissingOrReplacedID(t *testing.T) {
-	rows, have := readFailureList(t), gateTestNames(t)
-	if problems := failureListProblems(rows, have); len(problems) != 0 {
+	rows, required, have := readFailureList(t), readRequiredFailureIDs(t), gateTestNames(t)
+	if problems := failureListProblems(rows, required, have); len(problems) != 0 {
 		t.Fatalf("unchanged catalogue rejected: %v", problems)
 	}
 
@@ -91,7 +175,7 @@ func TestFailureListRefusesMissingOrReplacedID(t *testing.T) {
 		}
 		t.Run("remove required ID above legacy minimum", func(t *testing.T) {
 			mutated := append(append([][]string(nil), rows[:i+1]...), rows[i+2:]...)
-			if problems := strings.Join(failureListProblems(mutated, have), "\n"); !strings.Contains(problems, "missing required failure L242") {
+			if problems := strings.Join(failureListProblems(mutated, required, have), "\n"); !strings.Contains(problems, "missing required failure L242") {
 				t.Fatalf("required deletion was not rejected: %q", problems)
 			}
 		})
@@ -99,7 +183,7 @@ func TestFailureListRefusesMissingOrReplacedID(t *testing.T) {
 			mutated := append([][]string(nil), rows...)
 			mutated[i+1] = append([]string(nil), row...)
 			mutated[i+1][0] = fakeID
-			problems := strings.Join(failureListProblems(mutated, have), "\n")
+			problems := strings.Join(failureListProblems(mutated, required, have), "\n")
 			if !strings.Contains(problems, "missing required failure L242") || !strings.Contains(problems, "unexpected failure L999999") {
 				t.Fatalf("same-size substitution was not rejected: %q", problems)
 			}
@@ -107,7 +191,6 @@ func TestFailureListRefusesMissingOrReplacedID(t *testing.T) {
 		return
 	}
 	t.Fatalf("mutation seed %s is absent from catalogue", missingID)
-
 }
 
 // Two programs of a crate fail and a third passes with many tests: the screen names both, and shows why.

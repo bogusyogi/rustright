@@ -130,6 +130,15 @@ func (c cargoTest) wanted(e testExe) bool {
 	return false
 }
 
+func (c cargoTest) missingNamedTarget(exes []testExe) int {
+	for i, name := range c.name {
+		if name != "" && !slices.ContainsFunc(exes, func(e testExe) bool { return e.Kind == c.kinds[i] && e.Name == name }) {
+			return i
+		}
+	}
+	return -1
+}
+
 func testExesFile(target string) string { return filepath.Join(target, ".gate-test-exes.json") }
 
 // noRunCommand is the command with Cargo's JSON messages asked for, when it is a plain `cargo test … --no-run`.
@@ -264,11 +273,9 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	if !found {
 		return 0, 0, false, false
 	}
-	for i, name := range c.name { // Cargo itself refuses a program it does not know; here nothing ran, and that passed
-		if name != "" && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return e.Kind == c.kinds[i] && e.Name == name }) {
-			appendLine(logPath, fmt.Sprintf("$ %s\ngate: no test program %s (%s) was built, so nothing would be tested", cmd, name, c.kinds[i]))
-			return 101, 0, false, true
-		}
+	if i := c.missingNamedTarget(set.Exes); i >= 0 { // Cargo itself refuses a program it does not know
+		appendLine(logPath, fmt.Sprintf("$ %s\ngate: no test program %s (%s) was built, so nothing would be tested", cmd, c.name[i], c.kinds[i]))
+		return 101, 0, false, true
 	}
 	started := time.Now()
 	run := slices.DeleteFunc(set.Exes, func(e testExe) bool { return c.doc && len(c.kinds) == 0 || !c.wanted(e) })
@@ -326,7 +333,7 @@ func testExesKept(target, cmd string) bool {
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
 	set, found := all[c.selection()]
-	return found && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
+	return found && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
 }
 
 // libraryVariable is where the platform's loader looks for the libraries a test executable links.

@@ -96,7 +96,7 @@ func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspac
 	results, code, over := []M{}, exitOK, false
 	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
 	for _, ws := range selected {
-		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws)
+		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws, over)
 		switch {
 		case over:
 			row["status"], row["tail"] = "not-run", "the time was over before its turn"
@@ -125,11 +125,11 @@ func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspac
 	return reply, code
 }
 
-// lockOf is the committed lock file a workspace's packages come from, "" for one that shares none. Its fetch is given the
+// lockOf names the lock a workspace's packages come from without probing Git after timeout. Its fetch is given the
 // files beside it, one environment and one folder, whichever workspace asks, so nothing in it can tell one from another.
-func lockOf(repo, sha string, ws *Workspace) string {
+func lockOf(repo, sha string, ws *Workspace, over bool) string {
 	at := ""
-	if ws.Kind == "node" {
+	if ws.Kind == "node" && !over {
 		at = pnpmLockAbove(repo, sha, ws.Dir)
 	}
 	return either(ws.Kind == "" || ws.Kind == "cargo", path.Join(ws.Dir, "Cargo.lock"), either(at != "", path.Join(at, "pnpm-lock.yaml"), ""))

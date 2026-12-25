@@ -649,12 +649,11 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			defer written()
 		}
 	}
-	r.keepEarlier(build, test)
 	if err == nil && status != "cancelled" {
-		err = writeJSON(resultFile(r.rkey, r.tree, "build"), build)
-		test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
-		if err2 := writeJSON(resultFile(r.rkey, r.tree, "test"), test); err == nil {
-			err = err2
+		r.keepEarlier(build, test)
+		if err = writeJSON(resultFile(r.rkey, r.tree, "build"), build); err == nil {
+			test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
+			err = writeJSON(resultFile(r.rkey, r.tree, "test"), test)
 		}
 	}
 	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
@@ -840,17 +839,23 @@ func tellPulse(flag string) {
 	_ = cmd.Run()
 }
 
-// keepEarlier puts into this run's records the workspaces that an earlier build of the same commit made and this one did not name. Each
-// build wrote over the last, so the crates of the first of two builds could not be published (MailRight, 22 December 2026).
+// keepEarlier carries unnamed workspaces only from a linked pair, read under results.lock.
 func (r *stageRun) keepEarlier(build, test M) {
 	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.tree, "build")), readJSON(resultFile(r.rkey, r.tree, "test"))
-	if str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree {
+	if str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree ||
+		str(wasBuild, "commit") == "" || str(wasBuild, "commit") != str(wasTest, "commit") ||
+		str(wasBuild, "run_id") == "" || str(wasBuild, "preflight_digest") == "" || str(wasTest, "build_digest") == "" ||
+		str(wasTest, "build_digest") != resultDigest(r.rkey, r.tree, "build") {
 		return
 	}
 	mine := build["workspaces"].(M)
 	earlier, _ := wasBuild["workspaces"].(M)
 	kept := map[string]bool{}
 	for id, space := range earlier {
+		if ws := r.cfg.workspace(id); ws == nil || str(wasBuild, "commit") != r.sha &&
+			slices.ContainsFunc(slices.Concat(ws.Setup, ws.B, ws.Build, ws.Package, ws.Tests), func(s Step) bool { return stdGit.MatchString(s.Cmd) }) {
+			continue
+		}
 		if mine[id] == nil {
 			mine[id], kept[id] = space, true
 			if was, _ := space.(M); str(was, "status") != "pass" {
@@ -899,7 +904,7 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 		}
 		spaces[ws.ID], all = space, all && ok
 	}
-	return M{"schema": "rustright.build/1", "commit": r.sha, "tree": r.tree, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
+	return M{"schema": "rustright.build/1", "run_id": newID(), "commit": r.sha, "tree": r.tree, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
 		"status": either(all, "pass", "fail"), "workspaces": spaces}
 }
 
@@ -928,32 +933,22 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 		"outcomes": outcomes, "counts": M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}}
 }
 
-// cmdRemote is `gate remote [repo] [--commit SHA] [--detach] [--json]`: Stage 1 here and nothing compiled, then the
-// commit's CI workflow started on GitHub and watched to its conclusion.
-func cmdRemote(args []string) int {
-	a, err := parseArgs(args, []string{"commit"}, []string{"json", "detach"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate remote [repo] [--commit SHA] [--detach] [--json]")
-		return exitUsage
-	}
-	if a.flag["detach"] {
-		return detachRun("remote", a, args)
-	}
-	return runCI(a, "remote")
+// remote runs Stage 1; ci also builds and tests the named workspaces. Both dispatch the whole commit.
+func cmdRemote(args []string) int { return cmdCIOrRemote("remote", args, []string{"commit"}, "") }
+func cmdCI(args []string) int {
+	return cmdCIOrRemote("ci", args, []string{"commit", "workspace"}, " --workspace ID...")
 }
 
-// cmdCI is `gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]`: Stages 1 to 4, here. The local compile
-// and tests are of the named workspaces only; CI itself is dispatched for the whole commit.
-func cmdCI(args []string) int {
-	a, err := parseArgs(args, []string{"commit", "workspace"}, []string{"json", "detach"})
+func cmdCIOrRemote(route string, args, options []string, usage string) int {
+	a, err := parseArgs(args, options, []string{"json", "detach"})
 	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]")
+		eprint("usage: gate " + route + " [repo] [--commit SHA]" + usage + " [--detach] [--json]")
 		return exitUsage
 	}
 	if a.flag["detach"] {
-		return detachRun("ci", a, args)
+		return detachRun(route, a, args)
 	}
-	return runCI(a, "ci")
+	return runCI(a, route)
 }
 
 // runCI is the two verbs that end in CI. A repository CI cannot be started on is refused before anything runs (OD-04):
@@ -975,7 +970,10 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	if why := either(needsCommit(run.repo, run.sha, "CI") != "", needsCommit(run.repo, run.sha, "CI"), ciStartable(run.repo, run.sha)); why != "" {
+	if why := needsCommit(run.repo, run.sha, "CI"); why != "" {
+		return refused(a, refusal{why})
+	}
+	if why := ciStartable(run.repo, run.sha); why != "" {
 		return refused(a, refusal{why})
 	}
 	slug, why := remoteSource(run.repo, run.sha)
@@ -1034,8 +1032,7 @@ func ciExit(conclusion string) int {
 	return either(conclusion == "success", exitOK, either(conclusion == "failure", exitFailed, exitUsage))
 }
 
-// dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub says it is completed. A transient fault of gh is never held
-// against the commit: nothing is kept that a second try would find in its way. It writes ci-<commit>.json, since commits can share a tree, and exits 0 for a success, 1 for a failure, 2 for any other end.
+// dispatchAndWatch starts and watches one workflow attempt and stores its final result by commit, not tree alone.
 func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	sent := M{}
 	stop := func(format string, a ...any) (int, M) { // a run that was sent stays named, whatever ended the watch
@@ -1073,17 +1070,18 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		_, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
 		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
 			failures, limits = 0, 0
-			if f[0] == "completed" && f[1] != r.sha {
+			switch {
+			case f[0] == "completed" && f[1] != r.sha:
 				return stop("the run at %s is of commit %s, not of %s: it says nothing about this commit", url, f[1], r.sha)
-			}
-			if f[0] == "completed" {
-				conclusion := either(len(f) > 2, f[2], "")
+			case f[0] == "completed" && len(f) < 3:
+				return stop("the completed run at %s reports no conclusion", url)
+			case f[0] == "completed":
 				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
-					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": conclusion}
+					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": f[2]}
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
 				}
-				return ciExit(conclusion), ci
+				return ciExit(f[2]), ci
 			}
 		} else if wait, is := limited(out, time.Now(), limits); is { // no fault of the run's, and it is never sent again
 			pause, limits = min(wait, time.Until(deadline)), limits+1
