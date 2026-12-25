@@ -9,6 +9,7 @@ import (
 // P119: a Stage 1 check that compiles Go (go vet, go test -c, go build) is refused by name before any check starts.
 func TestP119(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	defer func() { held = nil }()
 	r := newRepo(t)

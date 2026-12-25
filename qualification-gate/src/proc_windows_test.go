@@ -31,6 +31,7 @@ func TestShellPreservesQuotedCommandAndArguments(t *testing.T) {
 // started that the gate cannot own, and jobs are refused.
 func TestWithNoJobObjectNothingIsStartedAndJobsAreRefused(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	real := newJob
 	defer func() { newJob = real }()
@@ -63,6 +64,7 @@ func TestWithNoJobObjectNothingIsStartedAndJobsAreRefused(t *testing.T) {
 // cannot be put in it. The command is ended at once, with what it started.
 func TestACommandThatCannotBePutInItsJobIsEndedAtOnce(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	real := newJob
 	defer func() { newJob = real }()

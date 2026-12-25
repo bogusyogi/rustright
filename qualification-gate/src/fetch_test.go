@@ -114,6 +114,7 @@ func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 
 func TestFetchCargoAndGoWorkspaces(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	record := filepath.Join(t.TempDir(), "calls.log")
 	fakeBin := t.TempDir()
 	writeFakeTool(t, fakeBin, "cargo",
@@ -185,6 +186,7 @@ tests = ["node -e 1"]
 
 func TestFetchRejectsMissingCargoLockAndMutations(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	fakeBin := t.TempDir()
 	writeFakeTool(t, fakeBin, "cargo",
 		"echo mutated >> Cargo.lock\nexit 0\n",
@@ -269,6 +271,7 @@ func captureLockJSON(t *testing.T, args ...string) (int, M) {
 // 47 web packages under one lock were fetched one after another, and RightKit's hosted fetch ran out of its 300 seconds (#109).
 func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	notes := t.TempDir()
 	at := func(name string) string { return filepath.Join(notes, name) }
 	fakeBin := t.TempDir()

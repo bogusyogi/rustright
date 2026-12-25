@@ -15,12 +15,14 @@ import (
 func TestTheCompileLaneIsTheMachinesWhateverTheHome(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	first := laneLock()
 	for !first.acquire() { // an app may be compiling, or the journeys beside this
 		time.Sleep(10 * time.Millisecond)
 	}
 	defer first.release()
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	second := laneLock()
 	if second.path != first.path {
 		t.Fatalf("another home has another lane: %s and %s", first.path, second.path)

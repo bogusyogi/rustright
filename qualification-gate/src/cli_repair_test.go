@@ -82,6 +82,7 @@ func TestP038(t *testing.T) {
 // P164: a required test with two rows that disagree is no pass, whichever row came last; rows that agree and pass still pass.
 func TestP164(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	const rkey, tree = "k", "T"
 	required := func() map[string]bool { return map[string]bool{"app\x00t": true} }

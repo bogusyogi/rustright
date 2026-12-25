@@ -12,6 +12,7 @@ import (
 // at the same size; the next request builds it again and stores it again.
 func TestP125(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("a.txt", "x\n")
