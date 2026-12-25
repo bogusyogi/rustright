@@ -44,10 +44,9 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 		if err != nil {
 			continue
 		}
-		if pkg, _ := doc["package"].(map[string]any); pkg != nil {
-			if name, _ := pkg["name"].(string); name != "" {
-				twice[name], found[name] = found[name] != "", at
-			}
+		pkg, _ := doc["package"].(map[string]any)
+		if name, _ := pkg["name"].(string); name != "" {
+			twice[name], found[name] = found[name] != "", at
 		}
 	}
 	for name := range twice {

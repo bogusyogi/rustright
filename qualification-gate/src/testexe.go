@@ -132,7 +132,7 @@ func (c cargoTest) prefix() string {
 		if runtime.GOOS == "windows" {
 			name = strings.ToUpper(name)
 		}
-		if strings.HasPrefix(name, "CARGO_") || strings.HasPrefix(name, "RUST") || slices.Contains(strings.Fields("CARGO PATH CC CXX AR CFLAGS CXXFLAGS CPPFLAGS LDFLAGS"), name) {
+		if strings.HasPrefix(name, "CARGO_") || strings.HasPrefix(name, "RUST") || slices.Contains(strings.Fields("CARGO PATH CC CXX AR CFLAGS CXXFLAGS CPPFLAGS LDFLAGS MACOSX_DEPLOYMENT_TARGET"), name) {
 			inputs = append(inputs, name+"="+c.vars[i+1])
 		}
 	}
@@ -154,7 +154,7 @@ func coversTestScope(built, want []string) bool {
 
 func (c cargoTest) wanted(e testExe) bool {
 	if len(c.kinds) == 0 {
-		return e.Kind != "bench"
+		return e.Test != nil && *e.Test
 	}
 	for i, kind := range c.kinds {
 		if kind == "all" || kind == "test" && c.name[i] == "" && e.Test != nil && *e.Test || kind == e.Kind && (c.name[i] == "" && kind != "test" || c.name[i] == e.Name) {
@@ -312,10 +312,10 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	prefix := c.prefix()
 	set, exact := all[c.key()]
 	if !exact {
-		best, broad := "", slices.Contains(c.scope(), "test/")
+		best, broad, lib := "", len(c.kinds) == 0 || slices.Contains(c.scope(), "test/"), slices.Contains(c.kinds, "lib")
 		for k, candidate := range all {
 			scope, same := strings.CutPrefix(k, prefix)
-			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) && (!broad || hasTestMetadata(candidate)) {
+			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) && (!broad || hasTestMetadata(candidate)) && (!lib || slices.ContainsFunc(candidate.Exes, func(e testExe) bool { return e.Kind == "lib" })) {
 				best, set = k, candidate
 			}
 		}

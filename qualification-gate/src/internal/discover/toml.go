@@ -55,13 +55,9 @@ func (p *tomlParser) skip(lines bool) {
 			p.i++
 		case lines && c == '\n':
 			p.i++
-		case c == '#':
-			if !lines {
-				return
-			}
-			for p.i < len(p.s) && p.s[p.i] != '\n' {
-				p.i++
-			}
+		case lines && c == '#':
+			comment, _, _ := strings.Cut(p.s[p.i:], "\n")
+			p.i += len(comment)
 		default:
 			return
 		}
@@ -71,9 +67,8 @@ func (p *tomlParser) skip(lines bool) {
 func (p *tomlParser) endOfLine() error {
 	p.skip(false)
 	if p.i < len(p.s) && p.s[p.i] == '#' {
-		for p.i < len(p.s) && p.s[p.i] != '\n' {
-			p.i++
-		}
+		comment, _, _ := strings.Cut(p.s[p.i:], "\n")
+		p.i += len(comment)
 	}
 	if p.i < len(p.s) && p.s[p.i] != '\n' {
 		return fmt.Errorf("unexpected %q after a value", p.s[p.i])

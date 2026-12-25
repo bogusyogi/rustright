@@ -30,18 +30,14 @@ type planStep struct {
 
 // workspaceTagsDigest keys a workspace on the repository's tags only when it reads them.
 func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
-	mentions := func(text string) bool {
-		return strings.Contains(text, "packed-refs") || strings.Contains(text, "refs/tags")
-	}
 	readsTags := func(text string) bool {
-		return mentions(text) || strings.Contains(text, "git describe") || strings.Contains(text, "git tag") ||
+		return strings.Contains(text, "packed-refs") || strings.Contains(text, "refs/tags") ||
+			strings.Contains(text, "git describe") || strings.Contains(text, "git tag") ||
 			strings.Contains(text, `"git"`) && (strings.Contains(text, `"describe"`) || strings.Contains(text, `"tag"`))
 	}
 	reads := false
 	for _, steps := range [][]Step{ws.B, ws.Build, ws.Package, ws.Tests} {
-		for _, st := range steps {
-			reads = reads || readsTags(st.Cmd)
-		}
+		reads = reads || slices.ContainsFunc(steps, func(st Step) bool { return readsTags(st.Cmd) })
 	}
 	files, _ := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
 	for _, f := range files {
@@ -96,6 +92,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		}
 	}
 	ids := map[string][][2]string{} // asked of git once for each set of reads
+	verdictTree := sync.OnceValue(func() string { tree, _ := treeOf(repo, sha); return tree })
 	for _, class := range classes {
 		if class == "test" {
 			extra.Builds = digestOf(builds)
@@ -117,7 +114,10 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
 			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
-			passed := cacheGet(k)
+			passed := cacheGet(k, func(record M) bool {
+				from := str(record, "first_commit") // GATE_COMMIT is visible even to helpers; retain only the selected revision or its uncommitted tree verdict.
+				return class != "test" || from != "" && (from == sha || from == verdictTree())
+			})
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
 			hit := passed && (setupOK || !runner) // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
 			if class != "test" && runner {        // tests reuse their verdict after compiler capacity is released
@@ -258,7 +258,7 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 					return nil, fmt.Errorf("input %s of %s is declared by more than one of its steps", in.Output, in.Workspace)
 				}
 				ref.Key = step.Key
-				if cacheGet(step.Key) && outputsStored(step.Key, step.Outputs) { // passed, and stored intact
+				if step.Hit { // the producer plan verified the verdict and the stored files
 					sum := str(readJSON(sumsFile(step.Key)), in.Output)
 					if sum == "" || strings.HasPrefix(sum, "link to ") { // a folder's sums are its files'; a link has none
 						return nil, fmt.Errorf("input %s of %s is a folder or a link: an input is one file", in.Output, in.Workspace)
@@ -291,13 +291,8 @@ func stored(step planStep) M {
 
 // Check all declared paths and the complete stored file digest map before allowing reuse.
 func outputsStored(k string, outputs []string) bool {
-	if len(outputs) == 0 {
+	if len(outputs) == 0 || slices.ContainsFunc(outputs, func(rel string) bool { return !exists(p("artifacts", k, rel)) }) {
 		return false
-	}
-	for _, rel := range outputs {
-		if !exists(p("artifacts", k, rel)) {
-			return false
-		}
 	}
 	want := readJSON(sumsFile(k))
 	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k))) && used(p("artifacts", k), sumsFile(k))

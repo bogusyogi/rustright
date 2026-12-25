@@ -60,13 +60,9 @@ func beginRun(a *parsed) (*stageRun, error) {
 }
 
 func openRun(a *parsed) (*stageRun, error) {
-	repo, err := repoFromArgs(a.pos)
+	repo, sha, err := requestedCommit(a)
 	if err != nil {
-		return nil, refusal{fmt.Sprintf("not a git repository: %v", err)}
-	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
-	if err != nil {
-		return nil, refusal{fmt.Sprintf("no such commit: %v", err)}
+		return nil, err
 	}
 	run := &stageRun{repo: repo, sha: sha}
 	if run.tree, err = treeOf(repo, sha); err != nil {

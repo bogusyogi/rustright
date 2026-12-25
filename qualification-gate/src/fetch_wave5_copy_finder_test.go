@@ -15,7 +15,7 @@ func TestFetchDeadlineBoundsCopyOfCommittedNodeInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyDir := t.TempDir()
-	if err := pnpmLockCopy(repo, sha, ".", copyDir); err != nil || readText(filepath.Join(copyDir, "pnpm-lock.yaml")) != "lockfileVersion: '9.0'\n" {
+	if err := pnpmLockCopy(repo, sha, ".", copyDir, now()+30); err != nil || readText(filepath.Join(copyDir, "pnpm-lock.yaml")) != "lockfileVersion: '9.0'\n" {
 		t.Fatalf("control must copy real committed bytes: %v", err)
 	}
 	fake, err := os.Executable()

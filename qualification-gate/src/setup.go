@@ -83,16 +83,15 @@ func markValid(mark M, key, cwd string, outputs []string) bool {
 	if mark == nil || str(mark, "key") != key {
 		return false
 	}
+	field := "outputs"
 	if len(outputs) == 0 {
 		// A step that declares no outputs is held to what it made (G10, 11 December): with nothing declared, the
 		// mark alone was taken as proof, and a made file removed or changed since was not seen.
-		made, _ := stringList(mark["produced"])
-		now := setupOutputs(cwd, made)
-		return len(made) > 0 && len(now) == len(made) && // a step that made nothing new in this folder shows nothing to check
-			reflect.DeepEqual(map[string]any(now), mark["made"])
+		outputs, _ = stringList(mark["produced"])
+		field = "made"
 	}
 	now := setupOutputs(cwd, outputs)
-	return len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark["outputs"])
+	return len(outputs) > 0 && len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark[field])
 }
 
 // setupKeys is one key per setup step. They go into the keys of the steps that run in the copy, so a changed setup reruns what depends on it.

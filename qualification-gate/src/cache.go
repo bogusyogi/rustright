@@ -43,9 +43,9 @@ func cachePath(k string) string { return p("cache", k[:2], k+".json") }
 
 func stepIdent(rkey, wsID, step string) string { return rkey + "/" + wsID + "/" + step }
 
-func cacheGet(k string) bool {
+func cacheGet(k string, accepts ...func(M) bool) bool {
 	record := readJSON(cachePath(k))
-	return str(record, "key") == k && str(record, "status") == "pass"
+	return str(record, "key") == k && str(record, "status") == "pass" && (len(accepts) == 0 || accepts[0](record))
 }
 
 // cachePut records that a step passed for this key: the next run of the same inputs is not run again.

@@ -88,7 +88,7 @@ func workflowBlock(text, indent, name string) string {
 }
 
 // ciPolicy enforces manual dispatch and a one-hour maximum for native jobs (L182, L191, L198).
-func ciPolicy(text string) string {
+func ciPolicy(text string, called func(string) (string, bool), seen map[string]bool) string {
 	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?[ \t]*:`)
 	for _, m := range key.FindAllStringSubmatch(workflowBlock(text, "", "on"), -1) {
 		if m[1] != "workflow_dispatch" && m[1] != "workflow_call" {
@@ -103,7 +103,7 @@ func ciPolicy(text string) string {
 		return "jobs must be a block mapping with two-space job keys and four-space job properties"
 	}
 	limit := regexp.MustCompile(`(?m)^    (?:timeout-minutes|"timeout-minutes"|'timeout-minutes')[ \t]*:[ \t]*([^\r\n]*)`)
-	call := regexp.MustCompile(`(?m)^    uses:[ \t]+(?:\./|[\w.-]+/[\w.-]+/)\.github/workflows/[\w.-]+\.ya?ml(?:@[\w./-]+)?(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
+	call := regexp.MustCompile(`(?m)^    uses:[ \t]+(?:\./(\.github/workflows/[\w.-]+\.ya?ml)|[\w.-]+/[\w.-]+/\.github/workflows/[\w.-]+\.ya?ml@[\w./-]+)(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
 	const minutes = `(?:[1-9]|[1-5][0-9]|60)`
 	// The fixed RightKit gate-start conditional also proves both possible values.
 	valid := regexp.MustCompile(`^(?:` + minutes + `|\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && ` + minutes + ` \|\| ` + minutes + ` \}\})(?:[ \t]+(?:#.*)?)?$`)
@@ -111,7 +111,25 @@ func ciPolicy(text string) string {
 	for n, m := range at[:len(at)-1] {
 		body := jobs[m[1]:at[n+1][0]]
 		limits := limit.FindAllStringSubmatch(body, 2)
-		if len(limits) == 1 && valid.MatchString(limits[0][1]) || len(limits) == 0 && len(call.FindAllStringIndex(body, 2)) == 1 {
+		if len(limits) == 1 && valid.MatchString(limits[0][1]) {
+			continue
+		}
+		if calls := call.FindAllStringSubmatch(body, 2); len(limits) == 0 && len(calls) == 1 {
+			if target := calls[0][1]; target != "" {
+				if done, exists := seen[target]; exists && !done {
+					return "reusable workflow cycle at " + target
+				} else if !exists {
+					child, ok := called(target)
+					if !ok || len(seen) == 64 {
+						return either(ok, "too many reusable workflows at "+target, target+" is not in this commit")
+					}
+					seen[target] = false // Visiting; true means fully verified.
+					if why := ciPolicy(child, called, seen); why != "" {
+						return target + ": " + why
+					}
+					seen[target] = true
+				}
+			}
 			continue
 		}
 		return "the job " + strings.TrimSpace(jobs[m[0]:m[1]]) + " needs one provable timeout-minutes from 1 through 60"
@@ -141,7 +159,8 @@ func ciStartable(repo, sha string) string {
 	}
 	var bad []string
 	inputType := regexp.MustCompile(`(?m)^ {8,}(?:type|"type"|'type')[ \t]*:[ \t]*(?:(string|"string"|'string')(?:[ \t]+(?:#[^\r\n]*)?)?|[^\r\n]*)\r?$`)
-	for _, input := range []string{"expected_sha", "expected_tree", "request_id"} {
+	used := []string{"expected_sha", "expected_tree", "request_id"}
+	for _, input := range used {
 		block := workflowBlock(text, "      ", input)
 		if types := inputType.FindAllStringSubmatch(block, 2); block == "" || len(types) > 1 || len(types) == 1 && types[0][1] == "" {
 			bad = append(bad, input)
@@ -150,7 +169,15 @@ func ciStartable(repo, sha string) string {
 	if len(bad) > 0 {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it needs string inputs %s", wf, strings.Join(bad, ", "))
 	}
-	if why := ciPolicy(original); why != "" {
+	extra := regexp.MustCompile(`(?m)^      ["']?([\w-]+)["']?[ \t]*:`)
+	required := regexp.MustCompile(`(?mi)^        (?:required|"required"|'required')[ \t]*:[ \t]*true(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
+	defaulted := regexp.MustCompile(`(?m)^        (?:default|"default"|'default')[ \t]*:[ \t]*[^ \t#\r\n]`)
+	for _, m := range extra.FindAllStringSubmatch(text, -1) {
+		if block := workflowBlock(text, "      ", m[1]); !slices.Contains(used, m[1]) && (block == "" || required.MatchString(block) && !defaulted.MatchString(block)) {
+			return fmt.Sprintf("the CI workflow %s has an input %s that the gate cannot supply", wf, m[1])
+		}
+	}
+	if why := ciPolicy(original, func(path string) (string, bool) { return readCommitFile(repo, sha, path) }, map[string]bool{}); why != "" {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
 	}
 	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {

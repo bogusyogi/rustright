@@ -22,17 +22,14 @@ var gitOwn = map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_
 	"GIT_PREFIX": true}
 
 func gitEnv(extra map[string]string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		if !gitOwn[strings.ToUpper(name)] {
-			env = append(env, kv)
-		}
-	}
+		return gitOwn[strings.ToUpper(name)]
+	})
 	for k, v := range extra {
 		env = append(env, k+"="+v)
 	}
-	return env
+	return either(len(env) == 0, nil, env)
 }
 
 // fixedAnswers holds, for this process, what git answered to questions whose answer cannot change: where a repository keeps its git files, and what a commit named by its

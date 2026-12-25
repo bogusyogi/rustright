@@ -403,10 +403,8 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			}
 		}
 		switch a.ws.Kind {
-		case "go":
-			err = f.goWorkspace(&a.ws, over)
-		case "node":
-			err = f.nodeWorkspace(&a.ws, over)
+		case "go", "node":
+			err = f.scriptWorkspace(&a.ws, over)
 		default:
 			a.ws.Kind = ""
 			var fmtReads, lockReads []string
@@ -508,41 +506,35 @@ func (f *finder) topLevel(dir string, skip func(name string) bool) []string {
 	return sortedKeys(seen)
 }
 
-func (f *finder) goWorkspace(ws *outWS, over *wsConf) error {
-	if over.toolchain != "" {
-		ws.Toolchain = over.toolchain
-	}
-	if !regexp.MustCompile(`^go1\.\d+\.\d+$`).MatchString(ws.Toolchain) {
-		return fmt.Errorf("a Go workspace pins its toolchain exactly: 'toolchain = \"go1.X.Y\"'")
+func (f *finder) scriptWorkspace(ws *outWS, over *wsConf) error {
+	isGo := ws.Kind == "go"
+	var defaults []any
+	if isGo {
+		if over.toolchain != "" {
+			ws.Toolchain = over.toolchain
+		}
+		if !regexp.MustCompile(`^go1\.\d+\.\d+$`).MatchString(ws.Toolchain) {
+			return fmt.Errorf("a Go workspace pins its toolchain exactly: 'toolchain = \"go1.X.Y\"'")
+		}
+		defaults = []any{"go vet ./...", "go test -count=1 -timeout=55m ./..."}
 	}
 	var reads []string
 	if ws.Dir != "." {
 		reads = []string{ws.Dir}
-	} else {
+	} else if isGo {
 		reads = f.topLevel(".", func(n string) bool {
 			return strings.HasPrefix(n, ".") || n == "docs" || n == "target" || n == "node_modules" || strings.HasSuffix(n, ".md")
 		})
 	}
-	reads = collapse(append(reads, over.extraReads...))
-	if len(reads) == 0 {
-		return fmt.Errorf("it names nothing to read")
-	}
-	ws.Reads = reads
-	ws.Setup, ws.B, ws.Package = stage(over, "setup", nil), stage(over, "b", nil), stage(over, "package", nil)
-	ws.Build = stage(over, "build", nil)
-	ws.Tests = stage(over, "tests", []any{"go vet ./...", "go test -count=1 -timeout=55m ./..."})
-	return nil
-}
-
-func (f *finder) nodeWorkspace(ws *outWS, over *wsConf) error {
-	reads := over.extraReads
-	if ws.Dir != "." {
-		reads = append(reads, ws.Dir)
+	if isGo {
+		reads = append(reads, over.extraReads...)
+	} else {
+		reads = append(over.extraReads, reads...)
 	}
 	if ws.Reads = collapse(reads); len(ws.Reads) == 0 {
-		return fmt.Errorf("a Node workspace at the repository's root names its 'extra_reads'")
+		return fmt.Errorf("%s", either(isGo, "it names nothing to read", "a Node workspace at the repository's root names its 'extra_reads'"))
 	}
 	ws.Setup, ws.B, ws.Build = stage(over, "setup", nil), stage(over, "b", nil), stage(over, "build", nil)
-	ws.Package, ws.Tests = stage(over, "package", nil), stage(over, "tests", nil)
+	ws.Package, ws.Tests = stage(over, "package", nil), stage(over, "tests", defaults)
 	return nil
 }

@@ -35,13 +35,10 @@ func watchStopSignals() {
 }
 
 func stringsOf(v any) []string {
-	out, _ := v.([]string) // as it is before it has been through a file
-	for _, item := range listOf(v) {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
+	if out, ok := v.([]string); ok { // as it is before it has been through a file
+		return out
 	}
-	return out
+	return strs(v)
 }
 
 // routes are the verbs that can be detached, each the function that runs it here.
@@ -85,13 +82,9 @@ func runState(code int) string {
 // detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own, --detach included.
 func detachRun(route string, a *parsed, args []string) int {
 	ensureHome()
-	repo, err := repoFromArgs(a.pos)
+	repo, sha, err := requestedCommit(a)
 	if err != nil {
-		return refused(a, refusal{fmt.Sprintf("not a git repository: %v", err)})
-	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
-	if err != nil {
-		return refused(a, refusal{fmt.Sprintf("no such commit: %v", err)})
+		return refused(a, err)
 	}
 	self, err := os.Executable()
 	if err != nil {

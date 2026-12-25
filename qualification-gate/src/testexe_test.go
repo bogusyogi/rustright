@@ -50,7 +50,7 @@ func TestTestExeASelectionIsWhatTheBuildAndTheTestsShare(t *testing.T) {
 	if !reflect.DeepEqual(tests.tail, []string{"--nocapture", "x"}) || !tests.fail {
 		t.Fatalf("the arguments for the tests: %v, no-fail-fast %v", tests.tail, tests.fail)
 	}
-	lib, bin, it, bench := testExe{Name: "a", Kind: "lib"}, testExe{Name: "a", Kind: "bin"}, testExe{Name: "it", Kind: "test", Test: new(true)}, testExe{Name: "b", Kind: "bench"}
+	lib, bin, it, bench := testExe{Name: "a", Kind: "lib", Test: new(true)}, testExe{Name: "a", Kind: "bin", Test: new(true)}, testExe{Name: "it", Kind: "test", Test: new(true)}, testExe{Name: "b", Kind: "bench", Test: new(false)}
 	all, _ := parseCargoTest("cargo test --release")
 	one, _ := parseCargoTest("cargo test --release --test it")
 	yes, no := testExe{Name: "b", Kind: "bench", Test: new(true)}, testExe{Name: "e", Kind: "example", Test: new(false)}

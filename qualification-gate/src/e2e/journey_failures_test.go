@@ -23,7 +23,7 @@ import (
 // Gate names are static references, not execution proof; release, rules and Legion
 // references are external and unbound by this test.
 func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
-	for _, problem := range failureListProblems(readFailureList(t), readRequiredFailureBindings(t), gateTestNames(t)) {
+	for _, problem := range documentedFailureListProblems(t, readFailureList(t), readRequiredFailureBindings(t), gateTestNames(t)) {
 		t.Error(problem)
 	}
 }

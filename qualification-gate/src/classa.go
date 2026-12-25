@@ -237,6 +237,9 @@ type outcome struct {
 
 // runCheck runs one check in its folder of the checkout. deadline is the request's (G16): a check is never given more time than is left of it.
 func runCheck(repo string, item *planItem, logDir string, env Env, deadline float64) outcome {
+	if now() >= deadline {
+		return outcome{124, 0, true, ""}
+	}
 	check := item.check
 	logPath := filepath.Join(logDir, check.ID+".log")
 	remove(logPath)
@@ -244,11 +247,14 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	if !isDir(cwd) {
 		return outcome{127, 0, false, logPath}
 	}
-	limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
 	if check.Named {
 		env = env.with("GATE_WORKSPACES", item.names)
 	}
-	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, min(limit, max(deadline-now(), 0.001)))
+	limit := min(float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS)), deadline-now())
+	if limit <= 0 {
+		return outcome{124, 0, true, ""}
+	}
+	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, limit)
 	return outcome{code, seconds, timedOut, logPath}
 }
 
@@ -334,13 +340,16 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				defer wg.Done()
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				if item.check.Standard {
+				switch {
+				case now() >= deadline:
+					outcomes[i] = outcome{124, 0, true, ""}
+				case item.check.Standard:
 					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"), item.noCargo)
-					return
+				default:
+					began[i] = time.Now()
+					outcomes[i] = runCheck(repo, item, logDir, env, deadline)
+					ended[i] = time.Now()
 				}
-				began[i] = time.Now()
-				outcomes[i] = runCheck(repo, item, logDir, env, deadline)
-				ended[i] = time.Now()
 			}(i, item)
 		}
 		wg.Wait()
@@ -375,14 +384,14 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		}
 		for i, item := range todo {
 			check, got := item.check, outcomes[i]
-			ran++
+			ran += either(got.logPath != "", 1, 0)
 			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
 			passed := got.code == 0 && edited[check.ID] == nil
 			entry["status"] = either(passed, "pass", "fail")
 			if passed {
 				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
 			}
-			if files := edited[check.ID]; files != nil {
+			if files := edited[check.ID]; files != nil && got.logPath != "" {
 				note := "files changed while the checks of this request ran: " + someOf(files) + "\n" +
 					either(len(suspects) > 0, "Running at that moment: "+strings.Join(suspects, ", ")+".\n", "") +
 					"A check must leave the folder as the commit has it. No pass was stored for a check that ran then or later."
@@ -394,7 +403,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 			} else if got.code != 0 {
 				entry["exit"] = got.code
 				entry["timed_out"] = got.timedOut
-				entry["tail"] = logTail(got.logPath)
+				entry["tail"] = either(got.logPath == "", "the request deadline expired before the check could start", logTail(got.logPath))
 				if got.timedOut {
 					entry["reason"] = "timed-out"
 				} else if toolMissing(got.code, str(entry, "tail")) {
@@ -404,23 +413,14 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 			results[check.ID] = entry
 		}
 	}
-	ordered := make([]M, 0, len(planned))
+	ordered, byStatus := make([]M, 0, len(planned)), map[string]int{}
 	for _, item := range planned {
-		ordered = append(ordered, results[item.check.ID])
-	}
-	cached, failed, skipped := 0, 0, 0
-	for _, row := range ordered {
-		switch row["status"] {
-		case "cached":
-			cached++
-		case "fail":
-			failed++
-		case "not-run":
-			skipped++
-		}
+		row := results[item.check.ID]
+		ordered = append(ordered, row)
+		byStatus[str(row, "status")]++
 	}
 	elapsed := round3(time.Since(started).Seconds())
-	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
+	return M{"status": either(!setupOK || byStatus["fail"] > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
 		"seconds": elapsed,
-		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed, "skipped": skipped}}, nil
+		"counts":  M{"total": len(ordered), "cached": byStatus["cached"], "ran": ran, "failed": byStatus["fail"], "skipped": byStatus["not-run"]}}, nil
 }

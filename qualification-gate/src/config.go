@@ -166,10 +166,8 @@ type CI struct {
 }
 
 func (c *Config) workspace(id string) *Workspace {
-	for i := range c.Workspaces {
-		if c.Workspaces[i].ID == id {
-			return &c.Workspaces[i]
-		}
+	if i := slices.IndexFunc(c.Workspaces, func(ws Workspace) bool { return ws.ID == id }); i >= 0 {
+		return &c.Workspaces[i]
 	}
 	return nil
 }
@@ -581,12 +579,8 @@ func (c *Config) stageOneContext(dir, kind string) Context { return c.contextFor
 // Check setup has only the capabilities its declared checks need. The presence of an unrelated Rust
 // workspace is not a request to install that workspace's compiler during preflight.
 func (c *Config) checkSetupContext() Context {
-	for _, check := range c.Checks {
-		if !check.Standard && check.Kind != "node" && check.Kind != "go" {
-			return c.stageOneContext(".", "")
-		}
-	}
-	return c.stageOneContext(".", "node")
+	rust := slices.ContainsFunc(c.Checks, func(check Check) bool { return !check.Standard && check.Kind != "node" && check.Kind != "go" })
+	return c.stageOneContext(".", either(rust, "", "node"))
 }
 
 func (c *Config) contextFor(dir, kind string, tools bool) Context {
@@ -830,12 +824,10 @@ func installPinned(where string, env []string, deadline float64) error {
 	if installed() {
 		return nil
 	}
-	var allowed []string
-	for _, kv := range env {
-		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") && !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_HOME=") {
-			allowed = append(allowed, kv)
-		}
-	}
+	allowed := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		upper := strings.ToUpper(kv)
+		return strings.HasPrefix(upper, "RUSTUP_AUTO_INSTALL=") || strings.HasPrefix(upper, "RUSTUP_HOME=")
+	})
 	allowed = append(allowed, "RUSTUP_HOME="+root)
 	cmd := exec.Command("rustc", "-vV")
 	cmd.Dir, cmd.Env = where, allowed

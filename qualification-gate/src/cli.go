@@ -569,17 +569,22 @@ func repoFromArgs(pos []string) (string, error) {
 	return toplevel(abs)
 }
 
+func requestedCommit(a *parsed) (repo, sha string, err error) {
+	if repo, err = repoFromArgs(a.pos); err != nil {
+		return "", "", refusal{fmt.Sprintf("not a git repository: %v", err)}
+	}
+	if sha, err = filesAsked(repo, a.one("commit", "")); err != nil {
+		return "", "", refusal{fmt.Sprintf("no such commit: %v", err)}
+	}
+	return repo, sha, nil
+}
+
 // inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for the same commit. It reads the commit only: no service
 // and no gate home. The standard check, which the gate runs in-process, is listed with an empty cmd.
 func inspectSteps(a *parsed) int {
-	repo, err := repoFromArgs(a.pos)
+	repo, sha, err := requestedCommit(a)
 	if err != nil {
-		eprint(fmt.Sprintf("not a git repository: %v", err))
-		return exitUsage
-	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
-	if err != nil {
-		eprint(fmt.Sprintf("no such commit: %v", err))
+		eprint(err.Error())
 		return exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)

@@ -22,7 +22,12 @@ func TestCIPolicyNativeTimeoutBounds(t *testing.T) {
 		{"reusable local caller", "jobs:\n  caller:\n    uses: ./.github/workflows/build.yml\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if reason := ciPolicy(tc.jobs); (reason == "") != tc.pass {
+			if reason := ciPolicy(tc.jobs, func(path string) (string, bool) {
+				if path != ".github/workflows/build.yml" {
+					t.Fatalf("unexpected reusable workflow %q", path)
+				}
+				return "jobs:\n  native:\n    timeout-minutes: 60\n", true
+			}, map[string]bool{}); (reason == "") != tc.pass {
 				t.Fatalf("ciPolicy pass = %v, want %v; reason %q", reason == "", tc.pass, reason)
 			}
 		})
