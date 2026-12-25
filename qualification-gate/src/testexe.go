@@ -278,6 +278,9 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			said := strings.Join(lastN(splitLines(f[1]), max(0, 28/len(failed)-1)), "\n")
 			appendLine(logPath, strings.TrimSpace(f[0]+"\n"+said[max(0, len(said)-max(0, 7500/len(failed)-300)):]))
 		}
+		if len(failed) > 0 {
+			appendLine(logPath, fmt.Sprintf("gate: %d of %d test programs failed. A screen shows the last lines only. The log names every one: %s", len(failed), len(run), logPath))
+		}
 	}()
 	appendLine(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build; the doctests ran in the build stage", cmd, len(run)))
 	for _, e := range run {
@@ -289,19 +292,21 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
 		exeEnv := env.with(c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
-		exeEnv = withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir)
-		exeEnv = withPath(exeEnv, "PATH", noCargoDir())
+		exeEnv = withPath(withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir), "PATH", noCargoDir())
 		left := timeoutS - time.Since(started).Seconds()
-		from := len(readText(logPath) + "$ " + strings.Join(args, " ") + "\n")
+		from := int64(len("$ " + strings.Join(args, " ") + "\n")) // what this program says begins after that line
+		if info, err := os.Stat(logPath); err == nil {
+			from += info.Size()
+		}
 		c2, _, out := runLogged(strings.Join(args, " "), false, dir, exeEnv, logPath, left, args...)
 		if c2 != 0 {
 			said := logPart(logPath, from, 28, 7200)
 			how := fmt.Sprintf(either(runtime.GOOS == "windows", "exit status 0x%08X", "exit status %d"), uint32(c2))
-			if signal, killed := strings.CutPrefix(strings.Join(lastN(splitLines(said), 1), ""), "gate: the program did not end by itself: "); killed {
-				how = signal
-			} else if out {
+			if out {
 				how = either(stopping.Load(), "stopped with the gate", fmt.Sprintf("timed out after %.0f s", max(0, left)))
 			}
+			_, signal, killed := strings.Cut(strings.Join(lastN(splitLines(said), 1), ""), "gate: the program did not end by itself: ")
+			how = either(killed, signal, how)
 			failed = append(failed, [2]string{"gate: FAILED " + e.Exe + ": " + how, said})
 			code = either(out, 124, 101)
 			if out || !c.fail {

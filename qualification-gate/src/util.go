@@ -230,11 +230,17 @@ func splitLines(text string) []string {
 func logTail(path string) string { return logPart(path, 0, 30, 8000) }
 
 // logPart is the last lines of a log from a byte of it on, at most so many and so long.
-func logPart(path string, from, lines, most int) string {
-	text := readText(path)
-	text = text[min(from, len(text)):]
+func logPart(path string, from int64, lines, most int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	end, _ := f.Seek(0, io.SeekEnd)
+	text := make([]byte, max(0, min(end-from, 64000)))
+	n, _ := f.ReadAt(text, end-int64(len(text)))
 	var kept []string
-	for _, line := range splitLines(strings.ToValidUTF8(text[max(0, len(text)-64000):], "�")) {
+	for _, line := range splitLines(strings.ToValidUTF8(string(text[:n]), "�")) {
 		if !bookkeeping(line) {
 			kept = append(kept, line)
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -267,9 +268,52 @@ func TestAFailedStepNamesEachProgram(t *testing.T) {
 		_, _, tail, _ = step("--no-fail-fast ", 60, "killed", "passes")
 		has("a program that was killed", tail, named("killed", "signal: killed"))
 	}
-	many := slices.Repeat([]string{"fails"}, 27)
-	_, _, tail, _ = step("--no-fail-fast ", 60, append(many, "passes")...)
-	if n := strings.Count(tail, "gate: FAILED "); n != 27 {
-		t.Errorf("27 failed and the report names %d:\n%s", n, tail)
+	for _, n := range []int{27, 45} { // the screen is bounded, the log is not
+		_, _, tail, log = step("--no-fail-fast ", 60, append(slices.Repeat([]string{"fails"}, n), "passes")...)
+		if saved, shown := strings.Count(log, "gate: FAILED "), strings.Count(tail, "gate: FAILED "); saved != n || shown < min(n, 27) {
+			t.Errorf("%d failed, the log names %d and the screen %d:\n%s", n, saved, shown, tail)
+		}
+		has("the end of a step with many failures", tail, fmt.Sprintf("gate: %d of %d test programs failed", n, n+1), "The log names every one")
+	}
+}
+
+// The log was read whole before each program, the ones that pass too (floof's review of 25 December 2026). What is read must not grow with it.
+func TestALongLogIsNotReadWhole(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	logPath := filepath.Join(target, "log")
+	const long = 32 << 20
+	if err := os.WriteFile(logPath, bytes.Repeat([]byte("test one of many ... ok, and it says a lot about it\n"), long/52), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	took := func(pkgs ...string) (code int, bytes uint64) {
+		var set testSet
+		for _, pkg := range pkgs {
+			set.Exes = append(set.Exes, testExe{Name: pkg, Kind: "test", Exe: self, Pkg: pkg})
+		}
+		if err := writeJSON(testExesFile(target), map[string]testSet{"--release": set}); err != nil {
+			t.Fatal(err)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		code, _, _, _ = runTestExes("cargo test --release --no-fail-fast --tests -- -test.run=TestAProgramOfAStep", target, target, Env{}, logPath, 60)
+		runtime.ReadMemStats(&after)
+		return code, after.TotalAlloc - before.TotalAlloc
+	}
+	if code, used := took("passes", "passes", "passes", "passes"); code != 0 || used > long/8 {
+		t.Errorf("four programs that pass: exit %d, %d bytes were used beside a log of %d", code, used, long)
+	}
+	if code, used := took("passes", "fails", "passes"); code != 101 || used > long/8 {
+		t.Errorf("one that fails: exit %d, %d bytes were used beside a log of %d", code, used, long)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	tail := logTail(logPath)
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; used > long/8 || !strings.Contains(tail, "the shop is shut") {
+		t.Errorf("the end of the log: %d bytes were used\n%s", used, tail)
 	}
 }
