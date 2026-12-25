@@ -22,7 +22,7 @@ func TestStageThreeCannotPassWithOnlyNoRun(t *testing.T) {
 		plan(test)
 		j.commit("prepare a passing compile and a failing test")
 		bad := j.ask(1, "build", "--workspace", "app")
-		if at(bad, "build", "workspaces", "app", "status") != "pass" || at(bad, "test", "outcomes", 0, "status") != "fail" {
+		if at(bad, "build", "workspaces", "app", "steps", 0, "status") != "pass" || at(bad, "test", "outcomes", 0, "status") != "fail" {
 			t.Fatalf("control did not compile successfully and then report a failing test: %v", bad)
 		}
 		plan(compiled)
