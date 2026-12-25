@@ -431,8 +431,8 @@ func relToFolder(cwd, file string) string {
 		bases = append(bases, strings.ReplaceAll(real, `\`, "/"))
 	}
 	for _, base := range bases {
-		if r, err := path.Rel(base, file); err == nil && !strings.HasPrefix(r, "../") && r != ".." {
-			return r
+		if at := len(strings.TrimSuffix(base, "/")) + 1; len(file) > at && strings.EqualFold(file[:at], strings.TrimSuffix(base, "/")+"/") {
+			return file[at:]
 		}
 	}
 	return "../" + file
