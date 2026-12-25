@@ -88,32 +88,51 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	return forEach(selected, reply, func(ws *Workspace) (M, int) { return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline) })
+	return forEach(repo, sha, selected, reply, func(ws *Workspace) (M, int) { return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline) })
 }
 
-// forEach fetches or locks for one workspace after another, until the time is over.
-func forEach(selected []*Workspace, reply M, do func(*Workspace) (M, int)) (M, int) {
-	results, code := []M{}, exitOK
-	once := map[string]string{} // the crates of one Cargo workspace share its Cargo.lock: it is fetched or locked once
+// forEach fetches or locks for one workspace after another, until the time is over. Each has a row, and those that read one lock file share its first pass.
+func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspace) (M, int)) (M, int) {
+	results, code, over := []M{}, exitOK, false
+	passed, failed := map[string]string{}, map[string]int{} // by lock file: who brought it, and how often that failed
 	for _, ws := range selected {
-		if row, dup := sameLock(once, ws); dup {
-			results = append(results, row)
-			continue
-		}
-		row, exitCode := do(ws)
-		results = append(results, row)
-		if exitCode == exitTimeout {
-			if code == exitOK {
+		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws)
+		switch {
+		case over:
+			row["status"], row["tail"] = "not-run", "the time was over before its turn"
+		case passed[lock] != "":
+			row["status"], row["reason"] = "skipped", "same "+lock+" as "+passed[lock]
+		case failed[lock] > 1: // tried again once, for a fault that passes; not once for each of 300 crates
+			row["status"], row["tail"] = "fail", lock+" failed twice"
+		default:
+			var end int
+			row, end = do(ws)
+			over = end == exitTimeout
+			if over && code == exitOK {
 				reply["status"], code = "timeout", exitTimeout
+			} else if end != exitOK && !over {
+				reply["status"], code = "fail", exitFailed
 			}
-			break
+			if lock != "" && row["status"] == "pass" {
+				passed[lock] = ws.ID
+			} else if lock != "" && end == exitFailed {
+				failed[lock]++
+			}
 		}
-		if exitCode != exitOK {
-			reply["status"], code = "fail", exitFailed
-		}
+		results = append(results, row)
 	}
 	reply["workspaces"] = results
 	return reply, code
+}
+
+// lockOf is the committed lock file a workspace's packages come from, "" for one that shares none. The settings a fetch reads lie beside it, and
+// the environment is one for the whole request, so the same file means the same fetch.
+func lockOf(repo, sha string, ws *Workspace) string {
+	at := ""
+	if ws.Kind == "node" {
+		at = pnpmLockAbove(repo, sha, ws.Dir)
+	}
+	return either(ws.Kind == "" || ws.Kind == "cargo", path.Join(ws.Dir, "Cargo.lock"), either(at != "", path.Join(at, "pnpm-lock.yaml"), ""))
 }
 
 // endRow gives a row the status of its command, with the end of the log when that is no pass.
@@ -165,18 +184,6 @@ func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, err
 		}
 	}
 	return out, nil
-}
-
-// sameLock answers for a Cargo workspace whose folder, and so whose Cargo.lock, an earlier one in the request had.
-func sameLock(once map[string]string, ws *Workspace) (M, bool) {
-	if ws.Kind != "" && ws.Kind != "cargo" {
-		return nil, false
-	}
-	if first, ok := once[ws.Dir]; ok {
-		return M{"workspace": ws.ID, "kind": "cargo", "status": "skipped", "reason": "same Cargo.lock as " + first}, true
-	}
-	once[ws.Dir] = ws.ID
-	return nil, false
 }
 
 // pnpmLockAbove is the nearest folder of the commit, from dir up to the root, that holds a pnpm-lock.yaml; "" if none.
@@ -397,7 +404,7 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "lock",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	return forEach(selected, reply, func(ws *Workspace) (M, int) { return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline) })
+	return forEach(repo, sha, selected, reply, func(ws *Workspace) (M, int) { return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline) })
 }
 
 func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bool, deadline float64) (M, int) {
