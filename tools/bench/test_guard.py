@@ -1,4 +1,4 @@
-"""python3 -m unittest test_guard. Made-up repositories and ledgers only. GATE_LEDGER names a gate-ledger program to read made-up Gate logs with."""
+"""GATE_LEDGER=<a gate-ledger program> python3 -m unittest test_guard. Made-up repositories, ledgers and Gate logs only."""
 import contextlib, hashlib, io, json, os, sqlite3, subprocess, tempfile, time, unittest
 
 import guard
@@ -212,8 +212,8 @@ class Guard(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("Cargo was not asked", said)
 
-    @unittest.skipUnless(os.environ.get("GATE_LEDGER"), "GATE_LEDGER names no program")
     def test_real_ledgers_of_made_up_gate_logs(self):
+        self.assertTrue(os.environ.get("GATE_LEDGER"), "set GATE_LEDGER to a gate-ledger program: without it nothing shows that the guard reads real ledgers")
         def home(name, features):
             at = os.path.join(self.tmp, name)
             for n, crate in enumerate(("till", "stock")):
