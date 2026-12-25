@@ -32,8 +32,25 @@ func watchStopSignals() {
 		<-ch
 		stopping.Store(true)
 		<-ch
-		killRun(os.Getpid()) // a second request ends the tree at once, as the first does after its wait (P246, 26 December 2026)
+		noteCancel(detachedID, "a second signal") // the record names who ended it (P045, 26 December 2026)
+		killRun(os.Getpid())                      // a second request ends the tree at once, as the first does after its wait (P246, 26 December 2026)
 	}()
+}
+
+// recordGap is the point between a detached child's read of its record and its write of the pid: a test writes there, as another process would.
+var recordGap = func() {}
+
+// noteCancel records in the run's record as it is now that a stop was asked for, and by whom (P045, 26 December 2026).
+func noteCancel(id, by string) {
+	if id == "" {
+		return
+	}
+	cur := readJSON(detachFile(id))
+	if cur == nil {
+		return
+	}
+	cur["cancel_requested"], cur["cancelled_by"] = true, by
+	_ = writeJSON(detachFile(id), cur)
 }
 
 func stringsOf(v any) []string {
@@ -179,6 +196,10 @@ func runDetached(id string) (code int) {
 	}
 	defer lock.release()
 	stepsFile, detachedID, pinned = stepsOf(id), id, rec["pinned"] == true
+	recordGap()
+	if cur := readJSON(detachFile(id)); cur != nil { // narrowed, not closed (P045, 26 December 2026): a cancel written since the read is kept, but the re-read and the write are not under one lock
+		rec = cur
+	}
 	rec["pid"] = os.Getpid()
 	_ = writeJSON(detachFile(id), rec)
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
@@ -249,8 +270,7 @@ func cancelRun(id string) int {
 		fmt.Printf("run %s is not running (%s); nothing to cancel\n", id, str(rec, "state"))
 		return exitFailed
 	}
-	rec["cancel_requested"] = true
-	_ = writeJSON(detachFile(id), rec)
+	noteCancel(id, "the request's owner") // as it is now: the child may have written its pid since runStatus read the record (P045, 26 December 2026)
 	pid, _ := num(rec, "pid")
 	for end := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		pid, _ = num(readJSON(detachFile(id)), "pid")

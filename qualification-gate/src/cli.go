@@ -811,6 +811,13 @@ func cliMain(args []string) int {
 		fmt.Println(usage) // a verb's help is the usage; it never starts a stage
 		return exitOK
 	}
+	if why := accountProblem(); why != "" { // nothing is written to a folder the account does not have (P265, 26 December 2026)
+		eprint("gate: " + why)
+		return exitFailed
+	}
+	if line := accountNote(); line != "" { // a HOME elsewhere still runs: one line says where its passes and runs are kept
+		eprint(line)
+	}
 	switch args[0] {
 	case "preflight", "check":
 		return ended(cmdPreflight(rest))

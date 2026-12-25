@@ -45,18 +45,44 @@ func homeFile() string {
 
 // recordedHome is the home that file names, "" when it names none.
 func recordedHome() string {
+	if accountHome() == "" { // no account home: the file would be read from this folder (P048, 26 December 2026)
+		return ""
+	}
 	c := map[string]string{}
 	raw, _ := os.ReadFile(homeFile())
 	_ = json.Unmarshal(raw, &c)
 	return either(filepath.IsAbs(c["home"]), c["home"], "")
 }
 
+// home is the gate's folder. With no account home, a hosted runner keeps its temporary folder and anywhere else it is under os.DevNull,
+// which no run can write: the CLI refuses first, in accountProblem (P048, 26 December 2026).
 func home() string {
-	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), either(recordedHome() != "", recordedHome(), filepath.Join(either(accountHome() != "", accountHome(), os.TempDir()), ".simple-gate")))
+	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), either(recordedHome() != "", recordedHome(), filepath.Join(either(accountHome() != "", accountHome(), either(onGitHub(), os.TempDir(), os.DevNull)), ".simple-gate")))
 	if abs, err := filepath.Abs(path); err == nil {
 		return abs
 	}
 	return path
+}
+
+// accountProblem is why the gate cannot name a home, or "": the account has no home folder, GATE_HOME is unset and this is no hosted runner.
+// Only then the gate refuses; the shared folder comes from the account, so any other HOME still runs (P265, 26 December 2026).
+func accountProblem() string {
+	if onGitHub() || os.Getenv("GATE_HOME") != "" || accountHome() != "" {
+		return ""
+	}
+	return "the account has no home folder on record: set GATE_HOME to a folder on this machine and run again"
+}
+
+// accountNote is the one line that says where the gate keeps its stored passes and runs when HOME (USERPROFILE on Windows) is not the
+// account's home, or "". A set GATE_HOME and hosted runners say nothing (P265, 26 December 2026).
+func accountNote() string {
+	account := accountHome()
+	name := either(runtime.GOOS == "windows", "USERPROFILE", "HOME")
+	profile := os.Getenv(name)
+	if onGitHub() || os.Getenv("GATE_HOME") != "" || account == "" || filepath.Clean(profile) == filepath.Clean(account) {
+		return ""
+	}
+	return fmt.Sprintf("gate: %s is %s, the account's home is %s: stored passes and runs are kept in %s", name, profile, account, home())
 }
 
 func p(parts ...string) string {
@@ -270,7 +296,10 @@ func diskShort() string {
 	if v, err := strconv.ParseFloat(os.Getenv("GATE_DISK_FLOOR_MB"), 64); err == nil && v >= 0 {
 		floor = v
 	}
-	shared, _ := sharedRoot() // builds write to both, which may be on two disks
+	shared, err := sharedRoot() // builds write to both, which may be on two disks
+	if err != nil {             // the fixed disk is away: named, not passed over (P265, 26 December 2026)
+		return err.Error()
+	}
 	for _, place := range []string{home(), shared} {
 		if free, ok := diskFreeMB(place); ok && free < floor {
 			return fmt.Sprintf("%.0f MB free on the disk of %s, under the floor of %.0f MB: free space and run again", free, place, floor)
