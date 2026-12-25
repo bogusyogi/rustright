@@ -138,29 +138,29 @@ class Letter_C(unittest.TestCase):
     def test_a_name_that_matches_no_test_is_red(self):
         package_only = events({"Action": "pass", "Package": "x"})
         items, _ = q.read_events(package_only)
-        self.assertTrue(q.verdict(items, 0, "TestNope", "linux"))
+        self.assertTrue(q.verdict(items, 0, ["TestNope"], "linux"))
         passing, _ = q.read_events(events({"Action": "run", "Test": "TestP045"},
                                           {"Action": "pass", "Test": "TestP045"}))
-        self.assertEqual([], q.verdict(passing, 0, "TestP045", "linux"))
+        self.assertEqual([], q.verdict(passing, 0, ["TestP045"], "linux"))
         skipped, _ = q.read_events(events({"Action": "skip", "Test": "TestP045"}))
-        self.assertTrue(q.verdict(skipped, 0, "TestP045", "linux"))
+        self.assertTrue(q.verdict(skipped, 0, ["TestP045"], "linux"))
 
     def test_zero_tests_is_red_for_every_part(self):
         items, _ = q.read_events(events({"Action": "pass", "Package": "x"}))
-        self.assertTrue(q.verdict(items, 0, None, "linux"))
-        self.assertTrue(q.verdict([], 0, None, "linux"))
-        self.assertEqual([], q.verdict(q.read_events(events({"Action": "pass", "Test": "TestA"}))[0], 0, None, "linux"))
+        self.assertTrue(q.verdict(items, 0, [], "linux"))
+        self.assertTrue(q.verdict([], 0, [], "linux"))
+        self.assertEqual([], q.verdict(q.read_events(events({"Action": "pass", "Test": "TestA"}))[0], 0, [], "linux"))
 
     def test_a_failure_or_a_non_zero_exit_is_red(self):
         failing, _ = q.read_events(events({"Action": "pass", "Test": "TestA"}, {"Action": "fail", "Test": "TestA"}))
-        self.assertTrue(q.verdict(failing, 0, None, "linux"))
+        self.assertTrue(q.verdict(failing, 0, [], "linux"))
         passing, _ = q.read_events(events({"Action": "pass", "Test": "TestA"}))
-        self.assertTrue(q.verdict(passing, 1, None, "linux"))
+        self.assertTrue(q.verdict(passing, 1, [], "linux"))
         garbled, problems = q.read_events("not json")
         self.assertTrue(problems and garbled == [])
 
     def test_the_run_pattern_is_anchored_and_names_the_test(self):
-        self.assertEqual((False, ["./e2e"], "^TestP045$", "TestP045"),
+        self.assertEqual((False, ["./e2e"], "^(TestP045)$", ["TestP045"]),
                          q.command({"systems": ["linux"], "part": "one", "piece": None, "test": "TestP045",
                                     "package": "./e2e"}, []))
         vet, packages, pattern, must = q.command({"systems": ["linux"], "part": "small", "piece": None,
@@ -255,16 +255,31 @@ class NamesAndLogs(unittest.TestCase):
     def test_a_skip_nobody_allowed_is_red_and_the_allowed_ones_exist(self):
         both = lambda name: q.read_events(events({"Action": "pass", "Test": "TestA"}, {"Action": "skip", "Test": name}))[0]
         allowed = q.MAY_SKIP["windows"][0]
-        self.assertEqual([], q.verdict(both(allowed), 0, None, "windows"))
-        self.assertTrue(q.verdict(both(allowed), 0, None, "linux"))
-        self.assertTrue(q.verdict(both("TestB"), 0, None, "windows"))
-        self.assertTrue(q.verdict(both("TestB/a_step"), 0, None, "windows"))
+        self.assertEqual([], q.verdict(both(allowed), 0, [], "windows"))
+        self.assertTrue(q.verdict(both(allowed), 0, [], "linux"))
+        self.assertTrue(q.verdict(both("TestB"), 0, [], "windows"))
+        self.assertTrue(q.verdict(both("TestB/a_step"), 0, [], "windows"))
         gate = os.path.join(ROOT, q.GATE)
         text = "".join(read(os.path.join(d, f)) for d in (gate, os.path.join(gate, "e2e")) for f in os.listdir(d) if f.endswith("_test.go"))
         for name in q.MAY_SKIP["windows"]:
             top, _, step = name.partition("/")
             self.assertIn("func " + top + "(", text)
             self.assertIn(step.replace("_", " "), text)
+
+
+class SeveralNames(unittest.TestCase):
+    def test_every_named_test_must_pass(self):
+        request = q.check_request({"systems": ["linux"], "part": "one", "package": "./e2e", "test": ["TestA", "TestB"]})
+        _, packages, pattern, must = q.command(request, [])
+        self.assertEqual((packages, pattern, must), (["./e2e"], "^(TestA|TestB)$", ["TestA", "TestB"]))
+        one = q.read_events(events({"Action": "pass", "Test": "TestA"}))[0]
+        self.assertTrue(q.verdict(one, 0, must, "linux"))
+        self.assertEqual("TestA and 1 more", q.matrix_for(request)["include"][0]["name"])
+
+    def test_a_list_with_something_else_is_refused(self):
+        for bad in ([], ["TestA", "x|y"], [1], ["TestA", None], {}):
+            with self.assertRaises(q.Refused):
+                q.check_request({"systems": ["linux"], "part": "one", "package": "./e2e", "test": bad})
 
 if __name__ == "__main__":
     unittest.main()
