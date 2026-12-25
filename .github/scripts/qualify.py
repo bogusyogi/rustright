@@ -41,9 +41,6 @@ FUNC_LINE = re.compile(r"^func (?:\([^)]*\)\s*)?(\w+)\(")
 # The only tests that may skip, by system: each needs something that system does not have. Any other skip is red,
 # and a new one is written here with its reason (26 December 2026).
 MAY_SKIP = {"linux": (), "macos": (), "windows": (
-    "TestStageTwoKeysHoldTheCompilersStageOneAsksNone",  # the stand-in compilers are shell scripts
-    "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne",  # the stand-in rustc is a shell script
-    "TestPlanningDoesNotStartAGitProcessPerCheck",  # git is counted through a shell script
     "TestAStoredOutputThatLostItsModeIsNotReused",  # Windows has no executable bit
     "TestLinksInAStoredOutputStayLinks",  # links need privileges on Windows
     # a Unix shell line; the same proof for Windows is still to be written (owner B)
