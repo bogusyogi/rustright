@@ -310,6 +310,9 @@ func main() {
 					os.Exit(1)
 				}
 				fmt.Print(string(said))
+				if diagnostic, err := os.ReadFile(filepath.Join(selfDir, "gh-run-stderr")); err == nil {
+					fmt.Fprint(os.Stderr, string(diagnostic))
+				}
 				return
 			case strings.HasSuffix(endpoint, "/git/commits"): // the binding's record commit; --jq .sha
 				fmt.Println("c0ffee0000000000000000000000000000000001")
