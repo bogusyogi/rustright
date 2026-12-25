@@ -88,14 +88,19 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "fetch",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
+	return forEach(selected, reply, func(ws *Workspace) (M, int) { return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline) })
+}
+
+// forEach fetches or locks for one workspace after another, until the time is over.
+func forEach(selected []*Workspace, reply M, do func(*Workspace) (M, int)) (M, int) {
 	results, code := []M{}, exitOK
-	once := map[string]string{} // the crates of one Cargo workspace share its Cargo.lock: it is fetched once
+	once := map[string]string{} // the crates of one Cargo workspace share its Cargo.lock: it is fetched or locked once
 	for _, ws := range selected {
 		if row, dup := sameLock(once, ws); dup {
 			results = append(results, row)
 			continue
 		}
-		row, exitCode := fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline)
+		row, exitCode := do(ws)
 		results = append(results, row)
 		if exitCode == exitTimeout {
 			if code == exitOK {
@@ -109,6 +114,20 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	}
 	reply["workspaces"] = results
 	return reply, code
+}
+
+// endRow gives a row the status of its command, with the end of the log when that is no pass.
+func endRow(row M, logPath string, code int, timedOut bool) (M, int) {
+	if timedOut {
+		row["status"], row["tail"] = "timeout", logTail(logPath)
+		return row, exitTimeout
+	}
+	if code != 0 {
+		row["status"], row["exit"], row["tail"] = "fail", code, logTail(logPath)
+		return row, exitFailed
+	}
+	row["status"] = "pass"
+	return row, exitOK
 }
 
 // manifestsEdited says which files that decide what is fetched are not as the commit has them, or "".
@@ -314,20 +333,14 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
 	}
 	code, secs, timedOut := runLogged(label, argv != nil, cwd, env, logPath, left, argv...)
-	row := M{"workspace": ws.ID, "kind": kind, "seconds": round3(secs), "log": logPath}
-	if timedOut {
-		row["status"], row["tail"] = "timeout", logTail(logPath)
-		return row, exitTimeout
-	}
-	if code != 0 {
-		row["status"], row["exit"], row["tail"] = "fail", code, logTail(logPath)
-		return row, exitFailed
+	row, end := endRow(M{"workspace": ws.ID, "kind": kind, "seconds": round3(secs), "log": logPath}, logPath, code, timedOut)
+	if end != exitOK {
+		return row, end
 	}
 	if edited := manifestsEdited(repo, sha); edited != "" {
 		row["status"], row["tail"] = "fail", "fetch modified committed files: "+edited
 		return row, exitFailed
 	}
-	row["status"] = "pass"
 	return row, exitOK
 }
 
@@ -384,27 +397,7 @@ func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", "lock",
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	results, code := []M{}, exitOK
-	once := map[string]string{} // the crates of one Cargo workspace share its Cargo.lock: it is locked once
-	for _, ws := range selected {
-		if row, dup := sameLock(once, ws); dup {
-			results = append(results, row)
-			continue
-		}
-		row, exitCode := lockWorkspace(repo, rkey, runID, ws, base, offline, deadline)
-		results = append(results, row)
-		if exitCode == exitTimeout {
-			if code == exitOK {
-				reply["status"], code = "timeout", exitTimeout
-			}
-			break
-		}
-		if exitCode != exitOK {
-			reply["status"], code = "fail", exitFailed
-		}
-	}
-	reply["workspaces"] = results
-	return reply, code
+	return forEach(selected, reply, func(ws *Workspace) (M, int) { return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline) })
 }
 
 func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bool, deadline float64) (M, int) {
@@ -437,17 +430,7 @@ func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bo
 	logPath := p("logs", "lock", rkey, runID, ws.ID+".log")
 	code, secs, timedOut := runLogged(label, true, filepath.Dir(manifest), base.with("GATE_WORKSPACE", ws.ID), logPath, left, argv...)
 	relLock, _ := filepath.Rel(repo, lockFile)
-	row := M{"workspace": ws.ID, "kind": kind, "lockfile": filepath.ToSlash(relLock), "changed": fileDigest(lockFile) != before, "seconds": round3(secs), "log": logPath}
-	if timedOut {
-		row["status"], row["tail"] = "timeout", logTail(logPath)
-		return row, exitTimeout
-	}
-	if code != 0 {
-		row["status"], row["exit"], row["tail"] = "fail", code, logTail(logPath)
-		return row, exitFailed
-	}
-	row["status"] = "pass"
-	return row, exitOK
+	return endRow(M{"workspace": ws.ID, "kind": kind, "lockfile": filepath.ToSlash(relLock), "changed": fileDigest(lockFile) != before, "seconds": round3(secs), "log": logPath}, logPath, code, timedOut)
 }
 
 func printLock(reply M) {
