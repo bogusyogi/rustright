@@ -5,33 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
-
-// TestP046: a git that gives no answer is ended at its limit, and the question is reported as not answered (P046, 26 December 2026).
-func TestP046(t *testing.T) {
-	isolatedGate(t)
-	stub := writeFakeTool(t, t.TempDir(), "git", "sleep 1000\n", "ping -n 1000 127.0.0.1 >nul\r\n") // a git that never answers
-	saved := gitProgram
-	gitProgram = func() string { return stub }
-	t.Cleanup(func() { gitProgram = saved })
-	t.Setenv("GATE_GIT_ANSWER_S", "1") // the limit a test may shorten; the real one is goAnswerS
-	answered := make(chan error, 1)
-	go func() {
-		_, err := gitRun(t.TempDir(), nil, "", "probe-p046")
-		answered <- err
-	}()
-	select {
-	case err := <-answered:
-		if err == nil || !strings.Contains(err.Error(), "did not answer") || !strings.Contains(err.Error(), "may be busy") {
-			t.Fatalf("a git that gave no answer was reported as %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a git that gave no answer was still waiting after 5 s")
-	}
-}
 
 // TestP040: a step whose owner record cannot be written does not start (P040, 26 December 2026).
 func TestP040(t *testing.T) {

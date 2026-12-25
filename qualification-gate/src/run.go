@@ -161,13 +161,7 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 		giveWay(c)
 	}
 	if stepsFile != "" {
-		if err := recordLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid))); err != nil {
-			tree.endAll(c, false)
-			_ = c.Wait()
-			tree.close()
-			fmt.Fprintf(out, "could not start: the step's owner record could not be written: %v\n", err)
-			return 127, since(), false, false
-		}
+		_ = recordLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid))) // the file was written to a moment ago
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()

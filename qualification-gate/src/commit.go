@@ -12,10 +12,8 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Variables that would point git at some other repository. The gate's own git calls never inherit them.
@@ -72,28 +70,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	if quiet(c); !slices.Contains(args, "status") && !slices.Contains(args, "add") { // these may run a filter of the repository's, which would open a window
 		noConsole(c)
 	}
-	// A git that gives no answer in time is ended, and the question is reported as not answered: the machine may be busy, so it is
-	// infrastructure and not a code failure (P046, 26 December 2026).
-	limit := gitAnswerLimit()
-	tree := ownTree(c)
-	defer tree.close()
-	if err := tree.start(c); err != nil {
-		return "", fmt.Errorf("git could not be started: %v", err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
-	var err error
-	finished := true
-	select {
-	case err = <-done:
-	case <-time.After(time.Duration(limit * float64(time.Second))):
-		finished = false
-	}
-	if !finished { // ended, with what it started: a git answer costs no process listing when it comes in time
-		tree.endAll(c, false)
-		<-done
-		return "", fmt.Errorf("git did not answer in %.0f s, so the question was not answered: the machine may be busy: ask again", limit)
-	}
+	err := c.Run()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
 			return "", fmt.Errorf("git could not be started: %v", err)
@@ -111,16 +88,6 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 		fixedAnswers.Store(key, out.String())
 	}
 	return out.String(), nil
-}
-
-// gitAnswerLimit is how long one git question may take: goAnswerS, or a shorter limit the environment names (GATE_GIT_ANSWER_S, in seconds; a
-// longer one is never taken). The shorter form is for the gate's own tests, which must not wait a minute for a git that never answers (P046).
-func gitAnswerLimit() float64 {
-	limit := goAnswerS
-	if v, err := strconv.ParseFloat(os.Getenv("GATE_GIT_ANSWER_S"), 64); err == nil && v > 0 && v < limit {
-		limit = v
-	}
-	return limit
 }
 
 // gitProgram is git itself: what stands on PATH on Windows is a small program that starts it, and costs a third more.
