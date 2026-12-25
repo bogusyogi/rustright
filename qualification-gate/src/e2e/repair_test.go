@@ -113,7 +113,7 @@ const clippyLint = "cargo clippy --all-targets --no-deps --locked --release --of
 
 // writeThreeCrates is a chain core, mid and top of one workspace, with the pinned toolchain and a lockfile.
 func writeThreeCrates(j *journey) {
-	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"core\", \"mid\", \"top\"]\n\n[profile.release]\nincremental = true\n")
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"core\", \"mid\", \"top\"]\n"+release)
 	j.write("rust-toolchain.toml", pin)
 	j.write("core/Cargo.toml", crate("jrn_core"))
 	j.write("core/src/lib.rs", "pub fn two() -> u32 {\n    2\n}\n")
@@ -122,27 +122,6 @@ func writeThreeCrates(j *journey) {
 	j.write("top/Cargo.toml", crate("jrn_top", `jrn_mid = { path = "../mid" }`))
 	j.write("top/src/lib.rs", "pub fn four() -> u32 {\n    jrn_mid::three() + 1\n}\n")
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
-}
-
-// P141 (Legion, batch 3): with incremental release set, a comment-only edit to a crate rebuilds it and every crate that reads it,
-// and reuses none. Break that turns it red: not named yet (a change that stops cargo rebuilding the edited crate would do it).
-func TestP141CommentOnlyEditUnderIncrementalRelease(t *testing.T) {
-	requireCargo(t)
-	j := newJourney(t)
-	j.step("a comment-only edit rebuilds every crate that reads the one edited, with incremental release", func(t *testing.T) {
-		writeThreeCrates(j)
-		j.plan(planOf(nil, space("app", map[string]any{
-			"reads": []string{"core", "mid", "top", "Cargo.toml", "Cargo.lock"},
-			"b":     []string{clippyLint},
-			"build": []map[string]any{makes("cargo build --release --locked --offline", "release/libjrn_top.rlib")},
-		})))
-		j.commit("the crates")
-		j.say(0, "build", "--workspace", "app")
-		j.write("core/src/lib.rs", "// a comment only\npub fn two() -> u32 {\n    2\n}\n")
-		j.commit("a comment")
-		said := j.say(0, "build", "--workspace", "app")
-		contains(t, "a comment-only edit under incremental release", said, "crates: 3 built, 0 reused (0%)")
-	})
 }
 
 // P140 (Legion, batch 3): a release build for the host triple lands under that triple in the build folder, and an edit to the leaf

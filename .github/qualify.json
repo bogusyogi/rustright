@@ -1,1 +1,1 @@
-{"systems": ["linux"], "part": "one", "test": ["TestEveryFailureOnTheListHasItsTest", "TestJourneyFailedTestProgramsAreNamed"], "package": "./e2e"}
+{"systems": ["linux", "windows"], "part": "one", "test": ["TestEveryFailureOnTheListHasItsTest", "TestJourneyFailedTestProgramsAreNamed", "TestP110ReleaseChecksOnThisSystemOnly", "TestP168VersionWhileTheLaneIsHeld", "TestP158ChangedPackageCommandReruns", "TestP140NamedTargetReleaseBuild"], "package": "./e2e"}
