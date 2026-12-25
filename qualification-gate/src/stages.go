@@ -277,14 +277,12 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 }
 
 func (r *stageRun) reportPreflight(a *parsed) int {
-	if a.flag["json"] {
-		printJSON(r.preflight)
-	} else {
+	a.show(r.preflight, func(M) {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 		if r.lintsAlone() {
 			eprint("the web lints and type checks are no part of preflight: gate build runs them")
 		}
-	}
+	})
 	if r.hostFault { // Node was not on PATH, and 80 checks were reported as broken code (RightPass, 22 December 2026)
 		eprint("tool-missing: a program these checks start is not on PATH here. This says nothing about the code.")
 		return exitUsage
@@ -398,11 +396,9 @@ func (r *stageRun) lintAlone(a *parsed) int {
 	}
 	steps, ok := r.lint(now()+stepTimeoutS, !a.flag["json"])
 	status := either(ok, "pass", "fail")
-	if a.flag["json"] {
-		printJSON(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps})
-	} else {
+	a.show(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps}, func(M) {
 		fmt.Println("lints: " + status + ". This repository has no workspace, so nothing was compiled")
-	}
+	})
 	return either(ok, exitOK, exitFailed)
 }
 
@@ -851,17 +847,24 @@ func (r *stageRun) keepEarlier(build, test M) {
 	}
 	mine := build["workspaces"].(M)
 	earlier, _ := wasBuild["workspaces"].(M)
-	kept := map[string]bool{}
+	kept, receipts := map[string]bool{}, M{}
 	for id, space := range earlier {
-		if r.cfg.workspace(id) == nil {
+		was, _ := space.(M)
+		if r.cfg.workspace(id) == nil || mine[id] != nil || was == nil {
 			continue
 		}
-		if mine[id] == nil {
-			mine[id], kept[id] = space, true
-			if was, _ := space.(M); str(was, "status") != "pass" {
-				build["status"] = "fail"
-			}
+		digest, receipt := admittedPreflight(wasBuild, id)
+		delete(was, "preflight_digest")
+		if digest != str(build, "preflight_digest") {
+			was["preflight_digest"], receipts[digest] = digest, receipt
 		}
+		mine[id], kept[id] = was, true
+		if str(was, "status") != "pass" {
+			build["status"] = "fail"
+		}
+	}
+	if len(receipts) > 0 {
+		build["preflight_receipts"] = receipts
 	}
 	outcomes, pass := test["outcomes"].([]M), 0
 	for _, row := range objs(wasTest["outcomes"]) {
@@ -919,14 +922,11 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 		}
 		for n := range ws.steps("test") {
 			name := stepName("test", n)
-			status, seconds, log := "missing", 0.0, ""
-			if step, found := ran[name]; found {
-				status = stageStatus(str(step, "status"))
-				seconds, _ = num(step, "seconds")
-				log = str(step, "log")
-			}
+			step, found := ran[name]
+			status := either(found, stageStatus(str(step, "status")), "missing")
+			seconds, _ := num(step, "seconds")
 			pass += either(status == "pass", 1, 0)
-			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": log, "key": str(ran[name], "key")})
+			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": str(step, "log"), "key": str(step, "key")})
 		}
 	}
 	return M{"schema": "rustright.test/1", "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
@@ -970,7 +970,7 @@ func runCI(a *parsed, route string) int {
 	if why := needsCommit(run.repo, run.sha, "CI"); why != "" {
 		return refused(a, refusal{why})
 	}
-	if why := ciStartable(run.repo, run.sha); why != "" {
+	if why := run.ciStartable(); why != "" {
 		return refused(a, refusal{why})
 	}
 	slug, why := remoteSource(run.repo, run.sha)
@@ -987,7 +987,7 @@ func runCI(a *parsed, route string) int {
 	} else if !pass {
 		return run.reportPreflight(a)
 	}
-	release := func() {} // remote compiles nothing here, and waits for nobody who does
+	var release func() // remote compiles nothing here, and waits for nobody who does
 	if route == "ci" {
 		if release, err = run.lockBuilds(selected, needsRust(selected)); err != nil {
 			return refused(a, err)
@@ -997,13 +997,12 @@ func runCI(a *parsed, route string) int {
 	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": run.preflightDigest}
 	if route == "ci" {
 		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
+		release() // the copy is free again while GitHub runs the workflow
 		if doc == nil {
-			release()
 			return refused(a, refusal{folderProblem(run.repo, run.sha)})
 		}
 		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
 		if code != exitOK {
-			release()
 			out["status"] = either(code == exitChanged, "changed", either(code == exitFailed, "fail", "refused"))
 			if a.flag["json"] {
 				printJSON(out)
@@ -1011,7 +1010,6 @@ func runCI(a *parsed, route string) int {
 			return code
 		}
 	}
-	release() // the copy is free again while GitHub runs the workflow
 	code, ci := run.dispatchAndWatch(route, slug)
 	out["status"], out["ci"] = either(code == exitOK, "pass", either(code == exitFailed, "fail", "refused")), ci
 	if a.flag["json"] {
@@ -1024,11 +1022,6 @@ func runCI(a *parsed, route string) int {
 	return code
 }
 
-// ciExit is the exit code of a workflow's conclusion: a success is 0, a failure 1, and any other end 2.
-func ciExit(conclusion string) int {
-	return either(conclusion == "success", exitOK, either(conclusion == "failure", exitFailed, exitUsage))
-}
-
 // dispatchAndWatch starts and watches one workflow attempt and stores its final result by commit, not tree alone.
 func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	sent := M{}
@@ -1036,15 +1029,14 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
 		return exitUsage, sent
 	}
-	wf, ref, err := dispatchWorkflow(r.repo, r.sha)
-	if err != nil {
-		return stop("%v", err)
-	}
+	wf, ref := r.cfg.CI.Workflow, r.dispatchRef()         // Admission already checked the selected commit's config.
 	if _, why := remoteSource(r.repo, r.sha); why != "" { // visibility is read again, as late as it can be
 		return stop("%s", why)
 	}
 	id := newID()
-	answer, code, answered := ghDispatch(slug, wf, ref, id, r.sha, r.tree)
+	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
+		"-f", "inputs[request_id]="+id, "-f", "inputs[expected_sha]="+r.sha, "-f", "inputs[expected_tree]="+r.tree)
 	var started struct {
 		ID int64 `json:"workflow_run_id"`
 	}
@@ -1078,7 +1070,7 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
 				}
-				return ciExit(f[2]), ci
+				return either(f[2] == "success", exitOK, either(f[2] == "failure", exitFailed, exitUsage)), ci
 			}
 		} else if wait, is := limited(out, time.Now(), limits); is { // no fault of the run's, and it is never sent again
 			pause, limits = min(wait, time.Until(deadline)), limits+1

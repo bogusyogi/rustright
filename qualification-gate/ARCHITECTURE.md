@@ -28,6 +28,10 @@ class-A decision still uses the current checks independently. Without either mat
 A release verifier that accepts only the fixed `preflight.json` path must still reject a mismatch. Before consuming a
 historical receipt it must verify the embedded bytes against the build digest chain and authenticate current class A
 independently; it must not substitute the latest digest for the admitting digest.
+Same-commit named builds may carry earlier workspace rows forward. A carried row keeps its own
+`preflight_digest`, with original bytes in `build.preflight_receipts[digest]` when it differs from the
+top-level receipt. `gate stored --workspace ID` reports and verifies that workspace's receipt. An unnamed
+view keeps the newest run's top-level digest; only the build record links all carried workspace proofs.
 
 ## Step lists
 

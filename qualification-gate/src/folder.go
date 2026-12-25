@@ -7,11 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -87,15 +87,16 @@ func (w *Workspace) setupOwner() string { return digestOf([]any{cleanOrDot(w.Dir
 
 // folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
 // gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
-func folderDiffers(root, tree string, only ...string) ([]string, error) {
+func folderDiffers(root, tree string, deadline float64, only ...string) ([]string, error) {
+	run := func(args ...string) (string, error) { return gitRunUntil(root, nil, "", deadline, args...) }
 	var hidden string
 	var hiddenErr error
 	listed := make(chan struct{})
 	go func() { // beside the other question: a build asks this many times
 		defer close(listed)
 		// The answer is in git's index file, so it stands while that file does.
-		own, _ := gitLine(root, "rev-parse", "--absolute-git-dir")
-		index, err := os.Stat(filepath.Join(filepath.FromSlash(own), "index"))
+		own, _ := run("rev-parse", "--absolute-git-dir")
+		index, err := os.Stat(filepath.Join(filepath.FromSlash(strings.TrimSpace(own)), "index"))
 		key := ""
 		if err == nil {
 			key = fmt.Sprint("hidden", root, only, index.ModTime().UnixNano(), index.Size())
@@ -104,51 +105,47 @@ func folderDiffers(root, tree string, only ...string) ([]string, error) {
 				return
 			}
 		}
-		if hidden, hiddenErr = git(root, append([]string{"ls-files", "-v", "-z", "--"}, only...)...); hiddenErr == nil && key != "" {
+		if hidden, hiddenErr = run(append([]string{"ls-files", "-v", "-z", "--"}, only...)...); hiddenErr == nil && key != "" {
 			fixedAnswers.Store(key, hidden)
 		}
 	}()
 	args := []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--"}
-	out, err := git(root, append(append(args, only...), notCounted...)...)
+	out, err := run(append(append(args, only...), notCounted...)...)
 	if <-listed; err != nil || hiddenErr != nil {
 		return nil, either(err != nil, err, hiddenErr)
 	}
-	found, at := map[string]bool{}, "HEAD"
+	found, at := map[string]struct{}{}, "HEAD"
 	for _, row := range strings.Split(out, "\x00") {
 		if oid, ok := strings.CutPrefix(row, "# branch.oid "); ok {
 			at = oid
 		} else if before, ok := map[string]int{"1 ": 8, "u ": 10, "? ": 1}[row[:min(len(row), 2)]]; ok { // the path comes after so many fields
-			found[strings.SplitN(row, " ", before+1)[before]] = true
+			found[strings.SplitN(row, " ", before+1)[before]] = struct{}{}
 		}
 	}
 	// git's status leaves out a file it was told to hide (a sparse checkout, assume-unchanged), though a build finds it missing or edited.
 	for _, name := range hiddenIn(hidden) {
-		found[name] = true
+		found[name] = struct{}{}
 	}
 	// The run may be of other files than HEAD's: ones not committed, or a commit made or amended since with the same files.
-	if head, err := treeOf(root, at); err != nil || head != tree {
+	head, err := run("rev-parse", at+"^{tree}")
+	if head = strings.TrimSpace(head); err != nil || head != tree {
 		if err != nil || len(found) > 0 {
-			if head, err = diskTree(root); err != nil {
+			if head, err = diskTree(root, deadline); err != nil {
 				return nil, err
 			}
 			clear(found)
 		}
-		out, err := git(root, append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)
+		out, err := run(append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)
 		if err != nil {
 			return nil, err
 		}
 		for _, name := range strings.Split(out, "\x00") {
-			found[name] = name != ""
+			if name != "" {
+				found[name] = struct{}{}
+			}
 		}
 	}
-	var files []string
-	for name, differs := range found {
-		if differs {
-			files = append(files, name)
-		}
-	}
-	sort.Strings(files)
-	return files, nil
+	return slices.Sorted(maps.Keys(found)), nil
 }
 
 func someOf(files []string) string {
@@ -161,7 +158,7 @@ func folderProblem(root, sha string) string {
 	if err != nil {
 		return "could not read the commit: " + err.Error()
 	}
-	files, err := folderDiffers(root, tree)
+	files, err := folderDiffers(root, tree, 0)
 	if err != nil {
 		return "could not compare " + root + " with the commit: " + err.Error()
 	} else if len(files) == 0 {

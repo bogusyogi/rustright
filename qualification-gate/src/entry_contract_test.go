@@ -213,7 +213,7 @@ func TestGoFetchDownloadsIntoTheModuleCacheBuildReads(t *testing.T) {
 	r.write("go.mod", "module example.com/m\n\ngo 1.27.5\n")
 	r.write("m_test.go", "package m\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n")
 	r.commit()
-	reply, exit := execFetch(r.dir, "", nil, 60)
+	reply, exit := execDependency(r.dir, "", "fetch", nil, false, 60)
 	if exit != exitOK {
 		t.Fatalf("gate fetch: exit %d: %v", exit, reply)
 	}

@@ -231,10 +231,7 @@ func fileDigest(path string) string {
 func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
 func outputSums(root string) M {
 	files, err := fileEvidence(root)
-	if err != nil {
-		return nil
-	}
-	return files
+	return either(err == nil, files, nil)
 }
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
@@ -293,10 +290,8 @@ func stored(step planStep) M {
 	files := M{}
 	for rel, v := range sums {
 		value := fmt.Sprint(v)
-		if !strings.HasPrefix(value, "link to ") {
-			value, _, _ = strings.Cut(value, ":") // the digest, without the file's mode recorded beside it
-		}
-		files[rel] = value
+		digest, _, _ := strings.Cut(value, ":") // the digest, without the file's mode recorded beside it
+		files[rel] = either(strings.HasPrefix(value, "link to "), value, digest)
 	}
 	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": files}
 }

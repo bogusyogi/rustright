@@ -357,7 +357,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		edited, suspects := map[string][]string{}, []string{}
 		if onDisk {
 			tree, _ := treeOf(repo, sha)
-			changed, err := folderDiffers(repo, tree)
+			changed, err := folderDiffers(repo, tree, 0)
 			if err != nil {
 				return nil, fmt.Errorf("the folder could not be compared with the commit after the checks: %v", err)
 			}

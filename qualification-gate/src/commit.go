@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Variables that would point git at some other repository. The gate's own git calls never inherit them.
@@ -53,8 +54,16 @@ func fixed(env map[string]string, stdin string, args []string) bool {
 }
 
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
+	return gitRunUntil(repo, env, stdin, 0, args...)
+}
+
+func gitRunUntil(repo string, env map[string]string, stdin string, deadline float64, args ...string) (string, error) {
+	if deadline != 0 && now() >= deadline {
+		return "", fmt.Errorf("Git deadline reached")
+	}
 	key := repo + "\x00" + strings.Join(args, "\x00") + "\x00" + stdin
-	if known, ok := fixedAnswers.Load(key); ok {
+	immutable := fixed(env, stdin, args)
+	if known, ok := fixedAnswers.Load(key); len(env) == 0 && ok {
 		return known.(string), nil
 	}
 	c := exec.Command(gitProgram(), append([]string{"-C", repo}, args...)...)
@@ -64,10 +73,23 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	}
 	var out, errOut bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errOut
-	if quiet(c); !slices.Contains(args, "status") && !slices.Contains(args, "add") { // these may run a filter of the repository's, which would open a window
-		noConsole(c)
+	quiet(c)
+	var err error
+	if deadline != 0 {
+		code, text, finished := capture(c, time.Duration((deadline-now())*float64(time.Second)))
+		if !finished {
+			return "", fmt.Errorf("Git did not finish %s", args[0])
+		}
+		out.WriteString(text)
+		if code != 0 {
+			err = &exec.ExitError{ProcessState: c.ProcessState}
+		}
+	} else {
+		if !slices.Contains(args, "status") && !slices.Contains(args, "add") { // these may run a filter of the repository's, which would open a window
+			noConsole(c)
+		}
+		err = c.Run()
 	}
-	err := c.Run()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
 			return "", fmt.Errorf("git could not be started: %v", err)
@@ -81,7 +103,7 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 		}
 		return "", fmt.Errorf("%s", msg)
 	}
-	if fixed(env, stdin, args) {
+	if immutable {
 		fixedAnswers.Store(key, out.String())
 	}
 	return out.String(), nil
@@ -135,17 +157,17 @@ func headOf(repo string) (string, error) {
 func diskID(repo string) (string, error) {
 	head, err := headOf(repo)
 	if err != nil { // no commit yet
-		return diskTree(repo)
+		return diskTree(repo, 0)
 	}
 	tree, err := treeOf(repo, head)
 	if err != nil {
 		return "", err
 	}
-	files, err := folderDiffers(repo, tree)
+	files, err := folderDiffers(repo, tree, 0)
 	if err != nil || len(files) == 0 {
 		return head, err
 	}
-	return diskTree(repo)
+	return diskTree(repo, 0)
 }
 
 // filesAsked is the id of what a request is about: the revision it names, or the files on disk.
@@ -157,8 +179,11 @@ func filesAsked(repo, rev string) (string, error) {
 }
 
 // diskTree is git's id for the files on disk, less the ignored ones. git reads them through an index of the gate's own: the caller's is not touched.
-func diskTree(repo string) (string, error) {
-	own, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
+func diskTree(repo string, deadline float64) (string, error) {
+	run := func(env map[string]string, stdin string, args ...string) (string, error) {
+		return gitRunUntil(repo, env, stdin, deadline, args...)
+	}
+	own, err := run(nil, "", "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", err
 	}
@@ -168,7 +193,7 @@ func diskTree(repo string) (string, error) {
 	}
 	defer os.RemoveAll(dir)
 	index := filepath.Join(dir, "index")
-	theirs := filepath.Join(filepath.FromSlash(own), "index")
+	theirs := filepath.Join(filepath.FromSlash(strings.TrimSpace(own)), "index")
 	if made, err := os.Stat(theirs); err == nil { // with it git reads again only what changed
 		known, err := os.ReadFile(theirs)
 		if err == nil {
@@ -182,22 +207,22 @@ func diskTree(repo string) (string, error) {
 		}
 	}
 	env := map[string]string{"GIT_INDEX_FILE": index}
-	listed, err := gitRun(repo, env, "", "ls-files", "-v", "-z")
+	listed, err := run(env, "", "ls-files", "-v", "-z")
 	if err != nil {
 		return "", err
 	}
 	if hidden := hiddenIn(listed); len(hidden) > 0 { // git was told not to look at these; a build does
 		names := strings.Join(hidden, "\x00") + "\x00"
 		for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
-			if _, err := gitRun(repo, env, names, "update-index", flag, "-z", "--stdin"); err != nil {
+			if _, err := run(env, names, "update-index", flag, "-z", "--stdin"); err != nil {
 				return "", err
 			}
 		}
 	}
-	if _, err := gitRun(repo, env, "", append([]string{"-c", "advice.addEmbeddedRepo=false", "-c", "core.safecrlf=false", "add", "--all", "--", "."}, notCounted...)...); err != nil {
+	if _, err := run(env, "", append([]string{"-c", "advice.addEmbeddedRepo=false", "-c", "core.safecrlf=false", "add", "--all", "--", "."}, notCounted...)...); err != nil {
 		return "", fmt.Errorf("could not read the files on disk: %w", err)
 	}
-	tree, err := gitRun(repo, env, "", "write-tree")
+	tree, err := run(env, "", "write-tree")
 	return strings.TrimSpace(tree), err
 }
 

@@ -215,12 +215,7 @@ func printRun(reply M) {
 		seconds, _ := num(classA, "seconds")
 		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", "Preflight",
 			n("total"), n("cached"), n("ran"), n("failed"), seconds)
-		var setup []M
-		for _, s := range objs(classA["setup"]) {
-			if str(s, "status") != "cached" {
-				setup = append(setup, s)
-			}
-		}
+		setup := slices.DeleteFunc(slices.Clone(objs(classA["setup"])), func(row M) bool { return str(row, "status") == "cached" })
 		printSteps(setup, "  ")
 		for _, check := range objs(classA["checks"]) {
 			switch str(check, "status") {
@@ -464,10 +459,12 @@ func cmdStored(args []string) int {
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
 		"build_digest": buildDigest, "test_digest": testDigest, "tests_status": "not-required"}, either(classA == "pass", exitOK, exitFailed)
 	out["build_status"] = storedBuildStatus(build, tree, "")
-	if to != "check" && build != nil && (out["preflight_digest"] != build["preflight_digest"] || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
+	id := a.one("workspace", "")
+	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil &&
+		(out["preflight_digest"] != digest || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
 		var admitted M
-		receipt := []byte(str(build, "preflight_receipt"))
-		if digest := sha256Hex(receipt); digest == build["preflight_digest"] && json.Unmarshal(receipt, &admitted) == nil && str(admitted, "tree") == tree && str(admitted, "status") == "pass" {
+		if sha256Hex([]byte(receipt)) == digest && json.Unmarshal([]byte(receipt), &admitted) == nil && str(admitted, "tree") == tree &&
+			str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id)) {
 			out["preflight_digest"] = digest
 		} else {
 			out["preflight_digest"], code = "", exitFailed
@@ -519,9 +516,8 @@ func cmdStored(args []string) int {
 				missing, code = append(missing, step.Name), exitFailed
 			}
 		}
+		space := resultWorkspace(build, ws.ID)
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
-		record, _ := build["workspaces"].(M)
-		space, _ := record[ws.ID].(M)
 		if str(build, "tree") == tree && slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") }) {
 			code = exitFailed // a lint is no step of the workspace: one that failed was a pass where every step was stored and there was no test (25 December 2026)
 		}
@@ -544,12 +540,25 @@ func cmdStored(args []string) int {
 	return code
 }
 
+func resultWorkspace(doc M, id string) M {
+	spaces, _ := doc["workspaces"].(M)
+	row, _ := spaces[id].(M)
+	return row
+}
+
+// The top-level receipt applies to this run; carried rows may have their own.
+func admittedPreflight(build M, id string) (string, string) {
+	if digest := str(resultWorkspace(build, id), "preflight_digest"); digest != "" {
+		receipts, _ := build["preflight_receipts"].(M)
+		return digest, str(receipts, digest)
+	}
+	return str(build, "preflight_digest"), str(build, "preflight_receipt")
+}
+
 // storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
 func storedBuildStatus(doc M, tree, workspace string) string {
 	if workspace != "" {
-		spaces, _ := doc["workspaces"].(M)
-		space, _ := spaces[workspace].(M)
-		doc = M{"tree": doc["tree"], "status": space["status"]}
+		doc = M{"tree": doc["tree"], "status": resultWorkspace(doc, workspace)["status"]}
 	}
 	status := str(doc, "status")
 	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
@@ -673,11 +682,9 @@ func cmdVersion(rest []string) int {
 			return exitFailed
 		}
 	}
-	if a.flag["json"] {
-		printJSON(M{"kind": "gate-version", "status": "complete", "version": version, "commit": gateCommit()})
-		return exitOK
-	}
-	fmt.Println("simple-gate", version, gateCommit())
+	a.show(M{"kind": "gate-version", "status": "complete", "version": version, "commit": gateCommit()}, func(reply M) {
+		fmt.Println("simple-gate", reply["version"], reply["commit"])
+	})
 	return exitOK
 }
 
