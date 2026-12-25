@@ -40,7 +40,7 @@ func TestP160(t *testing.T) {
 		"b = [\"cargo clippy --workspace --locked --release\", \"cargo test --workspace --locked --release --no-run\"]\n"+
 		"build = [\"cargo build --workspace --locked --release\"]\ntests = [\"cargo test --workspace --locked --release\"]\n")
 	got, lines := stdBroken(t, r)
-	want := `P6 setup "cargo clean" deletes what the machine has built (cargo clean)`
+	want := `P6 workspace app: "cargo clean" deletes what the machine has built (cargo clean)`
 	if got != "[P6]" || len(lines) != 1 || lines[0] != want {
 		t.Fatalf("the standard named %s with lines %q, wanted exactly %q", got, lines, want)
 	}
