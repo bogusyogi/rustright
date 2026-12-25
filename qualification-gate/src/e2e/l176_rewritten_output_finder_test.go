@@ -7,6 +7,7 @@ import (
 
 func TestL176LaterStepCannotKeepEarlierProductPassing(t *testing.T) {
 	j := newJourney(t)
+	j.write("src.txt", "input\n")
 	plan := func(second string) {
 		j.plan(planOf(nil, space("app", map[string]any{
 			"build": []any{
