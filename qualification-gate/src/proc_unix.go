@@ -148,7 +148,7 @@ func endGroup(pid int) {
 }
 
 // stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself.
-func stopRun(pid int) { _ = syscall.Kill(pid, syscall.SIGTERM) }
+func stopRun(pid int) error { _ = syscall.Kill(pid, syscall.SIGTERM); return nil }
 
 func onStopRequest(func()) {} // SIGTERM is the request
 

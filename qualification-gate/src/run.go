@@ -123,8 +123,9 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
 	out, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return 127, since(), false, false
+	if err != nil { // a log that cannot be written is no missing tool: 127 would blame the machine's programs (P051, 26 December 2026)
+		eprint("gate: the step's log cannot be opened: " + logPath + ": " + err.Error())
+		return exitFailed, since(), false, false
 	}
 	defer out.Close()
 	fmt.Fprintf(out, "$ %s\n", cmd)

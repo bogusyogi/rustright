@@ -349,8 +349,7 @@ func cancelHeld(id string) (found, ended bool) {
 		}
 		return true
 	}
-	stopRun(int(pid))
-	ended = ends(20 * time.Second)
+	ended = stopRun(int(pid)) == nil && ends(20*time.Second) // a stop that could not be written is not waited for (P050, 26 December 2026)
 	if !ended {
 		killRun(int(pid))
 		ended = ends(5 * time.Second)

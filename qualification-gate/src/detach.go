@@ -256,8 +256,8 @@ func cancelRun(id string) int {
 		pid, _ = num(readJSON(detachFile(id)), "pid")
 	}
 	if pid > 1 {
-		stopRun(int(pid))
-		for end := time.Now().Add(20 * time.Second); lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		asked := stopRun(int(pid)) == nil // a stop that could not be written is not waited for (P050, 26 December 2026)
+		for end := time.Now().Add(20 * time.Second); asked && lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		}
 		if lockHeld(detachLock(id)) {
 			killRun(int(pid))
