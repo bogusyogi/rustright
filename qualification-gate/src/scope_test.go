@@ -266,7 +266,8 @@ func TestScopeSize(t *testing.T) {
 	// 25 December 2026: a run keeps the history its checks read, and TOML's floats and long strings are read (11037).
 	// The same day, for speed: the packages of a repository are read once in a run, and tests run beside the compiles of other tests (11081).
 	// 26 December 2026, the audits: an app's pages, one id for one check, and Cargo's verb behind its options (11081). The limit is Gate's own ratchet.
-	const limit = 11081
+	// 26 December 2026: a crate is keyed on its own part of the Cargo.lock (11261).
+	const limit = 11261
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

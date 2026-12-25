@@ -52,7 +52,7 @@ func fixed(env map[string]string, stdin string, args []string) bool {
 	case args[0] == "cat-file" && args[1] == "--batch-check":
 		return stdin != "" && !slices.ContainsFunc(splitLines(stdin), func(q string) bool { return !named(q) })
 	}
-	return (args[0] == "ls-tree" || args[0] == "show" || args[0] == "rev-parse") && slices.ContainsFunc(args[1:], named)
+	return (args[0] == "ls-tree" || args[0] == "show" || args[0] == "grep" || args[0] == "rev-parse") && slices.ContainsFunc(args[1:], named)
 }
 
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {

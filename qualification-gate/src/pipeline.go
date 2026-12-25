@@ -115,7 +115,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 					return nil, err
 				}
 			}
-			inputs := ids[strings.Join(reads, "\x00")]
+			inputs := lockParts(repo, sha, step.Cmd, reads, ids[strings.Join(reads, "\x00")])
 			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
