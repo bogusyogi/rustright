@@ -36,7 +36,12 @@ func (r *stageRun) lintTogether(to string, selected []*Workspace, jobs []M) {
 		if m == nil {
 			continue
 		}
-		if plan, err := workspacePlan(r.repo, r.sha, r.cfg, ws, to, true); err != nil || !plan[0].Run {
+		plan, err := workspacePlan(r.repo, r.sha, r.cfg, ws, to, true)
+		if err != nil { // the crate is then linted by its own command, and the build says why (P210)
+			eprint(fmt.Sprintf("the joint lint leaves crate %s out, which is linted by its own command: %v", m[1], err))
+			continue
+		}
+		if !plan[0].Run {
 			continue
 		}
 		key := digestOf([]any{ws.Dir, ws.Setup, r.cfg.workspaceContext(ws), m[2]})

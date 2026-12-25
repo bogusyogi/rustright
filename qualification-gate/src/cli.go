@@ -388,6 +388,9 @@ func cmdDoctor(args []string) int {
 		out, err := c.Output()
 		say(err == nil, tool[0]+": "+either(err == nil, strings.TrimSpace(string(out)), "not on PATH"))
 	}
+	if shim := cargoShim(); shim != "" { // P104: a script first on PATH takes the builds of the gate's steps
+		say(false, shim)
+	}
 	say(true, fmt.Sprintf("%d cores, %d for Cargo", runtime.NumCPU(), budgetNow()))
 	raw, _ := os.ReadFile(p("logs", "builds.jsonl"))
 	for _, line := range splitLines(string(raw)) {
