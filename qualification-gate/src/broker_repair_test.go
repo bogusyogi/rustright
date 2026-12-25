@@ -136,7 +136,7 @@ func TestP185(t *testing.T) {
 	writeFakeTool(t, fakeBin, "cargo", "exit 0\n", "exit /b 0\r\n")
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	r := newRepo(t)
-	r.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+	r.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[profile.release]\npanic = \"unwind\"\nstrip = \"symbols\"\n")
 	r.write("app/Cargo.lock", "version = 4\n")
 	r.write("app/src/lib.rs", "")
 	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"app\"\nbuild = [\"cargo build --locked --release\"]\ntests = ['%s lanecheck %s']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"true\"\nreads = [\".\"]\n", self, laneLock().path))
