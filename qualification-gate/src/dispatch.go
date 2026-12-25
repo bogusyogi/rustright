@@ -214,16 +214,13 @@ func (r *stageRun) ciStartable() string {
 			return fmt.Sprintf("the CI workflow %s needs one workflow_dispatch trigger with an inputs mapping (check %s)", wf, key)
 		}
 	}
-	var bad []string
 	inputType := regexp.MustCompile(`(?m)^ {8,}(?:type|"type"|'type')[ \t]*:[ \t]*(?:(string|"string"|'string')(?:[ \t]+(?:#[^\r\n]*)?)?|[^\r\n]*)\r?$`)
 	used := []string{"expected_sha", "expected_tree", "request_id"}
-	for _, input := range used {
+	if bad := slices.DeleteFunc(slices.Clone(used), func(input string) bool {
 		block := workflowBlock(text, "      ", input)
-		if types := inputType.FindAllStringSubmatch(block, 2); block == "" || len(types) > 1 || len(types) == 1 && types[0][1] == "" {
-			bad = append(bad, input)
-		}
-	}
-	if len(bad) > 0 {
+		types := inputType.FindAllStringSubmatch(block, 2)
+		return block != "" && (len(types) == 0 || len(types) == 1 && types[0][1] != "")
+	}); len(bad) > 0 {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it needs string inputs %s", wf, strings.Join(bad, ", "))
 	}
 	defaulted := regexp.MustCompile(`(?m)^        (?:default|"default"|'default')[ \t]*:[ \t]*[^ \t#\r\n]`)

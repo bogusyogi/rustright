@@ -111,9 +111,9 @@ func pathArg(pos []string) string {
 	return "."
 }
 
-func printLines(lines []string) {
+func printLines(indent string, lines []string) {
 	for _, line := range lines {
-		fmt.Println("  " + line)
+		fmt.Println(indent + line)
 	}
 }
 
@@ -192,9 +192,7 @@ func printSteps(steps []M, indent string) {
 			if reason := str(step, "reason"); reason != "" {
 				fmt.Printf("%s         %s\n", indent, reason)
 			}
-			for _, text := range lastN(splitLines(str(step, "tail")), either(strings.Contains(str(step, "tail"), "gate: FAILED "), 30, 12)) {
-				fmt.Printf("%s         %s\n", indent, text)
-			}
+			printLines(indent+"         ", lastN(splitLines(str(step, "tail")), either(strings.Contains(str(step, "tail"), "gate: FAILED "), 30, 12)))
 		}
 	}
 }
@@ -228,9 +226,7 @@ func printRun(reply M) {
 					why = "changed tracked files"
 				}
 				fmt.Printf("  FAIL %s (%s)  log: %s\n", str(check, "id"), why, str(check, "log"))
-				for _, line := range lastN(splitLines(str(check, "tail")), 12) {
-					fmt.Println("       " + line)
-				}
+				printLines("       ", lastN(splitLines(str(check, "tail")), 12))
 			case "not-run":
 				fmt.Printf("  not-run %s (setup failed)\n", str(check, "id"))
 			case "pass":
@@ -297,26 +293,26 @@ func cmdWait(args []string) int {
 	}
 	ensureHome()
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
-	pending := append([]string{}, a.pos...)
+	pending := a.pos
 	worst, changed := exitOK, false
 	for len(pending) > 0 && time.Now().Before(deadline) {
-		var still []string
-		for _, id := range pending {
+		pending = slices.DeleteFunc(pending, func(id string) bool {
 			rec, ok := runStatus(id)
 			switch {
 			case !ok:
 				eprint("gate wait: no such run: " + id)
 				worst = max(worst, exitUsage)
 			case rec["state"] == "running" || isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
-				still = append(still, id)
+				return false
 			default:
 				printRunStatus(rec)
 				code, _ := num(rec, "exit_code")
 				changed = changed || int(code) == exitChanged
 				worst = max(worst, either(int(code) == exitChanged, exitOK, int(code)))
 			}
-		}
-		if pending = still; len(pending) > 0 {
+			return true
+		})
+		if len(pending) > 0 {
 			time.Sleep(200 * time.Millisecond)
 		}
 	}
@@ -688,8 +684,6 @@ func cmdVersion(rest []string) int {
 	return exitOK
 }
 
-var verbs = []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
-
 // The standard commands share one lookup; routes below add lifecycle recording only to staged commands.
 var directCommands = map[string]func([]string) int{
 	"wait": cmdWait, "status": cmdStatus, "cancel": cmdCancel,
@@ -703,7 +697,7 @@ func cliMain(args []string) int {
 		return exitUsage
 	}
 	verb, rest := args[0], args[1:]
-	if (slices.Contains(rest, "--help") || slices.Contains(rest, "-h")) && slices.Contains(verbs, verb) {
+	if (slices.Contains(rest, "--help") || slices.Contains(rest, "-h")) && (routes[verb] != nil || directCommands[verb] != nil) {
 		fmt.Println(usage) // a verb's help is the usage; it never starts a stage
 		return exitOK
 	}

@@ -8,5 +8,8 @@ func main() {
 	if tripwireCalled(os.Args[1:]) {
 		os.Exit(tripwireMain(os.Args[1:]))
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "fetch" || os.Args[1] == "lock") {
+		watchStopSignals()
+	}
 	os.Exit(cliMain(os.Args[1:]))
 }

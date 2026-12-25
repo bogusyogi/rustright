@@ -93,6 +93,10 @@ var endOnStop bool
 // stepsFile lists the steps this run started (pid and start time) for endOrphans.
 var stepsFile string
 
+const stepCancelExit = 130
+
+func stepCancelled(code int) bool { return code == stepCancelExit && stopping.Load() }
+
 // For a signing step, execute the named program directly to bind its PID.
 func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, args ...string) (int, float64, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
@@ -119,10 +123,10 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	c.Env = env.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
+	defer tree.close()
 	tests := env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" // Go's tests may start builds, and a compile is never lowered. The others: they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
 	if err := tree.start(c); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
-		tree.close()
 		return 127, since(), false
 	}
 	deadline := time.Now().Add(time.Duration(timeoutS * float64(time.Second)))
@@ -134,7 +138,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
-	finished := true
+	finished, cancelled := true, false
 	limit := time.After(time.Until(deadline))
 	asked := time.NewTicker(300 * time.Millisecond)
 	defer asked.Stop()
@@ -152,12 +156,12 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 			next *= 2
 		case <-asked.C:
 			if endOnStop && stopping.Load() {
-				finished, waiting = false, false
+				finished, waiting, cancelled = false, false, true
 				fmt.Fprintf(out, "\nstopped: the gate was told to stop\n")
 			}
 		}
 	}
-	if !finished && !time.Now().Before(deadline) {
+	if !finished && !cancelled {
 		fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.\n", int(timeoutS))
 	}
 	// End any remaining children on completion, cancellation or timeout.
@@ -167,10 +171,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		case <-done:
 		case <-time.After(30 * time.Second):
 		}
-	}
-	tree.close()
-	if !finished {
-		return 124, since(), true
+		return either(cancelled, stepCancelExit, 124), since(), !cancelled
 	}
 	code := 0
 	if c.ProcessState != nil {

@@ -404,8 +404,8 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				entry["exit"] = got.code
 				entry["timed_out"] = got.timedOut
 				entry["tail"] = either(got.logPath == "", "the request deadline expired before the check could start", logTail(got.logPath))
-				if got.timedOut {
-					entry["reason"] = "timed-out"
+				if got.timedOut || stepCancelled(got.code) {
+					entry["reason"] = either(got.timedOut, "timed-out", "cancelled")
 				} else if toolMissing(got.code, str(entry, "tail")) {
 					entry["reason"] = "tool-missing"
 				}

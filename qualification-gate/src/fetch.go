@@ -57,16 +57,22 @@ func cmdDependency(args []string, lane string) int {
 }
 
 func forEach(repo, sha, lane string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
-	results, code, over := []M{}, exitOK, false
+	results, code := []M{}, exitOK
 	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
 	probed := map[string]string{}                                // lock resolution by lane and path, scoped to this request
 	for _, ws := range selected {
 		row := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}
-		lock, problem := lockOf(repo, sha, lane, ws, either(over, 0, deadline), probed)
+		lock, problem := "", ""
+		cancelled := code == exitUsage || endOnStop && stopping.Load()
+		if code != exitTimeout && !cancelled {
+			lock, problem = lockOf(repo, sha, lane, ws, deadline, probed)
+		}
 		end := exitOK
 		switch {
-		case over:
+		case code == exitTimeout:
 			row["status"], row["tail"] = "not-run", "the time was over before its turn"
+		case cancelled || endOnStop && stopping.Load():
+			row["status"], row["tail"], end = "not-run", "the gate was told to stop before its turn", exitUsage
 		case now() >= deadline:
 			row["status"], row["tail"], end = "timeout", "request deadline reached", exitTimeout
 		case problem != "":
@@ -83,9 +89,8 @@ func forEach(repo, sha, lane string, selected []*Workspace, reply M, deadline fl
 				failed[lock] = append(failed[lock], ws.ID)
 			}
 		}
-		over = over || end == exitTimeout
-		if end == exitTimeout || end != exitOK && code == exitOK {
-			reply["status"], code = either(over, "timeout", "fail"), either(over, exitTimeout, exitFailed)
+		if end == exitTimeout || end == exitUsage || end != exitOK && code == exitOK {
+			reply["status"], code = either(end == exitTimeout, "timeout", either(end == exitUsage, "cancelled", "fail")), end
 		}
 		results = append(results, row)
 	}
@@ -134,9 +139,9 @@ func lockOf(repo, sha, lane string, ws *Workspace, deadline float64, probed map[
 
 // endRow gives a row the status of its command, with the end of the log when that is no pass.
 func endRow(row M, logPath string, code int, timedOut bool) (M, int) {
-	if timedOut {
-		row["status"], row["tail"] = "timeout", logTail(logPath)
-		return row, exitTimeout
+	if cancelled := !timedOut && stepCancelled(code); timedOut || cancelled {
+		row["status"], row["tail"] = either(cancelled, "cancelled", "timeout"), logTail(logPath)
+		return row, either(cancelled, exitUsage, exitTimeout)
 	}
 	if code != 0 {
 		row["status"], row["exit"], row["tail"] = "fail", code, logTail(logPath)
@@ -241,17 +246,13 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 		return "", goSilent
 	}
 	// Check Go's cached toolchain layout (GOMODCACHE/golang.org/toolchain@v0.0.1-<tc>.<os>-<arch>/bin/go).
-	var roots []string
-	if v := env["GOMODCACHE"]; v != "" {
-		roots = append(roots, v)
-	}
-	for _, in := range []Env{env, env.with("GOMODCACHE", "")} { // and Go's default, where its toolchain switch downloads
-		if d := probe(in, realGo, "env", "GOMODCACHE"); d != "" && !slices.Contains(roots, d) {
-			roots = append(roots, d)
-		}
-	}
+	probeRoot := func(in Env) string { return probe(in, realGo, "env", "GOMODCACHE") }
+	roots := []string{env["GOMODCACHE"], probeRoot(env), probeRoot(env.with("GOMODCACHE", ""))}
 	rel := filepath.Join("golang.org", "toolchain@v0.0.1-"+toolchain+"."+runtime.GOOS+"-"+runtime.GOARCH, "bin", "go"+exeSuffix)
-	for _, root := range roots {
+	for i, root := range roots {
+		if root == "" || slices.Contains(roots[:i], root) {
+			continue
+		}
 		if cand := filepath.Join(root, rel); isFile(cand) && probe(env, cand, "env", "GOVERSION") == toolchain {
 			return cand, ""
 		}
@@ -392,6 +393,13 @@ func execDependency(path, rev, lane string, want []string, offline bool, timeout
 			if (ws.Kind == "" || ws.Kind == "cargo") && !cfg.committed[lock] {
 				return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "no committed Cargo.lock beside " + ws.Dir}, exitFailed
 			}
+			if ws.Kind == "go" {
+				sum := path.Join(ws.Dir, "go.sum")
+				_, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(sum)))
+				if !cfg.committed[path.Join(ws.Dir, "go.mod")] || !cfg.committed[sum] && !os.IsNotExist(err) {
+					return M{"workspace": ws.ID, "kind": "go", "status": "fail", "tail": "go.mod and any go.sum must belong to the selected commit: " + ws.Dir}, exitFailed
+				}
+			}
 			return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline, lock)
 		}
 		return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline)
@@ -441,7 +449,7 @@ func printRows(reply M) {
 		}
 		fmt.Printf("  %-26s %-5s %-7s %.2fs%s\n", str(row, "workspace"), str(row, "kind"), str(row, "status"), sec, note)
 		if t := str(row, "tail"); str(row, "status") != "pass" && str(row, "status") != "skipped" && t != "" {
-			printLines(lastN(splitLines(t), 12))
+			printLines("  ", lastN(splitLines(t), 12))
 		}
 	}
 }

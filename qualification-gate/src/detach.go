@@ -25,6 +25,7 @@ var pinned bool
 var stopping atomic.Bool
 
 func watchStopSignals() {
+	endOnStop = true
 	onStopRequest(func() { stopping.Store(true) })
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, stopSignals()...)

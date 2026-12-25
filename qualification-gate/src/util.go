@@ -53,7 +53,13 @@ var recordedHome = func() string {
 }
 
 func home() string {
-	path := cmp.Or(os.Getenv("GATE_HOME"), recordedHome(), filepath.Join(cmp.Or(accountHome(), os.TempDir()), ".simple-gate"))
+	path := os.Getenv("GATE_HOME")
+	if path == "" {
+		path = recordedHome()
+	}
+	if path == "" {
+		path = filepath.Join(cmp.Or(accountHome(), os.TempDir()), ".simple-gate")
+	}
 	abs, err := filepath.Abs(path)
 	return either(err == nil, abs, path)
 }

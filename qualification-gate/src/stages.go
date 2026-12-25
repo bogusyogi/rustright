@@ -54,7 +54,6 @@ func (r refusal) Error() string { return r.text }
 func beginRun(a *parsed) (*stageRun, error) {
 	ensureHome()
 	watchStopSignals()
-	endOnStop = true
 	return openRun(a)
 }
 
@@ -993,15 +992,13 @@ func runCI(a *parsed, route string) int {
 	} else if !pass {
 		return run.reportPreflight(a)
 	}
-	var release func() // remote compiles nothing here, and waits for nobody who does
-	if route == "ci" {
-		if release, err = run.lockBuilds(selected, needsRust(selected)); err != nil {
-			return refused(a, err)
-		}
-	}
 	defer leaveLane()
 	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": run.preflightDigest}
-	if route == "ci" {
+	if route == "ci" { // remote compiles nothing here, and waits for nobody who does
+		release, err := run.lockBuilds(selected, needsRust(selected))
+		if err != nil {
+			return refused(a, err)
+		}
 		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
 		release() // the copy is free again while GitHub runs the workflow
 		if doc == nil {
@@ -1066,7 +1063,7 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
 			failures, limits = 0, 0
 			switch {
-			case f[0] == "completed" && f[1] != r.sha:
+			case f[1] != r.sha && (f[0] == "completed" || len(f[1]) == len(r.sha) && strings.Trim(f[1], "0123456789abcdef") == ""):
 				return stop("the run at %s is of commit %s, not of %s: it says nothing about this commit", url, f[1], r.sha)
 			case f[0] == "completed" && len(f) < 3:
 				return stop("the completed run at %s reports no conclusion", url)
