@@ -166,7 +166,7 @@ class Letter_C(unittest.TestCase):
         vet, packages, pattern, must = q.command({"systems": ["linux"], "part": "small", "piece": None,
                                                   "test": "TestP045", "package": None}, [])
         self.assertTrue(vet)
-        self.assertEqual("^TestP045$", pattern)
+        self.assertEqual("^(TestP045)$", pattern)
         self.assertEqual(q.PACKAGES[:2], tuple(packages))
 
 

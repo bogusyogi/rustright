@@ -114,6 +114,13 @@ jobs:
           ENTRY: ${{ toJSON(matrix) }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: "$PYTHON .github/scripts/qualify.py run --root ."
+      # The tests of the release and qualification scripts are Python; until 26 December 2026 no run on GitHub started them.
+      - name: The tests of the scripts
+        if: ${{ matrix.system == 'linux' && matrix.part == 'small' }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s .github/scripts -p '*_test.py'
+          python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       # Linux only, and only in the full run: gofmt over Gate's source, and the race detector over the small tests (26 December 2026).
       - name: gofmt and the race detector over the small tests
         if: ${{ matrix.system == 'linux' && matrix.part == 'small' && needs.plan.outputs.has_file != 'true' }}

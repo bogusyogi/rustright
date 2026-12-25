@@ -10,6 +10,8 @@ export default {
   schema: 1,
   app: "rustright",
   version: VERSION,
+  // The @rightkit/release that CI installs for a release, once for all its jobs (P098, 26 December 2026).
+  rightkitRelease: "0.6.104",
   directRelease: {
     product: "rustright",
     repository: "bogusyogi/rustright",
