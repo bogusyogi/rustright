@@ -57,3 +57,11 @@ func TestP003ErrorLineAsksAllAlone(t *testing.T) {
 func TestP003FileUnderNoCrateAsksAllAlone(t *testing.T) {
 	wantVerdict(t, "Diff in /repo/z/q.rs:1:\n+x\n", "/repo", threeCrates, nil, nil, true)
 }
+
+// P003: the log of a run begins with its command, "$ cargo fmt ...", which is not output: with it the first line would be a line of
+// nobody's, and every red run would ask all crates alone. The text is what runLogged writes.
+func TestP003RealLogFirstLineIsNotOutput(t *testing.T) {
+	cmd := "cargo fmt -p a -p b -p c -- --check"
+	log := "$ " + cmd + "\nDiff in /repo/b/lib.rs:1:\n+new\n"
+	wantVerdict(t, fmtOutput(log, cmd), "/repo", threeCrates, []int{1}, nil, false)
+}

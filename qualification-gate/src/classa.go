@@ -327,6 +327,7 @@ func fmtBatch(cwd string, todo []*planItem, batch []int, logDir string, env Env,
 	for rest := batch; len(rest) > 0; {
 		cmd, crates := fmtCommand(todo, rest)
 		logPath := filepath.Join(logDir, "fmt-"+todo[rest[0]].check.ID+".log")
+		remove(logPath) // runLogged appends: a round reads its own output only
 		code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, min(float64(checkTimeoutS), max(deadline-now(), 0.001)))
 		if timedOut {
 			return out // the rest are asked alone
@@ -344,7 +345,7 @@ func fmtBatch(cwd string, todo []*planItem, batch []int, logDir string, env Env,
 		for k, i := range rest {
 			reads[k] = todo[i].check.Reads
 		}
-		own, asked, all := fmtVerdicts(readText(logPath), cwd, reads)
+		own, asked, all := fmtVerdicts(fmtOutput(readText(logPath), cmd), cwd, reads)
 		if all {
 			return out
 		}
@@ -368,6 +369,11 @@ func fmtBatch(cwd string, todo []*planItem, batch []int, logDir string, env Env,
 		rest = next
 	}
 	return out
+}
+
+// fmtOutput is what a run said: runLogged writes its command first, as "$ <cmd>", and that line is not output.
+func fmtOutput(logText, cmd string) string {
+	return strings.TrimPrefix(logText, "$ "+cmd+"\n")
 }
 
 // fmtCommand is the one cargo fmt that checks the crates of idx, and their names.
