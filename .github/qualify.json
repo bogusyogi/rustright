@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "one", "test": ["TestP110ReleaseChecksOnThisSystemOnly", "TestP168VersionWhileTheLaneIsHeld", "TestP158ChangedPackageCommandReruns", "TestP140NamedTargetReleaseBuild", "TestJourneyT2GoVetRunsAndItsFaultFailsTheBuild", "TestJourneyT5EveryStepPrintsItsTime", "TestJourneyT2BuildAndPreflightCauseNoDeployment", "TestEveryFailureOnTheListHasItsTest"], "package": "./e2e"}
+{"systems": ["linux", "windows"], "part": "small"}
