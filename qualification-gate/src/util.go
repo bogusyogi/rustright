@@ -14,6 +14,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -297,21 +298,7 @@ func num(m M, key string) (float64, bool) {
 	return 0, false
 }
 
-func truthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case string:
-		return x != ""
-	case float64:
-		return x != 0
-	case int:
-		return x != 0
-	}
-	return true
-}
+func truthy(v any) bool { return !slices.Contains([]any{nil, false, "", 0.0, 0}, v) }
 
 // A path not made yet is resolved through the nearest folder above it that is (CI, 11 December: under macOS's /var, a link to /private/var, and a Windows short name, a
 // compile into a folder not yet made was taken for one outside the gate's target folder).

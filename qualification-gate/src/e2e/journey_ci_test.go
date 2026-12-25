@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A public project whose release runs on GitHub, with a stand-in for `gh`: what is refused before a dispatch, and what each end means.
@@ -342,5 +343,77 @@ func TestJourneyRemoteRunsSideBySide(t *testing.T) {
 		if len(ids) != len(ends) {
 			t.Errorf("runs share an id: %v", ids)
 		}
+	})
+}
+
+// GitHub limited this account's requests while a run was watched, Gate gave up after five reads, and the run passed unseen (25 December 2026).
+func TestJourneyAWatchedRunOutlastsALimit(t *testing.T) {
+	j := newJourney(t)
+	gh, callLog := j.installMockGH()
+	j.git("remote", "add", "origin", "https://github.com/example/app.git")
+	j.write("src.txt", "x\n")
+	j.writeConfig(map[string]any{"checks": []map[string]any{check("ok", stepCmd("pass"))},
+		"workspaces": []map[string]any{space("ws", map[string]any{"build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}})}, "ci": map[string]any{"workflow": "ci.yml"}})
+	j.write(".github/workflows/ci.yml", startableWorkflow)
+	sha := j.commit("a project with CI")
+	_ = os.WriteFile(filepath.Join(gh, "gh-run"), []byte("completed "+sha+" success"), 0o644)
+	next := func(answers ...string) { // what GitHub says to the next reads, before the run's own state
+		for i, text := range answers {
+			if err := os.WriteFile(filepath.Join(gh, fmt.Sprintf("gh-says-%02d", i)), []byte(strings.ReplaceAll(text, "\n", "\r\n")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	count := func(what string) int { return strings.Count(readOr(callLog), what) }
+	limit := func(headers string) string {
+		return "HTTP/2.0 403 Forbidden\n" + headers + "\n" + `{"message":"API rate limit exceeded for user ID 1.","status":"403"}`
+	}
+	const denied = "HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 4000\n\n" + `{"message":"Resource not accessible by personal access token","status":"403"}`
+
+	j.step("more refusals than Gate forgives a fault are waited out, and the run is sent once", func(t *testing.T) {
+		soon := func() string {
+			return fmt.Sprintf("X-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: %d\n", time.Now().Unix())
+		}
+		next(limit("Retry-After: 1\n"), limit(soon()), limit("Retry-After: 0\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 1\n"), limit(soon()), limit(soon()), limit(soon()), limit(soon()))
+		sent, read := count("/dispatches"), count("/actions/runs/")
+		going := j.start(j.repo, "remote", "--json")
+		going.passes("a run watched through seven limits")
+		if count("/dispatches") != sent+1 || count("/actions/runs/") != read+8 {
+			t.Errorf("sent %d times and read %d times", count("/dispatches")-sent, count("/actions/runs/")-read)
+		}
+		contains(t, "what Gate says while it waits", going.err(), "GitHub limits requests", "/actions/runs/27100000001")
+		if receipt := readResult(t, stageDir(t, j.envBox, sha), "ci-"+sha); receipt["conclusion"] != "success" || receipt["workflow_run_id"] != float64(27100000001) {
+			t.Errorf("the receipt: %v", receipt)
+		}
+	})
+
+	j.step("a refusal for want of a right is no limit, and names the run that was sent", func(t *testing.T) {
+		next(denied, denied, denied, denied, denied)
+		sent := count("/dispatches")
+		code, doc := gateJSON(t, j.envBox, "remote", "--json")
+		if code != 2 || doc["status"] != "refused" || at(doc, "ci", "workflow_run_id") != float64(27100000001) || !strings.Contains(fmt.Sprint(at(doc, "ci", "url")), "/actions/runs/27100000001") {
+			t.Errorf("a denied read: exit %d, %v", code, doc)
+		}
+		contains(t, "why it stopped", fmt.Sprint(at(doc, "ci", "error")), "five times running", "not accessible")
+		if count("/dispatches") != sent+1 {
+			t.Errorf("sent %d times", count("/dispatches")-sent)
+		}
+	})
+
+	j.step("a wait of an hour can be cancelled, and names the run", func(t *testing.T) {
+		next(limit(fmt.Sprintf("X-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: %d\n", time.Now().Add(time.Hour).Unix())))
+		read := count("/actions/runs/")
+		going := j.start(j.repo, "remote")
+		until(t, "Gate waits for GitHub", func() bool { return strings.Contains(going.err(), "GitHub limits requests") })
+		time.Sleep(2 * time.Second)
+		if n := count("/actions/runs/") - read; n != 1 {
+			t.Errorf("GitHub was asked %d times during the wait", n)
+		}
+		began := time.Now()
+		j.say(0, "cancel", asked(t, j.home, j.repo))
+		if code := going.ends(); code == 0 || time.Since(began) > 30*time.Second {
+			t.Errorf("a cancelled wait: exit %d after %s", code, time.Since(began))
+		}
+		contains(t, "what a person is told", going.out(), "stopped watching run 27100000001", "the run goes on at https://github.com/example/app/actions/runs/27100000001")
 	})
 }

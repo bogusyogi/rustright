@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -290,6 +291,16 @@ func main() {
 				fmt.Println("{}")
 				return
 			case strings.Contains(endpoint, "/actions/runs/"): // a run as the test sets it: "<status> <head_sha> [conclusion]"
+				if next, _ := filepath.Glob(filepath.Join(selfDir, "gh-says-*")); len(next) > 0 { // whole answers with their headers, one for each read, and gh ends as it does on an error
+					said, _ := os.ReadFile(next[0])
+					_ = os.Remove(next[0])
+					fmt.Print(string(said))
+					fmt.Fprintln(os.Stderr, "gh: refused")
+					os.Exit(1)
+				}
+				if slices.Contains(os.Args, "-i") {
+					fmt.Print("HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4000\r\n\r\n")
+				}
 				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run-"+filepath.Base(endpoint)))
 				if err != nil {
 					said, err = os.ReadFile(filepath.Join(selfDir, "gh-run"))

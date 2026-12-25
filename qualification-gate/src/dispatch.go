@@ -17,17 +17,31 @@ var (
 	githubSlug        = regexp.MustCompile(`github\.com[:/]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 )
 
+var limitHeader = regexp.MustCompile(`(?im)^(retry-after|x-ratelimit-remaining|x-ratelimit-reset): *(\d+) *$`)
+
+// limited says that GitHub asks us to come back later, and after how long. A refusal for want of a right is a 403 as well, and no wait helps it.
+func limited(answer string, now time.Time, again int) (time.Duration, bool) {
+	head, body, _ := strings.Cut(strings.ReplaceAll(answer, "\r\n", "\n"), "\n\n")
+	says := map[string]int64{"x-ratelimit-remaining": -1}
+	for _, m := range limitHeader.FindAllStringSubmatch(head, -1) {
+		says[strings.ToLower(m[1])], _ = strconv.ParseInt(m[2], 10, 64)
+	}
+	status, _, _ := strings.Cut(strings.TrimPrefix(head, "HTTP/2.0 "), " ")
+	after, told := says["retry-after"]
+	switch {
+	case status != "429" && (status != "403" || !told && !strings.Contains(strings.ToLower(body), "rate limit")):
+		return 0, false
+	case told:
+		return max(time.Second, time.Duration(after)*time.Second), true
+	case says["x-ratelimit-remaining"] == 0 && says["x-ratelimit-reset"] > 0:
+		return max(time.Second, time.Unix(says["x-ratelimit-reset"]+1, 0).Sub(now)), true
+	}
+	return min(time.Minute<<min(again, 4), 15*time.Minute), true // GitHub's own advice where it names no time: a minute, and longer each time
+}
+
 func ghRun(args ...string) (string, error) {
 	out, code, ok := ghCall(30*time.Second, args...)
 	return out, either[error](ok && code == 0, nil, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out))
-}
-
-type ClassACounts struct {
-	Total   int `json:"total"`
-	Cached  int `json:"cached"`
-	Ran     int `json:"ran"`
-	Failed  int `json:"failed"`
-	Skipped int `json:"skipped"`
 }
 
 // ghAPIVersion is the REST version whose dispatch answer names the run it started (workflow_run_id).

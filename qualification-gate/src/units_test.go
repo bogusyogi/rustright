@@ -909,3 +909,16 @@ func TestAGoWorkspaceIsBuiltByOneRunAtATime(t *testing.T) {
 	free()
 	<-second
 }
+
+func TestTruthy(t *testing.T) {
+	for _, v := range []any{nil, false, "", 0.0, 0} {
+		if truthy(v) {
+			t.Errorf("%#v is no yes", v)
+		}
+	}
+	for _, v := range []any{true, "x", 0.5, -1, M{}, []any{}, []string{"a"}, int64(0)} {
+		if !truthy(v) {
+			t.Errorf("%#v is no no", v)
+		}
+	}
+}

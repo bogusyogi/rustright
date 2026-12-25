@@ -1021,30 +1021,26 @@ func runCI(a *parsed, route string) int {
 	out["status"], out["ci"] = either(code == exitOK, "pass", either(code == exitFailed, "fail", "refused")), ci
 	if a.flag["json"] {
 		printJSON(out)
-	} else if ci["url"] != nil {
-		fmt.Printf("CI: %v %v  %v\n", ci["status"], ci["conclusion"], ci["url"])
+	} else if why := str(ci, "error"); why != "" {
+		fmt.Println("CI: " + why)
 	} else {
-		fmt.Println("CI: " + str(ci, "error"))
+		fmt.Printf("CI: %v %v  %v\n", ci["status"], ci["conclusion"], ci["url"])
 	}
 	return code
 }
 
 // ciExit is the exit code of a workflow's conclusion: a success is 0, a failure 1, and any other end 2.
 func ciExit(conclusion string) int {
-	switch conclusion {
-	case "success":
-		return exitOK
-	case "failure":
-		return exitFailed
-	}
-	return exitUsage
+	return either(conclusion == "success", exitOK, either(conclusion == "failure", exitFailed, exitUsage))
 }
 
 // dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub says it is completed. A transient fault of gh is never held
 // against the commit: nothing is kept that a second try would find in its way. It writes ci-<commit>.json, since commits can share a tree, and exits 0 for a success, 1 for a failure, 2 for any other end.
 func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
-	stop := func(format string, a ...any) (int, M) {
-		return exitUsage, M{"status": "refused", "error": fmt.Sprintf(format, a...)}
+	sent := M{}
+	stop := func(format string, a ...any) (int, M) { // a run that was sent stays named, whatever ended the watch
+		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
+		return exitUsage, sent
 	}
 	wf, ref, err := dispatchWorkflow(r.repo, r.sha)
 	if err != nil {
@@ -1068,12 +1064,15 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	}
 	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
 	deadline := time.Now().Add(6 * time.Hour)
-	failures := 0
+	sent["workflow_run_id"], sent["url"] = started.ID, url
+	failures, limits := 0, 0
 	for delay := time.Second; ; delay = min(delay*2, 15*time.Second) {
-		out, code, ok := ghCall(30*time.Second, "api", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),
+		pause := delay
+		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),
 			"--jq", `.status + " " + .head_sha + " " + (.conclusion // "")`)
-		if f := strings.Fields(out); ok && code == 0 && len(f) >= 2 {
-			failures = 0
+		_, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
+		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
+			failures, limits = 0, 0
 			if f[0] == "completed" && f[1] != r.sha {
 				return stop("the run at %s is of commit %s, not of %s: it says nothing about this commit", url, f[1], r.sha)
 			}
@@ -1086,13 +1085,16 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 				}
 				return ciExit(conclusion), ci
 			}
+		} else if wait, is := limited(out, time.Now(), limits); is { // no fault of the run's, and it is never sent again
+			pause, limits = min(wait, time.Until(deadline)), limits+1
+			eprint(fmt.Sprintf("GitHub limits requests: the next look is at %s, and the run goes on at %s", time.Now().Add(pause).Format("15:04:05"), url))
 		} else if failures++; failures >= 5 {
-			return stop("gh could not read run %d (%s) five times running; the run goes on at %s", started.ID, out, url)
+			return stop("gh could not read run %d (%s) five times running; the run goes on at %s", started.ID, either(said != "", said, out), url)
 		}
-		if stopping.Load() || time.Now().After(deadline) {
+		for end := time.Now().Add(pause); time.Now().Before(end) && !stopping.Load(); time.Sleep(100 * time.Millisecond) {
+		}
+		if stopping.Load() || time.Now().After(deadline) { // after the wait: a run that was cancelled in it is not looked at again
 			return stop("stopped watching run %d before it completed; the run goes on at %s", started.ID, url)
-		}
-		for end := time.Now().Add(delay); time.Now().Before(end) && !stopping.Load(); time.Sleep(100 * time.Millisecond) {
 		}
 	}
 }
