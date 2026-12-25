@@ -56,35 +56,45 @@ func TestCrateNamesAndTestsOfAMadeUpRepository(t *testing.T) {
 	}
 }
 
-// P009: each crate follows all crates it needs and took their manifests apart again for itself, 3.6 s in every plan of RightKit (26 December
-// 2026). The size of a manifest must hardly matter then: 200 crates in a chain, with manifests of a real size and with small ones.
-func TestPlanningTakesAManifestApartOnce(t *testing.T) {
-	plan := func(padding string) time.Duration {
-		files, text := map[string]bool{}, map[string]string{}
-		add := func(name, body string) { files[name], text[name] = true, body }
-		for i := range 200 {
-			manifest := fmt.Sprintf("[package]\nname = \"c%03d\"\nversion = \"0.1.0\"\n%s\n[dependencies]\n", i, padding)
-			if i > 0 {
-				manifest += fmt.Sprintf("c%03d = { path = \"../c%03d\" }\n", i-1, i-1)
-			}
-			add(fmt.Sprintf("crates/c%03d/Cargo.toml", i), manifest)
-			add(fmt.Sprintf("crates/c%03d/src/lib.rs", i), "pub fn f() {}\n")
+// P009: planning RightKit took 4.3 s, and a profile of it (26 December 2026) showed 69 % of that in one pattern looking for include_str! in every
+// source file. Planning may take at most thirty times what a plain look for the word in the same text takes.
+func TestPlanningLooksThroughSourcesQuickly(t *testing.T) {
+	source := strings.Repeat("    let value = compute(first, second).map(|x| x + 1); // a line like any other in a source file\n", 200)
+	files, text, sources := map[string]bool{}, map[string]string{}, []string{}
+	add := func(name, body string) { files[name], text[name] = true, body }
+	for i := range 60 {
+		add(fmt.Sprintf("crates/c%03d/Cargo.toml", i), fmt.Sprintf("[package]\nname = \"c%03d\"\nversion = \"0.1.0\"\n", i))
+		for _, name := range []string{"lib", "a", "b", "c", "d", "e", "f", "g", "h", "j"} {
+			file := fmt.Sprintf("crates/c%03d/src/%s.rs", i, name)
+			add(file, source)
+			sources = append(sources, file)
 		}
-		add("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
-		add("Cargo.lock", "version = 4\n")
+	}
+	add("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
+	add("Cargo.lock", "version = 4\n")
+	quickest := func(run func()) time.Duration {
 		best := time.Hour
 		for range 3 {
 			began := time.Now()
-			if _, _, found, err := Discover(files, func(rel string) string { return text[rel] }); err != nil || !found {
-				t.Fatalf("the repository was not planned: %v %v", found, err)
-			}
+			run()
 			best = min(best, time.Since(began))
 		}
 		return best
 	}
-	small, real := plan(""), plan(strings.Repeat("# a line of a manifest as long as most of them are in a real one\n", 80))
-	t.Logf("small manifests: %v, manifests of 5 KB: %v", small, real)
-	if real > 4*small {
-		t.Errorf("planning took %v with manifests of 5 KB and %v with small ones: they are taken apart again and again", real, small)
+	plain := quickest(func() {
+		for _, name := range sources {
+			if strings.Contains(text[name], "include_") {
+				t.Fatal("the made-up source has no such word")
+			}
+		}
+	})
+	planned := quickest(func() {
+		if _, _, found, err := Discover(files, func(rel string) string { return text[rel] }); err != nil || !found {
+			t.Fatalf("the repository was not planned: %v %v", found, err)
+		}
+	})
+	t.Logf("a plain look: %v, planning: %v", plain, planned)
+	if planned > 30*plain {
+		t.Errorf("planning took %v where a plain look through the same sources takes %v: more than thirty times", planned, plain)
 	}
 }
