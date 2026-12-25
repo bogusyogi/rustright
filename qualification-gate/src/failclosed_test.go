@@ -228,6 +228,7 @@ func TestABrokenRecordOfAPassIsNoPass(t *testing.T) {
 func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	r := newRepo(t)
 	r.write("a.txt", "x\n")
@@ -236,7 +237,6 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	says := func(word string) string { return "echo " + word + " >> " + ran + word }
 	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}, {ID: "tool", Dir: "."}},
 		Checks: []Check{{ID: "release-app", Workspace: "app", Cmd: says("machine"), Reads: []string{"."}}, {ID: "files", Cmd: says("files"), Reads: []string{"."}}}}
-	defer func() { held = nil }()
 	for range 2 {
 		if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
 			t.Fatalf("the checks: %v %v", doc, err)

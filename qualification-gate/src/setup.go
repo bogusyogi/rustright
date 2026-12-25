@@ -148,6 +148,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		before := untracked(cwd)
 		keep := keptTimes(cwd, step.Outputs)
 		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit)
+		code = refusedExit(code, logPath) // P120: a compile refused inside the setup is red whatever its shell returned (26 December 2026)
 		keep()
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		problem := ""

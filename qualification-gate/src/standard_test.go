@@ -125,6 +125,8 @@ func TestStandardOrphanedLockMember_Issue35(t *testing.T) {
 
 // The standard is a preflight row the gate runs itself: no program, no floor.json, on the commit.
 func TestStandardRulesAreACheckRow(t *testing.T) {
+	saved := stepsFile // the run points it into this test's home, which is gone afterwards
+	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := stdApp(t)

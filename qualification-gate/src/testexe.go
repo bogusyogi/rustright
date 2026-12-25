@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -315,6 +316,39 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		}
 	}
 	return code, time.Since(started).Seconds(), false, true
+}
+
+var (
+	testTotals   = regexp.MustCompile(`test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; \d+ measured; (\d+) filtered out`)
+	ignoredTests = regexp.MustCompile(`(?m)^test (.+?) \.\.\. ignored(?:, ([^\r\n]*))?\r?$`) // #[ignore = "reason"] prints its reason after the comma
+)
+
+// testsRan says why a Rust test step's log is no pass, or "": an ignored test with no reason is red and named, and so is a step in which nothing
+// ran and nothing was ignored with a reason. The names of the tests ignored with a reason are returned. A crate with no test at all passes (P165, 26 December 2026).
+func testsRan(log string) (problem string, reasoned []string) {
+	ran, left := 0, 0
+	for _, m := range testTotals.FindAllStringSubmatch(log, -1) {
+		passed, _ := strconv.Atoi(m[1])
+		failed, _ := strconv.Atoi(m[2])
+		ignored, _ := strconv.Atoi(m[3])
+		filtered, _ := strconv.Atoi(m[4])
+		ran, left = ran+passed+failed, left+ignored+filtered
+	}
+	var bare []string
+	for _, m := range ignoredTests.FindAllStringSubmatch(log, -1) {
+		if strings.TrimSpace(m[2]) == "" {
+			bare = append(bare, m[1])
+		} else {
+			reasoned = append(reasoned, m[1])
+		}
+	}
+	switch {
+	case len(bare) > 0:
+		return fmt.Sprintf("%d ignored test(s) give no reason, so they are red: add #[ignore = \"reason\"]: %s", len(bare), strings.Join(bare, ", ")), reasoned
+	case ran == 0 && left > 0 && len(reasoned) == 0:
+		return fmt.Sprintf("%d test(s) were left out and none ran, and none is ignored with a reason: this step is no pass", left), reasoned
+	}
+	return "", reasoned
 }
 
 // testExesKept says whether the programs this build step made for the tests are still there: a stored compile whose test programs are gone is compiled again.
