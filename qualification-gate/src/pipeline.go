@@ -184,13 +184,13 @@ func lastBuiltFile(rkey, wsID string) string {
 
 // fileEvidence is every file below root as a sealed output: its digest and mode, or the link it is. A file the gate
 // cannot read is an error, not a gap.
-func fileEvidence(root string) (M, error) {
+func fileEvidence(root string, outputs ...string) (M, error) {
 	type file struct {
 		rel, path, value string
 		mode             os.FileMode
 	}
 	var found []*file
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+	visit := func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -208,14 +208,19 @@ func fileEvidence(root string) (M, error) {
 		}
 		found = append(found, one)
 		return nil
-	})
-	if err != nil {
-		return nil, err
+	}
+	if len(outputs) == 0 {
+		outputs = []string{"."}
+	}
+	for _, rel := range outputs {
+		if err := filepath.Walk(filepath.Join(root, filepath.FromSlash(rel)), visit); err != nil {
+			return nil, err
+		}
 	}
 	// Read side by side: one by one an app's node_modules took 35 seconds on the Dell, before and after its lint (23 December 2026).
 	var next atomic.Int64
 	var readers sync.WaitGroup
-	for range runtime.NumCPU() {
+	for range min(runtime.NumCPU(), len(found)) {
 		readers.Go(func() {
 			for n := next.Add(1) - 1; n < int64(len(found)); n = next.Add(1) - 1 {
 				if one := found[n]; one.value == "" {
@@ -309,11 +314,16 @@ func stored(step planStep) M {
 	}
 	files := M{}
 	for rel, v := range sums {
-		value := fmt.Sprint(v)
-		digest, _, _ := strings.Cut(value, ":") // the digest, without the file's mode recorded beside it
-		files[rel] = either(strings.HasPrefix(value, "link to "), value, digest)
+		files[rel] = evidenceDigest(v)
 	}
 	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": files}
+}
+
+// Product comparisons historically use file bytes, while links use their target.
+func evidenceDigest(v any) string {
+	value, _ := v.(string)
+	digest, _, _ := strings.Cut(value, ":")
+	return either(strings.HasPrefix(value, "link to "), value, digest)
 }
 
 // Check all declared paths and the complete stored file digest map before allowing reuse.

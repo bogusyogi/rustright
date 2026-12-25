@@ -556,7 +556,8 @@ func execute(job M, jobDir string, pause func()) M {
 	if web {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
-	rewrittenOutputs(target, built, report)
+	compiled := slices.Concat(lints, built, testing)
+	rewrittenOutputs(target, compiled, report, 0)
 	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(tests)+len(packed) > 0 && !failed {
 		proof := buildOutputProof(steps)
@@ -582,10 +583,13 @@ func execute(job M, jobDir string, pause func()) M {
 		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "RUSTDOC", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target, retained)...)
+	tested := slices.Concat(compiled, tests)
+	rewrittenOutputs(target, tested, report, len(compiled))
 	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
 		compile(packed, false)
+		rewrittenOutputs(target, slices.Concat(tested, packed), report, len(tested))
 	}
 	failed = slices.ContainsFunc(report, stopped)
 	if after := str(job, "after"); after != "" && !failed {

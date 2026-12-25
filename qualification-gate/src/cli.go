@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -644,10 +645,7 @@ func defaultHostBin() string {
 	case "darwin":
 		return filepath.Join(home, "Library", "RustRight", "bin", "gate")
 	case "windows":
-		base := os.Getenv("LOCALAPPDATA")
-		if base == "" {
-			base = filepath.Join(home, "AppData", "Local")
-		}
+		base := cmp.Or(os.Getenv("LOCALAPPDATA"), filepath.Join(home, "AppData", "Local"))
 		return filepath.Join(base, "RustRight", "bin", "gate.exe")
 	default:
 		return filepath.Join(home, ".local", "bin", "gate")

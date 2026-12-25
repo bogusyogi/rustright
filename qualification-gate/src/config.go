@@ -250,22 +250,12 @@ func thisSystem(systems []string, where string, problems *[]string) bool {
 }
 
 func stringList(raw any) ([]string, bool) {
-	if raw == nil {
-		return []string{}, true
-	}
 	list, ok := raw.([]any)
-	if !ok {
+	out := strs(list)
+	if raw != nil && (!ok || len(out) != len(list) || slices.Contains(out, "")) {
 		return []string{}, false
 	}
-	out := []string{}
-	for _, v := range list {
-		s, ok := v.(string)
-		if !ok || s == "" {
-			return []string{}, false
-		}
-		out = append(out, s)
-	}
-	return out, true
+	return either(out == nil, []string{}, out), true
 }
 
 // reads is a list of paths inside the repository, sorted and without repeats; nil (not given) is the whole folder.
@@ -533,8 +523,7 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	guarded = tripwireEnv(guarded)
 	// A fingerprint is a version question, never permission to compile while planning preflight.
 	env = guarded.list()
-	sorted := slices.Clone(env)
-	slices.Sort(sorted)
+	sorted := slices.Sorted(slices.Values(env))
 	id := digestOf([]any{cmd.Args, where, sorted})
 	if known, ok := c.said[id]; ok {
 		return known
@@ -642,11 +631,8 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 		ctx.Go = c.goIdentity(bin, "", where, env)
 	}
 	for _, name := range c.Env {
-		if value, set := os.LookupEnv(name); set {
-			ctx.Env = append(ctx.Env, []any{name, value})
-		} else {
-			ctx.Env = append(ctx.Env, []any{name, nil})
-		}
+		value, set := os.LookupEnv(name)
+		ctx.Env = append(ctx.Env, []any{name, either[any](set, value, nil)})
 	}
 	if c.ctxFor == nil {
 		c.ctxFor = map[string]Context{}
@@ -738,9 +724,8 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 // Linkers and flags in Cargo home and ancestor configs affect every step key.
 // Exclude the gate's own stand-in block, which leaves compiled bytes unchanged.
 func machineCargo() string {
-	var files []string
 	cargoHome := realPath(filepath.Dir(cargoConfig())) // two spellings of one Cargo home are one machine
-	files = append(files, filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config"))
+	files := []string{filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config")}
 	for d := realPath(home()); ; d = filepath.Dir(d) {
 		files = append(files, filepath.Join(d, ".cargo", "config.toml"), filepath.Join(d, ".cargo", "config"))
 		if filepath.Dir(d) == d {

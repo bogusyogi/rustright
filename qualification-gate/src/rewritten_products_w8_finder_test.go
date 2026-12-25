@@ -28,14 +28,14 @@ func TestLaterBuildStepCannotRemoveAnEarlierProduct(t *testing.T) {
 		t.Fatal(err)
 	}
 	outcomes := []M{{"name": prior.Name, "status": "pass"}, {"name": "build:2", "status": "pass"}}
-	rewrittenOutputs(target, plan, outcomes)
+	rewrittenOutputs(target, plan, outcomes, 0)
 	if outcomes[0]["status"] != "pass" || !cacheGet(prior.Key) {
 		t.Fatalf("an unchanged product did not keep its positive proof: %v", outcomes)
 	}
 	if err := os.Remove(product); err != nil {
 		t.Fatal(err)
 	}
-	rewrittenOutputs(target, plan, outcomes)
+	rewrittenOutputs(target, plan, outcomes, 0)
 	if outcomes[0]["status"] != "fail" || outcomes[0]["reason"] != "rewritten-output" || cacheGet(prior.Key) {
 		t.Fatalf("lost bundle member kept an earlier build pass: %v, cached=%t", outcomes, cacheGet(prior.Key))
 	}

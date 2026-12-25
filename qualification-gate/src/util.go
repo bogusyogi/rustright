@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -52,11 +53,9 @@ func recordedHome() string {
 }
 
 func home() string {
-	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), either(recordedHome() != "", recordedHome(), filepath.Join(either(accountHome() != "", accountHome(), os.TempDir()), ".simple-gate")))
-	if abs, err := filepath.Abs(path); err == nil {
-		return abs
-	}
-	return path
+	path := cmp.Or(os.Getenv("GATE_HOME"), recordedHome(), filepath.Join(cmp.Or(accountHome(), os.TempDir()), ".simple-gate"))
+	abs, err := filepath.Abs(path)
+	return either(err == nil, abs, path)
 }
 
 func p(parts ...string) string {
@@ -84,10 +83,7 @@ var lastStamp atomic.Int64
 
 // Keep sequential IDs ordered even on coarse Windows clocks.
 func newID() string {
-	stamp := time.Now().UnixNano()
-	if last := lastStamp.Load(); stamp <= last {
-		stamp = last + 1
-	}
+	stamp := max(time.Now().UnixNano(), lastStamp.Load()+1)
 	lastStamp.Store(stamp)
 	return fmt.Sprintf("%020d-%s", stamp, randomHex(3))
 }
@@ -222,9 +218,7 @@ func jsonItems[T any](v any) (out []T) {
 func strs(v any) []string { return jsonItems[string](v) }
 
 func splitLines(text string) []string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.TrimSuffix(text, "\n")
-	if text == "" {
+	if text = strings.TrimSuffix(strings.ReplaceAll(text, "\r\n", "\n"), "\n"); text == "" {
 		return nil
 	}
 	return strings.Split(text, "\n")

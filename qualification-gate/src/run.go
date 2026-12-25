@@ -125,16 +125,17 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		tree.close()
 		return 127, since(), false
 	}
+	deadline := time.Now().Add(time.Duration(timeoutS * float64(time.Second)))
 	if tests {
 		giveWay(c)
 	}
 	if stepsFile != "" {
-		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid)))
+		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid, deadline)))
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
 	finished := true
-	limit := time.After(time.Duration(timeoutS * float64(time.Second)))
+	limit := time.After(time.Until(deadline))
 	asked := time.NewTicker(300 * time.Millisecond)
 	defer asked.Stop()
 	said, next := time.NewTimer(10*time.Second), 10*time.Second // then at 20, 40 and so on: a long run and a stuck one both looked like nothing
@@ -142,10 +143,9 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	for waiting := true; waiting; {
 		select {
 		case <-done:
-			waiting = false
+			finished, waiting = time.Now().Before(deadline), false
 		case <-limit:
 			finished, waiting = false, false
-			fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.\n", int(timeoutS))
 		case <-said.C:
 			eprint(fmt.Sprintf("still running after %.0f s: %s", since(), logPath))
 			said.Reset(next)
@@ -156,6 +156,9 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 				fmt.Fprintf(out, "\nstopped: the gate was told to stop\n")
 			}
 		}
+	}
+	if !finished && !time.Now().Before(deadline) {
+		fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.\n", int(timeoutS))
 	}
 	// End any remaining children on completion, cancellation or timeout.
 	tree.endAll(c, finished)

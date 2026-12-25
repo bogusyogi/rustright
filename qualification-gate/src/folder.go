@@ -4,8 +4,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"maps"
 	"os"
@@ -18,8 +16,7 @@ import (
 
 // folderKey names a checkout: worktrees of one repository share its key, and each keeps its own setup marks.
 func folderKey(root string) string {
-	sum := sha256.Sum256([]byte(realPath(root)))
-	return hex.EncodeToString(sum[:])[:12]
+	return sha256Hex([]byte(realPath(root)))[:12]
 }
 
 // mainFolder is the repository's main checkout when root is a worktree beside it, else "". Adrian, 22 December 2026: worktrees

@@ -102,6 +102,16 @@ func gateTestNames(t *testing.T) map[string]bool {
 						}
 						return false
 					}
+					if loop, ok := n.(*ast.ForStmt); ok {
+						// The initializer runs, but literal false prevents both the body and post.
+						if cond, ok := ast.Unparen(loop.Cond).(*ast.Ident); ok &&
+							cond.Name == "false" && cond.Obj == nil && !packageNames[file.Name.Name][cond.Name] {
+							if loop.Init != nil {
+								ast.Inspect(loop.Init, visit)
+							}
+							return false
+						}
+					}
 					if branch, ok := n.(*ast.IfStmt); ok {
 						// Only prune an unshadowed, predeclared literal. Arbitrary
 						// conditions and runtime reachability are outside this guard.

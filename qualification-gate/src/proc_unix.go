@@ -123,8 +123,12 @@ func ownsTrees() bool { return true }
 
 // Retain the display time but bind Linux ownership to start ticks since boot.
 // Even a missing process listing or a clock change must not alter that identity.
-func leaderStart(pid int) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func leaderStart(pid int, limits ...time.Time) string {
+	budget := 3 * time.Second
+	if len(limits) > 0 {
+		budget = min(budget, time.Until(limits[0]))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", either(runtime.GOOS == "linux", "-q", "-p"), strconv.Itoa(pid))
 	cmd.Env, cmd.WaitDelay = append(os.Environ(), "LC_ALL=C"), time.Second // one spelling of the time, whoever asks

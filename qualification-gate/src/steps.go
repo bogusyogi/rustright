@@ -82,29 +82,41 @@ func missingProgram(steps []planStep, env Env) string {
 	return ""
 }
 
-// rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176).
-func rewrittenOutputs(target string, steps []planStep, report []M) {
+// rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176). Only writers from after participate.
+func rewrittenOutputs(target string, steps []planStep, report []M, after int) {
 	for n, step := range steps {
-		if len(step.Outputs) == 0 || !slices.ContainsFunc(steps[n+1:], func(later planStep) bool { return later.Run }) {
+		if len(step.Outputs) == 0 || !slices.ContainsFunc(steps[max(n+1, after):], func(later planStep) bool { return later.Run }) {
 			continue
 		}
 		at := slices.IndexFunc(report, func(row M) bool {
 			return row["name"] == step.Name && (row["status"] == "pass" || row["status"] == "cached")
 		})
-		files := stored(step)
-		if at < 0 || files == nil {
+		sealed := readJSON(sumsFile(step.Key))
+		if at < 0 || sealed == nil {
 			continue
 		}
-		for rel, sum := range files["sha256"].(M) {
-			built := filepath.Join(target, filepath.FromSlash(rel))
-			if !strings.HasPrefix(fmt.Sprint(sum), "link to ") && (!isFile(built) || fileDigest(built) != sum) {
-				remove(cachePath(step.Key))
-				report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
-				report[at]["tail"] = "a later step changed " + rel + ", which this step made and the gate had stored: one step makes a file"
-				break
+		if rel := rewrittenProduct(target, step.Outputs, sealed); rel != "" {
+			remove(cachePath(step.Key))
+			report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
+			report[at]["tail"] = "a later step changed " + rel + ", which this step made and the gate had stored: one step makes a file"
+		}
+	}
+}
+
+// Compare the whole declared product, not other files in its target directory.
+func rewrittenProduct(target string, outputs []string, sealed M) string {
+	live, err := fileEvidence(target, outputs...)
+	if err != nil {
+		return err.Error()
+	}
+	for _, names := range []M{sealed, live} {
+		for rel := range names {
+			if evidenceDigest(sealed[rel]) != evidenceDigest(live[rel]) {
+				return rel
 			}
 		}
 	}
+	return ""
 }
 
 // cargoRun is one Cargo command inside a step, however the step wraps or chains it.
