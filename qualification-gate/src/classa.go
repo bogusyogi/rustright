@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -257,6 +258,186 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	return outcome{code, seconds, timedOut, logPath}
 }
 
+// fmtCrate is the fmt check of one crate, `cargo fmt -p <crate> -- --check`: each crate keeps its own check and id.
+var fmtCrate = regexp.MustCompile(`^cargo fmt -p ([\w-]+) -- --check$`)
+
+// diffHeader is the header rustfmt gives each file it would change: `Diff in <path>:<line>:` (rustfmt 1.11) or `Diff in <path> at line <line>:`.
+// The path is what comes before the last `:<digits>:`, so a Windows drive colon or a \\?\ prefix stays in it.
+var diffHeader = regexp.MustCompile(`^Diff in (.+?)(?: at line \d+:|:\d+:)$`)
+
+// fmtLine is the longest command line of a shared fmt run: Windows refuses more (error 206).
+const fmtLine = 8000
+
+// runFmtTogether runs the fmt checks of one folder and toolchain as one `cargo fmt -p a -p b ... -- --check` per command line of at most
+// fmtLine characters. Exit 0 passes them all. Otherwise a crate whose files the output names is red with its own lines, and a crate that
+// cannot be told apart is left out, so runCheck asks it alone. It answers for the checks it settled, keyed by planItem, and sets their
+// began and ended times (indexed like todo) for the check that finds edited files.
+func runFmtTogether(repo string, todo []*planItem, logDir string, env Env, deadline float64, began, ended []time.Time) map[*planItem]outcome {
+	out := map[*planItem]outcome{}
+	groups, order := map[string][]int{}, []string{}
+	for i, item := range todo {
+		if !strings.HasPrefix(item.check.ID, "fmt-") || item.check.Named || !fmtCrate.MatchString(item.check.Cmd) {
+			continue
+		}
+		key := digestOf([]any{item.check.Dir, item.extra.Context})
+		if groups[key] == nil {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], i)
+	}
+	for _, key := range order {
+		idx := groups[key]
+		cwd := filepath.Join(repo, filepath.FromSlash(todo[idx[0]].check.Dir))
+		if len(idx) < 2 || !isDir(cwd) {
+			continue
+		}
+		for _, batch := range fmtBatches(todo, idx) {
+			start := time.Now()
+			for i, settled := range fmtBatch(cwd, todo, batch, logDir, env, deadline) {
+				out[todo[i]] = settled
+				began[i], ended[i] = start, time.Now()
+			}
+		}
+	}
+	return out
+}
+
+// fmtBatches cuts the checks of one folder into runs whose command line stays within fmtLine.
+func fmtBatches(todo []*planItem, idx []int) [][]int {
+	var out [][]int
+	var cur []int
+	base := len("cargo fmt -- --check")
+	size := base
+	for _, i := range idx {
+		add := len(" -p ") + len(fmtCrate.FindStringSubmatch(todo[i].check.Cmd)[1])
+		if len(cur) > 0 && size+add > fmtLine {
+			out = append(out, cur)
+			cur, size = nil, base
+		}
+		cur, size = append(cur, i), size+add
+	}
+	return append(out, cur)
+}
+
+// fmtBatch runs one shared command and answers for each of its checks it settles, keyed by index in todo. A run that times out settles nothing.
+func fmtBatch(cwd string, todo []*planItem, batch []int, logDir string, env Env, deadline float64) map[int]outcome {
+	cmd, crates := "cargo fmt", make([]string, len(batch))
+	for k, i := range batch {
+		crates[k] = fmtCrate.FindStringSubmatch(todo[i].check.Cmd)[1]
+		cmd += " -p " + crates[k]
+	}
+	cmd += " -- --check"
+	logPath := filepath.Join(logDir, "fmt-"+todo[batch[0]].check.ID+".log")
+	code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, min(float64(checkTimeoutS), max(deadline-now(), 0.001)))
+	if timedOut {
+		return nil
+	}
+	share := seconds / float64(len(batch))
+	if code == 0 {
+		out := map[int]outcome{}
+		for _, i := range batch {
+			lp := filepath.Join(logDir, todo[i].check.ID+".log")
+			_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\nchecked with "+strings.Join(crates, ", ")+" in one run: "+cmd+"\n"), 0o644)
+			out[i] = outcome{0, share, false, lp}
+		}
+		return out
+	}
+	reads := make([][]string, len(batch))
+	for k, i := range batch {
+		reads[k] = todo[i].check.Reads
+	}
+	own, asked, all := fmtVerdicts(readText(logPath), cwd, reads)
+	if all {
+		return nil
+	}
+	out := map[int]outcome{}
+	for k, i := range batch {
+		if asked[k] {
+			continue
+		}
+		lp := filepath.Join(logDir, todo[i].check.ID+".log")
+		if lines := own[k]; len(lines) > 0 {
+			_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\n"+strings.Join(lines, "\n")+"\n"), 0o644)
+			out[i] = outcome{code, share, false, lp}
+		} else {
+			_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\nno file of this crate is named in the output of: "+cmd+"\n"), 0o644)
+			out[i] = outcome{0, share, false, lp}
+		}
+	}
+	return out
+}
+
+// ownsFile is whether a file of the commit, by its path from the folder of the check, is one a check reads: a folder read, or the file itself.
+func ownsFile(reads []string, rel string) bool {
+	for _, read := range reads {
+		if r := cleanOrDot(read); r == "." || rel == r || strings.HasPrefix(rel, r+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// fmtVerdicts reads the output of a failed shared fmt run. The lines of each diff go to the one crate whose reads name its file (reads is
+// by position in the run). A diff that two crates read marks both as asked alone; a line outside the diffs, an error, or a file that no
+// crate reads sets all, and every crate is asked alone.
+func fmtVerdicts(said, cwd string, reads [][]string) (own map[int][]string, asked map[int]bool, all bool) {
+	own, asked = map[int][]string{}, map[int]bool{}
+	type diff struct {
+		file  string
+		lines []string
+	}
+	var diffs []diff
+	for _, line := range splitLines(said) {
+		if m := diffHeader.FindStringSubmatch(line); m != nil {
+			diffs = append(diffs, diff{file: m[1], lines: []string{line}})
+			continue
+		}
+		if len(diffs) == 0 || strings.HasPrefix(line, "error") {
+			return own, asked, true
+		}
+		diffs[len(diffs)-1].lines = append(diffs[len(diffs)-1].lines, line)
+	}
+	for _, d := range diffs {
+		rel := relToFolder(cwd, d.file)
+		var owners []int
+		for k, rs := range reads {
+			if !strings.HasPrefix(rel, "../") && ownsFile(rs, rel) {
+				owners = append(owners, k)
+			}
+		}
+		switch len(owners) {
+		case 0:
+			return own, asked, true
+		case 1:
+			own[owners[0]] = append(own[owners[0]], d.lines...)
+		default:
+			for _, k := range owners {
+				asked[k] = true
+			}
+		}
+	}
+	return own, asked, false
+}
+
+// relToFolder is the path of a file rustfmt names, from the folder of its check, with / for separators. A Windows path may carry a
+// \\?\ prefix; a file outside the folder keeps a ../ path, which no crate owns.
+func relToFolder(cwd, file string) string {
+	file = strings.ReplaceAll(strings.TrimPrefix(file, `\\?\`), `\`, "/")
+	if !strings.HasPrefix(file, "/") && !(len(file) > 2 && file[1] == ':' && file[2] == '/') {
+		return file
+	}
+	bases := []string{strings.ReplaceAll(cwd, `\`, "/")}
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		bases = append(bases, strings.ReplaceAll(real, `\`, "/"))
+	}
+	for _, base := range bases {
+		if r, err := path.Rel(base, file); err == nil && !strings.HasPrefix(r, "../") && r != ".." {
+			return r
+		}
+	}
+	return "../" + file
+}
+
 func changedAt(name string) time.Time {
 	for {
 		if info, err := os.Lstat(name); err == nil {
@@ -332,6 +513,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		// A setup step may not change the commit's files: the checks would judge other files under the commit's name.
 		outcomes, slots := make([]outcome, len(todo)), make(chan struct{}, budgetNow()) // the checks share the machine's cores
 		began, ended := make([]time.Time, len(todo)), make([]time.Time, len(todo))
+		shared := runFmtTogether(repo, todo, logDir, env, deadline, began, ended)
 		var wg sync.WaitGroup
 		for i, item := range todo {
 			wg.Add(1)
@@ -341,6 +523,10 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				defer func() { <-slots }()
 				if item.check.Standard {
 					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"), item.noCargo)
+					return
+				}
+				if settled, ok := shared[item]; ok {
+					outcomes[i] = settled
 					return
 				}
 				began[i] = time.Now()
