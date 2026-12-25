@@ -60,8 +60,9 @@ def check_request(data):
     if not isinstance(part, str) or part not in PARTS:
         raise Refused(f'"part" must be small, e2e or one, not {part!r}')
     piece, test, package = data.get("piece"), data.get("test"), data.get("package")
-    if test is not None and (not isinstance(test, str) or not TEST_NAME.fullmatch(test)):
-        raise Refused(f'"test" must be the exact name of one Go test, such as TestP045, not {test!r}')
+    names = test if isinstance(test, list) and test else [test]
+    if test is not None and any(not isinstance(name, str) or not TEST_NAME.fullmatch(name) for name in names):
+        raise Refused(f'"test" must be the exact name of a Go test, such as TestP045, or a list of them, not {test!r}')
     if package is not None and (not isinstance(package, str) or package not in PACKAGES):
         raise Refused('"package" must be ., ./internal/... or ./e2e')
     if part == "small":
@@ -125,12 +126,18 @@ def jobs_for(request):
     return [{key: request[key] for key in ("part", "piece", "test", "package")}]
 
 
+def names_of(test):
+    return [] if test is None else test if isinstance(test, list) else [test]
+
+
 def label(job):
+    names = names_of(job["test"])
+    shown = names[0] + (f" and {len(names) - 1} more" if len(names) > 1 else "") if names else ""
     if job["part"] == "small":
-        return "small" if job["test"] is None else "small " + job["test"]
+        return ("small " + shown).strip()
     if job["part"] == "e2e":
         return f"e2e {job['piece']} of {PIECES}"
-    return job["test"]
+    return shown
 
 
 def matrix_for(request):
@@ -144,13 +151,14 @@ def matrix_for(request):
 
 def command(request, tests):
     """What a job runs: whether it vets, its packages, the -run pattern and the test that must pass."""
-    part, test = request["part"], request["test"]
+    part, must = request["part"], names_of(request["test"])
+    pattern = "^(" + "|".join(must) + ")$" if must else None
     if part == "small":
-        return True, [".", "./internal/..."], ("^" + test + "$") if test else None, test
+        return True, [".", "./internal/..."], pattern, must
     if part == "e2e":
         names = split(tests)[request["piece"] - 1]
-        return False, ["./e2e"], "^(" + "|".join(names) + ")$", None
-    return False, [request["package"]], "^" + test + "$", test
+        return False, ["./e2e"], "^(" + "|".join(names) + ")$", []
+    return False, [request["package"]], pattern, must
 
 
 def write_outputs(values):
@@ -203,10 +211,11 @@ def verdict(events, code, must, system):
             problems.append(f"skipped: {name} is not among the tests that may skip on {system}")
     if code != 0:
         problems.append(f"go test exited with {code}")
-    if must is None and not passed:
+    if not must and not passed:
         problems.append("no test ran and passed: zero tests is a failure")
-    if must is not None and must not in passed:
-        problems.append(f"{must} did not run and pass: a name that matches no test is a failure")
+    for name in must:
+        if name not in passed:
+            problems.append(f"{name} did not run and pass: a name that matches no test is a failure")
     return problems
 
 
@@ -239,7 +248,7 @@ def run(root, entry_text):
     problems += verdict(events, proc.returncode, must, request["systems"][0])
     if problems:
         raise Refused("the run is red: " + "; ".join(problems))
-    print("qualify: the run passed" + (f", {must} ran and passed" if must else ""))
+    print("qualify: the run passed" + (f", {', '.join(must)} ran and passed" if must else ""))
     return 0
 
 
