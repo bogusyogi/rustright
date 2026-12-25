@@ -281,16 +281,18 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	return "", either(silent, goSilent, fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got))
 }
 
-// goReplaceTarget is the local folder a go.mod replace names: "=> ./x" or "=> ../x" or "=> /x".
-var goReplaceTarget = regexp.MustCompile(`=>\s*("?)([./][^\s"]*)`)
+// goReplaceTarget is the local folder a go.mod replace names: "=> ./x", "=> ../x" or "=> /x", and Windows' `..\x`, `C:\x`, `\\server\x`.
+var goReplaceTarget = regexp.MustCompile(`=>\s*["\x60]?((?:[./\\]|[A-Za-z]:[/\\])[^\s"\x60]*)`)
 
 // goReplaceOutside names the first replace in the workspace's go.mod whose folder lies outside the commit, or "" when none does.
 func goReplaceOutside(repo, sha, dir string) string {
 	text, _ := readCommitFile(repo, sha, path.Join(dir, "go.mod"))
 	for _, m := range goReplaceTarget.FindAllStringSubmatch(text, -1) {
-		target := path.Clean(path.Join(dir, m[2]))
-		if target == ".." || strings.HasPrefix(target, "../") || path.IsAbs(target) {
-			return "replace " + m[2] + " in go.mod points outside the commit; the fetch does not read files the commit does not hold"
+		// Judged the same on every system, and before it is joined: joined to a workspace's folder, "/x" is no longer absolute (26 December 2026).
+		named := strings.ReplaceAll(m[1], `\`, "/")
+		target := path.Join(dir, named)
+		if path.IsAbs(named) || named[1:min(2, len(named))] == ":" || target == ".." || strings.HasPrefix(target, "../") {
+			return "replace " + m[1] + " in go.mod points outside the commit; the fetch does not read files the commit does not hold"
 		}
 	}
 	return ""
