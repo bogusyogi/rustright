@@ -58,4 +58,36 @@ func TestP047(t *testing.T) {
 			}
 		})
 	}
+	t.Run("another process of this user is left alone", func(t *testing.T) {
+		dir := t.TempDir()
+		markFile := filepath.Join(dir, "mark")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _, _ = runLogged(fmt.Sprintf("printenv %s > '%s'; sleep 3", markVar, markFile), false, dir, stepEnv(nil), filepath.Join(dir, "step.log"), 60)
+		}()
+		mark := ""
+		for until := time.Now().Add(10 * time.Second); mark == "" && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+			raw, _ := os.ReadFile(markFile)
+			mark = strings.TrimPrefix(strings.TrimSpace(string(raw)), markVar+"=")
+		}
+		if mark == "" {
+			t.Fatal("the step's mark was not in its environment")
+		}
+		// the mark is only in this process's arguments; the trailing ; : keeps sh from becoming sleep
+		argv := exec.Command("sh", "-c", "sleep 300; :", markVar+"="+mark)
+		argv.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		plain := exec.Command("sleep", "300")
+		plain.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		for _, c := range []*exec.Cmd{argv, plain} {
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL); _ = c.Wait() })
+		}
+		<-done
+		if !stillRunning(argv.Process.Pid) || !stillRunning(plain.Process.Pid) {
+			t.Fatal("a process of this user that the step did not start was ended")
+		}
+	})
 }

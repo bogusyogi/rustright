@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -52,7 +53,7 @@ func TestP120(t *testing.T) {
 	}
 }
 
-// TestP165: a Rust test step in which no test ran is red, and so is an ignored test the repository does not list with a reason; a crate with no test passes.
+// TestP165: an ignored test with no reason is red; a step in which nothing ran and nothing is ignored with a reason is red; a crate with no test passes.
 func TestP165(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the step runs through a shell command: not applicable on Windows")
@@ -62,7 +63,6 @@ func TestP165(t *testing.T) {
 	t.Cleanup(func() { sharedRoot = fixedRoot })
 	t.Setenv("GATE_HOME", t.TempDir())
 	r := newRepo(t)
-	r.write(ignoredTestsFile, "tests::slow | needs the network\n")
 	r.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	sha := r.commit()
 	env := stepEnv(nil)
@@ -77,13 +77,21 @@ func TestP165(t *testing.T) {
 	}
 	const ran = "running 1 test\ntest tests::one ... ok\n"
 	const summary = "\ntest result: ok. %d passed; %d failed; %d ignored; 0 measured; %d filtered out; finished in 0.00s\n"
-	unlisted := run("a1", ran+"test tests::other ... ignored, no reason\n"+fmt.Sprintf(summary, 1, 0, 1, 0))
-	if len(unlisted) != 1 || unlisted[0]["status"] != "fail" {
-		t.Fatalf("an ignored test that no list gives a reason for was reported as %v", unlisted)
+	bare := run("a1", ran+"test tests::other ... ignored\n"+fmt.Sprintf(summary, 1, 0, 1, 0))
+	if len(bare) != 1 || bare[0]["status"] != "fail" || !strings.Contains(str(bare[0], "tail"), "tests::other") {
+		t.Fatalf("an ignored test with no reason was reported as %v", bare)
 	}
-	listed := run("b2", ran+"test tests::slow ... ignored, needs the network\n"+fmt.Sprintf(summary, 1, 0, 1, 0))
-	if len(listed) != 1 || listed[0]["status"] != "pass" {
-		t.Fatalf("an ignored test listed with its reason was reported as %v", listed)
+	reasoned := run("b2", ran+"test tests::slow ... ignored, needs the network\n"+fmt.Sprintf(summary, 1, 0, 1, 0))
+	var named []string
+	if len(reasoned) == 1 {
+		named, _ = reasoned[0]["ignored"].([]string)
+	}
+	if len(reasoned) != 1 || reasoned[0]["status"] != "pass" || !slices.Equal(named, []string{"tests::slow"}) {
+		t.Fatalf("an ignored test with its reason was reported as %v", reasoned)
+	}
+	onlyReasoned := run("e5", "running 1 test\ntest tests::slow ... ignored, needs the network\n"+fmt.Sprintf(summary, 0, 0, 1, 0))
+	if len(onlyReasoned) != 1 || onlyReasoned[0]["status"] != "pass" {
+		t.Fatalf("a step with nothing run and an ignored test with its reason was reported as %v", onlyReasoned)
 	}
 	nothing := run("c3", "running 0 tests\n"+fmt.Sprintf(summary, 0, 0, 0, 3))
 	if len(nothing) != 1 || nothing[0]["status"] != "fail" {
