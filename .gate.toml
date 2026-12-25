@@ -18,6 +18,15 @@ tests = [
   "go test -v -count=1 -timeout=58m ./...",
 ]
 
+# A history of Gate's own records, to be asked about. It reads them, decides nothing and is no part of a release (Adrian, 25 December 2026).
+[workspace.tools-gate-ledger]
+toolchain = "go1.27.5"
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/gate-ledger\" .", outputs = ["gate-ledger"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\gate-ledger.exe\" .", outputs = ["gate-ledger.exe"] },
+]
+tests = ["go vet ./...", "go test -v -count=1 -timeout=5m ./..."]
+
 [ci]
 workflow = "consolidated-gate-qualification.yml"
 ref = "main"
