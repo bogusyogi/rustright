@@ -26,8 +26,13 @@ func sortedPairs(inputs [][2]string) [][2]string {
 
 func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	schema := keySchema
-	if kind == "check" || kind == "setup" || kind == "test" {
+	switch kind {
+	case "setup":
 		schema = 5 // Require per-invocation Node results and direct Rust compiler admission.
+	case "check", "test":
+		// 26 December 2026: a pass now also says that no refused compile was swallowed and that tests ran (P120, P165). What an older Gate
+		// stored does not say that, so checks and tests run once more after the update; builds and setups are kept.
+		schema = 6
 	}
 	return digestOf(struct {
 		Schema int         `json:"schema"`
