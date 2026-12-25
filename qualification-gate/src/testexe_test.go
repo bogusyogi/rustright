@@ -129,12 +129,12 @@ func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
 	}
 }
 
-// The passes of 0.6.36, whose doctests ran without --locked, are not taken for a library's test build; every other step's still are.
-func TestTestExeOnlyALibrarysTestBuildIsKeyedAnew(t *testing.T) {
+// The passes of 0.6.36, whose doctests ran without --locked, are not taken for a test build that may hold a library's; every other step's still are.
+func TestTestExeOnlyTestBuildsThatMayHoldALibraryAreKeyedAnew(t *testing.T) {
 	for cmd, anew := range map[string]bool{
 		"cargo test -p a --locked --release --no-run --lib --bins --tests": true,
 		"cargo test -p a --locked --release --no-run":                      true,
-		"cargo test -p a --locked --release --no-run --bins --tests":       false, // a crate with no library
+		"cargo test -p a --locked --release --no-run --tests":              true, // Cargo builds the library's own tests with these
 		"cargo test -p a --locked --release --test it --no-run":            false,
 		"cargo test -p a --locked --release --doc":                         false,
 		"cargo test -p a --locked --release --no-fail-fast --lib":          false,
