@@ -1,0 +1,242 @@
+"""Runs tools/release-local.mjs whole, with stand-ins for gh, git and every other command it calls (P234, 26 December 2026).
+
+The resume branch and the create path's tag check are reached only when the script gets through its preconditions, the
+builds and the signing, so these tests start the whole script once per case. A missing import in the branch fails here.
+Run: python3 -m unittest <this file>, from anywhere.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+SCRIPT = os.path.join(ROOT, "tools", "release-local.mjs")
+NODE = shutil.which("node")
+SHA = "a" * 40
+OTHER = "b" * 40
+RK_SHA = "c" * 40
+TAG = "v1.2.3"
+TAG_LINE = "refs/tags/v1.2.3^{}"
+ASSET = "gate-test.tar.gz"
+UNSIGNED = ["release-manifest.json", "release-manifest.cat", "install.sh", "install.ps1"]
+CONTENT = {name: f"data {name}".encode() for name in [ASSET] + UNSIGNED}
+CONTENT["release-manifest.sig"] = b"sig"  # the signing stand-in writes the same bytes
+WANTED = sorted([ASSET, "release-manifest.sig", "checksums.json"] + UNSIGNED)
+COMMANDS = ["git", "gh", "gate", "ssh", "scp", "security", "go", "codesign", "ditto"]
+
+# Each stand-in is a copy of this program that answers for one command, named by NAME; the test sets the answers in the
+# environment and reads the log. Behaviour the release script must have is asserted by the tests, not by this stand-in.
+STUB = '''#!/usr/bin/env python3
+# A stand-in for one command the release script calls; the test sets its answers in the environment.
+import base64
+import os
+import shutil
+import sys
+
+NAME = "__NAME__"
+ARGS = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+    log.write(NAME + " " + " ".join(ARGS) + "\\n")
+
+
+def refuse(message):
+    sys.stderr.write("stub " + NAME + ": " + message + "\\n")
+    sys.exit(1)
+
+
+if NAME == "git":
+    joined = " ".join(ARGS)
+    if ARGS[:1] == ["-C"]:
+        print(os.environ["STUB_RK_SHA"])
+    elif joined == "rev-parse --show-toplevel":
+        print(os.environ["STUB_ROOT"])
+    elif joined == "rev-parse --abbrev-ref HEAD":
+        print("main")
+    elif joined in ("rev-parse HEAD", "rev-parse origin/main"):
+        print(os.environ["STUB_SHA"])
+    elif joined == "status --porcelain" or joined.startswith(("fetch ", "worktree remove")):
+        pass
+    elif joined.startswith("worktree add "):
+        os.makedirs(os.path.join(ARGS[4], "qualification-gate", "src"), exist_ok=True)
+    elif ARGS[:2] == ["ls-remote", "--tags"]:
+        sys.stdout.write(os.environ["STUB_TAG_LINES"])
+    else:
+        refuse("unexpected " + joined)
+elif NAME == "gh":
+    if ARGS[:2] == ["release", "view"]:
+        if not os.environ["STUB_VIEW"]:
+            refuse("release not found")
+        with open(os.environ["STUB_VIEW"], encoding="utf-8") as view:
+            sys.stdout.write(view.read())
+    elif ARGS[:2] == ["release", "download"]:
+        shutil.copy(os.path.join(os.environ["FIX"], "checksums.json"), ARGS[ARGS.index("--dir") + 1])
+    elif ARGS[:2] not in (["release", "upload"], ["release", "create"]):
+        refuse("unexpected " + " ".join(ARGS))
+elif NAME == "ssh":
+    command = ARGS[-1]
+    if "GetTempPath" in command:
+        print("C:\\\\Temp\\\\")
+    elif " prep " in command:
+        print("C:\\\\stub\\\\rr-dir")
+elif NAME == "scp":
+    if not ARGS[-1].startswith(os.environ["RUSTRIGHT_DELL_HOST"] + ":"):
+        for name in os.listdir(os.environ["FIX"]):
+            shutil.copy(os.path.join(os.environ["FIX"], name), ARGS[-1])
+elif NAME == "security":
+    print(base64.b64encode(b"PEM").decode())
+elif NAME == "go":
+    with open(ARGS[ARGS.index("-o") + 1], "w", encoding="utf-8") as binary:
+        binary.write("stub")
+elif NAME not in ("gate", "codesign", "ditto"):
+    refuse("no such stand-in")
+sys.exit(0)
+'''
+
+RK_FILES = {
+    "sign-macos.mjs": 'import { writeFileSync } from "node:fs";\n'
+                      'const at = process.argv.indexOf("--receipt");\n'
+                      'writeFileSync(process.argv[at + 1], "{}");\n',
+    "notarize-macos.mjs": "process.exit(0);\n",
+    "direct-bootstrap.mjs": 'import { writeFileSync } from "node:fs";\n'
+                            "export function signReleaseManifestPosix({ signaturePath }) { writeFileSync(signaturePath, \"sig\"); }\n"
+                            "export function verifyReleaseManifestPosix() { return true; }\n",
+}
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def checksums_bytes():
+    """checksums.json as the release writes it: every file's digest, the signature's included (its bytes never change)."""
+    sums = {name: digest(CONTENT[name]) for name in CONTENT}
+    return json.dumps({"assets": sums}, sort_keys=True).encode()
+
+
+def view_assets(digests=True, extra=()):
+    """What GitHub shows for the release. checksums.json always carries its digest: a file cannot list its own."""
+    listed = []
+    for name in WANTED:
+        content = CONTENT[name] if name in CONTENT else checksums_bytes()
+        entry = {"name": name, "size": len(content)}
+        if digests or name == "checksums.json":
+            entry["digest"] = "sha256:" + digest(content)
+        listed.append(entry)
+    return {"tagName": TAG, "targetCommitish": SHA, "assets": listed + list(extra)}
+
+
+def run_release(test, view=None, tag_lines="", mutate=None):
+    """Starts the whole script once in a fresh folder. Returns the finished process and the stand-ins' log."""
+    base = tempfile.mkdtemp(prefix="release-local-test-")
+    test.addCleanup(shutil.rmtree, base, True)
+    root, bin_dir, fix, rk = (os.path.join(base, name) for name in ("repo", "bin", "fix", "rk"))
+    for folder in (os.path.join(root, ".github", "scripts"), bin_dir, fix, rk):
+        os.makedirs(folder)
+    with open(os.path.join(root, "right-release.config.mjs"), "w", encoding="utf-8") as handle:
+        handle.write(
+            "export default {\n  version: \"1.2.3\",\n  rightkitRelease: \"0.6.104\",\n  directRelease: {\n"
+            "    product: \"RustRight Gate\",\n    repository: \"example/gate\",\n"
+            f"    assets: [{{ name: \"{ASSET}\" }}],\n"
+            "    bootstrap: { macosTeamId: \"TEAMID\", acceptedPosixManifestSigners: [{ id: \"k1\", publicKeyPem: \"PUB\" }] },\n"
+            "  },\n};\n")
+    with open(os.path.join(root, ".github", "scripts", "require_qualification.py"), "w", encoding="utf-8") as handle:
+        handle.write("import sys\nsys.exit(0)\n")
+    for name, body in RK_FILES.items():
+        with open(os.path.join(rk, name), "w", encoding="utf-8") as handle:
+            handle.write(body)
+    for name in CONTENT:
+        with open(os.path.join(fix, name), "wb") as handle:
+            handle.write(CONTENT[name])
+    with open(os.path.join(fix, "checksums.json"), "wb") as handle:
+        handle.write(checksums_bytes())
+    for command in COMMANDS:
+        stub = os.path.join(bin_dir, command)
+        with open(stub, "w", encoding="utf-8") as handle:
+            handle.write(STUB.replace("__NAME__", command))
+        os.chmod(stub, 0o755)
+    view_path = os.path.join(base, "view.json")
+    if view is not None:
+        if mutate:
+            mutate(view)
+        with open(view_path, "w", encoding="utf-8") as handle:
+            json.dump(view, handle)
+    log = os.path.join(base, "log.txt")
+    node_dir = os.path.dirname(NODE)
+    env = {
+        **os.environ,
+        "PATH": os.pathsep.join([bin_dir, node_dir, os.environ["PATH"]]),
+        "STUB_LOG": log,
+        "STUB_ROOT": root,
+        "STUB_SHA": SHA,
+        "STUB_RK_SHA": RK_SHA,
+        "STUB_TAG_LINES": tag_lines,
+        "STUB_VIEW": view_path if view is not None else "",
+        "FIX": fix,
+        "RIGHTKIT_RELEASE_DIR": rk,
+        "RUSTRIGHT_DELL_HOST": "win",
+    }
+    done = subprocess.run([NODE, SCRIPT], cwd=root, env=env, text=True, capture_output=True, timeout=240)
+    with open(log, encoding="utf-8") as handle:
+        return done, handle.read()
+
+
+@unittest.skipUnless(NODE, "node is not installed on this machine")
+class ResumeBranchRunsWhole(unittest.TestCase):
+    def test_the_resume_branch_runs_whole_for_this_commit(self):
+        # The one run that reaches the branch with nothing missing: a missing import in it fails here, with a ReferenceError.
+        done, log = run_release(self, view=view_assets(), tag_lines=f"{SHA}\t{TAG_LINE}\n")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn(f"{TAG} exists: 0 missing uploaded", done.stdout)
+        self.assertIn("gh release view", log)
+        self.assertNotIn("gh release create", log)
+        self.assertNotIn("gh release upload", log)
+
+    def test_a_release_without_digests_is_checked_against_checksums_json(self):
+        done, log = run_release(self, view=view_assets(digests=False), tag_lines=f"{SHA}\t{TAG_LINE}\n")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("gh release download", log)
+        self.assertIn(f"{TAG} exists: 0 missing uploaded", done.stdout)
+
+    def test_a_tag_on_another_commit_stops_the_resume_and_uploads_nothing(self):
+        done, log = run_release(self, view=view_assets(), tag_lines=f"{OTHER}\t{TAG_LINE}\n")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("points to", done.stderr)
+        self.assertIn("nothing is overwritten", done.stderr)
+        self.assertNotIn("gh release upload", log)
+
+    def test_a_file_the_release_holds_that_this_run_does_not_make_stops_the_resume(self):
+        done, log = run_release(self, view=view_assets(extra=[{"name": "extra.bin", "size": 1, "digest": "sha256:" + "0" * 64}]),
+                                tag_lines=f"{SHA}\t{TAG_LINE}\n")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("holds extra.bin, which this run does not make", done.stderr)
+        self.assertNotIn("gh release upload", log)
+
+    def test_a_digest_that_differs_stops_the_resume(self):
+        def wrong(view):
+            for entry in view["assets"]:
+                if entry["name"] == ASSET:
+                    entry["digest"] = "sha256:" + "0" * 64
+        done, log = run_release(self, view=view_assets(), tag_lines=f"{SHA}\t{TAG_LINE}\n", mutate=wrong)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(f"holds another {ASSET}", done.stderr)
+        self.assertNotIn("gh release upload", log)
+
+    def test_a_new_release_is_not_created_over_a_tag_on_another_commit(self):
+        done, log = run_release(self, view=None, tag_lines=f"{OTHER}\t{TAG_LINE}\n")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("points to", done.stderr)
+        self.assertIn("nothing is created", done.stderr)
+        self.assertNotIn("gh release create", log)
+
+    def test_a_new_release_is_created_when_the_tag_is_absent(self):
+        done, log = run_release(self, view=None, tag_lines="")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("gh release create", log)
+        self.assertIn(f"published {TAG}", done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

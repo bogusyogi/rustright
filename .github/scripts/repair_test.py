@@ -228,7 +228,8 @@ class P098(unittest.TestCase):
         # Both release jobs read one pin from right-release.config.mjs, and no version is written into the workflow (26 December 2026).
         text = read(".github/workflows/release.yml")
         self.assertNotIn("@rightkit/release@0.", text)
-        self.assertEqual(text.count("rightkitRelease"), 2)
+        self.assertNotIn("m.default.rightkitRelease", text)  # read by the script alone, which refuses anything but x.y.z
+        self.assertEqual(text.count("rightkit-release-version.mjs"), 3)
 
     def test_the_config_names_one_rightkit_version(self):
         self.assertRegex(read("right-release.config.mjs"), r'rightkitRelease: "\d+\.\d+\.\d+"')

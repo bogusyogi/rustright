@@ -3,10 +3,11 @@
 // Run from the primary checkout on the Mac: `node tools/release-local.mjs [--no-upload]`. See RELEASING.md.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { checksumsOf, resumeProblems, tagCommitOf, tagProblems } from "./release-resume.mjs";
 
 const RK = process.env.RIGHTKIT_RELEASE_DIR ?? "/Volumes/D/claude/rightkit/packages/release"; // @rightkit/release's folder on the Mac
 const DELL = process.env.RUSTRIGHT_DELL_HOST ?? "win"; // the ssh name of the Dell
@@ -142,15 +143,21 @@ try {
   if (!upload) console.log(`\n--no-upload: would create ${tag} at ${sha} with\n  ${assets.join("\n  ")}`);
   else {
     const repo = config.directRelease.repository;
-    const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"], { allowFail: true });
-    if (existing.status === 0) { // P234 (26 December 2026): an earlier run made this release and stopped. Its files are kept, the missing ones are uploaded, and another file under the same name is refused, never overwritten.
-      const have = new Map(JSON.parse(existing.stdout).assets.map((a) => [a.name, a]));
-      for (const name of have.keys()) if (!assets.includes(name)) fail(`${tag} holds ${name}, which this run does not make: delete that release on GitHub, then run this again`);
-      for (const name of assets.filter((n) => have.has(n))) {
-        const theirs = have.get(name);
-        const local = path.join(out, name);
-        if (theirs.size !== statSync(local).size || (theirs.digest && theirs.digest !== `sha256:${sha256(local)}`)) fail(`${tag} holds another ${name}: delete that release on GitHub, then run this again; nothing is overwritten`);
+    const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "tagName,targetCommitish,assets"], { allowFail: true });
+    if (existing.status === 0) { // P234 (26 December 2026): an earlier run made this release and stopped. It is resumed only when it is this commit's: the tag on origin names this commit, and each file it holds has this run's digest (GitHub's, or checksums.json's). The missing files are uploaded; another file under the same name is refused, never overwritten.
+      const info = JSON.parse(existing.stdout);
+      const tagCommit = tagCommitOf(run("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).stdout, tag);
+      const local = new Map(assets.map((n) => [n, { size: statSync(path.join(out, n)).size, sha256: sha256(path.join(out, n)) }]));
+      let publishedSums = null;
+      if (info.assets.some((a) => !a.digest && local.has(a.name)) && info.assets.some((a) => a.name === "checksums.json")) {
+        const published = path.join(tmp, "published");
+        mkdirSync(published, { recursive: true });
+        run("gh", ["release", "download", tag, "--repo", repo, "--pattern", "checksums.json", "--dir", published]);
+        publishedSums = checksumsOf(readFileSync(path.join(published, "checksums.json"), "utf8"));
       }
+      const problems = resumeProblems({ tag, sha, tagName: info.tagName, tagCommit, targetCommitish: info.targetCommitish, assets: info.assets, local, publishedSums, wanted: assets });
+      if (problems.length > 0) fail(`${problems.join("; ")}; nothing is overwritten`);
+      const have = new Set(info.assets.map((a) => a.name));
       const missing = assets.filter((n) => !have.has(n));
       if (missing.length > 0) {
         step(`upload the ${missing.length} files ${tag} lacks`);
@@ -158,6 +165,10 @@ try {
       }
       console.log(`${tag} exists: ${missing.length} missing uploaded, ${assets.length - missing.length} kept`);
     } else {
+    // The same refusal as the resume path: a tag that already names another commit is never moved or reused (26 December 2026).
+    const tagCommit = tagCommitOf(run("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).stdout, tag);
+    const refusal = tagProblems({ tag, sha, tagCommit });
+    if (refusal.length > 0) fail(`${refusal.join("; ")}; nothing is created`);
     step(`create ${tag}`);
     const notes =`RustRight Gate ${version} (${sha}) for macOS (arm64, x86_64), Windows (x86_64), and Linux (x86_64, arm64). Packaged with @rightkit/release direct-release: macOS binaries are Apple Developer ID signed (${config.directRelease.bootstrap.macosTeamId}) and notarized; Windows binary and release-manifest.cat are signed with Microsoft Artifact Signing; release-manifest.sig is ECDSA P-256 signed. Install or update in one command via install.sh or install.ps1.`;
     run("gh", ["release", "create", tag, ...assets.map((n) => path.join(out, n)), "--repo", config.directRelease.repository, "--target", sha, "--title", `RustRight Gate ${version}`, "--notes", notes]);

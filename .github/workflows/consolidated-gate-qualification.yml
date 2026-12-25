@@ -133,6 +133,7 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s .github/scripts -p '*_test.py'
           python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+          node --test tools/*.test.mjs
       # Linux only, and only in the full run: gofmt over Gate's source, and the race detector over the small tests (26 December 2026).
       - name: gofmt and the race detector over the small tests
         if: ${{ matrix.system == 'linux' && matrix.part == 'small' && needs.plan.outputs.has_file != 'true' }}
