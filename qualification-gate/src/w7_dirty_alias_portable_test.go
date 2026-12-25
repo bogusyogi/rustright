@@ -29,3 +29,30 @@ func TestFirstDirtyCommitNeedsOneLocalTransition(t *testing.T) {
 		})
 	}
 }
+
+func TestUnbornVerdictFollowsOnlyItsFirstRootCommit(t *testing.T) {
+	const root = "root\t\tHEAD@{1515151515 +0000}\tcommit (initial): first"
+	const later = "later\troot\tHEAD@{1515151515 +0000}\tcommit: unchanged files"
+	const renamedRoot = "root\t\tHEAD@{1515151515 +0000}\tcheckout: unrelated branch"
+	const malformedRoot = "root\tother\tHEAD@{1515151515 +0000}\tcommit (initial): not a root"
+	for _, tc := range []struct {
+		label, target string
+		rows          []string
+		ok            bool
+	}{
+		{"initial", "root", []string{later, root}, true},
+		{"later (same second)", "later", []string{later, root}, false},
+		{"pruned initial", "later", []string{later}, false},
+		{"unrelated oldest checkout", "root", []string{later, renamedRoot}, false},
+		{"nonempty parents", "root", []string{later, malformedRoot}, false},
+		{"no evidence", "root", nil, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			cfg := &Config{}
+			cfg.reflogOnce.Do(func() { cfg.reflog = tc.rows })
+			if got := cfg.firstDirtyCommit("", tc.target, "unborn"); got != tc.ok {
+				t.Fatalf("firstDirtyCommit = %v, want %v", got, tc.ok)
+			}
+		})
+	}
+}

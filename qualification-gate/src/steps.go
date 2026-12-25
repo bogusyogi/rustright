@@ -97,7 +97,7 @@ func rewrittenOutputs(target string, steps []planStep, report []M) {
 		}
 		for rel, sum := range files["sha256"].(M) {
 			built := filepath.Join(target, filepath.FromSlash(rel))
-			if isFile(built) && !strings.HasPrefix(fmt.Sprint(sum), "link to ") && fileDigest(built) != sum {
+			if !strings.HasPrefix(fmt.Sprint(sum), "link to ") && (!isFile(built) || fileDigest(built) != sum) {
 				remove(cachePath(step.Key))
 				report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
 				report[at]["tail"] = "a later step changed " + rel + ", which this step made and the gate had stored: one step makes a file"

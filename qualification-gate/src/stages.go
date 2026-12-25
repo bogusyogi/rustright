@@ -483,6 +483,8 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if r.sha == r.tree && slices.ContainsFunc(selected, func(ws *Workspace) bool { return len(ws.Tests) > 0 }) {
 		if rows := checkoutLog(r.repo, "-1"); len(rows) == 1 {
 			dirtyAnchor = sha256Hex([]byte(rows[0]))
+		} else if status, err := gitRunUntil(r.repo, nil, "", now()+3, "status", "--porcelain=v2", "--branch", "--untracked-files=no"); err == nil && strings.HasPrefix(status, "# branch.oid (initial)\n") {
+			dirtyAnchor = "unborn" // Git, not an empty or missing reflog, established there was no HEAD commit
 		}
 	}
 	parts, jobs, list := make([]part, len(selected)), make([]M, len(selected)), readOnce(r.repo, r.sha)
