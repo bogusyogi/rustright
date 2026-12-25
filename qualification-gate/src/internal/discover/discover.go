@@ -426,11 +426,10 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 				// past Windows' limit (os error 206), and one crate's change reran the format check of all of them.
 				checks = append(checks, outCheck{ID: "fmt-" + id, Workspace: a.ws.ID, Cmd: "cargo fmt -p " + pkg + " -- --check", Dir: dirOf(a.ws.Dir), Reads: fmtReads, Systems: over.systems})
 			}
-			if a.crate != "" { // one lock check for each Cargo workspace, reading all of its crates
-				lockOf[a.ws.Dir] = append(lockOf[a.ws.Dir], lockReads...)
-				if a.crate == a.ws.Dir || systemsOf[a.ws.Dir] == nil {
-					systemsOf[a.ws.Dir] = over.systems
-				}
+			// one lock check for each Cargo workspace, explicit or not (P230), reading all of its crates
+			lockOf[a.ws.Dir] = append(lockOf[a.ws.Dir], lockReads...)
+			if a.crate == a.ws.Dir || systemsOf[a.ws.Dir] == nil {
+				systemsOf[a.ws.Dir] = over.systems
 			}
 		}
 		if err != nil {

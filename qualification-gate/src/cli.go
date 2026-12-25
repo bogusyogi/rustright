@@ -138,7 +138,7 @@ func parseArgs(args []string, valueFlags, boolFlags []string) (*parsed, error) {
 				i++
 				value = args[i]
 			}
-			if len(out.val[name]) > 0 && name != "workspace" && out.val[name][0] != "" { // the last one won: --commit A --commit B built B
+			if len(out.val[name]) > 0 && name != "workspace" { // P233: an empty first value counts too; the last one won: --commit A --commit B built B
 				return nil, fmt.Errorf("--%s is given twice", name)
 			}
 			out.val[name] = append(out.val[name], value)
@@ -194,6 +194,12 @@ func printSteps(steps []M, indent string) {
 		}
 		fmt.Printf("%s%-8s %s%s\n", indent, status, str(step, "name"), extra)
 		if stopped(step) {
+			if cmd := str(step, "cmd"); cmd != "" { // P180: the command and the exit code of a failed step
+				fmt.Printf("%s         %s\n", indent, cmd)
+			}
+			if code, ok := num(step, "exit"); ok {
+				fmt.Printf("%s         exit %d\n", indent, int(code))
+			}
 			if log := str(step, "log"); log != "" {
 				fmt.Printf("%s         log: %s\n", indent, log)
 			}
@@ -241,6 +247,9 @@ func printRun(reply M) {
 					why = "changed tracked files"
 				}
 				fmt.Printf("  FAIL %s (%s)  log: %s\n", str(check, "id"), why, str(check, "log"))
+				if cmd := str(check, "cmd"); cmd != "" { // P180
+					fmt.Println("       " + cmd)
+				}
 				for _, line := range lastN(splitLines(str(check, "tail")), 12) {
 					fmt.Println("       " + line)
 				}
