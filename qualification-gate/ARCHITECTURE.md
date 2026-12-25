@@ -47,6 +47,11 @@ folder of the workspace. An edit before anything is compiled is taken in; one af
 A step's answer is cached under a key of its command, its inputs, its environment and the gate's inputs, so a
 repeat of a passed step runs nothing, and an edit to a file nothing reads runs nothing. A failed step is never cached.
 
+L126 distinguishes verified build outputs from test verdicts. A package-only change can reuse those build outputs, but a
+test verdict does not carry between distinct commits without proof of revision independence. Gate does not infer that
+proof from unchanged command text or declared reads. The L307 rule for first committing the exact tested working-tree
+snapshot is separate.
+
 ## Capacity and refusals
 
 Capacity is `max(1, floor(0.8 * cores))` on a person's machine, and every core on a hosted Linux runner
