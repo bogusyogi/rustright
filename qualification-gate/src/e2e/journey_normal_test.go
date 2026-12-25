@@ -23,12 +23,13 @@ func TestJourneyNormalDay(t *testing.T) {
 	j.write("qualification-gate/src/main.go", "package main\n") // R5: only RightKit and the gate itself declare package steps
 	helper := filepath.Join(j.tmp, "helper.pid")
 	const compile = "cargo build --release --locked --offline"
+	const cargoTests = "cargo test --workspace --locked --release --offline --lib --bins --tests"
 	setting := either(runtime.GOOS == "windows", `set TAURI_CONFIG={"bundle":{"externalBin":null}}&& `, `TAURI_CONFIG='{"bundle":{"externalBin":null}}' `) // as a Tauri app has it; Prana's hub was compiled again on Windows
 	j.plan(planOf([]map[string]any{check("counted", j.note("counted"), "reads", []string{"src"})}, map[string]any{
 		"id": "app", "dir": ".", "reads": []string{"src", "tests", "Cargo.toml", "Cargo.lock"},
-		"b":     []string{setting + "cargo test --workspace --locked --release --offline --no-run"},
+		"b":     []string{setting + cargoTests + " --no-run"},
 		"build": []map[string]any{makes(compile, "release/libstage3.rlib")},
-		"tests": []string{setting + "cargo test --workspace --locked --release --offline --lib --bins --tests"},
+		"tests": []string{setting + cargoTests},
 		"package": []any{compile, makes(stepCmd("made", "pkg.txt", "packed"), "pkg.txt"),
 			stepCmd("spawn", helper, "300") + " && " + j.note("packaged")},
 	}))

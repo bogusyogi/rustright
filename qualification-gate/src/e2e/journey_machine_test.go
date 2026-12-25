@@ -431,8 +431,9 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		for i := 0; i < 400; i++ {
 			wide = append(wide, fmt.Sprintf("no_such_test_%03d", i))
 		}
-		app(map[string]any{"b": []string{"cargo test --workspace --locked --release --offline --no-run"},
-			"tests": []string{"cargo test --workspace --locked --release --offline --lib -- " + strings.Join(wide, " ")}})
+		const libTests = "cargo test --workspace --locked --release --offline --lib"
+		app(map[string]any{"b": []string{libTests + " --no-run"},
+			"tests": []string{libTests + " -- " + strings.Join(wide, " ")}})
 		said := j.say(0, "build", "--workspace", "app")
 		log := func(step string) string {
 			_, tail, _ := strings.Cut(said, "app "+step+" runs, log ")
