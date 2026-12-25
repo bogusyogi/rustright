@@ -113,7 +113,8 @@ jobs:
         if: ${{ matrix.part == 'mutate' }}
         run: |
           set -euo pipefail
-          base="$(git merge-base HEAD refs/remotes/origin/main)"
+          git fetch --quiet --no-tags origin main
+          base="$(git merge-base HEAD FETCH_HEAD)"
           test -n "$base"
           echo "MUTATE_BASE=$base" >> "$GITHUB_ENV"
       # The part of this job: go vet and the unit tests, or one piece of the end-to-end tests, or one test. The
