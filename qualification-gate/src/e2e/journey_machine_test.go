@@ -378,6 +378,12 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		j.say(0, "build", "--workspace", "app")
 	})
 
+	j.step("a test step cannot compile with rustdoc either", func(t *testing.T) {
+		rustdoc := either(runtime.GOOS == "windows", `"%RUSTDOC%"`, `"$RUSTDOC"`)
+		app(map[string]any{"b": []string{stepCmd("pass")}, "tests": []string{rustdoc + " --test --crate-name stage_three_doc src/lib.rs"}})
+		contains(t, "a test step that calls rustdoc", j.say(1, "build", "--workspace", "app"), "a test step compiles no Rust")
+	})
+
 	// On the Dell a setting in front made the command one Gate did not read: Cargo was run for it, with the setting, and had to compile.
 	j.step("a test command with a setting in front runs the tests the build made", func(t *testing.T) {
 		j.write("build.rs", "fn main() {\n    println!(\"cargo:rerun-if-env-changed=SSOT_SETTING\");\n"+

@@ -537,7 +537,7 @@ func storedBuildStatus(doc M, tree, workspace string) string {
 // build.json beside it. A test that failed, is pending or cancelled, or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
 func testsStatus(rkey, tree string, required map[string]bool) string {
 	doc := readJSON(resultFile(rkey, tree, "test"))
-	if str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, tree, "build") {
+	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != resultDigest(rkey, tree, "build") {
 		return "missing"
 	}
 	status := "pass"

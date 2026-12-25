@@ -146,10 +146,7 @@ func descend(from map[string]any, path []string) (map[string]any, error) {
 
 func (p *tomlParser) header() error {
 	array := strings.HasPrefix(p.s[p.i:], "[[")
-	p.i++
-	if array {
-		p.i++
-	}
+	p.i += 1 + either(array, 1, 0)
 	path, err := p.dotted()
 	if err != nil {
 		return err
@@ -182,10 +179,9 @@ func (p *tomlParser) header() error {
 		return fmt.Errorf("the table [%s] is written twice", strings.Join(path, "."))
 	}
 	p.seen[full] = true
-	if next, exists := parent[last]; exists {
-		if _, isTable := next.(map[string]any); !isTable {
-			return fmt.Errorf("%q is already defined and is not a table", last)
-		}
+	next, exists := parent[last]
+	if _, isTable := next.(map[string]any); exists && !isTable {
+		return fmt.Errorf("%q is already defined and is not a table", last)
 	}
 	p.cur, err = descend(parent, []string{last})
 	return err

@@ -116,6 +116,9 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 }
 
 func (c cargoTest) selection() string { return strings.Join(c.sel, " ") }
+func (c cargoTest) docKey() string {
+	return "\x00doc\x00" + strings.Join(c.lead, "\x00") + "\x00" + c.selection()
+}
 
 func (c cargoTest) scope() []string {
 	scope := make([]string, len(c.kinds))
@@ -269,6 +272,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
 	all[c.key()] = set
+	delete(all, c.docKey())
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the test executables: " + err.Error()
 	}
@@ -276,8 +280,12 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		return ""
 	}
 	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), c.sel...), " ")
-	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 {
+	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 || timedOut {
 		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
+	}
+	all[c.docKey()] = testSet{Lib: true}
+	if err := writeJSON(testExesFile(target), all); err != nil {
+		return "could not keep the passing doctest result: " + err.Error()
 	}
 	return ""
 }
@@ -286,11 +294,16 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 // neither Cargo nor rustc on PATH. handled is false when no build step of the same selection kept its executables, and the step then runs as written.
 func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64) (code int, seconds float64, timedOut, handled bool) {
 	c, ok := parseCargoTest(cmd)
-	if !ok || c.noRun {
+	if !ok || c.noRun && !c.doc {
 		return 0, 0, false, false
 	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
+	if c.doc {
+		proved := all[c.docKey()].Lib && !c.noRun && !c.hasFormat && len(c.kinds)+len(c.filters)+len(c.tail) == 0
+		appendLine(logPath, "$ "+cmd+"\ngate: "+either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command"))
+		return either(proved, 0, 101), 0, false, true
+	}
 	key, prefix := c.key(), c.selection()+"\x00"
 	set, exact := all[key]
 	if !exact {
@@ -302,7 +315,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			}
 		}
 		if best == "" {
-			appendLine(logPath, "$ "+cmd+"\ngate: the build did not keep this test target scope")
+			appendLine(logPath, "$ "+cmd+"\ngate: a test step compiles no Rust: compilation is refused because the build did not keep a compatible test target scope")
 			return 101, 0, false, true
 		}
 	}
@@ -311,7 +324,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		return 101, 0, false, true
 	}
 	started := time.Now()
-	run := slices.DeleteFunc(set.Exes, func(e testExe) bool { return c.doc && len(c.kinds) == 0 || !c.wanted(e) })
+	run := slices.DeleteFunc(set.Exes, func(e testExe) bool { return !c.wanted(e) })
 	var failed [][2]string // each program that failed, with how it ended and what it said last
 	defer func() {
 		for _, f := range failed { // at the log's end, where a later program that passed hid them (RightKit, 25 December 2026), and together no more than logTail shows
@@ -322,7 +335,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			appendLine(logPath, fmt.Sprintf("gate: %d of %d test programs failed. A screen shows the last lines only. The log names every one: %s", len(failed), len(run), logPath))
 		}
 	}()
-	appendLine(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build; the doctests ran in the build stage", cmd, len(run)))
+	appendLine(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build", cmd, len(run)))
 	for _, e := range run {
 		dir := either(filepath.IsAbs(e.Dir), e.Dir, filepath.Join(cwd, filepath.FromSlash(e.Dir)))
 		if !isFile(e.Exe) {
@@ -366,7 +379,7 @@ func testExesKept(target, cmd string) bool {
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
 	set, found := all[c.key()]
-	return found && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
+	return found && (!set.Lib || all[c.docKey()].Lib) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
 }
 
 // libraryVariable is where the platform's loader looks for the libraries a test executable links.

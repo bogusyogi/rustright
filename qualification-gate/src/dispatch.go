@@ -77,42 +77,49 @@ func dispatchWorkflow(repo, sha string) (string, string, error) {
 	return cfg.CI.Workflow, cfg.CI.Ref, nil
 }
 
-// ciStartable checks the commit's workflow before Class A so an invalid dispatch cannot waste a build.
-// The dispatch response supplies workflow_run_id. A display title is never proof of a run's identity.
-// ciPolicy is what a workflow breaks of the owner's rule for CI: it starts only when asked for (L182, L198), and each job has its own limit within the hour (L191).
-func ciPolicy(text string) string {
-	section := func(name string) string {
-		m := regexp.MustCompile(`(?m)^(?:` + name + `|"` + name + `"|'` + name + `'):[^\n]*\n((?:[ \t#][^\n]*\n?|\r?\n)*)`).FindStringSubmatch(text)
-		if m == nil {
-			return ""
-		}
-		return m[1]
-	}
-	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?:`)
-	for _, m := range key.FindAllStringSubmatch(section("on"), -1) {
-		if m[1] != "workflow_dispatch" && m[1] != "workflow_call" {
-			return "it also starts on " + m[1] + ", and CI starts only when asked for"
-		}
-	}
-	jobs := section("jobs")
-	at := key.FindAllStringSubmatchIndex(jobs, -1)
-	for n, m := range at {
-		body := jobs[m[1]:]
-		if n+1 < len(at) {
-			body = jobs[m[1]:at[n+1][0]]
-		}
-		limit := regexp.MustCompile(`(?m)^    timeout-minutes:[ \t]*([^#\r\n]*)`).FindStringSubmatch(body)
-		if limit == nil && !regexp.MustCompile(`(?m)^    uses:`).MatchString(body) {
-			return "the job " + jobs[m[2]:m[3]] + " has no timeout-minutes"
-		} else if limit != nil {
-			if minutes, err := strconv.Atoi(strings.TrimSpace(limit[1])); err == nil && minutes > 60 {
-				return fmt.Sprintf("the job %s may run %d minutes, and none may run longer than 60", jobs[m[2]:m[3]], minutes)
-			}
-		}
+// workflowBlock reads one plain block mapping in the fixed two-space workflow layout.
+func workflowBlock(text, indent, name string) string {
+	header := fmt.Sprintf(`(?m)^%s(?:%s|"%s"|'%s')[ \t]*:[ \t]*(?:#[^\n]*)?\r?\n`, indent, name, name, name)
+	children := `((?:(?:` + indent + `  [^\n]*|[ \t]*(?:#[^\n]*)?\r?)(?:\n|$))*)`
+	if m := regexp.MustCompile(header+children).FindAllStringSubmatch(text, 2); len(m) == 1 {
+		return m[0][1]
 	}
 	return ""
 }
 
+// ciPolicy enforces manual dispatch and a one-hour maximum for native jobs (L182, L191, L198).
+func ciPolicy(text string) string {
+	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?[ \t]*:`)
+	for _, m := range key.FindAllStringSubmatch(workflowBlock(text, "", "on"), -1) {
+		if m[1] != "workflow_dispatch" && m[1] != "workflow_call" {
+			return "it also starts on " + m[1] + ", and CI starts only when asked for"
+		}
+	}
+	// Only the fixed block layout is supported; don't infer limits from other YAML forms.
+	jobs := regexp.MustCompile(`(?m)^[ \t]*(?:#[^\n]*)?\r?$`).ReplaceAllString(workflowBlock(text, "", "jobs"), "")
+	job := regexp.MustCompile(`(?m)^  (?:[\w-]+|"[\w-]+"|'[\w-]+')[ \t]*:[ \t]*(?:#[^\n]*)?\r?$`)
+	at := job.FindAllStringIndex(jobs, -1)
+	if len(at) == 0 || regexp.MustCompile(`(?m)^(?: {0,3}[^ \t\r\n]| {0,3}\t)`).MatchString(job.ReplaceAllString(jobs, "")) {
+		return "jobs must be a block mapping with two-space job keys and four-space job properties"
+	}
+	limit := regexp.MustCompile(`(?m)^    (?:timeout-minutes|"timeout-minutes"|'timeout-minutes')[ \t]*:[ \t]*([^\r\n]*)`)
+	call := regexp.MustCompile(`(?m)^    uses:[ \t]+(?:\./|[\w.-]+/[\w.-]+/)\.github/workflows/[\w.-]+\.ya?ml(?:@[\w./-]+)?(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
+	const minutes = `(?:[1-9]|[1-5][0-9]|60)`
+	// The fixed RightKit gate-start conditional also proves both possible values.
+	valid := regexp.MustCompile(`^(?:` + minutes + `|\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && ` + minutes + ` \|\| ` + minutes + ` \}\})(?:[ \t]+(?:#.*)?)?$`)
+	at = append(at, []int{len(jobs)})
+	for n, m := range at[:len(at)-1] {
+		body := jobs[m[1]:at[n+1][0]]
+		limits := limit.FindAllStringSubmatch(body, 2)
+		if len(limits) == 1 && valid.MatchString(limits[0][1]) || len(limits) == 0 && len(call.FindAllStringIndex(body, 2)) == 1 {
+			continue
+		}
+		return "the job " + strings.TrimSpace(jobs[m[0]:m[1]]) + " needs one provable timeout-minutes from 1 through 60"
+	}
+	return ""
+}
+
+// ciStartable checks the workflow before Class A, before an invalid dispatch can waste a build.
 func ciStartable(repo, sha string) string {
 	wf, _, err := dispatchWorkflow(repo, sha)
 	if err != nil {
@@ -127,19 +134,12 @@ func ciStartable(repo, sha string) string {
 	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
 	}
-	if why := ciPolicy(text); why != "" {
-		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
-	}
+	original := text
 	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
-		indent := strings.Repeat("  ", level)
-		header := fmt.Sprintf(`(?m)^%s(?:%s|"%s"|'%s'):[ \t]*(?:#[^\n]*)?\r?\n`, indent, key, key, key)
-		children := `((?:(?:` + indent + `  [^\n]*|[ \t]*(?:#[^\n]*)?\r?)(?:\n|$))*)`
-		block := regexp.MustCompile(header+children).FindAllStringSubmatch(text, 2)
-		if len(block) != 1 {
+		if text = workflowBlock(text, strings.Repeat("  ", level), key); text == "" {
 			return fmt.Sprintf("the CI workflow %s needs one workflow_dispatch trigger with an inputs mapping (check %s)", wf, key)
 		}
-		text = block[0][1]
 	}
 	var missing []string
 	for _, input := range []string{"expected_sha", "expected_tree", "request_id"} {
@@ -149,6 +149,9 @@ func ciStartable(repo, sha string) string {
 	}
 	if len(missing) > 0 {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it lacks %s", wf, strings.Join(missing, ", "))
+	}
+	if why := ciPolicy(original); why != "" {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
 	}
 	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
 		return "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one"

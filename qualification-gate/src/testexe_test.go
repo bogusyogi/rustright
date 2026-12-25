@@ -133,7 +133,7 @@ func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
 	}
 }
 
-// The passes of 0.6.36, whose doctests ran without --locked, are not taken for a test build that may hold a library's; every other step's still are.
+// The passes of 0.6.36, whose doctests ran without --locked, are not taken for a test build that may hold a library's.
 func TestTestExeOnlyTestBuildsThatMayHoldALibraryAreKeyedAnew(t *testing.T) {
 	for cmd, anew := range map[string]bool{
 		"cargo test -p a --locked --release --no-run --lib --bins --tests": true,
@@ -148,6 +148,13 @@ func TestTestExeOnlyTestBuildsThatMayHoldALibraryAreKeyedAnew(t *testing.T) {
 		if got := strings.Contains(keyedCmd(cmd, false), "\x00doctests --locked"); got != anew {
 			t.Errorf("%q is keyed anew: %v, want %v", cmd, got, anew)
 		}
+	}
+}
+
+func TestExplicitDoctestReceiptIsInvalidated(t *testing.T) {
+	const cmd = "cargo test -p a --locked --release --doc"
+	if k := keyedCmd(cmd, false); k != cmd+"\x00retained-test-scope" {
+		t.Errorf("explicit doctest key %q should invalidate the prior unproven receipt", k)
 	}
 }
 

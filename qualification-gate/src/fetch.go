@@ -60,8 +60,9 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 func forEach(repo, sha string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
 	results, code, over := []M{}, exitOK, false
 	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
+	probed := map[string]bool{}                                  // committed pnpm lock paths, scoped to this request
 	for _, ws := range selected {
-		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws, over || now() >= deadline)
+		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws, either(over, 0, deadline), probed)
 		end := exitOK
 		switch {
 		case over:
@@ -90,14 +91,29 @@ func forEach(repo, sha string, selected []*Workspace, reply M, deadline float64,
 	return reply, code
 }
 
-// lockOf names the lock a workspace's packages come from without probing Git after timeout. Its fetch is given the
-// files beside it, one environment and one folder, whichever workspace asks, so nothing in it can tell one from another.
-func lockOf(repo, sha string, ws *Workspace, over bool) string {
-	at := ""
-	if ws.Kind == "node" && !over {
-		at = pnpmLockAbove(repo, sha, ws.Dir)
+// lockOf uses the nearest committed pnpm lock. A probe already in flight may outlast the deadline.
+func lockOf(repo, sha string, ws *Workspace, deadline float64, probed map[string]bool) string {
+	switch ws.Kind {
+	case "", "cargo":
+		return path.Join(ws.Dir, "Cargo.lock")
+	case "node":
+		for at := path.Clean(ws.Dir); now() < deadline; at = path.Dir(at) {
+			lock := path.Join(at, "pnpm-lock.yaml")
+			found, known := probed[lock]
+			if !known {
+				_, err := gitRun(repo, map[string]string{"LC_ALL": "C"}, "", "cat-file", "-e", sha+":"+lock)
+				found = err == nil
+				// Do not memoize operational errors as missing committed paths.
+				if found || strings.HasPrefix(err.Error(), "fatal: path ") && (strings.HasSuffix(err.Error(), "does not exist in '"+sha+"'") || strings.HasSuffix(err.Error(), "exists on disk, but not in '"+sha+"'")) {
+					probed[lock] = found
+				}
+			}
+			if found || at == "." || at == "/" {
+				return either(found, lock, "")
+			}
+		}
 	}
-	return either(ws.Kind == "" || ws.Kind == "cargo", path.Join(ws.Dir, "Cargo.lock"), either(at != "", path.Join(at, "pnpm-lock.yaml"), ""))
+	return ""
 }
 
 // endRow gives a row the status of its command, with the end of the log when that is no pass.
@@ -130,13 +146,6 @@ func manifestsEdited(repo, sha string) string {
 }
 
 func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, error) {
-	if len(want) == 0 {
-		out := make([]*Workspace, len(cfg.Workspaces))
-		for i := range cfg.Workspaces {
-			out[i] = &cfg.Workspaces[i]
-		}
-		return out, nil
-	}
 	for _, id := range want {
 		if cfg.workspace(id) == nil {
 			return nil, fmt.Errorf("unknown workspace %q at %s", id, sha[:min(len(sha), 10)])
@@ -144,22 +153,11 @@ func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, err
 	}
 	var out []*Workspace
 	for i := range cfg.Workspaces {
-		if slices.Contains(want, cfg.Workspaces[i].ID) {
+		if len(want) == 0 || slices.Contains(want, cfg.Workspaces[i].ID) {
 			out = append(out, &cfg.Workspaces[i])
 		}
 	}
 	return out, nil
-}
-
-// pnpmLockAbove is the nearest folder of the commit, from dir up to the root, that holds a pnpm-lock.yaml; "" if none.
-func pnpmLockAbove(repo, sha, dir string) string {
-	for at := path.Clean(dir); ; at = path.Dir(at) {
-		if _, err := gitRun(repo, nil, "", "cat-file", "-e", sha+":"+path.Join(at, "pnpm-lock.yaml")); err == nil {
-			return at
-		} else if at == "." || at == "/" {
-			return ""
-		}
-	}
 }
 
 // pnpmLockCopy writes the committed files that `pnpm fetch` reads: the lock, pnpm's settings and the patches.
@@ -441,10 +439,8 @@ func printRows(reply M) {
 			note = either(ch, " [updated]", " [unchanged]")
 		}
 		fmt.Printf("  %-26s %-5s %-7s %.2fs%s\n", str(row, "workspace"), str(row, "kind"), str(row, "status"), sec, note)
-		if str(row, "status") != "pass" && str(row, "status") != "skipped" {
-			if t := str(row, "tail"); t != "" {
-				printLines(lastN(splitLines(t), 12))
-			}
+		if t := str(row, "tail"); str(row, "status") != "pass" && str(row, "status") != "skipped" && t != "" {
+			printLines(lastN(splitLines(t), 12))
 		}
 	}
 }

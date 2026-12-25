@@ -4,13 +4,19 @@ import (
 	"crypto/sha256"
 	"encoding/csv"
 	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 // L242: deletion used to go unnoticed. Require the exact frozen catalogue IDs and owners.
@@ -38,20 +44,111 @@ func readFailureList(t *testing.T) [][]string {
 
 func gateTestNames(t *testing.T) map[string]bool {
 	t.Helper()
-	have, source := map[string]bool{}, regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)|^\tj\.step\("([^"]+)"`)
+	have := map[string]bool{}
+	fset := token.NewFileSet()
 	for _, dir := range []string{".", "..", filepath.Join("..", "internal", "discover")} {
-		files, _ := filepath.Glob(filepath.Join(dir, "*_test.go"))
+		files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, name := range files {
-			journey := ""
-			for _, m := range source.FindAllStringSubmatch(readText(t, name), -1) {
-				if m[1] != "" {
-					journey = m[1]
+			if !cataloguePlatformFile(t, name) {
+				continue
+			}
+			file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || !catalogueUnitTest(file, fn) {
+					continue
 				}
-				have[either(m[2] == "", journey, journey+" > "+m[2])] = true
+				have[fn.Name.Name] = true
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok || len(call.Args) == 0 {
+						return true
+					}
+					method, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok || method.Sel.Name != "step" {
+						return true
+					}
+					receiver, ok := method.X.(*ast.Ident)
+					if !ok || receiver.Name != "j" {
+						return true
+					}
+					literal, ok := call.Args[0].(*ast.BasicLit)
+					if !ok || literal.Kind != token.STRING {
+						return true
+					}
+					if step, err := strconv.Unquote(literal.Value); err == nil {
+						have[fn.Name.Name+" > "+step] = true
+					}
+					return true
+				})
 			}
 		}
 	}
 	return have
+}
+
+// The catalogue is shared by all supported platforms, not limited to the host
+// running the guard. Match filenames and build constraints in that union.
+func cataloguePlatformFile(t *testing.T, name string) bool {
+	t.Helper()
+	ctx := build.Default
+	ctx.CgoEnabled = false
+	for _, os := range []string{"darwin", "linux", "windows"} {
+		ctx.GOOS = os
+		for _, arch := range []string{"amd64", "arm64"} {
+			ctx.GOARCH = arch
+			if os == "windows" && arch == "arm64" {
+				continue // Dell and hosted Windows use amd64.
+			}
+			ok, err := ctx.MatchFile(filepath.Dir(name), filepath.Base(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Match Go's test naming and the ordinary imported *testing.T signature. This
+// is source discovery only; it does not type-check or execute the test body.
+func catalogueUnitTest(file *ast.File, fn *ast.FuncDecl) bool {
+	suffix, ok := strings.CutPrefix(fn.Name.Name, "Test")
+	r, _ := utf8.DecodeRuneInString(suffix)
+	if !ok || unicode.IsLower(r) || fn.Recv != nil || fn.Body == nil || fn.Type.TypeParams != nil ||
+		fn.Type.Results.NumFields() != 0 || fn.Type.Params.NumFields() != 1 {
+		return false
+	}
+	ptr, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := ptr.X.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "T" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	for _, imp := range file.Imports {
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || path != "testing" {
+			continue
+		}
+		if imp.Name == nil && pkg.Name == "testing" || imp.Name != nil && pkg.Name == imp.Name.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // Seal each append-only cohort independently: deleting an ID from both files cannot

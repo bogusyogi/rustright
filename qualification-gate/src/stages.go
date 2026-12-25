@@ -50,6 +50,13 @@ type refusal struct{ text string }
 func (r refusal) Error() string { return r.text }
 
 // openRun finds the repository, the commit and the step list in force.
+func beginRun(a *parsed) (*stageRun, error) {
+	ensureHome()
+	watchStopSignals()
+	endOnStop = true
+	return openRun(a)
+}
+
 func openRun(a *parsed) (*stageRun, error) {
 	repo, err := repoFromArgs(a.pos)
 	if err != nil {
@@ -189,10 +196,7 @@ func cmdPreflight(args []string) int {
 	if a.flag["dry-run"] {
 		return inspectSteps(a)
 	}
-	ensureHome()
-	watchStopSignals()
-	endOnStop = true
-	run, err := openRun(a)
+	run, err := beginRun(a)
 	if err != nil {
 		return refused(a, err)
 	}
@@ -302,10 +306,7 @@ func cmdBuild(args []string) int {
 	if a.flag["detach"] {
 		return detachRun("build", a, args)
 	}
-	ensureHome()
-	watchStopSignals()
-	endOnStop = true
-	run, err := openRun(a)
+	run, err := beginRun(a)
 	if err != nil {
 		return refused(a, err)
 	}
@@ -956,10 +957,7 @@ func cmdCIOrRemote(route string, args, options []string, usage string) int {
 // runCI is the two verbs that end in CI. A repository CI cannot be started on is refused before anything runs (OD-04):
 // not a public GitHub repository, no workflow the gate can start, or a commit not yet pushed.
 func runCI(a *parsed, route string) int {
-	ensureHome()
-	watchStopSignals()
-	endOnStop = true
-	run, err := openRun(a)
+	run, err := beginRun(a)
 	if err != nil {
 		return refused(a, err)
 	}

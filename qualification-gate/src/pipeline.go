@@ -139,7 +139,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 func keyedCmd(cmd string, onePass bool) string {
 	c, cargo := parseCargoTest(cmd)
 	keeps := cargo && c.noRun && !c.doc && !c.hasFormat
-	return cmd + either(cargo && !c.doc && (!c.noRun || keeps), "\x00retained-test-scope", "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
+	return cmd + either(cargo && (c.doc || !c.noRun || keeps), "\x00retained-test-scope", "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
 }
 
 // outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's.
