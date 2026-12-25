@@ -58,8 +58,16 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 			}
 		}
 		follow := []string{body}
-		if cur == crate && crate != dir {
-			follow = append(follow, tomlText(f.read(path.Join(dir, "Cargo.toml"))))
+		if cur != dir { // of what the root offers to inherit, the entries this manifest speaks of; the rest of the root (a patch) is every crate's
+			root := tomlText(f.read(path.Join(dir, "Cargo.toml")))
+			offered, _ := section(root, `workspace\.dependencies`)
+			for _, line := range strings.Split(offered, "\n") {
+				name, _, entry := strings.Cut(line, "=")
+				if entry && !regexp.MustCompile(`(?:^|[^\w-])` + regexp.QuoteMeta(strings.Trim(name, " \t\"'")) + `(?:[^\w-]|$)`).MatchString(body) {
+					root = strings.Replace(root, line, "", 1)
+				}
+			}
+			follow = append(follow, root)
 		}
 		for i, text := range follow {
 			for _, m := range pathValue.FindAllStringSubmatch(text, -1) {
@@ -228,7 +236,8 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 		}
 		var pkg struct{ Scripts, Dependencies, DevDependencies map[string]string }
 		manifest := f.read(name)
-		if json.Unmarshal([]byte(manifest), &pkg) != nil {
+		if err := json.Unmarshal([]byte(manifest), &pkg); err != nil {
+			f.unread = fmt.Errorf("%s cannot be read, so nothing it asks for would be checked or built: %v", name, err)
 			continue
 		}
 		at, lock, _ := f.above(dir, "pnpm-lock.yaml")

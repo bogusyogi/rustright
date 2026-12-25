@@ -29,6 +29,7 @@ var (
 	quoted      = regexp.MustCompile(`"([^"]+)"`)
 	rustRoot    = regexp.MustCompile(`(?m)^\s*\[\s*(package|workspace)\s*\]\s*$`)
 	goVersion   = regexp.MustCompile(`(?m)^go\s+(1\.\d+\.\d+)\s*$`)
+	goFolder    = regexp.MustCompile(`(?m)(?:=>|^\s*use|^)\s*(\.\.?/[^\s/][^\s]*)`)
 	forbidden   = regexp.MustCompile(`(?i)^(CARGO_TARGET_DIR|CARGO_BUILD_BUILD_DIR|CARGO_BUILD_TARGET_DIR|GATE_TARGET_DIR|GATE_BUILD_DIR|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|SCCACHE_.*)$`)
 )
 
@@ -546,6 +547,13 @@ func (f *finder) goWorkspace(ws *outWS, over *wsConf) error {
 		reads = f.topLevel(".", func(n string) bool {
 			return strings.HasPrefix(n, ".") || n == "docs" || n == "target" || n == "node_modules" || strings.HasSuffix(n, ".md")
 		})
+	}
+	for _, name := range []string{path.Join(ws.Dir, "go.mod"), "go.work"} { // the folders beside it that are compiled into it
+		for _, m := range goFolder.FindAllStringSubmatch(f.read(name), -1) {
+			if at := f.inside(path.Join(path.Dir(name), m[1])); at != nil {
+				reads = append(append(reads, at...), name)
+			}
+		}
 	}
 	reads = collapse(append(reads, over.extraReads...))
 	if len(reads) == 0 {

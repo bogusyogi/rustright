@@ -273,7 +273,8 @@ func TestScopeSize(t *testing.T) {
 	// 26 December 2026: code a crate takes from another one is read (11412).
 	// 26 December 2026: Git names the few sources that discovery must read (11445).
 	// 26 December 2026: the plan of a commit is made once in a command (11450).
-	const limit = 11450
+	// 26 December 2026: a crate reads the inherited crates it reaches, a Go module its neighbours (11467).
+	const limit = 11467
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

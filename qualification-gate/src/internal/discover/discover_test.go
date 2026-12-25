@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -336,6 +337,60 @@ func TestOnlySourcesThatNameAFileAreRead(t *testing.T) {
 	if blind, _, _, err := Discover(set, read, func() map[string]bool { return nil }); err != nil || blind != whole {
 		t.Errorf("when Git gave no answer every file is read: %v", err)
 	}
+}
+
+// A crate read every local crate of the root's [workspace.dependencies], used or not: in Ember an edit of one of 33 reran them all. It reads those it reaches.
+func TestACrateReadsTheInheritedCratesItReaches(t *testing.T) {
+	files := kv(
+		"Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n[workspace.dependencies]\nmid = { path = \"crates/mid\" }\nutil = { path = \"crates/util\", version = \"1\" }\n"+
+			"short = { package = \"long-name\", path = \"crates/long\" }\ntabled = { path = \"crates/tabled\" }\nunused = { path = \"crates/unused\" }\nutil-extra = { path = \"crates/extra\" }\n"+
+			"[workspace.dependencies.apart]\npath = \"crates/apart\"\n[patch.crates-io]\nserde = { path = \"vendored/serde\" }\n",
+		"Cargo.lock", "\n",
+		"vendored/serde/Cargo.toml", named("serde"),
+		"crates/app/Cargo.toml", named("app")+"[dependencies]\nmid.workspace = true\nshort = { workspace = true }\n# unused = { workspace = true }\n")
+	for name, body := range map[string]string{"mid": "[dependencies]\nutil = { workspace = true, features = [\"x\"] }\n[dev-dependencies.tabled]\nworkspace = true\n", "util": "", "long": "", "tabled": "", "unused": "", "extra": "", "apart": ""} {
+		files["crates/"+name+"/Cargo.toml"] = named(either(name == "long", "long-name", name)) + body
+	}
+	for name := range files {
+		if strings.HasSuffix(name, "/Cargo.toml") {
+			files[path.Join(path.Dir(name), "src/lib.rs")] = "\n"
+		}
+	}
+	doc, _, _ := run(t, files)
+	reads := strs(workspace(t, doc, "app")["reads"])
+	wantIn(t, "reads", reads, "crates/app", "crates/mid", "crates/util", "crates/long", "crates/tabled", "vendored/serde")
+	wantOut(t, "reads", reads, "crates/unused", "crates/extra", "crates")
+	wantOut(t, "util's reads", strs(workspace(t, doc, "util")["reads"]), "crates/mid", "crates/app", "crates/unused")
+}
+
+// A package.json that cannot be read was passed over, and its lint, its types and its build with it: fewer checks, and a pass.
+func TestAPackageThatCannotBeReadIsRefused(t *testing.T) {
+	files := kv("Cargo.toml", pkg, "Cargo.lock", "\n", "src/lib.rs", "\n", "pnpm-lock.yaml", "\n", "package.json", `{"scripts": {"lint": "eslint ."}}`)
+	if _, _, found := run(t, files); !found {
+		t.Fatal("no plan")
+	}
+	files["package.json"] = `{"scripts": {"lint": "eslint .",}}`
+	set, read := repo(files)
+	if _, _, _, err := Discover(set, read); err == nil || !strings.Contains(err.Error(), "package.json cannot be read") {
+		t.Errorf("a package.json with a comma too many: %v", err)
+	}
+	delete(files, "package.json")
+	files["testdata/package.json"] = "not json" // a fixture may be broken on purpose
+	set, read = repo(files)
+	if _, _, _, err := Discover(set, read); err != nil {
+		t.Errorf("a broken fixture: %v", err)
+	}
+}
+
+// A Go module's local replace and its go.work name folders beside it, which are compiled into it.
+func TestAGoModuleReadsTheFoldersItNames(t *testing.T) {
+	doc, _, _ := run(t, kv(
+		"tool/go.mod", "module t\n\ngo 1.25.3\n\nreplace example.com/x => ../x\n\nreplace (\n\texample.com/y v1.0.0 => ../y // near\n\texample.com/z => example.com/fork v1.2.0\n)\n",
+		"tool/main.go", "package main\n", "tool/main_test.go", "package main\n", "x/go.mod", "module x\n", "x/x.go", "package x\n", "y/y.go", "package y\n", "z/z.go", "package z\n",
+		"go.work", "go 1.25.3\n\nuse (\n\t./tool\n\t./w\n)\n", "w/go.mod", "module w\n\ngo 1.25.3\n", "w/w.go", "package w\n"))
+	reads := strs(workspace(t, doc, "tool")["reads"])
+	wantIn(t, "reads", reads, "tool", "x", "y", "w", "go.work")
+	wantOut(t, "reads", reads, "z", ".")
 }
 
 // The folder's .cargo names registries, sources and patches: with another one the same lock file may no longer hold.
