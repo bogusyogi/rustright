@@ -93,7 +93,8 @@ func ciPolicy(text string) string {
 		return m[1]
 	}
 	var others []string // stdTriggers reads flow and block triggers alike (P057, 26 December 2026)
-	for name := range stdTriggers(text) {
+	on, _ := stdTriggers(text)
+	for name := range on {
 		if name != "workflow_dispatch" && name != "workflow_call" {
 			others = append(others, name)
 		}
