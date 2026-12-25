@@ -19,13 +19,13 @@ import (
 // Variables that would point git at some other repository. The gate's own git calls never inherit them.
 var gitOwn = map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true,
 	"GIT_OBJECT_DIRECTORY": true, "GIT_COMMON_DIR": true, "GIT_NAMESPACE": true,
-	"GIT_PREFIX": true}
+	"GIT_PREFIX": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true} // P209: the alternates and every GIT_CONFIG_* setting are the caller's too
 
 func gitEnv(extra map[string]string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if !gitOwn[strings.ToUpper(name)] {
+		if !gitOwn[strings.ToUpper(name)] && !strings.HasPrefix(strings.ToUpper(name), "GIT_CONFIG_") {
 			env = append(env, kv)
 		}
 	}
@@ -57,7 +57,7 @@ func fixed(env map[string]string, stdin string, args []string) bool {
 
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
 	key := repo + "\x00" + strings.Join(args, "\x00") + "\x00" + stdin
-	if known, ok := fixedAnswers.Load(key); ok {
+	if known, ok := fixedAnswers.Load(key); ok && len(env) == 0 { // P209: an answer stored without the caller's env is not this call's
 		return known.(string), nil
 	}
 	c := exec.Command(gitProgram(), append([]string{"-C", repo}, args...)...)

@@ -596,7 +596,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		for i, item := range todo {
 			check, got := item.check, outcomes[i]
 			ran++
-			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
+			entry := M{"id": check.ID, "cmd": check.Cmd, "seconds": round3(got.seconds), "log": got.logPath} // P180: a failed check's command is shown
 			passed := got.code == 0 && edited[check.ID] == nil
 			entry["status"] = either(passed, "pass", "fail")
 			if passed {

@@ -13,7 +13,9 @@ import (
 // A copy of the test binary named rustc is the rustc a step finds on PATH: run under that name it is the real tripwire, which refuses the compile (P120).
 func init() {
 	// cmd starts a program with the name as typed, so on Windows it is "rustc", not "rustc.exe": the extension is set aside, as tripwireCalled does.
-	if strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe") == "rustc" {
+	// A stand-in of writeFakeTool has its script beside it and answers by that.
+	self, _ := os.Executable()
+	if strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe") == "rustc" && !isFile(strings.TrimSuffix(self, ".exe")+fakeScript) {
 		os.Exit(tripwireMain(append([]string{"rustc"}, os.Args[1:]...)))
 	}
 	if len(os.Args) > 2 && os.Args[1] == "lanecheck" { // P185: exit 0 when a separate process can take the compile lane now

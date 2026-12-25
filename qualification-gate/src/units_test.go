@@ -260,18 +260,13 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		cfg.Checks = append(cfg.Checks, Check{ID: "each" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, Files: []string{"*.txt"}, TimeoutS: 60})
 	}
 	sha := r.commit()
-	if runtime.GOOS == "windows" {
-		t.Skip("counted through a shell script that stands in for git")
-	}
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	script := fmt.Sprintf("#!/bin/sh\necho >> '%s'\nexec '%s' \"$@\"\n", calls, real)
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeFakeTool(t, bin, "git", fmt.Sprintf("echo >> '%s'\nexec '%s' \"$@\"\n", calls, real),
+		fmt.Sprintf("@echo.>> \"%s\"\r\n\"%s\" %%*\r\n", calls, real))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	planned, err := planChecks(r.dir, sha, cfg, nil, false)
 	if err != nil || len(planned) != 400 {

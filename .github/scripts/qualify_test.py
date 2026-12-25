@@ -254,6 +254,12 @@ class NamesAndLogs(unittest.TestCase):
     def test_a_test_with_another_parameter_name_is_in_the_split(self):
         self.assertEqual(q.TEST_FUNC.findall("func TestA(t *testing.T) {\nfunc TestB(tt *testing.T) {\nfunc TestMain(m *testing.M) {\n"), ["TestA", "TestB"])
 
+    def test_the_windows_stand_in_tests_run_and_may_not_skip(self):
+        # 26 December 2026: their stand-ins are programs on Windows now (writeFakeTool), so a skip there is red.
+        for name in ("TestStageTwoKeysHoldTheCompilersStageOneAsksNone", "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne", "TestPlanningDoesNotStartAGitProcessPerCheck"):
+            self.assertNotIn(name, q.MAY_SKIP["windows"])
+            self.assertTrue(q.verdict(q.read_events(events({"Action": "skip", "Test": name}))[0], 0, [], "windows"))
+
     def test_a_skip_nobody_allowed_is_red_and_the_allowed_ones_exist(self):
         both = lambda name: q.read_events(events({"Action": "pass", "Test": "TestA"}, {"Action": "skip", "Test": name}))[0]
         allowed = q.MAY_SKIP["windows"][0]

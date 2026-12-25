@@ -127,9 +127,6 @@ func TestAContextThatCannotBeMadeFailsTheRequest(t *testing.T) {
 // download it, at once, and one failed. No step downloads a toolchain now (RUSTUP_AUTO_INSTALL=0), and the gate
 // asks rustup once, under one lock, with installing allowed, for each pinned file on the machine.
 func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in rustc here is a shell script")
-	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	leaveFolder(t)
 	t.Setenv("RUSTUP_HOME", t.TempDir())
@@ -142,10 +139,8 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 		t.Fatalf("a step list that names the setting lost it: %q", got)
 	}
 	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	script := "#!/bin/sh\necho \"auto=${RUSTUP_AUTO_INSTALL:-allowed}\" >> " + calls + "\nsleep 0.3\necho rustc 1.100.1\n"
-	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeFakeTool(t, bin, "rustc", "echo \"auto=${RUSTUP_AUTO_INSTALL:-allowed}\" >> "+calls+"\nsleep 0.3\necho rustc 1.100.1\n",
+		"if defined RUSTUP_AUTO_INSTALL (echo auto=%RUSTUP_AUTO_INSTALL%>> \""+calls+"\") else (echo auto=allowed>> \""+calls+"\")\r\nping -n 2 127.0.0.1 >nul\r\necho rustc 1.100.1\r\n")
 	where := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env := []string{"PATH=" + os.Getenv("PATH"), "RUSTUP_AUTO_INSTALL=0", "RUSTUP_HOME=" + os.Getenv("RUSTUP_HOME")}
@@ -159,14 +154,12 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 	if err := installPinned(where, env, now()+30); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(calls); string(got) != "auto=allowed\n" {
+	if got, _ := os.ReadFile(calls); strings.ReplaceAll(string(got), "\r\n", "\n") != "auto=allowed\n" { // a Windows script writes CRLF
 		t.Fatalf("rustup was asked to install %q", got)
 	}
 	const failure = "rustup-fixture: permission denied while renaming the downloaded component"
-	script = "#!/bin/sh\nprintf '%s\\n' '" + strings.Repeat("earlier download progress ", 2048) + failure + "' >&2\nexit 17\n"
-	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeFakeTool(t, bin, "rustc", "printf '%s\\n' '"+strings.Repeat("earlier download progress ", 2048)+failure+"' >&2\nexit 17\n",
+		"for /L %%i in (1,1,2048) do @echo earlier download progress 1>&2\r\necho "+failure+" 1>&2\r\nexit /b 17\r\n")
 	failed := t.TempDir()
 	err := installPinned(failed, env, now()+30)
 	if err == nil || !strings.Contains(err.Error(), failure) || !strings.Contains(err.Error(), "exited 17") || len(err.Error()) > 20*1024 {
