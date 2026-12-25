@@ -41,6 +41,11 @@ jobs:
 		{"missing_limit", "", "timeout-minutes", false},
 		{"over_an_hour", "    timeout-minutes: 61\n", "timeout-minutes", false},
 		{"an_hour", "    timeout-minutes: 60\n", "", true},
+		{"missing_call_input", "    timeout-minutes: 60\n", "target", false},
+		{"undeclared_call_input", "    timeout-minutes: 60\n", "platform", false},
+		{"supplied_call_input", "    timeout-minutes: 60\n", "", true},
+		{"missing_workflow_call", "    timeout-minutes: 60\n", "workflow_call", false},
+		{"manual_but_not_callable", "    timeout-minutes: 60\n", "workflow_call", false},
 		{"cycle", "", "cycle", false},
 		{"missing_child", "", "not in this commit", false},
 		{"transitive_over_an_hour", "    timeout-minutes: 61\n", "timeout-minutes", false},
@@ -58,8 +63,24 @@ jobs:
 				})},
 				"ci": map[string]any{"workflow": "ci.yml"},
 			})
-			j.write(".github/workflows/ci.yml", caller)
+			callerYAML := caller
 			switch c.name {
+			case "undeclared_call_input":
+				callerYAML += "    with:\n      target: qualification\n      platform: synthetic\n"
+			case "supplied_call_input":
+				callerYAML += "    with:\n      target: qualification\n"
+			}
+			j.write(".github/workflows/ci.yml", callerYAML)
+			switch c.name {
+			case "missing_call_input", "undeclared_call_input", "supplied_call_input":
+				const declaration = "  workflow_call:\n"
+				const inputs = "    inputs:\n      target:\n        required: true\n        type: string\n"
+				j.write(".github/workflows/child.yml", strings.Replace(fmt.Sprintf(child, c.timeout), declaration, declaration+inputs, 1))
+			case "missing_workflow_call":
+				j.write(".github/workflows/child.yml", strings.TrimPrefix(fmt.Sprintf(child, c.timeout), "on:\n  workflow_call:\n"))
+			case "manual_but_not_callable":
+				// A valid manually dispatched workflow is not necessarily callable.
+				j.write(".github/workflows/child.yml", strings.Replace(fmt.Sprintf(child, c.timeout), "workflow_call:", "workflow_dispatch:", 1))
 			case "cycle":
 				j.write(".github/workflows/child.yml", "on:\n  workflow_call:\njobs:\n  circle:\n    uses: ./.github/workflows/child.yml\n")
 			case "missing_child":
