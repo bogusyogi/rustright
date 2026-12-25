@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -151,15 +152,23 @@ func (s *syncer) changed(folder string, wanted func(os.DirEntry) bool) (names []
 	if err != nil { // it leads out of the home, or may not be read: the rest is still of use
 		return nil, nil, s.aside(folder, err.Error(), nil)
 	}
-	for _, e := range all {
-		if !wanted(e) {
-			continue
+	all = slices.DeleteFunc(all, func(e os.DirEntry) bool { return !wanted(e) })
+	infos := make([]os.FileInfo, len(all))
+	list, err := s.h.root.OpenRoot(filepath.FromSlash(folder))
+	if err != nil {
+		return nil, nil, s.aside(folder, err.Error(), nil)
+	}
+	defer list.Close()
+	sideBySide(len(all), func(i int) {
+		if all[i].IsDir() && runtime.GOOS == "windows" { // its list tells a folder's older time until something opens the folder
+			infos[i], _ = list.Lstat(all[i].Name())
+		} else if info, err := all[i].Info(); err == nil {
+			infos[i] = info
 		}
-		info, err := e.Info()
-		if err == nil && e.IsDir() && runtime.GOOS == "windows" { // its list tells a folder's older time until something opens the folder
-			info, err = s.h.root.Lstat(filepath.Join(filepath.FromSlash(folder), e.Name()))
-		}
-		if err != nil {
+	})
+	for i, e := range all {
+		info := infos[i]
+		if info == nil {
 			continue // it went while this looked
 		}
 		c := cursor{at: info.ModTime().UnixNano()}
@@ -174,6 +183,20 @@ func (s *syncer) changed(folder string, wanted func(os.DirEntry) bool) (names []
 		names, at = append(names, e.Name()), append(at, c)
 	}
 	return names, at, nil
+}
+
+// sideBySide does n things, several at a time.
+func sideBySide(n int, do func(int)) {
+	var wait sync.WaitGroup
+	var next atomic.Int64
+	for range min(n, max(2, runtime.NumCPU()/2)) {
+		wait.Go(func() {
+			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
+				do(i)
+			}
+		})
+	}
+	wait.Wait()
 }
 
 func isJSON(e os.DirEntry) bool { return e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".json") }
@@ -418,7 +441,11 @@ type readJob struct {
 
 func (s *syncer) readJobs() error {
 	s.nothing("jobs")
-	names, at, err := s.changed("jobs", isDir)
+	old := fmt.Sprintf("%020d", s.now.Add(-openFor).UnixNano()) // a job's name begins with its time, and one this old has long ended
+	names, at, err := s.changed("jobs", func(e os.DirEntry) bool {
+		_, known := s.cursors["jobs/"+e.Name()]
+		return e.IsDir() && !(known && e.Name() < old)
+	})
 	if err != nil {
 		return err
 	}
@@ -448,16 +475,7 @@ func (s *syncer) readJobs() error {
 	for from := 0; from < len(names); from += jobsAtOnce {
 		upTo := min(from+jobsAtOnce, len(names))
 		read := make([]readJob, upTo-from)
-		var wait sync.WaitGroup
-		turn := make(chan struct{}, max(1, runtime.NumCPU()/2))
-		for i := range read {
-			wait.Go(func() {
-				turn <- struct{}{}
-				read[i] = s.readJob(names[from+i], at[from+i])
-				<-turn
-			})
-		}
-		wait.Wait()
+		sideBySide(len(read), func(i int) { read[i] = s.readJob(names[from+i], at[from+i]) })
 		for i := range read {
 			if err := s.storeJob(&read[i]); err != nil {
 				return err
