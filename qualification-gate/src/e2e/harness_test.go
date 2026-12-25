@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -725,8 +726,61 @@ func (b *envBox) held(path string) string {
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		b.t.Fatal(err)
 	}
-	b.t.Cleanup(func() { _ = os.Remove(path) })
+	b.t.Cleanup(func() { letGo(b.t, path) })
 	return path
+}
+
+// letGo removes the file a held step waits for. Its error was dropped, and one delete Windows refused held the Dell's suite for
+// 16 minutes (25 December 2026).
+func letGo(t testing.TB, path string) {
+	t.Helper()
+	if err := removeShared(path, 10*time.Second, os.Remove); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// removeShared removes a file, and tries again only while Windows says another process has it: a sharing violation (32), a locked
+// part (33), or access denied (5), which it also says of a file that is being removed. A file that is not there is removed.
+func removeShared(path string, within time.Duration, remove func(string) error) error {
+	for end := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
+		err := remove(path)
+		var code syscall.Errno
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if !errors.As(err, &code) || !slices.Contains([]syscall.Errno{5, 32, 33}, code) {
+			return fmt.Errorf("%s could not be removed: %w", path, err)
+		} else if !time.Now().Before(end) {
+			return fmt.Errorf("%s was still held after %s: %w", path, within, err)
+		}
+	}
+}
+
+func TestAHeldFileIsLetGoOrItsErrorIsSaid(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hold")
+	for _, c := range []struct {
+		what   string
+		within time.Duration
+		said   []error // what each try is told; the last is repeated
+		tries  int
+		want   error
+	}{
+		{"held for two tries", time.Hour, []error{syscall.Errno(32), syscall.Errno(33), nil}, 3, nil},
+		{"held past the limit", 0, []error{syscall.Errno(32)}, 1, syscall.Errno(32)},
+		{"already gone", 0, []error{os.ErrNotExist}, 1, nil},
+		{"another error", time.Hour, []error{os.ErrInvalid}, 1, os.ErrInvalid},
+	} {
+		tries := 0
+		err := removeShared(path, c.within, func(asked string) error {
+			tries++
+			if said := c.said[min(tries, len(c.said))-1]; said != nil {
+				return &os.PathError{Op: "remove", Path: asked, Err: said}
+			}
+			return nil
+		})
+		if tries != c.tries || !errors.Is(err, c.want) || (err != nil && !strings.Contains(err.Error(), path)) {
+			t.Errorf("%s: %d tries, %v; want %d, %v", c.what, tries, err, c.tries, c.want)
+		}
+	}
 }
 
 // standardProgram is a program run as the second program gate-standard was, with the repository as its one

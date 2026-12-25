@@ -132,7 +132,7 @@ func TestJourneyCI(t *testing.T) {
 		if strings.Contains(going.err(), "waiting for") {
 			t.Errorf("gate remote stood behind a build: %s", going.err())
 		}
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		going.passes("gate remote beside a build")
 		building.passes("the build beside it")
 	})

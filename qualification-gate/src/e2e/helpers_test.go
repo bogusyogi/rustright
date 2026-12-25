@@ -181,7 +181,14 @@ func heldOpen(t *testing.T, b *envBox, path string) (release func()) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	release = func() { _ = os.Remove(hold); _ = c.Wait() }
+	release = func() {
+		letGo(t, hold)
+		late := time.AfterFunc(time.Minute, func() { _ = c.Process.Kill() })
+		_ = c.Wait()
+		if !late.Stop() {
+			t.Fatalf("the reader of %s did not end in a minute", path)
+		}
+	}
 	t.Cleanup(func() { _ = c.Process.Kill() })
 	for end := time.Now().Add(time.Minute); !exists(ready); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {

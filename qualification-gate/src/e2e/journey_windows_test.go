@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // freeze stops a process where it is: it answers nothing, and holds what it holds.
@@ -47,4 +48,31 @@ func holdLane(t *testing.T, b *envBox) (release func()) {
 		return err == nil
 	})
 	return func() { _ = lane.Close() }
+}
+
+// The real refusal behind letGo: a file that is open for nobody else, closed only after Windows has refused one delete of it.
+func TestAFileWindowsHoldsIsRemovedOnceItIsClosed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hold")
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := syscall.CreateFile(name, syscall.GENERIC_WRITE, 0, nil, syscall.CREATE_NEW, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := removeShared(path, 0, os.Remove); !errors.Is(err, syscall.Errno(32)) {
+		t.Errorf("a held file: %v, want a sharing violation", err)
+	}
+	tries := 0
+	err = removeShared(path, time.Minute, func(path string) error {
+		err := os.Remove(path)
+		if tries++; tries == 1 {
+			_ = syscall.CloseHandle(file)
+		}
+		return err
+	})
+	if _, there := os.Stat(path); err != nil || tries < 2 || !os.IsNotExist(there) {
+		t.Errorf("%d tries, %v, and then %v", tries, err, there)
+	}
 }
