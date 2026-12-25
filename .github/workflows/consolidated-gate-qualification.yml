@@ -4,6 +4,10 @@ name: Consolidated Gate qualification
 # commit and tree it was given and runs go vet, the unit tests and the end-to-end tests on Linux, macOS and Windows.
 # No other repository is checked out.
 #
+# Without .github/qualify.json in the commit, every part runs on every system and the run can end green. With the file
+# (a branch only; main refuses it), the plan job reads its systems, part, piece or test; the run always ends red, so a
+# partial run is never stored as a pass (scripts/qualify.py, 26 December 2026).
+#
 # Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, and Rust 1.100.1.
 # The gate has no dependencies of its own (Go's standard library only).
 on:
@@ -25,15 +29,41 @@ env:
   EXPECTED_SHA: ${{ inputs.expected_sha }}
   EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
-  qualify:
-    name: Qualify (${{ matrix.os }})
+  plan:
+    name: Plan the run
+    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes.
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      has_file: ${{ steps.plan.outputs.has_file }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      - name: The commit the gate passed
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          git rev-parse HEAD
+      - name: Read .github/qualify.json and plan the jobs
+        id: plan
+        run: python3 .github/scripts/qualify.py plan --root .
+  test:
+    name: ${{ matrix.name }} (${{ matrix.os }})
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes.
-    timeout-minutes: 60
+    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes. Each part is expected under 45 (unmeasured).
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -66,10 +96,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; cargo -V; node --version; pnpm --version
-      - name: go vet and the gate's unit tests
-        run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...
-      # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
-      # there they held a developer's cores against the builds of other repositories.
       # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
       # fetches it first (15 December 2026: macOS had never fetched it, and the test stopped at `cargo generate-lockfile`).
       - name: Fetch the registry crate the real Tauri test builds offline
@@ -79,5 +105,36 @@ jobs:
           d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
           printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
           cargo fetch --manifest-path "$d/Cargo.toml"
-      - name: The end-to-end tests, with real Cargo
-        run: cd qualification-gate/src && go test -count=1 -timeout 55m ./e2e
+      # The part of this job: go vet and the unit tests, or one piece of the end-to-end tests, or one test. The
+      # end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026): there they
+      # held a developer's cores against the builds of other repositories. The script refuses a run whose go test
+      # exits non-zero, that fails, or in which the named test (or no test) did not pass (26 December 2026).
+      - name: Vet, the unit tests, or the end-to-end tests this job is given
+        env:
+          ENTRY: ${{ toJSON(matrix) }}
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: "$PYTHON .github/scripts/qualify.py run --root ."
+  verdict:
+    name: Verdict (a run with a qualify.json file never passes)
+    needs: [plan, test]
+    if: always()
+    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes.
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: A run with the file is partial by design
+        if: ${{ needs.plan.outputs.has_file == 'true' }}
+        run: |
+          echo "partial run, never a pass" >&2
+          exit 1
+      - name: Without the file, green only when every job succeeded
+        if: ${{ needs.plan.outputs.has_file != 'true' }}
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          set -euo pipefail
+          test "$PLAN_RESULT" = success && test "$TEST_RESULT" = success
