@@ -31,17 +31,17 @@ func resultDigest(rkey, tree, name string) string {
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
-	repo, sha, tree, rkey, source string
-	trunk                         string // origin/main when the checks were asked, for a list whose checks read history
-	cfg                           *Config
-	classA                        M
-	preflight                     M
-	named                         []string // the workspaces whose checks stand behind this run: those asked for, and those these files passed for before
-	asked                         []string // the workspaces asked for, and no others
-	hostFault                     bool     // every failed check failed for want of a program on this machine
-	began, waited                 float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
-	tries                         int      // those times
-	inLineBefore                  int64    // of the time in the compile line, what waited counts already
+	repo, sha, tree, rkey, source, preflightDigest string
+	trunk                                          string // origin/main when the checks were asked, for a list whose checks read history
+	cfg                                            *Config
+	classA                                         M
+	preflight                                      M
+	named                                          []string // the workspaces whose checks stand behind this run: those asked for, and those these files passed for before
+	asked                                          []string // the workspaces asked for, and no others
+	hostFault                                      bool     // every failed check failed for want of a program on this machine
+	began, waited                                  float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
+	tries                                          int      // those times
+	inLineBefore                                   int64    // of the time in the compile line, what waited counts already
 }
 
 // refusal is a request the stages cannot start: a usage or precondition fault, exit 2.
@@ -86,15 +86,16 @@ func (r *stageRun) holdHistory() (err error) {
 
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
 func (r *stageRun) preflightPassed() bool {
-	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) {
-		return false // the machine is asked anew by every build that asks for the app
-	}
-	if r.holdHistory() != nil {
+	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) || r.holdHistory() != nil { // machine checks are always asked anew
 		return false
 	}
-	doc := readJSON(resultFile(r.rkey, r.tree, "preflight"))
-	return str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
-		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false)
+	var doc M
+	if raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc); raw != nil && str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
+		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false) {
+		r.preflightDigest = sha256Hex(raw)
+		return true
+	}
+	return false
 }
 
 // runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
@@ -156,9 +157,11 @@ func (r *stageRun) runPreflight() error {
 		"commit": r.sha, "tree": r.tree, "steps_from": either(r.source == "commit: native-manifests", "native", strings.TrimPrefix(r.source, "commit: ")), "recorded_at": time.Now().UTC().Format(time.RFC3339)}); err != nil {
 		return refusal{"could not write snapshot.json: " + err.Error()}
 	}
-	if err := writeJSON(resultFile(r.rkey, r.tree, "preflight"), r.preflight); err != nil {
+	raw := encodeJSON(r.preflight)
+	if err := writeBytes(resultFile(r.rkey, r.tree, "preflight"), raw); err != nil {
 		return refusal{"could not write preflight.json: " + err.Error()}
 	}
+	r.preflightDigest = sha256Hex(raw)
 	return nil
 }
 
@@ -701,7 +704,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if machine != "" {
 		tellAdrian(flagsOf(M{"repo": r.repo, "commit": r.sha, "machine_fault": machine})[0])
 	}
-	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
+	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": r.preflightDigest,
 		"build_digest": resultDigest(r.rkey, r.tree, "build"), "test_digest": resultDigest(r.rkey, r.tree, "test"), "build": build, "test": test}
 }
 
@@ -903,7 +906,7 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 		}
 		spaces[ws.ID], all = space, all && ok
 	}
-	return M{"schema": "rustright.build/1", "run_id": newID(), "commit": r.sha, "tree": r.tree, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
+	return M{"schema": "rustright.build/1", "run_id": newID(), "commit": r.sha, "tree": r.tree, "preflight_digest": r.preflightDigest,
 		"status": either(all, "pass", "fail"), "workspaces": spaces}
 }
 
@@ -996,7 +999,7 @@ func runCI(a *parsed, route string) int {
 		}
 	}
 	defer leaveLane()
-	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.tree, "preflight")}
+	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": run.preflightDigest}
 	if route == "ci" {
 		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
 		if doc == nil {

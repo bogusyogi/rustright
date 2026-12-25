@@ -100,7 +100,7 @@ func either[T any](holds bool, yes, no T) T {
 	return no
 }
 
-func readJSONInto(path string, v any) bool {
+func readJSONInto(path string, v any) []byte {
 	var b []byte
 	read := func() error {
 		f, err := openStateFile(path)
@@ -120,13 +120,13 @@ func readJSONInto(path string, v any) bool {
 		time.Sleep(2 * time.Millisecond)
 		err = settled(read)
 	}
-	return err == nil && json.Unmarshal(b, v) == nil
+	return either(err == nil && json.Unmarshal(b, v) == nil, b, nil)
 }
 
 // readJSON returns nil when the file is missing, unreadable or not an object.
 func readJSON(path string) M {
 	var m M
-	if !readJSONInto(path, &m) {
+	if readJSONInto(path, &m) == nil {
 		return nil
 	}
 	return m
