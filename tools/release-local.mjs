@@ -61,6 +61,8 @@ if (run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright
   fail(`the Dell has no passing stored gate build for ${sha}: bring D:\\Claude\\rustright to it and run the same gate build there`);
 }
 if (upload && run("gh", ["release", "view", tag, "--repo", config.directRelease.repository], { allowFail: true }).status === 0) fail(`${tag} already exists`);
+// GitHub's green full qualification of this commit is the receipt; no file of this tool's own (26 December 2026).
+run("python3", [path.join(root, ".github/scripts/require_qualification.py"), sha, "--repo", config.directRelease.repository]);
 console.log(`${config.directRelease.product} ${version} at ${sha}`);
 
 const base = existsSync("/Volumes/D/scratch") ? "/Volumes/D/scratch" : tmpdir();
