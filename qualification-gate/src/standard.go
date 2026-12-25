@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"go/format"
 	"os"
 	"path"
 	"path/filepath"
@@ -357,7 +358,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		isConfig := strings.HasSuffix(rel, ".cargo/config.toml") || strings.HasSuffix(rel, ".cargo/config")
 		isWorkflow := strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml"))
 		script := stdScripted[path.Ext(rel)] && !stdNotScripts.MatchString(rel)
-		if isConfig || isWorkflow || script || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs" {
+		if !stdBinary[path.Ext(rel)] { // read for H2, which holds every text file to the secret scan (P075)
 			body = read(rel)
 		}
 		switch {
@@ -371,6 +372,20 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 				for _, name := range stdSorted(setOfKeys(aliases)) {
 					if verb := aliasVerb(aliases[name]); verb == "publish" || verb == "package" || cargoCompiles[verb] {
 						say("P6", "%s: alias %s runs cargo %s: name the Cargo command in the step, where the gate can read it", rel, name, verb)
+					}
+				}
+				// P77 (26 December 2026): the build folder, job count and compiler wrapper of [build], and CARGO_ or RUSTC_ variables of [env],
+				// are the machine's to choose, so the commit cannot set them.
+				build, _ := doc["build"].(map[string]any)
+				for _, key := range stdSorted(setOfKeys(build)) {
+					if stdBuildKeys[key] {
+						say("P6", "%s: [build] %s is the machine's: the build folder, jobs and compiler wrapper are not the commit's to set", rel, key)
+					}
+				}
+				env, _ := doc["env"].(map[string]any)
+				for _, key := range stdSorted(setOfKeys(env)) {
+					if upper := strings.ToUpper(key); strings.HasPrefix(upper, "CARGO_") || strings.HasPrefix(upper, "RUSTC_") {
+						say("P6", "%s: [env] %s sets a Cargo or compiler variable the gate does not read: the commit does not choose the build", rel, key)
 					}
 				}
 			}
@@ -413,6 +428,16 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		// W1: no sccache or other compiler wrapper in Cargo's configuration or a workflow.
 		if (isConfig || isWorkflow) && stdWrapper.MatchString(body) {
 			say("W1", "%s names a compiler wrapper or sccache", rel)
+		}
+		// H1-H3 (26 December 2026; P075): Go is gofmt'd, no private key or token is committed, and an npm package runs no install script.
+		if path.Ext(rel) == ".go" && !stdFormatted(body) {
+			say("H1", "%s is not gofmt'd: run gofmt on it", rel)
+		}
+		if stdMayHoldSecret(body) && stdSecret.MatchString(body) {
+			say("H2", "%s holds a private key or a token: keep secrets out of the commit", rel)
+		}
+		if base == "package.json" && stdInstalls(body) {
+			say("H3", "%s runs an install script (preinstall, install or postinstall) on every install: the gate refuses it", rel)
 		}
 		if base == "build.rs" && sha256Hex([]byte(strings.ReplaceAll(body, "\r\n", "\n"))) != stdReviewedScript {
 			stdBuildScript(rel, body, made, committed, say)
@@ -503,6 +528,51 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 }
 
 var stdLockName = regexp.MustCompile(`(?m)^name = "([^"]+)"`)
+
+var (
+	// stdBinary are the files whose bytes are no text to read: an image, a font, an archive or a compiled file.
+	stdBinary = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".ico": true, ".icns": true, ".woff": true, ".woff2": true,
+		".ttf": true, ".otf": true, ".zip": true, ".gz": true, ".tar": true, ".wasm": true, ".dll": true, ".exe": true, ".so": true, ".dylib": true,
+		".a": true, ".rlib": true, ".pdf": true, ".mp4": true, ".mov": true, ".bin": true}
+	// stdSecret is a private key with a key's body (64 base64 characters or more: a placeholder or a test's stand-in is none), an AWS
+	// access key id or a GitHub token, as the text names them.
+	stdSecret = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*(?:[A-Za-z0-9+/=]\s*){64,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36,}\b`)
+)
+
+// stdBuildKeys are the keys of Cargo's [build] table that choose the machine's build folder, job count or workspace compiler wrapper (P77).
+// rustc-wrapper is W1's, which already names it.
+var stdBuildKeys = map[string]bool{"target-dir": true, "build-dir": true, "jobs": true, "rustc-workspace-wrapper": true}
+
+// stdMayHoldSecret is the quick look before stdSecret, which is slow and would read every file of the commit: planning must stay short (P009).
+func stdMayHoldSecret(text string) bool {
+	for _, word := range []string{"PRIVATE KEY", "AKIA", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"} {
+		if strings.Contains(text, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// stdFormatted is whether a Go file is what gofmt makes of it; a file gofmt cannot read is not formatted.
+func stdFormatted(text string) bool {
+	src := strings.ReplaceAll(text, "\r\n", "\n")
+	out, err := format.Source([]byte(src))
+	return err == nil && string(out) == src
+}
+
+// stdInstalls is whether an npm package.json runs a script on install.
+func stdInstalls(text string) bool {
+	var pkg struct{ Scripts map[string]string }
+	if json.Unmarshal([]byte(text), &pkg) != nil {
+		return false
+	}
+	for _, name := range []string{"preinstall", "install", "postinstall"} {
+		if _, ok := pkg.Scripts[name]; ok {
+			return true
+		}
+	}
+	return false
+}
 
 func setOfKeys[V any](m map[string]V) map[string]bool {
 	out := map[string]bool{}
