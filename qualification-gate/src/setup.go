@@ -13,50 +13,16 @@ import (
 
 // setupOutputs is the evidence of each declared setup output (row 11): a file by content and mode; a folder by the
 // content and mode of all files in it, including same-size and same-time edits. Missing, unwalkable or not files and links: none.
-func setupOutputs(cwd string, outputs []string) M { return setupOutputsOf(nil, cwd, outputs) }
-
-// setupOutputsOf is setupOutputs for the request cfg: a folder read once in it is not read again (P007, FAILURES L309).
-func setupOutputsOf(cfg *Config, cwd string, outputs []string) M {
+func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
-		if files := setupFiles(cfg, filepath.Join(cwd, filepath.FromSlash(rel))); files != nil {
+		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)))
+		if err == nil {
+			delete(files, ".pnpm-workspace-state-v1.json") // the time of pnpm's last install: workspaces sharing one node_modules undid each other's setup with it
 			found[rel] = digestOf(files)
 		}
 	}
 	return found
-}
-
-// setupFiles is the evidence of the files at path; a read that fails is nil and is not kept. Only a read that succeeded is kept in cfg, by absolute path.
-func setupFiles(cfg *Config, path string) M {
-	key, _ := filepath.Abs(path)
-	if cfg != nil {
-		cfg.ctxMu.Lock()
-		files, known := cfg.setupReads[key]
-		cfg.ctxMu.Unlock()
-		if known {
-			return files
-		}
-	}
-	files, err := fileEvidence(path)
-	if err != nil {
-		return nil
-	}
-	delete(files, ".pnpm-workspace-state-v1.json") // the time of pnpm's last install: workspaces sharing one node_modules undid each other's setup with it
-	if cfg != nil {
-		cfg.ctxMu.Lock()
-		if cfg.setupReads != nil {
-			cfg.setupReads[key] = files
-		}
-		cfg.ctxMu.Unlock()
-	}
-	return files
-}
-
-// dropSetupReads forgets what the request read of the setup folders: a setup step has run, and what it wrote is not what was read.
-func (c *Config) dropSetupReads() {
-	c.ctxMu.Lock()
-	c.setupReads = nil
-	c.ctxMu.Unlock()
 }
 
 // keptTimes notes the declared outputs before a setup step, and its answer gives what the step made again the same its old time: Cargo goes by
@@ -103,18 +69,17 @@ func untracked(cwd string) map[string]bool {
 }
 
 // Reusing setup requires passed input keys and all declared outputs still intact.
-func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string, ctx Context, cfg *Config) bool {
+func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string, ctx Context) bool {
 	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
 	for n, step := range steps {
-		if err != nil || !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs, cfg) {
+		if err != nil || !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs) {
 			return false
 		}
 	}
 	return true
 }
 
-// cfg is the request whose reads of the setup folders are kept; nil reads them afresh.
-func markValid(mark M, key, cwd string, outputs []string, cfg *Config) bool {
+func markValid(mark M, key, cwd string, outputs []string) bool {
 	if mark == nil || str(mark, "key") != key {
 		return false
 	}
@@ -122,11 +87,11 @@ func markValid(mark M, key, cwd string, outputs []string, cfg *Config) bool {
 		// A step that declares no outputs is held to what it made (G10, 11 December): with nothing declared, the
 		// mark alone was taken as proof, and a made file removed or changed since was not seen.
 		made, _ := stringList(mark["produced"])
-		now := setupOutputsOf(cfg, cwd, made)
+		now := setupOutputs(cwd, made)
 		return len(made) > 0 && len(now) == len(made) && // a step that made nothing new in this folder shows nothing to check
 			reflect.DeepEqual(map[string]any(now), mark["made"])
 	}
-	now := setupOutputsOf(cfg, cwd, outputs)
+	now := setupOutputs(cwd, outputs)
 	return len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark["outputs"])
 }
 
@@ -168,7 +133,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		name := fmt.Sprintf("setup:%d", n+1)
 		mark := filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))
 		previous := readJSON(mark)
-		if !upstreamChanged && markValid(previous, keys[n], cwd, step.Outputs, nil) {
+		if !upstreamChanged && markValid(previous, keys[n], cwd, step.Outputs) {
 			report = append(report, M{"name": name, "cmd": step.Cmd, "status": "cached"})
 			continue
 		}

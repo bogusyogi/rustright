@@ -136,7 +136,7 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 }
 
 // goCompiles is a command that compiles Go: go build, test, install, vet, run, or a compiler tool called by hand.
-var goCompiles = regexp.MustCompile(`(^|[\s;&|(])go\s+(build|test|install|vet|run)\b|\bgo\s+tool\s+(compile|link|asm)\b`)
+var goCompiles = regexp.MustCompile(`(^|[\s;&|("'/])go["']?\s+(-C\s+\S+\s+)?(build|test|install|vet|run|generate)\b|\bgo\s+list\s[^;&|]*-export\b|\bgo\s+tool\s+(compile|link|asm)\b`)
 
 func (c *Check) ofTheMachine() bool { return c.Workspace != "" && strings.HasPrefix(c.ID, "release-") }
 
@@ -331,7 +331,6 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 			steps, owner := cfg.setupOfChecks(lint, checks)
 			setupReport, setupOK = setupRun(repo, sha, steps, repo, setupMarks(rkey, repo, owner),
 				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, owner, cfg.checkSetupContext())
-			cfg.dropSetupReads() // P007: what a setup step wrote is not what was read before it
 		}
 	}
 	if len(todo) > 0 && !setupOK {

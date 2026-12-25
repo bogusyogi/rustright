@@ -14,7 +14,7 @@ func TestP119(t *testing.T) {
 	r := newRepo(t)
 	r.write("a.txt", "x\n")
 	sha := r.commit()
-	for _, cmd := range []string{"go vet ./...", "go test -c -o x ./pkg"} {
+	for _, cmd := range []string{"go vet ./...", "go test -c -o x ./pkg", "go -C sub build ./...", `sh -c "go test ./..."`, "go list -export ./...", "/opt/homebrew/bin/go build ."} {
 		started := filepath.Join(t.TempDir(), "started") // written after the command: it exists only if the check ran
 		cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}},
 			Checks: []Check{{ID: "go-check", Workspace: "app", Cmd: cmd + "; echo ran > " + started, Reads: []string{"."}}}}
@@ -28,7 +28,7 @@ func TestP119(t *testing.T) {
 	}
 	// the case that must still pass: a check that compiles nothing runs and passes
 	ok := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}},
-		Checks: []Check{{ID: "plain", Workspace: "app", Cmd: "echo fine", Reads: []string{"."}}}}
+		Checks: []Check{{ID: "plain", Workspace: "app", Cmd: "echo fine; echo cargo go gone", Reads: []string{"."}}}}
 	if doc, err := classARun(r.dir, sha, ok, []string{"app"}, false, "k", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
 		t.Errorf("a check that compiles nothing did not pass: %v %v", doc, err)
 	}

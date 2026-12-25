@@ -157,8 +157,6 @@ type Config struct {
 	deadline  float64           // this request's original time limit also bounds installation and its lock wait
 	ctxErr    map[string]error  // a folder whose context could not be made: the request stops (checkContext)
 	said      map[string]string // what each tool answered in this request, by command, folder and environment
-
-	setupReads map[string]M // P007: the setup folders' files as this request read them, by absolute path; nil keeps none
 }
 
 // CI names the committed workflow and ref used by ci and remote.

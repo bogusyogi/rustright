@@ -81,12 +81,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	rkey, keyErr := repoKey(repo)
 	if keyErr == nil {
 		base := p("builds", rkey)
-		cfg.ctxMu.Lock() // P007: the setup folders are read once in this request, until a setup step runs
-		if cfg.setupReads == nil {
-			cfg.setupReads = map[string]M{}
-		}
-		cfg.ctxMu.Unlock()
-		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), ctx, cfg)
+		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), ctx)
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		used(marker, base)

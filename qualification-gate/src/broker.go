@@ -444,7 +444,6 @@ func execute(job M, jobDir string, pause func()) M {
 	prepare := func() {
 		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()),
 			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, ws.setupOwner(), cfg.workspaceContext(ws))
-		cfg.dropSetupReads() // P007: what a setup step wrote is not what was read before it
 		for _, step := range steps {
 			if step["status"] == "changed" {
 				job["changed"] = step["edited"]
@@ -531,7 +530,7 @@ func execute(job M, jobDir string, pause func()) M {
 				leaveLane()
 			} else if other = moved(); other != nil {
 				return
-			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws), nil) { // read anew: what planning saw is not what it is now
+			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws)) {
 				prepare() // what it made was changed while this run waited, or by the part linted after it
 			}
 		}
