@@ -85,16 +85,27 @@ func (r *stageRun) holdHistory() (err error) {
 }
 
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
-func (r *stageRun) preflightPassed() bool {
+func (r *stageRun) preflightPassed() bool { return r.preflightWhy() == "" }
+
+// preflightWhy is the condition that keeps the stored pass from being taken, or "" when it is taken.
+func (r *stageRun) preflightWhy() string {
 	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) {
-		return false // the machine is asked anew by every build that asks for the app
+		return "the machine is asked anew by every build that asks for the app"
 	}
 	if r.holdHistory() != nil {
-		return false
+		return "the history the checks read cannot be resolved"
 	}
 	doc := readJSON(resultFile(r.rkey, r.tree, "preflight"))
-	return str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
-		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false)
+	if str(doc, "status") != "pass" || str(doc, "tree") != r.tree {
+		return "no stored pass for this tree"
+	}
+	if slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) {
+		return "the stored pass does not name every workspace this start names"
+	}
+	if !classAPassed(r.repo, r.sha, r.cfg, r.named, false) {
+		return "a check of a named workspace has no stored pass for these files, toolchain, config or Gate"
+	}
+	return ""
 }
 
 // runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
@@ -205,8 +216,12 @@ func cmdPreflight(args []string) int {
 // preflightInTurn runs the checks. They compile nothing and only read the checkout, so a preflight waits for
 // no build and for no preflight but one of the same commit, whose passes it then finds stored.
 func (r *stageRun) preflightInTurn(must bool) (bool, error) {
-	if !must && r.preflightPassed() {
-		return true, nil
+	if !must {
+		why := r.preflightWhy()
+		if why == "" {
+			return true, nil
+		}
+		eprint("preflight: the stored pass is not taken: " + why)
 	}
 	release, err := r.lockRepo(p("logs", "checks", r.rkey, r.sha[:12], "preflight.lock"), "the preflight of this same commit")
 	if err != nil {

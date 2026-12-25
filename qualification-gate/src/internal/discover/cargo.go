@@ -40,7 +40,6 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		queue = queue[1:]
 		visited = append(visited, cur)
 		manifest := path.Join(cur, "Cargo.toml")
-		body := tomlText(f.read(manifest))
 		lock = append(lock, manifest)
 		if cur != "." {
 			reads = append(reads, cur)
@@ -51,20 +50,20 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 					reads = append(reads, name)
 				}
 			}
-			for _, m := range pathValue.FindAllStringSubmatch(body, -1) { // a target's source, outside src/
-				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && has(p) {
+			for _, value := range f.pathsIn(manifest) { // a target's source, outside src/
+				if p := path.Clean(value); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && has(p) {
 					reads = append(reads, strings.SplitN(p, "/", 2)[0])
 				}
 			}
 		}
-		follow := []string{body}
+		follow := []string{manifest}
 		if cur == crate && crate != dir {
-			follow = append(follow, tomlText(f.read(path.Join(dir, "Cargo.toml"))))
+			follow = append(follow, path.Join(dir, "Cargo.toml"))
 		}
-		for i, text := range follow {
-			for _, m := range pathValue.FindAllStringSubmatch(text, -1) {
-				target := path.Join(either(i == 0, cur, dir), m[1])
-				if !strings.HasSuffix(m[1], ".rs") && target != ".." && !strings.HasPrefix(target, "../") &&
+		for i, file := range follow {
+			for _, value := range f.pathsIn(file) {
+				target := path.Join(either(i == 0, cur, dir), value)
+				if !strings.HasSuffix(value, ".rs") && target != ".." && !strings.HasPrefix(target, "../") &&
 					f.files[path.Join(target, "Cargo.toml")] && !seen[target] {
 					seen[target] = true
 					queue = append(queue, target)
@@ -367,9 +366,39 @@ var (
 // hasTests is whether a crate can have a test. The main crate of eight apps has none, and each build compiled the whole app a second time to run
 // nothing: 228 of the 907 seconds of ViewRight's build on the Dell (23 December 2026).
 func (f *finder) hasTests(crate, manifest string) bool {
-	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.all, func(name string) bool {
-		return strings.HasSuffix(name, ".rs") && f.owner(name) == crate && (strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name))
+	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.rustOf(crate), func(name string) bool {
+		return strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name)
 	})
+}
+
+// pathsIn is every `path = "..."` of a manifest, taken out of it once: each crate follows all it needs, so one manifest was taken apart as often as
+// it has crates above it, 3.6 s of every plan of RightKit (P009, 26 December 2026).
+func (f *finder) pathsIn(manifest string) []string {
+	values, known := f.paths[manifest]
+	if !known {
+		for _, m := range pathValue.FindAllStringSubmatch(tomlText(f.read(manifest)), -1) {
+			values = append(values, m[1])
+		}
+		if f.paths == nil {
+			f.paths = map[string][]string{}
+		}
+		f.paths[manifest] = values
+	}
+	return values
+}
+
+// rustOf is a crate's own .rs files, in the order of f.all. owner is asked once for each file, when the index is first used.
+func (f *finder) rustOf(crate string) []string {
+	if f.rust == nil {
+		f.rust = map[string][]string{}
+		for _, name := range f.all {
+			if strings.HasSuffix(name, ".rs") {
+				owner := f.owner(name)
+				f.rust[owner] = append(f.rust[owner], name)
+			}
+		}
+	}
+	return f.rust[crate]
 }
 
 func (f *finder) testIn(crate, name string) bool {
@@ -386,15 +415,14 @@ func (f *finder) named(crate string) []string {
 		return out
 	}
 	out := []string{}
-	for _, name := range f.all {
-		if !strings.HasSuffix(name, ".rs") || (crate != "." && !strings.HasPrefix(name, crate+"/")) || f.owner(name) != crate {
-			continue
-		}
+	for _, name := range f.rustOf(crate) {
 		src := f.read(name)
-		for _, m := range included.FindAllStringSubmatch(src, -1) {
-			out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
+		if strings.Contains(src, "include_") { // the word the expression needs: the expression runs only where it is
+			for _, m := range included.FindAllStringSubmatch(src, -1) {
+				out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
+			}
 		}
-		if path.Base(name) == "build.rs" {
+		if path.Base(name) == "build.rs" && strings.Contains(src, "rerun-if-changed") {
 			for _, m := range rerunPath.FindAllStringSubmatch(src, -1) {
 				if !strings.Contains(m[1], "OUT_DIR") {
 					out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
