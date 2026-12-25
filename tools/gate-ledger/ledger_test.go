@@ -133,7 +133,7 @@ func fingerprint(t *testing.T, folder string) string {
 		if err != nil {
 			return err
 		}
-		info, err := e.Info()
+		info, err := os.Lstat(path) // Windows lists a folder's older time until something opens the folder
 		if err != nil {
 			return err
 		}
@@ -310,6 +310,18 @@ func TestALogThatGrowsIsReadAgainUntilItsStepEnds(t *testing.T) {
 	g.pass(job, "build:1", "shop")
 	g.sync(db)
 	want(t, db, "pass|1", `select outcome || '|' || (select count(*) from attempt) from attempt`)
+}
+
+func TestAFolderThatGainsAFileIsReadAgain(t *testing.T) {
+	g, good, _ := example(t)
+	db := g.ledger()
+	for n := range 5 {
+		g.sync(db)
+		g.put(fmt.Sprintf("jobs/%s/%02d-test-%d.log", good, n+2, n+1), "$ cargo test -p shop --release\n")
+		g.pass(good, fmt.Sprintf("test:%d", n+1), "shop")
+	}
+	g.sync(db)
+	want(t, db, "6", `select count(*) from attempt where outcome = 'pass' and log != ''`)
 }
 
 func TestNoSecretVariableOrArgumentIsKept(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -151,8 +152,14 @@ func (s *syncer) changed(folder string, wanted func(os.DirEntry) bool) (names []
 		return nil, nil, s.aside(folder, err.Error(), nil)
 	}
 	for _, e := range all {
+		if !wanted(e) {
+			continue
+		}
 		info, err := e.Info()
-		if err != nil || !wanted(e) {
+		if err == nil && e.IsDir() && runtime.GOOS == "windows" { // its list tells a folder's older time until something opens the folder
+			info, err = s.h.root.Lstat(filepath.Join(filepath.FromSlash(folder), e.Name()))
+		}
+		if err != nil {
 			continue // it went while this looked
 		}
 		c := cursor{at: info.ModTime().UnixNano()}
