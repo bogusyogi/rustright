@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// stepMark is the name under which a step carries its mark (proc_unix.go).
+const stepMark = "GATE_STEP_MARK"
+
 // stillRunning is whether a process is alive: one that has ended, even as a zombie, is not.
 func stillRunning(pid int) bool {
 	out, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
@@ -24,7 +27,7 @@ func stillRunning(pid int) bool {
 // TestP047: a grandchild in a session of its own ends with its step, when the step ends and when it is stopped; a process the step did not start stays.
 func TestP047(t *testing.T) {
 	if _, err := exec.LookPath("perl"); err != nil {
-		t.Skip("perl starts the grandchild in a session of its own")
+		t.Fatal("perl, which starts the grandchild in a session of its own, is missing")
 	}
 	for _, c := range []struct {
 		name, tail string
@@ -64,18 +67,18 @@ func TestP047(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_, _, _ = runLogged(fmt.Sprintf("printenv %s > '%s'; sleep 3", markVar, markFile), false, dir, stepEnv(nil), filepath.Join(dir, "step.log"), 60)
+			_, _, _ = runLogged(fmt.Sprintf("printenv %s > '%s'; sleep 3", stepMark, markFile), false, dir, stepEnv(nil), filepath.Join(dir, "step.log"), 60)
 		}()
 		mark := ""
 		for until := time.Now().Add(10 * time.Second); mark == "" && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
 			raw, _ := os.ReadFile(markFile)
-			mark = strings.TrimPrefix(strings.TrimSpace(string(raw)), markVar+"=")
+			mark = strings.TrimPrefix(strings.TrimSpace(string(raw)), stepMark+"=")
 		}
 		if mark == "" {
 			t.Fatal("the step's mark was not in its environment")
 		}
 		// the mark is only in this process's arguments; the trailing ; : keeps sh from becoming sleep
-		argv := exec.Command("sh", "-c", "sleep 300; :", markVar+"="+mark)
+		argv := exec.Command("sh", "-c", "sleep 300; :", stepMark+"="+mark)
 		argv.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		plain := exec.Command("sleep", "300")
 		plain.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
