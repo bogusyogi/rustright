@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "small"}
+{"systems": ["linux", "windows"], "part": "one", "test": ["TestP037GoCacheIsTheCallersOne", "TestP128InspectGivesTheSameOutputTwice", "TestP137MovedGateKeepsItsStandardPass", "TestP142SetupRerunsForItsDeclaredReads", "TestP155OnePassKeyRerunsTheStep"], "package": "./e2e"}
