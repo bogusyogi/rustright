@@ -232,10 +232,8 @@ func inputProblems(all []Workspace) (problems []string) {
 
 // executableOutput gives an explicit executable output ("name{exe}") its platform suffix. Data files keep their names.
 func executableOutput(rel string) string {
-	if stem, ok := strings.CutSuffix(rel, "{exe}"); ok {
-		return stem + exeSuffix
-	}
-	return rel
+	stem, ok := strings.CutSuffix(rel, "{exe}")
+	return stem + either(ok, exeSuffix, "")
 }
 
 // thisSystem is false for an item that names its systems ("windows", "macos", "linux") and not this one: it is then left out of the list.
@@ -272,9 +270,7 @@ func reads(list []string, where string, problems *[]string) []string {
 			*problems = append(*problems, fmt.Sprintf("%s: 'reads' path %q must be inside the repository", where, path))
 		}
 	}
-	out := slices.Clone(list)
-	slices.Sort(out)
-	return slices.Compact(out)
+	return slices.Compact(slices.Sorted(slices.Values(list)))
 }
 
 // timeout is a step's or check's time cap in seconds; none given is def, and none may pass the 60 minutes of G16.

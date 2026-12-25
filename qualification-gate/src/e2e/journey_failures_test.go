@@ -138,7 +138,7 @@ func gateTestNames(t *testing.T) map[string]bool {
 						return true
 					}
 					receiver, ok := method.X.(*ast.Ident)
-					if !ok || receiver.Name != "j" {
+					if !ok || !catalogueJourneyReceiver(receiver) {
 						return true
 					}
 					literal, ok := call.Args[0].(*ast.BasicLit)
@@ -155,6 +155,26 @@ func gateTestNames(t *testing.T) map[string]bool {
 		}
 	}
 	return have
+}
+
+// A journey step is a call on the locally bound result of newJourney, not
+// just any method named step on an identifier with the same spelling.
+func catalogueJourneyReceiver(receiver *ast.Ident) bool {
+	if receiver.Name != "j" || receiver.Obj == nil {
+		return false
+	}
+	binding, ok := receiver.Obj.Decl.(*ast.AssignStmt)
+	if !ok || binding.Tok != token.DEFINE || len(binding.Lhs) != 1 || len(binding.Rhs) != 1 {
+		return false
+	}
+	call, ok := ast.Unparen(binding.Rhs[0]).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	constructor, ok := call.Fun.(*ast.Ident)
+	// Cross-file declarations are left unresolved by the per-file parser.
+	// A resolved non-function binding instead shadows the package constructor.
+	return ok && constructor.Name == "newJourney" && (constructor.Obj == nil || constructor.Obj.Kind == ast.Fun)
 }
 
 // The catalogue is shared by all supported platforms, not limited to the host

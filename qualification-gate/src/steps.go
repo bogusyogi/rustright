@@ -81,10 +81,10 @@ func missingProgram(steps []planStep, env Env) string {
 	return ""
 }
 
-// rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176). Only writers from after participate.
-func rewrittenOutputs(target string, steps []planStep, report []M, after int) {
+// rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176). Check writers from after, or fence a pending consumer not yet in the report.
+func rewrittenOutputs(target string, steps []planStep, report []M, after int, future ...bool) {
 	for n, step := range steps {
-		if len(step.Outputs) == 0 || !slices.ContainsFunc(steps[max(n+1, after):], func(later planStep) bool { return later.Run }) {
+		if len(step.Outputs) == 0 || !slices.Contains(future, true) && !slices.ContainsFunc(steps[max(n+1, after):], func(later planStep) bool { return later.Run }) {
 			continue
 		}
 		at := slices.IndexFunc(report, func(row M) bool {
@@ -97,7 +97,7 @@ func rewrittenOutputs(target string, steps []planStep, report []M, after int) {
 		if rel := rewrittenProduct(target, step.Outputs, sealed); rel != "" {
 			remove(cachePath(step.Key))
 			report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
-			report[at]["tail"] = "a later step changed " + rel + ", which this step made and the gate had stored: one step makes a file"
+			report[at]["tail"] = "the live product changed: " + rel + ", which this step made and the gate had stored: one step makes a file"
 		}
 	}
 }

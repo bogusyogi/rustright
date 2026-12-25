@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"io/fs"
@@ -37,10 +38,7 @@ func copyFile(src, dest string) error {
 		return err
 	}
 	_, err = io.Copy(out, in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
+	if err = cmp.Or(err, out.Close()); err == nil {
 		_ = os.Chtimes(dest, st.ModTime(), st.ModTime())
 	}
 	return err
@@ -53,20 +51,19 @@ func copyTree(src, dest string) error {
 		}
 		rel, _ := filepath.Rel(src, path)
 		target := filepath.Join(dest, rel)
-		if info.IsDir() {
+		switch {
+		case info.IsDir():
 			return os.MkdirAll(target, 0o755)
-		}
-		if info.Mode()&os.ModeSymlink != 0 { // a link stays a link, to the same place
+		case info.Mode()&os.ModeSymlink != 0: // a link stays a link, to the same place
 			link, err := os.Readlink(path)
 			if err == nil {
 				err = os.Symlink(link, target)
 			}
 			return err
+		case info.Mode().IsRegular():
+			return copyFile(path, target)
 		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		return copyFile(path, target)
+		return nil
 	})
 }
 
@@ -125,8 +122,7 @@ func clearUnfinished() {
 
 // Use shared Go caches, limit parallelism and require the installed toolchain (owner, 12 December).
 func goEnv(jobs string) []string {
-	flags := "-p=" + jobs + " -parallel=" + jobs
-	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", flags, "GOTOOLCHAIN", "local"}
+	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", "-p=" + jobs + " -parallel=" + jobs, "GOTOOLCHAIN", "local"}
 }
 
 // Check the exact Go toolchain before direct QA or an executable build, within the request deadline.
@@ -279,15 +275,11 @@ func copyOutputs(target string, step planStep) string {
 		if actual, err := filepath.EvalSymlinks(src); err == nil && actual != filepath.Join(realPath(target), filepath.FromSlash(rel)) {
 			return "declared output traverses a symbolic link: " + rel
 		}
-		switch {
-		case isDir(src):
-			err = copyTree(src, dest)
-		case isFile(src):
-			err = copyFile(src, dest)
-		default:
+		info, err := os.Stat(src)
+		if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
 			return "declared output is missing: " + rel
 		}
-		if err != nil {
+		if err := either(info.IsDir(), copyTree, copyFile)(src, dest); err != nil {
 			return fmt.Sprintf("could not store output %s: %v", rel, err)
 		}
 	}
@@ -344,10 +336,8 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	cfg, source, err := list()
 	if err != nil {
-		if _, bad := err.(*ConfigError); bad {
-			return refuse("bad step list: " + err.Error())
-		}
-		return refuse(err.Error())
+		_, bad := err.(*ConfigError)
+		return refuse(either(bad, "bad step list: ", "") + err.Error())
 	}
 	ws := cfg.workspace(wsID)
 	if ws == nil {
@@ -557,8 +547,6 @@ func execute(job M, jobDir string, pause func()) M {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
 	compiled := slices.Concat(lints, built, testing)
-	rewrittenOutputs(target, compiled, report, 0)
-	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(tests)+len(packed) > 0 && !failed {
 		proof := buildOutputProof(steps)
 		for _, downstream := range [][]planStep{tests, packed} {
@@ -570,6 +558,8 @@ func execute(job M, jobDir string, pause func()) M {
 			}
 		}
 	}
+	rewrittenOutputs(target, compiled, report, 0, !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }))
+	failed = failed || slices.ContainsFunc(report, stopped)
 	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
 	// changed setting had 30 of 52 app test steps rebuild crates beside another build's compile (ViewRight, HeardRight, 22 December 2026).
 	testEnv, retained := env, map[string]bool{}
@@ -584,7 +574,7 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target, retained)...)
 	tested := slices.Concat(compiled, tests)
-	rewrittenOutputs(target, tested, report, len(compiled))
+	rewrittenOutputs(target, tested, report, len(compiled), !failed && job["changed"] == nil && slices.ContainsFunc(packed, func(step planStep) bool { return step.Run }))
 	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
@@ -847,6 +837,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "fail"
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
+				if stepCancelled(code) {
+					entry["reason"] = "cancelled"
+				}
 				entry["tail"] = either(problem != "", problem, logTail(logPath)) + changedNote(job, "\nfiles changed while this ran, which may be why: ")
 			}
 		}

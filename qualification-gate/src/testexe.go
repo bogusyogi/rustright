@@ -58,7 +58,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 	var c cargoTest
 	lead := either(runtime.GOOS == "windows", setWord, leadWord)
 	for m := lead.FindStringSubmatch(cmd); m != nil; m = lead.FindStringSubmatch(cmd) {
-		c.head, c.lead, c.vars, cmd = c.head+len(m[0]), append(c.lead, strings.TrimSpace(m[0])), append(c.vars, m[1], strings.Trim(m[2], "'")), cmd[len(m[0]):]
+		c.head, c.lead, c.vars, cmd = c.head+len(m[0]), append(c.lead, strings.TrimSpace(m[0])), append(c.vars, m[1], either(runtime.GOOS == "windows", m[2], strings.Trim(m[2], "'"))), cmd[len(m[0]):]
 	}
 	w := words(cmd)
 	if len(w) < 2 || w[0] != "cargo" || w[1] != "test" {

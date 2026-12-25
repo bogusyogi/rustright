@@ -191,6 +191,9 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		entry["status"] = "fail"
 		entry["exit"] = code
 		entry["timed_out"] = timedOut
+		if stepCancelled(code) {
+			entry["reason"] = "cancelled"
+		}
 		entry["tail"] = either(problem != "", problem, logTail(logPath))
 		report = append(report, entry)
 		return report, false
