@@ -10,19 +10,24 @@ import (
 	"testing"
 )
 
-// The test binary is the rustc a step finds on PATH: as rustc it runs the real tripwire, which refuses the compile (P120).
+// A copy of the test binary named rustc is the rustc a step finds on PATH: run under that name it is the real tripwire, which refuses the compile (P120).
 func init() {
-	if len(os.Args) > 1 && os.Args[1] == "rustc" {
-		os.Exit(tripwireMain(os.Args[1:]))
+	if filepath.Base(os.Args[0]) == "rustc"+exeSuffix {
+		os.Exit(tripwireMain(append([]string{"rustc"}, os.Args[1:]...)))
+	}
+	if len(os.Args) > 2 && os.Args[1] == "lanecheck" { // P185: exit 0 when a separate process can take the compile lane now
+		lane := &OsLock{path: os.Args[2]}
+		if lane.acquire() {
+			lane.release()
+			os.Exit(0)
+		}
+		os.Exit(1)
 	}
 }
 
 // TestP120: a test step whose refused compile its shell swallows is red, and a step that compiles nothing still passes.
 func TestP120(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the step runs through a shell script: not applicable on Windows")
-	}
-	self, err := os.Executable()
+	binary, err := os.ReadFile(exePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,8 +36,12 @@ func TestP120(t *testing.T) {
 	t.Cleanup(func() { sharedRoot = fixedRoot })
 	t.Setenv("GATE_HOME", t.TempDir())
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(fmt.Sprintf("#!/bin/sh\nexec %q rustc \"$@\"\n", self)), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "rustc"+exeSuffix), binary, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	refusedCmd, cleanCmd := "rustc --crate-name x src/lib.rs || true", "echo nothing compiled" // the step swallows the refusal
+	if runtime.GOOS == "windows" {
+		refusedCmd = `rustc --crate-name x src\lib.rs || exit /b 0`
 	}
 	r := newRepo(t)
 	r.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
@@ -43,21 +52,27 @@ func TestP120(t *testing.T) {
 		return runSteps(M{"id": "0001-job", "repo": r.dir}, []planStep{{Name: "test:1", Class: "test", Key: key, Cmd: cmd, Run: true}},
 			false, r.dir, env, t.TempDir(), ws, sha, t.TempDir())
 	}
-	refused := run("aa11", "rustc --crate-name x src/lib.rs || true")
+	refused := run("aa11", refusedCmd)
 	if len(refused) != 1 || refused[0]["status"] != "fail" || !strings.Contains(str(refused[0], "tail"), "compiles no Rust") {
 		t.Fatalf("a compile refused in a test step, swallowed by its shell, was reported as %v", refused)
 	}
-	clean := run("bb22", "echo nothing compiled")
+	clean := run("bb22", cleanCmd)
 	if len(clean) != 1 || clean[0]["status"] != "pass" {
 		t.Fatalf("a test step that compiles nothing was reported as %v", clean)
 	}
 }
 
+// exePath is this test binary's path.
+func exePath(t *testing.T) string {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return self
+}
+
 // TestP165: an ignored test with no reason is red; a step in which nothing ran and nothing is ignored with a reason is red; a crate with no test passes.
 func TestP165(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the step runs through a shell command: not applicable on Windows")
-	}
 	root := t.TempDir()
 	sharedRoot = func() (string, error) { return root, nil }
 	t.Cleanup(func() { sharedRoot = fixedRoot })
@@ -72,7 +87,11 @@ func TestP165(t *testing.T) {
 		if err := os.WriteFile(out, []byte(libtest), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		return runSteps(M{"id": "0001-job", "repo": r.dir}, []planStep{{Name: "test:1", Class: "test", Key: key, Cmd: "cat " + out, Run: true}},
+		show := "cat " + out // the step prints the prepared output: type on Windows, which has no cat
+		if runtime.GOOS == "windows" {
+			show = "type " + out
+		}
+		return runSteps(M{"id": "0001-job", "repo": r.dir}, []planStep{{Name: "test:1", Class: "test", Key: key, Cmd: show, Run: true}},
 			false, r.dir, env, t.TempDir(), ws, sha, t.TempDir())
 	}
 	const ran = "running 1 test\ntest tests::one ... ok\n"
@@ -101,4 +120,43 @@ func TestP165(t *testing.T) {
 	if len(noTests) != 1 || noTests[0]["status"] != "pass" {
 		t.Fatalf("a crate with no test in its source was reported as %v", noTests)
 	}
+}
+
+// TestP185: the compile lane is given back before the tests, which compile nothing, so a test step finds it free (P185, 26 December 2026).
+func TestP185(t *testing.T) {
+	root := t.TempDir()
+	sharedRoot = func() (string, error) { return root, nil }
+	t.Cleanup(func() { sharedRoot = fixedRoot })
+	t.Setenv("GATE_HOME", t.TempDir())
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := t.TempDir()
+	writeFakeTool(t, fakeBin, "cargo", "exit 0\n", "exit /b 0\r\n")
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := newRepo(t)
+	r.write("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+	r.write("src/lib.rs", "")
+	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\nb = [\"cargo build --locked\"]\ntests = ['%s lanecheck %s']\n", self, laneLock().path))
+	sha := r.commit()
+	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": sha, "workspace": "app", "to": "test"}, t.TempDir(), func() {})
+	steps := map[string]M{}
+	for _, s := range objs(result["steps"]) {
+		steps[str(s, "name")] = s
+	}
+	if str(steps["b:1"], "status") != "pass" {
+		t.Fatalf("the build did not pass, so there is no compile to give back: %v", result)
+	}
+	if str(steps["test:1"], "status") != "pass" {
+		t.Fatalf("a test step that compiles nothing found the compile lane held: %v", steps["test:1"])
+	}
+}
+
+// isolatedGate points the gate's home and shared folder at folders of this test, so a run writes nothing elsewhere.
+func isolatedGate(t *testing.T) {
+	root := t.TempDir()
+	sharedRoot = func() (string, error) { return root, nil }
+	t.Cleanup(func() { sharedRoot = fixedRoot })
+	t.Setenv("GATE_HOME", t.TempDir())
 }
