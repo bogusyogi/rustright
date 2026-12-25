@@ -12,7 +12,8 @@ import (
 
 // A copy of the test binary named rustc is the rustc a step finds on PATH: run under that name it is the real tripwire, which refuses the compile (P120).
 func init() {
-	if filepath.Base(os.Args[0]) == "rustc"+exeSuffix {
+	// cmd starts a program with the name as typed, so on Windows it is "rustc", not "rustc.exe": the extension is set aside, as tripwireCalled does.
+	if strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe") == "rustc" {
 		os.Exit(tripwireMain(append([]string{"rustc"}, os.Args[1:]...)))
 	}
 	if len(os.Args) > 2 && os.Args[1] == "lanecheck" { // P185: exit 0 when a separate process can take the compile lane now
@@ -145,7 +146,12 @@ func TestP185(t *testing.T) {
 	r.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[profile.release]\npanic = \"unwind\"\nstrip = \"symbols\"\n")
 	r.write("app/Cargo.lock", "version = 4\n")
 	r.write("app/src/lib.rs", "")
-	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"app\"\nbuild = [\"cargo build --locked --release\"]\ntests = ['%s lanecheck %s']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"true\"\nreads = [\".\"]\n", self, laneLock().path))
+	noop := "true" // a check that passes and says nothing
+	if runtime.GOOS == "windows" {
+		noop = "exit /b 0"
+	}
+	// The paths are quoted for the shell, and written as literal TOML strings so their backslashes stay.
+	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"app\"\nbuild = [\"cargo build --locked --release\"]\ntests = ['\"%s\" lanecheck \"%s\"']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"%s\"\nreads = [\".\"]\n", self, laneLock().path, noop))
 	r.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\n")
 	sha := r.commit()
 	// execute asks for a Class A pass of the workspace's checks, and the job's step list as it was checked: the same as a build's own preflight leaves.
