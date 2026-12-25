@@ -100,14 +100,6 @@ func writeLog(t *testing.T, text string) string {
 	return path
 }
 
-func cratesOf(found []M) []string {
-	var out []string
-	for _, item := range found {
-		out = append(out, item["crate"].(string))
-	}
-	return out
-}
-
 func TestAFailureReportLeavesOutCargoBookkeeping(t *testing.T) {
 	text := logTail(writeLog(t,
 		"       Fresh libc v0.2.1\n"+

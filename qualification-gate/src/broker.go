@@ -782,8 +782,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					continue
 				}
 			}
-			activePath := p("jobs", str(job, "id"), "active.json")
-			_ = writeJSON(activePath, M{"name": step.Name, "cmd": step.Cmd, "key": step.Key, "log": logPath})
 			cargo := ws.Kind != "go" && ws.Kind != "node"
 			runCmd, built, keep := step.Cmd, cargoTest{}, false
 			if cargo && step.Class != "test" {
@@ -800,7 +798,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if !handled {
 				code, seconds, timedOut, killed = runLoggedEnded(runCmd, false, cwd, env, logPath, capFor(job, ws))
 			}
-			remove(activePath)
 			entry["seconds"] = round3(seconds)
 			entry["log"], entry["crates"] = logPath, crateCount(logPath)
 			problem := ""

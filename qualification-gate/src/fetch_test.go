@@ -245,29 +245,6 @@ exit 0
 	}
 }
 
-func captureLockJSON(t *testing.T, args ...string) (int, M) {
-	t.Helper()
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	code := cmdLock(append(args, "--json"))
-	_ = w.Close()
-	os.Stdout = old
-	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, r)
-	_ = r.Close()
-	var out M
-	if buf.Len() > 0 {
-		if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
-			t.Fatalf("invalid json output (%v): %s", err, buf.String())
-		}
-	}
-	return code, out
-}
-
 // 47 web packages under one lock were fetched one after another, and RightKit's hosted fetch ran out of its 300 seconds (#109).
 func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
