@@ -256,7 +256,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	}
 	for _, raw := range steps.Setup { // P6 holds for the repository's setup steps as for the workspaces' (P122)
 		cmd, _ := stdStep(raw)
-		if why := cargoProblem(cmd, "build"); why != "" {
+		if why := cargoProblem(cmd, "setup"); why != "" {
 			say("P6", "setup %q %s", cmd, why)
 		}
 	}
@@ -290,7 +290,8 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		// P4: --all-features turns on every optional dependency, and the crates they share are built twice.
 		for n, raw := range slices.Concat(ws.Tests, ws.B, ws.Build, ws.Package, ws.Setup) {
 			cmd, _ := stdStep(raw)
-			if why := cargoProblem(cmd, either(n < len(ws.Tests), "test", "build")); why != "" { // P6: every Cargo command of every step
+			class := either(n < len(ws.Tests), "test", either(n < len(ws.Tests)+len(ws.B)+len(ws.Build)+len(ws.Package), "build", "setup"))
+			if why := cargoProblem(cmd, class); why != "" { // P6: every Cargo command of every step
 				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
 			}
 			if cmd, _ := stdStep(raw); stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
@@ -364,6 +365,14 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			// P6, P3: no compiler flags or profile in Cargo's configuration, and no registry vendored in the repository.
 			if stdFlags.MatchString(body) {
 				say("P6", "%s sets compiler flags or a profile: what is compiled is the release profile and nothing else", rel)
+			}
+			if doc, err := discover.ParseTOML(body); err == nil { // P122: an alias runs a Cargo command the step list cannot see
+				aliases, _ := doc["alias"].(map[string]any)
+				for _, name := range stdSorted(setOfKeys(aliases)) {
+					if verb := aliasVerb(aliases[name]); verb == "publish" || verb == "package" || cargoCompiles[verb] {
+						say("P6", "%s: alias %s runs cargo %s: name the Cargo command in the step, where the gate can read it", rel, name, verb)
+					}
+				}
 			}
 			for _, m := range stdVendored.FindAllStringSubmatch(body, -1) {
 				where := filepath.Clean(filepath.FromSlash(m[1])) // taken from the folder that holds .cargo
@@ -567,40 +576,156 @@ func stdBuildScript(rel, text string, made []string, committed func(string) bool
 	}
 }
 
+// aliasVerb is the first word of an alias's value, which is a string or a list of words.
+func aliasVerb(value any) string {
+	var first string
+	switch v := value.(type) {
+	case string:
+		first = v
+	case []any:
+		if len(v) > 0 {
+			first, _ = v[0].(string)
+		}
+	}
+	if fields := strings.Fields(first); len(fields) > 0 {
+		return strings.ToLower(fields[0])
+	}
+	return ""
+}
+
 var stdTriggerWords = regexp.MustCompile(`[a-z_]+`)
 
-// stdTriggers is what starts a workflow, and the inputs it takes: the keys under its top-level `on:` (C1, C2). Read line by line, as the
-// gate's other workflow checks are; a comment after `on:` names no trigger.
+// stdLine is a line of a workflow that holds something: its indentation, and its text with no comment.
+type stdLine struct {
+	depth int
+	text  string
+}
+
+// stdTriggers is what starts a workflow, and the inputs it takes (C1, C2): the children of its top-level `on:` at any indentation,
+// as block keys, list items or flow style, and the inputs of its workflow_dispatch. A comment after `on:` names no trigger.
 func stdTriggers(text string) (on, inputs map[string]bool) {
 	on, inputs = map[string]bool{}, map[string]bool{}
-	inside := false
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+	var lines []stdLine
+	for _, raw := range strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n") {
+		raw = strings.TrimRight(raw, "\r")
+		if t := strings.TrimSpace(raw); t != "" && !strings.HasPrefix(t, "#") {
+			lines = append(lines, stdLine{len(raw) - len(strings.TrimLeft(raw, " \t")), stdNoComment(t)})
+		}
+	}
+	for i, line := range lines {
+		if line.depth != 0 {
 			continue
 		}
-		depth := len(line) - len(strings.TrimLeft(line, " \t"))
-		switch {
-		case depth == 0:
-			first, rest, _ := strings.Cut(line, ":")
-			inside = strings.Trim(first, `'" `) == "on" || strings.Trim(first, `'" `) == "true"
-			rest, _, _ = strings.Cut(rest, "#")
-			if inside {
+		if key, rest := stdKey(line.text); key == "on" || key == "true" {
+			if rest = strings.TrimSpace(rest); strings.HasPrefix(rest, "[") || strings.HasPrefix(rest, "{") {
+				for _, name := range stdFlowKeys(rest) {
+					on[name] = true
+				}
+			} else {
 				for _, word := range stdTriggerWords.FindAllString(rest, -1) { // on: push   or   on: [push, pull_request]
 					on[word] = true
 				}
 			}
-		case inside && depth == 2:
-			if key, _, ok := strings.Cut(line, ":"); ok {
-				on[strings.Trim(strings.TrimSpace(key), `'"`)] = true
-			}
-		case inside && depth == 6:
-			if key, _, ok := strings.Cut(strings.TrimSpace(line), ":"); ok {
-				inputs[strings.Trim(key, `'"`)] = true
+			for _, j := range stdDirect(lines, i) {
+				if item, ok := stdItem(lines[j].text); ok {
+					on[item] = true
+					continue
+				}
+				name, _ := stdKey(lines[j].text)
+				if name == "" {
+					continue
+				}
+				on[name] = true
+				if name == "workflow_dispatch" {
+					for _, m := range stdDirect(lines, j) {
+						if k, _ := stdKey(lines[m].text); k == "inputs" {
+							for _, n := range stdDirect(lines, m) {
+								input, _ := stdKey(lines[n].text)
+								inputs[input] = true
+							}
+						}
+					}
+				}
 			}
 		}
 	}
 	return on, inputs
+}
+
+// stdDirect is the lines directly inside line i's block: the lines after it indented further, at the depth of the first of them.
+func stdDirect(lines []stdLine, i int) (out []int) {
+	depth := -1
+	for j := i + 1; j < len(lines) && lines[j].depth > lines[i].depth; j++ {
+		if depth < 0 {
+			depth = lines[j].depth
+		}
+		if lines[j].depth == depth {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// stdKey is a block key and the text after its colon.
+func stdKey(text string) (string, string) {
+	key, rest, _ := strings.Cut(text, ":")
+	return strings.Trim(strings.TrimSpace(key), `'"`), rest
+}
+
+// stdItem is a list item's word, for `- push`.
+func stdItem(text string) (string, bool) {
+	if text == "-" || strings.HasPrefix(text, "- ") {
+		if item := strings.Trim(strings.TrimSpace(text[1:]), `'"`); item != "" {
+			return item, true
+		}
+	}
+	return "", false
+}
+
+// stdNoComment is a line's text up to a comment.
+func stdNoComment(text string) string {
+	if i := strings.Index(text, " #"); i >= 0 {
+		return strings.TrimSpace(text[:i])
+	}
+	return text
+}
+
+// stdFlowKeys are the keys of a flow mapping ({push: ...}) and the words of a flow list ([push, pull_request]) at the top of text.
+func stdFlowKeys(text string) (keys []string) {
+	depth, keyOK, word := 0, false, ""
+	add := func() {
+		if w := strings.Trim(strings.TrimSpace(word), `'"`); keyOK && depth == 1 && w != "" {
+			keys = append(keys, w)
+		}
+		word = ""
+	}
+	for _, c := range text {
+		switch c {
+		case '{', '[':
+			depth++
+			if depth == 1 {
+				keyOK = true
+			}
+			word = ""
+		case '}', ']':
+			add()
+			depth--
+		case ':':
+			add()
+			if depth == 1 {
+				keyOK = false
+			}
+		case ',':
+			add()
+			if depth == 1 {
+				keyOK = true
+			}
+		default:
+			word += string(c)
+		}
+	}
+	add()
+	return keys
 }
 
 // standardCommit holds a commit to the standard, read through git: what the `standard` row runs.

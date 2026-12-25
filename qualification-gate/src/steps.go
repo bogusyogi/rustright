@@ -110,6 +110,29 @@ func rewrittenOutputs(target string, steps []planStep, report []M) {
 	}
 }
 
+var (
+	shellCaret    = strings.NewReplacer("^", "", `"`, "", "'", "") // cmd's escape, and quotes that the shell takes away from a word
+	shellJoin     = regexp.MustCompile(`\\\r?\n`)
+	shellWhich    = regexp.MustCompile(`\$\(\s*which\s+([^)\s]+)\s*\)`)
+	shellProgram  = regexp.MustCompile(`(^|&&|\|\||[;&|(\n])(\s*(?:[a-z_][a-z0-9_]*=\S*\s+)*)([^\s;&|()]+)`)
+	shellSegments = regexp.MustCompile(`&&|\|\||[;&|()\n]`)
+)
+
+// shellRead is a command as the shell reads it, before any rule looks at it: quotes and cmd's ^ are gone, a line that ends in a
+// backslash is joined, $(which x) is x, the letters are lower case, and each program keeps neither its folder nor .exe or .cmd.
+// A script file or an npm script that publishes is not seen in the text; that is a separate problem.
+func shellRead(cmd string) string {
+	text := strings.ToLower(shellCaret.Replace(shellWhich.ReplaceAllString(shellJoin.ReplaceAllString(cmd, " "), "$1")))
+	return shellProgram.ReplaceAllStringFunc(text, func(m string) string {
+		sub := shellProgram.FindStringSubmatch(m)
+		word := sub[3]
+		if i := strings.LastIndexAny(word, `/\`); i >= 0 {
+			word = word[i+1:]
+		}
+		return sub[1] + sub[2] + strings.TrimSuffix(strings.TrimSuffix(word, ".exe"), ".cmd")
+	})
+}
+
 // cargoRun is one Cargo command inside a step, however the step wraps or chains it.
 type cargoRun struct {
 	before, verb string
@@ -118,18 +141,30 @@ type cargoRun struct {
 
 var cargoCall = regexp.MustCompile(`(?:^|[\s"'(;&|/\\])cargo(?:\.exe)?["']?((?:\s+[^\s&|;]+)+)`)
 
+// cargoValueFlags are Cargo's flags that take the next word as their value when written without "=": that word is no verb.
+var cargoValueFlags = setOf(strings.Fields("-c -f -j -p -z --bench --benches --bin --bins --build-dir --color --config --edition --example --examples " +
+	"--exclude --features --index --jobs --lockfile-path --manifest-path --message-format --out-dir --package --profile --registry --target --target-dir --test --tests"))
+
+// cargoRuns reads each Cargo command of a shell-read command: its verb is the first word that is neither a flag nor a flag's value.
 func cargoRuns(cmd string) (runs []cargoRun) {
 	for _, m := range cargoCall.FindAllStringSubmatchIndex(cmd, -1) {
 		run := cargoRun{before: cmd[:m[0]]}
+		value := false
 		for _, arg := range strings.Fields(cmd[m[2]:m[3]]) {
 			arg = strings.Trim(arg, `"'`)
-			if run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
-				run.verb = arg
-			}
 			if arg == "--" {
 				break
 			}
 			run.args = append(run.args, arg)
+			switch {
+			case value:
+				value = false
+			case run.verb != "" || strings.HasPrefix(arg, "+"):
+			case strings.HasPrefix(arg, "-"):
+				value = cargoValueFlags[arg]
+			default:
+				run.verb = arg
+			}
 		}
 		runs = append(runs, run)
 	}
@@ -140,20 +175,20 @@ var (
 	cargoCompiles = setOf(strings.Fields("build b test t clippy check c doc d rustc bench run r install nextest"))
 	cargoOnly     = setOf(strings.Fields("build b clippy check c doc d rustc install")) // compiles and nothing else
 	leavesFolder  = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|chdir|pushd)\s`)
-	ownFolder     = regexp.MustCompile(`\b(?:CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR|CARGO_BUILD_BUILD_DIR)\s*=`)
-	cargoVariable = regexp.MustCompile(`\bCARGO_[A-Za-z0-9_]*\s*=`) // P122: any Cargo variable set on the command's line, or before it in the step
+	ownFolder     = regexp.MustCompile(`(?i)\b(?:CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR|CARGO_BUILD_BUILD_DIR)\s*=`)
+	cargoVariable = regexp.MustCompile(`(?i)\bCARGO_[A-Za-z0-9_]*\s*=`) // P122: any Cargo variable set on the command's line, or before it in the step
 )
 
 // cargoProblem is why a step's Cargo commands are not allowed, or "": each command of a chain is read, under any of Cargo's names for it (L163, L175, LR10-9).
 func cargoProblem(cmd, class string) string {
-	for _, run := range cargoRuns(cmd) {
+	for _, run := range cargoRuns(shellRead(cmd)) {
 		release, folder, toolchain, flag := false, false, false, false
 		for n, arg := range run.args {
 			next := either(n+1 < len(run.args), run.args[min(n+1, len(run.args)-1)], "")
 			release = release || arg == "--release" || arg == "-r" || arg == "--profile=release" || arg == "--profile" && next == "release"
 			folder = folder || strings.HasPrefix(arg, "--target-dir") || strings.HasPrefix(arg, "--build-dir") || strings.HasPrefix(arg, "build.target-dir") || strings.HasPrefix(arg, "build.build-dir")
 			toolchain = toolchain || strings.HasPrefix(arg, "+")
-			flag = flag || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "-j") || strings.HasPrefix(arg, "--jobs") || strings.HasPrefix(arg, "-Z")
+			flag = flag || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "-j") || strings.HasPrefix(arg, "--jobs") || strings.HasPrefix(arg, "-z")
 		}
 		switch {
 		case run.verb == "clean":
@@ -172,6 +207,8 @@ func cargoProblem(cmd, class string) string {
 			return "changes folder before it runs Cargo: name the folder as the workspace's 'dir'"
 		case class == "test" && cargoOnly[run.verb]:
 			return "compiles in a test step, which holds no turn in the machine's compile line: move it to 'build'"
+		case class == "setup" && run.verb == "install": // a setup step installs a tool, as before P122 judged setup steps at all (L159)
+			continue
 		case cargoCompiles[run.verb] && !release:
 			return "compiles outside the release profile, so every crate is built a second time: add --release"
 		}

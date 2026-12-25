@@ -303,8 +303,68 @@ func timeout(n, def int, where string, problems *[]string) int {
 	return n
 }
 
-// publishing is a command that publishes or signs by what it does (P179, 26 December 2026): signing and releases are @rightkit/release's, through right-release.
-var publishing = regexp.MustCompile(`(?i)\bgh\s+release\s+(?:create|upload|edit)\b|\b(?:npm|pnpm|yarn|cargo|right-release)\s+(?:[^\s&|;]+\s+)*?publish(?:\s|$)|\bcodesign\b|\bnotarytool\b|\bsigntool(?:\.exe)?\b`)
+// publishing is what publishes or signs, read word by word (P179, 26 December 2026): signing and releases are @rightkit/release's, through right-release.
+var publishing = regexp.MustCompile(strings.Join([]string{
+	`\bgh\b(?:\s+-{1,2}[a-z][\w-]*(?:=\S+|\s+[^\s-]\S*)?)*\s+release\s+(?:create|upload|edit)(?:\s|$)`,
+	`\b(?:npm|pnpm|yarn|cargo|right-release)\s+(?:\S+\s+)*?publish(?:\s|$)`,
+	`\bright-release\s+(?:\S+\s+)*?sign-\S*(?:\s|$)`,
+	`\bcodesign\b|\brcodesign\b|\bnotarytool\b`,
+	`\bsigntool(?:\.exe)?\b`,
+	`\bdocker\s+(?:\S+\s+)*?push(?:\s|$)`,
+	`\btwine\s+(?:\S+\s+)*?upload(?:\s|$)`,
+}, "|"))
+
+// publishes is what a step's or a check's command publishes or signs, or "": each part of a chain is read after shellRead. --dry-run,
+// --help, codesign's verify and display, signtool verify and the release reads publish nothing.
+func publishes(cmd string) string {
+	for _, seg := range shellSegments.Split(shellRead(cmd), -1) {
+		words := strings.Fields(seg)
+		if slices.ContainsFunc(words, func(w string) bool { return w == "--dry-run" || w == "--help" }) || quietSigner(words) {
+			continue
+		}
+		if m := publishing.FindString(seg); m != "" {
+			return strings.TrimSpace(m)
+		}
+		if ghWritesRelease(words) {
+			return "gh api"
+		}
+	}
+	return ""
+}
+
+// quietSigner is a signing tool asked only to check: codesign's verify and display, and signtool verify.
+func quietSigner(words []string) bool {
+	if slices.Contains(words, "codesign") && slices.ContainsFunc(words, func(w string) bool { return w == "--verify" || w == "-v" || w == "--display" || w == "-d" }) {
+		return true
+	}
+	i := slices.Index(words, "signtool")
+	return i >= 0 && i+1 < len(words) && words[i+1] == "verify"
+}
+
+// ghWritesRelease is a gh api call that writes to a release: its method is not GET, and a field makes it a POST.
+func ghWritesRelease(words []string) bool {
+	if len(words) < 3 || words[0] != "gh" || words[1] != "api" {
+		return false
+	}
+	method, release := "", false
+	for i := 2; i < len(words); i++ {
+		switch w := words[i]; {
+		case (w == "-x" || w == "--method") && i+1 < len(words):
+			method = words[i+1]
+			i++
+		case strings.HasPrefix(w, "--method="):
+			method = strings.TrimPrefix(w, "--method=")
+		case w == "-f" || w == "--field" || w == "--raw-field" || w == "--input":
+			if method == "" {
+				method = "post"
+			}
+		case strings.HasPrefix(w, "-"):
+		default:
+			release = release || strings.Contains(w, "releases")
+		}
+	}
+	return release && method != "" && method != "get"
+}
 
 // steps checks a list of steps and keeps those of this system. A setup step's outputs are from its workspace's folder and may be above it (a Tauri app's frontend sits
 // above src-tauri); a workspace's parse holds them inside the repository.
@@ -320,8 +380,8 @@ func steps(list []Step, where, dir string, problems *[]string) []Step {
 			continue
 		case step.Signs != nil: // the gate no longer pins a step's programs: say so, never ignore a pin
 			*problems = append(*problems, at+": 'signs' is no longer supported: the gate does not pin the programs a step starts")
-		case publishing.MatchString(step.Cmd):
-			*problems = append(*problems, fmt.Sprintf("%s: %q publishes or signs: that is @rightkit/release's, through right-release, never a step's", at, publishing.FindString(step.Cmd)))
+		case publishes(step.Cmd) != "":
+			*problems = append(*problems, fmt.Sprintf("%s: %q publishes or signs: that is @rightkit/release's, through right-release, never a step's", at, publishes(step.Cmd)))
 		}
 		if !thisSystem(step.Systems, at, problems) {
 			continue
@@ -406,6 +466,9 @@ func parseConfig(text, name string) (*Config, error) {
 		}
 		seen[floorKey] = seen[floorKey] || check.Standard
 		check.Dir, check.Cmd = either(check.Dir == "", ".", check.Dir), strings.TrimSpace(check.Cmd)
+		if why := publishes(check.Cmd); why != "" { // P179: a check is held to the rule a step is (a script that publishes cannot be seen here)
+			problems = append(problems, fmt.Sprintf("%s: %q publishes or signs: that is @rightkit/release's, through right-release, never a check's", where, why))
+		}
 		if badPath(check.Dir) {
 			problems = append(problems, where+": 'dir' must be inside the repository")
 		}
