@@ -317,8 +317,10 @@ func TestJourneyWhatIsStored(t *testing.T) {
 			t.Errorf("packaging after a stored build ran %q; the product was %v and is %v", j.noted(), cold, digest())
 		}
 		plan(stepCmd("pass"), "second", j.note("tested"))
-		if j.say(0, build("package", "ws")...); j.noted() != "compiled,tested,first,second" {
-			t.Errorf("another package command ran %q", j.noted())
+		doc = j.ask(0, build("package", "ws")...)
+		if got := j.noted(); got != "compiled,tested,first,tested,second" || digest() != cold ||
+			at(doc, "build", "workspaces", "ws", "steps", 0, "sha256", "bin.txt") != cold {
+			t.Errorf("a new commit must run its test without rebuilding the verified product: steps %q; original %v, stored %v", got, cold, digest())
 		}
 		plan(stepCmd("pass"), "after a failed test", stepCmd("fail", "1"))
 		j.say(1, build("package", "ws")...)

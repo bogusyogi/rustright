@@ -16,13 +16,20 @@ var gateWitnessCohorts = []struct{ name, digest string }{
 	{"required-gate-witnesses.json", "7a4b6268aeb7d235ca53ccc21b040f24106eb8540ad3c692fb8d3f3097ca47a8"},
 }
 
-// An entry requires owner approval and evidence that the replacement asserts
-// the same obligation. Keep the original witness in the frozen cohort. This
-// is a reviewed change record, not runtime authorization or execution proof.
+// An entry requires owner approval and a coverage reference for the updated
+// binding. Keep the original obligation and witness in the frozen cohort.
+// This is a reviewed change record, not runtime authorization or a test pass.
 var approvedGateWitnessChanges = []struct {
-	id, prior, replacement, approval, evidence string
+	id, approval, evidence string
+	prior, replacement     [2]string
 }{
-	// No approved replacements.
+	{
+		id:          "L126",
+		approval:    "Adrian, 2026-12-26 00:11:42 IST: Yes, narrow L126",
+		evidence:    "Same-commit test reuse; original artifact digest and no recompile on package-only commit; fresh test before packaging the new commit; no packaging after failing test or check.",
+		prior:       [2]string{"Change only a downstream package command. Do not rerun unchanged tests.", "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"},
+		replacement: [2]string{"Change only a downstream package command. Reuse verified build artifacts. Re-run tests for the new commit unless revision independence is proved.", "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"},
+	},
 }
 
 func documentedFailureListProblems(t *testing.T, rows [][]string, required []string, have map[string]bool) []string {
@@ -51,14 +58,13 @@ func documentedFailureListProblems(t *testing.T, rows [][]string, required []str
 			frozen[id] = binding
 		}
 	}
-	next := map[string]string{}
+	next := map[string][2]string{}
 	for _, change := range approvedGateWitnessChanges {
-		pair, ok := frozen[change.id]
-		prior := pair[1]
+		prior, known := frozen[change.id]
 		if value, ok := next[change.id]; ok {
 			prior = value
 		}
-		if !ok || prior != change.prior || change.replacement == "" ||
+		if !known || prior != change.prior || change.replacement[0] == "" || change.replacement[1] == "" ||
 			change.replacement == prior || change.approval == "" || change.evidence == "" {
 			t.Fatalf("invalid Gate witness supersession for %s", change.id)
 		}
@@ -73,7 +79,7 @@ func documentedFailureListProblems(t *testing.T, rows [][]string, required []str
 		binding, ok := frozen[id]
 		delete(frozen, id)
 		if replacement, ok := next[id]; ok {
-			binding[1] = replacement
+			binding = replacement
 		}
 		if !ok || row[4] != binding[0] || row[5] != binding[1] {
 			problems = append(problems, fmt.Sprintf("failure %s changed its Gate obligation or witness without a reviewed binding", id))
