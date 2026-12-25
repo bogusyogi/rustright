@@ -331,6 +331,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 			steps, owner := cfg.setupOfChecks(lint, checks)
 			setupReport, setupOK = setupRun(repo, sha, steps, repo, setupMarks(rkey, repo, owner),
 				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, owner, cfg.checkSetupContext())
+			cfg.dropSetupReads() // P007: what a setup step wrote is not what was read before it
 		}
 	}
 	if len(todo) > 0 && !setupOK {
