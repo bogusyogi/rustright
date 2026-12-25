@@ -10,12 +10,17 @@ The ways:
             passed, and so did one whose failing test another crate's feature left out (Gate removed it on 25 December 2026).
   filled    one command for all crates first, whose result decides nothing, and then every command of "alone". What both compile the same
             way is found fresh. What differs is compiled again, alone. So it passes and fails exactly as "alone" does.
+
+SCOPE is printed with every result: what the times cover, and the state all warm rounds begin in.
 """
 import argparse, collections, json, os, pathlib, statistics, subprocess, sys, time
 
 import guard
 
 WAYS = ("alone", "together", "filled")
+SCOPE = """COMPILE ONLY: the apps and their tests are compiled. No lint, doctest or test program is in a time.
+WARM means one common state: every folder was filled by the joint commands and then by the single ones. No way starts from what it alone would leave behind,
+so a warm time of "alone" is not that of a machine that never built jointly."""
 FLAGS = ["--locked", "--release", "--message-format=json"]
 
 
@@ -106,16 +111,28 @@ def timed(repo, out, crates, rounds, cold):
             fail.append(f"{way} did not pass: {first['said'][-600:]}")
     for n in range(0 if fail else rounds):
         for way in WAYS[n % 3:] + WAYS[: n % 3]:
-            go("filled", repo, out / way, crates)  # and catches up with the roots that the other ways touched; no time is taken
+            primed = go("filled", repo, out / way, crates)  # and catches up with the roots that the other ways touched; no time is taken
+            if not all(ok for *_, ok, _ in primed["steps"]):
+                fail.append(f"round {n + 1}, {way}: the commands that bring the folder to the common state did not all pass")
             idle = go(way, repo, out / way, crates)
+            if not idle["passed"]:
+                fail.append(f"round {n + 1}, {way}: the unchanged build did not pass, so that it compiled nothing proves nothing")
+            elif not idle["judged"]:
+                fail.append(f"round {n + 1}, {way}: the unchanged build named no unit")
             if idle["compiled"]:
                 fail.append(f"round {n + 1}, {way}: an unchanged build compiled {len(idle['compiled'])} units, so the cache is not warm")
+            if fail:  # no time is taken from a round whose controls failed
+                break
             for name in roots:
                 os.utime(os.path.join(repo, name))
             rows.append(dict(go(way, repo, out / way, crates), round=n + 1))
             if not rows[-1]["passed"]:
                 fail.append(f"round {n + 1}: {way} did not pass")
-            fail += [f"round {n + 1}: {why}" for why in guard.drift(before, guard.look(repo), roots)]
+            if guard.drift(before, guard.look(repo), roots):
+                fail.append(f"round {n + 1}, {way}: the checkout did not stay as it was")
+        if fail:
+            break
+    fail += guard.drift(before, guard.look(repo), roots)  # also when a round was given up
     judged = {way: {tuple(map(tuple, r["judged"])) for r in rows if r["way"] == way} for way in WAYS}
     if judged["filled"] != judged["alone"] or len(judged["alone"]) != 1:
         fail.append("filled and alone did not judge the same units")
@@ -123,7 +140,7 @@ def timed(repo, out, crates, rounds, cold):
         work = {tuple(sorted(collections.Counter(r["compiled"]).items())) for r in rows if r["way"] == way and isinstance(r["round"], int)}
         if len(work) > 1:
             fail.append(f"{way} did other work from round to round")
-    (out / "rows.json").write_text(json.dumps({"machine": {"cores": os.cpu_count(), "system": sys.platform}, "commit": before["head"], "crates": crates, "rows": rows, "not valid": fail}, indent=1), encoding="utf-8")
+    (out / "rows.json").write_text(json.dumps({"machine": {"cores": os.cpu_count(), "system": sys.platform}, "commit": before["head"], "scope": SCOPE, "crates": crates, "rows": rows, "not valid": fail}, indent=1), encoding="utf-8")
     return rows, fail
 
 
@@ -144,7 +161,7 @@ def main(args):
         real = not said["it does not compile alone"]["alone"] and not said["its test fails alone"]["alone"] and said["both are right"]["alone"]
         return 0 if real and ok["filled"] and not ok["together"] else 3
     rows, fail = timed(o.repo, o.out, o.crates, o.rounds, o.cold)
-    print(f"{os.cpu_count()} cores, {sys.platform}. This one machine only.")
+    print(f"{os.cpu_count()} cores, {sys.platform}. This one machine only.\n{SCOPE}")
     for way in WAYS:
         first = next(r for r in rows if r["way"] == way)
         warm = [r for r in rows if r["way"] == way and isinstance(r["round"], int)]

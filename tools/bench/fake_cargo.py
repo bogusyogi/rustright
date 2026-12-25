@@ -41,4 +41,10 @@ for n in names:
 if os.environ.get("FAKE_SPOILS"):
     os.utime(os.path.join(root, "base", "src", "lib.rs"))
 json.dump(built, open(cache, "w"))
+if (when := os.environ.get("FAKE_FAILS_AT")) and os.path.basename(target) == "alone":  # these calls of that folder fail, though they name all their units
+    count = os.path.join(target, "calls")
+    n = 1 + (int(open(count).read()) if os.path.exists(count) else 0)
+    open(count, "w").write(str(n))
+    first, last = map(int, when.split("-"))
+    ok = ok and not first <= n <= last
 sys.exit(0 if ok else 101)
