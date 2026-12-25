@@ -52,6 +52,7 @@ func TestP054SameRequestLooksFirst(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(gh, "gh-dispatch-fails"))
 	_ = os.WriteFile(filepath.Join(gh, "gh-run-27100000001"), []byte("completed "+sha+" success"), 0o644)
+	p054Age(t, filepath.Join(stageDir(t, j.envBox, sha), "start-"+sha+".json")) // an attempt older than two minutes may be sent again
 	if code, doc := gateJSON(t, j.envBox, "remote", "--json"); code != 0 || doc["status"] != "pass" {
 		t.Errorf("the same request asked again: exit %d, %v", code, doc)
 	}
@@ -226,5 +227,78 @@ func TestP054UnreadableRecordWithNoLiveRunPostsAnew(t *testing.T) {
 	raw, _ := os.ReadFile(record)
 	if json.Unmarshal(raw, &replaced) != nil || replaced["state"] != "ended" {
 		t.Errorf("the unreadable record was not replaced by a readable one: %s", raw)
+	}
+}
+
+// p054Age moves a start record's posting time back by ten minutes, so the attempt it records is old (26 December 2026).
+func p054Age(t *testing.T, record string) {
+	t.Helper()
+	raw, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["posted_at"] = time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339Nano)
+	out, _ := json.Marshal(doc)
+	if err := os.WriteFile(record, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// P054 (26 December 2026): an attempt sent within the last two minutes, with no run in sight, is not sent again: nothing starts within seconds.
+func TestP054YoungPostingIsNotSentAgain(t *testing.T) {
+	j := newJourney(t)
+	gh, callLog := j.installMockGH()
+	j.git("remote", "add", "origin", "https://github.com/example/app.git")
+	j.write("src.txt", "x\n")
+	j.writeConfig(map[string]any{"checks": []map[string]any{check("ok", stepCmd("pass"))},
+		"workspaces": []map[string]any{space("ws", map[string]any{"build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}})}, "ci": map[string]any{"workflow": "ci.yml"}})
+	j.write(".github/workflows/ci.yml", startableWorkflow)
+	sha := j.commit("a project with CI")
+	_ = os.WriteFile(filepath.Join(gh, "gh-dispatch-fails"), nil, 0o644)
+	if code, doc := gateJSON(t, j.envBox, "remote", "--json"); code != 2 || doc["status"] != "refused" {
+		t.Errorf("a 502 that started nothing: exit %d, %v", code, doc)
+	}
+	_ = os.Remove(filepath.Join(gh, "gh-dispatch-fails"))
+	_ = os.WriteFile(filepath.Join(gh, "gh-run-27100000001"), []byte("completed "+sha+" success"), 0o644)
+	code, doc := gateJSON(t, j.envBox, "remote", "--json")
+	if code != 2 || doc["status"] != "refused" || !strings.Contains(fmt.Sprint(doc["ci"]), "may still be about to show") {
+		t.Errorf("the same request asked within seconds: exit %d, %v", code, doc)
+	}
+	if sent := strings.Count(readOr(callLog), "/dispatches"); sent != 1 {
+		t.Errorf("sent %d times within seconds, want once", sent)
+	}
+}
+
+// P054 (26 December 2026): a user who stops a look for an unknown answer leaves its request open, and nothing is sent.
+func TestP054StoppedLookPostsNothing(t *testing.T) {
+	j := newJourney(t)
+	gh, callLog := j.installMockGH()
+	j.git("remote", "add", "origin", "https://github.com/example/app.git")
+	j.write("src.txt", "x\n")
+	j.writeConfig(map[string]any{"checks": []map[string]any{check("ok", stepCmd("pass"))},
+		"workspaces": []map[string]any{space("ws", map[string]any{"build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}})}, "ci": map[string]any{"workflow": "ci.yml"}})
+	j.write(".github/workflows/ci.yml", startableWorkflow)
+	sha := j.commit("a project with CI")
+	_ = os.WriteFile(filepath.Join(gh, "gh-dispatch-fails"), nil, 0o644)
+	if code, doc := gateJSON(t, j.envBox, "remote", "--json"); code != 2 || doc["status"] != "refused" {
+		t.Errorf("a 502 that started nothing: exit %d, %v", code, doc)
+	}
+	p054Age(t, filepath.Join(stageDir(t, j.envBox, sha), "start-"+sha+".json"))
+	looks := strings.Count(readOr(callLog), "/runs?")
+	going := j.start(j.repo, "remote", "--json")
+	until(t, "the look for the unknown answer is at work", func() bool { return strings.Count(readOr(callLog), "/runs?") > looks })
+	j.say(0, "cancel", asked(t, j.home, j.repo))
+	if code := going.ends(); code == 0 {
+		t.Errorf("a stopped look ended with %d: %s%s", code, going.out(), going.err())
+	}
+	if !strings.Contains(going.out()+going.err(), "still open") {
+		t.Errorf("a stopped look does not say its request is still open: %s%s", going.out(), going.err())
+	}
+	if sent := strings.Count(readOr(callLog), "/dispatches"); sent != 1 {
+		t.Errorf("sent %d times, want only the first attempt", sent)
 	}
 }

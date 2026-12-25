@@ -164,6 +164,7 @@ func TestJourneyCI(t *testing.T) {
 		off = flag("gh-no-run-id")
 		j.ask(2, "remote")
 		off()
+		p054Age(t, filepath.Join(stageDir(t, j.envBox, sha), "start-"+sha+".json")) // the unknown attempt is older than two minutes (P054)
 		id := detached(t, j.envBox, "remote")
 		j.say(0, "wait", id, "--timeout", "2400")
 	})

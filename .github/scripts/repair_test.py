@@ -115,6 +115,17 @@ class P095(unittest.TestCase):
         self.assertEqual(done.stdout, "", "not gofmt-formatted: " + done.stdout)
 
 
+class ReleaseScript(unittest.TestCase):
+    def test_the_release_script_starts_and_reaches_its_preconditions(self):
+        # A line that read `tag` before it was declared ended every start; found by the attack of 26 December 2026, no test had started it.
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is needed for the release script")
+        done = subprocess.run([node, "tools/release-local.mjs", "--no-upload"], cwd=ROOT, text=True, capture_output=True, timeout=120)
+        self.assertNotEqual(done.returncode, 0, "a branch is never released")
+        self.assertIn("preconditions for v", done.stdout)
+        self.assertRegex(done.stderr, "not on main|HEAD is not origin/main|the working tree is not clean")
+
+
 class P235(unittest.TestCase):
     def test_only_the_named_files_are_uploaded(self):
         # Nothing is uploaded by a pattern over the output folder (26 December 2026).
