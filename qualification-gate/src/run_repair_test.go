@@ -78,3 +78,17 @@ func readFileP134(path string) string {
 	raw, _ := os.ReadFile(path)
 	return string(raw)
 }
+
+// TestP051: a step whose log cannot be opened is not reported as a missing tool (P051, 26 December 2026).
+func TestP051(t *testing.T) {
+	isolatedGate(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "not-a-folder")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := runLogged("echo x", false, dir, stepEnv(nil), filepath.Join(file, "step.log"), 30)
+	if code == 0 || toolMissing(code, "") {
+		t.Errorf("a log that cannot be opened gave exit %d, which reads as a missing tool", code)
+	}
+}
