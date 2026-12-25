@@ -38,7 +38,8 @@ type cargoTest struct {
 	sel, kinds, name []string
 	filters, tail    []string
 	noRun, doc, fail bool // fail: --no-fail-fast
-	hasFormat        bool
+	format           string
+	head, separator  int // byte offset after environment assignments, and argv index of a real --
 }
 
 var (
@@ -48,6 +49,7 @@ var (
 	kindValues = map[string]string{"--bin": "bin", "--test": "test", "--example": "example", "--bench": "bench"}
 	leadWord   = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
 	setWord    = regexp.MustCompile(`^\s*set ([A-Za-z_][A-Za-z0-9_]*)=([^\n&|<>^%!]*)&&\s*`) // the same as Windows' shell has it
+	cargoWord  = regexp.MustCompile(`"[^"]*"|[^"\s\p{Z}\x0b\x{85}]+`)
 	ignored    = map[string]bool{"--locked": true, "--offline": true, "--frozen": true, "--timings": true, "-q": true, "--quiet": true}
 )
 
@@ -55,7 +57,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 	var c cargoTest
 	lead := either(runtime.GOOS == "windows", setWord, leadWord)
 	for m := lead.FindStringSubmatch(cmd); m != nil; m = lead.FindStringSubmatch(cmd) {
-		c.lead, c.vars, cmd = append(c.lead, strings.TrimSpace(m[0])), append(c.vars, m[1], strings.Trim(m[2], "'")), cmd[len(m[0]):]
+		c.head, c.lead, c.vars, cmd = c.head+len(m[0]), append(c.lead, strings.TrimSpace(m[0])), append(c.vars, m[1], strings.Trim(m[2], "'")), cmd[len(m[0]):]
 	}
 	w := words(cmd)
 	if len(w) < 2 || w[0] != "cargo" || w[1] != "test" {
@@ -81,7 +83,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 		}
 		switch {
 		case a == "--":
-			c.tail = args[i+1:]
+			c.separator, c.tail = i+2, args[i+1:]
 			return c, true
 		case a == "--no-run":
 			c.noRun = true
@@ -91,7 +93,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 			c.fail = true
 		case ignored[a]:
 		case a == "--message-format":
-			c.hasFormat = true
+			c.format = either(c.format == "" && value == "human", "human", "\x00")
 		case selFlags[a]:
 			c.sel = append(c.sel, a)
 		case selValues[a]:
@@ -182,11 +184,12 @@ func testExesFile(target string) string { return filepath.Join(target, ".gate-te
 
 func noRunCommand(cmd string) (string, cargoTest, bool) {
 	c, ok := parseCargoTest(cmd)
-	if !ok || !c.noRun || c.doc || c.hasFormat {
+	if !ok || !c.noRun || c.doc || c.format != "" {
 		return cmd, c, false
 	}
-	if head, tail, found := strings.Cut(cmd, " -- "); found {
-		return head + " " + messageFormat + " -- " + tail, c, true
+	if c.separator != 0 {
+		at := c.head + cargoWord.FindAllStringIndex(cmd[c.head:], c.separator+1)[c.separator][0]
+		return cmd[:at] + messageFormat + " " + cmd[at:], c, true
 	}
 	return cmd + " " + messageFormat, c, true
 }
@@ -307,10 +310,10 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	readJSONInto(testExesFile(target), &all)
 	// The broker supplies only this plan's admitted Stage 2 producers.
 	maps.DeleteFunc(all, func(k string, _ testSet) bool { return len(retained) != 0 && !retained[0][k] })
-	if c.doc || c.noRun {
-		proved := all[c.docKey()].Lib && !c.noRun && !c.hasFormat && len(c.kinds)+len(c.filters)+len(c.tail) == 0
+	if unsupported := c.format != "" && c.format != "human"; c.doc || c.noRun || unsupported {
+		proved := all[c.docKey()].Lib && !c.noRun && c.format == "" && len(c.kinds)+len(c.filters)+len(c.tail) == 0
 		why := either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command")
-		appendLine(logPath, "$ "+cmd+"\ngate: "+either(c.noRun, "Stage 3 must run tests, not use --no-run", why))
+		appendLine(logPath, "$ "+cmd+"\ngate: "+either(c.noRun, "Stage 3 must run tests, not use --no-run", either(unsupported, "Stage 3 runs test executables directly and cannot emit this Cargo message format", why)))
 		return either(proved, 0, 101), 0, false, true
 	}
 	set, exact := all[c.key()]

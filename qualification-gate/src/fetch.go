@@ -389,6 +389,9 @@ func execDependency(path, rev, lane string, want []string, offline bool, timeout
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
 	return forEach(repo, sha, lane, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
 		if lane == "fetch" {
+			if (ws.Kind == "" || ws.Kind == "cargo") && !cfg.committed[lock] {
+				return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "no committed Cargo.lock beside " + ws.Dir}, exitFailed
+			}
 			return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline, lock)
 		}
 		return lockWorkspace(repo, rkey, runID, ws, base, offline, deadline)

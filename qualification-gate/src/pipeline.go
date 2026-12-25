@@ -140,6 +140,10 @@ func (c *Config) firstDirtyCommit(repo, sha, anchor string) bool {
 		return false
 	}
 	c.reflogOnce.Do(func() { c.reflog = checkoutLog(repo) })
+	if anchor == "unborn" && len(c.reflog) > 0 {
+		root := strings.SplitN(c.reflog[len(c.reflog)-1], "\t", 4)
+		return len(root) == 4 && root[0] == sha && root[1] == "" && strings.HasPrefix(root[3], "commit (initial): ")
+	}
 	match := func(line string) bool { return sha256Hex([]byte(line)) == anchor }
 	at := slices.IndexFunc(c.reflog, match)
 	if at < 1 || slices.ContainsFunc(c.reflog[at+1:], match) {
@@ -166,7 +170,7 @@ func buildOutputProof(steps []planStep) string {
 // (clippy as the compiler) when the workspace asks for it. The build of a library's own tests runs its doctests with --locked since 0.6.37: a pass from before is none of that.
 func keyedCmd(cmd string, onePass bool) string {
 	c, cargo := parseCargoTest(cmd)
-	keeps := cargo && c.noRun && !c.doc && !c.hasFormat
+	keeps := cargo && c.noRun && !c.doc && c.format == ""
 	return cmd + either(cargo && (c.doc || !c.noRun || keeps), either(c.noRun, "\x00retained-test-scope", "\x00current-retained-test-scope"), "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
 }
 

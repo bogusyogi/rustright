@@ -15,11 +15,8 @@ var (
 	validWorkflowName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.(yml|yaml)$`)
 	validRef          = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]*$`) // a branch name: no flag, nothing a shell reads
 	githubSlug        = regexp.MustCompile(`github\.com[:/]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
-)
-
-var (
-	limitHeader = regexp.MustCompile(`(?im)^(retry-after|x-ratelimit-remaining|x-ratelimit-reset): *(\d+) *$`)
-	limitStatus = regexp.MustCompile(`^HTTP/[1-3](?:\.\d)? (403|429)\b`) // GitHub speaks 2.0, and a proxy between may speak 1.1
+	limitHeader       = regexp.MustCompile(`(?im)^(retry-after|x-ratelimit-remaining|x-ratelimit-reset): *(\d+) *$`)
+	limitStatus       = regexp.MustCompile(`^HTTP/[1-3](?:\.\d)? (403|429)\b`) // GitHub speaks 2.0, and a proxy between may speak 1.1
 )
 
 // limited says that GitHub asks us to come back later, and after how long. A refusal for want of a right is a 403 as well, and no wait helps it.
@@ -146,7 +143,8 @@ func ciPolicy(text string, called func(string) (string, bool), seen map[string]s
 		return "jobs must be a block mapping with two-space job keys and four-space job properties"
 	}
 	limit := regexp.MustCompile(`(?m)^    (?:timeout-minutes|"timeout-minutes"|'timeout-minutes')[ \t]*:[ \t]*([^\r\n]*)`)
-	call := regexp.MustCompile(`(?m)^    uses:[ \t]+(?:\./(\.github/workflows/[\w.-]+\.ya?ml)|[\w.-]+/[\w.-]+/\.github/workflows/[\w.-]+\.ya?ml@[\w./-]+)(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
+	const reusable = `(?:\./\.github/workflows/[\w.-]+\.ya?ml|[\w.-]+/[\w.-]+/\.github/workflows/[\w.-]+\.ya?ml@[\w./-]+)`
+	call := regexp.MustCompile(`(?m)^    (?:uses|"uses"|'uses')[ \t]*:[ \t]+('` + reusable + `'|"` + reusable + `"|` + reusable + `)(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
 	const minutes = `(?:[1-9]|[1-5][0-9]|60)`
 	// The fixed RightKit gate-start conditional also proves both possible values.
 	valid := regexp.MustCompile(`^(?:` + minutes + `|\$\{\{ needs\.plan\.outputs\.gate_start == 'true' && ` + minutes + ` \|\| ` + minutes + ` \}\})(?:[ \t]+(?:#.*)?)?$`)
@@ -158,7 +156,7 @@ func ciPolicy(text string, called func(string) (string, bool), seen map[string]s
 			continue
 		}
 		if calls := call.FindAllStringSubmatch(body, 2); len(limits) == 0 && len(calls) == 1 {
-			if target := calls[0][1]; target != "" {
+			if target, local := strings.CutPrefix(strings.Trim(calls[0][1], `"'`), "./"); local {
 				if declared, exists := seen[target]; exists && declared == "\x00" {
 					return "reusable workflow cycle at " + target
 				} else if !exists {

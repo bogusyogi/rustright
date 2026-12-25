@@ -526,6 +526,8 @@ func cmdStored(args []string) int {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
 			out["tests_status"] = linkedTestsStatus(tests, tree, buildDigest, required)
 			code = either(out["tests_status"] != "pass", exitUsage, code)
+		} else if _, err := os.Lstat(resultFile(rkey, tree, "test")); !os.IsNotExist(err) {
+			out["tests_status"], code = "missing", exitUsage // an existing or uncheckable receipt is not legacy absence
 		} else { // no record: the cache's word on each test, and the exit codes this verb always had
 			out["tests_status"] = legacy
 		}

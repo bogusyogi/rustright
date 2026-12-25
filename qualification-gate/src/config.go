@@ -146,8 +146,9 @@ type Config struct {
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
 	// Parallel: this repository's tests may run beside those of its other workspaces.
-	Parallel   bool   `json:"parallel_tests,omitempty"`
-	repo, sha  string // where the list came from; unset for a list that was only parsed
+	Parallel   bool            `json:"parallel_tests,omitempty"`
+	repo, sha  string          // where the list came from; unset for a list that was only parsed
+	committed  map[string]bool // regular files in the already listed commit; fetch uses this as presence evidence
 	reflogOnce sync.Once
 	reflog     []string
 	ctxMu      sync.Mutex
@@ -905,7 +906,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		return nil, "", fmt.Errorf("no step list in the commit: it has no native manifest and no .gate.toml")
 	}
 	cfg, err := parseConfig(text, label)
-	if err == nil && cfg.standardCheck() == nil {
+	if err == nil && !slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.Standard }) {
 		id := "standard"
 		for slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.ID == id }) {
 			id = "gate-" + id
@@ -915,18 +916,9 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	cfg.repo, cfg.sha, cfg.deadline = repo, sha, now()+stepTimeoutS
+	cfg.repo, cfg.sha, cfg.deadline, cfg.committed = repo, sha, now()+stepTimeoutS, files
 	return cfg, "commit: " + label, nil
 }
 
 // floorKey marks the standard check among the ids seen; no id has a NUL.
 const floorKey = "\x00standard"
-
-func (cfg *Config) standardCheck() (std *Check) {
-	for i := range cfg.Checks {
-		if cfg.Checks[i].Standard {
-			std = &cfg.Checks[i]
-		}
-	}
-	return std
-}

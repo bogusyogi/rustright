@@ -557,6 +557,7 @@ func execute(job M, jobDir string, pause func()) M {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
 	rewrittenOutputs(target, built, report)
+	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(tests)+len(packed) > 0 && !failed {
 		proof := buildOutputProof(steps)
 		for _, downstream := range [][]planStep{tests, packed} {
@@ -581,9 +582,7 @@ func execute(job M, jobDir string, pause func()) M {
 		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "RUSTDOC", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target, retained)...)
-	for _, entry := range report {
-		failed = failed || stopped(entry)
-	}
+	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
 		compile(packed, false)
@@ -752,6 +751,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
 		default:
+			if capFor(job, ws) < 1 {
+				entry["status"], entry["reason"], entry["tail"] = "not-run", "over-deadline", "the request's time (G16) ran out before this step started"
+				report = append(report, entry)
+				failed = true
+				continue
+			}
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
 			if step.Class != "test" {
 				marker := filepath.Join(target, ".gate-last-built.json")
@@ -766,13 +771,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			remove(cachePath(step.Key))
-			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
-			if capFor(job, ws) < 1 {
-				entry["status"], entry["reason"], entry["tail"] = "not-run", "over-deadline", "the request's time (G16) ran out before this step started"
-				report = append(report, entry)
-				failed = true
-				continue
-			}
+			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath))           // a test that had failed long ago could not be seen (Legion, 22 December 2026)
 			if step.Class == "package" || step.Class == "build" && len(step.Outputs) > 0 { // an earlier archive must not stand in for one this step fails to write
 				if err := clearOutputs(target, step.Outputs); err != nil {
 					entry["status"], entry["reason"], failed = "fail", err.Error(), true
