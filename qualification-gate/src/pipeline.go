@@ -116,7 +116,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
 			passed := cacheGet(k, func(record M) bool {
 				from := str(record, "first_commit") // GATE_COMMIT is visible even to helpers; retain only the selected revision or its uncommitted tree verdict.
-				return class != "test" || from != "" && (from == sha || from == verdictTree())
+				return class != "test" || from != "" && (from == sha || from == verdictTree() && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor")))
 			})
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
 			hit := passed && (setupOK || !runner) // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
@@ -132,6 +132,23 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		}
 	}
 	return steps, nil
+}
+
+// Match the immediately newer local commit after the unique observed reflog entry.
+func (c *Config) firstDirtyCommit(repo, sha, anchor string) bool {
+	if anchor == "" {
+		return false
+	}
+	c.reflogOnce.Do(func() { c.reflog = checkoutLog(repo) })
+	match := func(line string) bool { return sha256Hex([]byte(line)) == anchor }
+	at := slices.IndexFunc(c.reflog, match)
+	if at < 1 || slices.ContainsFunc(c.reflog[at+1:], match) {
+		return false
+	}
+	base, _, _ := strings.Cut(c.reflog[at], "\t")
+	next := strings.SplitN(c.reflog[at-1], "\t", 4)
+	return len(next) == 4 && next[0] == sha && (next[1] == base || strings.HasPrefix(next[1], base+" ")) &&
+		(strings.HasPrefix(next[3], "commit: ") || strings.HasPrefix(next[3], "commit (merge): "))
 }
 
 // buildOutputProof binds downstream tests and packages to the sealed bytes their declared producers made.

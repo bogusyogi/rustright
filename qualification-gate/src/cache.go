@@ -26,10 +26,7 @@ func sortedPairs(inputs [][2]string) [][2]string {
 }
 
 func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
-	schema := keySchema
-	if kind == "check" || kind == "setup" || kind == "test" {
-		schema = 5 // Require per-invocation Node results and direct Rust compiler admission.
-	}
+	schema := either(kind == "check" || kind == "setup" || kind == "test", 5, keySchema) // Require per-invocation Node results and direct Rust compiler admission.
 	return digestOf(struct {
 		Schema int         `json:"schema"`
 		Kind   string      `json:"kind"`
@@ -50,7 +47,7 @@ func cacheGet(k string, accepts ...func(M) bool) bool {
 }
 
 // cachePut records that a step passed for this key: the next run of the same inputs is not run again.
-func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
+func cachePut(k, kind, ident, commit, job string, seconds float64, dirtyAnchor string) {
 	_ = writeJSON(cachePath(k), M{"key": k, "status": "pass", "kind": kind, "id": ident, "job": job,
-		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
+		"first_commit": commit, "seconds": round3(seconds), "stored_at": now(), "dirty_anchor": dirtyAnchor})
 }

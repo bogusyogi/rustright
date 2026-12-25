@@ -203,7 +203,7 @@ func TestABrokenRecordOfAPassIsNoPass(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	key := cacheKey("check", "x", "true", nil, Extra{Dir: "."})
-	put := func() { cachePut(key, "check", "x", "c", "", 1, "true", nil, Extra{Dir: "."}) }
+	put := func() { cachePut(key, "check", "x", "c", "", 1, "") }
 	if put(); !cacheGet(key) {
 		t.Fatal("a stored pass is not found")
 	}

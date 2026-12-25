@@ -109,7 +109,7 @@ func TestW1FalseBroadVerdictCannotSurviveWarmReuse(t *testing.T) {
 		Inputs [][2]string `json:"inputs"`
 		Extra  Extra       `json:"extra"`
 	}{5, "test", ws.ID, broadTest, sortedPairs(cold.Inputs), oldExtra})
-	cachePut(old, "test", ws.ID, sha, "legacy-scope-fixture", 1, broadTest, cold.Inputs, oldExtra)
+	cachePut(old, "test", ws.ID, sha, "legacy-scope-fixture", 1, "")
 	if !cacheGet(old) {
 		t.Fatal("legacy witness was not seeded")
 	}

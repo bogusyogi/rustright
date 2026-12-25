@@ -479,11 +479,17 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		next func() (M, bool)
 		done M
 	}
+	dirtyAnchor := ""
+	if r.sha == r.tree && slices.ContainsFunc(selected, func(ws *Workspace) bool { return len(ws.Tests) > 0 }) {
+		if rows := checkoutLog(r.repo, "-1"); len(rows) == 1 {
+			dirtyAnchor = sha256Hex([]byte(rows[0]))
+		}
+	}
 	parts, jobs, list := make([]part, len(selected)), make([]M, len(selected)), readOnce(r.repo, r.sha)
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": strings.Join(r.named, " "), "history": r.cfg.history}
+			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": strings.Join(r.named, " "), "history": r.cfg.history, "dirty_anchor": dirtyAnchor}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
