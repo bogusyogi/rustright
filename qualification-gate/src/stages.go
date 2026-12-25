@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -503,7 +504,34 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
 	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
 	after, first, linted := "", "", []string(nil)
-	for _, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
+	finish := func(part *part) {
+		for ok := true; part.done == nil && ok; {
+			part.done, ok = part.next()
+		}
+	}
+	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
+	// so, parts with only tests left run side by side, the first of them beside the compiles of the other parts' tests: a test of 20 s stood
+	// after them all (RightKit, 25 December 2026). One that builds here (node, go, a package) runs alone, after every one of these.
+	ran, tests, budget := make([]chan struct{}, len(selected)), make(chan int, len(selected)), budgetNow()
+	var testers sync.WaitGroup
+	tester := func() {
+		testers.Go(func() {
+			for i := range tests {
+				finish(&parts[i])
+				close(ran[i])
+			}
+		})
+	}
+	noMore := sync.OnceFunc(func() { close(tests) })
+	defer testers.Wait() // before the parts are stopped
+	defer noMore()
+	if r.cfg.Parallel && to == "build" {
+		noCargoDir() // made once first: a test could run a half-written stand-in
+		if budget > 1 {
+			tester()
+		}
+	}
+	for turn, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		broken := ""
 		for i, ws := range selected {
 			part := &parts[i]
@@ -529,6 +557,10 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if !linting && !onGitHub() && len(linted) == 0 && ok {
 				first = broken
 			}
+			if turn == 2 && part.done == nil && r.cfg.Parallel && to == "build" {
+				ran[i] = make(chan struct{})
+				tests <- i
+			}
 		}
 		if linting && !onGitHub() {
 			after = broken
@@ -542,39 +574,16 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			"went on after "+first+" failed: no other build waited for the compile lane, and these are the errors of every part"))
 	}
 	leaveLane()
-	finish := func(part *part) {
-		for ok := true; part.done == nil && ok; {
-			part.done, ok = part.next()
-		}
-	}
-	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
-	// so, neighbours with only tests left run side by side. One that builds here (node, go, a package) runs alone, after those before it.
-	ran := make([]chan struct{}, len(selected))
-	beside := func(i int) bool {
-		return r.cfg.Parallel && to == "build" && selected[i].Kind != "node" && selected[i].Kind != "go" && parts[i].done == nil
+	noMore()
+	for range min(either(budget > 1, budget-1, 1), len(tests)) {
+		tester()
 	}
 	for i, ws := range selected {
-		if ran[i] == nil && beside(i) {
-			noCargoDir() // made once first: a test could run a half-written stand-in
-			queue := make(chan int, len(selected))
-			for j := i; j < len(selected) && beside(j); j++ {
-				parts[j].job["after"], parts[j].job["deadline"], ran[j] = after, deadline, make(chan struct{})
-				queue <- j
-			}
-			close(queue)
-			for range min(budgetNow(), len(queue)) {
-				go func() {
-					for j := range queue {
-						finish(&parts[j])
-						close(ran[j])
-					}
-				}()
-			}
-		}
 		part := &parts[i]
 		if ran[i] != nil {
 			<-ran[i] // answered for and printed in the order they were named
 		} else {
+			testers.Wait()
 			part.job["after"], part.job["deadline"] = after, deadline
 			finish(part)
 		}

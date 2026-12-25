@@ -23,6 +23,21 @@ func TestMembersAreReadFromTheCommitsManifests(t *testing.T) {
 	if got := packageMembers(r.dir, sha, &Workspace{Dir: "crates"}); len(got) != 2 || got["lib_a"] != "crates/lib" {
 		t.Fatalf("members below crates: %v", got)
 	}
+	// A build asks before each of its steps, so the manifests of one set of files are read once; other files are read anew.
+	r.write("tools/Cargo.toml", "[package]\nname = \"renamed\"\nversion = \"0.1.0\"\n")
+	next := r.commit()
+	if err := os.Rename(filepath.Join(r.dir, ".git", "objects"), filepath.Join(r.dir, ".git", "away")); err != nil {
+		t.Fatal(err)
+	}
+	if got := packageMembers(r.dir, sha, &Workspace{Dir: "."}); got["tools"] != "tools" {
+		t.Errorf("the manifests were read a second time: %v", got)
+	}
+	if err := os.Rename(filepath.Join(r.dir, ".git", "away"), filepath.Join(r.dir, ".git", "objects")); err != nil {
+		t.Fatal(err)
+	}
+	if got := packageMembers(r.dir, next, &Workspace{Dir: "."}); got["renamed"] != "tools" || got["tools"] != "" {
+		t.Errorf("other files were answered from the first: %v", got)
+	}
 }
 
 // A package moved to another checkout has its units taken out once; another package's, and the same checkout again, are left.

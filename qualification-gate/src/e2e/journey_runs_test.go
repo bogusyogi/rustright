@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -262,6 +263,35 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 			if a, b := strings.Index(said, "workspace a: pass"), strings.Index(said, "workspace b: pass"); a < 0 || b < a {
 				t.Errorf("the answers are not in the order named:\n%s", said)
 			}
+		}
+	})
+
+	j.step("a part's tests run while the tests of the parts after it are compiled, and one that builds alone waits for them", func(t *testing.T) {
+		j.clear()
+		standardStub(j.write)
+		compile := func(id string, slow ...string) string { // the gate reads the words "cargo test" in a step that compiles tests
+			steps := append(append([]string{j.note(id + "-start")}, slow...), j.note(id+"-end"), stepCmd("pass", "cargo test --release"))
+			return strings.Join(steps, " && ")
+		}
+		part := func(id, kind string, build []string, test string) map[string]any {
+			return map[string]any{"id": id, "dir": ".", "kind": kind, "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")}, "build": build, "tests": []string{test}}
+		}
+		j.write("src.txt", "early")
+		j.plan(planOf(nil,
+			part("a", "cargo", []string{compile("a-compile")}, j.note("a-test")),
+			part("b", "cargo", []string{compile("b-compile", stepCmd("sleep", "4"))}, j.note("b-test-start")+" && "+stepCmd("sleep", "2")+" && "+j.note("b-test-end")),
+			part("c", "node", []string{j.note("c-build")}, j.note("c-test"))))
+		j.write(".gate.toml", "parallel_tests = true\n"+readText(t, filepath.Join(j.repo, ".gate.toml")))
+		j.commit("tests beside compiles")
+		_ = os.WriteFile(j.ledger, nil, 0o644)
+		j.say(0, "build", "--workspace", "a", "--workspace", "b", "--workspace", "c")
+		ran := strings.Split(j.noted(), ",")
+		in := func(a, b string) bool { x, y := slices.Index(ran, a), slices.Index(ran, b); return x >= 0 && x < y }
+		if runtime.NumCPU() >= 3 && !in("a-test", "b-compile-end") { // below three cores the gate has one job
+			t.Errorf("the tests of a waited for the compile of b's: %v", ran)
+		}
+		if !in("a-compile-end", "a-test") || !in("b-compile-end", "b-test-start") || !in("b-test-end", "c-build") {
+			t.Errorf("a part was tested before it was compiled, or a build that runs alone did not: %v", ran)
 		}
 	})
 

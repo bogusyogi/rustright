@@ -14,21 +14,32 @@ import (
 
 func membersFile() string { return sharedPath("members.json") }
 
-// packageMembers is the package name of each Cargo.toml the commit has inside the workspace's folder, with the folder it is in, relative to the repository. A name two
+// packageMembers is the package name of each Cargo.toml the commit has inside the workspace's folder, with the folder it is in, relative to the repository; not to be changed. A name two
 // manifests give is left out: Cargo refuses it in one workspace, and a fixture's copy of a crate would otherwise move the real one back and forth.
 func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 	found, twice := map[string]string{}, map[string]bool{}
-	files, _, err := commitFiles(repo, sha)
+	dir, key := cleanOrDot(ws.Dir), ""
+	if tree, err := treeOf(repo, sha); err == nil { // the same files give the same names: a build asked before every step, 2 s each in RightKit
+		key = strings.Join([]string{"members", repo, tree, dir}, "\x00")
+	}
+	if known, ok := fixedAnswers.Load(key); ok {
+		return known.(map[string]string)
+	}
+	files, blobs, err := commitFiles(repo, sha)
 	if err != nil {
 		return found
 	}
-	dir := cleanOrDot(ws.Dir)
+	reader := &blobReader{repo: repo, blobs: blobs}
+	defer reader.close()
 	for rel := range files {
 		at := path.Dir(rel)
 		if path.Base(rel) != "Cargo.toml" || dir != "." && at != dir && !strings.HasPrefix(at, dir+"/") {
 			continue
 		}
-		text, _ := readCommitFile(repo, sha, rel)
+		text := reader.read(rel)
+		if reader.err != nil {
+			text, _ = readCommitFile(repo, sha, rel)
+		}
 		doc, err := discover.ParseTOML(text)
 		if err != nil {
 			continue
@@ -43,6 +54,9 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 		if twice[name] {
 			delete(found, name)
 		}
+	}
+	if key != "" && reader.err == nil {
+		fixedAnswers.Store(key, found)
 	}
 	return found
 }
