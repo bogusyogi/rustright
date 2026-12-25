@@ -312,6 +312,33 @@ func TestALogThatGrowsIsReadAgainUntilItsStepEnds(t *testing.T) {
 	want(t, db, "pass|1", `select outcome || '|' || (select count(*) from attempt) from attempt`)
 }
 
+// The next sync may come days after one that saw a job half done.
+func TestAJobSeenHalfDoneIsReadToItsEndDaysLater(t *testing.T) {
+	g := newGate(t)
+	db := g.ledger()
+	job := g.job("run-a", "build:1", "$ cargo build -p shop -vv\n   Comp")
+	g.sync(db)
+	w, err := openToWrite(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := time.Now().Add(-90 * time.Hour)
+	if _, err := w.Exec(`update origin set last_sync = ?`, back.UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	g.put("jobs/"+job+"/01-build-1.log", built)
+	g.put("jobs/"+job+"/02-test-1.log", broken)
+	for _, name := range []string{"01-build-1.log", "02-test-1.log"} {
+		if err := os.Chtimes(filepath.Join(g.home, "jobs", job, name), back, back.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.sync(db)
+	want(t, db, "2|2", `select count(*) || '|' || (select count(*) from unit) from attempt`)
+	want(t, db, "0", `select count(*) from log_ref where open = 1`)
+}
+
 func TestAFolderThatGainsAFileIsReadAgain(t *testing.T) {
 	g, good, _ := example(t)
 	db := g.ledger()

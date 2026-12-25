@@ -20,8 +20,8 @@ import (
 	"time"
 )
 
-// A job whose steps have no verdict is looked at again for this long: until then its receipts may still come.
-const openFor = 48 * time.Hour
+// Gate gives a request an hour of work, and more for what it waited. A log that nothing was written to for logOver has ended, and so has a job as old as jobOver.
+const logOver, jobOver = 6 * time.Hour, 48 * time.Hour
 
 const jobsAtOnce = 200 // jobs read into one transaction
 
@@ -37,6 +37,7 @@ type syncer struct {
 	h       *home
 	origin  int64
 	own     bool
+	before  time.Time // the last sync of this home
 	cursors map[string]cursor
 	sizes   map[string]readSize
 	now     time.Time
@@ -93,6 +94,11 @@ func (s *syncer) home() (err error) {
 		return err
 	}
 	at := s.now.UTC().Format(time.RFC3339)
+	var before string
+	if err = s.tx.QueryRow(`select coalesce(max(last_sync), '') from origin where name = ?`, s.h.origin).Scan(&before); err != nil {
+		return err
+	}
+	s.before, _ = time.Parse(time.RFC3339, before)
 	if err = s.tx.QueryRow(`insert into origin (name, home, first_sync, last_sync) values (?, ?, ?, ?) on conflict (name) do update set last_sync = excluded.last_sync returning id`,
 		s.h.origin, redact(s.h.path), at, at).Scan(&s.origin); err != nil {
 		return err
@@ -430,6 +436,7 @@ type readLog struct {
 	at      time.Time
 	step    step
 	sha     string
+	same    bool // it is as it was read before
 	trouble error
 }
 
@@ -451,7 +458,10 @@ type readJob struct {
 
 func (s *syncer) readJobs() error {
 	s.nothing("jobs")
-	old := fmt.Sprintf("%020d", s.now.Add(-openFor).UnixNano()) // a job's name begins with its time, and one this old has long ended
+	old := "" // a job's name begins with its time: one that was over when it was read has nothing new
+	if !s.before.IsZero() {
+		old = fmt.Sprintf("%020d", s.before.Add(-jobOver).UnixNano())
+	}
 	names, at, err := s.changed("jobs", func(e os.DirEntry) bool {
 		_, known := s.cursors["jobs/"+e.Name()]
 		return e.IsDir() && !(known && e.Name() < old)
@@ -463,7 +473,7 @@ func (s *syncer) readJobs() error {
 	for _, name := range names {
 		seen[name] = true
 	}
-	open, err := s.tx.Query(`select job, log, size, ended from attempt a join log_ref l on l.origin = a.origin and l.path = a.log where a.origin = ? and outcome = 'unknown' and asked > ?`, s.origin, seconds(s.now.Add(-openFor)))
+	open, err := s.tx.Query(`select job, log, size, ended from log_ref l indexed by log_open join attempt a on a.origin = l.origin and a.log = l.path where l.origin = ? and l.open = 1`, s.origin)
 	if err != nil {
 		return err
 	}
@@ -521,6 +531,8 @@ func (s *syncer) readJob(name string, at cursor) readJob {
 		path := "jobs/" + name + "/" + e.Name()
 		l := readLog{name: e.Name(), at: info.ModTime()}
 		if was, known := s.sizes[path]; known && was == (readSize{info.Size(), seconds(l.at)}) {
+			l.same = true
+			j.logs = append(j.logs, l)
 			continue
 		}
 		if l.raw, l.trouble = s.h.read(path); l.trouble == nil {
@@ -568,10 +580,17 @@ func (s *syncer) storeJob(j *readJob) error {
 }
 
 func (s *syncer) storeLog(j *readJob, l *readLog, path string, run any, asked float64) error {
+	open := s.now.Sub(l.at) < logOver
+	if l.same {
+		if open {
+			return nil
+		}
+		return s.do(`update log_ref set open = 0 where origin = ? and path = ?`, s.origin, path)
+	}
 	var was string
 	err := s.tx.QueryRow(`select sha from log_ref where origin = ? and path = ?`, s.origin, path).Scan(&was)
-	if err == nil && was == l.sha {
-		return nil
+	if err == nil && was == l.sha { // only its time is another
+		return errors.Join(s.do(`update attempt set ended = ? where origin = ? and log = ?`, seconds(l.at), s.origin, path), s.do(`update log_ref set open = ? where origin = ? and path = ?`, open, s.origin, path))
 	}
 	known := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -624,8 +643,8 @@ func (s *syncer) storeLog(j *readJob, l *readLog, path string, run any, asked fl
 	}
 	s.attempts++
 	s.logBytes += int64(len(l.raw))
-	return s.do(`insert into log_ref values (?, ?, ?, ?, ?, ?) on conflict (origin, path) do update set size = excluded.size, sha = excluded.sha, complete = excluded.complete, parser = excluded.parser`,
-		s.origin, path, len(l.raw), l.sha, len(l.raw) == 0 || l.raw[len(l.raw)-1] == '\n', parserVersion)
+	return s.do(`insert into log_ref values (?, ?, ?, ?, ?, ?, ?) on conflict (origin, path) do update set size = excluded.size, sha = excluded.sha, complete = excluded.complete, parser = excluded.parser, open = excluded.open`,
+		s.origin, path, len(l.raw), l.sha, len(l.raw) == 0 || l.raw[len(l.raw)-1] == '\n', parserVersion, open)
 }
 
 // verdict gives an attempt the end that a receipt of Gate names. One that ended otherwise stands, and the receipt is set aside.
@@ -646,6 +665,11 @@ func (s *syncer) verdict(path string, raw []byte, job, step, crate, commit, tree
 	}
 	if was != "unknown" && was != outcome {
 		return s.aside(path, "attempt "+job+"/"+step+" ended as "+was+", and this says "+outcome, raw)
+	}
+	if was == "unknown" {
+		if err := s.do(`update log_ref set open = 0 where origin = ?1 and path = (select log from attempt where id = ?2)`, s.origin, id); err != nil {
+			return err
+		}
 	}
 	return s.do(`update attempt set crate = coalesce(?1, crate), commit_sha = coalesce(commit_sha, ?2), tree = coalesce(tree, ?3), seconds = coalesce(seconds, ?4), outcome = ?5, outcome_from = coalesce(outcome_from, ?6),
 		signature = iif(?5 = 'pass', null, signature), signature_text = iif(?5 = 'pass', null, signature_text), excerpt = iif(?5 = 'pass', null, excerpt) where id = ?7`,

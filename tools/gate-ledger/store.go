@@ -45,7 +45,9 @@ create table fresh_set (sha text primary key, packages text not null) without ro
 create table preflight (id integer primary key, origin integer not null references origin, repo_key text not null, tree text not null, commit_sha text, check_id text not null,
   outcome text not null, cached integer not null, seconds real, seen_sha text not null, unique (origin, repo_key, tree, check_id, seen_sha));
 create table log_ref (origin integer not null references origin, path text not null, size integer not null, sha text not null, complete integer not null,
-  parser integer not null, primary key (origin, path)) without rowid;
+  parser integer not null, open integer not null, primary key (origin, path)) without rowid;
+create index log_open on log_ref (origin) where open = 1;
+create index attempt_log on attempt (origin, log);
 create table cursor (origin integer not null references origin, path text not null, generation integer not null, at integer not null, size integer not null, head text not null,
   parser integer not null, primary key (origin, path)) without rowid;
 create table quarantine (id integer primary key, origin integer not null references origin, path text not null, why text not null, sha text not null, seen text not null,
