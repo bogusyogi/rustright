@@ -231,18 +231,13 @@ func executableOutput(rel string) string {
 
 // thisSystem is false for an item that names its systems ("windows", "macos", "linux") and not this one: it is then left out of the list.
 func thisSystem(systems []string, where string, problems *[]string) bool {
-	here, mine := strings.Replace(runtime.GOOS, "darwin", "macos", 1), systems == nil
-	for _, name := range systems {
-		mine = mine || name == here
-		if name != "windows" && name != "macos" && name != "linux" {
-			*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
-			return false
-		}
-	}
-	if systems != nil && len(systems) == 0 {
+	if systems != nil && (len(systems) == 0 || slices.ContainsFunc(systems, func(name string) bool {
+		return name != "windows" && name != "macos" && name != "linux"
+	})) {
 		*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
+		return false
 	}
-	return mine
+	return systems == nil || slices.Contains(systems, strings.Replace(runtime.GOOS, "darwin", "macos", 1))
 }
 
 func listOf(raw any) []any {
@@ -546,8 +541,10 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	}
 	value := didNotRun
 	cmd.Dir, cmd.Env = where, env
-	if code, out, ok := capture(cmd, goAnswerS*time.Second); ok {
-		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+	if left := min(goAnswerS, either(c.deadline <= 0, goAnswerS, c.deadline-now())); left > 0 {
+		if code, out, ok := capture(cmd, time.Duration(left*float64(time.Second))); ok {
+			value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+		}
 	}
 	// An in-place replacement can report exactly the same rustc version.
 	if cmd.Args[0] == "rustc" && strings.HasPrefix(value, "0:") {
@@ -630,17 +627,19 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 	}
 	for i := range c.Workspaces { // a Go workspace's pass holds for the go it ran with, never another
 		if ws := &c.Workspaces[i]; tools && kind != "node" && ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
-			if _, why := fetchGoBin(ws.Toolchain, stepEnv(c.Env), max(c.deadline, now()+15)); why != "" && !c.probeOnly {
+			bin, why := fetchGoBin(ws.Toolchain, stepEnv(c.Env), either(c.deadline <= 0, now()+15, c.deadline))
+			if why != "" && !c.probeOnly {
 				if c.ctxErr == nil {
 					c.ctxErr = map[string]error{}
 				}
 				c.ctxErr[key] = errors.New(why)
 			}
-			ctx.Go = c.goIdentity(ws.Toolchain, where, env)
+			ctx.Go = c.goIdentity(bin, ws.Toolchain, where, env)
 		}
 	}
 	if tools && kind == "go" && ctx.Go == nil {
-		ctx.Go = c.goIdentity("", where, env)
+		bin, _ := fetchGoBin("", stepEnv(c.Env), either(c.deadline <= 0, now()+15, c.deadline))
+		ctx.Go = c.goIdentity(bin, "", where, env)
 	}
 	for _, name := range c.Env {
 		if value, set := os.LookupEnv(name); set {
@@ -658,11 +657,8 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 
 // goIdentity is the go a step runs (its pin, what it says it is, where it lives and `go version`): what a pass that
 // ran Go holds for. The caller holds ctxMu.
-func (c *Config) goIdentity(pin, where string, env []string) []string {
-	bin := "go"
-	if goBin, why := fetchGoBin(pin, stepEnv(c.Env), max(c.deadline, now()+15)); why == "" && goBin != "" {
-		bin = goBin
-	}
+func (c *Config) goIdentity(bin, pin, where string, env []string) []string {
+	bin = either(bin == "", "go", bin)
 	local := append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")
 	return []string{pin, c.fingerprint(exec.Command(bin, "env", "GOVERSION", "GOROOT"), where, local),
 		c.fingerprint(exec.Command(bin, "version"), where, local)}

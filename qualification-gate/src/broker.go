@@ -188,13 +188,11 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 var ownLane *OsLock
 
 func leaveLane() {
-	if ownLane != nil {
-		ownLane.release()
-		ownLane = nil
-	}
-	if testTurn != nil {
-		testTurn.release()
-		testTurn = nil
+	for _, slot := range []**OsLock{&ownLane, &testTurn} {
+		if lock := *slot; lock != nil {
+			lock.release()
+			*slot = nil
+		}
 	}
 }
 
@@ -461,11 +459,7 @@ func execute(job M, jobDir string, pause func()) M {
 		}
 		return nil
 	}
-	anyRun := false
-	for _, step := range steps {
-		anyRun = anyRun || step.Run
-	}
-	if anyRun {
+	if slices.ContainsFunc(steps, func(step planStep) bool { return step.Run }) {
 		if held == nil {
 			holdFolder("build", repo, sha)
 		}
@@ -503,11 +497,7 @@ func execute(job M, jobDir string, pause func()) M {
 	var other M
 	linted := false
 	compile := func(built []planStep, last bool) {
-		compiles := false
-		for _, step := range built {
-			compiles = compiles || step.Run
-		}
-		if !compiles || failed || !rust {
+		if failed || !rust || !slices.ContainsFunc(built, func(step planStep) bool { return step.Run }) {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 			return
 		}
@@ -567,14 +557,28 @@ func execute(job M, jobDir string, pause func()) M {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
 	rewrittenOutputs(target, built, report)
+	if len(tests) > 0 && !failed {
+		proof := testBuildProof(steps)
+		for i := range tests {
+			if step := &tests[i]; step.Extra.BuildProof != proof {
+				step.Extra.BuildProof, step.Run, step.Hit = proof, true, false
+				step.Key = cacheKey(step.Class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
+			}
+		}
+	}
 	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
 	// changed setting had 30 of 52 app test steps rebuild crates beside another build's compile (ViewRight, HeardRight, 22 December 2026).
-	testEnv := env
+	testEnv, retained := env, map[string]bool{}
 	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
+		for _, step := range testing {
+			if _, c, keep := noRunCommand(step.Cmd); keep {
+				retained[c.key()], retained[c.docKey()] = true, true
+			}
+		}
 		self, _ := os.Executable()
 		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "RUSTDOC", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
-	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
+	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target, retained)...)
 	for _, entry := range report {
 		failed = failed || stopped(entry)
 	}
@@ -732,7 +736,7 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 func stopped(entry M) bool { return entry["status"] == "fail" || entry["reason"] == "over-deadline" }
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
-	ws *Workspace, sha, target string) []M {
+	ws *Workspace, sha, target string, retained ...map[string]bool) []M {
 	report, repo := []M{}, str(job, "repo")
 	tree, _ := treeOf(repo, sha)
 	for n, step := range steps {
@@ -785,7 +789,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var seconds float64
 			var timedOut, handled bool
 			if cargo && step.Class == "test" {
-				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
+				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), retained...)
 			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
 				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
 			}

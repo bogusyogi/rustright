@@ -428,7 +428,7 @@ func standardApp(b *envBox, reads ...string) {
 	}
 	flags := "--workspace --locked --offline --release"
 	b.writeConfig(planOf(nil, map[string]any{"id": "app", "dir": ".", "reads": reads,
-		"b":     []string{"cargo clippy " + flags + " --all-targets -- -D warnings", "cargo test " + flags + " --no-run"},
+		"b":     []string{"cargo clippy " + flags + " --all-targets -- -D warnings", "cargo test " + flags + " --no-run --bins --tests"},
 		"build": []string{"cargo build " + flags},
 		"tests": []string{"cargo test " + flags + " --no-fail-fast --bins --tests"}}))
 	b.write("Cargo.toml", crate("std_app")+release)

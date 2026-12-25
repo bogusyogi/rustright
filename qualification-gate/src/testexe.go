@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -141,10 +142,10 @@ func (c cargoTest) prefix() string {
 
 func (c cargoTest) key() string { return c.prefix() + strings.Join(c.scope(), " ") }
 
-// An empty producer selects Cargo's default targets; a finite set cannot prove default coverage.
+// Defaults cannot prove complete explicit library or binary coverage; finite subsets cannot prove defaults.
 func coversTestScope(built, want []string) bool {
 	if len(built) == 0 {
-		built = []string{"lib/", "bin/", "test/"}
+		built = []string{"test/"}
 	}
 	return slices.Contains(built, "all/") || len(want) != 0 && !slices.ContainsFunc(want, func(target string) bool {
 		kind, _, _ := strings.Cut(target, "/")
@@ -297,13 +298,15 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	return ""
 }
 
-func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64) (code int, seconds float64, timedOut, handled bool) {
+func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64, retained ...map[string]bool) (code int, seconds float64, timedOut, handled bool) {
 	c, ok := parseCargoTest(cmd)
 	if !ok || c.noRun && !c.doc {
 		return 0, 0, false, false
 	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
+	// The broker supplies only this plan's admitted Stage 2 producers.
+	maps.DeleteFunc(all, func(k string, _ testSet) bool { return len(retained) != 0 && !retained[0][k] })
 	if c.doc {
 		proved := all[c.docKey()].Lib && !c.noRun && !c.hasFormat && len(c.kinds)+len(c.filters)+len(c.tail) == 0
 		appendLine(logPath, "$ "+cmd+"\ngate: "+either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command"))

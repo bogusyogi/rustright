@@ -95,7 +95,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	verdictTree := sync.OnceValue(func() string { tree, _ := treeOf(repo, sha); return tree })
 	for _, class := range classes {
 		if class == "test" {
-			extra.Builds = digestOf(builds)
+			extra.Builds, extra.BuildProof = digestOf(builds), testBuildProof(steps)
 		}
 		if class != "test" && stageIndex(class) > last {
 			continue
@@ -134,12 +134,23 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	return steps, nil
 }
 
+// testBuildProof keys a test verdict on the sealed bytes its declared producers actually made.
+func testBuildProof(steps []planStep) string {
+	var sums [][2]string
+	for _, s := range steps {
+		if (s.Class == "b" || s.Class == "build") && len(s.Outputs) > 0 {
+			sums = append(sums, [2]string{s.Key, fileDigest(sumsFile(s.Key))})
+		}
+	}
+	return either(len(sums) == 0, "", digestOf(sums))
+}
+
 // keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass
 // (clippy as the compiler) when the workspace asks for it. The build of a library's own tests runs its doctests with --locked since 0.6.37: a pass from before is none of that.
 func keyedCmd(cmd string, onePass bool) string {
 	c, cargo := parseCargoTest(cmd)
 	keeps := cargo && c.noRun && !c.doc && !c.hasFormat
-	return cmd + either(cargo && (c.doc || !c.noRun || keeps), "\x00retained-test-scope", "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
+	return cmd + either(cargo && (c.doc || !c.noRun || keeps), either(c.noRun, "\x00retained-test-scope", "\x00current-retained-test-scope"), "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
 }
 
 // outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's.

@@ -672,54 +672,41 @@ func cmdVersion(rest []string) int {
 
 var verbs = []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 
+// The standard commands share one lookup; routes below add lifecycle recording only to staged commands.
+var directCommands = map[string]func([]string) int{
+	"wait": cmdWait, "status": cmdStatus, "cancel": cmdCancel,
+	"stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
+	"doctor": cmdDoctor, "standin": cmdStandin, "version": cmdVersion,
+}
+
 func cliMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Println(usage)
 		return exitUsage
 	}
-	rest := args[1:]
-	if args[0] != "_detached" && (slices.Contains(rest, "--help") || slices.Contains(rest, "-h")) && slices.Contains(verbs, args[0]) {
+	verb, rest := args[0], args[1:]
+	if (slices.Contains(rest, "--help") || slices.Contains(rest, "-h")) && slices.Contains(verbs, verb) {
 		fmt.Println(usage) // a verb's help is the usage; it never starts a stage
 		return exitOK
 	}
-	switch args[0] {
-	case "preflight":
-		return ended(cmdPreflight(rest))
-	case "build":
-		return ended(cmdBuild(rest))
-	case "ci":
-		return ended(cmdCI(rest))
-	case "remote":
-		return ended(cmdRemote(rest))
-	case "wait":
-		return cmdWait(rest)
-	case "status":
-		return cmdStatus(rest)
-	case "cancel":
-		return cmdCancel(rest)
-	case "stored":
-		return cmdStored(rest)
-	case "fetch":
-		return cmdFetch(rest)
-	case "lock":
-		return cmdLock(rest)
-	case "standard":
-		return cmdStandard(rest)
-	case "doctor":
-		return cmdDoctor(rest)
-	case "standin":
-		return cmdStandin(rest)
+	if run := routes[verb]; run != nil {
+		return ended(run(rest))
+	}
+	if run := directCommands[verb]; run != nil {
+		return run(rest)
+	}
+	switch verb {
 	case "_detached":
 		if len(rest) != 1 {
 			return exitUsage
 		}
 		return runDetached(rest[0])
-	case "version", "--version", "-V":
+	case "--version", "-V":
 		return cmdVersion(rest)
 	case "help", "--help", "-h":
 		fmt.Println(usage)
 		return exitOK
 	}
-	eprint(fmt.Sprintf("gate: unknown command %q\n\n%s", args[0], usage))
+	eprint(fmt.Sprintf("gate: unknown command %q\n\n%s", verb, usage))
 	return exitUsage
 }

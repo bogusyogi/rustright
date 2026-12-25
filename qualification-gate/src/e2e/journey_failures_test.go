@@ -47,29 +47,62 @@ func gateTestNames(t *testing.T) map[string]bool {
 	have := map[string]bool{}
 	fset := token.NewFileSet()
 	for _, dir := range []string{".", "..", filepath.Join("..", "internal", "discover")} {
-		files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
+		var sources []*ast.File
+		packageNames := map[string]map[string]bool{}
 		for _, name := range files {
 			if !cataloguePlatformFile(t, name) {
 				continue
 			}
-			file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+			file, err := parser.ParseFile(fset, name, nil, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
+			if strings.HasSuffix(name, "_test.go") {
+				sources = append(sources, file)
+			}
+			if packageNames[file.Name.Name] == nil {
+				packageNames[file.Name.Name] = map[string]bool{}
+			}
+			for _, word := range []string{"true", "false"} {
+				if file.Scope.Lookup(word) != nil {
+					packageNames[file.Name.Name][word] = true
+				}
+			}
+		}
+		for _, file := range sources {
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || !catalogueUnitTest(file, fn) {
 					continue
 				}
 				have[fn.Name.Name] = true
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
+				var visit func(ast.Node) bool
+				visit = func(n ast.Node) bool {
 					// Only registrations in the test body count. A nested function
 					// could be a callback or an unused helper, so we do not index it.
 					if _, ok := n.(*ast.FuncLit); ok {
 						return false
+					}
+					if branch, ok := n.(*ast.IfStmt); ok {
+						// Only prune an unshadowed, predeclared literal. Arbitrary
+						// conditions and runtime reachability are outside this guard.
+						if cond, ok := ast.Unparen(branch.Cond).(*ast.Ident); ok && cond.Obj == nil && !packageNames[file.Name.Name][cond.Name] {
+							if cond.Name == "true" || cond.Name == "false" {
+								if branch.Init != nil {
+									ast.Inspect(branch.Init, visit)
+								}
+								if cond.Name == "true" {
+									ast.Inspect(branch.Body, visit)
+								} else if branch.Else != nil {
+									ast.Inspect(branch.Else, visit)
+								}
+								return false
+							}
+						}
 					}
 					call, ok := n.(*ast.CallExpr)
 					if !ok || len(call.Args) == 0 {
@@ -91,7 +124,8 @@ func gateTestNames(t *testing.T) map[string]bool {
 						have[fn.Name.Name+" > "+step] = true
 					}
 					return true
-				})
+				}
+				ast.Inspect(fn.Body, visit)
 			}
 		}
 	}

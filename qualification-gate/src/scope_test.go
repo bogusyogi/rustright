@@ -286,6 +286,12 @@ func TestScopeCommands(t *testing.T) {
 	text := readText("cli.go")
 	body := text[strings.Index(text, "func cliMain("):]
 	var got []string
+	for verb := range routes {
+		got = append(got, verb)
+	}
+	for verb := range directCommands {
+		got = append(got, verb)
+	}
 	for _, m := range regexp.MustCompile(`case ((?:"[^"]+"(?:, )?)+):`).FindAllStringSubmatch(body, -1) {
 		got = append(got, strings.Trim(strings.Split(m[1], ", ")[0], `"`))
 	}

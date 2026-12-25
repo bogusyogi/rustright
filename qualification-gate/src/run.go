@@ -64,10 +64,8 @@ func stepEnv(declared []string) Env {
 	if !keep["RUSTUP_AUTO_INSTALL"] {
 		env["RUSTUP_AUTO_INSTALL"] = "0"
 	}
-	for name, value := range env { // an earlier gate's shims (<home>/bin/native) refuse compiles: no step finds them
-		if strings.EqualFold(name, "PATH") {
-			env[name] = strings.Join(slices.DeleteFunc(filepath.SplitList(value), func(dir string) bool { return strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") }), string(os.PathListSeparator))
-		}
+	if value, ok := env["PATH"]; ok { // an earlier gate's shims (<home>/bin/native) refuse compiles: no step finds them
+		env["PATH"] = strings.Join(slices.DeleteFunc(filepath.SplitList(value), func(dir string) bool { return strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") }), string(os.PathListSeparator))
 	}
 	return env
 }
@@ -106,15 +104,15 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	defer out.Close()
 	fmt.Fprintf(out, "$ %s\n", cmd)
+	if direct && len(args) == 0 {
+		if args = words(cmd); args == nil { // never a shell for a command that is to run without one
+			fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")
+			return 127, since(), false
+		}
+	}
 	c := shellCommand(cmd)
 	if len(args) > 0 {
 		c = exec.Command(args[0], args[1:]...)
-		quiet(c)
-	} else if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one
-		fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")
-		return 127, since(), false
-	} else if direct {
-		c = exec.Command(w[0], w[1:]...)
 		quiet(c)
 	}
 	c.Dir = cwd
