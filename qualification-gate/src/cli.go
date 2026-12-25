@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -624,27 +625,14 @@ func cmdVersion(rest []string) int {
 		return exitUsage
 	}
 	if a.flag["install-bin"] {
-		exe, err := os.Executable()
-		if err == nil {
-			var raw []byte
-			if raw, err = os.ReadFile(exe); err == nil {
-				dst := a.one("to", defaultHostBin())
-				if err = os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
-					tmp := fmt.Sprintf("%s.tmp.%d", dst, os.Getpid())
-					if err = os.WriteFile(tmp, raw, 0o755); err == nil {
-						if runtime.GOOS == "windows" {
-							_ = os.Remove(dst + ".old")
-							_ = os.Rename(dst, dst+".old")
-						}
-						err = os.Rename(tmp, dst)
-						_ = os.Remove(tmp)
-					}
-				}
-			}
-		}
+		refused, err := installSelf(a.one("to", defaultHostBin()))
 		if err != nil {
 			eprint(fmt.Sprintf("gate: install-bin: %v", err))
 			return exitFailed
+		}
+		if refused != "" {
+			eprint("gate: install-bin refused: " + refused + "; install Gate from its published release")
+			return exitUsage
 		}
 	}
 	if a.flag["json"] {
@@ -653,6 +641,129 @@ func cmdVersion(rest []string) int {
 	}
 	fmt.Println("simple-gate", version, gateCommit())
 	return exitOK
+}
+
+// installSelf copies the running gate to dst. The copy is checked where it lands, before it replaces anything: a copy that is not a
+// signed release is removed, and what was refused is returned (P099, 26 December 2026). Refused is "" when the copy is installed.
+func installSelf(dst string) (refused string, err error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	tmp, err := stageBinary(exe, dst)
+	if err != nil {
+		return "", err
+	}
+	if why := releasedBuild(tmp); why != "" {
+		_ = os.Remove(tmp)
+		return exe + " is not a signed Gate release (" + why + ")", nil
+	}
+	if err := replaceBinary(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return "", nil
+}
+
+// stageBinary copies the bytes of src to a new temporary file in dst's folder, and returns its name.
+func stageBinary(src, dst string) (string, error) {
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return "", err
+	}
+	if err = os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".tmp.*")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(raw)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0o755)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// replaceBinary moves the staged file tmp over dst; on Windows the old file is moved aside first.
+func replaceBinary(tmp, dst string) error {
+	if runtime.GOOS == "windows" {
+		_ = os.Remove(dst + ".old")
+		_ = os.Rename(dst, dst+".old")
+	}
+	return os.Rename(tmp, dst)
+}
+
+const (
+	macTeamID = "6KLGD3LLKF" // the Apple team of our release signing
+	// windowsSigner is the Authenticode subject of our releases (rightkit packages/release/signing-identity.mjs).
+	windowsSigner = "CN=Damned Ventures LLC"
+)
+
+// releasedBuild says why exe is not a signed build of our releases, or returns "" when it is. A check that cannot run is a refusal.
+func releasedBuild(exe string) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return codesignProblem(exe)
+	case "windows":
+		return authenticodeProblem(exe)
+	}
+	// Linux has no signature here: the released installer checked the published checksum before it started this file.
+	return ""
+}
+
+// codesignArgs is the command that checks path against the release requirement. The "=" says that the requirement follows the -R;
+// without it codesign takes the text for a file's name and refuses every program.
+func codesignArgs(path string) []string {
+	// a Developer ID leaf (the release certificate), not any Apple-issued one that names our team
+	req := `anchor apple generic and certificate leaf[subject.OU] = "` + macTeamID + `" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+	return []string{"--verify", "--strict", "-R", "=" + req, path}
+}
+
+// codesignProblem is what codesign says against the release requirement, or "" when path satisfies it.
+func codesignProblem(path string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/bin/codesign", codesignArgs(path)...).CombinedOutput()
+	if err != nil {
+		return "codesign: " + either(ctx.Err() != nil, "ran out of time", strings.TrimSpace(string(out)))
+	}
+	return ""
+}
+
+// authenticodeProblem asks Windows PowerShell, by its full path and with no window, for the signature state and signer of exe.
+func authenticodeProblem(exe string) string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		return "SystemRoot is not set, so Windows PowerShell cannot be found"
+	}
+	ps := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	script := `$s = Get-AuthenticodeSignature -LiteralPath $env:GATE_CHECK; if ($s.Status -ne 'Valid' -or -not $s.SignerCertificate) { 'status ' + $s.Status; exit 3 }; ` +
+		`$n = 'CN=' + $s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false); ` +
+		`if ($n -cne '` + windowsSigner + `') { 'signer ' + $n; exit 3 }`
+	c := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", script)
+	c.Env = append(os.Environ(), "GATE_CHECK="+exe)
+	quiet(c)
+	out, err := c.CombinedOutput()
+	if ctx.Err() != nil {
+		return "the signature check ran out of time"
+	}
+	if err != nil {
+		if said := strings.TrimSpace(string(out)); said != "" {
+			return said
+		}
+		return err.Error()
+	}
+	return ""
 }
 
 var verbs = []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}

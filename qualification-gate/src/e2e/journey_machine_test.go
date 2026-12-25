@@ -43,6 +43,14 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.39 ") {
 			t.Errorf("gate version: %q", out)
 		}
+		if runtime.GOOS != "linux" {
+			// P099: a local build is not a release, so Gate refuses to install itself on macOS and Windows; the copy is
+			// proved by TestCopyBinaryReplacesTheInstalledBytes and the refusal by TestVersionJSONAndInstallBin.
+			if code, out, errOut := j.gate("version", "--install-bin", "--to", installed); code != 2 || exists(installed) || !strings.Contains(errOut, "published release") {
+				t.Errorf("an unsigned build installed or was not refused: %d %s%s", code, out, errOut)
+			}
+			return
+		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
 			t.Error("the installed bytes are not the program's")
 		}
@@ -94,6 +102,13 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 		}[runtime.GOOS]
 		version := j.say(0, "version")
 		_, doctor, _ := j.gate("doctor")
+		if runtime.GOOS != "linux" {
+			// P099: an unsigned local build installs nowhere on macOS and Windows.
+			if code, _, errOut := j.gate("version", "--install-bin"); code != 2 || exists(place) || !strings.Contains(errOut, "published release") {
+				t.Errorf("an unsigned build installed at %s or was not refused: %d %s", place, code, errOut)
+			}
+			return
+		}
 		if j.say(0, "version", "--install-bin"); !exists(place) {
 			t.Fatalf("not installed at %s", place)
 		}

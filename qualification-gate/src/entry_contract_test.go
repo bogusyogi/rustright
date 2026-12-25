@@ -115,13 +115,53 @@ func TestEveryVerbHelpDoesNotPanic(t *testing.T) {
 	}
 }
 
+// P099 (Legion, 26 December 2026): an unsigned test binary is refused on macOS and Windows; Linux has no signature, so it installs as before.
 func TestVersionJSONAndInstallBin(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "bin", "gate")
-	if code := cliMain([]string{"version", "--json", "--install-bin", "--to", dst}); code != exitOK {
-		t.Fatalf("gate version --json --install-bin: exit %d, want 0", code)
+	code := cliMain([]string{"version", "--json", "--install-bin", "--to", dst})
+	if runtime.GOOS == "linux" {
+		if code != exitOK {
+			t.Fatalf("gate version --json --install-bin: exit %d, want 0", code)
+		}
+		if st, err := os.Stat(dst); err != nil || st.Size() == 0 {
+			t.Fatalf("installed binary missing or empty at %s: %v", dst, err)
+		}
+		return
 	}
-	if st, err := os.Stat(dst); err != nil || st.Size() == 0 {
-		t.Fatalf("installed binary missing or empty at %s: %v", dst, err)
+	if code != exitUsage {
+		t.Fatalf("gate version --json --install-bin of an unsigned build: exit %d, want %d", code, exitUsage)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatalf("an unsigned build was installed at %s", dst)
+	}
+}
+
+// What TestJourneyOneMachineManyProfiles proved about a running program being replaced (its installs are Linux-only now):
+// stageBinary and replaceBinary replace the bytes of an existing file and leave no temporary file behind.
+func TestCopyBinaryReplacesTheInstalledBytes(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "candidate"), filepath.Join(dir, "installed", "gate")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("old program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("new program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := stageBinary(src, dst)
+	if err == nil {
+		err = replaceBinary(tmp, dst)
+	}
+	if err != nil {
+		t.Fatalf("stage and replace: %v", err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "new program" {
+		t.Fatalf("installed bytes are %q (%v), want the candidate's", got, err)
+	}
+	if left, _ := filepath.Glob(dst + ".tmp.*"); len(left) != 0 {
+		t.Fatalf("copyBinary left temporary files: %v", left)
 	}
 }
 
