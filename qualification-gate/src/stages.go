@@ -970,7 +970,7 @@ func runCI(a *parsed, route string) int {
 	if why := needsCommit(run.repo, run.sha, "CI"); why != "" {
 		return refused(a, refusal{why})
 	}
-	if why := ciStartable(run.repo, run.sha); why != "" {
+	if why := run.ciStartable(); why != "" {
 		return refused(a, refusal{why})
 	}
 	slug, why := remoteSource(run.repo, run.sha)
@@ -1022,11 +1022,6 @@ func runCI(a *parsed, route string) int {
 	return code
 }
 
-// ciExit is the exit code of a workflow's conclusion: a success is 0, a failure 1, and any other end 2.
-func ciExit(conclusion string) int {
-	return either(conclusion == "success", exitOK, either(conclusion == "failure", exitFailed, exitUsage))
-}
-
 // dispatchAndWatch starts and watches one workflow attempt and stores its final result by commit, not tree alone.
 func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	sent := M{}
@@ -1034,15 +1029,14 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
 		return exitUsage, sent
 	}
-	wf, ref, err := dispatchWorkflow(r.repo, r.sha)
-	if err != nil {
-		return stop("%v", err)
-	}
+	wf, ref := r.cfg.CI.Workflow, r.dispatchRef()         // Admission already checked the selected commit's config.
 	if _, why := remoteSource(r.repo, r.sha); why != "" { // visibility is read again, as late as it can be
 		return stop("%s", why)
 	}
 	id := newID()
-	answer, code, answered := ghDispatch(slug, wf, ref, id, r.sha, r.tree)
+	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
+		"-f", "inputs[request_id]="+id, "-f", "inputs[expected_sha]="+r.sha, "-f", "inputs[expected_tree]="+r.tree)
 	var started struct {
 		ID int64 `json:"workflow_run_id"`
 	}
@@ -1076,7 +1070,7 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
 				}
-				return ciExit(f[2]), ci
+				return either(f[2] == "success", exitOK, either(f[2] == "failure", exitFailed, exitUsage)), ci
 			}
 		} else if wait, is := limited(out, time.Now(), limits); is { // no fault of the run's, and it is never sent again
 			pause, limits = min(wait, time.Until(deadline)), limits+1

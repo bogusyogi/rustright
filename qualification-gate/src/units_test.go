@@ -335,6 +335,18 @@ func TestACommittedGateJSONIsRefused(t *testing.T) {
 	}
 }
 
+func dispatchWorkflow(repo, sha string) (string, string, error) {
+	cfg, _, err := resolveConfig(repo, sha)
+	if err != nil {
+		return "", "", err
+	}
+	run := &stageRun{repo: repo, sha: sha, cfg: cfg}
+	if cfg.CI == nil {
+		return "", "", fmt.Errorf("%s", run.ciStartable())
+	}
+	return cfg.CI.Workflow, run.dispatchRef(), nil
+}
+
 // The workflow `--to ci` starts is the one the commit's .gate.toml names, and only a plain file name is taken.
 func TestTheCIWorkflowIsNamedByTheCommitsStepList(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())

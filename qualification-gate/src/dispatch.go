@@ -62,20 +62,14 @@ func ghCall(limit time.Duration, args ...string) (string, int, bool) {
 	return strings.TrimSpace(out + either(ok && code == 0, "", errOut.String())), code, ok
 }
 
-// dispatchWorkflow is the workflow the commit's own gate.json names under "ci", and the ref it is started on.
-func dispatchWorkflow(repo, sha string) (string, string, error) {
-	cfg, _, err := resolveConfig(repo, sha)
-	if err != nil {
-		return "", "", err
-	} else if cfg.CI == nil {
-		return "", "", fmt.Errorf("the step list names no CI workflow: add a [ci] table with workflow = \"<file>.yml\" to .gate.toml")
-	}
+// dispatchRef resolves the remote-tracking branch at send time, not during admission.
+func (r *stageRun) dispatchRef() string {
 	// A run is of its ref's head, and the workflow refuses any other commit: one that heads a pushed branch of its own starts there.
-	out, _ := git(repo, "for-each-ref", "--points-at", sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
-	if heads := slices.DeleteFunc(strings.Fields(out), func(b string) bool { return b == "HEAD" || !validRef.MatchString(b) }); len(heads) > 0 && !slices.Contains(heads, cfg.CI.Ref) {
-		return cfg.CI.Workflow, heads[0], nil
+	out, _ := git(r.repo, "for-each-ref", "--points-at", r.sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	if heads := slices.DeleteFunc(strings.Fields(out), func(b string) bool { return b == "HEAD" || !validRef.MatchString(b) }); len(heads) > 0 && !slices.Contains(heads, r.cfg.CI.Ref) {
+		return heads[0]
 	}
-	return cfg.CI.Workflow, cfg.CI.Ref, nil
+	return r.cfg.CI.Ref
 }
 
 // workflowBlock reads one plain block mapping in the fixed two-space workflow layout.
@@ -184,12 +178,12 @@ func ciPolicy(text string, called func(string) (string, bool), seen map[string]s
 }
 
 // ciStartable checks the workflow before Class A, before an invalid dispatch can waste a build.
-func ciStartable(repo, sha string) string {
-	wf, _, err := dispatchWorkflow(repo, sha)
-	if err != nil {
-		return err.Error()
+func (r *stageRun) ciStartable() string {
+	if r.cfg.CI == nil {
+		return "the step list names no CI workflow: add a [ci] table with workflow = \"<file>.yml\" to .gate.toml"
 	}
-	text, ok := readCommitFile(repo, sha, ".github/workflows/"+wf)
+	wf := r.cfg.CI.Workflow
+	text, ok := readCommitFile(r.repo, r.sha, ".github/workflows/"+wf)
 	if !ok {
 		return fmt.Sprintf("the CI workflow .github/workflows/%s is not in this commit", wf)
 	}
@@ -223,11 +217,8 @@ func ciStartable(repo, sha string) string {
 			return fmt.Sprintf("the CI workflow %s has an input %s that the gate cannot supply", wf, m[1])
 		}
 	}
-	if why := ciPolicy(original, func(path string) (string, bool) { return readCommitFile(repo, sha, path) }, map[string]string{}); why != "" {
+	if why := ciPolicy(original, func(path string) (string, bool) { return readCommitFile(r.repo, r.sha, path) }, map[string]string{}); why != "" {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
-	}
-	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
-		return "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one"
 	}
 	return ""
 }
@@ -235,10 +226,11 @@ func ciStartable(repo, sha string) string {
 // Check after Class A and again immediately before dispatch in case visibility changed.
 func remoteSource(repo, sha string) (string, string) {
 	origin, _ := gitLine(repo, "remote", "get-url", "origin")
-	if !githubSlug.MatchString(origin) {
-		return "", "origin is not a GitHub repository, so whether it is public cannot be verified: CI is not started"
+	match := githubSlug.FindStringSubmatch(origin)
+	if match == nil {
+		return "", "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one"
 	}
-	slug := githubSlug.FindStringSubmatch(origin)[1]
+	slug := match[1]
 	if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
 		return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
 	}
@@ -246,11 +238,4 @@ func remoteSource(repo, sha string) (string, string) {
 		return "", "commit is not on GitHub yet: push it, then run --to ci again"
 	}
 	return slug, ""
-}
-
-// ghDispatch starts the workflow with the three inputs it needs, and gives gh's answer: the run it started.
-func ghDispatch(slug, wf, ref, requestID, sha, tree string) (string, int, bool) {
-	return ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
-		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
-		"-f", "inputs[request_id]="+requestID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
 }
