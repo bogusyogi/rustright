@@ -677,6 +677,15 @@ func main() {
 		if err := os.WriteFile(args[0], []byte(args[1]), 0o644); err != nil {
 			os.Exit(1)
 		}
+	case "approved-revision":
+		// The test command does not mention GATE_COMMIT. Its executable reads the selected revision.
+		want, err := os.ReadFile(args[0])
+		selected := os.Getenv("GATE_COMMIT")
+		appendEvent(args[1], map[string]any{"kind": "approved-revision", "commit": selected})
+		if err != nil || selected == "" || selected != string(want) {
+			fmt.Printf("selected revision %s did not pass the fixture\n", selected)
+			os.Exit(1)
+		}
 	case "env":
 		// env <outFile> <var1> [var2...]
 		if len(args) < 2 {
