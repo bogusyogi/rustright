@@ -27,7 +27,7 @@ const jobsAtOnce = 200 // jobs read into one transaction
 
 type tally struct {
 	jobs, attempts, logBytes, receipts, runs, summaries, quarantined int64
-	missing                                                          []string
+	missing, parts                                                   []string
 }
 
 // syncer writes what one home has to tell. Rows and the cursor that says they were read are committed together.
@@ -65,8 +65,8 @@ func syncAll(o options, out io.Writer) error {
 			return plain(o.db, err)
 		}
 		h := s.h
-		fmt.Fprintf(out, "%s: %d jobs, %d attempts and %d bytes of logs read, %d receipts, %d runs, %d build rows, %d set aside, in %d ms\n", h.origin, s.jobs, s.attempts, s.logBytes,
-			s.receipts, s.runs, s.summaries, s.quarantined, time.Since(began).Milliseconds())
+		fmt.Fprintf(out, "%s: %d jobs, %d attempts and %d bytes of logs read, %d receipts, %d runs, %d build rows, %d set aside, in %d ms (%s)\n", h.origin, s.jobs, s.attempts, s.logBytes,
+			s.receipts, s.runs, s.summaries, s.quarantined, time.Since(began).Milliseconds(), strings.Join(s.parts, ", "))
 		if len(s.missing) > 0 {
 			fmt.Fprintf(out, "  this home has no %s\n", strings.Join(s.missing, ", "))
 		}
@@ -112,12 +112,22 @@ func (s *syncer) home() (err error) {
 	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	for _, read := range []func() error{s.readRuns, s.readSummaries, s.readJobs, s.readReceipts, s.readResults} {
-		if err = read(); err != nil {
+	last := time.Now()
+	took := func(part string) {
+		s.parts = append(s.parts, fmt.Sprintf("%s %d", part, time.Since(last).Milliseconds()))
+		last = time.Now()
+	}
+	for _, part := range []struct {
+		name string
+		read func() error
+	}{{"runs", s.readRuns}, {"build rows", s.readSummaries}, {"jobs", s.readJobs}, {"receipts", s.readReceipts}, {"results", s.readResults}} {
+		if err = part.read(); err != nil {
 			return err
 		}
+		took(part.name)
 	}
 	err = s.tx.Commit()
+	took("commit")
 	s.tx = nil
 	return err
 }
