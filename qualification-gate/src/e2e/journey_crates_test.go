@@ -200,8 +200,9 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		for _, mode := range []string{"false", "true"} {
 			j.env["GITHUB_ACTIONS"] = mode
 			hosted := mode == "true"
-			if said := j.say(1, all...); (!hosted && !strings.Contains(said, "lint errors in jrn_core, jrn_other: nothing was compiled")) || strings.Contains(said, "another build waited") || strings.Contains(said, "went on after") {
-				t.Errorf("a build that ends at its lint errors says so, names the crates that have them, and says nothing of the lane:\n%s", said)
+			want := "lint errors in jrn_core, jrn_other: " + either(hosted, "the failing workspaces were not built", "nothing was compiled") + ", and these are the lint errors of every part"
+			if said := j.say(1, all...); !strings.Contains(said, want+"\n") || (hosted && strings.Contains(said, "nothing was compiled")) || strings.Contains(said, "another build waited") || strings.Contains(said, "went on after") {
+				t.Errorf("hosted=%v: want %q without a compile-lane claim:\n%s", hosted, want, said)
 			}
 			doc := j.ask(1, all...)
 			for _, id := range []string{"jrn_core", "jrn_other"} {

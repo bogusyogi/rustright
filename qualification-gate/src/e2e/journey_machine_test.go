@@ -112,18 +112,28 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The fixture's disposable Cargo home provides the guard. The two profiles
+		// share it and the runner's installed Rust toolchain, not a real user's config.
+		j.say(0, "standin", "block", j.cargoHome)
+		defer j.say(0, "standin", "unblock")
 		doctor := func(profile, home string) string {
-			own := filepath.Join(j.tmp, "copy-"+profile)
+			profile = "doctor-" + profile
+			own := filepath.Join(j.tmp, "profile-"+profile)
 			bin := filepath.Join(own, "RustRight", "bin", filepath.Base(gateBin)) // a copy of its own
-			if !exists(bin) && (os.MkdirAll(filepath.Dir(bin), 0o755) != nil || os.WriteFile(bin, raw, 0o755) != nil) {
-				t.Fatal("copying the gate")
+			if !exists(bin) {
+				if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(bin, raw, 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
 			c := exec.Command(bin, "doctor")
-			c.Dir, c.Env = j.tmp, []string{"GATE_HOME=" + home, "PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT")}
-			for _, name := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME", "GATE_CACHE_DIR"} {
-				c.Env = append(c.Env, name+"="+own)
+			c.Dir, c.Env = j.tmp, append(j.asProfile(profile), "GATE_HOME="+home)
+			out, err := c.CombinedOutput()
+			if err != nil {
+				t.Fatalf("doctor from %s (GATE_HOME=%q): %v\n%s", profile, home, err, out)
 			}
-			out, _ := c.CombinedOutput()
 			return string(out)
 		}
 		one, two := doctor("one", ""), doctor("two", "")

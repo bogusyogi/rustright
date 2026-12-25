@@ -587,7 +587,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	if say && len(linted) > 0 { // 0.6.27 gave the lane's sentence for a lint error, and named a clean crate (RightKit, 23 December 2026)
-		fmt.Println("lint errors in " + strings.Join(linted, ", ") + ": nothing was compiled, and these are the lint errors of every part")
+		fmt.Println("lint errors in " + strings.Join(linted, ", ") + either(onGitHub(), ": the failing workspaces were not built", ": nothing was compiled") + ", and these are the lint errors of every part")
 	}
 	if say && first != "" {
 		fmt.Println(either(after != "", "stopped after "+first+" failed: another build waited for the compile lane, so the parts after it were not compiled and this list of errors is not complete",
