@@ -1,0 +1,50 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestTestBuildProofDoesNotChangePackageKey(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	repo := newRepo(t)
+	repo.write("src.txt", "payload\n")
+	sha := repo.commit()
+	ws := &Workspace{ID: "app", Dir: ".", Kind: "node", Reads: []string{"src.txt"}, Build: []Step{{Cmd: "echo build", Outputs: []string{"payload"}}}, Tests: []Step{{Cmd: "echo test"}}, Package: []Step{{Cmd: "echo package"}}}
+	plan := func() map[string]planStep {
+		t.Helper()
+		steps, err := workspacePlan(repo.dir, sha, &Config{}, ws, "package", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byClass := map[string]planStep{}
+		for _, step := range steps {
+			byClass[step.Class] = step
+		}
+		for _, class := range []string{"build", "test", "package"} {
+			if byClass[class].Key == "" {
+				t.Fatalf("no %s key planned", class)
+			}
+		}
+		return byClass
+	}
+	before := plan()
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "payload"), []byte("produced bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if why := copyOutputs(target, before["build"]); why != "" {
+		t.Fatal(why)
+	}
+	if !outputsStored(before["build"].Key, []string{"payload"}) {
+		t.Fatal("producer output was not sealed")
+	}
+	after := plan()
+	if before["build"].Key != after["build"].Key || before["test"].Key == after["test"].Key {
+		t.Fatal("only the test key must change when sealed producer bytes become available")
+	}
+	if before["package"].Key != after["package"].Key {
+		t.Fatalf("package key changed when only the test's build proof became available: %s -> %s", before["package"].Key, after["package"].Key)
+	}
+}
