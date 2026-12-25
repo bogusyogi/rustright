@@ -65,9 +65,12 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 // older gate, is another folder: Cargo compares file times only, and an older file with other content would pass as built. One recorded from another checkout is reassigned: its units leave the build folder first,
 // once, and the record changes only when they have. Run under the compile lane. Gives why it could not, or "".
 func claimMembers(rkey, folder string, members map[string]string) string {
+	const lost = "a list before this one could not be read" // no package's name: whose copy was built is not known then, for any that is not listed since
 	known, changed := readJSON(membersFile()), false
 	if known == nil {
-		known = M{}
+		if known = (M{}); exists(membersFile()) {
+			known[lost] = true
+		}
 	}
 	for name, dir := range members {
 		want := M{"repo_key": rkey, "rel_dir": dir, "folder": folder}
@@ -75,7 +78,7 @@ func claimMembers(rkey, folder string, members map[string]string) string {
 		if was != nil && was["repo_key"] == rkey && was["rel_dir"] == dir && was["folder"] == folder {
 			continue
 		}
-		if was != nil {
+		if was != nil || known[lost] != nil {
 			if err := evictUnits(name); err != nil {
 				return fmt.Sprintf("member-clash: %s moved from %v %v to %s %s, and its old units could not be removed: %v", name, was["repo_key"], was["rel_dir"], rkey, dir, err)
 			}

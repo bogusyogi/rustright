@@ -337,9 +337,6 @@ func execute(job M, jobDir string, pause func()) M {
 	if !ownsTrees() {
 		return refuse("no-process-ownership: this system gives the gate no Job Object, so nothing could end what a step starts")
 	}
-	if why := diskShort(); why != "" {
-		return refuse(why)
-	}
 	list, _ := job["list"].(stepList)
 	if list == nil {
 		list = readOnce(repo, sha)
@@ -396,6 +393,11 @@ func execute(job M, jobDir string, pause func()) M {
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
+	}
+	if slices.ContainsFunc(steps, func(step planStep) bool { return step.Run }) { // with everything stored nothing is written
+		if why := diskShort(); why != "" {
+			return refuse(why)
+		}
 	}
 	jobs := strconv.Itoa(budgetNow())
 	env := stepEnv(cfg.Env).with(
@@ -827,9 +829,11 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if ok && mixed {
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]
 			} else if ok {
-				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
-					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
 				entry["status"] = "pass"
+				if why := cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
+					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra); why != "" {
+					entry["status"], entry["reason"], entry["tail"], failed = "fail", "not-stored", why, true
+				}
 			} else {
 				failed = true
 				noteUnfinished()
@@ -874,7 +878,7 @@ func outcomeOf(result M) string {
 	case "fail":
 		for _, step := range objs(result["steps"]) {
 			if str(step, "status") == "fail" {
-				if strings.HasPrefix(str(step, "reason"), "lock-fault") {
+				if reason := str(step, "reason"); strings.HasPrefix(reason, "lock-fault") || reason == "not-stored" {
 					return "infrastructure"
 				}
 				if reason := str(step, "reason"); !strings.HasPrefix(str(step, "name"), "setup:") && strings.HasPrefix(reason, "over-deadline") {

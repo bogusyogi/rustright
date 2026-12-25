@@ -269,7 +269,8 @@ func TestScopeSize(t *testing.T) {
 	// 26 December 2026: a crate is keyed on its own part of the Cargo.lock (11261).
 	// 26 December 2026: seven faults of the audits, five of them false passes: a package, a macro crate's tests, a toolchain pin and a list of programs (11316).
 	// 26 December 2026: a red says what kind it is and where, and a run its number (11380).
-	const limit = 11380
+	// 26 December 2026: what could not be stored is said, and a list that cannot be read is no empty one (11400).
+	const limit = 11400
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

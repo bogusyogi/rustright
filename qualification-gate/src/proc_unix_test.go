@@ -178,3 +178,17 @@ func TestALeftoverIsEndedOnlyWhenItsRunIsProvenDead(t *testing.T) {
 		t.Error("the dead run left a record or a lock file")
 	}
 }
+
+// A short question that is out of time ends then, also when what it started has left its group and keeps its output open: Gate waited for that for ever.
+func TestAQuestionOutOfTimeEndsWhoeverHoldsItsOutput(t *testing.T) {
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("perl is not installed here")
+	}
+	for name, last := range map[string]string{"the asked one still runs": "sleep 40", "it has ended": ""} {
+		started := time.Now()
+		_, _, _ = capture(exec.Command("perl", "-MPOSIX", "-e", "if (!fork) { POSIX::setsid(); sleep 25; exit } "+last), time.Second)
+		if took := time.Since(started); took > 12*time.Second {
+			t.Errorf("%s: %.0f s for a question of 1 s", name, took.Seconds())
+		}
+	}
+}

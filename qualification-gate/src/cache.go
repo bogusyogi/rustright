@@ -1,7 +1,10 @@
 // Content-keyed passes; schema changes invalidate only affected evidence.
 package main
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+)
 
 // Schema 3 binds per-file checks to all inputs. Change the schema only when pass semantics change.
 const keySchema = 3
@@ -48,8 +51,9 @@ func cacheGet(k string) bool {
 	return str(record, "key") == k && str(record, "status") == "pass"
 }
 
-// cachePut records that a step passed for this key: the next run of the same inputs is not run again.
-func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
-	_ = writeJSON(cachePath(k), M{"key": k, "status": "pass", "kind": kind, "id": ident, "job": job,
+// cachePut records that a step passed for this key: the next run of the same inputs is not run again. It gives why that could not be written, or "".
+func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) string {
+	err := writeJSON(cachePath(k), M{"key": k, "status": "pass", "kind": kind, "id": ident, "job": job,
 		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
+	return either(err == nil, "", fmt.Sprintf("this passed, but its pass could not be stored, so nothing can rely on it: %v", err))
 }

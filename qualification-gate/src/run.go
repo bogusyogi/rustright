@@ -190,7 +190,7 @@ func toolMissing(code int, tail string) bool {
 // Bound a short tool query. The last result indicates whether it ran to completion.
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	var out strings.Builder
-	c.Stdout = &out
+	c.Stdout, c.WaitDelay = &out, 3*time.Second // what left its group may hold the output open for hours
 	tree := ownTree(c)
 	defer tree.close()
 	if err := tree.start(c); err != nil {

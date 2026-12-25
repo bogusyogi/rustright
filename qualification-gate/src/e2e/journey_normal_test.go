@@ -307,6 +307,11 @@ func TestJourneyNormalDay(t *testing.T) {
 		says(0, "preflight", "--workspace", "app")
 		says(0, "build", "--workspace", "app") // all stored
 		says(2, "build", "--workspace", "no-such")
+		// A full disk refuses what would write on it, and not the answer that everything is stored.
+		floor := j.env["GATE_DISK_FLOOR_MB"]
+		j.env["GATE_DISK_FLOOR_MB"] = "999999999999"
+		says(0, "build", "--workspace", "app")
+		j.env["GATE_DISK_FLOOR_MB"] = floor
 		if _, _, said := j.gate("stored", "."); number.MatchString(said) {
 			t.Errorf("gate stored runs nothing and has no number:\n%s", said)
 		}

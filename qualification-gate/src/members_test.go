@@ -89,3 +89,26 @@ func TestTimeInLineOfOtherPartsIsNotATestsTime(t *testing.T) {
 	delete(job, "in_line")
 	near("a part that is compiled goes by its deadline alone", 10)
 }
+
+// A list of packages that cannot be read was taken for an empty one: every other package lost its folder, and what an older copy had built passed as built from this one.
+func TestAListOfPackagesThatCannotBeReadIsNoEmptyOne(t *testing.T) {
+	isolateAccountCache(t)
+	unit := func(name string) string {
+		at := filepath.Join(buildDir(), "release", "build", name, "0123456789abcdef")
+		if err := os.MkdirAll(filepath.Join(at, "fingerprint"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	app, lib, other := unit("app"), unit("lib"), unit("other")
+	if err := writeBytes(membersFile(), []byte(`{"app": {"repo_key": "k", "rel_d`)); err != nil {
+		t.Fatal(err)
+	}
+	if why := claimMembers("k", "folder", map[string]string{"app": "."}); why != "" || exists(app) || !exists(lib) {
+		t.Fatalf("the first claim after it: %q, app's units there: %v, lib's: %v", why, exists(app), exists(lib))
+	}
+	app = unit("app")
+	if why := claimMembers("k", "folder", map[string]string{"app": ".", "lib": "lib"}); why != "" || !exists(app) || exists(lib) || !exists(other) {
+		t.Fatalf("the next claim: %q, app %v, lib %v, other %v", why, exists(app), exists(lib), exists(other))
+	}
+}

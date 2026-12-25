@@ -344,3 +344,46 @@ func TestAStopInLineIsNoCodeFailure(t *testing.T) {
 		}
 	}
 }
+
+// A pass that could not be written was reported as a pass, and `gate stored` then knew nothing of it (audits of 25 December 2026).
+func TestAPassThatCouldNotBeStoredIsSaid(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	defer func() { held = nil }()
+	step := func(key string) []M {
+		return runSteps(M{"id": "j", "repo": r.dir, "deadline": now() + 60}, []planStep{{Name: "test:1", Class: "test", Key: key, Cmd: "echo ok", Run: true}, {Name: "test:2", Class: "test", Key: key + "-2", Cmd: "echo ok", Run: true}},
+			false, r.dir, stepEnv(nil), t.TempDir(), &Workspace{ID: "ws", Kind: "node", TimeoutS: 60}, sha, t.TempDir())
+	}
+	check := func() M {
+		cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Checks: []Check{{ID: "files", Cmd: "echo files", Reads: []string{"."}}}}
+		doc, err := classARun(r.dir, sha, cfg, nil, false, "k", t.TempDir(), now()+60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	if got := step("aa-good"); got[0]["status"] != "pass" || got[1]["status"] != "pass" {
+		t.Fatalf("with a store: %v", got)
+	}
+	if err := os.RemoveAll(p("cache")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p("cache"), nil, 0o644); err != nil { // a file where the folder goes: nothing can be written there, on any system
+		t.Fatal(err)
+	}
+	got := step("aa-lost")
+	if got[0]["status"] != "fail" || got[0]["reason"] != "not-stored" || !strings.Contains(str(got[0], "tail"), "passed, but") || got[1]["status"] != "not-run" {
+		t.Errorf("a step whose pass could not be stored: %v", got)
+	}
+	if kind := outcomeOf(M{"status": "fail", "steps": got}); kind != "infrastructure" {
+		t.Errorf("it is called %s", kind)
+	}
+	doc := check()
+	if row := objs(doc["checks"])[0]; doc["status"] != "fail" || row["status"] != "fail" || row["reason"] != "not-stored" {
+		t.Errorf("a check whose pass could not be stored: %v", doc)
+	}
+}
