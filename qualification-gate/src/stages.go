@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -465,12 +466,12 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	r.inLineBefore = inLine.Load()
 	deadline, results, code, machine := began+r.waited+stepTimeoutS, map[string]M{}, exitOK, ""
 	defer tellFlags(5*time.Second, r.soFar, tellAdrian)()
-	asked := make([]string, len(selected))
+	asked, order := make([]string, len(selected)), make([]int, len(selected))
 	for i, ws := range selected {
-		asked[i] = ws.ID
+		asked[i], order[i] = ws.ID, i
 	}
 	slices.Sort(asked)
-	expect, of := forecast(r.repo, strings.Join(asked, " "))
+	expect, of, tested := forecast(r.repo, strings.Join(asked, " "))
 	if say && of > 0 {
 		eprint(fmt.Sprintf("expect about %.0f s of work: the middle of the last %d passing builds of these workspaces on this machine", expect, of))
 	}
@@ -540,8 +541,17 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	for turn, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		broken := ""
-		for i, ws := range selected {
-			part := &parts[i]
+		if turn == 2 && r.cfg.Parallel && to == "build" { // the longest tests first: one of 18 s was compiled last and ran alone (RightKit, 25 December 2026)
+			long := make([]float64, len(selected))
+			for i, ws := range selected {
+				for _, step := range ws.Tests {
+					long[i] += tested[ws.ID+" "+step.Cmd]
+				}
+			}
+			slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(long[b], long[a]) })
+		}
+		for _, i := range order {
+			ws, part := selected[i], &parts[i]
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
 				continue
 			}
@@ -673,9 +683,12 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			". No pass is stored, so it is no release: run the gate again for that, and only what changed is compiled")
 	}
 	// What the shared build folder gave this build: asked of every build's row since 23 December 2026, when a wasted cache could only be found by reading step logs.
-	built, reused := 0, 0
-	for _, result := range results {
+	built, reused, testing := 0, 0, map[string]float64{}
+	for id, result := range results {
 		for _, step := range objs(result["steps"]) {
+			if strings.HasPrefix(str(step, "name"), "test:") && str(step, "status") == "pass" { // a cached one took no time
+				testing[id+" "+str(step, "cmd")], _ = num(step, "seconds")
+			}
 			var b, u int
 			if n, _ := fmt.Sscanf(strings.TrimSpace(str(step, "crates")), "crates: %d built, %d reused", &b, &u); n == 2 {
 				built, reused = built+b, reused+u
@@ -683,7 +696,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
-		"crates_built": built, "crates_reused": reused, "workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect)}
+		"crates_built": built, "crates_reused": reused, "workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect), "test_seconds": testing}
 	record, _ := json.Marshal(row)
 	appendLine(p("logs", "builds.jsonl"), string(record))
 	if machine != "" {
@@ -776,21 +789,28 @@ func tellFlags(every time.Duration, row func() M, tell func(string)) func() {
 
 // forecast is how long these workspaces of this repository took to build here: the middle of their last five passing builds, and how many it
 // had. Adrian, 16 October 2026: "We should be able to properly estimate how long a build will take, capture and refine constantly".
-func forecast(repo, asked string) (float64, int) {
-	var took []float64
+// It also tells what each test command took when it last ran in a passing build of the repository here.
+func forecast(repo, asked string) (float64, int, map[string]float64) {
+	took, tests := []float64(nil), map[string]float64{}
 	raw, _ := os.ReadFile(p("logs", "builds.jsonl"))
 	for _, line := range splitLines(string(raw)) {
 		row := M{}
-		if _ = json.Unmarshal([]byte(line), &row); str(row, "repo") == repo && str(row, "workspaces") == asked && str(row, "status") == "pass" {
-			worked, _ := num(row, "worked_seconds")
+		if json.Unmarshal([]byte(line), &row) != nil || str(row, "repo") != repo || str(row, "status") != "pass" {
+			continue
+		}
+		ran, _ := row["test_seconds"].(M)
+		for name := range ran {
+			tests[name], _ = num(ran, name)
+		}
+		if worked, _ := num(row, "worked_seconds"); str(row, "workspaces") == asked {
 			took = append(took, worked)
 		}
 	}
 	if took = took[max(0, len(took)-5):]; len(took) == 0 {
-		return 0, 0
+		return 0, 0, tests
 	}
 	slices.Sort(took)
-	return took[len(took)/2], len(took)
+	return took[len(took)/2], len(took), tests
 }
 
 // tellAdrian puts a flag in this build's output, in logs/flags.log, on the Mac on the screen and in Pulse's watchdog chat.

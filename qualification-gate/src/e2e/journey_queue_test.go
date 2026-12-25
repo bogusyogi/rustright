@@ -685,6 +685,63 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 	})
 
+	// Floof, 25 December 2026: the longest tests go first, so a compile of tests that fails can now be the first of them, with a build in line.
+	j.step("a compile of tests that was moved first and fails gives the line back and stores no pass", func(t *testing.T) {
+		delete(j.env, "GATE_ARRIVED")
+		j.clear()
+		clear(ours)
+		hold := j.held(filepath.Join(j.tmp, "hold-moved-tests"))
+		b, c := lay(j.project("moved"), "moved", noHold, noHold), lay(j.project("moved-behind"), "behind", noHold, noHold)
+		both := []string{"build", "--workspace", "one", "--workspace", "two"}
+		plan := func(label string, slowCompile ...string) { // the tests of two take a second, those of one take none
+			var all []map[string]any
+			for _, id := range []string{"one", "two"} {
+				step := func(what string) string { return stepCmd("step", j.ledger, label+"-"+id+what, "src.txt", "0") }
+				compile := []string{step("-tests")}
+				if id == "two" {
+					compile = append(compile, slowCompile...)
+				}
+				all = append(all, space(id, map[string]any{"kind": "cargo", "tests": []string{either(id == "two", stepCmd("sleep", "1"), stepCmd("pass"))},
+					"build": []string{step("-crate") + " && " + stepCmd("pass", "cargo")}, "b": []string{strings.Join(append(compile, stepCmd("pass", "cargo test --release")), " && ")}}))
+			}
+			b.write("src.txt", label+"\n")
+			b.plan(planOf(nil, all...))
+			b.write(".gate.toml", "parallel_tests = true\n"+readText(t, filepath.Join(b.repo, ".gate.toml")))
+		}
+		at := func(label string) int { return slices.Index(strings.Split(j.noted(), ","), label) }
+		plan("known")
+		b.say(0, both...)
+		if at("known-one-tests") < 0 || at("known-one-tests") > at("known-two-tests") {
+			t.Errorf("with no time on record the order is not the one asked for: %s", j.noted())
+		}
+		plan("moved", stepCmd("hold", hold), stepCmd("fail", "1"))
+		cut := b.start(b.repo, both...)
+		ours[strconv.Itoa(cut.cmd.Process.Pid)] = true
+		cut.reaches("the longest tests are compiled", func() bool { return at("moved-two-tests") >= 0 })
+		next := c.start(c.repo, "build", "--workspace", "ws")
+		ours[strconv.Itoa(next.cmd.Process.Pid)] = true
+		waiting(t, 1)
+		letGo(t, hold)
+		if code := cut.ends(); code != 1 {
+			t.Errorf("a build whose tests do not compile: exit %d", code)
+		}
+		next.passes("the build that waited behind the failed compile of tests")
+		if at("moved-one-tests") >= 0 || at("moved-two-crate") < 0 || !strings.Contains(cut.out(), "stopped after two failed: another build waited") {
+			t.Errorf("tests were compiled after the failure, with a build in line (%s):\n%s", j.noted(), cut.out())
+		}
+		if code, doc := gateJSON(t, b, "stored", "--to", "build"); code == 0 || doc["status"] != "not-stored" {
+			t.Errorf("gate stored after the failure: exit %d, %v", code, doc)
+		}
+		if left := b.runningIn(b.repo); len(left) != 0 {
+			t.Errorf("the failed build still holds its folder: %v", left)
+		}
+		before := strings.Count(j.noted(), "moved-two-tests")
+		b.say(1, both...)
+		if strings.Count(j.noted(), "moved-two-tests") != before+1 {
+			t.Errorf("the failed compile of tests was not asked again: %s", j.noted())
+		}
+	})
+
 	j.step("tests run at a lower priority than compiles, and on Windows, which would starve them, at the same", func(t *testing.T) {
 		j.clear()
 		standardStub(j.write)

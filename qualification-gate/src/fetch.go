@@ -49,13 +49,7 @@ func cmdFetch(args []string) int {
 	if !ok {
 		return exitUsage
 	}
-	ensureHome()
-	absPath, err := filepath.Abs(pathArg(a.pos))
-	if err != nil {
-		eprint("gate fetch: " + err.Error())
-		return exitUsage
-	}
-	reply, code := execFetch(absPath, a.one("commit", ""), a.val["workspace"], timeoutS)
+	reply, code := execFetch(pathArg(a.pos), a.one("commit", ""), a.val["workspace"], timeoutS)
 	return emitSubcmd("fetch", a, reply, code, printFetch)
 }
 
@@ -342,15 +336,7 @@ func printFetch(reply M) {
 	if n, ok := num(reply, "uncommitted"); ok && n > 0 {
 		fmt.Printf("  note: %.0f uncommitted file(s), none of them a manifest or lock file\n", n)
 	}
-	for _, row := range objs(reply["workspaces"]) {
-		sec, _ := num(row, "seconds")
-		fmt.Printf("  %-26s %-5s %-7s %.2fs\n", str(row, "workspace"), str(row, "kind"), str(row, "status"), sec)
-		if str(row, "status") != "pass" && str(row, "status") != "skipped" {
-			if t := str(row, "tail"); t != "" {
-				printLines(lastN(splitLines(t), 12))
-			}
-		}
-	}
+	printRows(reply)
 }
 
 func cmdLock(args []string) int {
@@ -363,13 +349,7 @@ func cmdLock(args []string) int {
 	if !ok {
 		return exitUsage
 	}
-	ensureHome()
-	absPath, err := filepath.Abs(pathArg(a.pos))
-	if err != nil {
-		eprint("gate lock: " + err.Error())
-		return exitUsage
-	}
-	reply, code := execLock(absPath, a.val["workspace"], a.flag["offline"], timeoutS)
+	reply, code := execLock(pathArg(a.pos), a.val["workspace"], a.flag["offline"], timeoutS)
 	return emitSubcmd("lock", a, reply, code, printLock)
 }
 
@@ -472,6 +452,11 @@ func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bo
 
 func printLock(reply M) {
 	fmt.Printf("lock %s (%s): %s\n", short(reply["commit"]), str(reply, "steps_from"), str(reply, "status"))
+	printRows(reply)
+}
+
+// printRows is what gate fetch and gate lock did for each workspace; only a lock can have changed.
+func printRows(reply M) {
 	for _, row := range objs(reply["workspaces"]) {
 		sec, _ := num(row, "seconds")
 		note := ""
