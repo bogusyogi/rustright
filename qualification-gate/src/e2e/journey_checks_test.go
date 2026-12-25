@@ -436,7 +436,7 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 				t.Errorf("gate status %s of a running build: %v", name, rec)
 			}
 		}
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		if code := run.ends(); code != 1 {
 			t.Fatalf("the held step that fails: exit %d", code)
 		}

@@ -66,7 +66,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 			t.Error("running a candidate changed the installed program")
 		}
 		j.say(0, "version", "--install-bin", "--to", installed)
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		using.passes("the program that was replaced while it ran")
 		if fileSHA(t, installed) != fileSHA(t, gateAltBin) {
 			t.Error("the installed bytes are not the candidate's")
@@ -540,7 +540,7 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		if strings.Contains(tool.err(), "waiting for") {
 			t.Errorf("a Go build waited for a build of its own repository: %s", tool.err())
 		}
-		_ = os.Remove(hold) // only now can the other build end
+		letGo(t, hold) // only now can the other build end
 		tool.passes("the Go build beside another of its repository")
 		other.passes("the build beside a Go build")
 		j.say(0, "stored", "--workspace", "tool")
@@ -565,7 +565,7 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		release()
 		until(t, "its tests run", func() bool { return readOr(hold+".pid") != "" })
 		lay(j.project("beside"), "beside", stepCmd("pass")).passes("a build beside the tests of a web part")
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		phone.passes("the web part that compiles Rust")
 	})
 

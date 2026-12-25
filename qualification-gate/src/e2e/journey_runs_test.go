@@ -70,7 +70,7 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 		if err := os.WriteFile(record, must(json.Marshal(doc)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		wait(0, passed)
 		doc = runStatusOf(t, j.envBox, passed)
 		if doc["state"] != "pass" || doc["status"] != "pass" || doc["exit_code"] != float64(0) || doc["pid"] == float64(0) || !exists(doc["log"].(string)) {
@@ -158,7 +158,7 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 		if !pidAlive(pid) || runStatusOf(t, j.envBox, bystander)["state"] != "running" {
 			t.Error("cleanup ended a process it did not start")
 		}
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		wait(0, bystander)
 	})
 
@@ -218,7 +218,7 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 	j.step("a build in the foreground that does not answer is ended before its cancel says so", func(t *testing.T) {
 		j.clear()
 		_ = j.held(hold)
-		_ = os.Remove(hold + ".pid")
+		letGo(t, hold+".pid")
 		j.plan(planOf(nil, space("ws", map[string]any{"build": []string{stepCmd("hold", hold)}})))
 		stuck := j.start(j.repo, "build", "--workspace", "ws")
 		until(t, "its step runs", func() bool { return readOr(hold+".pid") != "" })

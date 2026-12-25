@@ -58,6 +58,19 @@ func (b *envBox) startWith(env []string, in *os.File, dir string, args ...string
 		b.t.Fatal(err)
 	}
 	go func() { _ = r.cmd.Wait(); close(r.ended) }()
+	b.t.Cleanup(func() { // a test that failed leaves no run behind, and waits for none
+		select {
+		case <-r.ended:
+			return
+		default:
+			_ = r.cmd.Process.Kill()
+		}
+		select {
+		case <-r.ended:
+		case <-time.After(10 * time.Second):
+			b.t.Logf("gate %v had not ended 10 s after it was killed", args)
+		}
+	})
 	return r
 }
 
@@ -166,7 +179,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		if runs := j.runningIn(j.repo); len(runs) != 1 || at(runs, 0, "run_id") != id {
 			t.Errorf("a refusal took the hold away: %v", runs)
 		}
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		first.passes("the build that was asked first")
 		if j.say(0, "wait", id); runStatusOf(t, j.envBox, id)["state"] != "pass" {
 			t.Errorf("a build that ended is asked about by its id: %v", runStatusOf(t, j.envBox, id))
@@ -186,7 +199,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		j.write("other.txt", "moved\n")
 		j.git("add", "-A")
 		j.git("commit", "-q", "-m", "the branch moves while the build works")
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		code, said := building.ends(), building.out()+building.err()
 		if code != 5 || !strings.Contains(said, "built, but files changed while it worked: other.txt, src/a.txt") || !strings.Contains(said, "No pass is stored") {
 			t.Errorf("a build whose folder was edited under it: %d\n%s", code, said)
@@ -214,7 +227,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		id := fmt.Sprint(at(j.runningIn(j.repo), 0, "run_id"))
 		j.write("src/a.txt", "half an edit\n")
 		_ = os.Remove(filepath.Join(j.repo, "local.env")) // the test after this build step needs it
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		if code := building.ends(); code != 1 || !strings.Contains(building.out(), "files changed while this ran, which may be why: src/a.txt") {
 			t.Errorf("a failure after an edit: %d\n%s%s", code, building.out(), building.err())
 		}
@@ -259,14 +272,14 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		until(t, "the killed build is gone", func() bool { return !pidAlive(pid) })
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		j.say(0, ask...)
 	})
 
 	// Old gate's build-ownership tests: each step leads a session of its own, so a compiler outlived its killed build and wrote the same build folder as the next one.
 	j.step("what a killed build had started is ended before the next build compiles", func(t *testing.T) {
 		_ = j.held(hold)
-		_ = os.Remove(hold + ".pid")
+		letGo(t, hold+".pid")
 		waits := func() (pid int) {
 			until(t, "the build step waits", func() bool {
 				raw, _ := os.ReadFile(hold + ".pid")
@@ -282,17 +295,17 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		killed.ends()
-		_ = os.Remove(hold + ".pid")
+		letGo(t, hold+".pid")
 		next := j.start(j.repo, ask...)
 		if now := waits(); now == left || pidAlive(left) {
 			t.Errorf("the step of the killed build (pid %d) still runs beside that of the next (pid %d)", left, now)
 		}
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		next.passes("the build after a killed one")
 
 		// And when the next build was in line already, of another workspace, as the one in front was killed.
 		_ = j.held(hold)
-		_ = os.Remove(hold + ".pid")
+		letGo(t, hold+".pid")
 		both := func(id string) map[string]any {
 			return map[string]any{"id": id, "dir": ".", "kind": "node", "reads": []string{"src"}, "build": []string{stepCmd("hold", hold)}}
 		}
@@ -304,7 +317,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 			line, _ := j.ask(0, "status", "--folder", j.repo)["waiting"].([]any)
 			return len(line) == 1
 		})
-		_ = os.Remove(hold + ".pid")
+		letGo(t, hold+".pid")
 		if err := killed.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +335,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		}
 		_ = j.runningIn(j.repo)
 		_ = j.runningIn(j.repo)
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		next.passes("a live build that was looked at while its lock file was gone")
 	})
 
@@ -334,7 +347,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 	// It was refused after its wait, where the same build in the foreground goes on (OD-20).
 	j.step("a detached build whose files change while it waits builds them as they are then", func(t *testing.T) {
 		_ = j.held(hold)
-		_ = os.Remove(hold + ".pid")
+		letGo(t, hold+".pid")
 		j.write("src/a.txt", "the build in front\n")
 		first := j.start(j.repo, ask...)
 		until(t, "the build in front is at work", func() bool { return readOr(hold+".pid") != "" })
@@ -344,7 +357,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 			return len(line) == 1
 		})
 		j.write("src/a.txt", "edited while it waited\n")
-		_ = os.Remove(hold)
+		letGo(t, hold)
 		first.ends()
 		j.say(0, "wait", id, "--timeout", "2400")
 		j.say(0, "stored", "--workspace", "ws2", "--to", "build")
@@ -424,7 +437,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			checks = append(checks, j.start(dir, "preflight", ".", "--workspace", "ws", "--json"))
 		}
 		until(t, "all preflights run beside the build and each other", func() bool { return strings.Count(j.noted(), "A-check") == preflights+1 })
-		_ = os.Remove(holdChecks)
+		letGo(t, holdChecks)
 		for _, c := range checks {
 			c.passes("a preflight beside a build")
 		}
@@ -470,7 +483,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		if state := j.ask(0, "status", asked(t, j.home, b.repo))["state"]; state != "running" {
 			t.Errorf("a build was ended for waiting in line: %v", state)
 		}
-		_ = os.Remove(holdBuild) // A's compile ends, and the line moves on before its tests
+		letGo(t, holdBuild) // A's compile ends, and the line moves on before its tests
 		j.awaits("A-test")
 		j.awaits("D-build")
 		if !exists(holdTests) {
@@ -492,7 +505,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		if !slices.Equal(turns, []string{"A-more", "A-build", "B-more", "B-build", "C-more", "C-build", "D-more", "D-build", "E-more", "E-build"}) {
 			t.Errorf("the builds did not take the line whole and in the order they came: %v", turns)
 		}
-		_ = os.Remove(holdTests)
+		letGo(t, holdTests)
 		for name, r := range map[string]*run{"first": a, "second": second, "third": third, "fourth": fourth} {
 			r.passes("the " + name + " build")
 		}
@@ -588,7 +601,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		if left := j.runningIn(c.repo); len(left) != 0 {
 			t.Errorf("a killed run still holds its folder: %v", left)
 		}
-		_ = os.Remove(holdC)
+		letGo(t, holdC)
 		c.say(0, both...)
 	})
 
@@ -613,7 +626,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		j.awaits("B3-build")
 		next := begin("C", c)
 		waiting(t, 1)
-		_ = os.Remove(holdB)
+		letGo(t, holdB)
 		if cut.ends() == 0 {
 			t.Error("a build with a failed part ended as a pass")
 		}
@@ -659,7 +672,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		busy.reaches("its tests are compiled", func() bool { return strings.Contains(j.noted(), "busy-one-tests") })
 		app := begin("app", noHold)
 		waiting(t, 1)
-		_ = os.Remove(holdFirst)
+		letGo(t, holdFirst)
 		busy.passes("the build whose tests were being compiled")
 		app.passes("the app's build")
 		order := strings.Split(j.noted(), ",")
@@ -728,7 +741,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		j.awaits("holder-build")
 		second := join(later, 1)
 		child := join(inner, 2, "GATE_ARRIVED="+parent) // asked last, as the build a test starts is
-		_ = os.Remove(holdLine)
+		letGo(t, holdLine)
 		first.passes("the build that held the line")
 		child.passes("the build a test starts")
 		second.passes("the build that came after the run that tests")
