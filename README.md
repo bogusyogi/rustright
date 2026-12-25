@@ -1,11 +1,11 @@
-# RustRight (`gate` 0.6.36)
+# RustRight (`gate` 0.6.37)
 
 Read [desktop release decisions](DESKTOP-RELEASE-DECISIONS.md) before changing qualification or reuse.
 
 
 RustRight is the local build gate and compile lane for Rust, Go, and Node/Tauri repositories. It runs on your own machine. It is a single Go binary (`gate`) using only the Go standard library. It runs no daemon or resident service, and it does no signing: release signing belongs to `@rightkit/release`.
 
-**Status: `v0.6.36`, the latest release (published 25 December 2026).**
+**Status: `v0.6.37`, the latest release (published 25 December 2026).**
 
 ## Install & Update (One Command)
 
@@ -24,7 +24,7 @@ irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 
 *(Verifies Microsoft Artifact Signing catalog + Authenticode signature + SHA-256, installs under `%LOCALAPPDATA%\RustRight\release`, and activates `%LOCALAPPDATA%\RustRight\bin\gate.exe`.)*
 
 To pin a specific tag in place of `latest`:
-`curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/download/v0.6.36/install.sh | sh -s -- --version 0.6.36 --non-interactive`
+`curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/download/v0.6.37/install.sh | sh -s -- --version 0.6.37 --non-interactive`
 
 ## What It Does (Four Stages)
 
