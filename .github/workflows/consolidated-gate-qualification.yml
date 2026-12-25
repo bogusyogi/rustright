@@ -129,7 +129,10 @@ jobs:
           set -euo pipefail
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then echo "not gofmt-formatted:" >&2; echo "$unformatted" >&2; exit 1; fi
-          go test -race -count=1 -timeout 20m . ./internal/...
+          status=0
+          go test -race -count=1 -json -timeout 20m . ./internal/... > "$RUNNER_TEMP/race.json" || status=$?
+          # A skipped or hidden test, or a run with no passing test, is red here as in the qualification run (P094, 26 December 2026).
+          python3 ../../.github/scripts/qualify.py verdict "$RUNNER_TEMP/race.json" "$status"
   verdict:
     name: Verdict (a run with a qualify.json file never passes)
     needs: [plan, test]

@@ -61,7 +61,6 @@ if (run("gate", ["stored", ".", "--commit", sha, "--workspace", "qualification-g
 if (run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright' --commit ${sha} --workspace qualification-gate-src --to build; exit $LASTEXITCODE`], { allowFail: true }).status !== 0) {
   fail(`the Dell has no passing stored gate build for ${sha}: bring D:\\Claude\\rustright to it and run the same gate build there`);
 }
-if (upload && run("gh", ["release", "view", tag, "--repo", config.directRelease.repository], { allowFail: true }).status === 0) fail(`${tag} already exists`);
 // GitHub's green full qualification of this commit is the receipt; no file of this tool's own (26 December 2026).
 run("python3", [path.join(root, ".github/scripts/require_qualification.py"), sha, "--repo", config.directRelease.repository]);
 console.log(`${config.directRelease.product} ${version} at ${sha}`);
@@ -142,10 +141,28 @@ try {
 
   if (!upload) console.log(`\n--no-upload: would create ${tag} at ${sha} with\n  ${assets.join("\n  ")}`);
   else {
+    const repo = config.directRelease.repository;
+    const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"], { allowFail: true });
+    if (existing.status === 0) { // P234 (26 December 2026): an earlier run made this release and stopped. Its files are kept, the missing ones are uploaded, and another file under the same name is refused, never overwritten.
+      const have = new Map(JSON.parse(existing.stdout).assets.map((a) => [a.name, a]));
+      for (const name of have.keys()) if (!assets.includes(name)) fail(`${tag} holds ${name}, which this run does not make: delete that release on GitHub, then run this again`);
+      for (const name of assets.filter((n) => have.has(n))) {
+        const theirs = have.get(name);
+        const local = path.join(out, name);
+        if (theirs.size !== statSync(local).size || (theirs.digest && theirs.digest !== `sha256:${sha256(local)}`)) fail(`${tag} holds another ${name}: delete that release on GitHub, then run this again; nothing is overwritten`);
+      }
+      const missing = assets.filter((n) => !have.has(n));
+      if (missing.length > 0) {
+        step(`upload the ${missing.length} files ${tag} lacks`);
+        run("gh", ["release", "upload", tag, ...missing.map((n) => path.join(out, n)), "--repo", repo]);
+      }
+      console.log(`${tag} exists: ${missing.length} missing uploaded, ${assets.length - missing.length} kept`);
+    } else {
     step(`create ${tag}`);
-    const notes = `RustRight Gate ${version} (${sha}) for macOS (arm64, x86_64), Windows (x86_64), and Linux (x86_64, arm64). Packaged with @rightkit/release direct-release: macOS binaries are Apple Developer ID signed (${config.directRelease.bootstrap.macosTeamId}) and notarized; Windows binary and release-manifest.cat are signed with Microsoft Artifact Signing; release-manifest.sig is ECDSA P-256 signed. Install or update in one command via install.sh or install.ps1.`;
+    const notes =`RustRight Gate ${version} (${sha}) for macOS (arm64, x86_64), Windows (x86_64), and Linux (x86_64, arm64). Packaged with @rightkit/release direct-release: macOS binaries are Apple Developer ID signed (${config.directRelease.bootstrap.macosTeamId}) and notarized; Windows binary and release-manifest.cat are signed with Microsoft Artifact Signing; release-manifest.sig is ECDSA P-256 signed. Install or update in one command via install.sh or install.ps1.`;
     run("gh", ["release", "create", tag, ...assets.map((n) => path.join(out, n)), "--repo", config.directRelease.repository, "--target", sha, "--title", `RustRight Gate ${version}`, "--notes", notes]);
     console.log(`published ${tag}`);
+    }
   }
 } finally {
   if (dellScript) {
