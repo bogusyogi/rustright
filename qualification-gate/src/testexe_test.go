@@ -317,3 +317,32 @@ func TestALongLogIsNotReadWhole(t *testing.T) {
 		t.Errorf("the end of the log: %d bytes were used\n%s", used, tail)
 	}
 }
+
+// A retained selection can contain a differently named test program: build and
+// test steps share the package selection, not their target-kind flags.
+func TestNamedTestBuildRequiresItsRetainedProgram(t *testing.T) {
+	target := t.TempDir()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(exes ...testExe) {
+		t.Helper()
+		if err := writeJSON(testExesFile(target), map[string]testSet{"--release": {Exes: exes}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const named = "cargo test --release --no-run --test wanted"
+	write(testExe{Name: "other", Kind: "test", Exe: program})
+	if testExesKept(target, named) {
+		t.Error("a differently named retained program cannot satisfy the named build")
+	}
+	write(testExe{Name: "wanted", Kind: "test", Exe: program})
+	if !testExesKept(target, named) {
+		t.Error("the named program exists and should permit reuse")
+	}
+	write()
+	if !testExesKept(target, "cargo test --release --no-run --lib") {
+		t.Error("an unnamed library selection can legitimately have no program")
+	}
+}

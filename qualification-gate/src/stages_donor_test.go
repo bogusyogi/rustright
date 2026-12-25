@@ -1,0 +1,63 @@
+package main
+
+import "testing"
+
+func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
+	for _, tc := range []struct {
+		name, commit                             string
+		torn, foreign, missing, unbound, stamped bool
+	}{
+		{name: "same commit", commit: "earlier"},
+		{name: "same tree different commit", commit: "later"},
+		{name: "same tree but commit-sensitive step", commit: "later", stamped: true},
+		{name: "interrupted replacement", commit: "earlier", torn: true},
+		{name: "different donor commits", commit: "earlier", foreign: true},
+		{name: "test missing", commit: "earlier", missing: true},
+		{name: "test not linked", commit: "earlier", unbound: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATE_HOME", t.TempDir())
+			alpha := Workspace{ID: "alpha", Tests: []Step{{Cmd: "test-alpha"}}}
+			if tc.stamped {
+				alpha.Build = []Step{{Cmd: "print-version $GATE_COMMIT"}}
+			}
+			beta := Workspace{ID: "beta", Tests: []Step{{Cmd: "test-beta"}}}
+			cfg := &Config{Workspaces: []Workspace{alpha, beta}}
+			donor := stageRun{rkey: "repo", tree: "files", sha: "earlier", cfg: cfg}
+			current := stageRun{rkey: donor.rkey, tree: donor.tree, sha: tc.commit, cfg: cfg}
+			receipt := func(ws Workspace) map[string]M {
+				return map[string]M{ws.ID: {"status": "pass", "steps": []M{{"name": "test:1", "status": "pass"}}}}
+			}
+			store := func(kind string, doc M) {
+				t.Helper()
+				if err := writeJSON(resultFile(donor.rkey, donor.tree, kind), doc); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store("preflight", M{"schema": "rustright.preflight/1", "commit": donor.sha, "tree": donor.tree, "status": "pass", "named": []string{alpha.ID, beta.ID}})
+			donorBuild, donorTest := donor.buildDoc([]*Workspace{&alpha}, receipt(alpha)), donor.testDoc([]*Workspace{&alpha}, receipt(alpha))
+			store("build", donorBuild)
+			donorTest["build_digest"] = resultDigest(donor.rkey, donor.tree, "build")
+			if tc.torn {
+				// Model an interruption between writes, even when both builds would otherwise produce identical documents.
+				store("build", donor.buildDoc([]*Workspace{&alpha}, receipt(alpha)))
+			}
+			if tc.foreign {
+				donorTest["commit"] = "unrelated"
+			}
+			if tc.unbound {
+				delete(donorTest, "build_digest")
+			}
+			if !tc.missing {
+				store("test", donorTest)
+			}
+			build, test := current.buildDoc([]*Workspace{&beta}, receipt(beta)), current.testDoc([]*Workspace{&beta}, receipt(beta))
+			current.keepEarlier(build, test)
+			want := !tc.torn && !tc.foreign && !tc.missing && !tc.unbound && !tc.stamped
+			_, carried := build["workspaces"].(M)[alpha.ID]
+			if carried != want || len(objs(test["outcomes"])) != either(want, 2, 1) {
+				t.Fatalf("carry = %v, want %v; outcomes = %v", carried, want, test["outcomes"])
+			}
+		})
+	}
+}
