@@ -136,9 +136,10 @@ func TestP185(t *testing.T) {
 	writeFakeTool(t, fakeBin, "cargo", "exit 0\n", "exit /b 0\r\n")
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	r := newRepo(t)
-	r.write("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
-	r.write("src/lib.rs", "")
-	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\nb = [\"cargo build --locked\"]\ntests = ['%s lanecheck %s']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"true\"\nreads = [\".\"]\n", self, laneLock().path))
+	r.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+	r.write("app/Cargo.lock", "version = 4\n")
+	r.write("app/src/lib.rs", "")
+	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"app\"\nbuild = [\"cargo build --locked\"]\ntests = ['%s lanecheck %s']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"true\"\nreads = [\".\"]\n", self, laneLock().path))
 	sha := r.commit()
 	// execute asks for a Class A pass of the workspace's checks, and the job's step list as it was checked: the same as a build's own preflight leaves.
 	cfg, _, err := readOnce(r.dir, sha)()
@@ -152,13 +153,13 @@ func TestP185(t *testing.T) {
 	if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, rkey, t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
 		t.Fatalf("the checks did not pass: %v %v", doc, err)
 	}
-	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": sha, "workspace": "app", "to": "test", "named": "app",
+	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": sha, "workspace": "app", "to": "build", "named": "app",
 		"steps_digest": cfg.digest()}, t.TempDir(), func() {})
 	steps := map[string]M{}
 	for _, s := range objs(result["steps"]) {
 		steps[str(s, "name")] = s
 	}
-	if str(steps["b:1"], "status") != "pass" {
+	if str(steps["build:1"], "status") != "pass" {
 		t.Fatalf("the build did not pass, so there is no compile to give back: %v", result)
 	}
 	if str(steps["test:1"], "status") != "pass" {
