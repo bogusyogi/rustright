@@ -50,14 +50,15 @@ func TestTestExeASelectionIsWhatTheBuildAndTheTestsShare(t *testing.T) {
 	if !reflect.DeepEqual(tests.tail, []string{"--nocapture", "x"}) || !tests.fail {
 		t.Fatalf("the arguments for the tests: %v, no-fail-fast %v", tests.tail, tests.fail)
 	}
-	lib, bin, it, bench := testExe{Name: "a", Kind: "lib"}, testExe{Name: "a", Kind: "bin"}, testExe{Name: "it", Kind: "test"}, testExe{Name: "b", Kind: "bench"}
+	lib, bin, it, bench := testExe{Name: "a", Kind: "lib"}, testExe{Name: "a", Kind: "bin"}, testExe{Name: "it", Kind: "test", Test: new(true)}, testExe{Name: "b", Kind: "bench"}
 	all, _ := parseCargoTest("cargo test --release")
 	one, _ := parseCargoTest("cargo test --release --test it")
+	yes, no := testExe{Name: "b", Kind: "bench", Test: new(true)}, testExe{Name: "e", Kind: "example", Test: new(false)}
 	for _, c := range []struct {
 		test cargoTest
 		exe  testExe
 		want bool
-	}{{all, lib, true}, {all, bin, true}, {all, bench, false}, {tests, it, true}, {tests, bench, false}, {one, it, true}, {one, lib, false}} {
+	}{{all, lib, true}, {all, bin, true}, {all, bench, false}, {tests, it, true}, {tests, bench, false}, {tests, yes, true}, {tests, no, false}, {one, it, true}, {one, lib, false}} {
 		if got := c.test.wanted(c.exe); got != c.want {
 			t.Errorf("%v runs %v: %v, want %v", c.test, c.exe, got, c.want)
 		}

@@ -355,7 +355,7 @@ func TestCratesOfOneLockShareAPassAndNoFailure(t *testing.T) {
 	} {
 		var asked, got []string
 		left := c.fails
-		reply, code := forEach("", "", crates, M{"status": "pass"}, now()+30, func(ws *Workspace, _ string) (M, int) {
+		reply, code := forEach("", "", "fetch", crates, M{"status": "pass"}, now()+30, func(ws *Workspace, _ string) (M, int) {
 			asked = append(asked, ws.ID)
 			if ws.Dir == "." && left > 0 {
 				left--

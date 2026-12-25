@@ -13,29 +13,25 @@ import (
 	"time"
 )
 
-// Stage 2 builds the test executables and Stage 3 runs them. A plain `cargo test … --no-run` build step is asked for Cargo's JSON messages; the test executables they name are kept beside the build, with each package's folder,
-// name and version, and a test step of the same package selection runs them directly: no Cargo, no compiler. The doctests run in Stage 2, once the build has passed, because rustdoc compiles.
-
+// Stage 2 retains Cargo artifacts and runs doctests; Stage 3 only runs retained programs.
 const messageFormat = "--message-format=json-diagnostic-rendered-ansi"
 
-// testExe is one test executable as Cargo reported it. Dir is the package's folder, relative to the workspace when it is in it.
 type testExe struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
+	Test    *bool  `json:"test"`
 	Exe     string `json:"exe"`
 	Dir     string `json:"dir"`
 	Pkg     string `json:"pkg"`
 	Version string `json:"version"`
 }
 
-// testSet is what one `cargo test --no-run` selection built.
 type testSet struct {
 	Exes   []testExe `json:"exes"`
 	Lib    bool      `json:"lib"` // a library whose doctests there are
 	LibDir string    `json:"libdir"`
 }
 
-// cargoTest is a plain `cargo test` command: its settings, what selects what is built and which test targets run, the test-name filters, and what follows `--`.
 type cargoTest struct {
 	lead, vars       []string // as written, and as name, value, name, value
 	sel, kinds, name []string
@@ -54,7 +50,6 @@ var (
 	ignored    = map[string]bool{"--locked": true, "--offline": true, "--frozen": true, "--timings": true, "-q": true, "--quiet": true}
 )
 
-// parseCargoTest reads a command that is `[NAME=value… | NAME='value'… | set NAME=value&&…] cargo test …` in plain words, and no other: no character a shell reads, no flag it does not know, no toolchain override.
 func parseCargoTest(cmd string) (cargoTest, bool) {
 	var c cargoTest
 	lead := either(runtime.GOOS == "windows", setWord, leadWord)
@@ -129,7 +124,22 @@ func (c cargoTest) scope() []string {
 	return scope
 }
 
-func (c cargoTest) key() string { return c.selection() + "\x00" + strings.Join(c.scope(), " ") }
+func (c cargoTest) prefix() string {
+	// Match recognized build settings; other assignments are runtime overlays.
+	var inputs []string
+	for i := 0; i < len(c.vars); i += 2 {
+		name := c.vars[i]
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		if strings.HasPrefix(name, "CARGO_") || strings.HasPrefix(name, "RUST") || slices.Contains(strings.Fields("CARGO PATH CC CXX AR CFLAGS CXXFLAGS CPPFLAGS LDFLAGS"), name) {
+			inputs = append(inputs, name+"="+c.vars[i+1])
+		}
+	}
+	return c.selection() + either(len(inputs) != 0, " "+digestOf(inputs), "") + "\x00"
+}
+
+func (c cargoTest) key() string { return c.prefix() + strings.Join(c.scope(), " ") }
 
 // An empty producer selects Cargo's default targets; a finite set cannot prove default coverage.
 func coversTestScope(built, want []string) bool {
@@ -142,13 +152,12 @@ func coversTestScope(built, want []string) bool {
 	})
 }
 
-// wanted says whether `cargo test` with these target flags runs this executable: no flag runs every kind but benchmarks.
 func (c cargoTest) wanted(e testExe) bool {
 	if len(c.kinds) == 0 {
 		return e.Kind != "bench"
 	}
 	for i, kind := range c.kinds {
-		if (kind == "all" || kind == e.Kind) && (c.name[i] == "" || c.name[i] == e.Name) {
+		if kind == "all" || kind == "test" && c.name[i] == "" && e.Test != nil && *e.Test || kind == e.Kind && (c.name[i] == "" && kind != "test" || c.name[i] == e.Name) {
 			return true
 		}
 	}
@@ -164,9 +173,12 @@ func (c cargoTest) missingNamedTarget(exes []testExe) int {
 	return -1
 }
 
+func hasTestMetadata(set testSet) bool {
+	return !slices.ContainsFunc(set.Exes, func(e testExe) bool { return e.Test == nil })
+}
+
 func testExesFile(target string) string { return filepath.Join(target, ".gate-test-exes.json") }
 
-// noRunCommand is the command with Cargo's JSON messages asked for, when it is a plain `cargo test … --no-run`.
 func noRunCommand(cmd string) (string, cargoTest, bool) {
 	c, ok := parseCargoTest(cmd)
 	if !ok || !c.noRun || c.doc || c.hasFormat {
@@ -178,7 +190,6 @@ func noRunCommand(cmd string) (string, cargoTest, bool) {
 	return cmd + " " + messageFormat, c, true
 }
 
-// cargoMessage is the part of a line of Cargo's JSON the gate reads.
 type cargoMessage struct {
 	Reason       string `json:"reason"`
 	PackageID    string `json:"package_id"`
@@ -188,6 +199,7 @@ type cargoMessage struct {
 		Name    string   `json:"name"`
 		Kind    []string `json:"kind"`
 		Doctest bool     `json:"doctest"`
+		Test    *bool    `json:"test"`
 	} `json:"target"`
 	Profile struct {
 		Test bool `json:"test"`
@@ -198,7 +210,6 @@ type cargoMessage struct {
 	} `json:"message"`
 }
 
-// packageOf is a package's name and version from its package id, in either of Cargo's spellings.
 func packageOf(id, manifest string) (name, version string) {
 	if before, after, ok := strings.Cut(id, "#"); ok { // path+file:///dir/name#name@1.2.3 or …/name#1.2.3
 		if n, v, at := strings.Cut(after, "@"); at {
@@ -212,8 +223,6 @@ func packageOf(id, manifest string) (name, version string) {
 	return filepath.Base(filepath.Dir(manifest)), ""
 }
 
-// readNoRunLog turns the log of a build step run with Cargo's JSON messages back into what a person reads (each compiler
-// message as rendered, the rest of Cargo's lines dropped) and returns the test executables it named.
 func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	f, err := os.Open(logPath)
 	if err != nil {
@@ -246,7 +255,7 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 				kind = either(strings.Contains(strings.Join(m.Target.Kind, " "), "lib"), "lib", m.Target.Kind[0])
 			}
 			lib = lib || m.Target.Doctest
-			exes = append(exes, testExe{Name: m.Target.Name, Kind: kind, Exe: m.Executable, Dir: filepath.ToSlash(dir), Pkg: name, Version: version})
+			exes = append(exes, testExe{Name: m.Target.Name, Kind: kind, Test: m.Target.Test, Exe: m.Executable, Dir: filepath.ToSlash(dir), Pkg: name, Version: version})
 		}
 	}
 	f.Close()
@@ -256,8 +265,6 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	return exes, lib, os.WriteFile(logPath, []byte(out.String()), 0o644)
 }
 
-// keepTestExes is what the build step does once Cargo has built the tests: keep the executables, and run the
-// library's doctests while the compile lane is still held. It returns why the step must fail, or "".
 func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
 	exes, lib, err := readNoRunLog(logPath, cwd)
 	if err != nil {
@@ -290,8 +297,6 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	return ""
 }
 
-// runTestExes runs a test step as Stage 3: each executable its `cargo test` would run, with the package's folder as the working directory and Cargo's variables set, and
-// neither Cargo nor rustc on PATH. handled is false when no build step of the same selection kept its executables, and the step then runs as written.
 func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64) (code int, seconds float64, timedOut, handled bool) {
 	c, ok := parseCargoTest(cmd)
 	if !ok || c.noRun && !c.doc {
@@ -304,13 +309,13 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		appendLine(logPath, "$ "+cmd+"\ngate: "+either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command"))
 		return either(proved, 0, 101), 0, false, true
 	}
-	key, prefix := c.key(), c.selection()+"\x00"
-	set, exact := all[key]
+	prefix := c.prefix()
+	set, exact := all[c.key()]
 	if !exact {
-		best := ""
+		best, broad := "", slices.Contains(c.scope(), "test/")
 		for k, candidate := range all {
 			scope, same := strings.CutPrefix(k, prefix)
-			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) {
+			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) && (!broad || hasTestMetadata(candidate)) {
 				best, set = k, candidate
 			}
 		}
@@ -324,7 +329,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		return 101, 0, false, true
 	}
 	started := time.Now()
-	run := slices.DeleteFunc(set.Exes, func(e testExe) bool { return !c.wanted(e) })
+	run := slices.DeleteFunc(set.Exes, func(e testExe) bool { return !exact && !c.wanted(e) })
 	var failed [][2]string // each program that failed, with how it ended and what it said last
 	defer func() {
 		for _, f := range failed { // at the log's end, where a later program that passed hid them (RightKit, 25 December 2026), and together no more than logTail shows
@@ -370,7 +375,6 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	return code, time.Since(started).Seconds(), false, true
 }
 
-// testExesKept says whether the programs this build step made for the tests are still there: a stored compile whose test programs are gone is compiled again.
 func testExesKept(target, cmd string) bool {
 	_, c, keeps := noRunCommand(cmd)
 	if !keeps {
@@ -379,10 +383,9 @@ func testExesKept(target, cmd string) bool {
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
 	set, found := all[c.key()]
-	return found && (!set.Lib || all[c.docKey()].Lib) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
+	return found && (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(set)) && (!set.Lib || all[c.docKey()].Lib) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
 }
 
-// libraryVariable is where the platform's loader looks for the libraries a test executable links.
 func libraryVariable() string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -393,7 +396,6 @@ func libraryVariable() string {
 	return "LD_LIBRARY_PATH"
 }
 
-// withPath puts directories in front of a path variable, as Cargo does for the tests it runs.
 func withPath(env Env, name string, dirs ...string) Env {
 	out := env.with()
 	key := name
@@ -407,8 +409,6 @@ func withPath(env Env, name string, dirs ...string) Env {
 	return out
 }
 
-// noCargoDir holds a cargo and a rustc that refuse to run, put first on PATH for the tests: a test stage that
-// reaches for the compiler fails. On Windows they are named .exe, the one name Rust's Command looks for: Windows refuses to start the text, and a .cmd is passed over.
 func noCargoDir() string {
 	dir := p("state", "no-cargo")
 	for _, tool := range []string{"cargo", "rustc"} {

@@ -497,6 +497,18 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
+	if trace := os.Getenv("FINDER_GIT_TRACE"); trace != "" && len(os.Args) == 6 && os.Args[3] == "cat-file" {
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		_, _ = fmt.Fprintln(f, os.Args[5])
+		_ = f.Close()
+		if os.Args[5] == "HEAD:child/leaf/pnpm-lock.yaml" {
+			time.Sleep(8 * time.Second)
+		}
+		os.Exit(1)
+	}
 	if took, err := time.ParseDuration(os.Getenv("SLOW_TOOL")); err == nil { // the Cargo or Go of a test of time: it takes this long and finds nothing wrong
 		time.Sleep(took)
 		os.Exit(0)

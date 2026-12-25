@@ -21,7 +21,7 @@ func TestFetchTimeoutDoesNotResolveRemainingLocks(t *testing.T) {
 		{ID: "same-as-ready", Dir: "ready", Kind: "node"},
 	}
 	var called []string
-	reply, code := forEach(repo, "HEAD", selected, M{"status": "pass"}, now()+30, func(ws *Workspace, _ string) (M, int) {
+	reply, code := forEach(repo, "HEAD", "fetch", selected, M{"status": "pass"}, now()+30, func(ws *Workspace, _ string) (M, int) {
 		called = append(called, ws.ID)
 		if ws.ID == "expired" {
 			return M{"workspace": ws.ID, "kind": ws.Kind, "status": "timeout", "log": "synthetic.log"}, exitTimeout

@@ -27,7 +27,7 @@ func TestFetchReusesCommonLockAncestryWithinRequest(t *testing.T) {
 		{ID: "b", Dir: "packages/b", Kind: "node"},
 	}
 	var locks []string
-	reply, code := forEach(repo, "HEAD", selected, M{"status": "pass"}, now()+60, func(ws *Workspace, lock string) (M, int) {
+	reply, code := forEach(repo, "HEAD", "fetch", selected, M{"status": "pass"}, now()+60, func(ws *Workspace, lock string) (M, int) {
 		locks = append(locks, lock)
 		return M{"workspace": ws.ID, "kind": ws.Kind, "status": "pass"}, exitOK
 	})

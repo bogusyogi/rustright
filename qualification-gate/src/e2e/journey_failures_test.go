@@ -66,6 +66,11 @@ func gateTestNames(t *testing.T) map[string]bool {
 				}
 				have[fn.Name.Name] = true
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					// Only registrations in the test body count. A nested function
+					// could be a callback or an unused helper, so we do not index it.
+					if _, ok := n.(*ast.FuncLit); ok {
+						return false
+					}
 					call, ok := n.(*ast.CallExpr)
 					if !ok || len(call.Args) == 0 {
 						return true

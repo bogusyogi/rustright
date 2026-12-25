@@ -445,7 +445,8 @@ func cmdStored(args []string) int {
 	}
 	tree, _ := treeOf(repo, sha)
 	named := a.val["workspace"] // what is asked about, else what this commit's preflight was asked for
-	doc := readJSON(resultFile(rkey, tree, "preflight"))
+	var doc M
+	raw := readJSONInto(resultFile(rkey, tree, "preflight"), &doc)
 	if len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
 		named = strs(doc["named"])
 	}
@@ -458,11 +459,20 @@ func cmdStored(args []string) int {
 		passed = classAPassed(repo, sha, cfg, strs(doc["named"]), false)
 	}
 	classA := either(passed, "pass", "none")
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, tree, "preflight"),
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
 		"build_digest": resultDigest(rkey, tree, "build"), "test_digest": resultDigest(rkey, tree, "test"), "tests_status": "not-required"},
 		either(classA == "pass", exitOK, exitFailed)
 	build := readJSON(resultFile(rkey, tree, "build"))
 	out["build_status"] = storedBuildStatus(build, tree, "")
+	if to != "check" && build != nil && (out["preflight_digest"] != build["preflight_digest"] || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
+		var admitted M
+		receipt := []byte(str(build, "preflight_receipt"))
+		if digest := sha256Hex(receipt); digest == build["preflight_digest"] && json.Unmarshal(receipt, &admitted) == nil && str(admitted, "tree") == tree && str(admitted, "status") == "pass" {
+			out["preflight_digest"] = digest
+		} else {
+			out["preflight_digest"], code = "", exitFailed
+		}
+	}
 	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
 		code = exitFailed // its build is its lints, and leaves no build.json
 	}

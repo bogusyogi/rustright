@@ -21,6 +21,14 @@ Each file carries the digest of the one before it (`preflight_digest`, `build_di
 required test is not stored as passing. Exit codes: 0 pass, 1 the code failed, 2 refused or a bad request, 4 a wait
 timed out. Dispatching a workflow is never a pass; only the watched conclusion is.
 
+`preflight.json` is the latest preflight verdict. A build retains the exact JSON text of its admitting receipt in
+`build.preflight_receipt`, bound by `build.preflight_digest`; a subsequent standalone preflight cannot replace that
+evidence. For build or package, `gate stored` uses matching latest bytes or verifies the embedded receipt. Its current
+class-A decision still uses the current checks independently. Without either matching copy it withholds the stored pass.
+A release verifier that accepts only the fixed `preflight.json` path must still reject a mismatch. Before consuming a
+historical receipt it must verify the embedded bytes against the build digest chain and authenticate current class A
+independently; it must not substitute the latest digest for the admitting digest.
+
 ## Step lists
 
 A commit's step list is its `.gate.toml` merged with what `internal/discover` finds in its manifests (`steps_from` in

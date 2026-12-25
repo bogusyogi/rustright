@@ -205,12 +205,7 @@ func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool
 	if err != nil {
 		return false
 	}
-	for _, item := range planned {
-		if !item.hit {
-			return false
-		}
-	}
-	return len(planned) > 0
+	return len(planned) > 0 && !slices.ContainsFunc(planned, func(item *planItem) bool { return !item.hit })
 }
 
 func trunkOf(repo string) string {

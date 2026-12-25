@@ -129,26 +129,26 @@ func ciStartable(repo, sha string) string {
 	if !ok {
 		return fmt.Sprintf("the CI workflow .github/workflows/%s is not in this commit", wf)
 	}
-	// RightKit's door finds the gate's run by the request id in its name (rightkit docs/CI.md, gate-start-binding.mjs gateStartRequestId): the run-name must carry inputs.request_id
-	// in an expression, a fallback after it allowed (RightKit's own: rightkit-shared-ci ${{ inputs.request_id || github.event_name }}), never in a comment.
-	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id\b[^}#\n]*\}\}`).MatchString(text) {
+	// RightKit finds the run by its literal request ID; also allow its fixed fallback for non-Gate requests.
+	if !regexp.MustCompile(`(?m)^run-name[ \t]*:[^#\n]*\$\{\{[ \t]*inputs\.request_id(?:[ \t]*\|\|[ \t]*github\.event_name)?[ \t]*\}\}`).MatchString(text) {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: its run-name does not carry ${{ inputs.request_id }}, by which RightKit finds the run", wf)
 	}
-	original := text
-	// Descend one level at a time in the standard two-space layout. Only direct input keys count.
+	original := text // Descend one level at a time; only direct keys count.
 	for level, key := range []string{"on", "workflow_dispatch", "inputs"} {
 		if text = workflowBlock(text, strings.Repeat("  ", level), key); text == "" {
 			return fmt.Sprintf("the CI workflow %s needs one workflow_dispatch trigger with an inputs mapping (check %s)", wf, key)
 		}
 	}
-	var missing []string
+	var bad []string
+	inputType := regexp.MustCompile(`(?m)^ {8,}(?:type|"type"|'type')[ \t]*:[ \t]*(?:(string|"string"|'string')(?:[ \t]+(?:#[^\r\n]*)?)?|[^\r\n]*)\r?$`)
 	for _, input := range []string{"expected_sha", "expected_tree", "request_id"} {
-		if !regexp.MustCompile(`(?m)^      ` + input + `:[ \t]*(?:#.*)?\r?$`).MatchString(text) {
-			missing = append(missing, "the input "+input)
+		block := workflowBlock(text, "      ", input)
+		if types := inputType.FindAllStringSubmatch(block, 2); block == "" || len(types) > 1 || len(types) == 1 && types[0][1] == "" {
+			bad = append(bad, input)
 		}
 	}
-	if len(missing) > 0 {
-		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it lacks %s", wf, strings.Join(missing, ", "))
+	if len(bad) > 0 {
+		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it needs string inputs %s", wf, strings.Join(bad, ", "))
 	}
 	if why := ciPolicy(original); why != "" {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)

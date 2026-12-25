@@ -583,10 +583,7 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 
 // holdsCargo is whether a folder (or file) is a Cargo manifest, or has one inside it.
 func (f *finder) holdsCargo(entry string) bool {
-	for name := range f.files {
-		if path.Base(name) == "Cargo.toml" && (name == entry || strings.HasPrefix(name, entry+"/")) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.all, func(name string) bool {
+		return path.Base(name) == "Cargo.toml" && (name == entry || strings.HasPrefix(name, entry+"/"))
+	})
 }

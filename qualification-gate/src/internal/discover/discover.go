@@ -156,21 +156,14 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 func (f *finder) committed(p string) bool { return f.files[p] || f.dirs[p] }
 
 func (f *finder) ignored(dir string) bool {
-	for _, seg := range strings.Split(dir, "/") {
-		if ignored[seg] {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.Split(dir, "/"), func(seg string) bool { return ignored[seg] })
 }
 
 func (f *finder) excluded(dir, id string) bool {
-	for _, ex := range f.cfg.exclude {
-		if ex = strings.Trim(path.Clean(ex), "/"); ex == id || ex == dir || ex != "." && strings.HasPrefix(dir, ex+"/") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.cfg.exclude, func(ex string) bool {
+		ex = strings.Trim(path.Clean(ex), "/")
+		return ex == id || ex == dir || ex != "." && strings.HasPrefix(dir, ex+"/")
+	})
 }
 
 func (f *finder) unique(id string) string {
@@ -483,12 +476,9 @@ func stage(over *wsConf, name string, found []any) []any {
 }
 
 func (f *finder) hasGoTests(dir string) bool {
-	for name := range f.files {
-		if strings.HasSuffix(name, "_test.go") && (dir == "." || strings.HasPrefix(name, dir+"/")) && !f.ignored(path.Dir(name)) && f.goOwner(name) == dir {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.all, func(name string) bool {
+		return strings.HasSuffix(name, "_test.go") && (dir == "." || strings.HasPrefix(name, dir+"/")) && !f.ignored(path.Dir(name)) && f.goOwner(name) == dir
+	})
 }
 
 func (f *finder) goOwner(file string) string {

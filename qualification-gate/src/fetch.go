@@ -57,12 +57,12 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	return execDependency(path, rev, "fetch", want, false, timeoutS)
 }
 
-func forEach(repo, sha string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
+func forEach(repo, sha, lane string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
 	results, code, over := []M{}, exitOK, false
 	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
 	probed := map[string]bool{}                                  // committed pnpm lock paths, scoped to this request
 	for _, ws := range selected {
-		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws, either(over, 0, deadline), probed)
+		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, lane, ws, either(over, 0, deadline), probed)
 		end := exitOK
 		switch {
 		case over:
@@ -91,20 +91,25 @@ func forEach(repo, sha string, selected []*Workspace, reply M, deadline float64,
 	return reply, code
 }
 
-// lockOf uses the nearest committed pnpm lock. A probe already in flight may outlast the deadline.
-func lockOf(repo, sha string, ws *Workspace, deadline float64, probed map[string]bool) string {
+// lockOf uses the nearest committed pnpm lock. Each probe uses only the remaining request time.
+func lockOf(repo, sha, lane string, ws *Workspace, deadline float64, probed map[string]bool) string {
 	switch ws.Kind {
 	case "", "cargo":
 		return path.Join(ws.Dir, "Cargo.lock")
 	case "node":
-		for at := path.Clean(ws.Dir); now() < deadline; at = path.Dir(at) {
+		for at := path.Clean(ws.Dir); lane == "fetch" && now() < deadline; at = path.Dir(at) {
 			lock := path.Join(at, "pnpm-lock.yaml")
 			found, known := probed[lock]
 			if !known {
-				_, err := gitRun(repo, map[string]string{"LC_ALL": "C"}, "", "cat-file", "-e", sha+":"+lock)
-				found = err == nil
+				var stderr strings.Builder
+				c := exec.Command(gitProgram(), "-C", repo, "cat-file", "-e", sha+":"+lock)
+				c.Env, c.Stderr = gitEnv(map[string]string{"LC_ALL": "C"}), &stderr
+				code, out, finished := capture(c, time.Duration((deadline-now())*float64(time.Second)))
+				found = finished && code == 0
+				msg := strings.TrimSpace(stderr.String())
+				msg = either(msg != "", msg, strings.TrimSpace(out))
 				// Do not memoize operational errors as missing committed paths.
-				if found || strings.HasPrefix(err.Error(), "fatal: path ") && (strings.HasSuffix(err.Error(), "does not exist in '"+sha+"'") || strings.HasSuffix(err.Error(), "exists on disk, but not in '"+sha+"'")) {
+				if finished && (found || strings.HasPrefix(msg, "fatal: path ") && (strings.HasSuffix(msg, "does not exist in '"+sha+"'") || strings.HasSuffix(msg, "exists on disk, but not in '"+sha+"'"))) {
 					probed[lock] = found
 				}
 			}
@@ -384,7 +389,7 @@ func execDependency(path, rev, lane string, want []string, offline bool, timeout
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", lane,
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
-	return forEach(repo, sha, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
+	return forEach(repo, sha, lane, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
 		if lane == "fetch" {
 			return fetchWorkspace(repo, sha, rkey, runID, ws, base, deadline, lock)
 		}

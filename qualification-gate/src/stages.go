@@ -31,6 +31,8 @@ func resultDigest(rkey, tree, name string) string {
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
+	preflightReceipt string // exact admitted bytes, kept with the build instead of the mutable latest slot
+
 	repo, sha, tree, rkey, source, preflightDigest string
 	trunk                                          string // origin/main when the checks were asked, for a list whose checks read history
 	cfg                                            *Config
@@ -99,7 +101,7 @@ func (r *stageRun) preflightPassed() bool {
 	var doc M
 	if raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc); raw != nil && str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
 		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false) {
-		r.preflightDigest = sha256Hex(raw)
+		r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
 		return true
 	}
 	return false
@@ -168,7 +170,7 @@ func (r *stageRun) runPreflight() error {
 	if err := writeBytes(resultFile(r.rkey, r.tree, "preflight"), raw); err != nil {
 		return refusal{"could not write preflight.json: " + err.Error()}
 	}
-	r.preflightDigest = sha256Hex(raw)
+	r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
 	return nil
 }
 
@@ -908,7 +910,7 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 		spaces[ws.ID], all = space, all && ok
 	}
 	return M{"schema": "rustright.build/1", "run_id": newID(), "commit": r.sha, "tree": r.tree, "preflight_digest": r.preflightDigest,
-		"status": either(all, "pass", "fail"), "workspaces": spaces}
+		"preflight_receipt": r.preflightReceipt, "status": either(all, "pass", "fail"), "workspaces": spaces}
 }
 
 // testDoc is test.json: one outcome for every test the step list requires of the selected workspaces, so that a test
