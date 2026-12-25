@@ -86,7 +86,7 @@ func TestP054RefusalAtOnce(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(gh, "gh-dispatch-422"), nil, 0o644)
 	began := time.Now()
 	code, doc := gateJSON(t, j.envBox, "remote", "--json")
-	if code != 2 || doc["status"] != "refused" || !strings.Contains(fmt.Sprint(doc["error"]), "HTTP 422") {
+	if code != 2 || doc["status"] != "refused" || !strings.Contains(fmt.Sprint(doc["ci"]), "HTTP 422") {
 		t.Errorf("a dispatch GitHub refused: exit %d, %v", code, doc)
 	}
 	if looks := strings.Count(readOr(callLog), "/runs?"); looks != 0 {
