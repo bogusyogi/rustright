@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -133,6 +134,9 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 	}
 	return out, nil
 }
+
+// goCompiles is a command that compiles Go: go build, test, install, vet, run, or a compiler tool called by hand.
+var goCompiles = regexp.MustCompile(`(^|[\s;&|(])go\s+(build|test|install|vet|run)\b|\bgo\s+tool\s+(compile|link|asm)\b`)
 
 func (c *Check) ofTheMachine() bool { return c.Workspace != "" && strings.HasPrefix(c.ID, "release-") }
 
@@ -288,6 +292,11 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 	planned, err := planChecks(repo, sha, cfg, named, lint)
 	if err != nil {
 		return nil, err
+	}
+	for _, item := range planned { // P119: Stage 1 compiles nothing, so a Go compile is refused by name before any check starts
+		if !item.check.Standard && goCompiles.MatchString(item.check.Cmd) {
+			return nil, refusal{"gate: check " + item.check.ID + " compiles Go (" + item.check.Cmd + "): Stage 1 compiles nothing. Move the command to a workspace's build or test step."}
+		}
 	}
 	results := map[string]M{}
 	var todo []*planItem
