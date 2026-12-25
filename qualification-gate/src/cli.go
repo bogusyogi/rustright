@@ -219,9 +219,6 @@ func printRun(reply M) {
 	}
 	if classA, ok := reply["class_a"].(M); ok && classA != nil {
 		c, _ := classA["counts"].(map[string]any)
-		if typed, ok := classA["counts"].(ClassACounts); ok { // inside `gate ci` the counts have not been through JSON
-			c = map[string]any{"total": typed.Total, "cached": typed.Cached, "ran": typed.Ran, "failed": typed.Failed}
-		}
 		n := func(key string) int { v, _ := num(c, key); return int(v) }
 		seconds, _ := num(classA, "seconds")
 		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", "Preflight",
