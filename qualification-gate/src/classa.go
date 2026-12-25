@@ -389,7 +389,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 			passed := got.code == 0 && edited[check.ID] == nil
 			entry["status"] = either(passed, "pass", "fail")
 			if passed {
-				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
+				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, "")
 			}
 			if files := edited[check.ID]; files != nil && got.logPath != "" {
 				note := "files changed while the checks of this request ran: " + someOf(files) + "\n" +

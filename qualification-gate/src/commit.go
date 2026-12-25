@@ -291,10 +291,8 @@ func cleanPath(path string) string {
 }
 
 func cleanOrDot(path string) string {
-	if c := cleanPath(path); c != "" && c != "." {
-		return c
-	}
-	return "."
+	c := cleanPath(path)
+	return either(c == "", ".", c)
 }
 
 // objectIDs is git's id for each path at that commit: a blob id for a file, a tree id for a folder. A path that does not exist gets "absent", so adding the file later

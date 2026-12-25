@@ -141,11 +141,8 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		}
 	}
 	doc := document{Checks: append([]outCheck{{ID: "standard", Standard: true}}, checks...), Workspaces: workspaces,
-		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: cfg.setup, LintSetup: f.installs, Parallel: cfg.parallelTests}
+		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: cfg.setup, LintSetup: f.installs, Parallel: cfg.parallelTests, CI: cfg.ci}
 	doc.Checks = append(doc.Checks, cfg.checks...)
-	if cfg.ci != nil {
-		doc.CI = cfg.ci
-	}
 	out, err := json.Marshal(doc)
 	if err != nil {
 		return "", "", false, err
@@ -241,13 +238,15 @@ func tomlText(text string) string {
 }
 
 // owner is the crate a file belongs to: the nearest folder above it with a manifest.
-func (f *finder) owner(file string) string {
+func (f *finder) owner(file string) string { return f.manifestOwner(file, "Cargo.toml", "-") }
+
+func (f *finder) manifestOwner(file, manifest, fallback string) string {
 	for d := path.Dir(file); ; d = path.Dir(d) {
-		if f.files[path.Join(d, "Cargo.toml")] {
+		if f.files[path.Join(d, manifest)] {
 			return d
 		}
 		if d == "." {
-			return "-"
+			return fallback
 		}
 	}
 }
@@ -297,7 +296,6 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		crate string // a discovered crate's folder; ws.Dir is its Cargo workspace's
 	}
 	autos := map[string]*auto{}
-	var order []string
 	byDir := map[string]string{}
 	crates := map[string][]string{} // a Cargo workspace with no package of its own: the ids of its crates
 	for _, dir := range roots {
@@ -316,7 +314,6 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 				crates[cargoID(dir)] = append(crates[cargoID(dir)], id)
 			}
 			autos[id] = &auto{ws: outWS{ID: id, Dir: dir}, crate: crate[0]}
-			order = append(order, id)
 		}
 	}
 	if f.cfg.includeGo {
@@ -347,7 +344,6 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 				continue // go.mod names no exact patch version, and .gate.toml pins none
 			}
 			autos[id] = &auto{ws: ws}
-			order = append(order, id)
 		}
 	}
 	for _, id := range sortedKeys(f.cfg.ws) {
@@ -375,13 +371,11 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		}
 		f.used[id] = true
 		autos[id] = &auto{ws: outWS{ID: id, Dir: path.Clean(over.dir), Kind: either(over.kind != "", over.kind, "cargo")}}
-		order = append(order, id)
 	}
-	sort.Strings(order)
-	var workspaces []outWS
+	workspaces := []outWS{}
 	var checks []outCheck
 	lockOf, systemsOf := map[string][]string{}, map[string][]string{}
-	for _, id := range order {
+	for _, id := range sortedKeys(autos) {
 		a := autos[id]
 		over := f.cfg.ws[id]
 		if over == nil {
@@ -428,17 +422,11 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	checks = append(checks, f.releaseChecks()...)
 	lints, installs := f.lintChecks()
 	checks, f.installs = append(checks, lints...), installs
-	if workspaces == nil {
-		workspaces = []outWS{}
-	}
 	return workspaces, checks, f.unread
 }
 
 func dirOf(dir string) string {
-	if dir == "." {
-		return ""
-	}
-	return dir
+	return either(dir == ".", "", dir)
 }
 
 func either[T any](ok bool, a, b T) T {
@@ -460,11 +448,7 @@ func stage(over *wsConf, name string, found []any) []any {
 	if set, ok := over.set[name]; ok {
 		steps = set
 	}
-	steps = append(slices.Clone(steps), over.extra[name]...)
-	if steps == nil {
-		steps = []any{}
-	}
-	return steps
+	return append(append([]any{}, steps...), over.extra[name]...)
 }
 
 func (f *finder) hasGoTests(dir string) bool {
@@ -473,13 +457,7 @@ func (f *finder) hasGoTests(dir string) bool {
 	})
 }
 
-func (f *finder) goOwner(file string) string {
-	for d := path.Dir(file); ; d = path.Dir(d) {
-		if f.files[path.Join(d, "go.mod")] || d == "." {
-			return d
-		}
-	}
-}
+func (f *finder) goOwner(file string) string { return f.manifestOwner(file, "go.mod", ".") }
 
 // topLevel is the committed entries directly inside dir that a Go or frontend build may read.
 func (f *finder) topLevel(dir string, skip func(name string) bool) []string {

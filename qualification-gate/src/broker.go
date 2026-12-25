@@ -836,8 +836,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if ok && mixed {
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]
 			} else if ok {
-				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
-					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
+				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds, str(job, "dirty_anchor"))
 				entry["status"] = "pass"
 			} else {
 				failed = true

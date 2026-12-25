@@ -146,17 +146,26 @@ type Config struct {
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
 	// Parallel: this repository's tests may run beside those of its other workspaces.
-	Parallel  bool   `json:"parallel_tests,omitempty"`
-	repo, sha string // where the list came from; unset for a list that was only parsed
-	ctxMu     sync.Mutex
-	ctxFor    map[string]Context
-	elsewhere int               // workspaces that only another system builds
-	history   string            // historyOf this run's files when its checks were asked; "" asks anew
-	carried   []string          // workspaces of an earlier request of the same files, whose stored checks stand
-	probeOnly bool              // preflight probes required tools but never installs workload toolchains
-	deadline  float64           // this request's original time limit also bounds installation and its lock wait
-	ctxErr    map[string]error  // a folder whose context could not be made: the request stops (checkContext)
-	said      map[string]string // what each tool answered in this request, by command, folder and environment
+	Parallel   bool   `json:"parallel_tests,omitempty"`
+	repo, sha  string // where the list came from; unset for a list that was only parsed
+	reflogOnce sync.Once
+	reflog     []string
+	ctxMu      sync.Mutex
+	ctxFor     map[string]Context
+	elsewhere  int               // workspaces that only another system builds
+	history    string            // historyOf this run's files when its checks were asked; "" asks anew
+	carried    []string          // workspaces of an earlier request of the same files, whose stored checks stand
+	probeOnly  bool              // preflight probes required tools but never installs workload toolchains
+	deadline   float64           // this request's original time limit also bounds installation and its lock wait
+	ctxErr     map[string]error  // a folder whose context could not be made: the request stops (checkContext)
+	said       map[string]string // what each tool answered in this request, by command, folder and environment
+}
+
+// Git resolves this checkout's HEAD reflog for both files and reftable backends.
+func checkoutLog(repo string, more ...string) []string {
+	args := []string{"reflog", "show", "--date=raw", "--format=%H%x09%P%x09%gD%x09%gs"}
+	raw, _ := gitRunUntil(repo, nil, "", now()+3, append(append(args, more...), "HEAD")...)
+	return splitLines(raw)
 }
 
 // CI names the committed workflow and ref used by ci and remote.
