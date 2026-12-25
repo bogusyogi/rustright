@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -278,6 +279,25 @@ func TestJourneyNormalDay(t *testing.T) {
 				t.Fatalf("helper %d outlived the package step that left it", pid)
 			}
 		}
+	})
+	// Found by the audits of 26 December 2026: with everything else stored the package is the first compile. It waited in line, a file changed, the build was to
+	// start anew, and nobody asked for that answer: "pass", and no package.
+	j.step("a package whose files change while it waits in line is not said to be made", func(t *testing.T) {
+		lib := filepath.Join(j.repo, "src", "lib.rs")
+		j.write("src/lib.rs", "//! before the package\n"+readText(t, lib))
+		j.commit("before the package")
+		j.say(0, "build", "--workspace", "app")
+		release := sync.OnceFunc(holdLane(t, j.envBox))
+		defer release()
+		going := j.start(j.repo, "build", "--workspace", "app", "--to", "package")
+		until(t, "the package waits in line", func() bool { return strings.Contains(going.err(), "waiting for the machine's compile lane") })
+		j.write("src/lib.rs", "//! while it waits\n"+readText(t, lib))
+		release()
+		if code := going.ends(); code == 0 && !strings.Contains(going.out(), "package:1") {
+			t.Errorf("a pass without a package:\n%s\n%s", going.out(), going.err())
+		}
+		j.commit("the edit")
+		contains(t, "the package of the edit", j.say(0, "build", "--workspace", "app", "--to", "package"), "package:1")
 	})
 
 	j.step("a doctest that fails stops the build", func(t *testing.T) {

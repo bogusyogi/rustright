@@ -580,7 +580,9 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
-		compile(packed, false)
+		if compile(packed, false); other != nil {
+			return other // the files changed while it waited in line: no package was made
+		}
 	}
 	failed = slices.ContainsFunc(report, stopped)
 	if after := str(job, "after"); after != "" && !failed {
