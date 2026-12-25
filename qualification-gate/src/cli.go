@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.37"
+var version = "0.6.38"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -199,7 +199,7 @@ func printSteps(steps []M, indent string) {
 			if reason := str(step, "reason"); reason != "" {
 				fmt.Printf("%s         %s\n", indent, reason)
 			}
-			for _, text := range lastN(splitLines(str(step, "tail")), 12) {
+			for _, text := range lastN(splitLines(str(step, "tail")), either(strings.Contains(str(step, "tail"), "gate: FAILED "), 30, 12)) {
 				fmt.Printf("%s         %s\n", indent, text)
 			}
 		}

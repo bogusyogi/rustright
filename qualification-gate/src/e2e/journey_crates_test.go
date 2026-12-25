@@ -197,23 +197,35 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		core := readText(t, filepath.Join(j.repo, "core", "src", "lib.rs"))
 		j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
 		j.write("core/src/lib.rs", core+"\npub fn late() -> u32 {\n    return 1;\n}\n")
-		if said := j.say(1, all...); !strings.Contains(said, "lint errors in jrn_core, jrn_other: nothing was compiled") || strings.Contains(said, "another build waited") || strings.Contains(said, "went on after") {
-			t.Errorf("a build that ends at its lint errors says so, names the crates that have them, and says nothing of the lane:\n%s", said)
-		}
-		doc := j.ask(1, all...)
-		for _, id := range []string{"jrn_core", "jrn_other"} {
-			if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "build:1 not-run", "b:2 not-run"}) {
-				t.Errorf("%s, which has a lint error: %v", id, got)
+		for _, mode := range []string{"false", "true"} {
+			j.env["GITHUB_ACTIONS"] = mode
+			hosted := mode == "true"
+			want := "lint errors in jrn_core, jrn_other: " + either(hosted, "the failing workspaces were not built", "nothing was compiled") + ", and these are the lint errors of every part"
+			if said := j.say(1, all...); !strings.Contains(said, want+"\n") || (hosted && strings.Contains(said, "nothing was compiled")) || strings.Contains(said, "another build waited") || strings.Contains(said, "went on after") {
+				t.Errorf("hosted=%v: want %q without a compile-lane claim:\n%s", hosted, want, said)
 			}
-		}
-		if got := statuses(doc, "jrn_app"); !slices.Contains(got, "b:1 pass") || slices.Contains(got, "b:2 pass") || slices.Contains(got, "build:1 pass") {
-			t.Errorf("a part was compiled in a build that could not pass, or its own lint was not run: %v", got)
-		}
-		for id, not := range map[string]string{"jrn_core": "other/src", "jrn_other": "core/src"} { // linted by one command, and each is told its own error
-			steps, _ := at(doc, "build", "workspaces", id, "steps").([]any)
-			tail := strings.ReplaceAll(fmt.Sprint(at(steps[0], "tail")), "\\", "/")
-			if !strings.Contains(tail, strings.TrimPrefix(id, "jrn_")+"/src/lib.rs") || strings.Contains(tail, not) {
-				t.Errorf("what %s is told:\n%s", id, tail)
+			doc := j.ask(1, all...)
+			for _, id := range []string{"jrn_core", "jrn_other"} {
+				if got := statuses(doc, id); !slices.Equal(got, []string{"b:1 fail", "build:1 not-run", "b:2 not-run"}) {
+					t.Errorf("%s, which has a lint error: %v", id, got)
+				}
+			}
+			got := statuses(doc, "jrn_app")
+			did := func(phase string) bool {
+				return slices.Contains(got, phase+" pass") || slices.Contains(got, phase+" cached")
+			}
+			if !did("b:1") || did("build:1") != hosted || did("b:2") != hosted {
+				t.Errorf("hosted=%v: the lint result or independent compile policy did not hold: %v", hosted, got)
+			}
+			if code, stored := gateJSON(t, j.envBox, "stored", "--to", "build"); code == 0 || stored["status"] != "not-stored" {
+				t.Errorf("hosted=%v: gate stored after failed lints: exit %d, %v", hosted, code, stored)
+			}
+			for id, not := range map[string]string{"jrn_core": "other/src", "jrn_other": "core/src"} { // linted by one command, and each is told its own error
+				steps, _ := at(doc, "build", "workspaces", id, "steps").([]any)
+				tail := strings.ReplaceAll(fmt.Sprint(at(steps[0], "tail")), "\\", "/")
+				if !strings.Contains(tail, strings.TrimPrefix(id, "jrn_")+"/src/lib.rs") || strings.Contains(tail, not) {
+					t.Errorf("what %s is told:\n%s", id, tail)
+				}
 			}
 		}
 		j.write("core/src/lib.rs", core)

@@ -618,27 +618,38 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			b.write("src.txt", label+"\n")
 			b.plan(plan)
 		}
-		holdB := j.held(filepath.Join(j.tmp, "hold-b3"))
-		broken("B3", holdB)
-		c.write("src.txt", "behind a build that fails\n")
-		c.plan(cfg("C3", noHold, noHold))
-		cut := begin("B", b)
-		j.awaits("B3-build")
-		next := begin("C", c)
-		waiting(t, 1)
-		letGo(t, holdB)
-		if cut.ends() == 0 {
-			t.Error("a build with a failed part ended as a pass")
+		for _, hosted := range []bool{false, true} {
+			j.env["GITHUB_ACTIONS"] = strconv.FormatBool(hosted)
+			label := either(hosted, "CI3", "B3")
+			holdB := j.held(filepath.Join(j.tmp, "hold-"+label))
+			broken(label, holdB)
+			c.write("src.txt", "behind a build that fails: "+label+"\n")
+			c.plan(cfg(label+"-behind", noHold, noHold))
+			cut := begin("B", b)
+			j.awaits(label + "-build")
+			next := begin("C", c)
+			waiting(t, 1)
+			letGo(t, holdB)
+			if cut.ends() != 1 {
+				t.Errorf("hosted=%v: a build with a failed part did not fail as code", hosted)
+			}
+			next.passes("the build that waited behind the failed one")
+			said := cut.out()
+			stopped := strings.Contains(said, "stopped after more failed: another build waited")
+			if hosted {
+				if !ran(label+"-later") || stopped || !strings.Contains(said, "workspace ws: pass") {
+					t.Errorf("hosted build did not continue with the independent part after a fault (%s):\n%s", j.noted(), said)
+				}
+			} else if ran(label+"-later") || !stopped {
+				t.Errorf("local build did not give the lane back and name the cut list (%s):\n%s", j.noted(), said)
+			}
+			if code, doc := gateJSON(t, b, "stored", "--to", "build"); code == 0 || doc["status"] != "not-stored" {
+				t.Errorf("hosted=%v: gate stored after the failure: exit %d, %v", hosted, code, doc)
+			}
 		}
-		next.passes("the build that waited behind the failed one")
-		cut.guard.Lock()
-		said := cut.stdout.String()
-		cut.guard.Unlock()
-		if ran("B3-later") || !strings.Contains(said, "stopped after more failed: another build waited") {
-			t.Errorf("with a build waiting, the part after the failed one was built or the cut list is not named (%s):\n%s", j.noted(), said)
-		}
+		j.env["GITHUB_ACTIONS"] = "false"
 		broken("B4", noHold)
-		said = b.say(1, both...)
+		said := b.say(1, both...)
 		if strings.Contains(said, "stopped after more failed") { // an app of this machine stood in the same line just then
 			return
 		}
@@ -685,29 +696,105 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 	})
 
+	// Floof, 25 December 2026: the longest tests go first, so a compile of tests that fails can now be the first of them, with a build in line.
+	j.step("a compile of tests that was moved first and fails gives the line back and stores no pass", func(t *testing.T) {
+		delete(j.env, "GATE_ARRIVED")
+		for _, hosted := range []bool{false, true} {
+			j.clear()
+			if err := os.WriteFile(j.ledger, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			j.env["GITHUB_ACTIONS"] = strconv.FormatBool(hosted)
+			mode := either(hosted, "hosted", "local")
+			clear(ours)
+			hold := j.held(filepath.Join(j.tmp, "hold-moved-tests-"+mode))
+			b, c := lay(j.project("moved-"+mode), "moved", noHold, noHold), lay(j.project("moved-behind-"+mode), "behind", noHold, noHold)
+			both := []string{"build", "--workspace", "one", "--workspace", "two"}
+			plan := func(label string, slowCompile ...string) { // the tests of two take a second, those of one take none
+				var all []map[string]any
+				for _, id := range []string{"one", "two"} {
+					step := func(what string) string { return stepCmd("step", j.ledger, label+"-"+id+what, "src.txt", "0") }
+					compile := []string{step("-tests")}
+					if id == "two" {
+						compile = append(compile, slowCompile...)
+					}
+					all = append(all, space(id, map[string]any{"kind": "cargo", "tests": []string{either(id == "two", stepCmd("sleep", "1"), stepCmd("pass"))},
+						"build": []string{step("-crate") + " && " + stepCmd("pass", "cargo")}, "b": []string{strings.Join(append(compile, stepCmd("pass", "cargo test --release")), " && ")}}))
+				}
+				b.write("src.txt", label+"\n")
+				b.plan(planOf(nil, all...))
+				b.write(".gate.toml", "parallel_tests = true\n"+readText(t, filepath.Join(b.repo, ".gate.toml")))
+			}
+			at := func(label string) int { return slices.Index(strings.Split(j.noted(), ","), label) }
+			plan("known")
+			b.say(0, both...)
+			if at("known-one-tests") < 0 || at("known-one-tests") > at("known-two-tests") {
+				t.Errorf("with no time on record the order is not the one asked for: %s", j.noted())
+			}
+			plan("moved", stepCmd("hold", hold), stepCmd("fail", "1"))
+			cut := b.start(b.repo, both...)
+			ours[strconv.Itoa(cut.cmd.Process.Pid)] = true
+			cut.reaches("the longest tests are compiled", func() bool { return at("moved-two-tests") >= 0 })
+			next := c.start(c.repo, "build", "--workspace", "ws")
+			ours[strconv.Itoa(next.cmd.Process.Pid)] = true
+			waiting(t, 1)
+			letGo(t, hold)
+			if code := cut.ends(); code != 1 {
+				t.Errorf("a build whose tests do not compile: exit %d", code)
+			}
+			next.passes("the build that waited behind the failed compile of tests")
+			stopped := strings.Contains(cut.out(), "stopped after two failed: another build waited")
+			one, first := at("moved-one-tests"), at("moved-two-tests")
+			if at("moved-two-crate") < 0 || first < 0 {
+				t.Errorf("the expected first test compile did not run (%s):\n%s", j.noted(), cut.out())
+			}
+			if hosted {
+				if one <= first || stopped || !strings.Contains(cut.out(), "workspace one: pass") {
+					t.Errorf("hosted build did not continue after the failed test compile (%s):\n%s", j.noted(), cut.out())
+				}
+			} else if one >= 0 || !stopped {
+				t.Errorf("local build did not give the lane back after the failed test compile (%s):\n%s", j.noted(), cut.out())
+			}
+			if code, doc := gateJSON(t, b, "stored", "--to", "build"); code == 0 || doc["status"] != "not-stored" {
+				t.Errorf("gate stored after the failure: exit %d, %v", code, doc)
+			}
+			if left := b.runningIn(b.repo); len(left) != 0 {
+				t.Errorf("the failed build still holds its folder: %v", left)
+			}
+			before := strings.Count(j.noted(), "moved-two-tests")
+			b.say(1, both...)
+			if strings.Count(j.noted(), "moved-two-tests") != before+1 {
+				t.Errorf("the failed compile of tests was not asked again: %s", j.noted())
+			}
+		}
+	})
+
 	j.step("tests run at a lower priority than compiles, and on Windows, which would starve them, at the same", func(t *testing.T) {
 		j.clear()
 		standardStub(j.write)
-		level := func(name string) (cmd, file string) {
-			file = filepath.Join(j.tmp, name+"-priority")
-			if runtime.GOOS == "windows" {
-				return `powershell -NoProfile -Command "(Get-Process -Id $PID).PriorityClass" > "` + file + `"`, file
-			}
-			return `ps -o nice= -p $$ > "` + file + `"`, file
-		}
-		building, builds := level("build")
-		testing, tests := level("test")
-		j.plan(planOf(nil, space("ws", map[string]any{"build": []string{building}, "tests": []string{testing}})))
+		j.plan(planOf(nil, space("ws", map[string]any{"build": []string{stepCmd("priority", j.ledger, "build")}, "tests": []string{stepCmd("priority", j.ledger, "test")}})))
 		j.say(0, "build", "--workspace", "ws")
-		b, s := strings.TrimSpace(readText(t, builds)), strings.TrimSpace(readText(t, tests))
-		low := s == b && b != "" // Windows
-		if runtime.GOOS != "windows" {
-			was, _ := strconv.Atoi(b)
-			is, err := strconv.Atoi(s)
-			low = err == nil && is > was
+		got := map[string]float64{}
+		for _, row := range j.ledgerEvents("priority") {
+			where, whereOK := row["where"].(string)
+			value, valueOK := row["value"].(float64)
+			if _, dup := got[where]; !whereOK || !valueOK || dup {
+				t.Fatalf("invalid priority receipt: %v", row)
+			}
+			got[where] = value
 		}
-		if !low {
-			t.Errorf("a build step ran at %q and a test step at %q", b, s)
+		b, bok := got["build"]
+		s, sok := got["test"]
+		low := (b != 0 && s == b) // Windows GetPriorityClass returns zero on error.
+		switch runtime.GOOS {
+		case "linux":
+			low = b > 0 && s > 0 && s < b // Linux's raw getpriority is 20 minus nice.
+		case "windows":
+		default:
+			low = s > b
+		}
+		if !bok || !sok || !low {
+			t.Errorf("the build and test must both witness their priority: %v", got)
 		}
 	})
 

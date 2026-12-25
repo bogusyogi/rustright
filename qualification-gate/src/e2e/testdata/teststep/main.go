@@ -278,6 +278,10 @@ func main() {
 				}
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-no-run-id")); err == nil {
 					fmt.Println("{}")
+				} else if _, err := os.Stat(filepath.Join(selfDir, "gh-by-commit")); err == nil { // each commit has a run of its own, numbered after it
+					_, sha, _ := strings.Cut(line, "inputs[expected_sha]=")
+					id, _ := strconv.ParseInt(sha[:8], 16, 64)
+					fmt.Printf("{\"workflow_run_id\": %d}\n", 1+id)
 				} else {
 					fmt.Println(`{"workflow_run_id": 27100000001, "run_url": "https://api.github.com/x", "html_url": "https://github.com/x"}`)
 				}
@@ -286,7 +290,10 @@ func main() {
 				fmt.Println("{}")
 				return
 			case strings.Contains(endpoint, "/actions/runs/"): // a run as the test sets it: "<status> <head_sha> [conclusion]"
-				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run"))
+				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run-"+filepath.Base(endpoint)))
+				if err != nil {
+					said, err = os.ReadFile(filepath.Join(selfDir, "gh-run"))
+				}
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "gh: HTTP 404")
 					os.Exit(1)

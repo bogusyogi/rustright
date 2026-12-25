@@ -225,7 +225,7 @@ func (h *folderHold) leave() {
 }
 
 // claimBuild refuses a run, before it waits for anything, when another run of the same command has one of its workspaces
-// of this repository queued or running, in any folder and of any commit: the owner cancels that one or waits for it.
+// of this repository queued or running, in any folder and of any commit (of remote: the same commit): the owner cancels that one or waits for it.
 func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release func(), err error) {
 	liveRuns("asked")                               // what dead runs left is ended first: it can take longer than others wait for the lock below
 	one := &OsLock{path: p("asked", "asking.lock")} // two that ask at the same moment are looked at one after the other
@@ -239,7 +239,11 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 	}
 	for _, rec := range liveRuns("asked") {
 		theirs, _ := rec["workspaces"].([]any)
-		if str(rec, "repo_key") != rkey || str(rec, "route") != str(h.rec, "route") || !slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) }) {
+		same := slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) })
+		if str(h.rec, "route") == "remote" { // it compiles nothing here, so only the same commit is the same run
+			same = str(rec, "commit") == str(h.rec, "commit")
+		}
+		if str(rec, "repo_key") != rkey || str(rec, "route") != str(h.rec, "route") || !same {
 			continue
 		}
 		id := str(rec, "run_id")
