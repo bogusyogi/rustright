@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -20,7 +19,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -209,28 +207,15 @@ func writeBytes(path string, raw []byte) error {
 	return err
 }
 
-// Retry transient failures for one second: sharing and lock violations on Windows, a busy file elsewhere. Any other error, and a missing
-// file, return at once: a permission error repeated 20 times is the same error (P170, 26 December 2026).
+// Retry transient sharing failures on Windows for one second. Missing files return immediately.
 func settled(change func() error) (err error) {
 	for attempt := 0; attempt < 20; attempt++ {
-		if err = change(); err == nil || !transient(err) {
+		if err = change(); err == nil || os.IsNotExist(err) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	return err
-}
-
-// transient is a failure that may pass by itself: access denied, sharing and lock violations on Windows, EBUSY elsewhere.
-func transient(err error) bool {
-	var errno syscall.Errno
-	if !errors.As(err, &errno) {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		return errno == 5 || errno == 32 || errno == 33
-	}
-	return errno == syscall.EBUSY
 }
 
 func remove(path string) bool { return settled(func() error { return os.Remove(path) }) == nil }
