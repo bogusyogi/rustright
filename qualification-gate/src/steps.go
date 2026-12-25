@@ -141,22 +141,33 @@ var (
 	cargoOnly     = setOf(strings.Fields("build b clippy check c doc d rustc install")) // compiles and nothing else
 	leavesFolder  = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|chdir|pushd)\s`)
 	ownFolder     = regexp.MustCompile(`\b(?:CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR|CARGO_BUILD_BUILD_DIR)\s*=`)
+	cargoVariable = regexp.MustCompile(`\bCARGO_[A-Za-z0-9_]*\s*=`) // P122: any Cargo variable set on the command's line, or before it in the step
 )
 
 // cargoProblem is why a step's Cargo commands are not allowed, or "": each command of a chain is read, under any of Cargo's names for it (L163, L175, LR10-9).
 func cargoProblem(cmd, class string) string {
 	for _, run := range cargoRuns(cmd) {
-		release, folder := false, false
+		release, folder, toolchain, flag := false, false, false, false
 		for n, arg := range run.args {
 			next := either(n+1 < len(run.args), run.args[min(n+1, len(run.args)-1)], "")
 			release = release || arg == "--release" || arg == "-r" || arg == "--profile=release" || arg == "--profile" && next == "release"
 			folder = folder || strings.HasPrefix(arg, "--target-dir") || strings.HasPrefix(arg, "--build-dir") || strings.HasPrefix(arg, "build.target-dir") || strings.HasPrefix(arg, "build.build-dir")
+			toolchain = toolchain || strings.HasPrefix(arg, "+")
+			flag = flag || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "-j") || strings.HasPrefix(arg, "--jobs") || strings.HasPrefix(arg, "-Z")
 		}
 		switch {
 		case run.verb == "clean":
 			return "deletes what the machine has built (cargo clean)"
 		case folder || ownFolder.MatchString(run.before):
 			return "names a build folder of its own: the machine has one"
+		case cargoVariable.MatchString(run.before):
+			return "sets a Cargo variable of its own: what is compiled is the release profile and nothing else"
+		case toolchain:
+			return "names a toolchain of its own: the pin is rust-toolchain.toml"
+		case flag:
+			return "passes --config, -j or -Z: what is compiled is the release profile and nothing else"
+		case run.verb == "package":
+			return "packages a crate, which compiles it outside the build folder"
 		case leavesFolder.MatchString(run.before):
 			return "changes folder before it runs Cargo: name the folder as the workspace's 'dir'"
 		case class == "test" && cargoOnly[run.verb]:

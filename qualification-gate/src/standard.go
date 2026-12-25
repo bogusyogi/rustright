@@ -198,6 +198,7 @@ func stdCode(text string, re *regexp.Regexp) bool {
 }
 
 type stdSteps struct {
+	Setup  []json.RawMessage // the repository's own setup steps
 	Checks []struct {
 		ID, Cmd string
 	}
@@ -253,6 +254,12 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			broken = append(broken, line)
 		}
 	}
+	for _, raw := range steps.Setup { // P6 holds for the repository's setup steps as for the workspaces' (P122)
+		cmd, _ := stdStep(raw)
+		if why := cargoProblem(cmd, "build"); why != "" {
+			say("P6", "setup %q %s", cmd, why)
+		}
+	}
 	all := stdSorted(files)
 	committed := func(p string) bool {
 		p = strings.Trim(path.Clean(p), "/")
@@ -281,7 +288,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			}
 		}
 		// P4: --all-features turns on every optional dependency, and the crates they share are built twice.
-		for n, raw := range append(append(append(append([]json.RawMessage{}, ws.Tests...), ws.B...), ws.Build...), ws.Package...) {
+		for n, raw := range slices.Concat(ws.Tests, ws.B, ws.Build, ws.Package, ws.Setup) {
 			cmd, _ := stdStep(raw)
 			if why := cargoProblem(cmd, either(n < len(ws.Tests), "test", "build")); why != "" { // P6: every Cargo command of every step
 				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
@@ -423,6 +430,41 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		say("W1", "%s names a compiler wrapper or sccache", name)
 	}
 	conf, _ := discover.ParseTOML(read(".gate.toml"))
+	// C1, C2 (26 December 2026; the rules of 0a17d4b, written against .gate.toml's [ci] and not the retired gate.json): the workflow [ci]
+	// names is committed, starts on its workflow_dispatch alone and takes the inputs the gate sends; no other workflow compiles on a trigger of its own.
+	ciRel := ""
+	if ci, _ := conf["ci"].(map[string]any); ci != nil {
+		wf, _ := ci["workflow"].(string)
+		ciRel = ".github/workflows/" + wf
+		if !files[ciRel] {
+			say("C1", ".gate.toml names the workflow %s, and %s is not committed", wf, ciRel)
+		} else {
+			on, inputs := stdTriggers(read(ciRel))
+			if started := strings.Join(stdSorted(on), ", "); len(on) != 1 || !on["workflow_dispatch"] {
+				say("C1", "%s is started by %s: only the gate's workflow_dispatch may start CI", ciRel, either(started == "", "nothing", started))
+			}
+			var missing []string
+			for _, input := range []string{"expected_sha", "expected_tree", "request_id"} {
+				if !inputs[input] {
+					missing = append(missing, input)
+				}
+			}
+			if len(missing) > 0 {
+				say("C1", "%s does not take the inputs the gate sends: %s", ciRel, strings.Join(missing, ", "))
+			}
+		}
+	}
+	for _, rel := range all {
+		if !strings.HasPrefix(rel, ".github/workflows/") || rel == ciRel || !(strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) || !stdCompiles.MatchString(read(rel)) {
+			continue
+		}
+		on, _ := stdTriggers(read(rel))
+		delete(on, "workflow_dispatch")
+		delete(on, "workflow_call")
+		if len(on) > 0 {
+			say("C2", "%s compiles and is started by %s: compiles go through the gate", rel, strings.Join(stdSorted(on), ", "))
+		}
+	}
 	ready := false // R5 holds for an app on @rightkit/release 0.6.120 or later, which derives what it refuses
 	for name := range files {
 		ready = ready || slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
@@ -523,6 +565,42 @@ func stdBuildScript(rel, text string, made []string, committed func(string) bool
 	if stdWrites.MatchString(text) && !strings.Contains(text, "OUT_DIR") {
 		say("B2", "%s writes files and never names OUT_DIR: it writes into the source", rel)
 	}
+}
+
+var stdTriggerWords = regexp.MustCompile(`[a-z_]+`)
+
+// stdTriggers is what starts a workflow, and the inputs it takes: the keys under its top-level `on:` (C1, C2). Read line by line, as the
+// gate's other workflow checks are; a comment after `on:` names no trigger.
+func stdTriggers(text string) (on, inputs map[string]bool) {
+	on, inputs = map[string]bool{}, map[string]bool{}
+	inside := false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		depth := len(line) - len(strings.TrimLeft(line, " \t"))
+		switch {
+		case depth == 0:
+			first, rest, _ := strings.Cut(line, ":")
+			inside = strings.Trim(first, `'" `) == "on" || strings.Trim(first, `'" `) == "true"
+			rest, _, _ = strings.Cut(rest, "#")
+			if inside {
+				for _, word := range stdTriggerWords.FindAllString(rest, -1) { // on: push   or   on: [push, pull_request]
+					on[word] = true
+				}
+			}
+		case inside && depth == 2:
+			if key, _, ok := strings.Cut(line, ":"); ok {
+				on[strings.Trim(strings.TrimSpace(key), `'"`)] = true
+			}
+		case inside && depth == 6:
+			if key, _, ok := strings.Cut(strings.TrimSpace(line), ":"); ok {
+				inputs[strings.Trim(key, `'"`)] = true
+			}
+		}
+	}
+	return on, inputs
 }
 
 // standardCommit holds a commit to the standard, read through git: what the `standard` row runs.

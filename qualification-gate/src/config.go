@@ -303,6 +303,9 @@ func timeout(n, def int, where string, problems *[]string) int {
 	return n
 }
 
+// publishing is a command that publishes or signs by what it does (P179, 26 December 2026): signing and releases are @rightkit/release's, through right-release.
+var publishing = regexp.MustCompile(`(?i)\bgh\s+release\s+(?:create|upload|edit)\b|\b(?:npm|pnpm|yarn|cargo|right-release)\s+(?:[^\s&|;]+\s+)*?publish(?:\s|$)|\bcodesign\b|\bnotarytool\b|\bsigntool(?:\.exe)?\b`)
+
 // steps checks a list of steps and keeps those of this system. A setup step's outputs are from its workspace's folder and may be above it (a Tauri app's frontend sits
 // above src-tauri); a workspace's parse holds them inside the repository.
 func steps(list []Step, where, dir string, problems *[]string) []Step {
@@ -317,6 +320,8 @@ func steps(list []Step, where, dir string, problems *[]string) []Step {
 			continue
 		case step.Signs != nil: // the gate no longer pins a step's programs: say so, never ignore a pin
 			*problems = append(*problems, at+": 'signs' is no longer supported: the gate does not pin the programs a step starts")
+		case publishing.MatchString(step.Cmd):
+			*problems = append(*problems, fmt.Sprintf("%s: %q publishes or signs: that is @rightkit/release's, through right-release, never a step's", at, publishing.FindString(step.Cmd)))
 		}
 		if !thisSystem(step.Systems, at, problems) {
 			continue
