@@ -10,8 +10,9 @@ import (
 	"testing"
 )
 
-// An uncommitted tree is refused before any workflow probe. A committed tree
-// still reaches the workflow probe and refuses a missing workflow before Class A.
+// An uncommitted tree is refused before any workflow probe. Admission checks
+// the committed tree for the workflow before Class A; it reads a present
+// workflow by commit but does not resolve the dispatch ref on any refusal.
 func TestCIPreflightOnlyProbesWorkflowForACommit(t *testing.T) {
 	j := newJourney(t)
 	_, ghCalls := j.installMockGH()
@@ -24,13 +25,19 @@ func TestCIPreflightOnlyProbesWorkflowForACommit(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, src, refusal string
+		hasWorkflow        bool
 		probes             []string
 	}{
-		{"uncommitted", "edited\n", "commit them first", []string{"commit type"}},
-		{"committed", "committed\n", "the CI workflow .github/workflows/ci.yml is not in this commit", []string{"workflow ref"}},
+		{"uncommitted", "edited\n", "commit them first", false, []string{"commit type"}},
+		{"committed_missing", "committed\n", "the CI workflow .github/workflows/ci.yml is not in this commit", false, nil},
+		{"committed_invalid", "committed\n", "its run-name does not carry", true, []string{"workflow contents"}},
 	} {
 		j.step(tc.name, func(t *testing.T) {
 			j.write("src.txt", tc.src)
+			if tc.hasWorkflow {
+				j.write(".github/workflows/ci.yml", "name: no request ID\n")
+				j.commit("present workflow that cannot be dispatched")
+			}
 			for _, args := range [][]string{{"remote", "--json"}, {"ci", "--workspace", "ws", "--json"}} {
 				trace := filepath.Join(t.TempDir(), "git-trace.jsonl")
 				j.env["GIT_TRACE2_EVENT"] = trace
@@ -71,6 +78,8 @@ func ciPreflightGitProbes(t *testing.T, path string) []string {
 		switch {
 		case event.Argv[3] == "cat-file" && event.Argv[4] == "-t":
 			probes = append(probes, "commit type")
+		case event.Argv[3] == "show" && strings.HasSuffix(event.Argv[4], ":.github/workflows/ci.yml"):
+			probes = append(probes, "workflow contents")
 		case event.Argv[3] == "for-each-ref" && event.Argv[4] == "--points-at":
 			probes = append(probes, "workflow ref")
 		}

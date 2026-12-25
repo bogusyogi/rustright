@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -169,12 +170,10 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 				problem = "setup did not produce every declared output, or an output could not be read: " + strings.Join(missing, ", ")
 			}
 			if problem == "" {
-				made := []string{}
-				for name, ok := range untracked(cwd) {
-					if ok && !before[name] {
-						made = append(made, name)
-					}
-				}
+				after := untracked(cwd)
+				made := slices.DeleteFunc(append([]string{}, slices.Collect(maps.Keys(after))...), func(name string) bool {
+					return !after[name] || before[name]
+				})
 				if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made,
 					"made": setupOutputs(cwd, made)}); err != nil {
 					problem = "could not persist setup evidence: " + err.Error()

@@ -101,11 +101,9 @@ func detachRun(route string, a *parsed, args []string) int {
 	if _, err := spawnDetached([]string{self, "_detached", id}, os.Environ()); err != nil {
 		return refused(a, fmt.Errorf("could not start the run: %v", err))
 	}
-	if a.flag["json"] {
-		printJSON(M{"run_id": id, "state": "running", "commit": sha, "route": route})
-	} else {
-		fmt.Println(id)
-	}
+	a.show(M{"run_id": id, "state": "running", "commit": sha, "route": route}, func(reply M) {
+		fmt.Println(reply["run_id"])
+	})
 	return exitOK
 }
 
