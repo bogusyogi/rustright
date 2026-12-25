@@ -281,6 +281,7 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 }
 
 func (r *stageRun) reportPreflight(a *parsed) int {
+	noteRed("", objs(r.preflight["checks"]))
 	if a.flag["json"] {
 		answer(r.preflight)
 	} else {
@@ -634,6 +635,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			return exitUsage, nil
 		}
 		results[ws.ID] = result
+		noteRed(ws.ID, objs(result["steps"]))
 		if files, _ := result["edited"].([]string); files != nil {
 			changed = files
 		}

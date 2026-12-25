@@ -184,6 +184,24 @@ func crateCount(log string) string {
 	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", len(lines)-reused, reused, 100*reused/len(lines))
 }
 
+// redAt is the first thing of this run that failed and where its log is, for the end that is kept on record.
+var redAt string
+
+func noteRed(where string, rows []M) {
+	at := slices.IndexFunc(rows, stopped)
+	if redAt != "" || at < 0 {
+		return
+	}
+	row := rows[at]
+	redAt = strings.TrimSpace(where+" "+either(str(row, "name") != "", str(row, "name"), str(row, "id"))) + " " + either(row["status"] == "fail", "failed", str(row, "status"))
+	if why := str(row, "reason"); why != "" {
+		redAt += " (" + why + ")"
+	}
+	if log := str(row, "log"); log != "" {
+		redAt += ", log " + log
+	}
+}
+
 func printSteps(steps []M, indent string) {
 	for _, step := range steps {
 		status := str(step, "status")

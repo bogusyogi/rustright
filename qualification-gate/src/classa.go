@@ -238,6 +238,7 @@ type outcome struct {
 	seconds  float64
 	timedOut bool
 	logPath  string
+	late     bool // the request's time was up before it started
 }
 
 // runCheck runs one check in its folder of the checkout. deadline is the request's (G16): a check is never given more time than is left of it.
@@ -247,14 +248,14 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	remove(logPath)
 	cwd := filepath.Join(repo, filepath.FromSlash(check.Dir))
 	if !isDir(cwd) {
-		return outcome{127, 0, false, logPath}
+		return outcome{code: 127, logPath: logPath}
 	}
 	limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
 	if check.Named {
 		env = env.with("GATE_WORKSPACES", item.names)
 	}
 	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, min(limit, max(deadline-now(), 0.001)))
-	return outcome{code, seconds, timedOut, logPath}
+	return outcome{code: code, seconds: seconds, timedOut: timedOut, logPath: logPath}
 }
 
 func changedAt(name string) time.Time {
@@ -324,11 +325,15 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, owner, cfg.checkSetupContext())
 		}
 	}
-	if len(todo) > 0 && !setupOK {
-		for _, item := range todo {
-			results[item.check.ID] = M{"id": item.check.ID, "status": "not-run", "reason": "setup-failed"}
-		}
-	} else if len(todo) > 0 {
+	if !setupOK { // what needs none of it runs, so that one round names its faults too
+		todo = slices.DeleteFunc(todo, func(item *planItem) bool {
+			if !item.check.needsNoSetup() {
+				results[item.check.ID] = M{"id": item.check.ID, "status": "not-run", "reason": "setup-failed"}
+			}
+			return !item.check.needsNoSetup()
+		})
+	}
+	if len(todo) > 0 {
 		// A setup step may not change the commit's files: the checks would judge other files under the commit's name.
 		outcomes, slots := make([]outcome, len(todo)), make(chan struct{}, budgetNow()) // the checks share the machine's cores
 		began, ended := make([]time.Time, len(todo)), make([]time.Time, len(todo))
@@ -341,6 +346,10 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				defer func() { <-slots }()
 				if item.check.Standard {
 					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"), item.noCargo)
+					return
+				}
+				if deadline <= now() {
+					outcomes[i].late = true
 					return
 				}
 				began[i] = time.Now()
@@ -380,6 +389,10 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		}
 		for i, item := range todo {
 			check, got := item.check, outcomes[i]
+			if got.late {
+				results[check.ID] = M{"id": check.ID, "status": "not-run", "reason": "over-deadline"}
+				continue
+			}
 			ran++
 			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
 			passed := got.code == 0 && edited[check.ID] == nil
@@ -425,7 +438,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		}
 	}
 	elapsed := round3(time.Since(started).Seconds())
-	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
+	return M{"status": either(!setupOK || failed+skipped > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
 		"seconds": elapsed,
 		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed, "skipped": skipped}}, nil
 }

@@ -147,7 +147,7 @@ func finishRun(id, state string, code int, why string) {
 func ended(code int) int {
 	if held != nil && held.known {
 		state := either(stopping.Load() && code != exitOK, "cancelled", runState(code))
-		recordEnd(held.rec, state, either(state == "cancelled", exitUsage, code), "")
+		recordEnd(held.rec, state, either(state == "cancelled", exitUsage, code), either(code == exitOK, "", redAt))
 	}
 	return code
 }
@@ -184,7 +184,7 @@ func runDetached(id string) (code int) {
 			code = exitFailed
 			fmt.Fprintf(os.Stderr, "the run stopped: %v\n", r)
 		}
-		finishRun(id, runState(code), code, "")
+		finishRun(id, runState(code), code, either(code == exitOK, "", redAt))
 	}()
 	return route(stringsOf(rec["args"]))
 }

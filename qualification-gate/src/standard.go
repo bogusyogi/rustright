@@ -564,7 +564,7 @@ func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	}
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	_ = os.WriteFile(logPath, []byte(text), 0o644)
-	return outcome{code, time.Since(began).Seconds(), false, logPath}
+	return outcome{code: code, seconds: time.Since(began).Seconds(), logPath: logPath}
 }
 
 // cmdStandard is `gate standard [repo]`: the files on disk as the `standard` row of a preflight reads them, so a change is checked before it is committed.

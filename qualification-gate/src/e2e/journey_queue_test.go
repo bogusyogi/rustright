@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -231,8 +232,18 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		if code := building.ends(); code != 1 || !strings.Contains(building.out(), "files changed while this ran, which may be why: src/a.txt") {
 			t.Errorf("a failure after an edit: %d\n%s%s", code, building.out(), building.err())
 		}
+		// Whoever waits for a build that failed is told so, also after it ended, and where: it was "fail", and the log was somewhere (audits of 26 December 2026).
+		where := regexp.MustCompile(`(?m)^  ws (?:build|test):1 failed.*, log (.+?)\r?$`)
+		for _, run := range []string{id, detached(t, j.envBox, ask...)} {
+			for _, verb := range []string{"wait", "status"} {
+				_, said, _ := j.gate(verb, run)
+				if m := where.FindStringSubmatch(said); m == nil || !exists(m[1]) {
+					t.Errorf("gate %s of a red run does not say which step failed and where its log is:\n%s", verb, said)
+				}
+			}
+			j.say(1, "wait", run)
+		}
 		j.write("local.env", "kept out of git\n") // before the next question: the steps after this one need it
-		j.say(1, "wait", id)                      // whoever waits for a build that failed is told so, also after it ended
 	})
 
 	j.step("a build is cancelled from another terminal and says so once", func(t *testing.T) {

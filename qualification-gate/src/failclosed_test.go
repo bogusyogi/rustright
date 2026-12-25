@@ -256,3 +256,91 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 		}
 	}
 }
+
+// A set-up that failed marked every check "not-run", those too that need none: the format error beside it was seen one build later (audits of 26 December 2026).
+func TestAFailedSetUpHidesNoCheckThatNeedsNone(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	defer func() { held = nil }()
+	for setup, want := range map[string][2]string{"exit 1": {"not-run", "fail"}, "exit 0": {"pass", "fail"}} {
+		cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}}, Setup: []Step{{Cmd: setup}},
+			Checks: []Check{{ID: "types", Cmd: "echo types", Reads: []string{"."}}, {ID: "fmt-app", Cmd: "exit 1", Reads: []string{"."}}, {ID: "lock-root", Cmd: "echo lock", Reads: []string{"."}}}}
+		doc, err := classARun(r.dir, sha, cfg, nil, false, "k"+setup[5:], t.TempDir(), now()+60)
+		if err == nil && setup == "exit 1" { // with nothing asked that needs it, it does not run at all
+			cfg.Checks = []Check{{ID: "lock-alone", Cmd: "echo alone", Reads: []string{"."}}}
+			if doc, err := classARun(r.dir, sha, cfg, nil, false, "alone", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" || len(objs(doc["setup"])) != 0 {
+				t.Errorf("a lock check alone ran the set-up: %v %v", err, doc)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, row := range objs(doc["checks"]) {
+			got[str(row, "id")] = str(row, "status")
+		}
+		if got["types"] != want[0] || got["fmt-app"] != want[1] || got["lock-root"] != "pass" && got["lock-root"] != "cached" || doc["status"] != "fail" {
+			t.Errorf("set-up %q: %v, in all %v", setup, got, doc["status"])
+		}
+	}
+}
+
+// A check the request's time did not reach was started with a thousandth of a second and reported as failed. It is not run, and that is no pass.
+func TestACheckTheTimeDidNotReachIsNotRunAndNoPass(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	defer func() { held = nil }()
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Checks: []Check{{ID: "files", Cmd: "echo files", Reads: []string{"."}}}}
+	doc, err := classARun(r.dir, sha, cfg, nil, false, "k", t.TempDir(), now()-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := objs(doc["checks"]); len(rows) != 1 || rows[0]["status"] != "not-run" || rows[0]["reason"] != "over-deadline" || doc["status"] != "fail" {
+		t.Errorf("a check that was never started: %v", doc)
+	}
+	if doc, err = classARun(r.dir, sha, cfg, nil, false, "k", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
+		t.Errorf("with time: %v %v", doc, err)
+	}
+}
+
+// A step that is ended because the request's time is up says nothing of the code. One that runs over its own limit may hang: that is the code's.
+func TestAStepEndedByTheRequestsTimeIsNoCodeFailure(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	long := either(runtime.GOOS == "windows", "ping -n 30 127.0.0.1 >nul", "sleep 30")
+	for name, c := range map[string]struct {
+		left, own float64
+		cmd, want string
+	}{
+		"the request's time": {1.5, 60, long, "over-limit"},
+		"its own limit":      {60, 1, long, "code-failure"},
+		"a real failure":     {60, 60, "exit 1", "code-failure"},
+	} {
+		steps := runSteps(M{"id": "j", "repo": r.dir, "deadline": now() + c.left}, []planStep{{Name: "test:1", Class: "test", Key: "a-step", Cmd: c.cmd, Run: true}}, false, r.dir, stepEnv(nil),
+			t.TempDir(), &Workspace{ID: "ws", Kind: "node", TimeoutS: int(c.own)}, sha, t.TempDir())
+		if got := outcomeOf(M{"status": "fail", "steps": steps}); len(steps) != 1 || steps[0]["status"] != "fail" || got != c.want {
+			t.Errorf("%s: %s, want %s: %v", name, got, c.want, steps)
+		}
+	}
+}
+
+// Waiting for the compile line ends in three ways, and only one of them is a fault of anything.
+func TestAStopInLineIsNoCodeFailure(t *testing.T) {
+	for reason, want := range map[string]string{"over-deadline: waited too long": "over-limit", "cancelled while it waited": "cancelled", "lock-fault: the disk": "infrastructure", "": "code-failure"} {
+		if got := outcomeOf(M{"status": "fail", "steps": []M{{"name": "lane", "status": "fail", "reason": reason}, {"name": "b:1", "status": "not-run"}}}); got != want {
+			t.Errorf("%q: %s, want %s", reason, got, want)
+		}
+	}
+}

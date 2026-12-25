@@ -268,7 +268,8 @@ func TestScopeSize(t *testing.T) {
 	// 26 December 2026, the audits: an app's pages, one id for one check, and Cargo's verb behind its options (11081). The limit is Gate's own ratchet.
 	// 26 December 2026: a crate is keyed on its own part of the Cargo.lock (11261).
 	// 26 December 2026: seven faults of the audits, five of them false passes: a package, a macro crate's tests, a toolchain pin and a list of programs (11316).
-	const limit = 11316
+	// 26 December 2026: a red says what kind it is and where, and a run its number (11380).
+	const limit = 11380
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

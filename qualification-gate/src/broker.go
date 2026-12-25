@@ -777,6 +777,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if cargo && step.Class != "test" {
 				runCmd, built, keep = noRunCommand(step.Cmd)
 			}
+			whole := capFor(job, ws) >= float64(ws.TimeoutS) // else the request's time ends it, and not its own limit
 			var code int
 			var seconds float64
 			var timedOut, handled bool
@@ -835,6 +836,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "fail"
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
+				if timedOut && !whole {
+					entry["reason"] = "over-deadline"
+				}
 				entry["tail"] = either(problem != "", problem, logTail(logPath)) + changedNote(job, "\nfiles changed while this ran, which may be why: ")
 			}
 		}
@@ -872,6 +876,11 @@ func outcomeOf(result M) string {
 			if str(step, "status") == "fail" {
 				if strings.HasPrefix(str(step, "reason"), "lock-fault") {
 					return "infrastructure"
+				}
+				if reason := str(step, "reason"); !strings.HasPrefix(str(step, "name"), "setup:") && strings.HasPrefix(reason, "over-deadline") {
+					return "over-limit"
+				} else if strings.HasPrefix(reason, "cancelled") {
+					return "cancelled"
 				}
 				code, _ := num(step, "exit")
 				tail := strings.ReplaceAll(str(step, "tail"), "\r\n", "\n")
