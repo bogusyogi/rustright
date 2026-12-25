@@ -63,3 +63,19 @@ func TestP006(t *testing.T) {
 		t.Errorf("a stored pass whose result is missing from the target is not named as a miss with the part that differs; stderr was %q", out)
 	}
 }
+
+// P005: a workspace whose tags cannot be read is refused by the plan, not planned without them. The commit is missing, so the
+// file list of the workspace cannot be read, while its build step reads tags.
+func TestP005(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("a.txt", "x\n")
+	sha := r.commit()
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true,
+		Workspaces: []Workspace{{ID: "app", Dir: ".", Kind: "node", TimeoutS: 60, Build: []Step{{Cmd: "git describe --tags"}}}}}
+	const missing = "0123456789abcdef0123456789abcdef01234567"
+	if _, err := workspacePlan(r.dir, missing, cfg, cfg.workspace("app"), "package", true); err == nil {
+		t.Error("a plan was made for a workspace whose files and tags could not be read")
+	}
+}
