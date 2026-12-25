@@ -53,7 +53,10 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 			}
 			build, test := current.buildDoc([]*Workspace{&beta}, receipt(beta)), current.testDoc([]*Workspace{&beta}, receipt(beta))
 			current.keepEarlier(build, test)
-			want := !tc.torn && !tc.foreign && !tc.missing && !tc.unbound && !tc.stamped
+			// Merging unnamed rows must not relabel their commit provenance.
+			// Standalone evidence or cache reuse for identical trees is governed
+			// separately by the rules for that evidence; it is not a donor merge.
+			want := tc.commit == donor.sha && !tc.torn && !tc.foreign && !tc.missing && !tc.unbound
 			_, carried := build["workspaces"].(M)[alpha.ID]
 			if carried != want || len(objs(test["outcomes"])) != either(want, 2, 1) {
 				t.Fatalf("carry = %v, want %v; outcomes = %v", carried, want, test["outcomes"])
