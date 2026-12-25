@@ -508,6 +508,9 @@ func execute(job M, jobDir string, pause func()) M {
 			compiles = compiles || step.Run
 		}
 		if !compiles || failed || !rust {
+			if last { // P185: the lane an earlier part took is given back before the tests, which compile nothing (26 December 2026)
+				leaveLane()
+			}
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 			return
 		}
@@ -783,14 +786,14 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			var code int
 			var seconds float64
-			var timedOut, handled bool
+			var timedOut, handled, killed bool
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
 			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
 				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
 			}
 			if !handled {
-				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
+				code, seconds, timedOut, killed = runLoggedEnded(runCmd, false, cwd, env, logPath, capFor(job, ws))
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
@@ -848,6 +851,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "fail"
 				entry["exit"] = code
 				entry["timed_out"] = timedOut
+				if problem == "" && killed { // ended from outside by a signal, not by its code: the wait status says so (P188, 26 December 2026)
+					entry["reason"] = "killed"
+				}
 				entry["tail"] = either(problem != "", problem, logTail(logPath)) + changedNote(job, "\nfiles changed while this ran, which may be why: ")
 			}
 		}
@@ -894,7 +900,7 @@ func outcomeOf(result M) string {
 	case "fail":
 		for _, step := range objs(result["steps"]) {
 			if str(step, "status") == "fail" {
-				if strings.HasPrefix(str(step, "reason"), "lock-fault") {
+				if strings.HasPrefix(str(step, "reason"), "lock-fault") || str(step, "reason") == "killed" {
 					return "infrastructure"
 				}
 				code, _ := num(step, "exit")

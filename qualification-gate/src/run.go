@@ -95,14 +95,36 @@ var endOnStop bool
 // stepsFile lists the steps this run started (pid and start time) for endOrphans.
 var stepsFile string
 
+// endedBySignal starts the line a log ends with when a program was ended by a signal, not by its own exit: such a step is infrastructure (P188, 26 December 2026).
+const endedBySignal = "gate: the program did not end by itself"
+
+// recordLine adds one line to the steps file, and says when it could not (P040, 26 December 2026).
+func recordLine(path, line string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, line)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 // For a signing step, execute the named program directly to bind its PID.
 func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, args ...string) (int, float64, bool) {
+	code, seconds, timedOut, _ := runLoggedEnded(cmd, direct, cwd, env, logPath, timeoutS, args...)
+	return code, seconds, timedOut
+}
+
+// runLoggedEnded is runLogged, and also says whether the program was ended by a signal, from how it ended (P188, 26 December 2026).
+func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, args ...string) (int, float64, bool, bool) {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }
 	out, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return 127, since(), false
+		return 127, since(), false, false
 	}
 	defer out.Close()
 	fmt.Fprintf(out, "$ %s\n", cmd)
@@ -112,7 +134,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		quiet(c)
 	} else if w := words(cmd); direct && w == nil { // never a shell for a command that is to run without one
 		fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")
-		return 127, since(), false
+		return 127, since(), false, false
 	} else if direct {
 		c = exec.Command(w[0], w[1:]...)
 		quiet(c)
@@ -122,16 +144,30 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
 	tests := env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" // Go's tests may start builds, and a compile is never lowered. The others: they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
+	// The owner record is written before the step starts: a step whose record cannot be written does not start (P040, 26 December 2026).
+	if stepsFile != "" {
+		if err := recordLine(stepsFile, "pending"); err != nil {
+			fmt.Fprintf(out, "could not start: the step's owner record could not be written: %v\n", err)
+			tree.close()
+			return 127, since(), false, false
+		}
+	}
 	if err := tree.start(c); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		tree.close()
-		return 127, since(), false
+		return 127, since(), false, false
 	}
 	if tests {
 		giveWay(c)
 	}
 	if stepsFile != "" {
-		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid)))
+		if err := recordLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid))); err != nil {
+			tree.endAll(c, false)
+			_ = c.Wait()
+			tree.close()
+			fmt.Fprintf(out, "could not start: the step's owner record could not be written: %v\n", err)
+			return 127, since(), false, false
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
@@ -169,17 +205,17 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	tree.close()
 	if !finished {
-		return 124, since(), true
+		return 124, since(), true, false
 	}
-	code := 0
+	code, killed := 0, false
 	if c.ProcessState != nil {
 		code = c.ProcessState.ExitCode()
 	}
-	if code < 0 {
-		code = 1
-		fmt.Fprintf(out, "\ngate: the program did not end by itself: %v\n", c.ProcessState) // killed: its own output says nothing of that
+	if code < 0 { // the wait status says it was ended by a signal: -1 from Go, whatever the program printed
+		code, killed = 1, true
+		fmt.Fprintf(out, "\n%s: %v\n", endedBySignal, c.ProcessState) // killed: its own output says nothing of that
 	}
-	return code, since(), false
+	return code, since(), false, killed
 }
 
 // toolMissing says a command ended because this machine has no such program, or could not start it: the machine is at fault and not the code.
