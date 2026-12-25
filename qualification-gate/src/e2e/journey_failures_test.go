@@ -87,6 +87,21 @@ func gateTestNames(t *testing.T) map[string]bool {
 					if _, ok := n.(*ast.FuncLit); ok {
 						return false
 					}
+					if block, ok := n.(*ast.BlockStmt); ok {
+						reachable := true
+						for _, statement := range block.List {
+							if _, labelled := statement.(*ast.LabeledStmt); labelled {
+								reachable = true // a jump might reach this label
+							}
+							if reachable {
+								ast.Inspect(statement, visit)
+							}
+							if _, returned := statement.(*ast.ReturnStmt); returned {
+								reachable = false
+							}
+						}
+						return false
+					}
 					if branch, ok := n.(*ast.IfStmt); ok {
 						// Only prune an unshadowed, predeclared literal. Arbitrary
 						// conditions and runtime reachability are outside this guard.

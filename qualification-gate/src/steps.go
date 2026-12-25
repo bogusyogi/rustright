@@ -17,12 +17,9 @@ import (
 // the clippy and tests beside it rebuilt each other's crates in every run (22 December 2026). "" is a repository with no Tauri app.
 func minimumMacOS(repo, sha, dir string) string {
 	entries, _ := commitEntries(repo, sha)
-	var confs []string
-	for _, rel := range slices.Sorted(maps.Keys(entries)) {
-		if path.Base(rel) == "tauri.conf.json" && !isFixturePath(rel) {
-			confs = append(confs, rel)
-		}
-	}
+	confs := slices.DeleteFunc(slices.Sorted(maps.Keys(entries)), func(rel string) bool {
+		return path.Base(rel) != "tauri.conf.json" || isFixturePath(rel)
+	})
 	slices.SortStableFunc(confs, func(a, b string) int { // the workspace's own app first
 		own := func(rel string) int { return either(strings.HasPrefix(rel, cleanOrDot(dir)+"/"), 0, 1) }
 		return own(a) - own(b)

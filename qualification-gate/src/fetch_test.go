@@ -284,6 +284,12 @@ func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 		code, reply := captureFetchJSON(t, append([]string{repo}, args...)...)
 		var each []string
 		for _, row := range objs(reply["workspaces"]) {
+			if str(row, "status") == "timeout" && row["log"] != nil {
+				tail := str(row, "tail")
+				if !strings.Contains(tail, "wall-clock cap") || strings.Contains(tail, "3600 s of work") {
+					t.Errorf("timeout diagnostics for this two-second fetch must name the wall-clock cap without claiming the request had its default hour: %q", tail)
+				}
+			}
 			why := either(row["log"] == nil, str(row, "reason")+str(row, "tail"), "") // a real fetch has a log, and its end is no reason
 			each = append(each, str(row, "workspace")+" "+str(row, "status")+either(why != "", ": "+why, ""))
 		}

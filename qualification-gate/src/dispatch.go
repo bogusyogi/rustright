@@ -83,39 +83,50 @@ func workflowBlock(text, indent, name string) string {
 
 var inputName = regexp.MustCompile(`(?m)^      (?:([\w-]+)|"([\w-]+)"|'([\w-]+)')[ \t]*:`)
 var inputRequired = regexp.MustCompile(`(?mi)^        (?:required|"required"|'required')[ \t]*:[ \t]*true(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
+var callInputType = regexp.MustCompile(`(?m)^        (?:type|"type"|'type')[ \t]*:[ \t]*(?:(boolean|number|string|"boolean"|"number"|"string"|'boolean'|'number'|'string')(?:[ \t]+(?:#[^\r\n]*)?)?|[^\r\n]*)\r?$`)
+var callNumber = regexp.MustCompile(`(?i)^[-+]?(?:0x[\da-f]+|0o[0-7]+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?|\.inf|\.nan)$`)
 var workflowKey = regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?[ \t]*:`)
-
-// A known binding must have a supported declaration; an omitted required input
-// needs an explicit default on a manual dispatch, not on reusable calls.
-func blockedInput(inputs string, bound func(string) bool, defaulted *regexp.Regexp) string {
-	for _, m := range inputName.FindAllStringSubmatch(inputs, -1) {
-		name := strings.Join(m[1:], "")
-		if spec := workflowBlock(inputs, "      ", name); spec == "" || !bound(name) && inputRequired.MatchString(spec) && (defaulted == nil || !defaulted.MatchString(spec)) {
-			return name
-		}
-	}
-	return ""
-}
 
 func calledInputs(declared, body string) string {
 	inputs, with := workflowBlock(declared, "    ", "inputs"), workflowBlock(body, "    ", "with")
 	if regexp.MustCompile(`(?m)^    (?:inputs|"inputs"|'inputs')[ \t]*:`).MatchString(declared) && !inputName.MatchString(inputs) || regexp.MustCompile(`(?m)^    (?:with|"with"|'with')[ \t]*:`).MatchString(body) && with == "" {
 		return "cannot verify reusable workflow input mapping"
 	}
-	pair := regexp.MustCompile(inputName.String() + `[ \t]*[^# |>[{*!&\r\n][^#\r\n]*(?:[ \t]*#.*)?\r?$`)
-	bound := map[string]bool{}
+	pair := regexp.MustCompile(inputName.String() + `[ \t]*([^# |>[{*!&\r\n][^#\r\n]*)(?:[ \t]*#.*)?\r?$`)
+	bound := map[string]string{}
 	for _, m := range pair.FindAllStringSubmatch(with, -1) {
-		name := strings.Join(m[1:], "")
-		if bound[name] || workflowBlock(inputs, "      ", name) == "" {
+		name := strings.Join(m[1:4], "")
+		if _, exists := bound[name]; exists || workflowBlock(inputs, "      ", name) == "" {
 			return "caller supplies undeclared or duplicate input " + name
 		}
-		bound[name] = true
+		bound[name] = strings.TrimSpace(m[4])
 	}
 	if strings.TrimSpace(regexp.MustCompile(`(?m)^ *#.*$`).ReplaceAllString(pair.ReplaceAllString(with, ""), "")) != "" {
 		return "cannot verify caller input mapping"
 	}
-	if name := blockedInput(inputs, func(k string) bool { return bound[k] }, nil); name != "" {
-		return "cannot verify declaration or caller lacks required input " + name
+	for _, m := range inputName.FindAllStringSubmatch(inputs, -1) {
+		name := strings.Join(m[1:], "")
+		spec := workflowBlock(inputs, "      ", name)
+		types := callInputType.FindAllStringSubmatch(spec, 2)
+		if len(types) != 1 || types[0][1] == "" {
+			return "cannot verify type declaration for reusable input " + name
+		}
+		if value, supplied := bound[name]; !supplied && inputRequired.MatchString(spec) {
+			return "caller lacks required input " + name
+		} else if supplied && !strings.Contains(value, "${{") {
+			kind := "string"
+			switch {
+			case slices.Contains([]string{"true", "True", "TRUE", "false", "False", "FALSE"}, value):
+				kind = "boolean"
+			case callNumber.MatchString(value):
+				kind = "number"
+			case slices.Contains([]string{"null", "Null", "NULL", "~"}, value):
+				kind = "null"
+			}
+			if kind != strings.Trim(types[0][1], `"'`) {
+				return "caller supplies incompatible literal type for reusable input " + name
+			}
+		}
 	}
 	return ""
 }
@@ -209,8 +220,11 @@ func (r *stageRun) ciStartable() string {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it needs string inputs %s", wf, strings.Join(bad, ", "))
 	}
 	defaulted := regexp.MustCompile(`(?m)^        (?:default|"default"|'default')[ \t]*:[ \t]*[^ \t#\r\n]`)
-	if name := blockedInput(text, func(k string) bool { return slices.Contains(used, k) }, defaulted); name != "" {
-		return fmt.Sprintf("the CI workflow %s has an input %s that the gate cannot supply", wf, name)
+	for _, m := range inputName.FindAllStringSubmatch(text, -1) {
+		name := strings.Join(m[1:], "")
+		if spec := workflowBlock(text, "      ", name); spec == "" || !slices.Contains(used, name) && inputRequired.MatchString(spec) && !defaulted.MatchString(spec) {
+			return fmt.Sprintf("the CI workflow %s has an input %s that the gate cannot supply", wf, name)
+		}
 	}
 	if why := ciPolicy(original, func(path string) (string, bool) { return readCommitFile(r.repo, r.sha, path) }, map[string]string{}); why != "" {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)

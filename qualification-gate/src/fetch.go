@@ -84,7 +84,7 @@ func forEach(repo, sha, lane string, selected []*Workspace, reply M, deadline fl
 			}
 		}
 		over = over || end == exitTimeout
-		if end != exitOK && code == exitOK {
+		if end == exitTimeout || end != exitOK && code == exitOK {
 			reply["status"], code = either(over, "timeout", "fail"), either(over, exitTimeout, exitFailed)
 		}
 		results = append(results, row)

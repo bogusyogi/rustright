@@ -145,7 +145,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 			waiting = false
 		case <-limit:
 			finished, waiting = false, false
-			fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's %d s of work. Time in line is not counted.\n", int(timeoutS), stepTimeoutS)
+			fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.\n", int(timeoutS))
 		case <-said.C:
 			eprint(fmt.Sprintf("still running after %.0f s: %s", since(), logPath))
 			said.Reset(next)

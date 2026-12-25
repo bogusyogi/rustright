@@ -70,7 +70,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 	for i := 0; i < len(args); i++ {
 		a, value := args[i], ""
 		flag, joined, has := strings.Cut(a, "=")
-		if has && strings.HasPrefix(a, "--") {
+		if has && strings.HasPrefix(a, "--") && (selValues[flag] || kindValues[flag] != "" || flag == "--message-format") {
 			a, value = flag, joined
 		}
 		if !has && (selValues[a] || kindValues[a] != "" || a == "--message-format") {
@@ -300,22 +300,22 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 
 func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64, retained ...map[string]bool) (code int, seconds float64, timedOut, handled bool) {
 	c, ok := parseCargoTest(cmd)
-	if !ok || c.noRun && !c.doc {
+	if !ok {
 		return 0, 0, false, false
 	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
 	// The broker supplies only this plan's admitted Stage 2 producers.
 	maps.DeleteFunc(all, func(k string, _ testSet) bool { return len(retained) != 0 && !retained[0][k] })
-	if c.doc {
+	if c.doc || c.noRun {
 		proved := all[c.docKey()].Lib && !c.noRun && !c.hasFormat && len(c.kinds)+len(c.filters)+len(c.tail) == 0
-		appendLine(logPath, "$ "+cmd+"\ngate: "+either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command"))
+		why := either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command")
+		appendLine(logPath, "$ "+cmd+"\ngate: "+either(c.noRun, "Stage 3 must run tests, not use --no-run", why))
 		return either(proved, 0, 101), 0, false, true
 	}
-	prefix := c.prefix()
 	set, exact := all[c.key()]
 	if !exact {
-		best, broad, lib := "", len(c.kinds) == 0 || slices.Contains(c.scope(), "test/"), slices.Contains(c.kinds, "lib")
+		best, broad, lib, prefix := "", len(c.kinds) == 0 || slices.Contains(c.scope(), "test/"), slices.Contains(c.kinds, "lib"), c.prefix()
 		for k, candidate := range all {
 			scope, same := strings.CutPrefix(k, prefix)
 			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) && (!broad || hasTestMetadata(candidate)) && (!lib || slices.ContainsFunc(candidate.Exes, func(e testExe) bool { return e.Kind == "lib" })) {
