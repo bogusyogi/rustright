@@ -759,7 +759,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					}
 				}
 			}
-			remove(cachePath(step.Key))
+			if !removeRecord(cachePath(step.Key)) { // P041: a stored answer that stays must not be read as this run's pass
+				entry["status"], entry["tail"] = "fail", "the stored answer of this step could not be removed, so the step is not run"
+				report = append(report, entry)
+				failed = true
+				continue
+			}
 			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
 			if capFor(job, ws) < 1 {
 				entry["status"], entry["reason"], entry["tail"] = "not-run", "over-deadline", "the request's time (G16) ran out before this step started"

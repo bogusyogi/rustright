@@ -639,7 +639,25 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		}
 	}
 	elapsed := round3(time.Since(started).Seconds())
+	// the three slowest checks that ran, slowest first (P030)
+	slowest := []M{}
+	for _, row := range ordered {
+		if secs, ok := row["seconds"].(float64); ok {
+			slowest = append(slowest, M{"id": row["id"], "seconds": secs})
+		}
+	}
+	slices.SortStableFunc(slowest, func(a, b M) int {
+		if a["seconds"].(float64) > b["seconds"].(float64) {
+			return -1
+		} else if a["seconds"].(float64) < b["seconds"].(float64) {
+			return 1
+		}
+		return 0
+	})
+	if len(slowest) > 3 {
+		slowest = slowest[:3]
+	}
 	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
-		"seconds": elapsed,
-		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed, "skipped": skipped}}, nil
+		"seconds": elapsed, "slowest": slowest,
+		"counts": M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed, "skipped": skipped}}, nil
 }

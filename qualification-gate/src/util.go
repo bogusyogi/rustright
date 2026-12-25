@@ -172,6 +172,12 @@ func settled(change func() error) (err error) {
 
 func remove(path string) bool { return settled(func() error { return os.Remove(path) }) == nil }
 
+// removeRecord removes a stored record and says whether it is gone: a record that is not there is gone already (P041).
+func removeRecord(path string) bool {
+	err := settled(func() error { return os.Remove(path) })
+	return err == nil || os.IsNotExist(err)
+}
+
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
