@@ -19,7 +19,7 @@ func TestFetchDoesNotUseIgnoredUncommittedCargoLock(t *testing.T) {
 		"echo called>>\""+calls+"\"\r\nexit /b 0\r\n")
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	repo := initFetchRepo(t, map[string]string{
-		".gate.toml": "[workspace.app]\nb = [\"cargo build --locked\"]\n",
+		".gate.toml": "[workspace.app]\ndir = \".\"\nb = [\"cargo build --locked\"]\n",
 		".gitignore": "Cargo.lock\n",
 		"Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
 		"Cargo.lock": "version = 4\n",
