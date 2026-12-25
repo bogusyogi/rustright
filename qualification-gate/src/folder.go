@@ -192,6 +192,9 @@ func holdFolder(route, root, sha string) *folderHold {
 		rec: M{"run_id": id, "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid(), "pid_start": leaderStart(os.Getpid())}}
 	stepsFile = stepsOf(id)
 	_ = os.MkdirAll(filepath.Dir(stepsFile), 0o755)
+	if detachedID == "" { // a detached run's number was its caller's answer
+		eprint("run " + id)
+	}
 	return held
 }
 

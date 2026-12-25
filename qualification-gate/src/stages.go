@@ -161,10 +161,18 @@ func (r *stageRun) runPreflight() error {
 	return nil
 }
 
+// answer prints a run's final object, with the number the run said when it began.
+func answer(doc M) {
+	if held != nil {
+		doc["run_id"] = held.rec["run_id"]
+	}
+	printJSON(doc)
+}
+
 // refused prints why a stage did not start, and is exit 2.
 func refused(a *parsed, err error) int {
 	if a.flag["json"] {
-		printJSON(M{"status": "refused", "error": err.Error()})
+		answer(M{"status": "refused", "error": err.Error()})
 	} else {
 		eprint("refused: " + err.Error())
 	}
@@ -192,6 +200,7 @@ func cmdPreflight(args []string) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	holdFolder("preflight", run.repo, run.sha)
 	if _, err := run.selected(a.val["workspace"], len(run.cfg.Workspaces) == 1); err != nil { // named as a build names them; one alone names itself
 		return refused(a, err)
 	}
@@ -273,7 +282,7 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 
 func (r *stageRun) reportPreflight(a *parsed) int {
 	if a.flag["json"] {
-		printJSON(r.preflight)
+		answer(r.preflight)
 	} else {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 		if r.lintsAlone() {
@@ -377,7 +386,7 @@ func cmdBuild(args []string) int {
 		run, held.rec["commit"] = next, next.sha
 	}
 	if a.flag["json"] {
-		printJSON(doc)
+		answer(doc)
 	}
 	return code
 }
@@ -397,7 +406,7 @@ func (r *stageRun) lintAlone(a *parsed) int {
 	steps, ok := r.lint(now()+stepTimeoutS, !a.flag["json"])
 	status := either(ok, "pass", "fail")
 	if a.flag["json"] {
-		printJSON(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps})
+		answer(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps})
 	} else {
 		fmt.Println("lints: " + status + ". This repository has no workspace, so nothing was compiled")
 	}
@@ -1020,7 +1029,7 @@ func runCI(a *parsed, route string) int {
 			release()
 			out["status"] = either(code == exitChanged, "changed", either(code == exitFailed, "fail", "refused"))
 			if a.flag["json"] {
-				printJSON(out)
+				answer(out)
 			}
 			return code
 		}
@@ -1029,7 +1038,7 @@ func runCI(a *parsed, route string) int {
 	code, ci := run.dispatchAndWatch(route, slug)
 	out["status"], out["ci"] = either(code == exitOK, "pass", either(code == exitFailed, "fail", "refused")), ci
 	if a.flag["json"] {
-		printJSON(out)
+		answer(out)
 	} else if why := str(ci, "error"); why != "" {
 		fmt.Println("CI: " + why)
 	} else {

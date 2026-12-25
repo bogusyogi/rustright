@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -278,6 +279,36 @@ func TestJourneyNormalDay(t *testing.T) {
 				}
 				t.Fatalf("helper %d outlived the package step that left it", pid)
 			}
+		}
+	})
+	// Legion links a gate to the run that is there for `gate status` and `gate cancel`, also when every step is stored (Adrian's Circle order, 25 December 2026).
+	j.step("a run says its number first and in its answer", func(t *testing.T) {
+		seen := map[string]bool{}
+		number := regexp.MustCompile(`(?m)^run ([0-9]+-[0-9a-f]+)\r?$`)
+		says := func(code int, args ...string) {
+			t.Helper()
+			for _, form := range [][]string{args, append(slices.Clone(args), "--json")} {
+				got, out, said := j.gate(form...)
+				lines := number.FindAllStringSubmatch(said, -1)
+				if got != code || len(lines) != 1 || !strings.HasPrefix(said, "run ") || seen[lines[0][1]] {
+					t.Fatalf("gate %v: exit %d, its number must be said once, first, and be new:\n%s", form, got, said)
+				}
+				seen[lines[0][1]] = true
+				if strings.Contains(out, "\nrun ") {
+					t.Errorf("gate %v: the number is among what programs read:\n%s", form, out)
+				}
+				if doc := (map[string]any{}); len(form) > len(args) {
+					if err := json.Unmarshal([]byte(out), &doc); err != nil || doc["run_id"] != lines[0][1] {
+						t.Errorf("gate %v: %v, run_id %v, said %s", form, err, doc["run_id"], lines[0][1])
+					}
+				}
+			}
+		}
+		says(0, "preflight", "--workspace", "app")
+		says(0, "build", "--workspace", "app") // all stored
+		says(2, "build", "--workspace", "no-such")
+		if _, _, said := j.gate("stored", "."); number.MatchString(said) {
+			t.Errorf("gate stored runs nothing and has no number:\n%s", said)
 		}
 	})
 	// Found by the audits of 26 December 2026: with everything else stored the package is the first compile. It waited in line, a file changed, the build was to
