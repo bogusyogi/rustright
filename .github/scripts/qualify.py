@@ -7,15 +7,23 @@ unless the go test run exited 0 and the named test, or at least one test, really
 """
 import argparse
 import json
+import mutate_diff
 import os
+import posixpath
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 SYSTEMS = {"linux": "ubuntu-latest", "macos": "macos-latest", "windows": "windows-latest"}
-PARTS = ("small", "e2e", "one")
+PARTS = ("small", "e2e", "one", "mutate")
 PACKAGES = (".", "./internal/...", "./e2e")
 PIECES = 3  # the end-to-end tests are dealt into this many pieces; each is expected under 45 minutes (unmeasured)
+MUTATE_PIECES = 3  # the breaks of the changed Go lines are dealt into this many pieces (26 December 2026, unmeasured)
+MUTATE_LIMIT = "5m"  # the small tests after one break: go test's own limit
+MUTATE_WAIT = 6 * 60  # the same limit as a wall clock, with slack for the build
+MODULE = "qualification-gate/src"  # the Go module, relative to the repository root, in posix form
 FIELDS = ("systems", "part", "piece", "test", "package")
 GATE = os.path.join("qualification-gate", "src")
 E2E = os.path.join(GATE, "e2e")
@@ -70,6 +78,13 @@ def check_request(data):
             raise Refused(f'part e2e needs "piece", a number from 1 to {PIECES}')
         if test is not None or package is not None:
             raise Refused('part e2e runs whole pieces: for one test use part one with its "package"')
+    elif part == "mutate":
+        if test is not None or package is not None:
+            raise Refused('part mutate takes no "test" and no "package": it breaks every changed Go line')
+        if systems != ["linux"]:
+            raise Refused('part mutate runs on linux only: "systems" must be ["linux"]')
+        if piece is not None and (type(piece) is not int or not 1 <= piece <= MUTATE_PIECES):
+            raise Refused(f'part mutate takes "piece", a number from 1 to {MUTATE_PIECES}, or no piece for all of them')
     else:
         if not test or not package:
             raise Refused('part one needs "test" (the exact name) and "package" (., ./internal/... or ./e2e)')
@@ -120,6 +135,8 @@ def jobs_for(request):
     if request is None:
         return [{"part": "small", "piece": None, "test": None, "package": None}] + [
             {"part": "e2e", "piece": number, "test": None, "package": None} for number in range(1, PIECES + 1)]
+    if request["part"] == "mutate" and request["piece"] is None:
+        return [{"part": "mutate", "piece": number, "test": None, "package": None} for number in range(1, MUTATE_PIECES + 1)]
     return [{key: request[key] for key in ("part", "piece", "test", "package")}]
 
 
@@ -134,6 +151,8 @@ def label(job):
         return ("small " + shown).strip()
     if job["part"] == "e2e":
         return f"e2e {job['piece']} of {PIECES}"
+    if job["part"] == "mutate":
+        return f"mutate {job['piece']} of {MUTATE_PIECES}"
     return shown
 
 
@@ -216,6 +235,72 @@ def verdict(events, code, must, system):
     return problems
 
 
+def mutate_plan(root, base):
+    """The breaks mutate_diff plans for the Go lines this change adds, kept to the Go module (26 December 2026)."""
+    try:
+        result = subprocess.run(["git", "diff", "-U0", f"{base}...HEAD", "--", "*.go"], cwd=root,
+                                check=True, capture_output=True, text=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise Refused(f"git diff against {base} failed: {error}")
+    plan = mutate_diff.make_plan(result.stdout)
+    plan["patches"] = [patch for patch in plan["patches"] if patch["file"].startswith(MODULE + "/")]
+    return plan
+
+
+def run_mutate(root, request):
+    """One piece of the breaks: each applies one break to its file, builds it, runs the small tests under a 5 minute
+    limit, and restores the file. A build failure, a red test or the limit notices the break; a pass lists it as
+    unnoticed. A piece always ends red, like every partial run (26 December 2026)."""
+    base = os.environ.get("MUTATE_BASE", "")
+    if not base:
+        raise Refused("part mutate needs MUTATE_BASE: the commit the change starts from")
+    if request["piece"] is None:
+        raise Refused(f'part mutate in a run takes one "piece", from 1 to {MUTATE_PIECES}')
+    number = request["piece"]
+    mine = [patch for index, patch in enumerate(mutate_plan(root, base)["patches"]) if index % MUTATE_PIECES == number - 1]
+    gate = os.path.join(root, GATE)
+    scratch = tempfile.mkdtemp(prefix="mutate-")
+    noticed, unnoticed, stale = [], [], []
+    try:
+        for patch in mine:
+            target = os.path.join(root, patch["file"])
+            package = "./" + posixpath.relpath(posixpath.dirname(patch["file"]), MODULE)
+            text = f"#{patch['id']} {patch['file']}:{patch['line']} {patch['kind']} in {package}"
+            backup = os.path.join(scratch, f"{patch['id']}.orig")
+            try:
+                mutate_diff.apply_patch({"patches": [dict(patch, file=target)]}, patch["id"], backup)
+            except (OSError, ValueError) as error:
+                stale.append(f"{text}: {error}")
+                continue
+            try:
+                built = subprocess.run(["go", "test", "-c", "-o", os.path.join(scratch, "pkg.test"), package],
+                                       cwd=gate, capture_output=True, text=True)
+                if built.returncode != 0:
+                    noticed.append(text + " (build failed)")
+                    continue
+                try:
+                    tested = subprocess.run(["go", "test", "-short", "-count=1", "-timeout", MUTATE_LIMIT, package],
+                                            cwd=gate, capture_output=True, text=True, timeout=MUTATE_WAIT)
+                except subprocess.TimeoutExpired:
+                    noticed.append(text + " (the limit ended the run)")
+                    continue
+                if tested.returncode != 0:
+                    noticed.append(text + " (a test failed)")
+                else:
+                    unnoticed.append(text)
+            finally:
+                mutate_diff.restore(backup, target)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    for line in unnoticed:
+        print("unnoticed: " + line)
+    print(f"mutate piece {number} of {MUTATE_PIECES}: {len(mine)} breaks, {len(noticed)} noticed, "
+          f"{len(unnoticed)} unnoticed, {len(stale)} stale")
+    raise Refused(f"mutate piece {number} of {MUTATE_PIECES} is partial by design and never passes: "
+                  f"{len(unnoticed)} break(s) no test noticed" + (f", {len(stale)} stale" if stale else "")
+                  + (": " + "; ".join(unnoticed[:20]) if unnoticed else ""))
+
+
 def run(root, entry_text):
     try:
         entry = json.loads(entry_text)
@@ -224,6 +309,8 @@ def run(root, entry_text):
     if not isinstance(entry, dict):
         raise Refused("the run was given no matrix entry")
     request = check_request({"systems": [entry.get("system")], **{key: entry.get(key) for key in FIELDS[1:]}})
+    if request["part"] == "mutate":
+        return run_mutate(root, request)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows writes cp1252 otherwise and stops at an arrow
     vet, packages, pattern, must = command(request, list_tests(root))
     gate = os.path.join(root, GATE)

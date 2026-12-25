@@ -72,6 +72,8 @@ jobs:
         with:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
+          # the mutate part needs the history back to main (26 December 2026); every other part stays shallow
+          fetch-depth: ${{ matrix.part == 'mutate' && '0' || '1' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.5'
@@ -105,6 +107,16 @@ jobs:
           d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
           printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
           cargo fetch --manifest-path "$d/Cargo.toml"
+      # The mutate part: the commit the change starts from is its merge base with main. Its pieces then break the changed
+      # Go lines one at a time and run the small tests under a 5 minute limit (26 December 2026). Linux only.
+      - name: The commit the change starts from (mutate only)
+        if: ${{ matrix.part == 'mutate' }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags origin main
+          base="$(git merge-base HEAD FETCH_HEAD)"
+          test -n "$base"
+          echo "MUTATE_BASE=$base" >> "$GITHUB_ENV"
       # The part of this job: go vet and the unit tests, or one piece of the end-to-end tests, or one test. The
       # end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026): there they
       # held a developer's cores against the builds of other repositories. The script refuses a run whose go test
@@ -121,6 +133,7 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s .github/scripts -p '*_test.py'
           python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+          node --test tools/*.test.mjs
       # Linux only, and only in the full run: gofmt over Gate's source, and the race detector over the small tests (26 December 2026).
       - name: gofmt and the race detector over the small tests
         if: ${{ matrix.system == 'linux' && matrix.part == 'small' && needs.plan.outputs.has_file != 'true' }}
