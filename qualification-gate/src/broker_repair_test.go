@@ -139,7 +139,7 @@ func TestP185(t *testing.T) {
 	r.write("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
 	r.write("app/Cargo.lock", "version = 4\n")
 	r.write("app/src/lib.rs", "")
-	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"app\"\nbuild = [\"cargo build --locked\"]\ntests = ['%s lanecheck %s']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"true\"\nreads = [\".\"]\n", self, laneLock().path))
+	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"app\"\nbuild = [\"cargo build --locked --release\"]\ntests = ['%s lanecheck %s']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"true\"\nreads = [\".\"]\n", self, laneLock().path))
 	sha := r.commit()
 	// execute asks for a Class A pass of the workspace's checks, and the job's step list as it was checked: the same as a build's own preflight leaves.
 	cfg, _, err := readOnce(r.dir, sha)()
