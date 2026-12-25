@@ -332,12 +332,13 @@ func runsIn(path string) (runs, waiting []M) {
 }
 
 // cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
-func cancelHeld(id string) bool {
+// It says whether the run was found, and whether it ended: one that still holds its folder after the kill has not (2026-12-26).
+func cancelHeld(id string) (found, ended bool) {
 	id = runOf(id)
 	live := append(liveRuns("asked"), liveRuns("running")...)
 	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
 	if at < 0 {
-		return false
+		return false, false
 	}
 	pid, _ := num(live[at], "pid")
 	ends := func(within time.Duration) bool { // a build holds both: one while it is in line and at work, one while it works in the folder
@@ -349,11 +350,12 @@ func cancelHeld(id string) bool {
 		return true
 	}
 	stopRun(int(pid))
-	if !ends(20 * time.Second) {
+	ended = ends(20 * time.Second)
+	if !ended {
 		killRun(int(pid))
-		ends(5 * time.Second)
+		ended = ends(5 * time.Second)
 	}
 	liveRuns("asked") // what a killed one left is ended, and its end recorded, before anyone is told
 	liveRuns("running")
-	return true
+	return true, ended
 }
