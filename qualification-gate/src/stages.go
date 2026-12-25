@@ -25,8 +25,7 @@ func resultFile(rkey, tree, name string) string { return p("results", rkey, tree
 
 // resultDigest is the digest of a stage's result file, the next stage's proof of what it stands on ("" when there is none).
 func resultDigest(rkey, tree, name string) string {
-	raw, err := os.ReadFile(resultFile(rkey, tree, name))
-	return either(err == nil, sha256Hex(raw), "")
+	return fileDigest(resultFile(rkey, tree, name))
 }
 
 // stageRun is what Stage 1 settles about a commit.

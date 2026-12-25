@@ -94,6 +94,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	ids := map[string][][2]string{} // asked of git once for each set of reads
 	verdictTree := sync.OnceValue(func() string { tree, _ := treeOf(repo, sha); return tree })
 	for _, class := range classes {
+		extra.BuildProof = ""
 		if class == "test" {
 			extra.Builds, extra.BuildProof = digestOf(builds), testBuildProof(steps)
 		}
