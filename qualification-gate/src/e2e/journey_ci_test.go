@@ -23,7 +23,8 @@ func TestJourneyCI(t *testing.T) {
 		"workspaces": []map[string]any{space("ws", map[string]any{"reads": []string{"src.txt", "flag.txt"}, "b": []string{note("b")}, "build": []string{note("build")},
 			"tests": []string{stepCmd("check", j.ledger, "test", "flag.txt")}})},
 		"ci": map[string]any{"workflow": "ci.yml"}})
-	custom := startableWorkflow + "  product-action:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo keep-this-product-step\n"
+	custom := strings.Replace(startableWorkflow, "inputs.request_id }}", "inputs.request_id || github.event_name }}", 1) + "  product-action:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo keep-this-product-step\n"
+	custom = strings.Replace(custom, "expected_sha:\n", "expected_sha:\n        type: string\n", 1)
 	j.write(".github/workflows/ci.yml", custom)
 	sha := j.commit("a project with CI")
 	workflow := filepath.Join(j.repo, ".github", "workflows", "ci.yml")
@@ -68,7 +69,9 @@ func TestJourneyCI(t *testing.T) {
 		}{
 			{"no dispatch trigger", "on:\n  push:\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n", [][]string{remote, ci}, []string{"ci.yml"}},
 			{"two missing inputs", "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      request_id:\n        required: true\njobs: {}\n", [][]string{ci}, []string{"expected_sha", "expected_tree"}},
+			{"a run-name that renders a boolean instead of the request ID", strings.Replace(startableWorkflow, "inputs.request_id }}", "inputs.request_id == 'fixed' }}", 1), [][]string{remote, ci}, []string{"run-name"}},
 			{"a push trigger", strings.Replace(startableWorkflow, "on:\n", "on:\n  push:\n    branches: [main]\n", 1), [][]string{remote}, []string{""}},
+			{"a Boolean input for a commit SHA", strings.Replace(startableWorkflow, "expected_sha:\n", "expected_sha:\n        type: boolean\n", 1), [][]string{remote, ci}, []string{"expected_sha"}},
 			{"a pull request trigger", strings.Replace(startableWorkflow, "on:\n", "on:\n  pull_request:\n", 1), [][]string{remote}, []string{""}},
 			{"no job limit", strings.Replace(startableWorkflow, "    timeout-minutes: 5\n", "", 1), [][]string{remote}, []string{""}},
 			{"a job limit over an hour", strings.Replace(startableWorkflow, "timeout-minutes: 5", "timeout-minutes: 90", 1), [][]string{remote}, []string{""}},
