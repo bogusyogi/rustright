@@ -194,6 +194,16 @@ type ciStart struct {
 	Attempt       int    `json:"attempt"`
 	State         string `json:"state"`
 	WorkflowRunID int64  `json:"workflow_run_id"`
+	Posted        string `json:"posted_at,omitempty"` // when the attempt was posted (RFC 3339): a young unknown answer is not sent again at once
+}
+
+// settleWindow is how long an unknown answer is waited on before its request may post again: a run GitHub accepted can show late (26 December 2026).
+const settleWindow = 2 * time.Minute
+
+// settling says that a posting attempt is young enough that GitHub may still be about to show its run. A record with no readable time is old.
+func settling(start ciStart) bool {
+	posted, err := time.Parse(time.RFC3339Nano, start.Posted)
+	return err == nil && time.Since(posted) < settleWindow
 }
 
 // startFile is where the request for this commit's CI is kept, next to its receipt.
@@ -302,6 +312,10 @@ func (r *stageRun) startRun(slug, wf, ref string) (ciStart, string) {
 			if err := writeJSON(path, start); err != nil {
 				return start, fmt.Sprintf("could not record run %d: %v", id, err)
 			}
+		} else if stopping.Load() { // stopped by the user during the look: nothing is sent, and the request stays open (26 December 2026)
+			return start, "stopped while GitHub's runs were looked for: request " + start.RequestID + " is still open, and nothing was sent. Ask again to look and send"
+		} else if settling(start) { // an empty look of a young attempt: GitHub may still be about to show its run, so nothing is sent yet
+			return start, "GitHub shows no run of request " + start.RequestID + " yet, and it was sent at " + start.Posted + ": it may still be about to show one, so nothing is sent within two minutes of that. Ask again shortly"
 		}
 	case start.State == "posted":
 		return start, ""
@@ -313,6 +327,7 @@ func (r *stageRun) startRun(slug, wf, ref string) (ciStart, string) {
 	}
 	start.Attempt++
 	start.State = "posting"
+	start.Posted = time.Now().UTC().Format(time.RFC3339Nano)
 	if err := writeJSON(path, start); err != nil {
 		return start, fmt.Sprintf("could not record the start: %v", err)
 	}
@@ -330,6 +345,9 @@ func (r *stageRun) startRun(slug, wf, ref string) (ciStart, string) {
 	default:
 		id, err := startedRun(slug, wf, r.sha, start.RequestID)
 		if id == 0 {
+			if stopping.Load() {
+				return start, "stopped while GitHub's answer to the dispatch was looked into: request " + start.RequestID + " is still open. Ask again to look first"
+			}
 			if err != nil {
 				return start, "GitHub's answer to the dispatch is unknown, and the runs could not be read: ask again, and that request looks first. " + err.Error() + "\n" + answer
 			}

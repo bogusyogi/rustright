@@ -29,7 +29,6 @@ if (args.includes("--help") || args.some((a) => a !== "--no-upload")) {
   console.log("usage: node tools/release-local.mjs [--no-upload]\n  --no-upload  do everything but create the GitHub release (a dry run)");
   process.exit(args.includes("--help") ? 0 : 2);
 }
-if (upload && run("gh", ["release", "view", tag, "--repo", config.directRelease.repository], { allowFail: true }).status === 0) fail(`${tag} already exists`);
 const upload = !args.includes("--no-upload");
 
 const fail = (message) => { throw new Error(message); };
@@ -62,6 +61,7 @@ if (run("gate", ["stored", ".", "--commit", sha, "--workspace", "qualification-g
 if (run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright' --commit ${sha} --workspace qualification-gate-src --to build; exit $LASTEXITCODE`], { allowFail: true }).status !== 0) {
   fail(`the Dell has no passing stored gate build for ${sha}: bring D:\\Claude\\rustright to it and run the same gate build there`);
 }
+if (upload && run("gh", ["release", "view", tag, "--repo", config.directRelease.repository], { allowFail: true }).status === 0) fail(`${tag} already exists`);
 // GitHub's green full qualification of this commit is the receipt; no file of this tool's own (26 December 2026).
 run("python3", [path.join(root, ".github/scripts/require_qualification.py"), sha, "--repo", config.directRelease.repository]);
 console.log(`${config.directRelease.product} ${version} at ${sha}`);

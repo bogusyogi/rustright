@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "small"}
+{"systems": ["linux", "windows"], "part": "one", "package": "./e2e", "test": ["TestP054", "TestP054SameRequestLooksFirst", "TestP054RefusalAtOnce", "TestP054NewestAttemptNamed", "TestP054EndedRecordDoesNotStopANewAsk", "TestP054UnreadableRecordBindsALiveRun", "TestP054UnreadableRecordWithNoLiveRunPostsAnew", "TestP054YoungPostingIsNotSentAgain", "TestP054StoppedLookPostsNothing", "TestJourneyCI", "TestJourneyRemoteRunsSideBySide"]}
