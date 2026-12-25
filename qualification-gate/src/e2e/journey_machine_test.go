@@ -378,17 +378,30 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 	})
 
 	j.step("a library or a file the machine withholds is the machine's fault", func(t *testing.T) {
-		for _, why := range []string{"The system library `ssot-absent` required by crate `ssot-nolib` was not found.",
-			"error: could not write output to /cache/tauri.rcgu.o: Operation not permitted (os error 1)"} {
-			j.write("build.rs", "fn main() {\n    eprintln!(\""+why+"\");\n    std::process::exit(1);\n}\n")
-			app(map[string]any{"b": []string{compile}})
-			j.say(2, "build", "--workspace", "app")
-		}
-		if notices := readOr(j.ledger + ".notices"); runtime.GOOS == "darwin" && !strings.Contains(notices, "a fault of the machine") {
-			t.Errorf("the notices did not go to the tests' stand-in: %q", notices)
-		}
-		if chat := readOr(j.ledger + ".chat"); !strings.Contains(chat, "watchdog") || !strings.Contains(chat, "a fault of the machine") {
-			t.Errorf("the flags did not go to the watchdog stand-in: %q", chat)
+		for _, hosted := range []bool{false, true} {
+			j.env["GITHUB_ACTIONS"] = strconv.FormatBool(hosted)
+			for _, why := range []string{"The system library `ssot-absent` required by crate `ssot-nolib` was not found.",
+				"error: could not write output to /cache/tauri.rcgu.o: Operation not permitted (os error 1)"} {
+				j.write("build.rs", "fn main() {\n    eprintln!(\""+why+"\");\n    std::process::exit(1);\n}\n")
+				app(map[string]any{"b": []string{compile}})
+				contains(t, "the machine failure", j.say(2, "build", "--workspace", "app"), "FLAG", "a fault of the machine")
+			}
+			if notices := readOr(j.ledger + ".notices"); runtime.GOOS == "darwin" && !strings.Contains(notices, "a fault of the machine") {
+				t.Errorf("the notices did not go to the tests' stand-in: %q", notices)
+			}
+			chat := readOr(j.ledger + ".chat")
+			if hosted {
+				if chat != "" {
+					t.Errorf("a hosted runner called the watchdog stand-in: %q", chat)
+				}
+			} else {
+				if !strings.Contains(chat, "watchdog") || !strings.Contains(chat, "a fault of the machine") {
+					t.Errorf("the flags did not go to the watchdog stand-in: %q", chat)
+				}
+				if err := os.Remove(j.ledger + ".chat"); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}
 		}
 	})
 
@@ -501,6 +514,8 @@ func TestJourneyGoAndWeb(t *testing.T) {
 		out := either(runtime.GOOS == "windows", `"%GATE_TARGET_DIR%\tool"`, `"$GATE_TARGET_DIR/tool"`)
 		j.plan(planOf(nil, goWorkspace(map[string]any{"build": []any{makes("go build -v -o "+out+" .", "tool")}, "tests": []string{"go test -count=1 ."}}),
 			map[string]any{"id": "script", "dir": ".", "reads": []string{"main.go"}, "build": []string{stepCmd("pass")}}))
+		// The earlier Go workspace can already have compiled lib. Change its input before witnessing a cold compile.
+		j.write("lib/lib.go", "package lib\n\nfunc One() int { return 2 }\n")
 		if first := compiled(t, j.say(0, "build", "--workspace", "tool")); !slices.Contains(first, name+"/lib") {
 			t.Errorf("the first build did not compile the library: %q", first)
 		}
