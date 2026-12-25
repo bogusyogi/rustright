@@ -245,7 +245,7 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	if machine, files := readText(ran+"machine"), readText(ran+"files"); strings.Count(machine, "machine") != 2 || strings.Count(files, "files") != 1 {
 		t.Errorf("asked twice, the checks ran:\n%s%s", machine, files)
 	}
-	if !classAPassed(r.dir, sha, cfg, []string{"app"}) { // `gate stored` still tells what passed
+	if !classAPassed(r.dir, sha, cfg, []string{"app"}, false) { // `gate stored` still tells what passed
 		t.Error("the pass of a release check is not on record")
 	}
 	tree, _ := treeOf(r.dir, sha)

@@ -200,8 +200,8 @@ func (c *Check) needsNoSetup() bool {
 	return c.Standard || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-")
 }
 
-func classAPassed(repo, sha string, cfg *Config, named []string) bool {
-	planned, err := planChecks(repo, sha, cfg, named, false)
+func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {
+	planned, err := planChecks(repo, sha, cfg, named, lint)
 	if err != nil {
 		return false
 	}

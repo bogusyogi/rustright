@@ -455,10 +455,10 @@ func cmdStored(args []string) int {
 	if str(doc, "tree") == tree && doc["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
 		cfg.history, _ = historyOf(repo, sha, str(doc, "trunk"))
 	}
-	passed := classAPassed(repo, sha, cfg, named)
+	passed := classAPassed(repo, sha, cfg, named, false)
 	if !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) {
 		// A named check is stored under all the workspaces it was asked for: a crate built in a group of 7 had "no preflight", and could not be published (RightKit, 23 December 2026).
-		passed = classAPassed(repo, sha, cfg, strs(doc["named"]))
+		passed = classAPassed(repo, sha, cfg, strs(doc["named"]), false)
 	}
 	classA := either(passed, "pass", "none")
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, tree, "preflight"),
@@ -466,6 +466,9 @@ func cmdStored(args []string) int {
 		either(classA == "pass", exitOK, exitFailed)
 	build := readJSON(resultFile(rkey, tree, "build"))
 	out["build_status"] = storedBuildStatus(build, tree, "")
+	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
+		code = exitFailed // its build is its lints, and leaves no build.json
+	}
 	spaces, required, legacy := M{}, map[string]bool{}, "pass"
 	for _, ws := range cfg.Workspaces {
 		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
