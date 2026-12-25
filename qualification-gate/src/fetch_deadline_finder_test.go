@@ -54,7 +54,7 @@ exit 1
 	}
 
 	probe := filepath.Join(t.TempDir(), "go-probed")
-	probeEnv := Env{"GATE_TEST_GO_PROBE_MARKER": probe}
+	probeEnv := Env{"GATE_TEST_GO_PROBE_MARKER": probe, "SystemRoot": os.Getenv("SystemRoot")}
 	// Write the marker inside PowerShell so a failed launch cannot look like a slow probe.
 	windowsProbe := `"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText($env:GATE_TEST_GO_PROBE_MARKER, 'probe'); Start-Sleep -Seconds 20"`
 	slowBin := t.TempDir()
@@ -68,7 +68,7 @@ exit 1
 	var laterCalled bool
 	reply, code := forEach(repo, "HEAD", []*Workspace{goWS, laterWS}, M{"status": "pass"}, deadline, func(ws *Workspace, lock string) (M, int) {
 		if ws == goWS {
-			return fetchWorkspace(repo, "HEAD", "fixture", "finder", ws, Env{}, deadline, lock)
+			return fetchWorkspace(repo, "HEAD", "fixture", "finder", ws, probeEnv, deadline, lock)
 		}
 		laterCalled = true
 		return M{"workspace": ws.ID, "status": "pass"}, exitOK
