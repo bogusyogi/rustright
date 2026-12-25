@@ -339,9 +339,9 @@ func printDependency(lane string, reply M) {
 	printRows(reply)
 }
 
-func execDependency(path, rev, lane string, want []string, offline bool, timeoutS int) (M, int) {
+func execDependency(folder, rev, lane string, want []string, offline bool, timeoutS int) (M, int) {
 	ensureHome()
-	repo, err := toplevel(path)
+	repo, err := toplevel(folder)
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
