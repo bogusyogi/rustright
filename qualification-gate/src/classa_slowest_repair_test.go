@@ -9,6 +9,7 @@ import (
 // The checks take about 0, 1, 2 and 3 seconds; the answer is the three longest, in order.
 func TestP030SlowestThree(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
+	leaveFolder(t)
 	ensureHome()
 	leaveFolder(t)
 	r := newRepo(t)
