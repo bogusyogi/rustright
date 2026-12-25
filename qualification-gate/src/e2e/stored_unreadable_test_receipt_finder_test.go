@@ -11,6 +11,7 @@ import (
 // attest that this commit's existing result file is structurally valid.
 func TestStoredRefusesUnreadableExistingTestReceipt(t *testing.T) {
 	j := newJourney(t)
+	j.write("src.txt", "fixture input\n")
 	j.step("a directory in place of test.json is not a legacy cache-only pass", func(t *testing.T) {
 		j.plan(planOf(nil, space("app", map[string]any{
 			"build": []any{makes(stepCmd("made", "artifact", "fixture"), "artifact")},

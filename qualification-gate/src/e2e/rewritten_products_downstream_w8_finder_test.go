@@ -6,6 +6,7 @@ import "testing"
 // separately checks the execution fence, not just the final build exit.
 func TestDetectedBuildRewriteStopsTestExecution(t *testing.T) {
 	j := newJourney(t)
+	j.write("src.txt", "fixture input\n")
 	plan := func(second, note string) {
 		j.plan(planOf(nil, space("app", map[string]any{
 			"build": []any{
