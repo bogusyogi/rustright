@@ -29,7 +29,7 @@ type planStep struct {
 }
 
 // workspaceTagsDigest keys a workspace on the repository's tags only when it reads them.
-func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
+func workspaceTagsDigest(repo, sha string, ws *Workspace) (string, error) {
 	mentions := func(text string) bool {
 		return strings.Contains(text, "packed-refs") || strings.Contains(text, "refs/tags")
 	}
@@ -43,19 +43,29 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
 			reads = reads || readsTags(st.Cmd)
 		}
 	}
-	files, _ := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
+	// P005: an error while the files or a build script are read is the plan's error, not a plan without tags
+	files, err := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
+	if err != nil {
+		return "", err
+	}
 	for _, f := range files {
 		if reads || filepath.Base(f[0]) != "build.rs" {
 			continue
 		}
-		text, _ := readCommitFile(repo, sha, f[0])
+		text, ok := readCommitFile(repo, sha, f[0])
+		if !ok {
+			return "", fmt.Errorf("%s could not be read at %s, so the tags it may read are unknown", f[0], sha)
+		}
 		reads = readsTags(text)
 	}
 	if !reads {
-		return ""
+		return "", nil
 	}
-	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
-	return sha256Hex([]byte("tags:" + tags))
+	tags, err := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	if err != nil {
+		return "", fmt.Errorf("the tags of %s could not be read: %v", repo, err)
+	}
+	return sha256Hex([]byte("tags:" + tags)), nil
 }
 
 // Plan only necessary steps; a runner also needs the shared target and setup to hold the build, a reader (`gate stored`) only the commit's own record and outputs.
@@ -67,7 +77,11 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	if err != nil {
 		return nil, err
 	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx, Tags: workspaceTagsDigest(repo, sha, ws)}
+	tags, err := workspaceTagsDigest(repo, sha, ws)
+	if err != nil {
+		return nil, err
+	}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx, Tags: tags}
 	if len(ws.Inputs) > 0 {
 		refs, err := inputRefs(repo, sha, cfg, ws)
 		if err != nil {
