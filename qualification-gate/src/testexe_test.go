@@ -128,3 +128,21 @@ func TestATestProgramNamedAndNotBuiltIsNoPass(t *testing.T) {
 		t.Errorf("a kind of program that the crate has none of: exit %d\n%s", code, log)
 	}
 }
+
+// The passes of 0.6.36, whose doctests ran without --locked, are not taken for a library's test build; every other step's still are.
+func TestTestExeOnlyALibrarysTestBuildIsKeyedAnew(t *testing.T) {
+	for cmd, anew := range map[string]bool{
+		"cargo test -p a --locked --release --no-run --lib --bins --tests": true,
+		"cargo test -p a --locked --release --no-run":                      true,
+		"cargo test -p a --locked --release --no-run --bins --tests":       false, // a crate with no library
+		"cargo test -p a --locked --release --test it --no-run":            false,
+		"cargo test -p a --locked --release --doc":                         false,
+		"cargo test -p a --locked --release --no-fail-fast --lib":          false,
+		"cargo build -p a --locked --release":                              false,
+		"cargo clippy -p a --all-targets --no-deps --locked --release":     false,
+	} {
+		if got := keyedCmd(cmd, false) != cmd; got != anew {
+			t.Errorf("%q is keyed anew: %v, want %v", cmd, got, anew)
+		}
+	}
+}
