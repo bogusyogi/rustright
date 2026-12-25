@@ -419,6 +419,15 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	if rust && !pinned {
 		say("P2", "no rust-toolchain.toml committed")
 	}
+	for _, rel := range stdSorted(setOfKeys(manifests)) { // a pin beside one Cargo root says nothing of another, which the machine's default would build
+		dir := path.Dir(rel)
+		for dir != "." && !files[path.Join(dir, "rust-toolchain.toml")] && !files[path.Join(dir, "rust-toolchain")] {
+			dir = path.Dir(dir)
+		}
+		if pinned && dir == "." && !files["rust-toolchain.toml"] && !files["rust-toolchain"] {
+			say("P2", "%s: no rust-toolchain.toml in its folder or above it", rel)
+		}
+	}
 	if stdWrapper.MatchString(text) || stdWrapper.MatchString(read(".gate.toml")) {
 		say("W1", "%s names a compiler wrapper or sccache", name)
 	}

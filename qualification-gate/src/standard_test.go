@@ -328,3 +328,26 @@ func TestStandardCommandReadsTheTrackedFilesAsTheyAre(t *testing.T) {
 		t.Fatalf("a folder that is no repository: exit %d", code)
 	}
 }
+
+// One pin anywhere stood for every Cargo workspace of the repository: one without a pin at or above it is built with whatever the machine has.
+func TestStandardEveryCargoRootHasAPinAtOrAboveIt(t *testing.T) {
+	r := stdApp(t)
+	r.write("tool/Cargo.toml", "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"+stdProfileTable)
+	r.write("tool/Cargo.lock", "version = 4\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n")
+	r.write("tool/src/main.rs", "fn main() {}\n")
+	r.add(".gate.toml", "\n[workspace.tool]\ndir = \"tool\"\nb = [\"cargo clippy --locked --release\"]\nbuild = [\"cargo build --locked --release\"]\ntests = [\"cargo test --locked --release\"]\n")
+	if _, broken := stdBroken(t, r); strings.Contains(strings.Join(broken, "\n"), "P2") {
+		t.Fatalf("one pin above both: %s", broken)
+	}
+	pin := readText(filepath.Join(r.dir, "rust-toolchain.toml"))
+	_ = os.Remove(filepath.Join(r.dir, "rust-toolchain.toml"))
+	r.write("app/rust-toolchain.toml", pin)
+	if _, broken := stdBroken(t, r); len(broken) != 1 || !strings.HasPrefix(broken[0], "P2 tool/Cargo.toml: ") {
+		t.Errorf("one root of two has a pin: %q", broken)
+	}
+
+	r.write("tool/rust-toolchain.toml", pin)
+	if _, broken := stdBroken(t, r); strings.Contains(strings.Join(broken, "\n"), "P2") {
+		t.Errorf("each has its own: %s", broken)
+	}
+}
