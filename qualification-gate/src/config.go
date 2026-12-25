@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -14,7 +15,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -184,8 +184,7 @@ func relativePath(path string) bool {
 
 // badPath is a path that is empty, names a root or a drive, or climbs out with "..".
 func badPath(path string) bool {
-	norm := strings.ReplaceAll(path, "\\", "/")
-	return path == "" || strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') || slices.Contains(strings.Split(norm, "/"), "..")
+	return !relativePath(path) || slices.Contains(strings.Split(strings.ReplaceAll(path, "\\", "/"), "/"), "..")
 }
 
 // The producer's id names a folder of .gate-inputs: one plain name, never a path (reviewer O24, 13 December).
@@ -343,13 +342,10 @@ func parseConfig(text, name string) (*Config, error) {
 		return nil, &ConfigError{[]string{fmt.Sprintf("%s has the wrong shape: %v", name, err)}}
 	}
 	var problems []string
-	var unknown []string
-	for key := range top {
-		if !slices.Contains([]string{"checks", "workspaces", "setup", "lint_setup", "fingerprints", "env", "ci", "parallel_tests"}, key) {
-			unknown = append(unknown, key)
-		}
-	}
-	if sort.Strings(unknown); len(unknown) > 0 {
+	unknown := slices.DeleteFunc(slices.Collect(maps.Keys(top)), func(key string) bool {
+		return slices.Contains([]string{"checks", "workspaces", "setup", "lint_setup", "fingerprints", "env", "ci", "parallel_tests"}, key)
+	})
+	if slices.Sort(unknown); len(unknown) > 0 {
 		problems = append(problems, "unknown top-level keys: "+strings.Join(unknown, ", "))
 	}
 	if cfg.CI != nil {

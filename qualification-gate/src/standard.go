@@ -81,13 +81,9 @@ const (
 
 // isFixturePath reports paths inside testdata/fixture/vendor folders that the gate never builds (as discover.go).
 func isFixturePath(rel string) bool {
-	for _, part := range strings.Split(path.Clean(rel), "/") {
-		switch part {
-		case "testdata", "fixtures", "probes", "third_party", "vendor", "dogfood":
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.Split(path.Clean(rel), "/"), func(part string) bool {
+		return slices.Contains([]string{"testdata", "fixtures", "probes", "third_party", "vendor", "dogfood"}, part)
+	})
 }
 
 // stdPlain is a TOML text with each line spelled one way: 'a' as "a", one space each side of the first =, and no comment behind it.
@@ -149,7 +145,6 @@ func stdProfiles(text string) map[string][]string {
 				key, value, _ := strings.Cut(line, "=")
 				if sub, rest, dotted := strings.Cut(strings.TrimSpace(key), "."); dotted {
 					sub = strings.Trim(strings.TrimSpace(sub), `"'`)
-					table(sub)
 					found[sub] = append(found[sub], strings.Join(strings.Fields(strings.TrimSpace(rest)+" = "+strings.TrimSpace(value)), " "))
 				}
 			} else if name != "" {

@@ -265,14 +265,8 @@ func relative(from, to string) string {
 	for n < len(a) && n < len(b) && a[n] == b[n] {
 		n++
 	}
-	parts := append([]string{}, b[n:]...)
-	for i := n; i < len(a); i++ {
-		parts = append([]string{".."}, parts...)
-	}
-	if len(parts) == 0 {
-		return "."
-	}
-	return strings.Join(parts, "/")
+	parts := append(slices.Repeat([]string{".."}, len(a)-n), b[n:]...)
+	return either(len(parts) == 0, ".", strings.Join(parts, "/"))
 }
 
 // collapse sorts reads, drops a duplicate and a path under another read, and refuses the whole repository.
