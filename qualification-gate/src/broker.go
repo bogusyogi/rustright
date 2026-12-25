@@ -557,12 +557,14 @@ func execute(job M, jobDir string, pause func()) M {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
 	rewrittenOutputs(target, built, report)
-	if len(tests) > 0 && !failed {
-		proof := testBuildProof(steps)
-		for i := range tests {
-			if step := &tests[i]; step.Extra.BuildProof != proof {
-				step.Extra.BuildProof, step.Run, step.Hit = proof, true, false
-				step.Key = cacheKey(step.Class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
+	if len(tests)+len(packed) > 0 && !failed {
+		proof := buildOutputProof(steps)
+		for _, downstream := range [][]planStep{tests, packed} {
+			for i := range downstream {
+				if step := &downstream[i]; step.Extra.BuildProof != proof {
+					step.Extra.BuildProof, step.Run, step.Hit = proof, true, false
+					step.Key = cacheKey(step.Class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
+				}
 			}
 		}
 	}

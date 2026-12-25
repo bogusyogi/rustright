@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestTestBuildProofDoesNotChangePackageKey(t *testing.T) {
+func TestPackagePlanBindsSealedProducerBytes(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	repo := newRepo(t)
 	repo.write("src.txt", "payload\n")
@@ -41,10 +41,15 @@ func TestTestBuildProofDoesNotChangePackageKey(t *testing.T) {
 		t.Fatal("producer output was not sealed")
 	}
 	after := plan()
-	if before["build"].Key != after["build"].Key || before["test"].Key == after["test"].Key {
-		t.Fatal("only the test key must change when sealed producer bytes become available")
+	if before["build"].Key != after["build"].Key || before["test"].Key == after["test"].Key ||
+		before["package"].Key == after["package"].Key {
+		t.Fatal("sealed producer bytes change the test and package keys, but not the build key")
 	}
-	if before["package"].Key != after["package"].Key {
-		t.Fatalf("package key changed when only the test's build proof became available: %s -> %s", before["package"].Key, after["package"].Key)
+	if after["package"].Extra.BuildProof == "" || after["package"].Extra.BuildProof != after["test"].Extra.BuildProof {
+		t.Fatal("planning package and test must use exactly the same producer seal")
+	}
+	ws.Tests[0].Cmd = "echo replacement test"
+	if next := plan(); next["test"].Key == after["test"].Key || next["package"].Key != after["package"].Key {
+		t.Fatal("changing only the test command must change its verdict key, not the package artifact key")
 	}
 }
