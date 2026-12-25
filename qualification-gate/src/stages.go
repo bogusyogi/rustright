@@ -742,8 +742,9 @@ var inLine, inLineSince atomic.Int64
 
 // inLineS is that wait in seconds, the present one with it.
 func inLineS() float64 {
+	since := inLineSince.Load() // read first: a wait that ends now is counted twice for a moment, and never missed
 	waited := float64(inLine.Load()) / 1e9
-	if since := inLineSince.Load(); since != 0 {
+	if since != 0 {
 		waited += time.Since(time.Unix(0, since)).Seconds()
 	}
 	return waited

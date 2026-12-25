@@ -77,15 +77,11 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 		if has && strings.HasPrefix(a, "--") {
 			a, value = flag, joined
 		}
-		next := func() (string, bool) {
-			if value != "" || has {
-				return value, true
+		if !has && (selValues[a] || kindValues[a] != "" || a == "--message-format") {
+			if i++; i >= len(args) {
+				return c, false
 			}
-			if i+1 < len(args) {
-				i++
-				return args[i], true
-			}
-			return "", false
+			value = args[i]
 		}
 		switch {
 		case a == "--":
@@ -99,28 +95,17 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 			c.fail = true
 		case ignored[a]:
 		case a == "--message-format":
-			if _, ok := next(); !ok {
-				return c, false
-			}
 			c.hasFormat = true
 		case selFlags[a]:
 			c.sel = append(c.sel, a)
 		case selValues[a]:
-			v, ok := next()
-			if !ok {
-				return c, false
-			}
-			c.sel = append(c.sel, a, v)
+			c.sel = append(c.sel, a, value)
 		case kindFlags[a] != "":
 			c.kinds = append(c.kinds, kindFlags[a])
 			c.name = append(c.name, "")
 		case kindValues[a] != "":
-			v, ok := next()
-			if !ok {
-				return c, false
-			}
 			c.kinds = append(c.kinds, kindValues[a])
-			c.name = append(c.name, v)
+			c.name = append(c.name, value)
 		case strings.HasPrefix(a, "-"):
 			return c, false
 		default:
@@ -143,6 +128,14 @@ func (c cargoTest) wanted(e testExe) bool {
 		}
 	}
 	return false
+}
+
+// docStep says whether one of these steps runs every doctest of this selection, in the same setting: they are then run by it, and not twice.
+func (c cargoTest) docStep(steps []Step) bool {
+	return slices.ContainsFunc(steps, func(s Step) bool {
+		d, ok := parseCargoTest(s.Cmd)
+		return ok && d.doc && !d.noRun && len(d.filters)+len(d.tail)+len(d.kinds) == 0 && slices.Equal(d.vars, c.vars) && slices.Equal(d.sel, c.sel)
+	})
 }
 
 func testExesFile(target string) string { return filepath.Join(target, ".gate-test-exes.json") }
@@ -245,8 +238,8 @@ func appendLog(path, text string) {
 }
 
 // keepTestExes is what the build step does once Cargo has built the tests: keep the executables, and run the
-// library's doctests while the compile lane is still held. It returns why the step must fail, or "".
-func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
+// library's doctests while the compile lane is still held, unless a step of their own runs them (docStep). It returns why the step must fail, or "".
+func keepTestExes(c cargoTest, docStep bool, target, cwd, logPath string, env Env, left func() float64) string {
 	exes, lib, err := readNoRunLog(logPath, cwd)
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
@@ -263,10 +256,10 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the test executables: " + err.Error()
 	}
-	if !lib {
+	if !lib || docStep {
 		return ""
 	}
-	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc"), c.sel...), " ")
+	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), c.sel...), " ")
 	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 {
 		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
 	}
