@@ -403,6 +403,9 @@ func (f *finder) rustOf(crate string) []string {
 
 func (f *finder) testIn(crate, name string) bool {
 	text := f.read(name)
+	if !strings.Contains(text, "test") && !strings.Contains(text, "quickcheck") && !strings.Contains(text, "include!") && !strings.Contains(text, "path") {
+		return false // neither pattern can match without one of these words, and both are slow (P009)
+	}
 	return mayBeTest.MatchString(text) || slices.ContainsFunc(pathOf.FindAllStringSubmatch(text, -1), func(m []string) bool {
 		to := path.Join(path.Dir(name), m[1])
 		return !f.files[to] || f.owner(to) != crate && (pathOf.MatchString(f.read(to)) || mayBeTest.MatchString(f.read(to)))

@@ -1,18 +1,16 @@
+//go:build !windows
+
 package main
 
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
 // P125 guard: a build with a declared output is not answered while its stored output is deleted or changed in one byte
 // at the same size; the next request builds it again and stores it again.
 func TestP125(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the build step is a POSIX shell command")
-	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)

@@ -25,36 +25,7 @@ type planItem struct {
 
 // Of the checks that are about one workspace, only those of the workspaces named (nil: all) are asked. One changed crate of RightKit had
 // all 259 checked (Adrian, 22 December 2026: only the crates named, never the whole repository).
-// planChecks is the plan of the checks for these inputs, kept in the request (P009): the same plan is not made again until
-// a setup step has run or a check has stored a pass, since either can change what is answered.
 func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*planItem, error) {
-	key := fmt.Sprintf("%t|%s|%t|%q", lint, sha, named == nil, named)
-	cfg.ctxMu.Lock()
-	plan, known := cfg.checkPlans[key]
-	cfg.ctxMu.Unlock()
-	if known {
-		return plan, nil
-	}
-	plan, err := planChecksNow(repo, sha, cfg, named, lint)
-	if err == nil {
-		cfg.ctxMu.Lock()
-		if cfg.checkPlans == nil {
-			cfg.checkPlans = map[string][]*planItem{}
-		}
-		cfg.checkPlans[key] = plan
-		cfg.ctxMu.Unlock()
-	}
-	return plan, err
-}
-
-// dropCheckPlans forgets the plans of the request: a setup step has run, or a check has stored a pass.
-func (c *Config) dropCheckPlans() {
-	c.ctxMu.Lock()
-	c.checkPlans = nil
-	c.ctxMu.Unlock()
-}
-
-func planChecksNow(repo, sha string, cfg *Config, named []string, lint bool) ([]*planItem, error) {
 	if err := cfg.checkGoPins(); err != nil {
 		return nil, err
 	}
@@ -360,7 +331,6 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 			steps, owner := cfg.setupOfChecks(lint, checks)
 			setupReport, setupOK = setupRun(repo, sha, steps, repo, setupMarks(rkey, repo, owner),
 				env.with("GATE_LANE", "setup"), logDir, func() float64 { return deadline - now() }, owner, cfg.checkSetupContext())
-			cfg.dropCheckPlans() // P009: a setup step has run
 		}
 	}
 	if len(todo) > 0 && !setupOK {
@@ -448,7 +418,6 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 			results[check.ID] = entry
 		}
 	}
-	cfg.dropCheckPlans() // P009: the checks may have stored passes, so a plan made before them is not answered again
 	ordered := make([]M, 0, len(planned))
 	for _, item := range planned {
 		ordered = append(ordered, results[item.check.ID])

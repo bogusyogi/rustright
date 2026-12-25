@@ -444,7 +444,6 @@ func execute(job M, jobDir string, pause func()) M {
 	prepare := func() {
 		steps, ok := setupRun(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()),
 			env.with("GATE_LANE", "setup"), jobDir, func() float64 { return capFor(job, ws) }, ws.setupOwner(), cfg.workspaceContext(ws))
-		cfg.dropCheckPlans() // P009: a setup step has run
 		for _, step := range steps {
 			if step["status"] == "changed" {
 				job["changed"] = step["edited"]
