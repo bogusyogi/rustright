@@ -13,6 +13,7 @@ import (
 
 // L242: the suite that guarded these failures was deleted, and nothing failed. testdata/failures.csv is the list of the SSOT
 // (orthic RUSTRIGHT-GATE-ARCHITECTURE-SSOT.md §2): every row names its test, or the step of a journey as `TestJourney… > step`, and each is in this module.
+// A row naming a file or a test of another repository says so with `rightkit:`, `workspace:` or `legion:` before it. A row with no test says why after `none: `.
 func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
 	file, err := os.Open(filepath.Join("testdata", "failures.csv"))
 	if err != nil {
@@ -20,8 +21,8 @@ func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
 	}
 	defer file.Close()
 	rows, err := csv.NewReader(file).ReadAll()
-	if err != nil || len(rows) < 361 { // 292 of the old list and 68 of 22 December 2026, under a header: a row is added, never taken out
-		t.Fatalf("the list of failures: %d rows, %v", len(rows), err)
+	if err != nil || len(rows)-1 != failureRows { // a row is added, never taken out
+		t.Fatalf("the list of failures: %d rows, want exactly %d, %v", len(rows)-1, failureRows, err)
 	}
 	have, source := map[string]bool{}, regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)|^\tj\.step\("([^"]+)"`)
 	for _, dir := range []string{".", "..", filepath.Join("..", "internal", "discover")} {
@@ -36,18 +37,72 @@ func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
 			}
 		}
 	}
-	seen := map[string]bool{}
+	seen, noTest := map[string]bool{}, 0
 	for _, row := range rows[1:] {
-		id, owner, tests := row[0], row[1], strings.Split(row[len(row)-1], "; ")
+		id := row[0]
 		if id == "" || seen[id] {
 			t.Errorf("failure %q is listed twice or has no id", id)
 		}
 		seen[id] = true
-		for _, name := range tests {
-			if strings.TrimSpace(name) == "" || owner == "gate" && !have[name] {
-				t.Errorf("failure %s (%s) has no test: %q is not in Gate's tests", id, row[2], name)
+		for _, name := range splitTests(row[len(row)-1]) {
+			switch {
+			case strings.HasPrefix(name, "none: "):
+				noTest++
+				if strings.TrimSpace(strings.TrimPrefix(name, "none: ")) == "" {
+					t.Errorf("failure %s (%s) names no test and does not say why", id, row[2])
+				}
+			case strings.HasPrefix(name, "legion:"):
+				// a test of Legion's repository, which this repository does not read
+			case goTestName.MatchString(name):
+				if !have[name] {
+					t.Errorf("failure %s (%s) has no test: %q is not in Gate's tests", id, row[2], name)
+				}
+			case strings.Contains(name, " > "):
+				checkNamedFile(t, id, row[2], name)
+			default:
+				t.Errorf("failure %s (%s) names no test: %q", id, row[2], name)
 			}
 		}
+	}
+	if noTest > noTestRows {
+		t.Errorf("%d rows name no test, more than the %d that may; a row with no test must give its reason after `none: `", noTest, noTestRows)
+	}
+}
+
+// failureRows is the number of rows on the list: a row is added, never taken out.
+const failureRows = 440
+
+// noTestRows is how many rows may name no test. It may only fall.
+const noTestRows = 1
+
+// goTestName is a Go test, alone or with the step of a journey after it.
+var goTestName = regexp.MustCompile(`^Test\w+( > .+)?$`)
+
+// testStart is where a new name in the tests column starts; any other text after "; " belongs to the name before it.
+var testStart = regexp.MustCompile(`^(Test\w|none: |rightkit:|workspace:|legion:|[\w.-]+/)`)
+
+func splitTests(column string) []string {
+	var names []string
+	for _, piece := range strings.Split(column, "; ") {
+		if len(names) == 0 || testStart.MatchString(piece) {
+			names = append(names, piece)
+		} else {
+			names[len(names)-1] += "; " + piece
+		}
+	}
+	return names
+}
+
+// checkNamedFile accepts a file of another repository only when the row says which one, and a file of this repository only when it exists.
+func checkNamedFile(t *testing.T, id, what, name string) {
+	path := strings.TrimSpace(name[:strings.Index(name, " > ")])
+	for _, repo := range []string{"rightkit:", "workspace:", "legion:"} {
+		if strings.HasPrefix(path, repo) {
+			return
+		}
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", "..", path)); err != nil {
+		t.Errorf("failure %s (%s) names %q, which is not in this repository and has no repository marker (rightkit:, workspace: or legion:)", id, what, path)
 	}
 }
 
