@@ -15,26 +15,35 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 SYSTEMS = {"linux": "ubuntu-latest", "macos": "macos-latest", "windows": "windows-latest"}
 PARTS = ("small", "e2e", "one", "mutate")
 PACKAGES = (".", "./internal/...", "./e2e")
 PIECES = 3  # the end-to-end tests are dealt into this many pieces; each is expected under 45 minutes (unmeasured)
-MUTATE_PIECES = 3  # the breaks of the changed Go lines are dealt into this many pieces (26 December 2026, unmeasured)
-MUTATE_LIMIT = "5m"  # the small tests after one break: go test's own limit
-MUTATE_WAIT = 6 * 60  # the same limit as a wall clock, with slack for the build
-MODULE = "qualification-gate/src"  # the Go module, relative to the repository root, in posix form
-FIELDS = ("systems", "part", "piece", "test", "package")
+# The mutate part (26 December 2026): the breaks of the changed Go lines are dealt into pieces, twelve by default.
+MUTATE_PIECES = 12  # the default count, and qualify.json's "pieces" when it names none
+MUTATE_MAX_PIECES = 40
+MUTATE_BUDGET = 15 * 60  # no new break starts after this many seconds of a piece; the rest are reported not run
+MUTATE_BUILD_WAIT = 5 * 60  # the build of one break's test binary
+MUTATE_TARGET_LIMIT, MUTATE_TARGET_WAIT = "2m", 150  # the tests that mention the changed function, short
+MUTATE_PACKAGE_LIMIT, MUTATE_PACKAGE_WAIT = "4m", 270  # the whole package, short; only for a break the targeted tests pass
+FIELDS = ("systems", "part", "piece", "test", "package", "pieces")
 GATE = os.path.join("qualification-gate", "src")
 E2E = os.path.join(GATE, "e2e")
+MODULE = "qualification-gate/src"  # the Go module, relative to the repository root, in posix form
 MAIN_REFS = ("refs/heads/main", "main")
 TEST_NAME = re.compile(r"Test\w*")
 TEST_FUNC = re.compile(r"^func (Test\w*)\(\w+ \*testing\.T\)", re.MULTILINE)
+FUNC_LINE = re.compile(r"^func (?:\([^)]*\)\s*)?(\w+)\(")
 
 
 # The only tests that may skip, by system: each needs something that system does not have. Any other skip is red,
 # and a new one is written here with its reason (26 December 2026).
 MAY_SKIP = {"linux": (), "macos": (), "windows": (
+    "TestStageTwoKeysHoldTheCompilersStageOneAsksNone",  # the stand-in compilers are shell scripts
+    "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne",  # the stand-in rustc is a shell script
+    "TestPlanningDoesNotStartAGitProcessPerCheck",  # git is counted through a shell script
     "TestAStoredOutputThatLostItsModeIsNotReused",  # Windows has no executable bit
     "TestLinksInAStoredOutputStayLinks",  # links need privileges on Windows
     # a Unix shell line; the same proof for Windows is still to be written (owner B)
@@ -63,8 +72,16 @@ def check_request(data):
         raise Refused('"systems" names a system twice')
     part = data.get("part")
     if not isinstance(part, str) or part not in PARTS:
-        raise Refused(f'"part" must be small, e2e or one, not {part!r}')
+        raise Refused(f'"part" must be small, e2e, one or mutate, not {part!r}')
     piece, test, package = data.get("piece"), data.get("test"), data.get("package")
+    pieces = data.get("pieces")
+    if part == "mutate":
+        if pieces is None:
+            pieces = MUTATE_PIECES
+        if type(pieces) is not int or not 1 <= pieces <= MUTATE_MAX_PIECES:
+            raise Refused(f'"pieces" must be a number from 1 to {MUTATE_MAX_PIECES} (the default is {MUTATE_PIECES}), not {pieces!r}')
+    elif pieces is not None:
+        raise Refused('"pieces" is for part mutate only')
     names = test if isinstance(test, list) and test else [test]
     if test is not None and any(not isinstance(name, str) or not TEST_NAME.fullmatch(name) for name in names):
         raise Refused(f'"test" must be the exact name of a Go test, such as TestP045, or a list of them, not {test!r}')
@@ -83,14 +100,14 @@ def check_request(data):
             raise Refused('part mutate takes no "test" and no "package": it breaks every changed Go line')
         if systems != ["linux"]:
             raise Refused('part mutate runs on linux only: "systems" must be ["linux"]')
-        if piece is not None and (type(piece) is not int or not 1 <= piece <= MUTATE_PIECES):
-            raise Refused(f'part mutate takes "piece", a number from 1 to {MUTATE_PIECES}, or no piece for all of them')
+        if piece is not None and (type(piece) is not int or not 1 <= piece <= pieces):
+            raise Refused(f'part mutate takes "piece", a number from 1 to {pieces}, or no piece for all of them')
     else:
         if not test or not package:
             raise Refused('part one needs "test" (the exact name) and "package" (., ./internal/... or ./e2e)')
         if piece is not None:
             raise Refused('part one takes no "piece"')
-    return {"systems": systems, "part": part, "piece": piece, "test": test, "package": package}
+    return {"systems": systems, "part": part, "piece": piece, "test": test, "package": package, "pieces": pieces}
 
 
 def read_request(root, ref):
@@ -136,7 +153,8 @@ def jobs_for(request):
         return [{"part": "small", "piece": None, "test": None, "package": None}] + [
             {"part": "e2e", "piece": number, "test": None, "package": None} for number in range(1, PIECES + 1)]
     if request["part"] == "mutate" and request["piece"] is None:
-        return [{"part": "mutate", "piece": number, "test": None, "package": None} for number in range(1, MUTATE_PIECES + 1)]
+        return [{"part": "mutate", "piece": number, "test": None, "package": None, "pieces": request["pieces"]}
+                for number in range(1, request["pieces"] + 1)]
     return [{key: request[key] for key in ("part", "piece", "test", "package")}]
 
 
@@ -152,7 +170,7 @@ def label(job):
     if job["part"] == "e2e":
         return f"e2e {job['piece']} of {PIECES}"
     if job["part"] == "mutate":
-        return f"mutate {job['piece']} of {MUTATE_PIECES}"
+        return f"mutate {job['piece']} of {job['pieces']}"
     return shown
 
 
@@ -235,6 +253,55 @@ def verdict(events, code, must, system):
     return problems
 
 
+def subject_of(lines, line_no):
+    """The name of the func that holds line line_no (1-based) of a Go file, or None for a line outside every func."""
+    for index in range(line_no - 1, -1, -1):
+        match = FUNC_LINE.match(lines[index])
+        if match:
+            return match.group(1)
+        if index < line_no - 1 and lines[index].startswith("}"):
+            return None
+    return None
+
+
+def tests_for(package_dir, subject):
+    """The Test functions of a package whose text mentions the subject as a whole word (a grep of the *_test.go files)."""
+    if not subject:
+        return []
+    word = re.compile(r"\b" + re.escape(subject) + r"\b")
+    names = set()
+    for entry in sorted(os.listdir(package_dir)):
+        if not entry.endswith("_test.go"):
+            continue
+        with open(os.path.join(package_dir, entry), encoding="utf-8", errors="replace") as stream:
+            text = stream.read()
+        starts = [found.start() for found in re.finditer(r"^func ", text, re.MULTILINE)]
+        for found in TEST_FUNC.finditer(text):
+            following = [start for start in starts if start > found.start()]
+            end = following[0] if following else len(text)
+            if word.search(text, found.start(), end):
+                names.add(found.group(1))
+    return sorted(names)
+
+
+def piece_members(patches, number, pieces):
+    """The breaks of one piece: every break in exactly one piece, dealt out in plan order."""
+    return [patch for index, patch in enumerate(patches) if index % pieces == number - 1]
+
+
+def over_budget(started, now, budget=MUTATE_BUDGET):
+    """True once a piece has used its budget: no new break starts then."""
+    return now - started >= budget
+
+
+def record_result(path, record):
+    """Appends one break's result to the piece's file and prints it at once, so a piece that is cut off still tells what it did."""
+    line = json.dumps(record, sort_keys=True)
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write(line + "\n")
+    print("mutate result: " + line, flush=True)
+
+
 def mutate_plan(root, base):
     """The breaks mutate_diff plans for the Go lines this change adds, kept to the Go module (26 December 2026)."""
     try:
@@ -247,58 +314,85 @@ def mutate_plan(root, base):
     return plan
 
 
+def mutate_one(root, gate, patch, scratch):
+    """One break: apply it, build the package's test binary once, run the tests that mention its subject, and only when
+    those pass run the whole package with the same binary. The file is restored whatever happens.
+    Returns (verdict, stage, detail): verdict is noticed, unnoticed or stale."""
+    target = os.path.join(root, patch["file"])
+    package = "./" + posixpath.relpath(posixpath.dirname(patch["file"]), MODULE)
+    folder = os.path.join(gate, package)
+    with open(target, encoding="utf-8") as stream:
+        subject = subject_of(stream.read().splitlines(), patch["line"])
+    backup = os.path.join(scratch, f"{patch['id']}.orig")
+    try:
+        mutate_diff.apply_patch({"patches": [dict(patch, file=target)]}, patch["id"], backup)
+    except (OSError, ValueError) as error:
+        return "stale", "apply", str(error)
+    try:
+        binary = os.path.join(scratch, f"{patch['id']}.test")
+        built = subprocess.run(["go", "test", "-c", "-o", binary, package], cwd=gate, capture_output=True,
+                               text=True, timeout=MUTATE_BUILD_WAIT)
+        if built.returncode != 0:
+            return "noticed", "build", "the break does not compile"
+        names = tests_for(folder, subject)
+        if names:
+            targeted = subprocess.run([binary, "-test.short", "-test.count=1", "-test.run", "^(" + "|".join(names) + ")$",
+                                       "-test.timeout", MUTATE_TARGET_LIMIT], cwd=folder, capture_output=True,
+                                      text=True, timeout=MUTATE_TARGET_WAIT)
+            if targeted.returncode != 0:
+                return "noticed", "targeted", f"{len(names)} tests mention {subject}"
+        whole = subprocess.run([binary, "-test.short", "-test.count=1", "-test.timeout", MUTATE_PACKAGE_LIMIT],
+                               cwd=folder, capture_output=True, text=True, timeout=MUTATE_PACKAGE_WAIT)
+        if whole.returncode != 0:
+            return "noticed", "package", "the package's tests"
+        return "unnoticed", "package", "every test of the package passed"
+    except subprocess.TimeoutExpired:
+        return "noticed", "limit", "a build or run hit its limit"
+    finally:
+        mutate_diff.restore(backup, target)
+
+
 def run_mutate(root, request):
-    """One piece of the breaks: each applies one break to its file, builds it, runs the small tests under a 5 minute
-    limit, and restores the file. A build failure, a red test or the limit notices the break; a pass lists it as
-    unnoticed. A piece always ends red, like every partial run (26 December 2026)."""
+    """One piece of the breaks. Each break is tried against its subject's tests and then, if those pass, the whole package.
+    A piece writes each result as it finishes, stops starting breaks once its budget is spent, and always ends red,
+    like every partial run (26 December 2026)."""
     base = os.environ.get("MUTATE_BASE", "")
     if not base:
         raise Refused("part mutate needs MUTATE_BASE: the commit the change starts from")
     if request["piece"] is None:
-        raise Refused(f'part mutate in a run takes one "piece", from 1 to {MUTATE_PIECES}')
-    number = request["piece"]
-    mine = [patch for index, patch in enumerate(mutate_plan(root, base)["patches"]) if index % MUTATE_PIECES == number - 1]
+        raise Refused(f'part mutate in a run takes one "piece", from 1 to {request["pieces"]}')
+    number, pieces = request["piece"], request["pieces"]
+    mine = piece_members(mutate_plan(root, base)["patches"], number, pieces)
     gate = os.path.join(root, GATE)
     scratch = tempfile.mkdtemp(prefix="mutate-")
-    noticed, unnoticed, stale = [], [], []
+    results = os.path.join(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir(), f"mutate-piece-{number}.jsonl")
+    outcomes = {"noticed": [], "unnoticed": [], "stale": [], "not-run": []}
+    started = time.monotonic()
     try:
         for patch in mine:
-            target = os.path.join(root, patch["file"])
-            package = "./" + posixpath.relpath(posixpath.dirname(patch["file"]), MODULE)
-            text = f"#{patch['id']} {patch['file']}:{patch['line']} {patch['kind']} in {package}"
-            backup = os.path.join(scratch, f"{patch['id']}.orig")
-            try:
-                mutate_diff.apply_patch({"patches": [dict(patch, file=target)]}, patch["id"], backup)
-            except (OSError, ValueError) as error:
-                stale.append(f"{text}: {error}")
-                continue
-            try:
-                built = subprocess.run(["go", "test", "-c", "-o", os.path.join(scratch, "pkg.test"), package],
-                                       cwd=gate, capture_output=True, text=True)
-                if built.returncode != 0:
-                    noticed.append(text + " (build failed)")
-                    continue
-                try:
-                    tested = subprocess.run(["go", "test", "-short", "-count=1", "-timeout", MUTATE_LIMIT, package],
-                                            cwd=gate, capture_output=True, text=True, timeout=MUTATE_WAIT)
-                except subprocess.TimeoutExpired:
-                    noticed.append(text + " (the limit ended the run)")
-                    continue
-                if tested.returncode != 0:
-                    noticed.append(text + " (a test failed)")
-                else:
-                    unnoticed.append(text)
-            finally:
-                mutate_diff.restore(backup, target)
+            text = f"#{patch['id']} {patch['file']}:{patch['line']} {patch['kind']}"
+            record = {"id": patch["id"], "file": patch["file"], "line": patch["line"], "kind": patch["kind"]}
+            if over_budget(started, time.monotonic()):
+                record.update(verdict="not-run", stage=None, detail=f"the piece's {MUTATE_BUDGET // 60} minute budget was spent")
+                outcomes["not-run"].append(text)
+            else:
+                began = time.monotonic()
+                verdict_, stage, detail = mutate_one(root, gate, patch, scratch)
+                record.update(verdict=verdict_, stage=stage, detail=detail, seconds=round(time.monotonic() - began, 1))
+                outcomes[verdict_].append(text)
+            record_result(results, record)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    for line in unnoticed:
-        print("unnoticed: " + line)
-    print(f"mutate piece {number} of {MUTATE_PIECES}: {len(mine)} breaks, {len(noticed)} noticed, "
-          f"{len(unnoticed)} unnoticed, {len(stale)} stale")
-    raise Refused(f"mutate piece {number} of {MUTATE_PIECES} is partial by design and never passes: "
-                  f"{len(unnoticed)} break(s) no test noticed" + (f", {len(stale)} stale" if stale else "")
-                  + (": " + "; ".join(unnoticed[:20]) if unnoticed else ""))
+    print(f"mutate piece {number} of {pieces}: {len(mine)} breaks, {len(outcomes['noticed'])} noticed, "
+          f"{len(outcomes['unnoticed'])} unnoticed, {len(outcomes['not-run'])} not run, {len(outcomes['stale'])} stale")
+    problems = []
+    if outcomes["unnoticed"]:
+        problems.append(f"{len(outcomes['unnoticed'])} break(s) no test noticed: " + "; ".join(outcomes["unnoticed"][:20]))
+    if outcomes["not-run"]:
+        problems.append(f"{len(outcomes['not-run'])} break(s) not run: the piece's budget was spent")
+    if outcomes["stale"]:
+        problems.append(f"{len(outcomes['stale'])} break(s) stale: the file changed since the plan")
+    raise Refused(f"mutate piece {number} of {pieces} is partial by design and never passes: " + "; ".join(problems or ["no break was left unnoticed"]))
 
 
 def run(root, entry_text):
