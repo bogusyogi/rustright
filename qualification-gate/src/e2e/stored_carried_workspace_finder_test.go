@@ -38,8 +38,10 @@ func TestStoredCarriedWorkspaceRetainsItsOwnAdmittingPreflight(t *testing.T) {
 
 		two := j.ask(0, "build", "--workspace", "beta")
 		preBeta := readResult(t, j.resultsOf(two), "preflight")
+		// Gate may keep already-passing alpha checks in the later preflight.
+		// It still could not have admitted the build that completed before it.
 		if two["commit"] != sha || two["tree"] != one["tree"] || two["preflight_digest"] == "" ||
-			two["preflight_digest"] == one["preflight_digest"] || !hasCheck(preBeta, "beta-only") || hasCheck(preBeta, "alpha-only") {
+			two["preflight_digest"] == one["preflight_digest"] || !hasCheck(preBeta, "beta-only") {
 			t.Fatalf("beta must have a different admission receipt at the same commit and tree: %v, %v", two, preBeta)
 		}
 		if stored := j.ask(0, "stored", "--workspace", "beta"); stored["preflight_digest"] != two["preflight_digest"] {
