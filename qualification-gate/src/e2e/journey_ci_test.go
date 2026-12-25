@@ -72,6 +72,8 @@ func TestJourneyCI(t *testing.T) {
 			{"a pull request trigger", strings.Replace(startableWorkflow, "on:\n", "on:\n  pull_request:\n", 1), [][]string{remote}, []string{""}},
 			{"no job limit", strings.Replace(startableWorkflow, "    timeout-minutes: 5\n", "", 1), [][]string{remote}, []string{""}},
 			{"a job limit over an hour", strings.Replace(startableWorkflow, "timeout-minutes: 5", "timeout-minutes: 90", 1), [][]string{remote}, []string{""}},
+			{"a job timeout expression evaluating above an hour", strings.Replace(startableWorkflow, "timeout-minutes: 5", "timeout-minutes: ${{ 90 }}", 1), [][]string{remote, ci}, []string{"timeout"}},
+			{"no timeout below a YAML jobs key with separator whitespace", strings.Replace(strings.Replace(startableWorkflow, "jobs:\n", "jobs :\n", 1), "    timeout-minutes: 5\n", "", 1), [][]string{remote, ci}, []string{""}},
 		} {
 			j.write(".github/workflows/ci.yml", bad.text)
 			j.git("commit", "-q", "-am", bad.what)
