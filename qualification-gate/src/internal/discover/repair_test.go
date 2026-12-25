@@ -98,3 +98,23 @@ func TestPlanningLooksThroughSourcesQuickly(t *testing.T) {
 		t.Errorf("planning took %v where a plain look through the same sources takes %v: more than thirty times", planned, plain)
 	}
 }
+
+// TestP226 proves a package.json that does not parse is named and refused, not skipped, so its lint and typecheck cannot go
+// silently absent; a package.json that parses is accepted.
+func TestP226(t *testing.T) {
+	files := map[string]bool{"package.json": true, "pnpm-lock.yaml": true}
+	read := func(text string) func(string) string {
+		return func(rel string) string {
+			if rel == "package.json" {
+				return text
+			}
+			return ""
+		}
+	}
+	if _, _, _, err := Discover(files, read(`{"scripts":{"lint":"eslint ."}}`)); err != nil {
+		t.Fatalf("a package.json that parses: Discover refused it: %v", err)
+	}
+	if _, _, _, err := Discover(files, read(`{"scripts":{"lint":"eslint .",}}`)); err == nil || !strings.Contains(err.Error(), "package.json") {
+		t.Fatalf("a package.json with a trailing comma: Discover gave %v, wanted a refusal naming package.json", err)
+	}
+}
