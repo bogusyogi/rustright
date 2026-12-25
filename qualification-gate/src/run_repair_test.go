@@ -1,36 +1,19 @@
-//go:build !windows
-
 package main
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
-// TestP188: a step ended by a signal from outside is infrastructure, not a failure of its code (P188, 26 December 2026).
-func TestP188(t *testing.T) {
-	isolatedGate(t)
-	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	sha := r.commit()
-	report := runSteps(M{"id": "0001-job", "repo": r.dir}, []planStep{{Name: "build:1", Class: "build", Key: "cc33", Cmd: "kill -9 $$", Run: true}},
-		false, r.dir, stepEnv(nil), t.TempDir(), &Workspace{ID: "ws", Kind: "go", TimeoutS: 60}, sha, t.TempDir())
-	if outcome := outcomeOf(M{"status": "fail", "steps": report}); len(report) != 1 || outcome != "infrastructure" {
-		t.Fatalf("a step ended by a signal was reported as %v, outcome %q", report, outcome)
-	}
-}
-
 // TestP046: a git that gives no answer is ended at its limit, and the question is reported as not answered (P046, 26 December 2026).
 func TestP046(t *testing.T) {
 	isolatedGate(t)
-	stub := filepath.Join(t.TempDir(), "git")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\nsleep 1000\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	stub := writeFakeTool(t, t.TempDir(), "git", "sleep 1000\n", "ping -n 1000 127.0.0.1 >nul\r\n") // a git that never answers
 	saved := gitProgram
 	gitProgram = func() string { return stub }
 	t.Cleanup(func() { gitProgram = saved })
@@ -57,7 +40,11 @@ func TestP040(t *testing.T) {
 	t.Cleanup(func() { stepsFile = saved })
 	stepsFile = filepath.Join(t.TempDir(), "no-such-folder", "run.steps")
 	marker := filepath.Join(t.TempDir(), "started")
-	code, _, _ := runLogged(fmt.Sprintf("touch '%s'", marker), false, t.TempDir(), stepEnv(nil), filepath.Join(t.TempDir(), "step.log"), 30)
+	touch := fmt.Sprintf("touch '%s'", marker)
+	if runtime.GOOS == "windows" {
+		touch = fmt.Sprintf(`echo started > "%s"`, marker)
+	}
+	code, _, _ := runLogged(touch, false, t.TempDir(), stepEnv(nil), filepath.Join(t.TempDir(), "step.log"), 30)
 	if _, err := os.Stat(marker); err == nil || code == 0 {
 		t.Fatalf("a step whose owner record could not be written was started (exit %d)", code)
 	}

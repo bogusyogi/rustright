@@ -138,9 +138,22 @@ func TestP185(t *testing.T) {
 	r := newRepo(t)
 	r.write("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
 	r.write("src/lib.rs", "")
-	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\nb = [\"cargo build --locked\"]\ntests = ['%s lanecheck %s']\n", self, laneLock().path))
+	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\nb = [\"cargo build --locked\"]\ntests = ['%s lanecheck %s']\n\n[[check]]\nid = \"app-check\"\nworkspace = \"app\"\ncmd = \"true\"\nreads = [\".\"]\n", self, laneLock().path))
 	sha := r.commit()
-	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": sha, "workspace": "app", "to": "test"}, t.TempDir(), func() {})
+	// execute asks for a Class A pass of the workspace's checks, and the job's step list as it was checked: the same as a build's own preflight leaves.
+	cfg, _, err := readOnce(r.dir, sha)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rkey, err := repoKey(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, rkey, t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
+		t.Fatalf("the checks did not pass: %v %v", doc, err)
+	}
+	result := execute(M{"id": "0001-job", "repo": r.dir, "commit": sha, "workspace": "app", "to": "test", "named": "app",
+		"steps_digest": cfg.digest()}, t.TempDir(), func() {})
 	steps := map[string]M{}
 	for _, s := range objs(result["steps"]) {
 		steps[str(s, "name")] = s
