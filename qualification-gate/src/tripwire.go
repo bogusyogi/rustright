@@ -121,10 +121,7 @@ func cargoConfig() string {
 
 func readText(path string) string {
 	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return string(b)
+	return either(err == nil, string(b), "")
 }
 
 func cmdStandin(args []string) int {

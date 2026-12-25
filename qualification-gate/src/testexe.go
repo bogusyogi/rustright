@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -38,7 +39,7 @@ type cargoTest struct {
 	sel, kinds, name []string
 	filters, tail    []string
 	noRun, doc, fail bool // fail: --no-fail-fast
-	format           string
+	format, target   string
 	head, separator  int // byte offset after environment assignments, and argv index of a real --
 }
 
@@ -96,7 +97,10 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 			c.format = either(c.format == "" && value == "human", "human", "\x00")
 		case selFlags[a]:
 			c.sel = append(c.sel, a)
+		case a == "--target" && c.target != "" && c.target != value:
+			return c, false
 		case selValues[a]:
+			c.target = either(a == "--target", value, c.target)
 			c.sel = append(c.sel, a, value)
 		case kindFlags[a] != "":
 			c.kinds = append(c.kinds, kindFlags[a])
@@ -275,8 +279,17 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		return "the gate could not read Cargo's messages: " + err.Error()
 	}
 	set := testSet{Exes: exes, Lib: lib}
-	rc := shellCommand("rustc --print target-libdir")
-	rc.Env, rc.Dir = env.list(), cwd // under the build's environment, so the build's toolchain
+	probeEnv := env.with(c.vars...)
+	triple := cmp.Or(c.target, probeEnv["CARGO_BUILD_TARGET"])
+	probe := "rustc --print target-libdir"
+	if triple != "" {
+		if strings.Trim(triple, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-") != "" {
+			return "cannot prove Rust runtime libraries for this target: " + triple
+		}
+		probe += " --target " + triple
+	}
+	rc := shellCommand(probe)
+	rc.Env, rc.Dir = probeEnv.list(), cwd // use the same effective PATH and rustup environment as the build
 	if code, out, ok := capture(rc, 30*time.Second); ok && code == 0 {
 		set.LibDir = strings.TrimSpace(out)
 	}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"os/exec"
@@ -91,8 +92,7 @@ type extendedLimit struct {
 }
 
 // Compile-time layout check: the build fails if the struct is not 144 bytes.
-var _ [144 - int(unsafe.Sizeof(extendedLimit{}))]byte
-var _ [int(unsafe.Sizeof(extendedLimit{})) - 144]byte
+var _ [144]byte = [unsafe.Sizeof(extendedLimit{})]byte{}
 
 const (
 	createNewProcessGroup  = 0x00000200
@@ -102,12 +102,7 @@ const (
 	createBreakawayFromJob = 0x01000000
 )
 
-func comspec() string {
-	if c := os.Getenv("COMSPEC"); c != "" {
-		return c
-	}
-	return "cmd.exe"
-}
+func comspec() string { return cmp.Or(os.Getenv("COMSPEC"), "cmd.exe") }
 
 // /s strips the outer wrapper quotes and preserves the command's own quotes.
 func shellCommand(cmd string) *exec.Cmd {
@@ -146,10 +141,7 @@ var newJob = func() (uintptr, bool) {
 	return h, true
 }
 
-type procTree struct {
-	job uintptr
-	has bool
-}
+type procTree struct{ job uintptr }
 
 func ownTree(c *exec.Cmd) *procTree {
 	if c.SysProcAttr == nil {
@@ -159,11 +151,11 @@ func ownTree(c *exec.Cmd) *procTree {
 	// without CREATE_NO_WINDOW opens a window of its own (every `rustc -vV` did).
 	c.SysProcAttr.HideWindow = true
 	c.SysProcAttr.CreationFlags |= createNoWindow | createNewProcessGroup | createSuspended // it runs once the job owns it
-	t := &procTree{}
-	if t.job, t.has = newJob(); !t.has {
+	job, ok := newJob()
+	if !ok {
 		c.Err = errors.New("the gate has no Job Object to own this command's process tree")
 	}
-	return t
+	return &procTree{job: job}
 }
 
 // Assign the still-suspended step to its job before any child can start.
@@ -199,9 +191,9 @@ func (t *procTree) start(c *exec.Cmd) error {
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { _, _, _ = terminateJob.Call(t.job, 1) }
 
 func (t *procTree) close() {
-	if t.has {
+	if t.job != 0 {
 		_ = syscall.CloseHandle(syscall.Handle(t.job))
-		t.has = false
+		t.job = 0
 	}
 }
 
@@ -217,7 +209,7 @@ func endGroup(pid int) {}
 // a few milliseconds was stopped at its limit of 15 s (24 December 2026), as a compile had been two days before.
 func giveWay(*exec.Cmd) {}
 
-func leaderStart(pid int) string { return "" }
+func leaderStart(pid int, limits ...time.Time) string { return "" }
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
 // stopRun asks, as SIGTERM does: Windows has no signal for a process without a console, so the request is a file its run looks for. The run was
@@ -266,7 +258,6 @@ type OsLock struct {
 	path string
 	last bool // it goes behind everyone who waits, whenever its run came
 	h    syscall.Handle
-	held bool
 	lockFault
 }
 
@@ -287,14 +278,14 @@ func (l *OsLock) acquire() bool {
 	if err != nil {
 		return false
 	}
-	l.h, l.held = h, true
+	l.h = h
 	return true
 }
 
 func (l *OsLock) release() {
-	if l.held {
+	if l.h != 0 {
 		_ = syscall.CloseHandle(l.h)
-		l.held = false
+		l.h = 0
 	}
 }
 

@@ -109,14 +109,8 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	setup = append(setup, journeySetup...)
 	reads = collapse(append(append(append(append(reads, more...), packReads...), journeyReads...), over.extraReads...))
 	ws.Reads, ws.OnePass, ws.HostTarget = reads, over.onePass, true
-	feat := ""
-	if over.features != "" {
-		feat = " --features " + over.features
-	}
-	targets := "--bins --tests"
-	if hasLib {
-		targets = "--lib --bins --tests"
-	}
+	feat := either(over.features != "", " --features "+over.features, "")
+	targets := either(hasLib, "--lib --bins --tests", "--bins --tests")
 	wrap := func(cmds ...string) []any {
 		out := []any{}
 		for _, cmd := range cmds {
@@ -498,11 +492,8 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 	for _, crate := range visited {
 		candidates = append(candidates, path.Join(crate, "tauri.conf.json"))
 	}
-	for _, candidate := range candidates {
-		if f.files[candidate] {
-			conf = candidate
-			break
-		}
+	if n := slices.IndexFunc(candidates, func(candidate string) bool { return f.files[candidate] }); n >= 0 {
+		conf = candidates[n]
 	}
 	if conf == "" {
 		return nil, nil, nil
@@ -512,11 +503,11 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 		return nil, nil, fmt.Errorf("%s: %v", conf, err)
 	}
 	base := path.Dir(conf)
-	bundle := c.Bundle
-	if len(bundle.all()) == 0 {
-		bundle = c.Tauri.Bundle
+	bundle := c.Bundle.all()
+	if len(bundle) == 0 {
+		bundle = c.Tauri.Bundle.all()
 	}
-	for _, entry := range bundle.all() {
+	for _, entry := range bundle {
 		reads = append(reads, f.inside(path.Join(base, strings.SplitN(entry, "*", 2)[0]))...)
 	}
 	fe := ""
@@ -569,12 +560,7 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 		}
 		return strings.HasSuffix(name, ".md")
 	}
-	var frontend []string
-	for _, entry := range f.topLevel(fe, skip) {
-		if !f.holdsCargo(entry) {
-			frontend = append(frontend, entry)
-		}
-	}
+	frontend := slices.DeleteFunc(f.topLevel(fe, skip), f.holdsCargo)
 	return append(root,
 		outStep{Cmd: "pnpm " + flag + "install --frozen-lockfile", Reads: collapse(installReads), Outputs: []string{prefix + "node_modules"}},
 		outStep{Cmd: build, Reads: collapse(frontend), Outputs: []string{relative(ws.Dir, distRepo)}},

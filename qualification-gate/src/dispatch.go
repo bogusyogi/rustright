@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -15,7 +16,8 @@ var (
 	validWorkflowName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.(yml|yaml)$`)
 	validRef          = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]*$`) // a branch name: no flag, nothing a shell reads
 	githubSlug        = regexp.MustCompile(`github\.com[:/]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
-	limitHeader       = regexp.MustCompile(`(?im)^(retry-after|x-ratelimit-remaining|x-ratelimit-reset): *(\d+) *$`)
+	limitHeader       = regexp.MustCompile(`(?im)^(x-ratelimit-remaining|x-ratelimit-reset):[ \t]*(\d+)[ \t]*$`)
+	retryAfter        = regexp.MustCompile(`(?im)^retry-after:[ \t]*([^\n]*)$`)
 	limitStatus       = regexp.MustCompile(`^HTTP/[1-3](?:\.\d)? (403|429)\b`) // GitHub speaks 2.0, and a proxy between may speak 1.1
 )
 
@@ -27,14 +29,21 @@ func limited(answer string, now time.Time, again int) (time.Duration, bool) {
 		says[strings.ToLower(m[1])], _ = strconv.ParseInt(m[2], 10, 64)
 	}
 	status := limitStatus.FindStringSubmatch(head)
-	after, told := says["retry-after"]
+	var retry string
+	if m := retryAfter.FindStringSubmatch(head); m != nil {
+		retry = strings.Trim(m[1], " \t")
+	}
+	after, numeric := strconv.ParseUint(retry, 10, 64)
+	date, dated := http.ParseTime(retry)
 	switch {
-	case status == nil || status[1] == "403" && !told && !strings.Contains(strings.ToLower(body), "rate limit"):
+	case status == nil || status[1] == "403" && numeric != nil && after == 0 && dated != nil && !strings.Contains(strings.ToLower(body), "rate limit"):
 		return 0, false
-	case told:
-		return max(time.Second, time.Duration(after)*time.Second), true
+	case numeric == nil || after > 0: // ParseUint saturates on overflow.
+		return max(time.Second, time.Duration(min(after, (1<<63-1)/uint64(time.Second)))*time.Second), true
+	case dated == nil:
+		return max(time.Second, date.Sub(now)), true
 	case says["x-ratelimit-remaining"] == 0 && says["x-ratelimit-reset"] > 0:
-		return max(time.Second, time.Unix(says["x-ratelimit-reset"]+1, 0).Sub(now)), true
+		return max(time.Second, time.Unix(min(says["x-ratelimit-reset"], (1<<63)-2)+1, 0).Sub(now)), true
 	}
 	return min(time.Minute<<min(again, 4), 15*time.Minute), true // GitHub's own advice where it names no time: a minute, and longer each time
 }

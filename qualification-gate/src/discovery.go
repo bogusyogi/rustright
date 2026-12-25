@@ -46,7 +46,6 @@ type blobReader struct {
 func (b *blobReader) start() {
 	c := exec.Command(gitProgram(), "-C", b.repo, "cat-file", "--batch")
 	c.Env = gitEnv(nil)
-	quiet(c)
 	noConsole(c)
 	if b.in, b.err = c.StdinPipe(); b.err != nil {
 		return

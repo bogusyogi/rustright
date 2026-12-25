@@ -31,12 +31,12 @@ func TestL176LaterStepCannotAddToAnEarlierBundle(t *testing.T) {
 	}
 	rows := []M{{"name": "build:1", "status": "pass"}, {"name": "build:2", "status": "pass"}}
 	put(filepath.Join(target, "unrelated"))
-	rewrittenOutputs(target, plan, rows)
+	rewrittenOutputs(target, plan, rows, 0)
 	if rows[0]["status"] != "pass" || !cacheGet(prior.Key) {
 		t.Fatalf("an unrelated sibling invalidated the sealed bundle: %v", rows)
 	}
 	put(filepath.Join(bundle, "added"))
-	rewrittenOutputs(target, plan, rows)
+	rewrittenOutputs(target, plan, rows, 0)
 	if rows[0]["status"] != "fail" || rows[0]["reason"] != "rewritten-output" || cacheGet(prior.Key) {
 		t.Fatalf("an expanded bundle retained its earlier pass: %v", rows)
 	}

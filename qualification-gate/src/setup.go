@@ -138,12 +138,12 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			report = append(report, M{"name": name, "cmd": step.Cmd, "status": "cached"})
 			continue
 		}
-		remove(mark)
 		limit := capS()
 		if limit < 1 { // the cap is read before each step, so setup ends at the request's deadline (G16, RR-04)
 			return append(report, M{"name": name, "cmd": step.Cmd, "status": "fail", "reason": "over-deadline",
 				"tail": "the request's time (G16) ran out before this setup step started"}), false
 		}
+		remove(mark)
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
 		before := untracked(cwd)
