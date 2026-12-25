@@ -229,7 +229,8 @@ func takeLane(lane *OsLock, job M) string {
 	if why == "" {
 		why = takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
 	}
-	inLine.Add(time.Now().UnixNano() - inLineSince.Swap(0))
+	inLine.Add(time.Now().UnixNano() - inLineSince.Load()) // counted before it ends: a test beside it must not lose this time for a moment
+	inLineSince.Store(0)
 	liveRuns("asked") // the build in front may have been killed while this one waited: its compiler is ended first
 	if d, ok := num(job, "deadline"); ok {
 		job["deadline"] = d + now() - came
@@ -657,6 +658,9 @@ func usesCargo(repo, sha string, steps []planStep) bool {
 func capFor(job M, ws *Workspace) float64 {
 	limit := float64(ws.TimeoutS)
 	if d, ok := num(job, "deadline"); ok {
+		if line, ok := num(job, "in_line"); ok { // tested beside the compiles of other parts: what those wait in line is not its time
+			d += inLineS() - line
+		}
 		limit = min(limit, d-now())
 	}
 	return max(limit, 0)

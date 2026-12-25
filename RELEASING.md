@@ -47,6 +47,7 @@ Adrian's Azure sign-in on the Dell has been genuinely missing once (2026-12-12, 
 
 ## After release: install and record the home
 
+- **Install only from a published release** (Adrian, 25 December 2026: "installing gate needs publishing", "strictly no installs from workspace"). Never copy or link a binary built in the workspace, a scratch folder or `artifacts` into an install folder. A candidate may be run by its own path to test it, with its own `GATE_HOME`; that is a candidate run, not installed proof. To test the installed Gate: qualify the commit on both machines, publish, install, test, and publish the next version for any fix.
 - **First, let the builds end.** Install while no build runs or waits on that machine (the `asked` folder of the gate home holds no `.json`). A build that began under the old version can call `gate` in a setup step, and the new one does not know its preflight: HeardRight lost a build of 7 minutes to that on 23 December 2026.
 - **Mac:** `curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh`. For each profile, `~/Library/RustRight/bin/gate version --install-bin --to /Users/adrdsouza/ClaudeProfiles/<name>/Library/RustRight/bin/gate`.
 - **Dell** (interactive session): `irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 | iex`.

@@ -77,15 +77,11 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 		if has && strings.HasPrefix(a, "--") {
 			a, value = flag, joined
 		}
-		next := func() (string, bool) {
-			if value != "" || has {
-				return value, true
+		if !has && (selValues[a] || kindValues[a] != "" || a == "--message-format") {
+			if i++; i >= len(args) {
+				return c, false
 			}
-			if i+1 < len(args) {
-				i++
-				return args[i], true
-			}
-			return "", false
+			value = args[i]
 		}
 		switch {
 		case a == "--":
@@ -99,28 +95,17 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 			c.fail = true
 		case ignored[a]:
 		case a == "--message-format":
-			if _, ok := next(); !ok {
-				return c, false
-			}
 			c.hasFormat = true
 		case selFlags[a]:
 			c.sel = append(c.sel, a)
 		case selValues[a]:
-			v, ok := next()
-			if !ok {
-				return c, false
-			}
-			c.sel = append(c.sel, a, v)
+			c.sel = append(c.sel, a, value)
 		case kindFlags[a] != "":
 			c.kinds = append(c.kinds, kindFlags[a])
 			c.name = append(c.name, "")
 		case kindValues[a] != "":
-			v, ok := next()
-			if !ok {
-				return c, false
-			}
 			c.kinds = append(c.kinds, kindValues[a])
-			c.name = append(c.name, v)
+			c.name = append(c.name, value)
 		case strings.HasPrefix(a, "-"):
 			return c, false
 		default:
@@ -266,7 +251,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if !lib {
 		return ""
 	}
-	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc"), c.sel...), " ")
+	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), c.sel...), " ")
 	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 {
 		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
 	}

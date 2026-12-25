@@ -135,7 +135,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 			"clippy -p jrn_app -p jrn_core -p jrn_other --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings",
 			"build -p jrn_other --locked --release",
 			"test -p jrn_other --locked --release --no-run --lib --bins --tests --message-format=json-diagnostic-rendered-ansi",
-			"test --doc -p jrn_other --release",
+			"test --doc --locked -p jrn_other --release",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("the final Cargo arguments:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
