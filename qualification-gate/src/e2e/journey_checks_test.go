@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a check is given, when it is asked again, and what is said of one that fails.
@@ -313,6 +314,48 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 	})
 }
 
+func longStepProgress(out string) bool {
+	if !strings.Contains(out, "ws b:1 runs, log ") {
+		return false
+	}
+	_, logPath, started := strings.Cut(out, "ws build:1 runs, log ")
+	logPath, _, complete := strings.Cut(logPath, "\n")
+	logPath = strings.TrimSpace(logPath)
+	if !started || !complete || logPath == "" {
+		return false
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		elapsed, ok := strings.CutPrefix(strings.TrimSpace(line), "still running after ")
+		if !ok {
+			continue
+		}
+		seconds, heartbeatPath, found := strings.Cut(elapsed, " s: ")
+		n, err := strconv.Atoi(seconds)
+		if found && err == nil && n >= 10 && strings.TrimSpace(heartbeatPath) == logPath {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLongStepProgress(t *testing.T) {
+	const started = "ws b:1 runs, log prep.log\r\nws build:1 runs, log work.log\r\n"
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{"", false},
+		{"still running after 9 s: work.log\r\n", false},
+		{"still running after 11 s: prep.log\r\n", false},
+		{"still running after 10 s: work.log\r\n", true},
+		{"still running after 11 s: work.log\r\n", true},
+	} {
+		if got := longStepProgress(started + tc.line); got != tc.want {
+			t.Errorf("heartbeat %q: got %t, want %t", tc.line, got, tc.want)
+		}
+	}
+}
+
 // What a build step is given, what is said while it runs, and what is left when it ends.
 func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 	j := newJourney(t)
@@ -427,7 +470,21 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 		hold := j.held(filepath.Join(j.tmp, "hold"))
 		j.plan(planOf(nil, space("ws", map[string]any{"b": []string{stepCmd("pass")}, "build": []string{stepCmd("hold", hold) + " && " + stepCmd("fail", "7")}})))
 		run := j.start(j.repo, "build", "--workspace", "ws", "--json")
-		run.says("ws b:1 runs, log ", "ws build:1 runs, log ", "still running after 10 s: ")
+		deadline := time.NewTimer(45 * time.Second)
+		defer deadline.Stop()
+		poll := time.NewTicker(50 * time.Millisecond)
+		defer poll.Stop()
+		for !longStepProgress(run.err()) {
+			select {
+			case <-run.ended:
+				t.Fatalf("build ended before reporting live progress:\n%s%s", run.out(), run.err())
+			case <-deadline.C:
+				t.Errorf("build did not report live progress within 45 s:\n%s%s", run.out(), run.err())
+				letGo(t, hold)
+				t.FailNow()
+			case <-poll.C:
+			}
+		}
 		id := fmt.Sprint(at(j.ask(0, "status", "--folder", j.repo), "running", 0, "run_id"))
 		jobs, _ := os.ReadDir(filepath.Join(j.home, "jobs"))
 		job := jobs[len(jobs)-1].Name()

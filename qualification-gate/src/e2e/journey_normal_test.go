@@ -198,6 +198,16 @@ func TestJourneyNormalDay(t *testing.T) {
 	j.step("a push from another profile finds the pass", func(t *testing.T) {
 		if runtime.GOOS != "windows" {
 			cargoHome, rustup := j.env["CARGO_HOME"], j.env["RUSTUP_HOME"]
+			if rustup == "" {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				rustup = filepath.Join(home, ".rustup")
+			}
+			if info, err := os.Stat(rustup); err != nil || !info.IsDir() {
+				t.Fatalf("the Rust home must exist before linking the other profile: %s (%v)", rustup, err)
+			}
 			j.env = maps.Clone(j.env)
 			j.env["HOME"] = filepath.Join(j.tmp, "other-profile")
 			for name, folder := range map[string]string{".cargo": cargoHome, ".rustup": rustup} {
