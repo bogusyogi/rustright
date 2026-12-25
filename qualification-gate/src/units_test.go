@@ -497,6 +497,18 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
+	if trace := os.Getenv("FINDER_GIT_COPY_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[3] == "ls-tree" {
+		if err := os.WriteFile(trace, []byte("copy started"), 0o644); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(8 * time.Second)
+		fmt.Print("pnpm-lock.yaml\x00")
+		os.Exit(0)
+	}
+	if os.Getenv("FINDER_GIT_COPY_TRACE") != "" && len(os.Args) > 3 && os.Args[3] == "show" {
+		fmt.Print("lockfileVersion: '9.0'\n")
+		os.Exit(0)
+	}
 	if trace := os.Getenv("FINDER_GIT_TRACE"); trace != "" && len(os.Args) == 6 && os.Args[3] == "cat-file" {
 		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -504,6 +516,10 @@ func TestMain(m *testing.M) {
 		}
 		_, _ = fmt.Fprintln(f, os.Args[5])
 		_ = f.Close()
+		if problem := os.Getenv("FINDER_GIT_LOOKUP_ERROR"); problem != "" {
+			fmt.Fprintln(os.Stderr, problem)
+			os.Exit(128)
+		}
 		if os.Args[5] == "HEAD:child/leaf/pnpm-lock.yaml" {
 			time.Sleep(8 * time.Second)
 		}
