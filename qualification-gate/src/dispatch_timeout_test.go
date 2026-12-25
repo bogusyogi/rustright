@@ -26,8 +26,8 @@ func TestCIPolicyNativeTimeoutBounds(t *testing.T) {
 				if path != ".github/workflows/build.yml" {
 					t.Fatalf("unexpected reusable workflow %q", path)
 				}
-				return "jobs:\n  native:\n    timeout-minutes: 60\n", true
-			}, map[string]bool{}); (reason == "") != tc.pass {
+				return "on:\n  workflow_call:\njobs:\n  native:\n    timeout-minutes: 60\n", true
+			}, map[string]string{}); (reason == "") != tc.pass {
 				t.Fatalf("ciPolicy pass = %v, want %v; reason %q", reason == "", tc.pass, reason)
 			}
 		})

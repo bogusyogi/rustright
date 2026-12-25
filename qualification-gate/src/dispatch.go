@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -87,10 +88,48 @@ func workflowBlock(text, indent, name string) string {
 	return ""
 }
 
+const workflowRequired = `(?mi)^        (?:required|"required"|'required')[ \t]*:[ \t]*true(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`
+
+var workflowKey = regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?[ \t]*:`)
+
+// Check bindings on each call edge even if the child's native jobs were already checked.
+func calledInputs(declared, body string) string {
+	inputBlock, with := workflowBlock(declared, "    ", "inputs"), workflowBlock(body, "    ", "with")
+	keys := regexp.MustCompile(`(?m)^      (?:([\w-]+)|"([\w-]+)"|'([\w-]+)')[ \t]*:`)
+	required, known := regexp.MustCompile(workflowRequired), map[string]bool{}
+	for _, m := range keys.FindAllStringSubmatch(inputBlock, -1) {
+		name := strings.Join(m[1:], "")
+		spec := workflowBlock(inputBlock, "      ", name)
+		if spec == "" {
+			return "cannot verify reusable input " + name
+		}
+		known[name] = required.MatchString(spec)
+	}
+	if regexp.MustCompile(`(?m)^    (?:inputs|"inputs"|'inputs')[ \t]*:`).MatchString(declared) && len(known) == 0 || regexp.MustCompile(`(?m)^    (?:with|"with"|'with')[ \t]*:`).MatchString(body) && with == "" {
+		return "cannot verify reusable workflow input mapping"
+	}
+	pair := regexp.MustCompile(keys.String() + `[ \t]*([^# |>[{*!&\r\n][^#\r\n]*)(?:[ \t]*#.*)?\r?$`)
+	for _, m := range pair.FindAllStringSubmatch(with, -1) {
+		name := strings.Join(m[1:4], "")
+		if _, exists := known[name]; !exists {
+			return "caller supplies undeclared or duplicate input " + name
+		}
+		delete(known, name)
+	}
+	if strings.TrimSpace(regexp.MustCompile(`(?m)^ *#.*$`).ReplaceAllString(pair.ReplaceAllString(with, ""), "")) != "" {
+		return "cannot verify caller input mapping"
+	}
+	for _, name := range slices.Sorted(maps.Keys(known)) {
+		if known[name] {
+			return "caller lacks required input " + name
+		}
+	}
+	return ""
+}
+
 // ciPolicy enforces manual dispatch and a one-hour maximum for native jobs (L182, L191, L198).
-func ciPolicy(text string, called func(string) (string, bool), seen map[string]bool) string {
-	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?[ \t]*:`)
-	for _, m := range key.FindAllStringSubmatch(workflowBlock(text, "", "on"), -1) {
+func ciPolicy(text string, called func(string) (string, bool), seen map[string]string) string {
+	for _, m := range workflowKey.FindAllStringSubmatch(workflowBlock(text, "", "on"), -1) {
 		if m[1] != "workflow_dispatch" && m[1] != "workflow_call" {
 			return "it also starts on " + m[1] + ", and CI starts only when asked for"
 		}
@@ -116,18 +155,25 @@ func ciPolicy(text string, called func(string) (string, bool), seen map[string]b
 		}
 		if calls := call.FindAllStringSubmatch(body, 2); len(limits) == 0 && len(calls) == 1 {
 			if target := calls[0][1]; target != "" {
-				if done, exists := seen[target]; exists && !done {
+				if declared, exists := seen[target]; exists && declared == "\x00" {
 					return "reusable workflow cycle at " + target
 				} else if !exists {
 					child, ok := called(target)
 					if !ok || len(seen) == 64 {
 						return either(ok, "too many reusable workflows at "+target, target+" is not in this commit")
 					}
-					seen[target] = false // Visiting; true means fully verified.
+					on := workflowBlock(child, "", "on")
+					if len(regexp.MustCompile(`(?m)^  (?:workflow_call|"workflow_call"|'workflow_call')[ \t]*:[ \t]*(?:#[^\n]*)?\r?$`).FindAllStringIndex(on, 2)) != 1 {
+						return target + " must declare one workflow_call block"
+					}
+					seen[target] = "\x00" // Visiting.
 					if why := ciPolicy(child, called, seen); why != "" {
 						return target + ": " + why
 					}
-					seen[target] = true
+					seen[target] = workflowBlock(on, "  ", "workflow_call")
+				}
+				if why := calledInputs(seen[target], body); why != "" {
+					return target + ": " + why
 				}
 			}
 			continue
@@ -170,14 +216,14 @@ func ciStartable(repo, sha string) string {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: it needs string inputs %s", wf, strings.Join(bad, ", "))
 	}
 	extra := regexp.MustCompile(`(?m)^      ["']?([\w-]+)["']?[ \t]*:`)
-	required := regexp.MustCompile(`(?mi)^        (?:required|"required"|'required')[ \t]*:[ \t]*true(?:[ \t]+(?:#[^\r\n]*)?)?\r?$`)
+	required := regexp.MustCompile(workflowRequired)
 	defaulted := regexp.MustCompile(`(?m)^        (?:default|"default"|'default')[ \t]*:[ \t]*[^ \t#\r\n]`)
 	for _, m := range extra.FindAllStringSubmatch(text, -1) {
 		if block := workflowBlock(text, "      ", m[1]); !slices.Contains(used, m[1]) && (block == "" || required.MatchString(block) && !defaulted.MatchString(block)) {
 			return fmt.Sprintf("the CI workflow %s has an input %s that the gate cannot supply", wf, m[1])
 		}
 	}
-	if why := ciPolicy(original, func(path string) (string, bool) { return readCommitFile(repo, sha, path) }, map[string]bool{}); why != "" {
+	if why := ciPolicy(original, func(path string) (string, bool) { return readCommitFile(repo, sha, path) }, map[string]string{}); why != "" {
 		return fmt.Sprintf("the CI workflow %s cannot be started by the gate: %s", wf, why)
 	}
 	if origin, _ := gitLine(repo, "remote", "get-url", "origin"); !githubSlug.MatchString(origin) {
