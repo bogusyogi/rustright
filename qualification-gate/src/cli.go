@@ -199,7 +199,7 @@ func printSteps(steps []M, indent string) {
 			if reason := str(step, "reason"); reason != "" {
 				fmt.Printf("%s         %s\n", indent, reason)
 			}
-			for _, text := range lastN(splitLines(str(step, "tail")), 12) {
+			for _, text := range lastN(splitLines(str(step, "tail")), either(strings.Contains(str(step, "tail"), "gate: FAILED "), 30, 12)) {
 				fmt.Printf("%s         %s\n", indent, text)
 			}
 		}
