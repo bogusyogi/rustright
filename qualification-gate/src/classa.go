@@ -254,6 +254,7 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 		env = env.with("GATE_WORKSPACES", item.names)
 	}
 	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, min(limit, max(deadline-now(), 0.001)))
+	code = refusedExit(code, logPath) // P120: a compile refused inside the check is red whatever its shell returned (26 December 2026)
 	return outcome{code, seconds, timedOut, logPath}
 }
 

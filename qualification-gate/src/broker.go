@@ -796,6 +796,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			entry["seconds"] = round3(seconds)
 			entry["log"], entry["crates"] = logPath, crateCount(logPath)
 			problem := ""
+			code = refusedExit(code, logPath) // P120: red whatever the shell returned (26 December 2026)
 			ok := code == 0
 			// A file that changed under the build, whoever changed it, does not end it: what it makes can be used. It is of no one set of files, so
 			// this step and the ones after it store no pass. The file is left as it is: it may be somebody's work.
@@ -808,6 +809,14 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if ok && compilesTests.MatchString(step.Cmd) {
 				problem = quitTests(readText(logPath))
 				ok = problem == ""
+			}
+			var reasoned []string // P165: ignored tests that give a reason, named in the step's entry (26 December 2026)
+			if ok && cargo && step.Class == "test" {
+				problem, reasoned = testsRan(readText(logPath))
+				ok = problem == ""
+			}
+			if len(reasoned) > 0 {
+				entry["ignored"] = reasoned
 			}
 			if ok && keep {
 				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
@@ -861,6 +870,17 @@ var missingSystemLibrary = regexp.MustCompile("(?m)^[ \\t]+The system library `[
 
 // macOS or an antivirus refused the compiler a file of the machine's build folder: macOS did so to three files in one second, and the next build wrote them.
 var refusedWrite = regexp.MustCompile(`could not write output to [^\r\n]+: (?:Operation not permitted|Permission denied|Access is denied)`)
+
+// The tripwire's refusals (tripwire.go): a step that compiled is red whatever its shell returned, `rustc x || true` included.
+var refusedCompile = regexp.MustCompile(`gate: (?:Rust is compiled only by|a test step compiles no Rust|preflight compiles no Rust)`)
+
+// refusedExit is a step's exit code, made red when its log holds a compile Gate refused: every step kind calls it (P120, 26 December 2026).
+func refusedExit(code int, logPath string) int {
+	if code == 0 && refusedCompile.MatchString(readText(logPath)) {
+		return 1
+	}
+	return code
+}
 
 // unreachable is a setup step that could not fetch. Any other command of a setup that fails is a fault of the code it prepares: each was
 // called the machine's, and the owner of the code was told nothing was wrong with it (23 December 2026).
