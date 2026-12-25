@@ -321,50 +321,63 @@ func fmtBatches(todo []*planItem, idx []int) [][]int {
 
 // fmtBatch runs one shared command and answers for each of its checks it settles, keyed by index in todo. A run that times out settles nothing.
 func fmtBatch(cwd string, todo []*planItem, batch []int, logDir string, env Env, deadline float64) map[int]outcome {
-	cmd, crates := "cargo fmt", make([]string, len(batch))
-	for k, i := range batch {
+	out := map[int]outcome{}
+	// cargo fmt goes edition by edition and may stop after the first red one, so a crate that no line names was not seen: after a red
+	// run the named crates are red, and the others are asked again together, until a run ends 0 or names none of them.
+	for rest := batch; len(rest) > 0; {
+		cmd, crates := fmtCommand(todo, rest)
+		logPath := filepath.Join(logDir, "fmt-"+todo[rest[0]].check.ID+".log")
+		code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, min(float64(checkTimeoutS), max(deadline-now(), 0.001)))
+		if timedOut {
+			return out // the rest are asked alone
+		}
+		share := seconds / float64(len(rest))
+		if code == 0 {
+			for _, i := range rest {
+				lp := filepath.Join(logDir, todo[i].check.ID+".log")
+				_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\nchecked with "+strings.Join(crates, ", ")+" in one run: "+cmd+"\n"), 0o644)
+				out[i] = outcome{0, share, false, lp}
+			}
+			return out
+		}
+		reads := make([][]string, len(rest))
+		for k, i := range rest {
+			reads[k] = todo[i].check.Reads
+		}
+		own, asked, all := fmtVerdicts(readText(logPath), cwd, reads)
+		if all {
+			return out
+		}
+		var next []int
+		named := false
+		for k, i := range rest {
+			lp := filepath.Join(logDir, todo[i].check.ID+".log")
+			switch {
+			case asked[k]: // a file of two crates: runCheck asks this one alone
+			case len(own[k]) > 0:
+				_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\n"+strings.Join(own[k], "\n")+"\n"), 0o644)
+				out[i] = outcome{code, share, false, lp}
+				named = true
+			default:
+				next = append(next, i)
+			}
+		}
+		if !named {
+			return out // the run named none of the rest: each is asked alone
+		}
+		rest = next
+	}
+	return out
+}
+
+// fmtCommand is the one cargo fmt that checks the crates of idx, and their names.
+func fmtCommand(todo []*planItem, idx []int) (string, []string) {
+	cmd, crates := "cargo fmt", make([]string, len(idx))
+	for k, i := range idx {
 		crates[k] = fmtCrate.FindStringSubmatch(todo[i].check.Cmd)[1]
 		cmd += " -p " + crates[k]
 	}
-	cmd += " -- --check"
-	logPath := filepath.Join(logDir, "fmt-"+todo[batch[0]].check.ID+".log")
-	code, seconds, timedOut := runLogged(cmd, false, cwd, env, logPath, min(float64(checkTimeoutS), max(deadline-now(), 0.001)))
-	if timedOut {
-		return nil
-	}
-	share := seconds / float64(len(batch))
-	if code == 0 {
-		out := map[int]outcome{}
-		for _, i := range batch {
-			lp := filepath.Join(logDir, todo[i].check.ID+".log")
-			_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\nchecked with "+strings.Join(crates, ", ")+" in one run: "+cmd+"\n"), 0o644)
-			out[i] = outcome{0, share, false, lp}
-		}
-		return out
-	}
-	reads := make([][]string, len(batch))
-	for k, i := range batch {
-		reads[k] = todo[i].check.Reads
-	}
-	own, asked, all := fmtVerdicts(readText(logPath), cwd, reads)
-	if all {
-		return nil
-	}
-	out := map[int]outcome{}
-	for k, i := range batch {
-		if asked[k] {
-			continue
-		}
-		lp := filepath.Join(logDir, todo[i].check.ID+".log")
-		if lines := own[k]; len(lines) > 0 {
-			_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\n"+strings.Join(lines, "\n")+"\n"), 0o644)
-			out[i] = outcome{code, share, false, lp}
-		} else {
-			_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\nno file of this crate is named in the output of: "+cmd+"\n"), 0o644)
-			out[i] = outcome{0, share, false, lp}
-		}
-	}
-	return out
+	return cmd + " -- --check", crates
 }
 
 // ownsFile is whether a file of the commit, by its path from the folder of the check, is one a check reads: a folder read, or the file itself.

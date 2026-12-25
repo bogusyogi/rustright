@@ -8,12 +8,20 @@ import (
 )
 
 // P099: codesign takes the requirement only after a "=" follows -R; without it the text is a file name and every program is refused.
+// The requirement also names a Developer ID leaf, so an Apple-issued certificate that names our team does not pass.
 func TestP099CodesignRequirementIsNamed(t *testing.T) {
 	args := codesignArgs("/x/gate")
 	for i, a := range args {
 		if a == "-R" {
-			if i+1 >= len(args) || !strings.HasPrefix(args[i+1], "=anchor apple generic") || !strings.Contains(args[i+1], macTeamID) {
-				t.Fatalf("the requirement after -R is %q, want =anchor ... %s", args[i+1:min(i+2, len(args))], macTeamID)
+			req := ""
+			if i+1 < len(args) {
+				req = args[i+1]
+			}
+			if !strings.HasPrefix(req, "=anchor apple generic") || !strings.Contains(req, macTeamID) {
+				t.Fatalf("the requirement after -R is %q, want =anchor ... %s", req, macTeamID)
+			}
+			if !strings.Contains(req, "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists") {
+				t.Fatalf("the requirement %q lacks the Developer ID clause", req)
 			}
 			return
 		}
