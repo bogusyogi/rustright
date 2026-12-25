@@ -1021,7 +1021,7 @@ func ciExit(conclusion string) int {
 }
 
 // dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub says it is completed. A transient fault of gh is never held
-// against the commit: nothing is kept that a second try would find in its way. It writes ci.json, and exits 0 for a success, 1 for a failure, 2 for any other end.
+// against the commit: nothing is kept that a second try would find in its way. It writes ci-<commit>.json, since commits can share a tree, and exits 0 for a success, 1 for a failure, 2 for any other end.
 func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	stop := func(format string, a ...any) (int, M) {
 		return exitUsage, M{"status": "refused", "error": fmt.Sprintf(format, a...)}
@@ -1061,8 +1061,8 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 				conclusion := either(len(f) > 2, f[2], "")
 				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
 					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": conclusion}
-				if err := writeJSON(resultFile(r.rkey, r.tree, "ci"), ci); err != nil {
-					return stop("could not write ci.json: %v", err)
+				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
+					return stop("could not write the receipt: %v", err)
 				}
 				return ciExit(conclusion), ci
 			}
