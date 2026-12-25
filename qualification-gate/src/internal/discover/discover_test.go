@@ -987,3 +987,41 @@ func TestAJourneyListThatCannotBeReadIsRefused(t *testing.T) {
 		t.Errorf("one that is: %v", err)
 	}
 }
+
+// A Tauri app holds its pages, so a page that changed is a changed app. Stream had a setup step of its own, for macOS alone. It took the place of the
+// derived ones, nothing read the pages, and Gate said pass and handed out the app of the day before (25 December 2026).
+func TestAnAppsPagesAreReadWhateverItsSetupIs(t *testing.T) {
+	pages := []string{"index.html", "src", "public", "vite.config.ts", "package.json", "pnpm-lock.yaml"}
+	app := func(settings string, more ...string) map[string]string {
+		return kv(append([]string{"Cargo.toml", "[workspace]\nmembers = [\"src-tauri\"]\n", "Cargo.lock", "\n", "rust-toolchain.toml", "\n", ".gate.toml", settings,
+			"package.json", `{"scripts":{"build":"vite build"}}`, "pnpm-lock.yaml", "\n", "index.html", "\n", "vite.config.ts", "\n", "src/styles.css", "\n", "public/a.svg", "\n", "README.md", "\n",
+			"src-tauri/Cargo.toml", named("streamer"), "src-tauri/src/main.rs", "fn main() {}\n", "src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`}, more...)...)
+	}
+	release := []string{"right-release.config.json", "{}", "package.json", `{"devDependencies":{"@rightkit/release":"0.6.120"}}`}
+	for name, files := range map[string]map[string]string{
+		"a setup for one system":  app("[workspace.streamer]\nsetup = [{ systems = [\"macos\"], cmd = \"node stage.mjs\", reads = [\"stage.mjs\"] }]\n", "stage.mjs", "\n"),
+		"a setup for all":         app("[workspace.streamer]\nsetup = [\"node stage.mjs\"]\n", "stage.mjs", "\n"),
+		"no setup wanted":         app("[workspace.streamer]\nno_auto_setup = true\n"),
+		"an app that is packed":   app("[workspace.streamer]\nsetup = [\"node stage.mjs\"]\n", append(release, "stage.mjs", "\n")...),
+		"packed, no setup wanted": app("[workspace.streamer]\nno_auto_setup = true\n", release...),
+	} {
+		doc, _, _ := run(t, files)
+		ws := workspace(t, doc, "streamer")
+		wantIn(t, name+": the build's reads", strs(ws["reads"]), pages...)
+		wantOut(t, name+": the build's reads", strs(ws["reads"]), "README.md")
+		for _, cmd := range strs(ws["build"]) {
+			if strings.Contains(cmd, "RK_GATE_WEB_BUILT") {
+				t.Errorf("%s: nothing built the pages, and the release tool is told they are built: %s", name, cmd)
+			}
+		}
+	}
+
+	// The derived setup reads the pages itself: they stay out of the workspace's reads, or a page would compile the tests of every crate again.
+	doc, _, _ := run(t, app(""))
+	ws := workspace(t, doc, "streamer")
+	wantOut(t, "with the derived setup, the build's reads", strs(ws["reads"]), "src", "index.html")
+	doc, _, _ = run(t, app("", release...))
+	if cmds := strings.Join(strs(workspace(t, doc, "streamer")["build"]), "\n"); !strings.Contains(cmds, "RK_GATE_WEB_BUILT") {
+		t.Errorf("the derived setup built the pages, and the release tool builds them again:\n%s", cmds)
+	}
+}

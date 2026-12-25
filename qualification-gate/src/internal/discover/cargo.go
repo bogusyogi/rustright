@@ -96,9 +96,12 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	}
 	fmtReads = collapse(append(append([]string{}, reads[:ownLen]...), reads[configs:]...))
 	reads = append(reads, extra...)
-	setup, more, err := f.tauri(ws, over, visited)
+	setup, more, pages, err := f.tauri(ws, over, visited)
 	if err != nil {
 		return nil, nil, "", err
+	}
+	if _, own := over.set["setup"]; own || over.noAutoSetup { // nothing derived builds the pages, so the app's build reads them: Stream got yesterday's app and a pass (25 December 2026)
+		setup, more = nil, append(more, pages...)
 	}
 	harness := strings.HasSuffix(ws.ID, "-e2e") || strings.HasSuffix(crate, "e2e") || strings.HasSuffix(crate, "qa/steps")
 	app, packReads := f.releaseSteps(ws.ID, dir, crate, setup, over.releaseApp)
@@ -490,9 +493,9 @@ func (b tauriBundle) all() []string {
 	return list
 }
 
-// tauri gives the setup steps that make a Tauri app's frontend, and what the Rust build also reads: its bundled
-// files and a frontend the commit already holds.
-func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, reads []string, err error) {
+// tauri gives the setup steps that make a Tauri app's frontend, what the Rust build also reads (its bundled files and a frontend the commit
+// already holds), and the pages: what the frontend is made of.
+func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, reads, pages []string, err error) {
 	dir, conf := visited[0], ""
 	candidates := []string{path.Join(dir, "tauri.conf.json"), path.Join(dir, "src-tauri", "tauri.conf.json")}
 	for _, crate := range visited {
@@ -505,11 +508,11 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 		}
 	}
 	if conf == "" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	var c tauriConf
 	if err := json.Unmarshal([]byte(f.read(conf)), &c); err != nil {
-		return nil, nil, fmt.Errorf("%s: %v", conf, err)
+		return nil, nil, nil, fmt.Errorf("%s: %v", conf, err)
 	}
 	base := path.Dir(conf)
 	bundle := c.Bundle
@@ -528,16 +531,29 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 		fe = dir
 	}
 	dist := c.Build.FrontendDist + c.Build.DistDir
-	if fe == "" || dist == "" || strings.Contains(dist, "://") || over.noAutoSetup {
-		return nil, reads, nil
+	if fe == "" || dist == "" || strings.Contains(dist, "://") {
+		return nil, reads, nil, nil
 	}
 	distRepo := path.Join(base, dist)
 	if f.committed(distRepo) {
-		return nil, append(reads, distRepo), nil
+		return nil, append(reads, distRepo), nil, nil
+	}
+	skip := func(name string) bool {
+		switch name {
+		case "src-tauri", "qa-e2e", "qa", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".git", ".github", ".gate.toml", "gate.json",
+			".gitignore", "node_modules", "dist", "target", "docs":
+			return true
+		}
+		return strings.HasSuffix(name, ".md")
+	}
+	for _, entry := range f.topLevel(fe, skip) {
+		if !f.holdsCargo(entry) {
+			pages = append(pages, entry)
+		}
 	}
 	lockFile := path.Join(fe, "pnpm-lock.yaml")
 	if !f.files[lockFile] {
-		return nil, reads, nil
+		return nil, append(reads, pages...), nil, nil
 	}
 	relFE := relative(ws.Dir, fe)
 	prefix, flag := "", ""
@@ -561,24 +577,10 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 				Reads: collapse([]string{path.Join(at, "package.json"), path.Join(at, "pnpm-lock.yaml"), path.Join(at, "pnpm-workspace.yaml")})}}
 		}
 	}
-	skip := func(name string) bool {
-		switch name {
-		case "src-tauri", "qa-e2e", "qa", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".git", ".github", ".gate.toml", "gate.json",
-			".gitignore", "node_modules", "dist", "target", "docs":
-			return true
-		}
-		return strings.HasSuffix(name, ".md")
-	}
-	var frontend []string
-	for _, entry := range f.topLevel(fe, skip) {
-		if !f.holdsCargo(entry) {
-			frontend = append(frontend, entry)
-		}
-	}
 	return append(root,
 		outStep{Cmd: "pnpm " + flag + "install --frozen-lockfile", Reads: collapse(installReads), Outputs: []string{prefix + "node_modules"}},
-		outStep{Cmd: build, Reads: collapse(frontend), Outputs: []string{relative(ws.Dir, distRepo)}},
-	), reads, nil
+		outStep{Cmd: build, Reads: collapse(pages), Outputs: []string{relative(ws.Dir, distRepo)}},
+	), reads, pages, nil
 }
 
 // holdsCargo is whether a folder (or file) is a Cargo manifest, or has one inside it.
