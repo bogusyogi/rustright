@@ -541,18 +541,32 @@ func testsStatus(rkey, tree string, required map[string]bool) string {
 	if str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, tree, "build") {
 		return "missing"
 	}
-	status := "pass"
+	// The last row of a required test says its status. Rows that disagree are a contradiction, and a contradiction is no pass (P164).
+	last, contra, order := map[string]string{}, map[string]bool{}, []string{}
 	for _, row := range objs(doc["outcomes"]) {
 		key := str(row, "workspace") + "\x00" + str(row, "name")
 		if !required[key] {
 			continue
 		}
-		delete(required, key)
-		if got := str(row, "status"); got != "pass" && status == "pass" {
+		got := str(row, "status")
+		if prev, seen := last[key]; !seen {
+			order = append(order, key)
+		} else if prev != got {
+			contra[key] = true
+		}
+		last[key] = got
+	}
+	status := "pass"
+	for _, key := range order {
+		got := last[key]
+		switch {
+		case got != "pass" && status == "pass":
 			status = either(got == "fail" || got == "failed" || got == "pending" || got == "cancelled", got, "missing")
+		case got == "pass" && contra[key] && status == "pass":
+			status = "missing"
 		}
 	}
-	return either(len(required) > 0, "missing", status)
+	return either(len(order) < len(required), "missing", status)
 }
 
 func repoFromArgs(pos []string) (string, error) {
@@ -766,7 +780,8 @@ func authenticodeProblem(exe string) string {
 	return ""
 }
 
-var verbs = []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
+// The contract's aliases (GATE-CONTRACT-FINAL.md): check is preflight, compile is build, ci-only is remote (P038).
+var verbs = []string{"preflight", "check", "build", "compile", "ci", "remote", "ci-only", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 
 func cliMain(args []string) int {
 	if len(args) == 0 {
@@ -779,13 +794,13 @@ func cliMain(args []string) int {
 		return exitOK
 	}
 	switch args[0] {
-	case "preflight":
+	case "preflight", "check":
 		return ended(cmdPreflight(rest))
-	case "build":
+	case "build", "compile":
 		return ended(cmdBuild(rest))
 	case "ci":
 		return ended(cmdCI(rest))
-	case "remote":
+	case "remote", "ci-only":
 		return ended(cmdRemote(rest))
 	case "wait":
 		return cmdWait(rest)
