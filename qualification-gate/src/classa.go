@@ -255,7 +255,7 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	remove(logPath)
 	cwd := filepath.Join(repo, filepath.FromSlash(check.Dir))
 	if !isDir(cwd) {
-		return outcome{127, 0, false, logPath}
+		return outcome{127, 0, false, logPath, ""}
 	}
 	limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
 	if check.Named {
@@ -263,7 +263,7 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	}
 	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, min(limit, max(deadline-now(), 0.001)))
 	code = refusedExit(code, logPath) // P120: a compile refused inside the check is red whatever its shell returned (26 December 2026)
-	return outcome{code, seconds, timedOut, logPath}
+	return outcome{code, seconds, timedOut, logPath, ""}
 }
 
 // fmtCrate is the fmt check of one crate, `cargo fmt -p <crate> -- --check`: each crate keeps its own check and id.
@@ -346,7 +346,7 @@ func fmtBatch(cwd string, todo []*planItem, batch []int, logDir string, env Env,
 			for _, i := range rest {
 				lp := filepath.Join(logDir, todo[i].check.ID+".log")
 				_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\nchecked with "+strings.Join(crates, ", ")+" in one run: "+cmd+"\n"), 0o644)
-				out[i] = outcome{0, share, false, lp}
+				out[i] = outcome{0, share, false, lp, ""}
 			}
 			return out
 		}
@@ -366,7 +366,7 @@ func fmtBatch(cwd string, todo []*planItem, batch []int, logDir string, env Env,
 			case asked[k]: // a file of two crates: runCheck asks this one alone
 			case len(own[k]) > 0:
 				_ = os.WriteFile(lp, []byte("$ "+todo[i].check.Cmd+"\n"+strings.Join(own[k], "\n")+"\n"), 0o644)
-				out[i] = outcome{code, share, false, lp}
+				out[i] = outcome{code, share, false, lp, ""}
 				named = true
 			default:
 				next = append(next, i)
