@@ -34,6 +34,8 @@ func TestP120(t *testing.T) {
 	root := t.TempDir()
 	sharedRoot = func() (string, error) { return root, nil }
 	t.Cleanup(func() { sharedRoot = fixedRoot })
+	saved := stepsFile // a run points it into this test's home, which is gone afterwards
+	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "rustc"+exeSuffix), binary, 0o755); err != nil {
@@ -76,6 +78,8 @@ func TestP165(t *testing.T) {
 	root := t.TempDir()
 	sharedRoot = func() (string, error) { return root, nil }
 	t.Cleanup(func() { sharedRoot = fixedRoot })
+	saved := stepsFile // a run points it into this test's home, which is gone afterwards
+	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
 	r := newRepo(t)
 	r.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
@@ -127,6 +131,8 @@ func TestP185(t *testing.T) {
 	root := t.TempDir()
 	sharedRoot = func() (string, error) { return root, nil }
 	t.Cleanup(func() { sharedRoot = fixedRoot })
+	saved := stepsFile // a run points it into this test's home, which is gone afterwards
+	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
 	self, err := os.Executable()
 	if err != nil {
@@ -173,5 +179,7 @@ func isolatedGate(t *testing.T) {
 	root := t.TempDir()
 	sharedRoot = func() (string, error) { return root, nil }
 	t.Cleanup(func() { sharedRoot = fixedRoot })
+	saved := stepsFile // a run points it into this test's home, which is gone afterwards
+	t.Cleanup(func() { stepsFile = saved })
 	t.Setenv("GATE_HOME", t.TempDir())
 }
