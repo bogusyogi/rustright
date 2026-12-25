@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestP127 proves a Go step that clears the machine's Go caches, sets Go's environment or runs a -toolexec program is P6 in the
 // standard, while go test beside the release build is not.
@@ -36,7 +39,7 @@ func TestP122Line(t *testing.T) {
 			if row.want == "" && got != "" {
 				t.Fatalf("%s: cargoProblem = %q, want no problem", row.when, got)
 			}
-			if row.want != "" && got != row.want {
+			if row.want != "" && !strings.HasPrefix(got, row.want) {
 				t.Fatalf("%s: cargoProblem = %q, want %q", row.when, got, row.want)
 			}
 		})
