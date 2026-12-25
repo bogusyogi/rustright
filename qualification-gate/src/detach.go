@@ -31,6 +31,8 @@ func watchStopSignals() {
 	go func() {
 		<-ch
 		stopping.Store(true)
+		<-ch
+		killRun(os.Getpid()) // a second request ends the tree at once, as the first does after its wait (P246, 26 December 2026)
 	}()
 }
 
@@ -82,6 +84,9 @@ func runState(code int) string {
 	return either(code == exitOK, "pass", either(code == exitFailed, "fail", either(code == exitChanged, "changed", "refused")))
 }
 
+// startDetached starts the detached child; a test replaces it to make the start fail (P249, 26 December 2026).
+var startDetached = spawnDetached
+
 // detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own, --detach included.
 func detachRun(route string, a *parsed, args []string) int {
 	ensureHome()
@@ -112,7 +117,8 @@ func detachRun(route string, a *parsed, args []string) int {
 	if err := writeJSON(detachFile(id), rec); err != nil {
 		return refused(a, err)
 	}
-	if _, err := spawnDetached([]string{self, "_detached", id}, os.Environ()); err != nil {
+	if _, err := startDetached([]string{self, "_detached", id}, os.Environ()); err != nil {
+		recordEnd(rec, "fail", exitFailed, "could not start the run: "+err.Error()) // else its record says running for 10 s (P249, 26 December 2026)
 		return refused(a, fmt.Errorf("could not start the run: %v", err))
 	}
 	if a.flag["json"] {
