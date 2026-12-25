@@ -803,7 +803,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			ok := code == 0
 			// A file that changed under the build, whoever changed it, does not end it: what it makes can be used. It is of no one set of files, so
 			// this step and the ones after it store no pass. The file is left as it is: it may be somebody's work.
-			if edited, err := folderDiffers(repo, tree); err != nil { // fail closed: what cannot be verified is not a pass
+			if edited, err := folderDiffers(repo, tree, 0); err != nil { // fail closed: what cannot be verified is not a pass
 				ok, problem = false, "the gate could not compare the folder with the files of this run after this step, so no pass was stored: "+err.Error()
 			} else if len(edited) > 0 {
 				job["changed"] = edited

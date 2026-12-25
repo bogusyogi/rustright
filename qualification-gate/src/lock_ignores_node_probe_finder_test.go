@@ -19,7 +19,7 @@ func TestLockSkipsNodeWithoutSearchingForCommittedPnpmLock(t *testing.T) {
 		!strings.Contains(readText(trace), "HEAD:packages/a/package.json") {
 		t.Fatalf("git trace control: error=%v trace=%q", err, readText(trace))
 	}
-	reply, code := execLock(repo, []string{"node"}, true, 30)
+	reply, code := execDependency(repo, "", "lock", []string{"node"}, true, 30)
 	rows := objs(reply["workspaces"])
 	if code != exitOK || len(rows) != 1 || str(rows[0], "status") != "skipped" ||
 		str(rows[0], "reason") != "node workspace uses no Cargo.lock" {

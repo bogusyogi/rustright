@@ -26,26 +26,13 @@ func parseTimeoutFlag(raw, cmd string) (int, bool) {
 	return n, true
 }
 
-func emitSubcmd(cmd string, a *parsed, reply M, code int, text func(M)) int {
-	if msg := str(reply, "error"); msg != "" {
-		if a.flag["json"] {
-			printJSON(reply)
-		} else {
-			eprint("gate " + cmd + ": " + msg)
-		}
-		return code
-	}
-	a.show(reply, text)
-	return code
-}
-
 func cmdFetch(args []string) int { return cmdDependency(args, "fetch") }
 func cmdLock(args []string) int  { return cmdDependency(args, "lock") }
 
 func cmdDependency(args []string, lane string) int {
-	takes, flags, option, render := []string{"workspace", "timeout"}, []string{"json"}, "[--offline]", printLock
+	takes, flags, option := []string{"workspace", "timeout"}, []string{"json"}, "[--offline]"
 	if lane == "fetch" {
-		takes, option, render = append(takes, "commit"), "[--commit SHA]", printFetch
+		takes, option = append(takes, "commit"), "[--commit SHA]"
 	} else {
 		flags = append(flags, "offline")
 	}
@@ -59,11 +46,14 @@ func cmdDependency(args []string, lane string) int {
 		return exitUsage
 	}
 	reply, code := execDependency(pathArg(a.pos), a.one("commit", ""), lane, a.val["workspace"], a.flag["offline"], timeoutS)
-	return emitSubcmd(lane, a, reply, code, render)
-}
-
-func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
-	return execDependency(path, rev, "fetch", want, false, timeoutS)
+	a.show(reply, func(reply M) {
+		if msg := str(reply, "error"); msg != "" {
+			eprint("gate " + lane + ": " + msg)
+		} else {
+			printDependency(lane, reply)
+		}
+	})
+	return code
 }
 
 func forEach(repo, sha, lane string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
@@ -104,19 +94,8 @@ func forEach(repo, sha, lane string, selected []*Workspace, reply M, deadline fl
 }
 
 // fetchGit bounds every Git read performed while preparing committed fetch inputs.
-func fetchGit(repo string, deadline float64, args ...string) (string, string) {
-	if now() >= deadline {
-		return "", "fetch deadline reached"
-	}
-	var stderr strings.Builder
-	c := exec.Command(gitProgram(), append([]string{"-C", repo}, args...)...)
-	c.Env, c.Stderr = gitEnv(map[string]string{"LC_ALL": "C"}), &stderr
-	code, out, finished := capture(c, time.Duration((deadline-now())*float64(time.Second)))
-	if finished && code == 0 {
-		return out, ""
-	}
-	msg := strings.TrimSpace(stderr.String() + out)
-	return "", either(msg != "", msg, "Git did not successfully read "+strings.Join(args, " "))
+func fetchGit(repo string, deadline float64, args ...string) (string, error) {
+	return gitRunUntil(repo, map[string]string{"LC_ALL": "C"}, "", deadline, args...)
 }
 
 // lockOf identifies the actual Cargo lock or the nearest committed pnpm lock.
@@ -138,10 +117,9 @@ func lockOf(repo, sha, lane string, ws *Workspace, deadline float64, probed map[
 			lock := path.Join(at, "pnpm-lock.yaml")
 			resolved, known := probed[lock]
 			if !known {
-				_, msg := fetchGit(repo, deadline, "cat-file", "-e", sha+":"+lock)
-				if msg == "" {
+				if _, err := fetchGit(repo, deadline, "cat-file", "-e", sha+":"+lock); err == nil {
 					resolved = lock
-				} else if !(strings.HasPrefix(msg, "fatal: path ") && (strings.HasSuffix(msg, "does not exist in '"+sha+"'") || strings.HasSuffix(msg, "exists on disk, but not in '"+sha+"'"))) {
+				} else if msg := err.Error(); !(strings.HasPrefix(msg, "fatal: path ") && (strings.HasSuffix(msg, "does not exist in '"+sha+"'") || strings.HasSuffix(msg, "exists on disk, but not in '"+sha+"'"))) {
 					return "", msg
 				}
 				probed[lock] = resolved
@@ -169,12 +147,12 @@ func endRow(row M, logPath string, code int, timedOut bool) (M, int) {
 }
 
 // manifestsEdited says which files that decide what is fetched are not as the commit has them, or "".
-func manifestsEdited(repo, sha string) string {
-	tree, err := treeOf(repo, sha)
+func manifestsEdited(repo, sha string, deadline float64) string {
+	tree, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", sha+"^{tree}")
 	if err != nil {
 		return err.Error()
 	}
-	files, err := folderDiffers(repo, tree, "*Cargo.toml", "*Cargo.lock", "*.cargo/config.toml", "*.cargo/config", "*go.mod", "*go.sum")
+	files, err := folderDiffers(repo, strings.TrimSpace(tree), deadline, "*Cargo.toml", "*Cargo.lock", "*.cargo/config.toml", "*.cargo/config", "*go.mod", "*go.sum")
 	if err != nil {
 		return err.Error()
 	} else if len(files) > 0 {
@@ -200,15 +178,15 @@ func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, err
 
 // pnpmLockCopy writes the committed files that `pnpm fetch` reads: the lock, pnpm's settings and the patches.
 func pnpmLockCopy(repo, sha, at, to string, deadline float64) error {
-	names, problem := fetchGit(repo, deadline, "ls-tree", "-r", "-z", "--name-only", "--full-tree", sha, "--", path.Join(at, "pnpm-lock.yaml"),
+	names, err := fetchGit(repo, deadline, "ls-tree", "-r", "-z", "--name-only", "--full-tree", sha, "--", path.Join(at, "pnpm-lock.yaml"),
 		path.Join(at, "pnpm-workspace.yaml"), path.Join(at, "package.json"), path.Join(at, ".npmrc"), path.Join(at, "patches")+"/")
-	if problem != "" {
-		return fmt.Errorf("%s", problem)
+	if err != nil {
+		return err
 	}
 	for _, name := range strings.Split(strings.Trim(names, "\x00"), "\x00") {
-		text, problem := fetchGit(repo, deadline, "show", sha+":"+name)
-		if problem != "" {
-			return fmt.Errorf("%s", problem)
+		text, err := fetchGit(repo, deadline, "show", sha+":"+name)
+		if err != nil {
+			return err
 		}
 		file := filepath.Join(to, filepath.FromSlash(strings.TrimPrefix(name, either(at == ".", "", at+"/"))))
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -340,23 +318,24 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 	if end != exitOK {
 		return row, end
 	}
-	if edited := manifestsEdited(repo, sha); edited != "" {
+	edited := manifestsEdited(repo, sha, deadline)
+	if now() >= deadline {
+		row["status"], row["tail"] = "timeout", "fetch deadline reached during post-fetch verification"
+		return row, exitTimeout
+	}
+	if edited != "" {
 		row["status"], row["tail"] = "fail", "fetch modified committed files: "+edited
 		return row, exitFailed
 	}
 	return row, exitOK
 }
 
-func printFetch(reply M) {
-	fmt.Printf("fetch %s (%s): %s\n", short(reply["commit"]), str(reply, "steps_from"), str(reply, "status"))
+func printDependency(lane string, reply M) {
+	fmt.Printf("%s %s (%s): %s\n", lane, short(reply["commit"]), str(reply, "steps_from"), str(reply, "status"))
 	if n, ok := num(reply, "uncommitted"); ok && n > 0 {
 		fmt.Printf("  note: %.0f uncommitted file(s), none of them a manifest or lock file\n", n)
 	}
 	printRows(reply)
-}
-
-func execLock(path string, want []string, offline bool, timeoutS int) (M, int) {
-	return execDependency(path, "", "lock", want, offline, timeoutS)
 }
 
 func execDependency(path, rev, lane string, want []string, offline bool, timeoutS int) (M, int) {
@@ -401,7 +380,7 @@ func execDependency(path, rev, lane string, want []string, offline bool, timeout
 	}
 	defer lock.release()
 	if lane == "fetch" {
-		if edited := manifestsEdited(repo, sha); edited != "" {
+		if edited := manifestsEdited(repo, sha, 0); edited != "" {
 			return M{"status": "error", "error": edited}, exitUsage
 		}
 	}
@@ -447,11 +426,6 @@ func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bo
 	code, secs, timedOut := runLogged(label, true, filepath.Dir(manifest), base.with("GATE_WORKSPACE", ws.ID), logPath, left, argv...)
 	relLock, _ := filepath.Rel(repo, lockFile)
 	return endRow(M{"workspace": ws.ID, "kind": kind, "lockfile": filepath.ToSlash(relLock), "changed": fileDigest(lockFile) != before, "seconds": round3(secs), "log": logPath}, logPath, code, timedOut)
-}
-
-func printLock(reply M) {
-	fmt.Printf("lock %s (%s): %s\n", short(reply["commit"]), str(reply, "steps_from"), str(reply, "status"))
-	printRows(reply)
 }
 
 // printRows is what gate fetch and gate lock did for each workspace; only a lock can have changed.

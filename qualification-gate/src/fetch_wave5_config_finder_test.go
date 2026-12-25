@@ -15,13 +15,13 @@ func TestFetchRejectsChangedLegacyCargoConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := manifestsEdited(repo, sha); got != "" {
+	if got := manifestsEdited(repo, sha, 0); got != "" {
 		t.Fatalf("control: unchanged configuration should pass: %s", got)
 	}
 	if err = os.WriteFile(filepath.Join(repo, ".cargo", "config"), []byte("[net]\noffline = true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := manifestsEdited(repo, sha); !strings.Contains(got, "folder-changed") || !strings.Contains(got, ".cargo/config") {
+	if got := manifestsEdited(repo, sha, 0); !strings.Contains(got, "folder-changed") || !strings.Contains(got, ".cargo/config") {
 		t.Fatalf("fetch must refuse legacy Cargo configuration changed on disk before any download, got %q", got)
 	}
 }

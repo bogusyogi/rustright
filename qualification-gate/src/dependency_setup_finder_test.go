@@ -44,10 +44,10 @@ b = ["cargo build --locked --release"]
 	if err := os.WriteFile(filepath.Join(repo, ".gate.toml"), []byte(disk), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if fetch, code := execFetch(repo, head, []string{"dirty"}, 30); code != exitUsage || !strings.Contains(str(fetch, "error"), `unknown workspace "dirty"`) {
+	if fetch, code := execDependency(repo, head, "fetch", []string{"dirty"}, false, 30); code != exitUsage || !strings.Contains(str(fetch, "error"), `unknown workspace "dirty"`) {
 		t.Fatalf("explicit-revision fetch did not refuse a workspace present only on disk: %d %v", code, fetch)
 	}
-	reply, code := execLock(repo, []string{"dirty"}, true, 30)
+	reply, code := execDependency(repo, "", "lock", []string{"dirty"}, true, 30)
 	rows := objs(reply["workspaces"])
 	if code != exitOK || str(reply, "commit") == head || reply["offline"] != true ||
 		len(rows) != 1 || str(rows[0], "workspace") != "dirty" || str(rows[0], "status") != "pass" {

@@ -152,7 +152,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		problem := ""
 		if code == 0 {
 			tree, _ := treeOf(repo, sha)
-			if edited, err := folderDiffers(repo, tree); err != nil {
+			if edited, err := folderDiffers(repo, tree, 0); err != nil {
 				problem = "the gate could not compare the folder with the files of this run: " + err.Error()
 			} else if len(edited) > 0 { // by the step or by somebody meanwhile: what it made is of other files, so it is made again next time
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", edited
