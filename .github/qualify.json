@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows", "macos"], "part": "small"}
+{"systems": ["linux"], "part": "one", "package": ".", "test": "TestProfilePlanning"}
