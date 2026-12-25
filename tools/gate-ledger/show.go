@@ -114,7 +114,7 @@ func showFailures(db *sql.DB, out io.Writer, days int) error {
 		one as (select same, sum(outcome != 'unknown') as failed, sum(outcome = 'unknown') as unproven, group_concat(distinct coalesce(crate, 'unknown')) as crates, count(distinct origin) as homes, max(asked) as last,
 			max(id) as sample from bad group by same)
 		select failed, unproven, substr(crates, 1, 60), homes, `+when+`last, 'unixepoch'),
-			case when a.crate is null then 'unknown' when exists (select 1 from attempt b where b.crate = a.crate and b.step = a.step and b.origin = a.origin and b.outcome = 'pass' and b.asked > last) then 'yes' else 'no' end,
+			case when a.crate is null then 'unknown' when exists (select 1 from attempt b indexed by attempt_crate where b.crate = a.crate and b.step = a.step and b.origin = a.origin and b.outcome = 'pass' and b.asked > last) then 'yes' else 'no' end,
 			substr(coalesce(a.signature_text, 'its log names no error: ' || a.step), 1, 110), a.log
 		from one join attempt a on a.id = one.sample order by failed desc, unproven desc, last desc limit 25`, since(days))
 }
