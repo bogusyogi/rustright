@@ -10,8 +10,9 @@ import (
 // gateConfig is what a .gate.toml says. An unknown key is an error: a misspelt setting must not pass in silence.
 type gateConfig struct {
 	env, fingerprints, exclude []string
-	includeGo, docTests        bool // docTests: each library crate's doc tests run with its compile (cargo test --doc)
-	parallelTests              bool // workspaces' tests run side by side: only where no two share a port or app data
+	allowVendor                []string // P076: folders that may hold a vendored registry (GATE-CONTRACT-FINAL.md:40)
+	includeGo, docTests        bool     // docTests: each library crate's doc tests run with its compile (cargo test --doc)
+	parallelTests              bool     // workspaces' tests run side by side: only where no two share a port or app data
 	ci                         *outCI
 	checks                     []outCheck
 	setup                      []any
@@ -152,8 +153,9 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		return nil, err
 	}
 	r := &reader{}
-	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "doc_tests", "parallel_tests", "ci", "check", "workspace", "setup")
+	r.unknown(top, "the top level", "env", "fingerprints", "exclude", "include_go", "doc_tests", "parallel_tests", "ci", "check", "workspace", "setup", "allow_vendor")
 	cfg.env, cfg.fingerprints, cfg.exclude = r.list(top["env"], "'env'"), r.list(top["fingerprints"], "'fingerprints'"), r.list(top["exclude"], "'exclude'")
+	cfg.allowVendor = r.list(top["allow_vendor"], "'allow_vendor'")
 	for _, name := range cfg.env {
 		if forbidden.MatchString(name) {
 			r.bad("'env' names %s: the gate owns Cargo's folders and the compiler wrapper, so an app never sets them", name)

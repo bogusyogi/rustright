@@ -762,7 +762,7 @@ func (c *Config) goIdentity(pin, where string, env []string) []string {
 // contextOfCheck is a check's context (Stage 1: no compiler is asked). The standard check is keyed on its pins alone.
 func (c *Config) contextOfCheck(check *Check) Context {
 	if check.Standard {
-		return Context{} // classAPlan binds this check to the floor pins and exact source identity instead
+		return Context{} // classAPlan binds this check to its exact source identity instead
 	}
 	ctx := c.stageOneContext(check.Dir, check.Kind)
 	if strings.Contains(check.Cmd, "GATE_EXECUTABLE") {
@@ -900,9 +900,22 @@ func installPinned(where string, env []string, deadline float64) error {
 	}
 	done := filepath.Join(where, ".installed")
 	pin := digestOf([]string{readText(filepath.Join(where, "rust-toolchain")), readText(filepath.Join(where, "rust-toolchain.toml"))})
+	var allowed []string
+	for _, kv := range env {
+		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") && !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_HOME=") {
+			allowed = append(allowed, kv)
+		}
+	}
+	allowed = append(allowed, "RUSTUP_HOME="+root)
+	// P049: a marker whose sysroot was known at install voids once that sysroot's rustc is gone (a stat, no process). A marker with no
+	// known sysroot counts as before.
 	installed := func() bool {
 		record := readJSON(done)
-		return str(record, "rustup_home") == root && str(record, "pin") == pin
+		if str(record, "rustup_home") != root || str(record, "pin") != pin {
+			return false
+		}
+		sysroot := str(record, "sysroot")
+		return sysroot == "" || exists(filepath.Join(sysroot, "bin", "rustc"+exeSuffix))
 	}
 	if installed() {
 		return nil
@@ -915,13 +928,6 @@ func installPinned(where string, env []string, deadline float64) error {
 	if installed() {
 		return nil
 	}
-	var allowed []string
-	for _, kv := range env {
-		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") && !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_HOME=") {
-			allowed = append(allowed, kv)
-		}
-	}
-	allowed = append(allowed, "RUSTUP_HOME="+root)
 	cmd := exec.Command("rustc", "-vV")
 	cmd.Dir, cmd.Env = where, allowed
 	var stderr diagnosticTail
@@ -933,7 +939,13 @@ func installPinned(where string, env []string, deadline float64) error {
 	if code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second))); !ok || code != 0 {
 		return fmt.Errorf("the toolchain the commit pins could not be installed: in %s, `rustc -vV` with rustup allowed to install exited %d (completed=%v); stdout=%q; stderr=%q; run `rustup toolchain install` there", where, code, ok, strings.TrimSpace(out), stderr.String())
 	}
-	return writeJSON(done, M{"rustup_home": root, "pin": pin, "at": now()})
+	known := "" // once, at install: the sysroot the marker's stat checks, when it holds a rustc; otherwise unknown (P049)
+	ask := exec.Command("rustc", "--print", "sysroot")
+	ask.Dir, ask.Env = where, allowed
+	if out, err := ask.Output(); err == nil && exists(filepath.Join(strings.TrimSpace(string(out)), "bin", "rustc"+exeSuffix)) {
+		known = strings.TrimSpace(string(out))
+	}
+	return writeJSON(done, M{"rustup_home": root, "pin": pin, "at": now(), "sysroot": known})
 }
 
 // checkContext stops a request whose context could not be made, or whose declared fingerprints fail, for the

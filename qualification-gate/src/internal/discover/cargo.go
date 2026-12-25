@@ -159,6 +159,9 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 }
 
 // RightKit owns packaging and the release journeys build (R5): they are derived from right-release.config and journeys.toml.
+// journeySystems are the platform names journeys.toml may use: the ones real repositories write (P228, 26 December 2026).
+var journeySystems = []string{"macos", "windows", "linux", "ios"}
+
 var rightKitSystems, rightKitConfigs = [][2]string{{"mac", "macos"}, {"win", "windows"}}, []string{"right-release.config.json", "right-release.config.mjs"}
 
 // above is the nearest folder from dir up to the root holding name and a package.json, with pnpm's --dir to it; "" if none.
@@ -336,6 +339,15 @@ func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []st
 				if v, ok := strings.CutPrefix(fmt.Sprint(arg), "--manifest-path="); ok || arg == "--manifest-path" && i+1 < len(argv) {
 					adapters[a["name"]] = path.Dir(path.Join(at, either(ok, v, fmt.Sprint(argv[min(i+1, len(argv)-1)]))))
 				}
+			}
+		}
+	}
+	for _, item := range list { // P228: a misspelt platform is refused, not dropped: mac is not a name the journeys use
+		j, _ := item.(map[string]any)
+		platforms, _ := j["platforms"].([]any)
+		for _, system := range platforms {
+			if !slices.Contains(journeySystems, fmt.Sprint(system)) && f.unread == nil {
+				f.unread = fmt.Errorf("%s: journey %v names the platform %v, which is none of %s", manifest, j["id"], system, strings.Join(journeySystems, ", "))
 			}
 		}
 	}
@@ -584,9 +596,15 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 	}
 	var pkg struct{ Scripts map[string]string }
 	_ = json.Unmarshal([]byte(f.read(path.Join(fe, "package.json"))), &pkg)
+	namesGate := func(script string) bool {
+		return strings.Contains(script, "rightkit-host-gate") || strings.Contains(script, "rightkit-gate") || strings.HasPrefix(script, "gate ")
+	}
 	sb := strings.TrimSpace(pkg.Scripts["build"])
-	build := either(sb != "" && !strings.Contains(sb, "rightkit-host-gate") && !strings.Contains(sb, "rightkit-gate") && !strings.HasPrefix(sb, "gate "),
-		"pnpm "+flag+"run build", "pnpm "+flag+"exec vite build")
+	vite := "pnpm " + flag + "exec vite build"
+	if pb := strings.TrimSpace(pkg.Scripts["prebuild"]); pb != "" && !namesGate(pb) { // P229: a declared codegen hook runs before vite, as pnpm's own build would run it
+		vite = "pnpm " + flag + "run prebuild && " + vite
+	}
+	build := either(sb != "" && !namesGate(sb), "pnpm "+flag+"run build", vite)
 	var root []any // a release app's frontend is right-release web-build's, as build-app's prepare runs it, from its config's installed folder
 	if at, _, rflag := f.above(ws.Dir, rightKitConfigs...); at != "" && RightKitReady(f.read, at) {
 		build = "pnpm " + rflag + "exec right-release web-build"

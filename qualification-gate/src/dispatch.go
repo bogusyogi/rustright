@@ -1,4 +1,4 @@
-// One-Door Rev 5 (B04 / Section 6): gate-internal CI dispatch and GitHub anomaly notes.
+// One-Door Rev 5 (B04 / Section 6): gate-internal CI dispatch.
 package main
 
 import (
