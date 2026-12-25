@@ -17,7 +17,10 @@ var (
 	githubSlug        = regexp.MustCompile(`github\.com[:/]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 )
 
-var limitHeader = regexp.MustCompile(`(?im)^(retry-after|x-ratelimit-remaining|x-ratelimit-reset): *(\d+) *$`)
+var (
+	limitHeader = regexp.MustCompile(`(?im)^(retry-after|x-ratelimit-remaining|x-ratelimit-reset): *(\d+) *$`)
+	limitStatus = regexp.MustCompile(`^HTTP/[1-3](?:\.\d)? (403|429)\b`) // GitHub speaks 2.0, and a proxy between may speak 1.1
+)
 
 // limited says that GitHub asks us to come back later, and after how long. A refusal for want of a right is a 403 as well, and no wait helps it.
 func limited(answer string, now time.Time, again int) (time.Duration, bool) {
@@ -26,10 +29,10 @@ func limited(answer string, now time.Time, again int) (time.Duration, bool) {
 	for _, m := range limitHeader.FindAllStringSubmatch(head, -1) {
 		says[strings.ToLower(m[1])], _ = strconv.ParseInt(m[2], 10, 64)
 	}
-	status, _, _ := strings.Cut(strings.TrimPrefix(head, "HTTP/2.0 "), " ")
+	status := limitStatus.FindStringSubmatch(head)
 	after, told := says["retry-after"]
 	switch {
-	case status != "429" && (status != "403" || !told && !strings.Contains(strings.ToLower(body), "rate limit")):
+	case status == nil || status[1] == "403" && !told && !strings.Contains(strings.ToLower(body), "rate limit"):
 		return 0, false
 	case told:
 		return max(time.Second, time.Duration(after)*time.Second), true

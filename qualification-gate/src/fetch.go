@@ -94,7 +94,7 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 // forEach fetches or locks for one workspace after another, until the time is over. Each has a row, and those that read one lock file share its first pass.
 func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspace) (M, int)) (M, int) {
 	results, code, over := []M{}, exitOK, false
-	passed, failed := map[string]string{}, map[string]int{} // by lock file: who brought it, and how often that failed
+	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
 	for _, ws := range selected {
 		row, lock := M{"workspace": ws.ID, "kind": either(ws.Kind != "", ws.Kind, "cargo")}, lockOf(repo, sha, ws)
 		switch {
@@ -102,8 +102,8 @@ func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspac
 			row["status"], row["tail"] = "not-run", "the time was over before its turn"
 		case passed[lock] != "":
 			row["status"], row["reason"] = "skipped", "same "+lock+" as "+passed[lock]
-		case failed[lock] > 1: // tried again once, for a fault that passes; not once for each of 300 crates
-			row["status"], row["tail"] = "fail", lock+" failed twice"
+		case len(failed[lock]) > 1: // tried again once, for a fault that passes; not once for each of 300 crates
+			row["status"], row["tail"] = "fail", lock+" failed for "+strings.Join(failed[lock], " and ")
 		default:
 			var end int
 			row, end = do(ws)
@@ -116,7 +116,7 @@ func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspac
 			if lock != "" && row["status"] == "pass" {
 				passed[lock] = ws.ID
 			} else if lock != "" && end == exitFailed {
-				failed[lock]++
+				failed[lock] = append(failed[lock], ws.ID)
 			}
 		}
 		results = append(results, row)
@@ -125,8 +125,8 @@ func forEach(repo, sha string, selected []*Workspace, reply M, do func(*Workspac
 	return reply, code
 }
 
-// lockOf is the committed lock file a workspace's packages come from, "" for one that shares none. The settings a fetch reads lie beside it, and
-// the environment is one for the whole request, so the same file means the same fetch.
+// lockOf is the committed lock file a workspace's packages come from, "" for one that shares none. Its fetch is given the
+// files beside it, one environment and one folder, whichever workspace asks, so nothing in it can tell one from another.
 func lockOf(repo, sha string, ws *Workspace) string {
 	at := ""
 	if ws.Kind == "node" {
@@ -292,7 +292,7 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 		return M{"workspace": ws.ID, "kind": kind, "status": "timeout", "tail": "fetch deadline reached"}, exitTimeout
 	}
 	logPath := p("logs", "fetch", rkey, runID, ws.ID+".log")
-	env := base.with("GATE_WORKSPACE", ws.ID)
+	env := base // it names no workspace: a setting such as ${GATE_WORKSPACE} would make two fetches of one lock differ
 	var cwd, label string
 	var argv []string
 	switch kind {
@@ -310,7 +310,7 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 		}
 		cwd, label, argv = filepath.Dir(manifest), "cargo fetch --locked", []string{realCargo, "fetch", "--locked", "--manifest-path", manifest}
 	case "node": // into pnpm's store from a copy of the lock, so that the checkout's node_modules is left alone
-		cwd, label = p("state", "fetch-"+runID+"-"+ws.ID), "pnpm fetch"
+		cwd, label = p("state", "fetch-"+strings.ReplaceAll(lockAt, "/", "-")+"-"+runID), "pnpm fetch" // one folder for each lock, or ${PWD} would differ
 		defer os.RemoveAll(cwd)
 		if err := pnpmLockCopy(repo, sha, lockAt, cwd); err != nil {
 			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "the lock could not be copied: " + err.Error()}, exitFailed

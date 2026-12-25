@@ -79,15 +79,7 @@ func detachLock(id string) string { return p("runs", id+".lock") }
 
 // runState says how an exit code ends a run.
 func runState(code int) string {
-	switch code {
-	case exitOK:
-		return "pass"
-	case exitFailed:
-		return "fail"
-	case exitChanged:
-		return "changed"
-	}
-	return "refused"
+	return either(code == exitOK, "pass", either(code == exitFailed, "fail", either(code == exitChanged, "changed", "refused")))
 }
 
 // detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own, --detach included.

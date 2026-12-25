@@ -254,10 +254,12 @@ func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 	// It notes the lock and the settings it was given. A file of these names makes it fail once, always, or take longer than there is.
 	writeFakeTool(t, fakeBin, "pnpm",
 		`cat pnpm-lock.yaml .npmrc >> "`+at("calls")+`"`+"\n"+
+			`{ echo "== $(cat pnpm-lock.yaml)"; pwd; env | grep -v '^_=' | sort; } >> "`+at("contexts")+`"`+"\n"+
 			`if [ -f "`+at("slow")+`" ]; then sleep 20; fi`+"\n"+
 			`if [ -f "`+at("once")+`" ]; then rm "`+at("once")+`"; echo registry fault; exit 1; fi`+"\n"+
 			`if [ -f "`+at("always")+`" ] && grep -q root pnpm-lock.yaml; then echo registry fault; exit 1; fi`+"\nexit 0\n",
 		`type pnpm-lock.yaml .npmrc >> "`+at("calls")+`" 2>nul`+"\r\n"+
+			`set /p LOCK=<pnpm-lock.yaml`+"\r\n"+`(echo == %LOCK%& cd & set) >> "`+at("contexts")+`"`+"\r\n"+
 			`if exist "`+at("slow")+`" ping -n 20 127.0.0.1 >nul`+"\r\n"+
 			`if exist "`+at("once")+`" (del "`+at("once")+`" & echo registry fault& exit /b 1)`+"\r\n"+
 			`if exist "`+at("always")+`" findstr root pnpm-lock.yaml >nul && (echo registry fault& exit /b 1)`+"\r\nexit /b 0\r\n")
@@ -272,6 +274,7 @@ func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 	fetch := func(marks []string, args ...string) (code int, status, rows string, root, own int) {
 		t.Helper()
 		_ = os.Remove(at("calls"))
+		_ = os.Remove(at("contexts"))
 		for _, name := range marks {
 			if err := os.WriteFile(at(name), nil, 0o644); err != nil {
 				t.Fatal(err)
@@ -288,6 +291,20 @@ func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 		if strings.Count(calls, "lock-of-root") != strings.Count(calls, "policy-of-root") || strings.Count(calls, "lock-of-own") != strings.Count(calls, "policy-of-own") {
 			t.Errorf("a lock was fetched under the settings of another:\n%s", calls)
 		}
+		// All that a fetch is given, besides those files: were one workspace told from another here, ${GATE_WORKSPACE} or ${PWD} in a setting could differ.
+		contexts := map[string]string{}
+		for _, one := range strings.Split(strings.ReplaceAll(readText(at("contexts")), "\r", ""), "== ")[1:] {
+			lock, context, _ := strings.Cut(one, "\n")
+			if was, again := contexts[lock]; again && was != context {
+				t.Errorf("two fetches of %s were not given the same:\n%s\n---\n%s", lock, was, context)
+			}
+			if contexts[lock] = context; strings.Contains(context, "GATE_WORKSPACE") || !strings.Contains(context, "GATE_LANE=fetch") {
+				t.Errorf("the environment of a fetch:\n%s", context)
+			}
+		}
+		if len(contexts) == 0 {
+			t.Error("no fetch noted what it was given")
+		}
 		return code, str(reply, "status"), strings.Join(each, "\n"), strings.Count(calls, "lock-of-root"), strings.Count(calls, "lock-of-own")
 	}
 	expect := func(what string, marks []string, code int, status string, root, own int, rows ...string) {
@@ -302,7 +319,7 @@ func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 	expect("a first fetch that fails", []string{"once"}, exitFailed, "fail", 2, 1,
 		"a fail", "b pass", "c skipped: same pnpm-lock.yaml as b", "own pass", "own-part skipped: same deep/own/pnpm-lock.yaml as own")
 	expect("a lock whose fetch always fails", []string{"always"}, exitFailed, "fail", 2, 1,
-		"a fail", "b fail", "c fail: pnpm-lock.yaml failed twice", "own pass", "own-part skipped: same deep/own/pnpm-lock.yaml as own")
+		"a fail", "b fail", "c fail: pnpm-lock.yaml failed for a and b", "own pass", "own-part skipped: same deep/own/pnpm-lock.yaml as own")
 
 	if code, status, rows, root, own := fetch([]string{"slow"}, "--timeout", "2"); code != exitTimeout || status != "timeout" || root != 1 || own != 0 ||
 		rows != "a timeout\n"+strings.Join([]string{"b", "c", "own", "own-part"}, " not-run: the time was over before its turn\n")+" not-run: the time was over before its turn" {
