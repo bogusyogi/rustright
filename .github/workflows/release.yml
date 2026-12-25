@@ -121,7 +121,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rk"
-          npm --prefix "$RUNNER_TEMP/rk" install --no-save --no-audit --no-fund @rightkit/release@0.6.104
+          rk_version=$(node -e 'import("./right-release.config.mjs").then(m => console.log(m.default.rightkitRelease))')
+          npm --prefix "$RUNNER_TEMP/rk" install --no-save --no-audit --no-fund "@rightkit/release@$rk_version"
           rk_rel="$RUNNER_TEMP/rk/node_modules/@rightkit/release"
           node "$rk_rel/sign-macos.mjs" \
             --receipt "$RUNNER_TEMP/macos-sign-receipt.json" \
@@ -194,7 +195,8 @@ jobs:
           }
           $rkDir = Join-Path $env:RUNNER_TEMP 'rk'
           New-Item -ItemType Directory -Force -Path $rkDir | Out-Null
-          npm --prefix $rkDir install --no-save --no-audit --no-fund '@rightkit/release@0.6.104'
+          $rkVersion = node -e 'import("./right-release.config.mjs").then(m => console.log(m.default.rightkitRelease))'
+          npm --prefix $rkDir install --no-save --no-audit --no-fund "@rightkit/release@$rkVersion"
           $rkRel = Join-Path $rkDir 'node_modules\@rightkit\release'
 
           New-Item -ItemType Directory -Force -Path 'dist\native', 'dist\archives' | Out-Null

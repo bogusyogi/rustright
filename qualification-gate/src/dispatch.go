@@ -62,7 +62,7 @@ func ghCall(limit time.Duration, args ...string) (string, int, bool) {
 	return strings.TrimSpace(out + errOut.String()), code, ok
 }
 
-// dispatchWorkflow is the workflow the commit's own gate.json names under "ci", and the ref it is started on.
+// dispatchWorkflow is the workflow the commit's own .gate.toml names under [ci], and the ref it is started on.
 func dispatchWorkflow(repo, sha string) (string, string, error) {
 	cfg, _, err := resolveConfig(repo, sha)
 	if err != nil {
@@ -92,11 +92,16 @@ func ciPolicy(text string) string {
 		}
 		return m[1]
 	}
-	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?:`)
-	for _, m := range key.FindAllStringSubmatch(section("on"), -1) {
-		if m[1] != "workflow_dispatch" && m[1] != "workflow_call" {
-			return "it also starts on " + m[1] + ", and CI starts only when asked for"
+	var others []string // stdTriggers reads flow and block triggers alike (P057, 26 December 2026)
+	for name := range stdTriggers(text) {
+		if name != "workflow_dispatch" && name != "workflow_call" {
+			others = append(others, name)
 		}
+	}
+	key := regexp.MustCompile(`(?m)^  ["']?([\w-]+)["']?:`)
+	if len(others) > 0 {
+		slices.Sort(others)
+		return "it also starts on " + others[0] + ", and CI starts only when asked for"
 	}
 	jobs := section("jobs")
 	at := key.FindAllStringSubmatchIndex(jobs, -1)
@@ -109,7 +114,10 @@ func ciPolicy(text string) string {
 		if limit == nil && !regexp.MustCompile(`(?m)^    uses:`).MatchString(body) {
 			return "the job " + jobs[m[2]:m[3]] + " has no timeout-minutes"
 		} else if limit != nil {
-			if minutes, err := strconv.Atoi(strings.TrimSpace(limit[1])); err == nil && minutes > 60 {
+			minutes, err := strconv.Atoi(strings.TrimSpace(limit[1]))
+			if err != nil { // an expression such as ${{ vars.T }} is no limit the gate can read (P057, 26 December 2026)
+				return fmt.Sprintf("the job %s has a time limit the gate cannot read (%s): none may run longer than 60, and the limit is a whole number of minutes", jobs[m[2]:m[3]], strings.TrimSpace(limit[1]))
+			} else if minutes > 60 {
 				return fmt.Sprintf("the job %s may run %d minutes, and none may run longer than 60", jobs[m[2]:m[3]], minutes)
 			}
 		}

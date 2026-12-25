@@ -135,6 +135,17 @@ class P235(unittest.TestCase):
         self.assertIn("const assets = [...new Set([...config.directRelease.assets.map((a) => a.name), ...MANIFESTS])]", text)
 
 
+class P098(unittest.TestCase):
+    def test_ci_installs_the_version_the_config_names(self):
+        # Both release jobs read one pin from right-release.config.mjs, and no version is written into the workflow (26 December 2026).
+        text = read(".github/workflows/release.yml")
+        self.assertNotIn("@rightkit/release@0.", text)
+        self.assertEqual(text.count("rightkitRelease"), 2)
+
+    def test_the_config_names_one_rightkit_version(self):
+        self.assertRegex(read("right-release.config.mjs"), r'rightkitRelease: "\d+\.\d+\.\d+"')
+
+
 class P100(unittest.TestCase):
     def test_release_local_asks_github_before_it_builds(self):
         # A local release of the Gate refuses a tree with no green GitHub run of its commit, before the natives are built.

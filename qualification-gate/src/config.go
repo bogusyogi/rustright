@@ -1,4 +1,4 @@
-// G10. Repositories own gate.json. An explicit unsigned <GATE_HOME>/owner/<repo>.json can override it. Report all step-list problems together.
+// G10. Repositories own their .gate.toml, and no owner file overrides it. Report all step-list problems together.
 package main
 
 import (
