@@ -240,11 +240,6 @@ func thisSystem(systems []string, where string, problems *[]string) bool {
 	return systems == nil || slices.Contains(systems, strings.Replace(runtime.GOOS, "darwin", "macos", 1))
 }
 
-func listOf(raw any) []any {
-	list, _ := raw.([]any)
-	return list
-}
-
 func stringList(raw any) ([]string, bool) {
 	if raw == nil {
 		return []string{}, true
@@ -459,13 +454,12 @@ func parseConfig(text, name string) (*Config, error) {
 		if kind != "go" && ws.Inputs != nil {
 			problems = append(problems, where+": 'inputs' is a list of {workspace, output}, for a Go workspace")
 		}
-		for _, in := range ws.Inputs {
-			if !inputProducer.MatchString(in.Workspace) || in.Output == "" || badPath(executableOutput(in.Output)) {
+		for j, in := range ws.Inputs {
+			output := executableOutput(in.Output)
+			if !inputProducer.MatchString(in.Workspace) || in.Output == "" || badPath(output) {
 				problems = append(problems, fmt.Sprintf("%s: an input is {\"workspace\": id, \"output\": the output as that workspace declares it}: %v", where, in))
 			}
-		}
-		for j := range ws.Inputs {
-			ws.Inputs[j].Output = executableOutput(ws.Inputs[j].Output)
+			ws.Inputs[j].Output = output
 		}
 		ws.DeclaredTests = len(ws.Tests)
 		ws.Setup, ws.B, ws.Build = steps(ws.Setup, where+".setup", ws.Dir, &problems), steps(ws.B, where+".b", ws.Dir, &problems), steps(ws.Build, where+".build", ws.Dir, &problems)

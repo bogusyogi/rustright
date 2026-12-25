@@ -46,3 +46,7 @@ func TestStoredTestsAcceptLinkedBuildReceipt(t *testing.T) {
 		t.Fatalf("valid linked receipt got %q, want pass", got)
 	}
 }
+
+func testsStatus(rkey, tree string, required map[string]bool) string {
+	return linkedTestsStatus(readJSON(resultFile(rkey, tree, "test")), tree, resultDigest(rkey, tree, "build"), required)
+}

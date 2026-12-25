@@ -208,16 +208,18 @@ func bookkeeping(line string) bool {
 		strings.Contains(line, " --crate-name ")
 }
 
-// strs is a JSON list of strings as Go has it.
-func strs(v any) (out []string) {
+func jsonItems[T any](v any) (out []T) {
 	items, _ := v.([]any)
 	for _, item := range items {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
+		if value, ok := item.(T); ok {
+			out = append(out, value)
 		}
 	}
 	return out
 }
+
+// strs is a JSON list of strings as Go has it.
+func strs(v any) []string { return jsonItems[string](v) }
 
 func splitLines(text string) []string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
@@ -240,12 +242,7 @@ func logPart(path string, from int64, lines, most int) string {
 	end, _ := f.Seek(0, io.SeekEnd)
 	text := make([]byte, max(0, min(end-from, 64000)))
 	n, _ := f.ReadAt(text, end-int64(len(text)))
-	var kept []string
-	for _, line := range splitLines(strings.ToValidUTF8(string(text[:n]), "�")) {
-		if !bookkeeping(line) {
-			kept = append(kept, line)
-		}
-	}
+	kept := slices.DeleteFunc(splitLines(strings.ToValidUTF8(string(text[:n]), "�")), bookkeeping)
 	out := strings.Join(lastN(kept, lines), "\n")
 	return out[max(0, len(out)-most):]
 }
