@@ -454,6 +454,7 @@ func cmdStored(args []string) int {
 	}
 	to, ok := normalizeTo(a.one("to", "package"))
 	if !ok {
+		eprint("gate stored: --to must be preflight, compile or package, not " + a.one("to", "package")) // P211
 		return exitUsage
 	}
 	cfg, _, err := resolveConfig(repo, sha)
