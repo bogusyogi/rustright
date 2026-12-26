@@ -47,7 +47,7 @@ OD-21 (amended 24 December 2026) and AGENTS.md say a build runs only in the repo
 
 ## Cloud release
 
-`.github/workflows/release.yml` ("RustRight Direct Release", `workflow_dispatch`) runs the same steps in CI as a rehearsal: it builds, signs, finalizes and checks the candidate (`.github/scripts/check_release_files.py`). It does not publish, and it keeps nothing it makes (26 December 2026). It needs the Apple and Azure signing secrets in the repository settings, which are not set; until they are, it fails at the macOS signing step. Publish only with `tools/release-local.mjs`.
+`.github/workflows/release.yml` ("RustRight Direct Release", `workflow_dispatch`) runs the same steps in CI as a rehearsal: it builds, signs, finalizes and checks the candidate (`.github/scripts/check_release_files.py`). It does not publish. It keeps the unsigned natives and the signed macOS binaries only as workflow artifacts for one day (`retention-days: 1`, release.yml:61-66 and :124-129). The `finalize` job (release.yml:131) uploads nothing and writes no release. It needs the Apple and Azure signing secrets in the repository settings, which are not set; until they are, it fails at the macOS signing step. Publish only with `tools/release-local.mjs`.
 
 ## After release: install and record the home
 
