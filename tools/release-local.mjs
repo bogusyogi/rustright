@@ -176,8 +176,26 @@ try {
   if (!upload) console.log(`\n--no-upload: would create ${tag} at ${sha} with\n  ${assets.join("\n  ")}`);
   else {
     const repo = config.directRelease.repository;
-    const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "tagName,targetCommitish,assets"], { allowFail: true });
-    if (existing.status === 0) { // P234 (26 December 2026): an earlier run made this release and stopped. It is resumed only when it is this commit's: the tag on origin names this commit, and each file it holds has this run's digest (GitHub's, or checksums.json's). The missing files are uploaded; another file under the same name is refused, never overwritten.
+    // The release is made as a draft, and published last (26 December 2026). A draft is not public, so a stop before the last
+    // step leaves a draft whose files a second try replaces. A published release is never changed here: see resumeProblems.
+    const publish = () => {
+      const held = JSON.parse(run("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"]).stdout).assets;
+      const wrong = assets.filter((n) => held.find((a) => a.name === n)?.digest !== `sha256:${sha256(path.join(out, n))}`);
+      if (wrong.length > 0) fail(`GitHub does not hold this run's ${wrong.join(", ")}; ${tag} stays a draft, nothing is published`);
+      run("gh", ["release", "edit", tag, "--repo", repo, "--draft=false"]);
+      console.log(`published ${tag}`);
+    };
+    const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "tagName,targetCommitish,assets,isDraft"], { allowFail: true });
+    if (existing.status === 0 && JSON.parse(existing.stdout).isDraft) {
+      const draft = JSON.parse(existing.stdout);
+      if (draft.targetCommitish !== sha) fail(`${tag} is a draft made from ${draft.targetCommitish}, not ${sha}: delete that draft on GitHub, then run this again`);
+      const refusal = tagProblems({ tag, sha, tagCommit: tagCommitOf(run("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).stdout, tag) });
+      if (refusal.length > 0) fail(`${refusal.join("; ")}; nothing is changed`);
+      step(`replace the files of the draft ${tag} with this run's, then publish it`);
+      for (const asset of draft.assets) run("gh", ["release", "delete-asset", tag, asset.name, "--repo", repo, "--yes"]);
+      run("gh", ["release", "upload", tag, ...assets.map((n) => path.join(out, n)), "--repo", repo]);
+      publish();
+    } else if (existing.status === 0) { // P234 (26 December 2026): an earlier run made this release and stopped. It is resumed only when it is this commit's: the tag on origin names this commit, and each file it holds has this run's digest (GitHub's, or checksums.json's). The missing files are uploaded; another file under the same name is refused, never overwritten.
       const info = JSON.parse(existing.stdout);
       const tagCommit = tagCommitOf(run("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).stdout, tag);
       const local = new Map(assets.map((n) => [n, { size: statSync(path.join(out, n)).size, sha256: sha256(path.join(out, n)) }]));
@@ -202,10 +220,10 @@ try {
     const tagCommit = tagCommitOf(run("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).stdout, tag);
     const refusal = tagProblems({ tag, sha, tagCommit });
     if (refusal.length > 0) fail(`${refusal.join("; ")}; nothing is created`);
-    step(`create ${tag}`);
+    step(`create ${tag} as a draft`);
     const notes =`RustRight Gate ${version} (${sha}) for macOS (arm64, x86_64), Windows (x86_64), and Linux (x86_64, arm64). Packaged with @rightkit/release direct-release: macOS binaries are Apple Developer ID signed (${config.directRelease.bootstrap.macosTeamId}) and notarized; Windows binary and release-manifest.cat are signed with Microsoft Artifact Signing; release-manifest.sig is ECDSA P-256 signed. Install or update in one command via install.sh or install.ps1.`;
-    run("gh", ["release", "create", tag, ...assets.map((n) => path.join(out, n)), "--repo", config.directRelease.repository, "--target", sha, "--title", `RustRight Gate ${version}`, "--notes", notes]);
-    console.log(`published ${tag}`);
+    run("gh", ["release", "create", tag, ...assets.map((n) => path.join(out, n)), "--repo", config.directRelease.repository, "--target", sha, "--draft", "--title", `RustRight Gate ${version}`, "--notes", notes]);
+    publish();
     }
   }
 } finally {

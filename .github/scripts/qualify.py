@@ -122,17 +122,140 @@ def read_request(root, ref):
     return check_request(data)
 
 
-def list_tests(root):
-    """Every test function of the end-to-end package, read from its files at run time."""
-    folder = os.path.join(root, E2E)
-    names = set()
-    for name in sorted(os.listdir(folder)):
-        if name.endswith("_test.go"):
-            with open(os.path.join(folder, name), encoding="utf-8") as stream:
-                names.update(TEST_FUNC.findall(stream.read()))
+# Build constraints (26 December 2026). A test file is compiled on a system when its file name and its //go:build line let it, as
+# `go test` reads them. The tags read here are the ones this repository uses; any other tag is refused, so a person reads it first.
+SYSTEM_GOOS = {"linux": "linux", "macos": "darwin", "windows": "windows"}
+SYSTEM_TAGS = {"linux": {"linux", "unix"}, "macos": {"darwin", "unix"}, "windows": {"windows"}}
+OTHER_GOOS = {"aix", "android", "dragonfly", "freebsd", "illumos", "ios", "js", "netbsd", "openbsd", "plan9", "solaris", "wasip1"}
+GOARCH = {"386", "amd64", "arm", "arm64", "loong64", "mips", "mipsle", "mips64", "mips64le", "ppc64", "ppc64le", "riscv64", "s390x", "wasm"}
+TAG_TOKENS = re.compile(r"&&|\|\||[()!]|[A-Za-z0-9_.]+")
+
+
+def file_holds(name, system):
+    """The file name's constraint: a last _GOOS part (windows, linux, darwin) must be this system's; _unix is no constraint in Go."""
+    parts = name[: -len("_test.go")].split("_")
+    if parts[-1] in GOARCH:
+        raise Refused(f"{name}: a file name with an architecture is not read by this plan")
+    if len(parts) >= 2 and parts[-1] in set(SYSTEM_GOOS.values()) | OTHER_GOOS:
+        return parts[-1] == SYSTEM_GOOS[system]
+    return True
+
+
+def build_holds(expression, system, where):
+    """Whether a //go:build expression holds on a system: ! && || and parentheses over the known tags; any other tag is refused."""
+    tokens = TAG_TOKENS.findall(expression)
+    if "".join(tokens) != "".join(expression.split()):
+        raise Refused(f"{where}: //go:build {expression} is not read by this plan")
+    at = [0]
+
+    def peek():
+        return tokens[at[0]] if at[0] < len(tokens) else None
+
+    def take():
+        at[0] += 1
+        return tokens[at[0] - 1]
+
+    def term():
+        if peek() == "!":
+            take()
+            return not term()
+        if peek() == "(":
+            take()
+            value = disjunction()
+            if peek() != ")":
+                raise Refused(f"{where}: //go:build {expression} has an unclosed parenthesis")
+            take()
+            return value
+        word = take() if peek() is not None else "(nothing)"
+        if word not in SYSTEM_TAGS[system] and word not in {"windows", "unix", "linux", "darwin"} | OTHER_GOOS:
+            raise Refused(f"{where}: //go:build {expression} names the tag {word}, which this plan does not read")
+        return word in SYSTEM_TAGS[system]
+
+    def conjunction():
+        value = term()
+        while peek() == "&&":
+            take()
+            value = term() and value
+        return value
+
+    def disjunction():
+        value = conjunction()
+        while peek() == "||":
+            take()
+            value = conjunction() or value
+        return value
+
+    value = disjunction()
+    if at[0] != len(tokens):
+        raise Refused(f"{where}: //go:build {expression} is not read by this plan")
+    return value
+
+
+def build_line(path):
+    """The //go:build expression above the package clause of a Go file, or None."""
+    with open(path, encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if line.startswith("package "):
+                break
+            if line.startswith("//go:build "):
+                return line[len("//go:build "):].strip()
+    return None
+
+
+def go_files(folder, recursive):
+    """The _test.go files go test reads for a package folder, and its sub-packages when recursive."""
+    if not os.path.isdir(folder):
+        return []
+    if not recursive:
+        return [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith("_test.go")]
+    found = []
+    for here, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")) and d != "testdata")
+        found += [os.path.join(here, name) for name in sorted(files) if name.endswith("_test.go")]
+    return found
+
+
+def compiled_names(folders, system):
+    """(compiled, not compiled) test function names of the packages in folders (path, recursive pairs) on one system."""
+    compiled, seen = set(), set()
+    for folder, recursive in folders:
+        for path in go_files(folder, recursive):
+            with open(path, encoding="utf-8") as stream:
+                names = set(TEST_FUNC.findall(stream.read()))
+            seen |= names
+            name = os.path.basename(path)
+            expression = build_line(path)
+            if names and file_holds(name, system) and (expression is None or build_holds(expression, system, name)):
+                compiled |= names
+    return compiled, seen - compiled
+
+
+def list_tests(root, system):
+    """Every end-to-end test function this system compiles, read from its files at run time."""
+    names, _ = compiled_names([(os.path.join(root, E2E), False)], system)
     if not names:
-        raise Refused("no test functions were found in " + E2E)
+        raise Refused("no test functions were found in " + E2E + " for " + system)
     return sorted(names)
+
+
+def small_tests(root, system):
+    """Every test function of the small part's packages (the root package and ./internal/...) this system compiles."""
+    names, _ = compiled_names([(os.path.join(root, GATE), False), (os.path.join(root, GATE, "internal"), True)], system)
+    if not names:
+        raise Refused("no test functions were found in " + GATE + " for " + system)
+    return sorted(names)
+
+
+def compiled_report(root):
+    """The lines the plan prints: per system, how many tests of each part it compiles and the names it does not (26 December 2026)."""
+    lines = []
+    for system in SYSTEMS:
+        e2e_compiled, e2e_left = compiled_names([(os.path.join(root, E2E), False)], system)
+        small_compiled, small_left = compiled_names([(os.path.join(root, GATE), False), (os.path.join(root, GATE, "internal"), True)], system)
+        for part, compiled, left in (("end-to-end", e2e_compiled, e2e_left), ("small", small_compiled, small_left)):
+            lines.append(f"qualify: {system} compiles {len(compiled)} {part} tests and does not compile {len(left)}"
+                         + (": " + ", ".join(sorted(left)) if left else ""))
+    return lines
 
 
 def split(tests, pieces=PIECES):
@@ -183,14 +306,14 @@ def matrix_for(request):
 
 def command(request, tests):
     """What a job runs: whether it vets, its packages, the -run pattern and the test that must pass."""
-    part, must = request["part"], names_of(request["test"])
-    pattern = "^(" + "|".join(must) + ")$" if must else None
-    if part == "small":
-        return True, [".", "./internal/..."], pattern, must
-    if part == "e2e":
+    part, named = request["part"], names_of(request["test"])
+    pattern = "^(" + "|".join(named) + ")$" if named else None
+    if part == "small":  # with no name, every small test this system compiles must pass (26 December 2026)
+        return True, [".", "./internal/..."], pattern, named or list(tests)
+    if part == "e2e":  # every test of the piece must pass, or be one this system may skip
         names = split(tests)[request["piece"] - 1]
-        return False, ["./e2e"], "^(" + "|".join(names) + ")$", []
-    return False, [request["package"]], pattern, must
+        return False, ["./e2e"], "^(" + "|".join(names) + ")$", names
+    return False, [request["package"]], pattern, named
 
 
 def write_outputs(values):
@@ -205,11 +328,13 @@ def write_outputs(values):
 
 def plan(root, ref):
     request = read_request(root, ref)
-    tests = list_tests(root)
-    split(tests)
+    for system in SYSTEMS:  # every system's pieces must fill, and every tag must be one this plan reads
+        split(list_tests(root, system))
     matrix = matrix_for(request)
     print("qualify: " + ("qualify.json" if request else "no qualify.json: every part on every system")
           + f", {len(matrix['include'])} jobs")
+    for line in compiled_report(root):
+        print(line)
     write_outputs({"has_file": "false" if request is None else "true",
                    "matrix": json.dumps(matrix, separators=(",", ":"))})
 
@@ -232,21 +357,23 @@ def read_events(text):
 
 def verdict(events, code, must, system):
     """Problems that make the run red: a failure, a non-zero exit, or no test that passed (or the named one not)."""
-    problems, passed = [], set()
+    problems, passed, skipped = [], set(), set()
     for event in events:
         action, name = event.get("Action"), event.get("Test")
         if action == "fail":
             problems.append("failed: " + (name or str(event.get("Package", "?"))))
         elif action == "pass" and name:
             passed.add(name)
-        elif action == "skip" and name and name not in MAY_SKIP[system]:
-            problems.append(f"skipped: {name} is not among the tests that may skip on {system}")
+        elif action == "skip" and name:
+            skipped.add(name)
+            if name not in MAY_SKIP[system]:
+                problems.append(f"skipped: {name} is not among the tests that may skip on {system}")
     if code != 0:
         problems.append(f"go test exited with {code}")
     if not must and not passed:
         problems.append("no test ran and passed: zero tests is a failure")
-    for name in must:
-        if name not in passed:
+    for name in must:  # a listed test passes, or it is one this system may skip; anything else is a test that did not run
+        if name not in passed and not (name in skipped and name in MAY_SKIP[system]):
             problems.append(f"{name} did not run and pass: a name that matches no test is a failure")
     return problems
 
@@ -404,7 +531,9 @@ def run(root, entry_text):
     if request["part"] == "mutate":
         return run_mutate(root, request)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows writes cp1252 otherwise and stops at an arrow
-    vet, packages, pattern, must = command(request, list_tests(root))
+    system = request["systems"][0]
+    tests = small_tests(root, system) if request["part"] == "small" else list_tests(root, system)
+    vet, packages, pattern, must = command(request, tests)
     gate = os.path.join(root, GATE)
     if vet and subprocess.run(["go", "vet", "./..."], cwd=gate).returncode != 0:
         raise Refused("go vet failed")
@@ -424,7 +553,8 @@ def run(root, entry_text):
     problems += verdict(events, proc.returncode, must, request["systems"][0])
     if problems:
         raise Refused("the run is red: " + "; ".join(problems))
-    print("qualify: the run passed" + (f", {', '.join(must)} ran and passed" if must else ""))
+    shown = ", ".join(must) if len(must) <= 3 else f"{len(must)} tests"
+    print("qualify: the run passed" + (f", {shown} ran and passed" if must else ""))
     return 0
 
 

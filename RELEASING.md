@@ -19,9 +19,16 @@ The driver does, in order:
 | Sign and finalize | Dell, over `ssh win` | `tools/release-dell.ps1`: `sign-windows.mjs` on `gate.exe` (Microsoft Artifact Signing), then `direct-release finalize`. Fresh temp folder, removed after |
 | Manifest signature | Mac | `release-manifest.sig`, ECDSA P-256, with `signReleaseManifestPosix`, verified against the key pinned in the config |
 | Check | Mac | every asset against `checksums.json`; every archive present |
-| Upload | Mac | `gh release create v<VERSION> --target <sha>` with everything except the two bootstrap publication plans |
+| Upload | Mac | `gh release create v<VERSION> --target <sha> --draft` with everything except the two bootstrap publication plans; then, once GitHub's digests equal this run's files, `gh release edit --draft=false` publishes it and creates the tag |
 
 All signing goes through `@rightkit/release`; the scripts call no signing tool directly. Nothing persists: the Mac and Dell temp folders are removed even on failure.
+
+**A second try of the same commit.** A signature carries a time, so a rebuilt file always differs from the first try's. The release is a draft until its last step, and a draft is not public:
+
+- A stop before the upload leaves no release: the next run starts over.
+- A stop during the upload or before the publish leaves a draft (`isDraft`) of this commit: the next run deletes its files, uploads this run's, and publishes it.
+- A stop after the publish leaves a public release. The next run refuses when its files differ (`resumeProblems`, tools/release-resume.mjs) and changes nothing public. The release is complete; if it must be remade, Adrian deletes it on GitHub and the run goes again.
+- A draft of another commit is refused, and so is a tag on origin that names another commit.
 
 ### What it needs
 
