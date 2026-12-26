@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows", "macos"], "part": "small"}
+{"systems": ["linux", "windows"], "part": "one", "test": ["TestJourneyB2DAPassedCheckIsNotKeptForAnotherCommand", "TestJourneyB2DAFailedCheckRowKeepsItsStatusAndLog"], "package": "./e2e"}
