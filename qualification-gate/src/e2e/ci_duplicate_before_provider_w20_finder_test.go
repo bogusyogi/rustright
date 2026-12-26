@@ -12,10 +12,11 @@ func TestHostedDuplicateRefusesBeforeAnyProviderRequest(t *testing.T) {
 	for _, route := range []string{"remote", "ci"} {
 		t.Run(route, func(t *testing.T) {
 			j := newJourney(t)
+			// Share the real fixture's repository and Gate home, not its
+			// mutex, process counters, environment map or provider executable.
+			duplicate := &envBox{t: j.t, tmp: filepath.Join(j.tmp, "duplicate-provider"), home: j.home, cargoHome: j.cargoHome,
+				repo: j.repo, ledger: j.ledger, bin: j.bin, env: maps.Clone(j.env)}
 			firstGH, firstCalls := j.installMockGH()
-			duplicate := *j.envBox
-			duplicate.tmp = filepath.Join(j.tmp, "duplicate-provider")
-			duplicate.env = maps.Clone(j.env)
 			secondGH, secondCalls := duplicate.installMockGH()
 			j.git("remote", "add", "origin", "https://github.com/example/app.git")
 			j.write("fixture.txt", "source\n")
@@ -50,7 +51,7 @@ func TestHostedDuplicateRefusesBeforeAnyProviderRequest(t *testing.T) {
 				return strings.Contains(readOr(firstCalls), "/actions/runs/27100000001")
 			})
 
-			code, reply := gateJSON(t, &duplicate, args...)
+			code, reply := gateJSON(t, duplicate, args...)
 			calls := readOr(secondCalls)
 			why, _ := reply["error"].(string)
 			if code != 2 || !strings.Contains(why, "same-build") || calls != "" {
@@ -61,7 +62,7 @@ func TestHostedDuplicateRefusesBeforeAnyProviderRequest(t *testing.T) {
 			going.passes("the original request")
 			flag := filepath.Join(secondGH, "gh-private")
 			give(flag, "private")
-			code, reply = gateJSON(t, &duplicate, args...)
+			code, reply = gateJSON(t, duplicate, args...)
 			why, _ = reply["error"].(string)
 			if code != 2 || !strings.Contains(why, "private repository") || !strings.Contains(readOr(secondCalls), "--jq .private") {
 				t.Fatalf("after the original ended, provider refusal should be reachable: %d %v", code, reply)
@@ -69,7 +70,7 @@ func TestHostedDuplicateRefusesBeforeAnyProviderRequest(t *testing.T) {
 			if err := os.Remove(flag); err != nil {
 				t.Fatal(err)
 			}
-			code, reply = gateJSON(t, &duplicate, args...)
+			code, reply = gateJSON(t, duplicate, args...)
 			if after := readOr(secondCalls); code != 0 || at(reply, "ci", "commit") != sha || strings.Count(after, "/dispatches") != 1 {
 				t.Fatalf("the same scope should become admissible when the original ends: %d %v\n%s", code, reply, after)
 			}
