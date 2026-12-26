@@ -123,9 +123,9 @@ func gitLine(repo string, args ...string) (string, error) {
 }
 
 // toplevel also asks where the repository keeps its git files: every run wants to know, and one process answers all three.
-func toplevel(path string) (string, error) {
-	out, err := gitLine(path, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
-	said := splitLines(out)
+func toplevel(path string, deadline float64) (string, error) {
+	out, err := gitRunUntil(path, nil, "", deadline, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
+	said := splitLines(strings.TrimSpace(out))
 	if err != nil || len(said) != 3 {
 		return "", either(err != nil, err, fmt.Errorf("git answered %q for its folders", out))
 	}

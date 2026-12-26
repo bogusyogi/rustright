@@ -370,8 +370,10 @@ func printDependency(lane string, reply M) {
 func execDependency(repoPath, rev, lane string, want []string, offline bool, timeoutS int) (M, int) {
 	deadline := now() + float64(timeoutS)
 	ensureHome()
-	repo, err := toplevel(repoPath)
-	if err != nil {
+	repo, err := toplevel(repoPath, deadline)
+	if now() >= deadline {
+		return M{"status": "timeout", "error": "request deadline reached while resolving the checkout", "workspaces": []M{}}, exitTimeout
+	} else if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
 	sha, err := filesAsked(repo, either(lane == "fetch", rev, ""), deadline)

@@ -44,7 +44,7 @@ func TestExpiredSetupDoesNotEraseEarlierValidEvidence(t *testing.T) {
 		}
 		return 0
 	})
-	if ok || len(report) != 2 || report[0]["status"] != "pass" || report[1]["reason"] != "over-deadline" {
+	if ok || len(report) != 2 || report[0]["status"] != "pass" || report[1]["status"] != "not-run" || report[1]["reason"] != "over-deadline" || report[1]["timed_out"] == true {
 		t.Fatalf("expected first setup to pass and second to stop before execution: ok=%v report=%v", ok, report)
 	}
 	after, err := os.ReadFile(mark)

@@ -139,16 +139,16 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			report = append(report, M{"name": name, "cmd": step.Cmd, "status": "cached"})
 			continue
 		}
-		limit := capS()
-		if limit < 1 { // the cap is read before each step, so setup ends at the request's deadline (G16, RR-04)
-			return append(report, M{"name": name, "cmd": step.Cmd, "status": "fail", "reason": "over-deadline",
-				"tail": "the request's time (G16) ran out before this setup step started"}), false
+		before := untracked(cwd, step.Outputs)
+		keep := keptTimes(cwd, step.Outputs)
+		limit, stop := capS(), endOnStop && stopping.Load() // charge read-only inventory and timestamp work before changing the prior receipt
+		if stop || limit < 1 {
+			return append(report, M{"name": name, "cmd": step.Cmd, "status": "not-run", "reason": either(stop, "cancelled", "over-deadline"),
+				"tail": either(stop, "the gate was told to stop before this setup step started", "the request's time (G16) ran out before this setup step started")}), false
 		}
 		remove(mark)
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
-		before := untracked(cwd, step.Outputs)
-		keep := keptTimes(cwd, step.Outputs)
 		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit)
 		keep()
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}

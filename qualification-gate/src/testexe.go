@@ -393,12 +393,12 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		exeEnv := env.overlay(true, c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
 		exeEnv = withPath(withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir), "PATH", noCargoDir())
-		left := timeoutS - time.Since(started).Seconds()
-		from := int64(len("$ " + strings.Join(args, " ") + "\n")) // what this program says begins after that line
+		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(args, " ")
+		from := int64(len(display) + len("$ \n")) // what this program says begins after that line
 		if info, err := os.Stat(logPath); err == nil {
 			from += info.Size()
 		}
-		c2, _, out := runLogged(strings.Join(args, " "), false, dir, exeEnv, logPath, left, args...)
+		c2, _, out := runLogged(display, false, dir, exeEnv, logPath, left, args...)
 		switch {
 		case stepCancelled(c2):
 			return c2, time.Since(started).Seconds(), false, true

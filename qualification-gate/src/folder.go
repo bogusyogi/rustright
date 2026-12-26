@@ -306,7 +306,7 @@ func runsIn(path string) (runs, waiting []M) {
 	for !isDir(at) && filepath.Dir(at) != at { // a file, or one about to be made
 		at = filepath.Dir(at)
 	}
-	root, err := toplevel(at)
+	root, err := toplevel(at, 0)
 	if err != nil {
 		return runs, waiting
 	}

@@ -355,7 +355,7 @@ func cmdDoctor(args []string) int {
 		}
 	}
 	if len(args) == 1 {
-		repo, err := toplevel(args[0])
+		repo, err := toplevel(args[0], 0)
 		if err != nil {
 			eprint("gate doctor: " + err.Error())
 			return exitUsage
@@ -379,7 +379,7 @@ func cmdStored(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	repo, err := toplevel(pathArg(a.pos))
+	repo, err := toplevel(pathArg(a.pos), 0)
 	var sha string
 	if err == nil {
 		sha, err = filesAsked(repo, a.one("commit", ""), 0)
@@ -561,7 +561,7 @@ func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]stri
 
 func repoFromArgs(pos []string) (string, error) {
 	abs, _ := filepath.Abs(pathArg(pos))
-	return toplevel(abs)
+	return toplevel(abs, 0)
 }
 
 func requestedCommit(a *parsed) (repo, sha string, err error) {

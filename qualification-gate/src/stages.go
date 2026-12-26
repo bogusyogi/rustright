@@ -849,14 +849,12 @@ func (r *stageRun) keepEarlier(build, test M) {
 	if len(receipts) > 0 {
 		build["preflight_receipts"] = receipts
 	}
-	outcomes, pass := test["outcomes"].([]M), 0
+	outcomes, pass := test["outcomes"].([]M), test["counts"].(M)["pass"].(int) // testDoc just measured the selected rows
 	for _, row := range objs(wasTest["outcomes"]) {
 		if kept[str(row, "workspace")] {
 			outcomes = append(outcomes, row)
+			pass += either(str(row, "status") == "pass", 1, 0)
 		}
-	}
-	for _, row := range outcomes {
-		pass += either(str(row, "status") == "pass", 1, 0)
 	}
 	test["outcomes"], test["counts"] = outcomes, M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}
 	test["status"] = either(pass == len(outcomes), "pass", "fail")
