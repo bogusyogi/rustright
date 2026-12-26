@@ -42,8 +42,8 @@ func TestGateDoesNotDispatchStaleOrMissingUpstreamBranch(t *testing.T) {
 
 			code, result := gateJSON(t, j.envBox, "remote", "--json")
 			calls := readOr(log)
-			if !strings.Contains(calls, "repos/example/app/commits/"+requested) {
-				t.Fatalf("fixture never proved the selected commit exists in the public repository: %s", calls)
+			if !strings.Contains(calls, "repos/example/app/git/ref/heads/main") || state != "matches" && !strings.Contains(calls, "repos/example/app/commits/"+requested) {
+				t.Fatalf("fixture did not check the branch and distinguish commit existence on refusal: %s", calls)
 			}
 			if state == "matches" {
 				if code != 0 || at(result, "ci", "commit") != requested || strings.Count(calls, "/dispatches") != 1 {

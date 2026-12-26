@@ -205,12 +205,16 @@ func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, err
 
 // pnpmLockCopy writes the committed files that `pnpm fetch` reads: the lock, pnpm's settings and the patches.
 func pnpmLockCopy(repo, sha, at, to string, deadline float64) error {
-	names, err := fetchGit(repo, deadline, "ls-tree", "-r", "-z", "--name-only", "--full-tree", sha, "--", path.Join(at, "pnpm-lock.yaml"),
-		path.Join(at, "pnpm-workspace.yaml"), path.Join(at, "package.json"), path.Join(at, ".npmrc"), path.Join(at, "patches")+"/")
+	entries, err := fetchGit(repo, deadline, "ls-tree", "-r", "-z", "--full-tree", sha, "--", path.Join(at, "pnpm-lock.yaml"),
+		path.Join(at, "pnpm-workspace.yaml"), path.Join(at, "package.json"), path.Join(at, ".npmrc"), path.Join(at, "patches"))
 	if err != nil {
 		return err
 	}
-	for _, name := range strings.Split(strings.Trim(names, "\x00"), "\x00") {
+	for _, entry := range strings.Split(strings.TrimSuffix(entries, "\x00"), "\x00") {
+		meta, name, _ := strings.Cut(entry, "\t")
+		if mode, _, _ := strings.Cut(meta, " "); mode != "100644" && mode != "100755" {
+			return fmt.Errorf("pnpm fetch input is not a regular file in the selected commit: %s", name)
+		}
 		text, err := fetchGit(repo, deadline, "show", sha+":"+name)
 		if err != nil {
 			return err

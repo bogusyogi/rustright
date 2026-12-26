@@ -283,15 +283,15 @@ func main() {
 					fmt.Println(strings.TrimSpace(string(head)))
 					return
 				}
-				// By default the fake public repository has the last admitted commit at this ref.
-				// Parallel different-commit journeys configure their own independent, explicitly mapped refs.
-				calls, _ := os.ReadFile(logFile)
-				for _, call := range slices.Backward(strings.Split(string(calls), "\n")) {
-					if _, tail, found := strings.Cut(strings.ToLower(call), strings.ToLower(branch[0])+"/commits/"); found {
-						if sha, _, _ := strings.Cut(tail, " "); len(sha) == 40 {
-							fmt.Println(sha)
-							return
-						}
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-unpushed")); err == nil {
+					fmt.Fprintln(os.Stderr, "gh: HTTP 404")
+					os.Exit(1)
+				}
+				// By default this fixture's fake upstream follows its own local refs.
+				for _, ref := range []string{"refs/remotes/origin/" + branch[1], "HEAD"} {
+					if sha, err := exec.Command("git", "rev-parse", "--verify", ref).Output(); err == nil {
+						fmt.Print(string(sha))
+						return
 					}
 				}
 				fmt.Fprintln(os.Stderr, "mock gh: upstream branch was not configured")

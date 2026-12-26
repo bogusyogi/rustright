@@ -95,7 +95,7 @@ func TestCIStopFencesNewDispatchAndKeepsAnAcceptedRun(t *testing.T) {
 					handled <- fmt.Errorf("the mock never reached POST")
 				}()
 			}
-			code, got := run.dispatchAndWatch("remote", stopBoundarySlug)
+			code, got := run.dispatchAndWatch("remote", stopBoundarySlug, "main")
 			if accepted {
 				if err := <-handled; err != nil {
 					t.Fatal(err)

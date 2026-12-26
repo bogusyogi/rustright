@@ -7,7 +7,7 @@ import "testing"
 func TestLinkedTestsRejectDuplicateRequiredOutcomes(t *testing.T) {
 	const tree, build = "fixture-tree", "fixture-build"
 	row := func(workspace, name, status string) M {
-		return M{"workspace": workspace, "name": name, "status": status}
+		return M{"workspace": workspace, "name": name, "status": status, "key": name + "-inputs"}
 	}
 	first := row("app", "test:1", "pass")
 	second := row("app", "test:2", "pass")
@@ -25,7 +25,7 @@ func TestLinkedTestsRejectDuplicateRequiredOutcomes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			receipt := M{"tree": tree, "build_digest": build, "outcomes": tc.rows}
-			required := map[string]bool{"app\x00test:1": true, "app\x00test:2": true}
+			required := map[string]string{"app\x00test:1": "test:1-inputs", "app\x00test:2": "test:2-inputs"}
 			if got := linkedTestsStatus(receipt, tree, build, required); (got == "pass") != tc.pass {
 				t.Errorf("linkedTestsStatus = %q, wanted pass = %v", got, tc.pass)
 			}

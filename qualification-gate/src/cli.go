@@ -441,7 +441,7 @@ func cmdStored(args []string) int {
 	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
 		code = exitFailed // its build is its lints, and leaves no build.json
 	}
-	spaces, required, legacy := M{}, map[string]bool{}, "pass"
+	spaces, required, legacy := M{}, map[string]string{}, "pass"
 	verdict := map[string]string{} // an outputless test can still be attested by the exact, linked Stage 3 record
 	if str(build, "commit") == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
 		for _, row := range objs(tests["outcomes"]) {
@@ -467,7 +467,7 @@ func cmdStored(args []string) int {
 		for _, step := range steps {
 			if step.Class == "test" {
 				id := ws.ID + "\x00" + step.Name
-				required[id] = true
+				required[id] = step.Key
 				if len(step.Outputs) == 0 && step.Key != "" && verdict[id] == step.Key {
 					continue
 				}
@@ -534,21 +534,23 @@ func storedBuildStatus(doc M, tree, workspace string) string {
 }
 
 // OD-10: each required test must have exactly one outcome linked to this tree and build.
-func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]bool) string {
+func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]string) string {
 	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != buildDigest {
 		return "missing"
 	}
 	status, seen := "pass", map[string]bool{}
 	for _, row := range objs(doc["outcomes"]) {
 		key := str(row, "workspace") + "\x00" + str(row, "name")
-		if !required[key] {
+		want, needed := required[key]
+		if !needed {
 			continue
 		}
-		if seen[key] {
+		got := str(row, "status")
+		if seen[key] || got == "pass" && (want == "" || str(row, "key") != want) {
 			return "missing"
 		}
 		seen[key] = true
-		if got := str(row, "status"); got != "pass" && status == "pass" {
+		if got != "pass" && status == "pass" {
 			status = either(got == "fail" || got == "failed" || got == "pending" || got == "cancelled", got, "missing")
 		}
 	}

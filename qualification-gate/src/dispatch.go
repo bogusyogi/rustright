@@ -246,9 +246,11 @@ func remoteSource(repo, sha, ref string) (string, string) {
 	if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
 		return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
 	}
-	endpoint, field := either(ref == "", "/commits/"+sha, "/git/ref/heads/"+ref), either(ref == "", ".sha", ".object.sha")
-	if onGH, err := ghRun("api", "repos/"+slug+endpoint, "--jq", field); err != nil || onGH != sha {
-		return "", either(ref == "", "commit is not on GitHub yet: push it, then run --to ci again", "could not verify GitHub branch "+ref+" still heads "+sha+": check origin and fetch before trying again")
+	if head, err := ghRun("api", "repos/"+slug+"/git/ref/heads/"+ref, "--jq", ".object.sha"); err != nil || head != sha {
+		if commit, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || commit != sha {
+			return "", "commit is not on GitHub yet: push it, then run --to ci again"
+		}
+		return "", "could not verify GitHub branch " + ref + " still heads " + sha + ": check origin and fetch before trying again"
 	}
 	return slug, ""
 }

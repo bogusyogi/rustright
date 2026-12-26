@@ -60,10 +60,10 @@ func copyTree(src, dest string) error {
 				err = os.Symlink(link, target)
 			}
 			return err
-		case info.Mode().IsRegular():
-			return copyFile(path, target)
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("unsupported output %s (%s)", rel, info.Mode())
 		}
-		return nil
+		return copyFile(path, target)
 	})
 }
 

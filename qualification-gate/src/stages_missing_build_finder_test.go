@@ -11,7 +11,7 @@ func TestStoredTestsRequireBuildReceiptAndDigest(t *testing.T) {
 			const repo, tree = "fixture-repo", "fixture-tree"
 			result := M{
 				"schema": "rustright.test/1", "tree": tree, "commit": "fixture-commit",
-				"status": "pass", "outcomes": []M{{"workspace": "alpha", "name": "test:1", "status": "pass"}},
+				"status": "pass", "outcomes": []M{{"workspace": "alpha", "name": "test:1", "status": "pass", "key": "alpha-inputs"}},
 			}
 			if recorded {
 				result["build_digest"] = ""
@@ -19,7 +19,7 @@ func TestStoredTestsRequireBuildReceiptAndDigest(t *testing.T) {
 			if err := writeJSON(resultFile(repo, tree, "test"), result); err != nil {
 				t.Fatal(err)
 			}
-			required := map[string]bool{"alpha\x00test:1": true}
+			required := map[string]string{"alpha\x00test:1": "alpha-inputs"}
 			if got := testsStatus(repo, tree, required); got != "missing" {
 				t.Fatalf("without build receipt or digest got %q, want missing", got)
 			}
@@ -38,15 +38,15 @@ func TestStoredTestsAcceptLinkedBuildReceipt(t *testing.T) {
 	if err := writeJSON(resultFile(repo, tree, "test"), M{
 		"schema": "rustright.test/1", "tree": tree, "commit": "fixture-commit", "status": "pass",
 		"build_digest": resultDigest(repo, tree, "build"),
-		"outcomes":     []M{{"workspace": "alpha", "name": "test:1", "status": "pass"}},
+		"outcomes":     []M{{"workspace": "alpha", "name": "test:1", "status": "pass", "key": "alpha-inputs"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := testsStatus(repo, tree, map[string]bool{"alpha\x00test:1": true}); got != "pass" {
+	if got := testsStatus(repo, tree, map[string]string{"alpha\x00test:1": "alpha-inputs"}); got != "pass" {
 		t.Fatalf("valid linked receipt got %q, want pass", got)
 	}
 }
 
-func testsStatus(rkey, tree string, required map[string]bool) string {
+func testsStatus(rkey, tree string, required map[string]string) string {
 	return linkedTestsStatus(readJSON(resultFile(rkey, tree, "test")), tree, resultDigest(rkey, tree, "build"), required)
 }

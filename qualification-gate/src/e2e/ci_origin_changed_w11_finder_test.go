@@ -32,7 +32,7 @@ func TestGateRefusesDispatchWhenOriginChangesAfterAdmission(t *testing.T) {
 			}
 			going := j.start(j.repo, "remote", "--json")
 			until(t, "the local check is running after admission", func() bool { return readOr(hold+".pid") != "" })
-			if calls := readOr(callLog); !strings.Contains(calls, "repos/"+original+"/commits/"+sha) || strings.Contains(calls, "/dispatches") {
+			if calls := readOr(callLog); !strings.Contains(calls, "repos/"+original+"/git/ref/heads/main") || strings.Contains(calls, "/dispatches") {
 				t.Fatalf("hold did not occur between original admission and dispatch: %s", calls)
 			}
 			if replacement != "" {
