@@ -509,6 +509,10 @@ func TestMain(m *testing.M) {
 	if trace := os.Getenv("FINDER_SETUP_GIT_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[1] == "-C" {
 		if slices.Equal(os.Args[3:], []string{"ls-files", "-o", "--directory", "-z"}) {
 			appendLine(trace, "setup fallback inventory")
+			if fail := os.Getenv("FINDER_SETUP_GIT_FAIL_CALL"); fail != "" && strconv.Itoa(strings.Count(readText(trace), "setup fallback inventory")) == fail {
+				fmt.Fprintln(os.Stderr, "synthetic inventory read failure")
+				os.Exit(19)
+			}
 		}
 		cmd := exec.Command(os.Getenv("FINDER_SETUP_GIT_REAL"), os.Args[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

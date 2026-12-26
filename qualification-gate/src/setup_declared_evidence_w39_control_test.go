@@ -20,6 +20,9 @@ func checkSetupOutputProofKind(t *testing.T, explicit bool) {
 	trace := filepath.Join(t.TempDir(), "fallback-git-inventory")
 	t.Setenv("FINDER_SETUP_GIT_TRACE", trace)
 	t.Setenv("FINDER_SETUP_GIT_REAL", gitProgram())
+	if explicit {
+		t.Setenv("FINDER_SETUP_GIT_FAIL_CALL", "1") // declared output proof must not attempt fallback
+	}
 	saved := gitProgram
 	gitProgram = func() string { return exe }
 	t.Cleanup(func() { gitProgram = saved })

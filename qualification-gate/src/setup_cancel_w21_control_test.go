@@ -7,12 +7,14 @@ import (
 )
 
 type setupStopFixture struct {
-	run       func(func() float64) ([]M, bool)
-	mark      string
-	product   string
-	markBytes string
-	logPath   string
-	logBytes  string
+	run          func(func() float64) ([]M, bool)
+	mark         string
+	product      string
+	markBytes    string
+	productBytes []byte
+	productMode  os.FileMode
+	logPath      string
+	logBytes     string
 }
 
 func newSetupStopFixture(t *testing.T) setupStopFixture {
@@ -45,10 +47,18 @@ func newSetupStopFixture(t *testing.T) setupStopFixture {
 	if err := os.WriteFile(logPath, []byte(logBytes), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	productBytes, err := os.ReadFile(product)
+	if err != nil {
+		t.Fatal(err)
+	}
+	productInfo, err := os.Stat(product)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(product); err != nil { // force a same-key attempt while preserving its last recorded evidence
 		t.Fatal(err)
 	}
-	return setupStopFixture{run, mark, product, markBytes, logPath, logBytes}
+	return setupStopFixture{run, mark, product, markBytes, productBytes, productInfo.Mode().Perm(), logPath, logBytes}
 }
 
 func TestUncancelledSetupRestoresAStaleTargetNormally(t *testing.T) {
@@ -56,5 +66,21 @@ func TestUncancelledSetupRestoresAStaleTargetNormally(t *testing.T) {
 	rows, ok := f.run(func() float64 { return 30 })
 	if !ok || len(rows) != 1 || rows[0]["status"] != "pass" || readText(f.product) == "" || readText(f.mark) == "" || readText(f.logPath) == f.logBytes {
 		t.Fatalf("ordinary setup did not actually run and retain proof: %v, %v", ok, rows)
+	}
+}
+
+func TestStoppedSetupCanReadWarmProofWithoutStartingAnything(t *testing.T) {
+	f := newSetupStopFixture(t)
+	if err := os.WriteFile(f.product, f.productBytes, f.productMode); err != nil {
+		t.Fatal(err)
+	}
+	stopping.Store(true)
+	rows, ok := f.run(func() float64 {
+		t.Error("cached-only proof unexpectedly checked a command's launch budget")
+		return 0
+	})
+	if !ok || len(rows) != 1 || str(rows[0], "status") != "cached" ||
+		readText(f.mark) != f.markBytes || readText(f.logPath) != f.logBytes || readText(f.product) != string(f.productBytes) {
+		t.Fatalf("cached-only setup must report existing verified proof and leave bytes alone: %v (%v)", rows, ok)
 	}
 }

@@ -21,7 +21,8 @@ func TestJourneyCI(t *testing.T) {
 	note := func(name string) string { return stepCmd("step", j.ledger, name, "src.txt", "0") }
 	j.writeConfig(map[string]any{"checks": []map[string]any{check("ok", note("preflight"))},
 		"workspaces": []map[string]any{space("ws", map[string]any{"reads": []string{"src.txt", "flag.txt"}, "b": []string{note("b")}, "build": []string{note("build")},
-			"tests": []string{stepCmd("check", j.ledger, "test", "flag.txt")}})},
+			"tests":   []string{stepCmd("check", j.ledger, "test", "flag.txt")},
+			"package": []any{makes(note("package")+" && "+stepCmd("made", "archive", "packed"), "archive")}})},
 		"ci": map[string]any{"workflow": "ci.yml"}})
 	custom := strings.Replace(startableWorkflow, "inputs.request_id }}", "inputs.request_id || github.event_name }}", 1) + "  product-action:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo keep-this-product-step\n"
 	custom = strings.Replace(custom, "expected_sha:\n", "expected_sha:\n        type: string\n", 1)
@@ -226,6 +227,9 @@ func TestJourneyCI(t *testing.T) {
 		doc := j.ask(0, "ci", "--workspace", "ws")
 		if doc["status"] != "pass" || at(doc, "ci", "conclusion") != "success" || dispatches() != before+2 {
 			t.Errorf("gate ci: %v, %d dispatches", doc, dispatches()-before)
+		}
+		if strings.Contains(j.noted(), "package") {
+			t.Errorf("CI ran a declared package step outside its local build/test contract: %s", j.noted())
 		}
 		for _, name := range []string{"preflight", "build", "test", "ci-" + sha} {
 			if readResult(t, stageDir(t, j.envBox, sha), name)["commit"] != sha {
