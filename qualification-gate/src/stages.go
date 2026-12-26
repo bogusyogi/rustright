@@ -635,7 +635,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
-	if err != nil { // a result nobody can read back is no pass (L116)
+	if err != nil && strings.HasPrefix(err.Error(), "cancelled while it waited for ") {
+		status, code, machine = "cancelled", exitFailed, ""
+	} else if err != nil { // a result nobody can read back is no pass (L116)
 		eprint("the result of this build could not be written, so it is no pass: " + err.Error())
 		status, code = "fail", exitUsage
 	}
