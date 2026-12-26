@@ -106,7 +106,11 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", history}}, item.extra.Context.Fingerprints...)
 		}
 		if check.Standard {
-			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}, {"gate", ownDigest()}}}}
+			gate, err := ownDigest()
+			if err != nil { // P208 (26 December 2026): an unknown Gate is refused, never keyed on an empty digest
+				return nil, err
+			}
+			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}, {"gate", gate}}}}
 			if item.noCargo = named != nil && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
 				return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node"
 			}); item.noCargo {
@@ -479,10 +483,22 @@ func changedAt(name string) time.Time {
 	}
 }
 
-var ownDigest = sync.OnceValue(func() string {
-	exe, _ := os.Executable()
-	return fileDigest(exe)
+var ownDigest = sync.OnceValues(func() (string, error) {
+	exe, err := os.Executable()
+	return ownDigestOf(exe, err)
 })
+
+// ownDigestOf is the digest of the file at exe, or the reason it is unknown.
+func ownDigestOf(exe string, err error) (string, error) {
+	if err != nil {
+		return "", fmt.Errorf("the gate's own file is unknown: %w", err)
+	}
+	digest := fileDigest(exe)
+	if digest == "" {
+		return "", fmt.Errorf("the gate's own file %s could not be read", exe)
+	}
+	return digest, nil
+}
 
 func setOf(names []string) map[string]bool {
 	out := map[string]bool{}

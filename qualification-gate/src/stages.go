@@ -662,10 +662,14 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		status, machine = "cancelled", ""
 	}
 	var err error
+	// P245 (26 December 2026): a cancel while the results lock is waited for ends as cancelled, and writes nothing
+	cut := false
 	if status != "cancelled" { // read and written as one: two builds of the repository can end at once
 		var written func()
 		if written, err = r.lockRepo(p("builds", r.rkey, "results.lock"), "another build's results to be written"); err == nil {
 			defer written()
+		} else if stopping.Load() && strings.HasPrefix(err.Error(), "cancelled while it waited") {
+			err, cut, status = nil, true, "cancelled"
 		}
 	}
 	r.keepEarlier(build, test)
@@ -677,6 +681,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
+	if cut { // the code a refused wait gives (exitUsage, as lockRepo's refusals do)
+		code = exitUsage
+	}
 	if err != nil { // a result nobody can read back is no pass (L116)
 		eprint("the result of this build could not be written, so it is no pass: " + err.Error())
 		status, code = "fail", exitUsage
