@@ -82,10 +82,73 @@ func (c cargoTest) singlePackageNamed(cwd string) bool {
 	return true
 }
 
-func doctestOnlyLibrary(cwd string) bool {
-	doc, err := discover.ParseTOML(readText(filepath.Join(cwd, "Cargo.toml")))
-	lib, _ := doc["lib"].(map[string]any)
-	return err == nil && lib["test"] == false && lib["doctest"] != false
+// cargo test --no-run can emit no artifact for an entire doctest-only member.
+// Ask Cargo which members a default workspace invocation actually selects.
+func defaultWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64) ([]string, bool, error) {
+	manifest := filepath.Join(cwd, "Cargo.toml")
+	args := []string{"cargo", "metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"}
+	for i := 0; i < len(c.sel); i++ {
+		switch c.sel[i] {
+		case "--package", "--workspace", "--all", "--exclude":
+			return nil, false, nil
+		case "--config", "--manifest-path":
+			if c.sel[i] == "--manifest-path" {
+				manifest = c.sel[i+1]
+				if !filepath.IsAbs(manifest) {
+					manifest = filepath.Join(cwd, manifest)
+				}
+			}
+			args = append(args, c.sel[i], c.sel[i+1])
+			i++
+		}
+	}
+	doc, err := discover.ParseTOML(readText(manifest))
+	if err != nil {
+		return nil, false, err
+	}
+	if doc["workspace"] == nil {
+		lib, _ := doc["lib"].(map[string]any)
+		if lib["test"] == false && lib["doctest"] != false {
+			return []string{""}, true, nil
+		}
+		return nil, false, nil
+	}
+	cmd := shellCommand(strings.Join(args, " "))
+	cmd.Dir, cmd.Env = cwd, env.overlay(true, c.vars...).list()
+	code, out, ok := capture(cmd, time.Duration(left()*float64(time.Second)))
+	var meta struct {
+		Defaults []string `json:"workspace_default_members"`
+		Packages []struct {
+			ID, Name string
+			Targets  []struct{ Doctest bool }
+		}
+	}
+	if !ok || code != 0 || json.Unmarshal([]byte(out), &meta) != nil || len(meta.Defaults) == 0 {
+		return nil, false, fmt.Errorf("could not establish default workspace doctests")
+	}
+	var names []string
+	for _, id := range meta.Defaults {
+		found := false
+		for _, pkg := range meta.Packages {
+			if pkg.ID != id {
+				continue
+			}
+			found = true
+			for _, target := range pkg.Targets {
+				if target.Doctest {
+					if pkg.Name == "" || strings.Trim(pkg.Name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+						return nil, false, fmt.Errorf("unsupported default workspace package")
+					}
+					names = append(names, pkg.Name)
+					break
+				}
+			}
+		}
+		if !found {
+			return nil, false, fmt.Errorf("unresolved default workspace member")
+		}
+	}
+	return names, true, nil
 }
 
 func readNativeLaunch(path string) (nativeLaunch, error) {

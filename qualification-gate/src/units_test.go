@@ -259,25 +259,27 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		cfg.Checks = append(cfg.Checks, Check{ID: "each" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, Files: []string{"*.txt"}, TimeoutS: 60})
 	}
 	sha := r.commit()
-	if runtime.GOOS == "windows" {
-		t.Skip("counted through a shell script that stands in for git")
-	}
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	script := fmt.Sprintf("#!/bin/sh\necho >> '%s'\nexec '%s' \"$@\"\n", calls, real)
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("FINDER_SETUP_GIT_TRACE", calls)
+	t.Setenv("FINDER_SETUP_GIT_REAL", real)
+	t.Setenv("FINDER_SETUP_GIT_COUNT_ALL", "1")
+	saved := gitProgram
+	gitProgram = func() string { return self }
+	t.Cleanup(func() { gitProgram = saved })
 	planned, err := planChecks(r.dir, sha, cfg, nil, false)
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}
 	log, _ := os.ReadFile(calls)
-	if used := strings.Count(string(log), "\n"); used > 25 {
+	if used := strings.Count(string(log), "planning Git invocation"); used < 1 || used > 25 {
 		t.Fatalf("planning 400 checks started %d git processes; it should be one for the whole checks and one per distinct folder listed", used)
 	}
 }
@@ -526,6 +528,9 @@ func TestMain(m *testing.M) {
 		}
 	}
 	if trace := os.Getenv("FINDER_SETUP_GIT_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[1] == "-C" {
+		if os.Getenv("FINDER_SETUP_GIT_COUNT_ALL") != "" {
+			appendLine(trace, "planning Git invocation")
+		}
 		if slices.Equal(os.Args[3:], []string{"ls-files", "-o", "--directory", "-z"}) {
 			appendLine(trace, "setup fallback inventory")
 			if fail := os.Getenv("FINDER_SETUP_GIT_FAIL_CALL"); fail != "" && strconv.Itoa(strings.Count(readText(trace), "setup fallback inventory")) == fail {

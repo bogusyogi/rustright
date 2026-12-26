@@ -119,3 +119,23 @@ func TestCargoFetchPinStopsAtNearestSelection(t *testing.T) {
 		t.Fatalf("ancestor Cargo config ignored: %q", rel)
 	}
 }
+
+func TestCompilerProofUsesInlineSearchPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("RUSTC", "fixture-compiler")
+	cmd := "PATH=selected cargo test --no-run --lib"
+	if exeSuffix != "" {
+		cmd = "set PATH=selected&& cargo test --no-run --lib"
+	}
+	key := func() string { return workspaceKeyedCmd(cmd, false, []string{"RUSTC"}, root) }
+	bin := filepath.Join("selected", "fixture-compiler"+exeSuffix)
+	nativeFixtureFile(t, root, bin, "first")
+	if err := os.Chmod(filepath.Join(root, bin), 0755); err != nil {
+		t.Fatal(err)
+	}
+	first := key()
+	nativeFixtureFile(t, root, bin, "other")
+	if key() == first {
+		t.Fatal("inline compiler replacement reused old proof")
+	}
+}

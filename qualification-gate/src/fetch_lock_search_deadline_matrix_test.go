@@ -3,25 +3,20 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestFetchBudgetStopsNodeAncestorLockProbes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a directly executable POSIX fake Git; Windows gitRun does not route .cmd shims")
-	}
 	dir := t.TempDir()
 	trace := filepath.Join(dir, "trace")
 	t.Setenv("FINDER_GIT_TRACE", trace)
-	fake := writeFakeTool(t, dir, "git", `printf '%s\n' "$5" >> "$FINDER_GIT_TRACE"
-case "$5" in
-  HEAD:child/leaf/pnpm-lock.yaml) sleep 2 ;;
-esac
-exit 1
-`, "")
+	fake, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	saved := gitProgram
 	gitProgram = func() string { return fake }
 	t.Cleanup(func() { gitProgram = saved })

@@ -820,8 +820,27 @@ func tellPulse(flag string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, helper, "chat", "send", "watchdog", "--stdin")
+	quiet(cmd)
 	cmd.Stdin = strings.NewReader(flag)
 	_ = cmd.Run()
+}
+
+// Receipt comparisons must not install an unrequested workspace's toolchain.
+func (r *stageRun) receiptContext(ws *Workspace) string {
+	cfg := r.cfg
+	if cfg == nil {
+		return ""
+	}
+	if !cfg.probeOnly {
+		cfg = &Config{probeOnly: true, repo: cfg.repo, sha: cfg.sha, deadline: cfg.deadline, Workspaces: cfg.Workspaces, Env: cfg.Env, Fingerprints: cfg.Fingerprints}
+	}
+	ctx := cfg.workspaceContext(ws)
+	cfg.ctxMu.Lock()
+	defer cfg.ctxMu.Unlock()
+	if cfg.ctxFor[contextKey(cleanOrDot(ws.Dir), ws.Kind, true)].err != nil {
+		return ""
+	}
+	return digestOf(ctx)
 }
 
 // keepEarlier carries unnamed workspaces only from a linked pair, read under results.lock.
@@ -838,11 +857,12 @@ func (r *stageRun) keepEarlier(build, test M) {
 	kept, receipts := map[string]bool{}, M{}
 	for id, space := range earlier {
 		was, _ := space.(M)
-		if ws := r.cfg.workspace(id); ws == nil || mine[id] != nil || was == nil || roster[id] != [2]int{len(ws.Tests), len(ws.Tests)} {
+		ws := r.cfg.workspace(id)
+		if ws == nil || mine[id] != nil || was == nil || roster[id] != [2]int{len(ws.Tests), len(ws.Tests)} {
 			continue
 		}
 		digest, _, valid := verifiedPreflight(wasBuild, id, r.tree)
-		if !valid {
+		if !valid || str(was, "context_digest") == "" || str(was, "context_digest") != r.receiptContext(ws) {
 			continue
 		}
 		_, receipt := admittedPreflight(wasBuild, id)
@@ -886,7 +906,8 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 			steps = append(steps, row)
 		}
 		ok = ok && str(result, "status") == "pass"
-		space := M{"kind": either(ws.Kind == "", "cargo", ws.Kind), "status": either(ok, "pass", "fail"), "steps": steps}
+		space := M{"kind": either(ws.Kind == "", "cargo", ws.Kind), "status": either(ok, "pass", "fail"), "steps": steps,
+			"context_digest": r.receiptContext(ws)}
 		if reason := str(result, "reason"); reason != "" {
 			space["reason"] = reason
 		}

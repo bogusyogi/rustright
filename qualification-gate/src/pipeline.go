@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -241,15 +240,45 @@ func workspaceKeyedCmd(cmd string, onePass bool, env []string, cwd string) strin
 	if !explicit {
 		return key
 	}
-	selected := stepEnv(env).overlay(true, c.vars...)["RUSTC"]
-	if selected != "" && !filepath.IsAbs(selected) {
-		if strings.ContainsAny(selected, "/\\") {
-			selected = filepath.Join(cwd, selected)
-		} else if bin, err := exec.LookPath(selected); err == nil {
-			selected = bin
+	effective := stepEnv(env).overlay(true, c.vars...)
+	selected := selectedCompiler(effective, cwd)
+	return key + "\x00retained-selected-rustc:" + fileDigest(selected)
+}
+
+// Resolve the compiler in the command's environment, including inline PATH.
+func selectedCompiler(env Env, cwd string) string {
+	name := env["RUSTC"]
+	if name == "" {
+		return ""
+	}
+	dirs := filepath.SplitList(env["PATH"])
+	if strings.ContainsAny(name, "/\\") || filepath.IsAbs(name) {
+		dirs = []string{cwd}
+	}
+	extensions := []string{""}
+	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+		extensions = filepath.SplitList(env["PATHEXT"])
+		if len(extensions) == 0 {
+			extensions = []string{".com", ".exe", ".bat", ".cmd"}
+		}
+		extensions = append(extensions, "")
+	}
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(cwd, dir)
+		}
+		bin := name
+		if !filepath.IsAbs(bin) {
+			bin = filepath.Join(dir, bin)
+		}
+		for _, ext := range extensions {
+			path := bin + ext
+			if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode()&0111 != 0 || strings.ContainsAny(name, "/\\")) {
+				return path
+			}
 		}
 	}
-	return key + "\x00retained-selected-rustc:" + fileDigest(selected)
+	return ""
 }
 
 // keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass

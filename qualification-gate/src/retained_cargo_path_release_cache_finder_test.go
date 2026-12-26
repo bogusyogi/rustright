@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -8,7 +9,8 @@ import (
 func TestReleasedCargoVerdictCannotStandInForNativePathEvidence(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	alias := strings.ToLower(libraryVariable)
-	t.Setenv(alias, "declared")
+	// On Windows this alias is PATH. Keep Git & the real toolchain reachable.
+	t.Setenv(alias, "declared"+string(os.PathListSeparator)+os.Getenv(alias))
 	repo := newRepo(t)
 	repo.write("fixture", "retained tests")
 	sha := repo.commit()

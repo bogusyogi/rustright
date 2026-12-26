@@ -244,6 +244,7 @@ func pnpmLocalIncludes(text string) ([]string, error) {
 	seen := map[string]bool{}
 	inInclude, found, indent, listIndent, pendingList, listItems := false, false, 0, 0, false, 0
 	invalid := func() ([]string, error) { return nil, fmt.Errorf("unsupported pnpm include mapping") }
+	baseDepth := -1
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimSpace(line)
@@ -254,13 +255,27 @@ func pnpmLocalIncludes(text string) ([]string, error) {
 			return invalid()
 		}
 		depth := len(line) - len(strings.TrimLeft(line, " "))
+		if baseDepth < 0 {
+			baseDepth = depth
+		}
+		depth -= baseDepth
+		if depth < 0 {
+			return invalid()
+		}
 		if depth == 0 {
 			if pendingList && listItems == 0 {
 				return invalid()
 			}
 			inInclude, pendingList = false, false
 			key, value, ok := strings.Cut(trimmed, ":")
-			if !ok || value != "" && value[0] != ' ' {
+			if !ok {
+				// A plain scalar carries no include mapping. Reject explicit YAML keys.
+				if strings.HasPrefix(trimmed, "?") || strings.HasPrefix(trimmed, "{") || trimmed == "..." {
+					return invalid()
+				}
+				continue
+			}
+			if value != "" && value[0] != ' ' {
 				return invalid()
 			}
 			key, ok = scalar(key)

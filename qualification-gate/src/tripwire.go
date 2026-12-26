@@ -65,6 +65,7 @@ func tripwireMain(args []string) int {
 		prog, rest = realTool(either(slices.Contains(line, "-"), "rustc", "rustdoc")), args
 	}
 	cmd := exec.Command(prog, rest...)
+	quiet(cmd)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() >= 0 {

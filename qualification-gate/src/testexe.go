@@ -265,7 +265,16 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	for sc.Scan() {
 		line := sc.Bytes()
 		var m cargoMessage
-		if len(line) == 0 || line[0] != '{' || json.Unmarshal(line, &m) != nil || m.Reason == "" {
+		if len(line) == 0 || line[0] != '{' {
+			out.WriteString(string(line) + "\n")
+			continue
+		}
+		// A malformed record could hide a selected artifact before build-finished.
+		if err := json.Unmarshal(line, &m); err != nil {
+			_ = f.Close()
+			return nil, false, fmt.Errorf("malformed Cargo message in build-finished transcript")
+		}
+		if m.Reason == "" {
 			out.WriteString(string(line) + "\n")
 			continue
 		}
@@ -288,7 +297,7 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 			exes = append(exes, testExe{Name: m.Target.Name, Kind: kind, Test: m.Target.Test, Exe: m.Executable, Dir: filepath.ToSlash(dir), Pkg: name, Version: version})
 		}
 	}
-	f.Close()
+	_ = f.Close()
 	if err := sc.Err(); err != nil || terminal != 1 {
 		return nil, false, either(err != nil, err, fmt.Errorf("expected one successful Cargo build-finished message"))
 	}
@@ -355,11 +364,18 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	enabled, excludedDocs := doctestSelection(logPath, cwd, c)
 	exes, lib, err := readNoRunLog(logPath, cwd)
 	lib = lib || enabled
-	if !lib && len(c.kinds) == 0 && len(exes) == 0 && !slices.Contains(c.sel, "--package") {
-		lib = doctestOnlyLibrary(cwd)
-	}
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
+	}
+	var selectedDocs []string
+	if len(c.kinds) == 0 {
+		names, known, err := defaultWorkspaceDocs(c, cwd, env, left)
+		if err != nil {
+			return err.Error()
+		}
+		if known {
+			lib, selectedDocs = len(names) > 0, names
+		}
 	}
 	set := testSet{Exes: exes, Lib: lib, Hashes: make(map[string]string, len(exes))}
 	for _, e := range exes {
@@ -416,6 +432,11 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		}
 	}
 	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), flags...), " ") + either(c.offline, " --offline", "")
+	for _, name := range selectedDocs {
+		if name != "" {
+			doc += " -p " + name
+		}
+	}
 	for _, name := range excludedDocs {
 		if name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
 			return "invalid package for doctest selection"

@@ -119,8 +119,9 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	if timeoutS <= 0 {
 		return 124, 0, true
 	}
-	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
+	deadline := started.Add(time.Duration(timeoutS * float64(time.Second)))
+	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	since := func() float64 { return time.Since(started).Seconds() }
 	out, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -145,11 +146,16 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	tree := ownTree(c)
 	defer tree.close()
 	tests := env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" // Go's tests may start builds, and a compile is never lowered. The others: they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
+	if endOnStop && stopping.Load() {
+		return stepCancelExit, since(), false
+	}
+	if !time.Now().Before(deadline) {
+		return 124, since(), true
+	}
 	if err := tree.start(c); err != nil {
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		return 127, since(), false
 	}
-	deadline := time.Now().Add(time.Duration(timeoutS * float64(time.Second)))
 	if tests {
 		giveWay(c)
 	}
@@ -217,16 +223,20 @@ func detachedDone(c *exec.Cmd, err error) (<-chan struct{}, error) {
 
 // Bound a short tool query. The last result indicates whether it ran to completion.
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
+	deadline := time.Now().Add(timeout)
 	var out strings.Builder
 	c.Stdout, c.WaitDelay = &out, 3*time.Second // a child outside the group may hold the pipe open
 	tree := ownTree(c)
 	defer tree.close()
+	if endOnStop && stopping.Load() || !time.Now().Before(deadline) {
+		return 0, "", false
+	}
 	if err := tree.start(c); err != nil {
 		return 0, "", false
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
-	timer, poll := time.NewTimer(timeout), time.NewTicker(100*time.Millisecond)
+	timer, poll := time.NewTimer(time.Until(deadline)), time.NewTicker(100*time.Millisecond)
 	defer timer.Stop()
 	defer poll.Stop()
 	var waitErr error
@@ -251,6 +261,9 @@ wait:
 		case <-done:
 		case <-time.After(30 * time.Second):
 		}
+		return 0, "", false
+	}
+	if !time.Now().Before(deadline) {
 		return 0, "", false
 	}
 	// An exit status is a completed command. A pipe wait failure leaves output incomplete.

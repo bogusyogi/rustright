@@ -13,6 +13,9 @@ func TestPnpmLocalIncludesSyntax(t *testing.T) {
 	}{
 		{"spaced key and nested names", "packages: []\ninclude :\n  ./config/a.yaml:\n    - minimumReleaseAge\n    - trustPolicy\n  ./config/b.yaml: [other]\n", []string{"config/a.yaml", "config/b.yaml"}, false},
 		{"quoted keys", "'include':\n  \"./config/a.yaml\": [minimumReleaseAge]\n", []string{"config/a.yaml"}, false},
+		{"indented mapping", "  packages: []\n  include :\n    ./config/a.yaml: [name]\n", []string{"config/a.yaml"}, false},
+		{"regular scalar", "regular selected input\n", nil, false},
+		{"explicit mapping", "? include\n: {a.yaml: [name]}\n", nil, true},
 		{"no includes", "packages: []\ncatalogs:\n  example: value\n", nil, false},
 		{"uneven keys", "include:\n  a.yaml: [one]\n b.yaml: [two]\n", nil, true},
 		{"uneven names", "include:\n  a.yaml:\n    - one\n     - two\n", nil, true},
