@@ -302,7 +302,7 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	entries, err := commitEntries(repo, sha)
 	if err != nil {
 		return nil, err
-	} else if _, err := indexedFiles(entries, paths); err != nil {
+	} else if _, err := indexedFiles(entries, paths, false); err != nil {
 		return nil, err
 	}
 	result := make([][2]string, len(paths))
@@ -341,10 +341,10 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return indexedFiles(entries, paths)
+	return indexedFiles(entries, paths, true)
 }
 
-func indexedFiles(entries map[string][3]string, paths []string) ([][2]string, error) {
+func indexedFiles(entries map[string][3]string, paths []string, collect bool) ([][2]string, error) {
 	var names []string
 	for _, path := range paths {
 		names = append(names, cleanOrDot(path))
@@ -354,7 +354,7 @@ func indexedFiles(entries map[string][3]string, paths []string) ([][2]string, er
 	}
 	var out [][2]string
 	for path, entry := range entries {
-		if !under(path) {
+		if !collect && entry[0] != "commit" || !under(path) {
 			continue
 		} else if entry[0] == "commit" {
 			return nil, fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", path)
