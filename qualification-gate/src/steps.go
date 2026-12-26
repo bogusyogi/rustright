@@ -222,19 +222,27 @@ func cargoProblem(cmd, class string) string {
 }
 
 // goMisuse is a Go command that clears the machine's Go caches, sets Go's environment or runs a -toolexec program (P127).
-var goMisuse = regexp.MustCompile(`(?:^|[\s;&|(])go\s+(?:clean\b|env\s+-[wu]\b|[^;&|]*\s-toolexec\b)`)
+var goMisuse = regexp.MustCompile(`(?:^|[\s;&|(])go\s+(?:clean\b|env\s+-[wu]\b|[^;&|]*\s--?(?:toolexec|exec|overlay|mod=mod)\b)`) // one dash or two (six, 26 December 2026)
 
-// goEnvMisuse sets GOFLAGS to a flag that changes what is compiled or runs a program, or names a Go toolchain of its own, before go
-// (attack 22, 26 December 2026). GOOS, GOARCH and CGO_ENABLED are not read here.
-var goEnvMisuse = regexp.MustCompile(`(?i)\bGOFLAGS\s*=(?:"[^"]*?|'[^']*?|[^\s"']*?)-(?:toolexec|exec|overlay|mod=mod|ldflags)\b|\bGOTOOLCHAIN\s*=`)
+// goEnvMisuse sets GOFLAGS to a flag that changes what is compiled or runs a program, before go (attack 22, 26 December 2026).
+// GOOS, GOARCH and CGO_ENABLED are not read here.
+var goEnvMisuse = regexp.MustCompile(`(?i)\bGOFLAGS\s*=(?:"[^"]*?|'[^']*?|[^\s"']*?)-(?:toolexec|exec|overlay|mod=mod|ldflags)\b`)
+
+// goToolchain is the GOTOOLCHAIN a command sets; Gate sets local itself (config.go), and any other names a toolchain of its own.
+var goToolchain = regexp.MustCompile(`(?i)\bGOTOOLCHAIN\s*=\s*([^\s;&|"']*)`)
 
 // goProblem is why a step's Go command is not allowed, or "" (P127).
 func goProblem(cmd string) string {
 	if goMisuse.MatchString(shellRead(cmd)) {
-		return "clears the machine's Go caches, sets Go's environment or runs a -toolexec program: none of these is a step's"
+		return "clears the machine's Go caches, sets Go's environment or runs a -toolexec, -exec, -overlay or -mod=mod program: none of these is a step's"
 	}
 	if goEnvMisuse.MatchString(cmd) {
-		return "sets GOFLAGS to a -toolexec, -exec, -overlay, -mod=mod or -ldflags, or names a GOTOOLCHAIN: those change what is compiled or which Go builds it, and none is a step's"
+		return "sets GOFLAGS to a -toolexec, -exec, -overlay, -mod=mod or -ldflags: those change what is compiled or which program runs, and none is a step's"
+	}
+	for _, m := range goToolchain.FindAllStringSubmatch(cmd, -1) {
+		if !strings.EqualFold(m[1], "local") {
+			return "names a GOTOOLCHAIN other than local: the Go toolchain is the repository's pin, and the gate sets local"
+		}
 	}
 	return ""
 }

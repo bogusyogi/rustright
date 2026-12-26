@@ -307,7 +307,7 @@ func timeout(n, def int, where string, problems *[]string) int {
 var publishing = regexp.MustCompile(strings.Join([]string{
 	`\bgh\b(?:\s+-{1,2}[a-z][\w-]*(?:=\S+|\s+[^\s-]\S*)?)*\s+release\s+(?:create|upload|edit)(?:\s|$)`,
 	`\b(?:npm|pnpm|yarn|cargo|right-release)\s+(?:\S+\s+)*?publish(?:\s|$)`,
-	`\bcargo\s+(?:\+\S+\s+)?release(?:\s|$)`, // cargo-release publishes by its own default (attack 22)
+	`\bcargo\s+(?:\+\S+\s+)?release\b(?:[^;&|]*\s)?(?:--execute|-x)(?:\s|$)`, // cargo-release publishes only with --execute or -x; without either it is a dry run (six, 26 December 2026)
 	`\bright-release\s+(?:\S+\s+)*?sign-\S*(?:\s|$)`,
 	`\bcodesign\b|\brcodesign\b|\bnotarytool\b`,
 	`\bsigntool(?:\.exe)?\b`,
