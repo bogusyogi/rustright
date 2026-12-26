@@ -127,6 +127,10 @@ func (r *stageRun) runPreflight() error {
 	defer tellFlags(5*time.Second, func() M {
 		return M{"repo": r.repo, "commit": r.sha, "preflight_seconds": now() - started}
 	}, tellAdrian)()
+	// A preflight's time is a row too, so that doctor lists its flag (OD-30, 26 December 2026); it has no status, so no forecast takes it.
+	defer func() {
+		writeBuildRowA(M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "preflight_seconds": round3(now() - started)})
+	}()
 	if err := r.cfg.checkContext(false, "check", nil); err != nil {
 		return refusal{"could not fingerprint the machine: " + err.Error()}
 	}
@@ -494,8 +498,13 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if say && of > 0 {
 		eprint(fmt.Sprintf("expect about %.0f s of work: the middle of the last %d passing builds of these workspaces on this machine", expect, of))
 	}
+	// A build that began writes its row whatever ends it, with the outcome that ended it (OD-23, OD-30, 26 December 2026).
+	endAsA := func(status string) {
+		writeBuildRowA(buildRowA(r.repo, r.sha, status, "", asked, expect, results, now()-began, deadline-began-stepTimeoutS))
+	}
 	lints, ok := r.lint(deadline, say)
 	if !ok && r.tries < 3 && folderProblem(r.repo, r.sha) != "" {
+		endAsA("refused")
 		return exitUsage, nil
 	}
 	type part struct {
@@ -512,6 +521,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			err := recordJobRunB(id, str(held.rec, "run_id"))
 			if err != nil { // cancel and wait find a job by its run (runOf), so a job without its record is not started (26 December 2026)
 				eprint("the record of this job could not be written, so the build is not started: " + err.Error())
+				endAsA("refused")
 				return exitUsage, nil
 			}
 		}
@@ -585,6 +595,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			deadline, _ = num(part.job, "deadline") // with the time it waited in line
 			if str(part.done, "status") == "moved" {
 				r.waited = deadline - began - stepTimeoutS
+				endAsA("moved")
 				return exitUsage, nil
 			}
 			if part.job["failed"] == true || str(part.done, "status") == "fail" || str(part.done, "status") == "refused" {
@@ -635,6 +646,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		result := part.done
 		if str(result, "status") == "moved" {
 			r.waited = deadline - began - stepTimeoutS
+			endAsA("moved")
 			return exitUsage, nil
 		}
 		results[ws.ID] = result
@@ -712,28 +724,49 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		eprint("built, but files changed while it worked: " + someOf(changed) + ". What it made can be used and is in " + outputsDir(r.rkey, selected[0].ID) +
 			". No pass is stored, so it is no release: run the gate again for that, and only what changed is compiled")
 	}
-	// What the shared build folder gave this build: asked of every build's row since 23 December 2026, when a wasted cache could only be found by reading step logs.
-	built, reused, testing := 0, 0, map[string]float64{}
-	for id, result := range results {
-		for _, step := range objs(result["steps"]) {
-			if strings.HasPrefix(str(step, "name"), "test:") && str(step, "status") == "pass" { // a cached one took no time
-				testing[id+" "+str(step, "cmd")], _ = num(step, "seconds")
-			}
-			var b, u int
-			if n, _ := fmt.Sscanf(strings.TrimSpace(str(step, "crates")), "crates: %d built, %d reused", &b, &u); n == 2 {
-				built, reused = built+b, reused+u
-			}
-		}
-	}
-	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
-		"crates_built": built, "crates_reused": reused, "workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect), "test_seconds": testing}
-	record, _ := json.Marshal(row)
-	appendLine(p("logs", "builds.jsonl"), string(record))
+	writeBuildRowA(buildRowA(r.repo, r.sha, status, machine, asked, expect, results, took, waited))
 	if machine != "" {
 		tellAdrian(flagsOf(M{"repo": r.repo, "commit": r.sha, "machine_fault": machine})[0])
 	}
 	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
 		"build_digest": resultDigest(r.rkey, r.tree, "build"), "test_digest": resultDigest(r.rkey, r.tree, "test"), "build": build, "test": test}
+}
+
+// buildRowA is a build's row in logs/builds.jsonl (OD-23, OD-30, 26 December 2026): the times, the crates the shared folder built and reused,
+// and the steps answered from the store (status cached) and the others, for the whole build and for each of its workspaces.
+func buildRowA(repo, sha, status, machine string, asked []string, expect float64, results map[string]M, took, waited float64) M {
+	built, reused, stored, ran, testing, spaces := 0, 0, 0, 0, map[string]float64{}, M{}
+	for id, result := range results {
+		var secs float64
+		var wsBuilt, wsReused, wsStored, wsRan int
+		for _, step := range objs(result["steps"]) {
+			if strings.HasPrefix(str(step, "name"), "test:") && str(step, "status") == "pass" { // a cached one took no time
+				testing[id+" "+str(step, "cmd")], _ = num(step, "seconds")
+			}
+			s, _ := num(step, "seconds")
+			secs += s
+			if str(step, "status") == "cached" {
+				wsStored++
+			} else {
+				wsRan++
+			}
+			var b, u int
+			if n, _ := fmt.Sscanf(strings.TrimSpace(str(step, "crates")), "crates: %d built, %d reused", &b, &u); n == 2 {
+				wsBuilt, wsReused = wsBuilt+b, wsReused+u
+			}
+		}
+		built, reused, stored, ran = built+wsBuilt, reused+wsReused, stored+wsStored, ran+wsRan
+		spaces[id] = M{"seconds": round3(secs), "crates_built": wsBuilt, "crates_reused": wsReused, "steps_stored": wsStored, "steps_run": wsRan}
+	}
+	return M{"at": round3(now()), "repo": repo, "commit": sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
+		"crates_built": built, "crates_reused": reused, "steps_stored": stored, "steps_run": ran, "per_workspace": spaces,
+		"workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect), "test_seconds": testing}
+}
+
+// writeBuildRowA appends a row to logs/builds.jsonl. A row without a status (a preflight's) is never a forecast's pass.
+func writeBuildRowA(row M) {
+	record, _ := json.Marshal(row)
+	appendLine(p("logs", "builds.jsonl"), string(record))
 }
 
 // soFar is how long the running build has worked and how long it has waited, for the flags.
