@@ -383,7 +383,7 @@ func (r *stageRun) startRun(slug, wf, ref string) (ciStart, string) {
 	case answered && code == 0 && json.Unmarshal([]byte(dispatchBody(answer)), &started) == nil && started.ID > 0:
 		start.State, start.WorkflowRunID = "posted", started.ID
 	case answered && code != 0 && refusedByGitHub(answer):
-		start.State = "refused" // a request GitHub refused is over: the next ask for this commit is a new one
+		start.State = "refused"                        // a request GitHub refused is over: the next ask for this commit is a new one
 		if err := writeJSON(path, start); err != nil { // unrecorded, the record still says posting: the next ask sends the same request again (attack 24, 5)
 			return start, "GitHub refused the dispatch, and started no run: " + answer + "\nthe refusal could not be recorded: " + err.Error() + "; the next ask sends the same request again"
 		}
