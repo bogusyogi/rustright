@@ -478,6 +478,17 @@ func main() {
 		_ = os.WriteFile(filepath.Join("node_modules", ".pnpm-workspace-state-v1.json"), []byte(fmt.Sprintf(`{"lastValidatedTimestamp":%d}`, time.Now().UnixNano())), 0o644)
 		appendEvent(args[0], map[string]any{"kind": "check", "label": args[1]})
 		return
+	case "pack-mode":
+		dir := os.Getenv("GATE_TARGET_DIR")
+		product := filepath.Join(dir, "artifact")
+		if args[0] == "change" && os.Chmod(product, 0o755) != nil {
+			os.Exit(1)
+		}
+		info, err := os.Stat(product)
+		if err != nil || os.WriteFile(filepath.Join(dir, "archive"), []byte(fmt.Sprint(info.Mode().Perm()&0o111 != 0)), 0o644) != nil {
+			os.Exit(1)
+		}
+		return
 	case "made-from":
 		// Copy the fixture producer's next bytes without changing its command.
 		data, err := os.ReadFile(args[1])

@@ -506,6 +506,10 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	if fixture := os.Getenv("FINDER_CI_CANCEL_MOCK"); fixture != "" && len(os.Args) > 1 && os.Args[1] == "api" {
+		cancelDispatchMock(fixture)
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
 	}
