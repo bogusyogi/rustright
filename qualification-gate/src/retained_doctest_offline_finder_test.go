@@ -69,3 +69,36 @@ func TestRetainedDoctestKeepsNetworkConstraint(t *testing.T) {
 		})
 	}
 }
+func TestRetainedDoctestCannotReuseLegacyFrozenVerdict(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	repo := newRepo(t)
+	repo.write("fixture", "retained tests")
+	sha := repo.commit()
+	const cmd = "cargo test --doc --frozen"
+	ws := &Workspace{ID: "legacy-doc", Dir: ".", Reads: []string{"fixture"}, Tests: []Step{{Cmd: cmd}}}
+	plan := func(runner bool) planStep {
+		t.Helper()
+		steps, err := workspacePlan(repo.dir, sha, &Config{}, ws, "test", runner)
+		if err != nil || len(steps) != 1 {
+			t.Fatalf("workspace plan: %+v, %v", steps, err)
+		}
+		return steps[0]
+	}
+	cold := plan(true)
+	oldKey := cacheKey("test", ws.ID, cmd+"\x00current-retained-test-scope", cold.Inputs, cold.Extra)
+	cachePut(oldKey, "test", ws.ID, sha, "legacy-frozen-doctests", 1, "")
+	if !cacheGet(oldKey) {
+		t.Fatal("legacy evidence fixture was not written")
+	}
+	for _, runner := range []bool{true, false} {
+		if got := plan(runner); got.Hit || !got.Run {
+			t.Errorf("runner=%t borrowed old proof without an offline invocation", runner)
+		}
+	}
+	cachePut(cold.Key, "test", ws.ID, sha, "correct-frozen-doctests", 1, "")
+	for _, runner := range []bool{true, false} {
+		if got := plan(runner); !got.Hit || got.Run {
+			t.Errorf("runner=%t did not reuse matching new evidence", runner)
+		}
+	}
+}
