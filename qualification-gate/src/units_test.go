@@ -541,6 +541,30 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if trace := os.Getenv("FINDER_GO_LAZY_TRACE"); trace != "" && len(os.Args) == 3 && os.Args[1] == "env" {
+		label, out := "native version", "go1.26.4"
+		switch os.Args[2] {
+		case "GOVERSION":
+			if filepath.Base(filepath.Dir(os.Args[0])) == "bin" {
+				label, out = "candidate version", "go1.27.5"
+			}
+		case "GOMODCACHE":
+			label, out = "effective root", os.Getenv("FINDER_GO_LAZY_EFFECTIVE")
+			if os.Getenv("GOMODCACHE") == "" {
+				label, out = "default root", os.Getenv("FINDER_GO_LAZY_DEFAULT")
+			}
+		default:
+			os.Exit(2)
+		}
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		fmt.Fprintln(f, label)
+		f.Close()
+		fmt.Println(out)
+		os.Exit(0)
+	}
 	if trace := os.Getenv("FINDER_GO_CONTEXT_TRACE"); trace != "" && len(os.Args) > 1 &&
 		(os.Args[1] == "env" || os.Args[1] == "version") {
 		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
