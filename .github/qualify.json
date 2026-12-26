@@ -1,1 +1,1 @@
-{"systems": ["linux"], "part": "one", "test": ["TestJourneyP153InterruptEndsTheCheck"], "package": "./e2e"}
+{"systems": ["linux", "macos"], "part": "one", "test": ["TestJourneyP153InterruptEndsTheCheck", "TestP245CancelWhileTheResultsLockIsWaitedForIsCancelled"], "package": "./e2e"}

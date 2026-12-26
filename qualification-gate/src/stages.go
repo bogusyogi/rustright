@@ -1060,6 +1060,9 @@ func ciExit(conclusion string) int {
 	return either(conclusion == "success", exitOK, either(conclusion == "cancelled", exitUsage, exitFailed))
 }
 
+// watchFirstPause and watchMaxPause: the wait before the next look at a run doubles from the first to the most (26 December 2026).
+var watchFirstPause, watchMaxPause = time.Second, 15 * time.Second
+
 // dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub says it is completed. A transient fault of gh is never held
 // against the commit: nothing is kept that a second try would find in its way. It writes ci-<commit>.json, since commits can share a tree, and exits 0 for a success, 1 for a failure, 2 for any other end.
 func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
@@ -1083,9 +1086,9 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	deadline := time.Now().Add(6 * time.Hour)
 	sent["workflow_run_id"], sent["url"] = start.WorkflowRunID, url
 	failures, limits := 0, 0
-	for delay := time.Second; ; delay = min(delay*2, 15*time.Second) {
+	for delay := watchFirstPause; ; delay = min(delay*2, watchMaxPause) {
 		pause := delay
-		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, start.WorkflowRunID),
+		out, code, ok := ghCall(ghReadWait, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, start.WorkflowRunID),
 			"--jq", `.status + " " + .head_sha + " " + (.conclusion // "")`)
 		_, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
 		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
