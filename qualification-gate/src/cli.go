@@ -278,8 +278,8 @@ func cmdWait(args []string) int {
 		return exitUsage
 	}
 	timeout, err := strconv.Atoi(a.one("timeout", strconv.Itoa(4*60*60)))
-	if err != nil {
-		eprint("gate wait: --timeout must be a number of seconds")
+	if err != nil || timeout < 0 || int64(timeout) > (1<<63-1)/int64(time.Second) {
+		eprint("gate wait: --timeout must be a nonnegative whole-second duration")
 		return exitUsage
 	}
 	ensureHome()
@@ -428,7 +428,7 @@ func cmdStored(args []string) int {
 		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(passed && admittedLatest, exitOK, exitFailed)
 	id := a.one("workspace", "")
 	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil &&
-		(out["preflight_digest"] != digest || str(doc, "schema") != "rustright.preflight/1" || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
+		(out["preflight_digest"] != digest || str(doc, "schema") != "rustright.preflight/1" || str(doc, "status") != "pass" || str(doc, "tree") != tree || id != "" && !slices.Contains(strs(doc["named"]), id)) {
 		var admitted M
 		if sha256Hex([]byte(receipt)) == digest && json.Unmarshal([]byte(receipt), &admitted) == nil && str(admitted, "tree") == tree &&
 			str(admitted, "schema") == "rustright.preflight/1" && str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id)) {
