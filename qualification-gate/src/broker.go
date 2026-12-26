@@ -435,9 +435,12 @@ func execute(job M, jobDir string, pause func()) M {
 		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
 			return refuse(why)
 		}
-		if len(ws.Inputs) > 0 { // the producers' stored outputs, staged read-only once their jobs are over
-			defer func() { _ = dropInputs(filepath.Join(cwd, ".gate-inputs")) }()
-			if _, why := stageInputs(repo, sha, cfg, ws, cwd, rkey, func() float64 { return capFor(job, ws) }); why != "" {
+		if len(ws.Inputs) > 0 && len(steps) > 0 { // use only the producer generation admitted in the plan
+			owned, why := stageInputs(repo, sha, cfg, ws, cwd, steps[0].Extra.Staged, func() float64 { return capFor(job, ws) })
+			if owned {
+				defer func() { _ = dropInputs(filepath.Join(cwd, ".gate-inputs")) }()
+			}
+			if why != "" {
 				return refuse(why)
 			}
 		}
@@ -709,50 +712,52 @@ func dropInputs(root string) error {
 }
 
 // Stage verified, passed SHA-256 inputs read-only with the rightkit.gate-inputs/1 manifest. Refuse committed staging paths, links and junctions.
-func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) ([]inputRef, string) {
+func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected string, left func() float64) (bool, string) {
 	if left() <= 0 { // never staged after the request's time is over (G16, reviewer O24)
-		return nil, "inputs: the request's deadline has passed: nothing was staged"
+		return false, "inputs: the request's deadline has passed: nothing was staged"
 	}
 	refs, err := inputRefs(repo, sha, cfg, ws)
 	if err != nil {
-		return nil, "inputs: " + err.Error()
+		return false, "inputs: " + err.Error()
+	} else if digestOf(refs) != expected {
+		return false, "inputs: the admitted producer proof changed before staging; ask again"
 	}
 	root, at := filepath.Join(cwd, ".gate-inputs"), strings.TrimSuffix(cwd, filepath.FromSlash(ws.Dir))
 	for _, part := range append(strings.Split(path.Clean(ws.Dir), "/"), ".gate-inputs") { // the folder and every folder to it
 		if at = filepath.Join(at, part); part == "." {
 			continue
 		} else if info, err := os.Lstat(at); err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return nil, "inputs: " + at + " is a link or junction: inputs are staged only in a real folder"
+			return false, "inputs: " + at + " is a link or junction: inputs are staged only in a real folder"
 		}
 	}
 	if tracked, _ := gitRun(repo, nil, "", "ls-tree", "--name-only", sha, "--", path.Join(ws.Dir, ".gate-inputs")); strings.TrimSpace(tracked) != "" {
-		return nil, "inputs: the commit has a .gate-inputs of its own in " + ws.Dir + ", the gate's folder for inputs"
+		return false, "inputs: the commit has a .gate-inputs of its own in " + ws.Dir + ", the gate's folder for inputs"
 	} else if info, err := os.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0) {
-		return nil, "inputs: " + root + " is a link, junction or file, not the gate's folder"
+		return false, "inputs: " + root + " is a link, junction or file, not the gate's folder"
 	}
 	if err := dropInputs(root); err != nil {
-		return nil, "inputs: the last job's copies could not be removed: " + err.Error()
+		return true, "inputs: the last job's copies could not be removed: " + err.Error()
 	}
 	entries := []M{}
 	for _, r := range refs {
 		dst := filepath.Join(root, r.Workspace, filepath.FromSlash(r.Rel))
 		if in, err := filepath.Rel(root, dst); err != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) || filepath.IsAbs(in) {
-			return nil, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
+			return true, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
 		} else if r.Sha256 == "" {
-			return nil, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
+			return true, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
 		} else if err := copyFile(p("artifacts", r.Key, filepath.FromSlash(r.Rel)), dst); err != nil {
-			return nil, "inputs: " + err.Error()
+			return true, "inputs: " + err.Error()
 		} else if fileDigest(dst) != r.Sha256 {
-			return nil, fmt.Sprintf("input %s of %s is not what was stored (sha256 %s)", r.Rel, r.Workspace, r.Sha256)
+			return true, fmt.Sprintf("input %s of %s is not what was stored (sha256 %s)", r.Rel, r.Workspace, r.Sha256)
 		} else if err := os.Chmod(dst, 0o555); err != nil {
-			return nil, "inputs: " + err.Error()
+			return true, "inputs: " + err.Error()
 		}
 		entries = append(entries, M{"workspace": r.Workspace, "rel": r.Rel, "sha256": r.Sha256})
 	}
 	if err := writeJSON(filepath.Join(root, "manifest.json"), M{"schema": "rightkit.gate-inputs/1", "commit": sha, "entries": entries}); err != nil {
-		return nil, "inputs: " + err.Error()
+		return true, "inputs: " + err.Error()
 	}
-	return refs, ""
+	return true, ""
 }
 
 // targetStep records only what the live target contains. A cached verdict and a retained seal are checked separately.

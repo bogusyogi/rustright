@@ -11,7 +11,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -253,13 +252,8 @@ func (f *finder) manifestOwner(file, manifest, fallback string) string {
 
 // relative is the path from folder from to target, both from the repository's root.
 func relative(from, to string) string {
-	a, b := strings.Split(from, "/"), strings.Split(to, "/")
-	if from == "." {
-		a = nil
-	}
-	if to == "." {
-		b = nil
-	}
+	partsOf := func(p string) []string { return either(p == ".", nil, strings.Split(p, "/")) }
+	a, b := partsOf(from), partsOf(to)
 	n := 0
 	for n < len(a) && n < len(b) && a[n] == b[n] {
 		n++
@@ -270,7 +264,7 @@ func relative(from, to string) string {
 
 // collapse sorts reads, drops a duplicate and a path under another read, and refuses the whole repository.
 func collapse(reads []string) []string {
-	sort.Strings(reads)
+	slices.Sort(reads)
 	var out []string
 	for _, r := range slices.Compact(reads) {
 		if r == "" || r == "." || slices.ContainsFunc(out, func(o string) bool { return strings.HasPrefix(r, o+"/") }) {
@@ -282,15 +276,17 @@ func collapse(reads []string) []string {
 }
 
 func (f *finder) build() ([]outWS, []outCheck, error) {
-	var roots []string
+	var roots, mods []string
 	for name := range f.files {
-		dir := path.Dir(name)
-		if path.Base(name) == "Cargo.lock" && f.files[path.Join(dir, "Cargo.toml")] && !f.ignored(dir) &&
+		dir, base := path.Dir(name), path.Base(name)
+		if f.cfg.includeGo && base == "go.mod" {
+			mods = append(mods, dir)
+		} else if base == "Cargo.lock" && f.files[path.Join(dir, "Cargo.toml")] && !f.ignored(dir) &&
 			rustRoot.MatchString(tomlText(f.read(path.Join(dir, "Cargo.toml")))) {
 			roots = append(roots, dir)
 		}
 	}
-	sort.Strings(roots)
+	slices.Sort(roots)
 	type auto struct {
 		ws    outWS
 		crate string // a discovered crate's folder; ws.Dir is its Cargo workspace's
@@ -317,13 +313,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		}
 	}
 	if f.cfg.includeGo {
-		var mods []string
-		for name := range f.files {
-			if path.Base(name) == "go.mod" {
-				mods = append(mods, path.Dir(name))
-			}
-		}
-		sort.Strings(mods)
+		slices.Sort(mods)
 		for _, dir := range mods {
 			if f.ignored(dir) || !f.hasGoTests(dir) {
 				continue
