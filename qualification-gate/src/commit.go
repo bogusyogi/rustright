@@ -262,8 +262,8 @@ func commonDir(repo string) (string, error) {
 func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse", sha+"^{tree}") }
 
 // Report tracked and unignored local changes without including them in the run.
-func dirty(repo string) ([]string, error) {
-	out, err := git(repo, "status", "--porcelain")
+func dirty(repo string, deadline float64) ([]string, error) {
+	out, err := gitRunUntil(repo, nil, "", deadline, "status", "--porcelain")
 	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }), err
 }
 

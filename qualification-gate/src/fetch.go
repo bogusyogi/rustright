@@ -54,7 +54,7 @@ func cmdDependency(args []string, lane string) int {
 }
 
 func forEach(repo, sha, lane string, selected []*Workspace, reply M, deadline float64, do func(*Workspace, string) (M, int)) (M, int) {
-	results, code := []M{}, exitOK
+	results, code := []M{}, either(reply["status"] == "timeout", exitTimeout, exitOK)
 	passed, failed := map[string]string{}, map[string][]string{} // by lock file: who brought it, and who failed to
 	probed := map[string]string{}                                // lock resolution by lane and path, scoped to this request
 	for _, ws := range selected {
@@ -364,21 +364,15 @@ func printDependency(lane string, reply M) {
 }
 
 func execDependency(repoPath, rev, lane string, want []string, offline bool, timeoutS int) (M, int) {
+	deadline := now() + float64(timeoutS)
 	ensureHome()
 	repo, err := toplevel(repoPath)
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
-	var sha, problem string
-	if lane == "fetch" {
-		sha, err = filesAsked(repo, rev)
-		problem = "no such commit: "
-	} else {
-		sha, err = diskID(repo)
-		problem = "cannot read the files: "
-	}
+	sha, err := filesAsked(repo, either(lane == "fetch", rev, ""))
 	if err != nil {
-		return M{"status": "error", "error": problem + err.Error()}, exitUsage
+		return M{"status": "error", "error": either(lane == "fetch", "no such commit: ", "cannot read the files: ") + err.Error()}, exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)
 	rkey, kerr := repoKey(repo)
@@ -391,27 +385,38 @@ func execDependency(repoPath, rev, lane string, want []string, offline bool, tim
 	}
 	reply := M{"repo": repo, "commit": sha, "steps_from": source, "status": "pass", "workspaces": []M{}}
 	if lane == "fetch" {
-		changes, _ := dirty(repo)
+		changes, _ := dirty(repo, deadline)
 		reply["uncommitted"] = len(changes)
 	} else {
 		reply["offline"] = offline
 	}
-	if len(selected) == 0 {
+	expired := func() (M, int) {
+		reply["status"] = "timeout" // forEach records every selected workspace as not-run without probing
+		return forEach(repo, sha, lane, selected, reply, deadline, nil)
+	}
+	if now() >= deadline {
+		return expired()
+	} else if len(selected) == 0 {
 		return reply, exitOK
 	}
 	lock := &OsLock{path: p("builds", rkey, lane+".lock")}
 	if !acquireSoon(lock) {
+		if now() >= deadline {
+			return expired()
+		}
 		return M{"status": "error", "error": either(lane == "fetch", "another fetch is already running for this repository", "another lock refresh is already running for this repository")}, exitFailed
 	}
 	defer lock.release()
 	if lane == "fetch" {
-		if edited := manifestsEdited(repo, sha, 0); edited != "" {
+		if edited := manifestsEdited(repo, sha, deadline); now() >= deadline {
+			return expired()
+		} else if edited != "" {
 			return M{"status": "error", "error": edited}, exitUsage
 		}
 	}
 	base := stepEnv(cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", sha, "GATE_LANE", lane,
 		"RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
-	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
+	runID := sha[:12] + "-" + newID()
 	return forEach(repo, sha, lane, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
 		if lane == "fetch" {
 			switch ws.Kind {
