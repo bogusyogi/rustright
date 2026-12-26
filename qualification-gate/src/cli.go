@@ -487,8 +487,8 @@ func cmdStored(args []string) int {
 		}
 		space := resultWorkspace(build, ws.ID)
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
-		if out["build_status"] != "missing" && slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") }) {
-			code = exitFailed // a lint is no step of the workspace: one that failed was a pass where every step was stored and there was no test (25 December 2026)
+		if out["build_status"] != "missing" && (space["status"] == "fail" && str(space, "reason") != "" || slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") })) {
+			code = exitFailed // an early failure may leave no step; an explicit package-only failure does not undo a verified compile
 		}
 	}
 	if to != "check" {
