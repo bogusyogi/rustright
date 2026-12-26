@@ -474,7 +474,16 @@ func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bo
 	logPath := p("logs", "lock", rkey, runID, ws.ID+".log")
 	code, secs, timedOut := runLogged(label, true, filepath.Dir(manifest), base.with("GATE_WORKSPACE", ws.ID), logPath, left, argv...)
 	relLock, _ := filepath.Rel(repo, lockFile)
-	return endRow(M{"workspace": ws.ID, "kind": kind, "lockfile": filepath.ToSlash(relLock), "changed": fileDigest(lockFile) != before, "seconds": round3(secs), "log": logPath}, logPath, code, timedOut)
+	after := ""
+	if isFile(lockFile) {
+		after = fileDigest(lockFile)
+	}
+	row := M{"workspace": ws.ID, "kind": kind, "lockfile": filepath.ToSlash(relLock), "changed": after != before, "seconds": round3(secs), "log": logPath}
+	if code == 0 && !timedOut && after == "" {
+		row["status"], row["tail"] = "fail", "Cargo did not leave a readable lockfile at "+filepath.ToSlash(relLock)
+		return row, exitFailed
+	}
+	return endRow(row, logPath, code, timedOut)
 }
 
 // printRows is what gate fetch and gate lock did for each workspace; only a lock can have changed.

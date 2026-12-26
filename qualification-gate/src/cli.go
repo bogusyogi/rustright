@@ -423,6 +423,7 @@ func cmdStored(args []string) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
+	knownTests := str(tests, "schema") == testReceiptSchema
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
 		"build_digest": buildDigest, "test_digest": testDigest, "tests_status": "not-required"}, either(passed, exitOK, exitFailed)
 	out["build_status"] = storedBuildStatus(build, tree, "")
@@ -442,7 +443,7 @@ func cmdStored(args []string) int {
 	}
 	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
 	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
-	if authored == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+	if knownTests && authored == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
 		for _, row := range objs(tests["outcomes"]) {
 			if str(row, "status") == "pass" {
 				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
@@ -494,7 +495,7 @@ func cmdStored(args []string) int {
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			status := either(authored != "" && str(build, "tree") == tree && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
+			status := either(knownTests && authored != "" && str(build, "tree") == tree && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
 			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
 		} else if _, err := os.Lstat(resultFile(rkey, tree, "test")); to == "package" || !os.IsNotExist(err) {
 			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence

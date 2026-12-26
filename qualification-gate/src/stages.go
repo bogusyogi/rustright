@@ -20,6 +20,8 @@ import (
 	"time"
 )
 
+const testReceiptSchema = "rustright.test/1"
+
 // resultFile is where a stage leaves its answer for a set of files, by the id git gives them (their tree): committed later, they keep it.
 func resultFile(rkey, tree, name string) string { return p("results", rkey, tree, name+".json") }
 
@@ -815,7 +817,7 @@ func tellPulse(flag string) {
 // keepEarlier carries unnamed workspaces only from a linked pair, read under results.lock.
 func (r *stageRun) keepEarlier(build, test M) {
 	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.tree, "build")), readJSON(resultFile(r.rkey, r.tree, "test"))
-	if str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree ||
+	if str(wasTest, "schema") != testReceiptSchema || str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree ||
 		r.sha == "" || str(wasBuild, "commit") != r.sha || str(wasTest, "commit") != r.sha ||
 		str(wasBuild, "run_id") == "" || str(wasBuild, "preflight_digest") == "" || str(wasTest, "build_digest") == "" ||
 		str(wasTest, "build_digest") != resultDigest(r.rkey, r.tree, "build") {
@@ -905,7 +907,7 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": str(step, "log"), "key": str(step, "key")})
 		}
 	}
-	return M{"schema": "rustright.test/1", "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
+	return M{"schema": testReceiptSchema, "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
 		"outcomes": outcomes, "counts": M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}}
 }
 
