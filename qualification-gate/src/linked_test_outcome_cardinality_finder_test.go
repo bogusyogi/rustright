@@ -60,3 +60,33 @@ func TestLinkedTestOutcomesDistinguishEmptyListsAndMalformedRows(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkedTestOutcomeIdentityPrecedesWorkspaceSelection(t *testing.T) {
+	const tree, build = "fixture-tree", "fixture-build"
+	pass := M{"workspace": "app", "name": "test:1", "status": "pass", "key": "inputs"}
+	other := func(workspace, name any, status string) M {
+		return M{"workspace": workspace, "name": name, "status": status}
+	}
+	for _, tc := range []struct {
+		name string
+		row  M
+		want string
+	}{
+		{"unselected not-run", other("other", "test:2", "not-run"), "pass"},
+		{"unselected missing", other("other", "test:2", "missing"), "pass"},
+		{"unselected nonpass", other("other", "test:2", "fail"), "pass"},
+		{"empty workspace", other("", "test:2", "pass"), "missing"},
+		{"wrong workspace type", other(17, "test:2", "pass"), "missing"},
+		{"wrong name type", other("other", 2, "pass"), "missing"},
+		{"non-test step", other("other", "package:2", "pass"), "missing"},
+		{"missing positive ordinal", other("other", "test:0", "not-run"), "missing"},
+		{"noncanonical ordinal", other("other", "test:02", "pass"), "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := M{"tree": tree, "build_digest": build, "outcomes": []M{pass, tc.row}}
+			if got := linkedTestsStatus(doc, tree, build, map[string]string{"app\x00test:1": "inputs"}); got != tc.want {
+				t.Errorf("status = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
