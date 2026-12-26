@@ -82,6 +82,24 @@ func (c cargoTest) singlePackageNamed(cwd string) bool {
 	return true
 }
 
+// Cargo accepts both name@version and the older name:version selector.
+// Remove matching selectors only. An unresolved version must not broaden scope.
+func takePackageSelectors(selectors map[string]bool, name, version string) bool {
+	matched := false
+	for spec := range selectors {
+		n, v, qualified := strings.Cut(spec, "@")
+		if !qualified {
+			n, v, qualified = strings.Cut(spec, ":")
+		}
+		if n != name || qualified && (v == "" || version != v && !strings.HasPrefix(version, v+".")) {
+			continue
+		}
+		delete(selectors, spec)
+		matched = true
+	}
+	return matched
+}
+
 // cargo test --no-run can emit no artifact for an entire doctest-only member.
 // Resolve workspace members with Cargo. Run only enabled packages from that selection.
 func selectedWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64) ([]string, bool, error) {
@@ -128,8 +146,8 @@ func selectedWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64
 		Members  []string `json:"workspace_members"`
 		Defaults []string `json:"workspace_default_members"`
 		Packages []struct {
-			ID, Name string
-			Targets  []struct{ Doctest bool }
+			ID, Name, Version string
+			Targets           []struct{ Doctest bool }
 		}
 	}
 	if !ok || code != 0 || json.Unmarshal([]byte(out), &meta) != nil || len(meta.Defaults) == 0 {
@@ -151,14 +169,10 @@ func selectedWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64
 				continue
 			}
 			found = true
-			if omitted[pkg.Name] {
-				delete(omitted, pkg.Name)
+			selected := takePackageSelectors(wanted, pkg.Name, pkg.Version)
+			if takePackageSelectors(omitted, pkg.Name, pkg.Version) || !all && explicit && !selected {
 				continue
 			}
-			if !all && explicit && !wanted[pkg.Name] {
-				continue
-			}
-			delete(wanted, pkg.Name)
 			for _, target := range pkg.Targets {
 				if target.Doctest {
 					if pkg.Name == "" || strings.Trim(pkg.Name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {

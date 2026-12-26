@@ -177,3 +177,19 @@ func TestDoctestOnlyMembersCannotReuseEarlierEmptyVerdict(t *testing.T) {
 		t.Fatal("current proof was not reusable")
 	}
 }
+
+func TestWorkspacePackageSelectorsRespectVersions(t *testing.T) {
+	for _, tc := range []struct {
+		spec string
+		want bool
+	}{
+		{"selected", true}, {"selected@0.1.0", true}, {"selected:0.1.0", true},
+		{"selected@0.1", true}, {"selected@0.2", false}, {"selected@0.1.1", false},
+		{"selected@", false}, {"other@0.1.0", false},
+	} {
+		s := map[string]bool{tc.spec: true}
+		if match := takePackageSelectors(s, "selected", "0.1.0"); match != tc.want || s[tc.spec] == tc.want {
+			t.Fatalf("selector=%q match=%v remaining=%v", tc.spec, match, s)
+		}
+	}
+}
