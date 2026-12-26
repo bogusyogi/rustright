@@ -593,12 +593,12 @@ func execute(job M, jobDir string, pause func()) M {
 	rewrittenOutputs(target, built, report)
 	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
 	// changed setting had 30 of 52 app test steps rebuild crates beside another build's compile (ViewRight, HeardRight, 22 December 2026).
+	settleReadsA(job, ws, repo, tests) // before the environment and the lane are chosen from the Run flags: a stored test whose files a step of this job rebuilt runs too (26 December 2026)
 	testEnv := env
 	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
 		self, _ := os.Executable()
 		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
-	settleReadsA(job, ws, repo, tests) // a stored test whose files a step of this job rebuilt runs too (26 December 2026)
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
 	for _, entry := range report {
 		failed = failed || stopped(entry)
@@ -809,6 +809,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if cargo && step.Class != "test" {
 				runCmd, built, keep = noRunCommand(step.Cmd)
 			}
+			started := stepStartA(target) // the file system's time of this step's start, against which its changed files are judged (26 December 2026)
 			var code int
 			var seconds float64
 			var timedOut, handled, killed bool
@@ -863,6 +864,15 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					ok, problem = false, "could not persist target pass: "+err.Error()
 				}
 			}
+			// A file this step changed while it ran, after the program that names it was linked, was changed under its hands, as a changed folder is:
+			// its pass is not kept (26 December 2026).
+			if ok && !mixed && listsReadsA(ws, step.Cmd) {
+				if newer, err := changedDuringA(repo, sha, target, started); err != nil {
+					ok, problem = false, "the files this step changed could not be compared: "+err.Error()
+				} else if len(newer) > 0 {
+					job["changed"], mixed = newer, true
+				}
+			}
 			// A cargo step's pass keeps the files its units read inside the repository and the commit does not hold (26 December 2026).
 			var reads []M
 			var readsUnits string
@@ -879,7 +889,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
 				entry["status"] = "pass"
 				// Without its list a pass is not kept: the step then runs once more. No dep-info file at all is "none": no list is kept (26 December 2026).
-				if listsReadsA(ws, step.Cmd) && readsUnits != "none" {
+				if keepsListA(ws, step.Cmd, readsUnits) { // a script with no dep-info keeps an empty list, so its pass stands (26 December 2026)
+					if reads == nil {
+						reads = []M{}
+					}
 					if err := cacheReadsPut(step.Key, reads, readsUnits); err != nil {
 						removeRecord(cachePath(step.Key))
 						failed = true

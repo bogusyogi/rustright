@@ -49,7 +49,9 @@ func TestReadsA1ListsTheIgnoredFileTheCommitLacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if units != "listed" || len(reads) != 1 || str(reads[0], "path") != "dist/a.txt" || str(reads[0], "sha256") != fileDigest(filepath.Join(repo, "dist", "a.txt")) {
+	// A file the dep-info names that is missing is listed with an empty sum, so its appearing later is a change (26 December 2026).
+	if units != "listed" || len(reads) != 2 || str(reads[0], "path") != "dist/a.txt" || str(reads[0], "sha256") != fileDigest(filepath.Join(repo, "dist", "a.txt")) ||
+		str(reads[1], "path") != "gone.txt" || str(reads[1], "sha256") != "" {
 		t.Fatalf("the files read that the commit lacks (%s): %v", units, reads)
 	}
 }
@@ -160,17 +162,28 @@ func TestReadsA6OnlyRustStepsAreListed(t *testing.T) {
 	}
 }
 
-// TestReadsA7OnlyTheProfileFolderIsRead (26 December 2026): dep-info is read directly in <profile>/ and <triple>/<profile>/, and not deeper.
-func TestReadsA7OnlyTheProfileFolderIsRead(t *testing.T) {
+// TestReadsA7OnlyTheProfileExamplesAndTriplesAreRead (26 December 2026): dep-info is read directly in <profile>/, in <profile>/examples/, and in
+// <triple>/<profile>/ for a folder whose name is a triple (two dashes or more). A .d deeper in any other folder is not read: its file is
+// named by none of the .d files that are read, so it would show here. Each read .d names a file of its own.
+func TestReadsA7OnlyTheProfileExamplesAndTriplesAreRead(t *testing.T) {
 	repo, sha, target := readsRepoA(t)
-	writeReadsA(t, filepath.Join(target, "release", "deeper", "x.d"), "target: "+filepath.Join(repo, "dist", "a.txt")+"\n")
-	writeReadsA(t, filepath.Join(target, "x86_64-apple-darwin", "release", "app.d"), "target: "+filepath.Join(repo, "src", "lib.rs")+"\n")
+	for _, name := range []string{"deep.txt", "triple.txt", "example.txt"} {
+		writeReadsA(t, filepath.Join(repo, "dist", name), name+"\n")
+	}
+	writeReadsA(t, filepath.Join(target, "release", "deeper", "x.d"), filepath.Join(target, "release", "deeper", "x")+": "+filepath.Join(repo, "dist", "deep.txt")+"\n")
+	writeReadsA(t, filepath.Join(target, "x86_64-apple-darwin", "release", "app.d"), filepath.Join(target, "x86_64-apple-darwin", "release", "app")+": "+filepath.Join(repo, "dist", "triple.txt")+"\n")
+	writeReadsA(t, filepath.Join(target, "release", "examples", "ex.d"), filepath.Join(target, "release", "examples", "ex")+": "+filepath.Join(repo, "dist", "example.txt")+"\n")
 	reads, _, err := readsOfA(repo, sha, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reads) != 1 || str(reads[0], "path") != "dist/a.txt" {
-		t.Fatalf("a file one folder deeper, or one in the triple folder, was read or missed: %v", reads)
+	want := []string{"dist/a.txt", "dist/example.txt", "dist/triple.txt", "gone.txt"}
+	got := []string{}
+	for _, read := range reads {
+		got = append(got, str(read, "path"))
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("the files read were %v, want %v (the deeper folder's dist/deep.txt must be absent)", got, want)
 	}
 }
 
@@ -311,7 +324,7 @@ func TestReadsA10MemoRemembersTheNamesOfAFileNotItsSums(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first) != 1 || str(first[0], "path") != "dist/a.txt" {
+	if len(first) != 2 || str(first[0], "path") != "dist/a.txt" {
 		t.Fatalf("first read: %v", first)
 	}
 	info, err := os.Stat(file)
@@ -334,7 +347,7 @@ func TestReadsA10MemoRemembersTheNamesOfAFileNotItsSums(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again) != 1 || str(again[0], "path") != "dist/a.txt" {
+	if len(again) != 2 || str(again[0], "path") != "dist/a.txt" {
 		t.Fatalf("the names were read again, not remembered: %v", again)
 	}
 }
