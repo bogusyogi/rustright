@@ -43,6 +43,16 @@ func lockHeld(path string) bool {
 	return true
 }
 
+// lockFaultB is why a lock's file cannot be opened, or nil: a lock that another process holds is no fault (six2, 1).
+func lockFaultB(path string) error {
+	probe := &OsLock{path: path}
+	if probe.acquire() {
+		probe.release()
+		return nil
+	}
+	return probe.err
+}
+
 // acquireSoon takes a lock, allowing for a client that is holding it for an instant to ask whether anyone else does.
 func acquireSoon(lock *OsLock) bool {
 	for attempt := 0; attempt < 10; attempt++ {

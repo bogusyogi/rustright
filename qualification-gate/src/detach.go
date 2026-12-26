@@ -150,10 +150,10 @@ func detachRun(route string, a *parsed, args []string) int {
 
 // finishRun records how a run ended, unless it already has an end on record. A run that was asked to stop ended
 // cancelled, whatever the code of the process that stopped, unless its steps had all passed: a complete pass stays one (six1, 1).
-func finishRun(id, state string, code int, why string) {
+func finishRun(id, state string, code int, why string) error {
 	rec := readJSON(detachFile(id))
 	if rec == nil || rec["state"] != "running" {
-		return
+		return nil
 	}
 	if rec["cancel_requested"] == true && state != "pass" {
 		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
@@ -167,7 +167,9 @@ func finishRun(id, state string, code int, why string) {
 	}
 	if err := writeJSON(detachFile(id), rec); err != nil { // the run's log says so; a status reads it as unknown, not as a verdict (attack 20, 3)
 		eprint("gate: the run's end could not be recorded: " + err.Error())
+		return err
 	}
+	return nil
 }
 
 // ended keeps how a run in the foreground ended, for whoever waits for it by its id: `gate wait` knew it only while it ran.
@@ -197,7 +199,13 @@ func runDetached(id string) (code int) {
 	lock := &OsLock{path: detachLock(id)}
 	rec := readJSON(detachFile(id))
 	route := routes[str(rec, "route")]
-	if rec == nil || route == nil || !lockFor(lock, 5*time.Second) {
+	if rec == nil || route == nil {
+		return exitDown
+	}
+	if !lockFor(lock, 5*time.Second) {
+		if lock.err != nil { // a lock that cannot be opened is said as the run's end, not left as running (six2, 1)
+			_ = finishRun(id, "fail", exitFailed, "the run's lock cannot be opened: "+lock.err.Error())
+		}
 		return exitDown
 	}
 	defer lock.release()
@@ -250,6 +258,11 @@ func runStatus(id string) (rec M, ok bool) {
 		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, true
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
+	if rec["state"] == "running" { // a lock that cannot be opened is neither held nor free: the state is unknown, and said with its reason (six2, 1)
+		if err := lockFaultB(detachLock(id)); err != nil {
+			return M{"run_id": id, "state": "unknown", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's lock cannot be opened: " + err.Error()}, true
+		}
+	}
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.
 	pid, _ := num(rec, "pid")
 	dead := rec["state"] == "running" && !lockHeld(detachLock(id)) && (pid > 0 || time.Since(started) > 10*time.Second)
@@ -258,7 +271,9 @@ func runStatus(id string) (rec M, ok bool) {
 	}
 	if dead { // an end that was never recorded is unknown, not cancelled: only a stop asked for makes it cancelled (attack 20, 3)
 		endOrphans(id)
-		finishRun(id, "unknown", exitUsage, "the run's process ended and its end was not recorded")
+		if err := finishRun(id, "unknown", exitUsage, "the run's process ended and its end was not recorded"); err != nil { // the end is still answered: ended, result unknown (six2, 2)
+			return M{"run_id": id, "state": "unknown", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's process ended; its end could not be recorded: " + err.Error()}, true
+		}
 		rec = readJSON(detachFile(id))
 	}
 	return rec, true
@@ -314,7 +329,10 @@ func cancelRun(id string) int {
 		fmt.Printf("run %s had ended by itself with a pass during the wait: nothing was cancelled\n", id)
 		return exitFailed
 	}
-	finishRun(id, "cancelled", exitUsage, "cancelled by name")
+	if err := finishRun(id, "cancelled", exitUsage, "cancelled by name"); err != nil { // ended, and not recorded as cancelled: the answer says so (six2, 2)
+		fmt.Printf("run %s ended after the stop, but its end could not be recorded: %v\n", id, err)
+		return exitFailed
+	}
 	fmt.Printf("cancelled run %s\n", id)
 	return exitOK
 }

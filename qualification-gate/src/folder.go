@@ -229,7 +229,7 @@ func (h *folderHold) leave() {
 func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release func(), err error) {
 	liveRuns("asked")                               // what dead runs left is ended first: it can take longer than others wait for the lock below
 	one := &OsLock{path: p("asked", "asking.lock")} // two that ask at the same moment are looked at one after the other
-	if !acquireSoon(one) {
+	if !lockFor(one, 30*time.Second) {              // longer than what is done under it: the cleanup of dead runs may take seconds (six2, 5)
 		return nil, fmt.Errorf("could not look at the builds already asked for")
 	}
 	defer one.release()
@@ -290,7 +290,8 @@ func liveRuns(dir string) (runs []M) {
 			id := strings.TrimSuffix(filepath.Base(file), ".json")
 			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
 				now := leaderStart(int(pid))
-				if processGoneB(int(pid)) || now != "" && str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // gone, or the pid may be another's by now
+				// Where no start can be read (Windows), the lock being free is the proof that the run is over: it is ended as before.
+				if !identityReadableB() || processGoneB(int(pid)) || now != "" && str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // gone, or the pid may be another's by now
 					endOrphans(id)
 					remove(stepsOf(id))
 					if !isFile(detachFile(id)) {
