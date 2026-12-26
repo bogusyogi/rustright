@@ -1,6 +1,6 @@
 name: Consolidated Gate qualification
 # Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
-# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. Each job checks the
+# commit on the machine that asked (.gate.toml at the repository's root). A push starts nothing. Each job checks the
 # commit and tree it was given and runs go vet, the unit tests and the end-to-end tests on Linux, macOS and Windows.
 # No other repository is checked out.
 #

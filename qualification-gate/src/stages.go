@@ -1085,7 +1085,9 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 			failures, limits = 0, 0
 			if f[0] == "completed" { // the run has ended, whichever commit it names: the next request for this commit is a new one (P054)
 				start.State = "ended"
-				_ = writeJSON(startFile(r), start)
+				if err := writeJSON(startFile(r), start); err != nil { // the next request then reads this run's result once more, and starts none
+					eprint("the run has ended, but its start record could not be written: " + err.Error())
+				}
 			}
 			if f[0] == "completed" && f[1] != r.sha {
 				return stop("the run at %s is of commit %s, not of %s: it says nothing about this commit", url, f[1], r.sha)

@@ -19,7 +19,6 @@ import (
 )
 
 var (
-	stdCompiles  = regexp.MustCompile(`\bcargo\s+(build|test|clippy|check|doc|rustc)\b`)
 	stdCargoMeta = regexp.MustCompile(`(?i)\bcargo(\.exe)?\s+(\+\S+\s+)?metadata\b`)
 	stdProfile   = regexp.MustCompile(`^\[\s*profile\s*(?:\.\s*([^\]]+?)\s*)?\]\s*(?:#.*)?$`)
 	stdWrapper   = regexp.MustCompile(`(?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER`)
@@ -303,7 +302,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			if why := goProblem(cmd); why != "" { // P127: a Go step that clears the caches or sets Go's environment is P6 too
 				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
 			}
-			if cmd, _ := stdStep(raw); stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
+			if cmd, _ := stdStep(raw); stdCompiles(cmd) && strings.Contains(cmd, "--all-features") {
 				say("P4", "workspace %s: %q compiles with --all-features; name the features it needs", ws.ID, cmd)
 			}
 		}
@@ -512,7 +511,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		}
 	}
 	for _, rel := range all {
-		if !strings.HasPrefix(rel, ".github/workflows/") || rel == ciRel || !(strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) || !stdCompiles.MatchString(read(rel)) {
+		if !strings.HasPrefix(rel, ".github/workflows/") || rel == ciRel || !(strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) || !stdCompiles(read(rel)) {
 			continue
 		}
 		on, _ := stdTriggers(read(rel))
@@ -588,10 +587,25 @@ func stdFormatted(text string) bool {
 	return err == nil && string(out) == src
 }
 
+// stdCompileVerbs are the Cargo verbs that compile (C2, P4).
+var stdCompileVerbs = setOf(strings.Fields("build test clippy check doc rustc"))
+
+// stdCompiles is whether a text runs a Cargo verb that compiles. Each Cargo command is read as the step rules read it (cargoRuns),
+// so a flag, a +toolchain or a --config value before the verb does not hide it (A20-1).
+func stdCompiles(text string) bool {
+	for _, run := range cargoRuns(shellRead(text)) {
+		if stdCompileVerbs[run.verb] {
+			return true
+		}
+	}
+	return false
+}
+
 // stdInstalls is whether an npm package.json runs a script on install.
 func stdInstalls(text string) bool {
 	var pkg struct{ Scripts map[string]string }
-	if json.Unmarshal([]byte(text), &pkg) != nil {
+	if json.Unmarshal([]byte(discover.JSONText(text)), &pkg) != nil { // A20-2: the same reader as the discovery's manifests
+
 		return false
 	}
 	for _, name := range []string{"preinstall", "install", "postinstall"} {
