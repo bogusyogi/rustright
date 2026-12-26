@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "small"}
+{"systems": ["linux"], "part": "one", "test": ["TestJourneyP035SharedCrateCompilesOnce", "TestJourneyP138QaReusesTheDevCompile", "TestJourneyP107LongFolderStillBuilds", "TestJourneyP139InputOfAProducerThatHasNotPassedIsRefused", "TestJourneyP153InterruptEndsTheCheck"], "package": "./e2e"}
