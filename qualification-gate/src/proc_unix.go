@@ -47,10 +47,8 @@ func started(pid int) int64 {
 		n, _ := strconv.ParseInt(fields[19], 10, 64)
 		return n
 	}
-	if t, perr := time.Parse("Mon Jan _2 15:04:05 2006", leaderStart(pid)); perr == nil {
-		return t.Unix()
-	}
-	return 0
+	t, err := time.Parse("Mon Jan _2 15:04:05 2006", leaderStart(pid))
+	return either(err == nil, t.Unix(), 0)
 }
 
 // An alternate shell may create its own session. On cancellation, observe current descendants before the live step leader loses its children. Read only numeric
@@ -173,12 +171,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Env = env
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := c.Start(); err != nil {
-		return nil, err
-	}
-	gone := make(chan struct{})
-	go func() { _ = c.Wait(); close(gone) }()
-	return gone, nil
+	return detachedDone(c, c.Start())
 }
 
 // Kernel file locks are released on process exit.

@@ -48,10 +48,8 @@ var processTable = sync.OnceValue(func() map[int]processRow {
 
 // Discard a reused parent PID.
 func olderParent(parent, pid int) int {
-	if born := started(parent); born == 0 || born > started(pid) {
-		return 0
-	}
-	return parent
+	born := started(parent)
+	return either(born != 0 && born <= started(pid), parent, 0)
 }
 
 func started(pid int) int64 {
@@ -245,12 +243,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	if err != nil {
 		c, err = start(flags)
 	}
-	if err != nil {
-		return nil, err
-	}
-	gone := make(chan struct{})
-	go func() { _ = c.Wait(); close(gone) }()
-	return gone, nil
+	return detachedDone(c, err)
 }
 
 // OsLock opens the file with no sharing; Windows releases it if we die.

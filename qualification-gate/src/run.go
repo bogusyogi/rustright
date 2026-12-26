@@ -173,10 +173,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		}
 		return either(cancelled, stepCancelExit, 124), since(), !cancelled
 	}
-	code := 0
-	if c.ProcessState != nil {
-		code = c.ProcessState.ExitCode()
-	}
+	code := either(c.ProcessState != nil, c.ProcessState.ExitCode(), 0)
 	if code < 0 {
 		code = 1
 		fmt.Fprintf(out, "\ngate: the program did not end by itself: %v\n", c.ProcessState) // killed: its own output says nothing of that
@@ -187,6 +184,16 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 // toolMissing says a command ended because this machine has no such program, or could not start it: the machine is at fault and not the code.
 func toolMissing(code int, tail string) bool {
 	return code == 127 || code == 9009 || runtime.GOOS == "windows" && code != 0 && strings.Contains(tail, "is not recognized as an internal or external command")
+}
+
+// Wait for an already-started detached run independently of its launcher.
+func detachedDone(c *exec.Cmd, err error) (<-chan struct{}, error) {
+	if err != nil {
+		return nil, err
+	}
+	gone := make(chan struct{})
+	go func() { _ = c.Wait(); close(gone) }()
+	return gone, nil
 }
 
 // Bound a short tool query. The last result indicates whether it ran to completion.

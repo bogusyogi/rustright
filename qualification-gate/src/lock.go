@@ -36,11 +36,9 @@ func (f *lockFault) lasting() error {
 // lockHeld is true when some live process holds that lock.
 func lockHeld(path string) bool {
 	probe := &OsLock{path: path}
-	if probe.acquire() {
-		probe.release()
-		return false
-	}
-	return true
+	held := !probe.acquire()
+	probe.release()
+	return held
 }
 
 // acquireSoon takes a lock, allowing for a client that is holding it for an instant to ask whether anyone else does.
