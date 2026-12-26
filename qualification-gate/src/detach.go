@@ -169,7 +169,9 @@ func recordEnd(id string, run M, state string, code int, why string) {
 
 // runDetached is the child: it holds the run's lock for as long as it lives, writes its output to the run's log, runs
 // the route, and records the exit code. A child killed outright leaves no end on record and no lock held.
-func runDetached(id string) (code int) {
+func runDetached(id string) int { return runDetachedPublishing(id, writeJSON) }
+
+func runDetachedPublishing(id string, publish func(string, any) error) (code int) {
 	lock := &OsLock{path: detachLock(id)}
 	if !lock.acquire() {
 		return exitDown
@@ -177,16 +179,22 @@ func runDetached(id string) (code int) {
 	defer lock.release()
 	rec := readJSON(detachFile(id))
 	route := routes[str(rec, "route")]
-	if str(rec, "run_id") != id || rec["state"] != "running" || route == nil {
+	raw, array := rec["args"].([]any)
+	args := strs(raw)
+	if str(rec, "run_id") != id || rec["state"] != "running" || route == nil || rec["args"] != nil && (!array || len(args) != len(raw)) {
+		eprint("gate: detached route was not admitted from " + detachFile(id))
 		return exitDown
 	}
 	if rec["cancel_requested"] == true || isFile(detachCancel(id)) {
 		finishRun(id, "cancelled", exitUsage, "cancelled before start")
 		return exitUsage
 	}
-	stepsFile, detachedID, pinned = stepsOf(id), id, rec["pinned"] == true
 	rec["pid"] = os.Getpid()
-	_ = writeJSON(detachFile(id), rec)
+	if err := publish(detachFile(id), rec); err != nil {
+		eprint("gate: could not record detached runner: " + err.Error())
+		return exitDown
+	}
+	stepsFile, detachedID, pinned = stepsOf(id), id, rec["pinned"] == true
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		defer log.Close()
 		os.Stdout, os.Stderr = log, log
@@ -198,7 +206,7 @@ func runDetached(id string) (code int) {
 		}
 		finishRun(id, runState(code), code, "")
 	}()
-	return route(strs(rec["args"]))
+	return route(args)
 }
 
 // runStatusByID is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
