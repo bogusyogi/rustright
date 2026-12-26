@@ -210,7 +210,7 @@ func pnpmLockCopy(repo, sha, at, to string, deadline float64) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range strings.Split(strings.TrimSuffix(entries, "\x00"), "\x00") {
+	for entry := range strings.SplitSeq(strings.TrimSuffix(entries, "\x00"), "\x00") {
 		meta, name, _ := strings.Cut(entry, "\t")
 		rel := strings.TrimPrefix(name, either(at == ".", "", at+"/"))
 		if mode, _, _ := strings.Cut(meta, " "); mode != "100644" && mode != "100755" || strings.Contains(rel, "/") && !strings.HasPrefix(rel, "patches/") {

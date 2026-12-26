@@ -539,7 +539,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if after == "" && first != "" {
 				queue := laneLock().path + ".queue"
 				waiting, _ := os.ReadDir(queue)
-				if slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name())) }) {
+				if slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name()), true) }) {
 					after = first
 				}
 			}

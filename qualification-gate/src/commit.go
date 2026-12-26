@@ -321,11 +321,10 @@ func commitEntries(repo, sha string) (map[string][3]string, error) {
 		return nil, err
 	}
 	entries := map[string][3]string{} // path: (type, id, mode), including folders
-	for _, item := range strings.Split(text, "\x00") {
-		if meta, path, ok := strings.Cut(item, "\t"); ok {
-			if parts := strings.Fields(meta); len(parts) == 3 {
-				entries[path] = [3]string{parts[1], parts[2], parts[0]}
-			}
+	for item := range strings.SplitSeq(text, "\x00") {
+		meta, path, ok := strings.Cut(item, "\t")
+		if parts := strings.Fields(meta); ok && len(parts) == 3 {
+			entries[path] = [3]string{parts[1], parts[2], parts[0]}
 		}
 	}
 	return entries, nil

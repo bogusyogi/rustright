@@ -235,7 +235,14 @@ func TestJourneyCI(t *testing.T) {
 		// The hosted observation no longer holds local workspace/receipt
 		// leases. An ordinary real fixture build writes a new local pair.
 		j.ask(0, "build", "--workspace", "ws")
-		for _, stage := range []string{"build", "test"} {
+		// That build can legitimately reuse the exact preflight bytes. Change
+		// only whitespace in the disposable latest slot so Stage 1 retention
+		// is exercised independently of newly authored Build/Test receipts.
+		latest := filepath.Join(dir, "preflight.json")
+		if err := os.WriteFile(latest, append([]byte(readText(t, latest)), '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, stage := range []string{"preflight", "build", "test"} {
 			if fileSHA(t, filepath.Join(dir, stage+".json")) == admitted[stage] {
 				t.Fatalf("fixture did not replace the admitted %s receipt", stage)
 			}

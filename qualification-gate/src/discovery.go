@@ -81,15 +81,16 @@ func (b *blobReader) read(rel string) string {
 	header, err := b.out.ReadString('\n')
 	fields := strings.Fields(header)
 	size := -1
-	if err == nil && len(fields) == 3 {
+	if err == nil && len(fields) == 3 && fields[0] == id && fields[1] == "blob" {
 		size, err = strconv.Atoi(fields[2])
 	}
-	if err != nil || size < 0 {
+	if err != nil || size+1 <= 0 { // the blob and its delimiter must fit, including on smaller word sizes
 		b.err = fmt.Errorf("git cat-file answered %q for %s (%v)", strings.TrimSpace(header), rel, err)
 		return ""
 	}
 	body := make([]byte, size+1) // the blob, and the newline that ends it
-	if _, b.err = io.ReadFull(b.out, body); b.err != nil {
+	if _, err := io.ReadFull(b.out, body); err != nil || body[size] != '\n' {
+		b.err = fmt.Errorf("git cat-file did not finish the blob record for %s (%v)", rel, err)
 		return ""
 	}
 	blobTexts.Store(id, string(body[:size]))
