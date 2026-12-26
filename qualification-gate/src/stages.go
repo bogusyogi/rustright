@@ -976,13 +976,10 @@ func runCI(a *parsed, route string) int {
 	}
 	code, ci := run.dispatchAndWatch(route, slug, ref)
 	out["status"], out["ci"] = either(code == exitOK, "pass", either(code == exitFailed, "fail", "refused")), ci
-	if a.flag["json"] {
-		printJSON(out)
-	} else if why := str(ci, "error"); why != "" {
-		fmt.Println("CI: " + why)
-	} else {
-		fmt.Printf("CI: %v %v  %v\n", ci["status"], ci["conclusion"], ci["url"])
-	}
+	a.show(out, func(M) {
+		details := fmt.Sprintf("%v %v  %v", ci["status"], ci["conclusion"], ci["url"])
+		fmt.Println("CI: " + cmp.Or(str(ci, "error"), details))
+	})
 	return code
 }
 

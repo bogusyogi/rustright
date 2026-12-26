@@ -286,7 +286,10 @@ type inputRef struct {
 func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error) {
 	var refs []inputRef
 	plans := map[string][]planStep{} // one plan per producer, however many of its outputs are inputs
-	for _, in := range ws.Inputs {
+	for i, in := range ws.Inputs {
+		if slices.Contains(ws.Inputs[:i], in) {
+			continue // the same selected output occupies one staging path
+		}
 		from := cfg.workspace(in.Workspace)
 		if from == nil {
 			return nil, fmt.Errorf("input %s: there is no workspace %s", in.Output, in.Workspace)
