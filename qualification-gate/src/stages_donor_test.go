@@ -38,9 +38,8 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			store("preflight", M{"schema": "rustright.preflight/1", "commit": donor.sha, "tree": donor.tree, "status": "pass", "named": []string{alpha.ID, beta.ID}})
-			donor.preflightDigest = resultDigest(donor.rkey, donor.tree, "preflight")
-			current.preflightDigest = donor.preflightDigest
+			setDonorFinderPreflight(t, &donor)
+			current.preflightDigest, current.preflightReceipt = donor.preflightDigest, donor.preflightReceipt
 			donorBuild, donorTest := donor.buildDoc([]*Workspace{&alpha}, receipt(alpha)), donor.testDoc([]*Workspace{&alpha}, receipt(alpha))
 			store("build", donorBuild)
 			donorTest["build_digest"] = resultDigest(donor.rkey, donor.tree, "build")
@@ -99,7 +98,7 @@ func TestKeepEarlierDoesNotPromoteIncompleteDonorWorkspaces(t *testing.T) {
 				alpha.Tests = nil
 			}
 			results := donorFinderPassingResult(alpha)
-			r.preflightDigest = "present-fixture-proof"
+			setDonorFinderPreflight(t, r)
 			donorBuild, donorTest := r.buildDoc([]*Workspace{alpha}, results), r.testDoc([]*Workspace{alpha}, results)
 			writeDonorFinderDocument(t, r, "build", donorBuild)
 			donorTest["build_digest"] = resultDigest(r.rkey, r.tree, "build")

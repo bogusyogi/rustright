@@ -390,12 +390,11 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				entry["edited"], entry["reason"] = files, "files-changed"
 				entry["tail"] = note
 			} else if got.code != 0 {
-				entry["exit"] = got.code
-				entry["timed_out"] = got.timedOut
+				stepFailure(entry, got.code, got.timedOut)
 				entry["tail"] = either(got.logPath == "", "the request deadline expired before the check could start", logTail(got.logPath))
-				if got.timedOut || stepCancelled(got.code) {
-					entry["reason"] = either(got.timedOut, "timed-out", "cancelled")
-				} else if toolMissing(got.code, str(entry, "tail")) {
+				if got.timedOut {
+					entry["reason"] = "timed-out"
+				} else if str(entry, "reason") == "" && toolMissing(got.code, str(entry, "tail")) {
 					entry["reason"] = "tool-missing"
 				}
 			}

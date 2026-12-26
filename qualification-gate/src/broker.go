@@ -816,12 +816,10 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				continue
 			}
 			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
-			if len(step.Outputs) > 0 {                                           // a prior output cannot stand in for one this running step does not make
-				if err := clearOutputs(target, step.Outputs); err != nil {
-					entry["status"], entry["reason"], failed = "fail", err.Error(), true
-					report = append(report, entry)
-					continue
-				}
+			if err := clearOutputs(target, step.Outputs); err != nil {           // a prior output cannot stand in for one this running step does not make
+				entry["status"], entry["reason"], failed = "fail", err.Error(), true
+				report = append(report, entry)
+				continue
 			}
 			activePath := p("jobs", str(job, "id"), "active.json")
 			_ = writeJSON(activePath, M{"name": step.Name, "cmd": step.Cmd, "key": step.Key, "log": logPath})

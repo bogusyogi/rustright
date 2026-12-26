@@ -60,7 +60,10 @@ func keptTimes(cwd string, outputs []string) func() {
 }
 
 // untracked is the files and folders in the checkout that its commit does not have.
-func untracked(cwd string) map[string]bool {
+func untracked(cwd string, declared []string) map[string]bool {
+	if len(declared) > 0 {
+		return nil // explicit setup outputs are their own evidence
+	}
 	out, _ := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
 	found := map[string]bool{}
 	for _, name := range strings.Split(out, "\x00") {
@@ -144,7 +147,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 		remove(mark)
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
-		before := untracked(cwd)
+		before := untracked(cwd, step.Outputs)
 		keep := keptTimes(cwd, step.Outputs)
 		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit)
 		keep()
@@ -166,7 +169,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			}
 			if problem == "" {
 				made := []string{}
-				for name, exists := range untracked(cwd) {
+				for name, exists := range untracked(cwd, step.Outputs) {
 					if exists && !before[name] {
 						made = append(made, name)
 					}

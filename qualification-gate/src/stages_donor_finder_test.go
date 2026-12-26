@@ -16,6 +16,12 @@ func TestDonorDoesNotRelabelIndirectCommitReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeDonorFinderPair(t, run, alpha)
+	results := donorFinderPassingResult(beta)
+	build, tests := run.buildDoc([]*Workspace{beta}, results), run.testDoc([]*Workspace{beta}, results)
+	run.keepEarlier(build, tests)
+	if _, carried := build["workspaces"].(M)[alpha.ID]; !carried || len(objs(tests["outcomes"])) != 2 {
+		t.Fatalf("same-commit donor must actually qualify before cross-commit refusal: %v %v", build, tests)
+	}
 	run.sha = "second-commit-same-tree"
 	assertDonorFinderOmitted(t, run, alpha, beta)
 }
@@ -31,12 +37,19 @@ func donorFinderFixture(t *testing.T) (*stageRun, *Workspace, *Workspace) {
 		&cfg.Workspaces[0], &cfg.Workspaces[1]
 }
 
-func writeDonorFinderPair(t *testing.T, run *stageRun, ws *Workspace) {
+func setDonorFinderPreflight(t *testing.T, run *stageRun) {
 	t.Helper()
 	writeDonorFinderDocument(t, run, "preflight", M{
 		"schema": "rustright.preflight/1", "commit": run.sha, "tree": run.tree,
 		"status": "pass", "named": []string{"alpha", "beta"},
 	})
+	run.preflightReceipt = readText(resultFile(run.rkey, run.tree, "preflight"))
+	run.preflightDigest = sha256Hex([]byte(run.preflightReceipt))
+}
+
+func writeDonorFinderPair(t *testing.T, run *stageRun, ws *Workspace) {
+	t.Helper()
+	setDonorFinderPreflight(t, run)
 	results := donorFinderPassingResult(ws)
 	writeDonorFinderDocument(t, run, "build", run.buildDoc([]*Workspace{ws}, results))
 	test := run.testDoc([]*Workspace{ws}, results)
