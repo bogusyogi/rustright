@@ -286,7 +286,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		return "the gate could not read Cargo's messages: " + err.Error()
 	}
 	set := testSet{Exes: exes, Lib: lib}
-	probeEnv := env.with(c.vars...)
+	probeEnv := env.overlay(true, c.vars...)
 	triple := cmp.Or(c.target, probeEnv["CARGO_BUILD_TARGET"])
 	probe := "rustc --print target-libdir"
 	if triple != "" {
@@ -381,7 +381,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			return 127, time.Since(started).Seconds(), false, true
 		}
 		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
-		exeEnv := env.with(c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
+		exeEnv := env.overlay(true, c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
 		exeEnv = withPath(withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir), "PATH", noCargoDir())
 		left := timeoutS - time.Since(started).Seconds()

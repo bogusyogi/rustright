@@ -57,7 +57,7 @@ func stepEnv(declared []string) Env {
 		if !ok || name == "" || ownEnv[upper] || !(machineEnv[upper] || keep[upper]) {
 			continue
 		}
-		env[either(upper == "PATH", upper, name)] = value // Windows spells it Path; every later use says PATH
+		env[either(runtime.GOOS == "windows" || upper == "PATH", upper, name)] = value // Windows spells it Path; every later use says PATH
 	}
 	env["CARGO_HOME"] = realPath(filepath.Dir(cargoConfig())) // one spelling, or Cargo rebuilds every crate the other one built
 	// No step downloads a toolchain: the gate installs what a commit pins, once, before any step (installPinned).
@@ -70,11 +70,23 @@ func stepEnv(declared []string) Env {
 	return env
 }
 
-func (e Env) with(pairs ...string) Env {
+func (e Env) with(pairs ...string) Env { return e.overlay(false, pairs...) }
+
+// An empty CMD SET value unsets the variable; ordinary Gate overrides may intentionally set empty.
+func (e Env) overlay(cmdSet bool, pairs ...string) Env {
 	out := make(Env, len(e)+len(pairs)/2)
 	maps.Copy(out, e)
 	for i := 0; i+1 < len(pairs); i += 2 {
-		out[pairs[i]] = pairs[i+1]
+		name := pairs[i]
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+			maps.DeleteFunc(out, func(k, _ string) bool { return k != name && strings.EqualFold(k, name) })
+		}
+		if runtime.GOOS == "windows" && cmdSet && pairs[i+1] == "" {
+			delete(out, name)
+		} else {
+			out[name] = pairs[i+1]
+		}
 	}
 	return out
 }
@@ -136,8 +148,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	if stepsFile != "" {
 		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid, deadline)))
 	}
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
+	done, _ := detachedDone(c, nil)
 	finished, cancelled := true, false
 	limit := time.After(time.Until(deadline))
 	asked := time.NewTicker(300 * time.Millisecond)
