@@ -28,10 +28,11 @@ func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 	schema := keySchema
 	switch kind {
 	case "setup":
-		schema = 5 // Require per-invocation Node results and direct Rust compiler admission.
+		// 26 December 2026: a setup's pass now also says that no refused compile was swallowed (P120, setup.go), so setups run once more too.
+		schema = 6 // 5: per-invocation Node results and direct Rust compiler admission
 	case "check", "test":
 		// 26 December 2026: a pass now also says that no refused compile was swallowed and that tests ran (P120, P165). What an older Gate
-		// stored does not say that, so checks and tests run once more after the update; builds and setups are kept.
+		// stored does not say that, so checks and tests run once more after the update; builds are kept.
 		schema = 6
 	}
 	return digestOf(struct {
