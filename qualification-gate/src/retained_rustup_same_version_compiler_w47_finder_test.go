@@ -29,7 +29,7 @@ func TestRustFingerprintBindsSelectedBinaryBehindUnchangedRustupProxy(t *testing
 	before := fileDigest(proxy)
 	check := func() string {
 		c := &Config{}
-		value := c.fingerprint(exec.Command("rustc", "-vV"), bin, stepEnv(nil).list())
+		value := c.fingerprint(exec.Command("rustc", "-vV"), bin, stepEnv(nil))
 		if !strings.HasPrefix(value, "0:same selected rustc -vV") {
 			t.Fatalf("fixture did not get the selected compiler's version response: %q", value)
 		}

@@ -38,12 +38,12 @@ func TestALimitIsToldFromARefusal(t *testing.T) {
 		"gh that did not reach GitHub":     {"error connecting to api.github.com", 0, false},
 		"a header only the body speaks of": {answer("403 Forbidden", "", "Retry-After: 5"), 0, false},
 	} {
-		if wait, is := limited(c.answer, now, 0); wait != c.wait || is != c.is {
+		if wait, is := limitedAnswer(c.answer, now, 0); wait != c.wait || is != c.is {
 			t.Errorf("%s: %v %v, want %v %v", name, wait, is, c.wait, c.is)
 		}
 	}
 	for again, want := range map[int]time.Duration{1: 2 * time.Minute, 3: 8 * time.Minute, 4: 15 * time.Minute, 99: 15 * time.Minute} {
-		if wait, is := limited(answer("429 Too Many Requests", "", ""), now, again); wait != want || !is {
+		if wait, is := limitedAnswer(answer("429 Too Many Requests", "", ""), now, again); wait != want || !is {
 			t.Errorf("no time was named %d times before: %v, want %v", again, wait, want)
 		}
 	}
@@ -68,9 +68,14 @@ func TestALimitInAnswersAsGhPrintsThem(t *testing.T) {
 				`{"message":"Resource not accessible by personal access token","status":"403"}gh: Resource not accessible by personal access token (HTTP 403)`, 0, false},
 			"signed out": {" 401 Unauthorized\n" + common + "X-Ratelimit-Limit: 60\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: 1798192920\r\n\r\n" + `{"message":"Bad credentials","status":"401"}gh: Bad credentials (HTTP 401)`, 0, false},
 		} {
-			if wait, is := limited(proto+c.answer, now, 0); wait != c.wait || is != c.is {
+			if wait, is := limitedAnswer(proto+c.answer, now, 0); wait != c.wait || is != c.is {
 				t.Errorf("%s, %s: %v %v, want %v %v", proto, name, wait, is, c.wait, c.is)
 			}
 		}
 	}
+}
+
+func limitedAnswer(answer string, now time.Time, again int) (time.Duration, bool) {
+	head, body, _ := strings.Cut(strings.ReplaceAll(answer, "\r\n", "\n"), "\n\n")
+	return limited(head, body, now, again)
 }

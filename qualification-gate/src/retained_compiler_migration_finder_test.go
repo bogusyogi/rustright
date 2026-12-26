@@ -24,7 +24,7 @@ func TestExplicitRustcCannotBorrowLegacyRetainedCompilerProof(t *testing.T) {
 			ws := &Workspace{ID: "legacy-rustc", Dir: ".", Reads: []string{"fixture"}, Build: []Step{{Cmd: build}}, Tests: []Step{{Cmd: test}}}
 			plan := func(runner bool) []planStep {
 				t.Helper()
-				steps, err := workspacePlan(repo.dir, sha, &Config{Env: env}, ws, "test", runner)
+				steps, err := workspacePlan(repo.dir, sha, &Config{Env: env}, ws, "build", runner)
 				if err != nil || len(steps) != 2 || steps[0].Class != "build" || steps[1].Class != "test" {
 					t.Fatalf("workspace plan: %+v, %v", steps, err)
 				}

@@ -22,8 +22,7 @@ var (
 )
 
 // limited says that GitHub asks us to come back later, and after how long. A refusal for want of a right is a 403 as well, and no wait helps it.
-func limited(answer string, now time.Time, again int) (time.Duration, bool) {
-	head, body, _ := strings.Cut(strings.ReplaceAll(answer, "\r\n", "\n"), "\n\n")
+func limited(head, body string, now time.Time, again int) (time.Duration, bool) {
 	says := map[string]int64{"x-ratelimit-remaining": -1}
 	for _, m := range limitHeader.FindAllStringSubmatch(head, -1) {
 		says[strings.ToLower(m[1])], _ = strconv.ParseInt(m[2], 10, 64)

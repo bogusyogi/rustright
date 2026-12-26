@@ -1029,7 +1029,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 		if stopping.Load() || !time.Now().Before(deadline) {
 			break // a watch already stopped cannot certify a late reply
 		}
-		_, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
+		headers, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
 		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
 			failures, limits = 0, 0
 			switch {
@@ -1045,7 +1045,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 				}
 				return either(f[2] == "success", exitOK, either(f[2] == "failure", exitFailed, exitUsage)), ci
 			}
-		} else if wait, is := limited(out, time.Now(), limits); is { // no fault of the run's, and it is never sent again
+		} else if wait, is := limited(headers, said, time.Now(), limits); is { // no fault of the run's, and it is never sent again
 			pause, limits = min(wait, time.Until(deadline)), limits+1
 			eprint(fmt.Sprintf("GitHub limits requests: the next look is at %s, and the run goes on at %s", time.Now().Add(pause).Format("15:04:05"), url))
 		} else if failures++; failures >= 5 {

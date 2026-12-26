@@ -218,16 +218,21 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 	for _, ws := range selected {
 		ids = append(ids, ws.ID)
 	}
-	for _, rec := range liveRuns("asked") {
-		theirs, _ := rec["workspaces"].([]any)
-		same := slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) })
-		if str(h.rec, "route") == "remote" { // it compiles nothing here, so only the same commit is the same run
-			same = str(rec, "commit") == str(h.rec, "commit")
-		}
-		if str(rec, "repo_key") != rkey || str(rec, "route") != str(h.rec, "route") || !same {
+	for _, rec := range liveRuns("asked", true) {
+		repo, route := str(rec, "repo_key"), str(rec, "route")
+		if repo != "" && repo != rkey || route != "" && route != str(h.rec, "route") {
 			continue
 		}
-		id := str(rec, "run_id")
+		theirs, listed := rec["workspaces"].([]any)
+		commit, id := str(rec, "commit"), str(rec, "run_id")
+		if repo == "" || route == "" || id == "" || route == "remote" && commit == "" ||
+			route != "remote" && (!listed || slices.ContainsFunc(theirs, func(v any) bool { name, _ := v.(string); return name == "" })) {
+			return nil, refusal{"cannot verify the scope of a live build claim; retry once that claim ends"}
+		}
+		overlaps := slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) })
+		if !either(route == "remote", commit == str(h.rec, "commit"), overlaps) { // remote is scoped by commit only
+			continue
+		}
 		return nil, refusal{fmt.Sprintf("same-build: gate %s of %v at %s was asked for at %s in %s and has not ended (run %s). Wait for it: gate wait %s. Or stop it and run this again: gate cancel %s",
 			str(rec, "route"), theirs, short(rec["commit"]), str(rec, "started_at"), str(rec, "folder"), id, id, id)}
 	}
@@ -262,17 +267,18 @@ func holdsIn(dir, id string) bool { at := p(dir, id+".lock"); return exists(at) 
 
 // liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed,
 // and what it had started is ended: a compiler outlived its killed build and wrote the same build folder as the next one (23 December 2026).
-func liveRuns(dir string) (runs []M) {
+func liveRuns(dir string, includeUnreadable ...bool) (runs []M) {
 	files, _ := filepath.Glob(p(dir, "*.json"))
 	for _, file := range files {
 		rec := readJSON(file)
+		id, owner := strings.TrimSuffix(filepath.Base(file), ".json"), str(rec, "run_id")
+		bound := id != "" && owner == id
 		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
-			if !exists(file) { // it ended between the two looks: a run takes its record away before it gives up its lock
+			if !exists(file) || owner != "" && !bound { // do not act on a record for a different lease
 				continue
 			}
 			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
-			id := strings.TrimSuffix(filepath.Base(file), ".json")
-			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
+			if pid, _ := num(rec, "pid"); bound && pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
 				if live := processBirth(leaderStart(int(pid))); live == "" || str(rec, "pid_start") != "" && live != processBirth(str(rec, "pid_start")) { // the pid may be another's by now
 					if ownedSteps(id, true) != "" {
 						continue
@@ -288,8 +294,8 @@ func liveRuns(dir string) (runs []M) {
 			}
 			remove(file)
 			remove(lock)
-		} else if rec != nil {
-			runs = append(runs, rec)
+		} else if bound || slices.Contains(includeUnreadable, true) && exists(file) {
+			runs = append(runs, either(id != "" && (owner == "" || bound), rec, nil))
 		}
 	}
 	return runs

@@ -17,7 +17,7 @@ func checkUniqueStagedInputs(t *testing.T, names []string) {
 	for _, name := range names {
 		consumer.Inputs = append(consumer.Inputs, WorkspaceInput{Workspace: "producer", Output: name})
 	}
-	cfg, err := parseConfig(string(encodeJSON(Config{Workspaces: []Workspace{producer, consumer}})), "fixture")
+	cfg, err := parseConfig(string(encodeJSON(Config{Workspaces: []Workspace{producer, consumer}, Checks: []Check{{ID: "check", Kind: "node", Cmd: "echo preflight"}}})), "fixture")
 	if err != nil || len(cfg.workspace("consumer").Inputs) != len(names) {
 		t.Fatalf("fixture must parse and preserve its explicit declarations: %v", err)
 	}

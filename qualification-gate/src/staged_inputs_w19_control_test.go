@@ -12,7 +12,7 @@ func TestStagedGoWorkspaceMayNotDeclarePerWorkspaceSetup(t *testing.T) {
 	consumer := Workspace{ID: "consumer", Kind: "go", Toolchain: "go1.27.5",
 		Inputs: []WorkspaceInput{{Workspace: "producer", Output: "a"}}, Tests: []Step{{Cmd: "go test ./..."}}}
 	parse := func() error {
-		_, err := parseConfig(string(encodeJSON(Config{Workspaces: []Workspace{producer, consumer}})), "fixture")
+		_, err := parseConfig(string(encodeJSON(Config{Workspaces: []Workspace{producer, consumer}, Checks: []Check{{ID: "check", Kind: "node", Cmd: "echo preflight"}}})), "fixture")
 		return err
 	}
 	if err := parse(); err != nil {

@@ -111,6 +111,9 @@ func stepCancelled(code int) bool { return code == stepCancelExit && stopping.Lo
 
 // For a signing step, execute the named program directly to bind its PID.
 func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, timeoutS float64, args ...string) (int, float64, bool) {
+	if timeoutS <= 0 {
+		return 124, 0, true
+	}
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	started := time.Now()
 	since := func() float64 { return time.Since(started).Seconds() }

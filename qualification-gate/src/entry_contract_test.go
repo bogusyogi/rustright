@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -225,13 +226,21 @@ func TestGoFetchDownloadsIntoTheModuleCacheBuildReads(t *testing.T) {
 
 // `gate stored` names a failed build as fail, and a build that never ran (or ran for another tree) as missing.
 func TestStoredBuildStatusTellsFailedFromNeverRun(t *testing.T) {
-	doc := M{"commit": "abc", "tree": "t1", "status": "fail", "workspaces": M{"app": M{"status": "fail"}, "lib": M{"status": "pass"}}}
+	r := &stageRun{sha: "abc", tree: "t1"}
+	doc := r.buildDoc([]*Workspace{{ID: "app"}, {ID: "lib"}}, map[string]M{
+		"app": {"status": "fail"}, "lib": {"status": "pass"},
+	})
+	untagged := maps.Clone(doc)
+	delete(untagged, "schema")
+	foreign := maps.Clone(doc)
+	foreign["schema"] = "rustright.build/2"
 	for _, tc := range []struct {
 		doc            M
 		tree, ws, want string
 	}{
 		{doc, "t1", "", "fail"}, {doc, "t1", "app", "fail"}, {doc, "t1", "lib", "pass"},
 		{doc, "t1", "other", "missing"}, {doc, "t2", "app", "missing"}, {nil, "t1", "", "missing"},
+		{untagged, "t1", "lib", "missing"}, {foreign, "t1", "lib", "missing"},
 	} {
 		if got := storedBuildStatus(tc.doc, tc.tree, tc.ws); got != tc.want {
 			t.Errorf("%s %q: %s, want %s", tc.tree, tc.ws, got, tc.want)

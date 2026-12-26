@@ -17,7 +17,7 @@ func TestReleasedCargoVerdictCannotStandInForNativePathEvidence(t *testing.T) {
 	ws := &Workspace{ID: "release-runtime", Dir: ".", Reads: []string{"fixture"}, Build: []Step{{Cmd: producer}}, Tests: []Step{{Cmd: consumer}}}
 	plan := func(runner bool) []planStep {
 		t.Helper()
-		steps, err := workspacePlan(repo.dir, sha, &Config{Env: []string{alias}}, ws, "test", runner)
+		steps, err := workspacePlan(repo.dir, sha, &Config{Env: []string{alias}}, ws, "build", runner)
 		if err != nil || len(steps) != 2 || steps[0].Class != "build" || steps[1].Class != "test" {
 			t.Fatalf("workspace plan: %+v, %v", steps, err)
 		}

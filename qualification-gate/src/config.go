@@ -497,17 +497,10 @@ type Context struct {
 }
 
 // Memoize tool answers per request under ctxMu. Long-lived services must see replacements (B11).
-func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
-	guarded := Env{}
-	for _, kv := range env {
-		if name, value, ok := strings.Cut(kv, "="); ok {
-			guarded[name] = value
-		}
-	}
-	guarded = guarded.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint")
-	guarded = tripwireEnv(guarded)
+func (c *Config) fingerprint(cmd *exec.Cmd, where string, base Env) string {
+	guarded := base.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint")
 	// A fingerprint is a version question, never permission to compile while planning preflight.
-	env = guarded.list()
+	env := tripwireEnv(guarded).list()
 	sorted := slices.Sorted(slices.Values(env))
 	id := digestOf([]any{cmd.Args, where, sorted})
 	if known, ok := c.said[id]; ok {
@@ -567,14 +560,14 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 	if kind == "node" || kind == "go" {
 		ctx.Kind = kind
 	}
-	where, env := "", stepEnv(c.Env).list()
+	where, env := "", stepEnv(c.Env)
 	if c.repo != "" {
 		pin := ""
 		var err, keyErr error
 		if rust {
 			where, pin, err = c.toolchainDir(dir)
 			if err == nil && pin != "" && !c.probeOnly {
-				err = installPinned(where, env, c.deadline)
+				err = installPinned(where, env.list(), c.deadline)
 			}
 		} else {
 			where = home()
@@ -583,7 +576,7 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 		failure = errors.Join(err, keyErr) // keyed as no repository, or on the machine's default toolchain
 		// rustup is not to fetch a toolchain for a question: one that is not there says so, at once.
 		if rust {
-			quiet := append(slices.Clone(env), "RUSTUP_AUTO_INSTALL=0")
+			quiet := env.with("RUSTUP_AUTO_INSTALL", "0")
 			ctx.Toolchain = []string{pin, c.fingerprint(exec.Command("rustc", "-vV"), where, quiet),
 				c.fingerprint(exec.Command("cargo", "-V"), where, quiet)}
 		}
@@ -620,9 +613,9 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 
 // goIdentity is the go a step runs (its pin, what it says it is, where it lives and `go version`): what a pass that
 // ran Go holds for. The caller holds ctxMu.
-func (c *Config) goIdentity(bin, pin, where string, env []string) []string {
+func (c *Config) goIdentity(bin, pin, where string, env Env) []string {
 	bin = either(bin == "", "go", bin)
-	local := append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")
+	local := env.with("GOTOOLCHAIN", "local", "GOWORK", "off")
 	return []string{pin, c.fingerprint(exec.Command(bin, "env", "GOVERSION", "GOROOT"), where, local),
 		c.fingerprint(exec.Command(bin, "version"), where, local)}
 }

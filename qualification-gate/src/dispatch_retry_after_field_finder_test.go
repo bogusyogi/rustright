@@ -25,7 +25,7 @@ func TestCIWatchHonorsRetryAfterField(t *testing.T) {
 				message = "resource not accessible"
 			}
 			raw := "HTTP/1.1 " + tc.status + "\r\n" + tc.header + "\r\n\r\n" + message
-			delay, limited := limited(raw, now, 0)
+			delay, limited := limitedAnswer(raw, now, 0)
 			if delay != tc.want || limited != tc.rateLimited {
 				t.Fatalf("watch delay = %v, rate limited = %v; want %v, %v", delay, limited, tc.want, tc.rateLimited)
 			}

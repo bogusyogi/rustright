@@ -42,7 +42,7 @@ func testFetchDeadlineBoundsPrecheck(t *testing.T, phase string, resolved bool) 
 		name := either(slow, "stalled", "normal")
 		t.Run(name, func(t *testing.T) {
 			repo := initFetchRepo(t, map[string]string{
-				".gate.toml":     "# " + phase + " " + name + " " + t.TempDir() + "\n[workspace.web]\ndir = \".\"\nkind = \"node\"\ntests = [\"node -e 1\"]\n",
+				".gate.toml":     "# " + phase + " " + name + " " + t.TempDir() + "\n[workspace.web]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"package.json\"]\ntests = [\"node -e 1\"]\n",
 				"pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
 				"package.json":   "{}\n",
 			})
