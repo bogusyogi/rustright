@@ -415,6 +415,9 @@ func execDependency(repoPath, rev, lane string, want []string, offline bool, tim
 				if !cfg.committed[lock] {
 					return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "no committed Cargo.lock beside " + ws.Dir}, exitFailed
 				}
+				if rel := path.Join(path.Dir(lock), "Cargo.toml"); !cfg.committed[rel] {
+					return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "Cargo manifest does not belong to the selected commit: " + rel}, exitFailed
+				}
 				if rel := uncommittedCargoConfig(repo, path.Dir(lock), cfg.committed); rel != "" {
 					return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "Cargo config does not belong to the selected commit: " + rel}, exitFailed
 				}
