@@ -197,8 +197,8 @@ func writeJSON(path string, v any) error { return writeBytes(path, encodeJSON(v)
 // syncFileB makes the bytes of a file reach the disk before the file takes the name it is read by; a test replaces it (P042, 26 December 2026).
 var syncFileB = func(f *os.File) error { return f.Sync() }
 
-// syncDirB makes a rename in a folder reach the disk. Windows cannot open a folder to sync it.
-func syncDirB(dir string) error {
+// syncDirB makes a rename in a folder reach the disk. Windows cannot open a folder to sync it. A test replaces it (attack 22, 2).
+var syncDirB = func(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
@@ -229,13 +229,16 @@ func writeBytes(path string, raw []byte) error {
 	if err == nil {
 		err = settled(func() error { return replaceFile(tmp, path) })
 	}
-	if err == nil {
-		err = syncDirB(filepath.Dir(path))
-	}
 	if err != nil {
 		_ = os.Remove(tmp)
+		return err
 	}
-	return err
+	// The new bytes are in place, and a reader sees them. A folder that cannot be synced only means they may not survive a power loss; then the
+	// name still leads to a whole file, the old one or this one, so the write stands and the loss is said (attack 22, 2).
+	if serr := syncDirB(filepath.Dir(path)); serr != nil {
+		eprint("gate: " + path + " is written, but its folder could not be synced: " + serr.Error() + "; it may not survive a power loss")
+	}
+	return nil
 }
 
 // Retry transient sharing failures on Windows for one second. Missing files return immediately.

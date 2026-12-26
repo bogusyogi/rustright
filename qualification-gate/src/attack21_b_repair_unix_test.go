@@ -90,7 +90,7 @@ func TestAttack21UnrecordedCancelSaysSo(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	said := stderrOfA21(t, func() { noteCancel(id, "a test") })
-	if !strings.Contains(said, "was not recorded") {
+	if !strings.Contains(said, "could not be recorded") {
 		t.Errorf("a stop that was not recorded says nothing: %q", said)
 	}
 }

@@ -50,8 +50,8 @@ func noteCancel(id, by string) {
 		return
 	}
 	cur["cancel_requested"], cur["cancelled_by"] = true, by
-	if err := writeJSON(detachFile(id), cur); err != nil { // the stop is still asked for; the run will end as a failure, not as cancelled (attack 21, 2)
-		eprint("gate: the stop was not recorded in run " + id + "'s record: " + err.Error() + "; the run will end as a failure, not as cancelled")
+	if err := writeJSON(detachFile(id), cur); err != nil { // the record is not updated, and the stop is not named in it (attack 21, 2; attack 22, 1)
+		eprint("gate: the stop request could not be recorded in run " + id + "'s record: " + err.Error())
 	}
 }
 

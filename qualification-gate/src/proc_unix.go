@@ -160,11 +160,21 @@ func endGroup(pid int) {
 	}
 }
 
-// signalRunB sends a run's process its signal; a test replaces it (attack 21, 4).
+// processGoneB is whether the system says a process is gone: signal 0 gives ESRCH. EPERM means it is there, and so does an answer that
+// was never given (attack 23).
+func processGoneB(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == syscall.ESRCH }
+
+// signalRunB sends a run's process its signal, and killOwnedB ends a process a run owns; a test replaces them (attack 21, 4; attack 22, 4).
 var signalRunB = syscall.Kill
 
+var killOwnedB = func(p *os.Process) error { return p.Kill() }
+
 // stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself. A process that is gone already is no error (attack 21, 4).
+// pid 0 and 1 and below are no run's process, and nothing is signalled for them (attack 22, 4).
 func stopRun(pid int) error {
+	if pid <= 1 {
+		return syscall.EINVAL
+	}
 	if err := signalRunB(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
 		return err
 	}
@@ -175,9 +185,12 @@ func onStopRequest(func()) {} // SIGTERM is the request
 
 // killRun ends a detached run's process, the steps it owns in sessions of their own, and what those started.
 func killRun(pid int) {
+	if pid <= 1 { // pid 0 is our own group, 1 and below are everyone's: no run has either (attack 22, 4)
+		return
+	}
 	for owned := range detached(pid) {
 		if p, err := os.FindProcess(owned); err == nil {
-			_ = p.Kill()
+			_ = killOwnedB(p)
 		}
 	}
 	if pid > 1 {
