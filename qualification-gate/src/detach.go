@@ -223,7 +223,7 @@ func runStatusByID(id string) (rec M, ok bool) {
 	}
 	n, hasExit := num(rec, "exit_code")
 	state, code := str(rec, "state"), int(n)
-	if str(rec, "run_id") != id || state != "running" && (!hasExit || n < 0 || n > 1<<31-1 || n != float64(code) || state != runState(code) && !(state == "cancelled" && code == exitUsage)) { // corrupt is not running (L111)
+	if str(rec, "run_id") != id || state != "running" && (str(rec, "status") != state || !hasExit || n < 0 || n > 1<<31-1 || n != float64(code) || state != runState(code) && !(state == "cancelled" && code == exitUsage)) { // corrupt is not running (L111)
 		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, true
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))

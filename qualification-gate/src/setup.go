@@ -120,8 +120,8 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 	if len(steps) > 0 { // a preflight and a build of one checkout prepare the same folder: one at a time
 		lock := &OsLock{path: filepath.Join(filepath.Dir(marksDir), "setup.lock")}
 		for !lock.acquire() {
-			if stopping.Load() || capS() < 1 {
-				return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false, "tail": "another setup of this folder did not end"}}, false
+			if stop, fault := stopping.Load() || capS() < 1, lock.lasting(); stop || fault != nil {
+				return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false, "tail": either(stop, "another setup of this folder did not end", fmt.Sprint(fault))}}, false
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
