@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -295,8 +294,7 @@ func cleanOrDot(path string) string {
 	return either(c == "", ".", c)
 }
 
-// objectIDs is git's id for each path at that commit: a blob id for a file, a tree id for a folder. A path that does not exist gets "absent", so adding the file later
-// changes the answer.
+// objectIDs returns the immutable cache identity for each path, or "absent".
 func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -304,7 +302,7 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	entries, err := commitEntries(repo, sha)
 	if err != nil {
 		return nil, err
-	} else if _, err := lsFiles(repo, sha, paths); err != nil {
+	} else if _, err := indexedFiles(entries, paths); err != nil {
 		return nil, err
 	}
 	result := make([][2]string, len(paths))
@@ -322,13 +320,12 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	return result, nil
 }
 
-// commitEntries is everything at that commit, folders included, by path: (type, id, mode). One git call for the commit.
 func commitEntries(repo, sha string) (map[string][3]string, error) {
 	text, err := git(repo, "ls-tree", "-r", "-t", "-z", sha)
 	if err != nil {
 		return nil, err
 	}
-	entries := map[string][3]string{}
+	entries := map[string][3]string{} // path: (type, id, mode), including folders
 	for _, item := range strings.Split(text, "\x00") {
 		if meta, path, ok := strings.Cut(item, "\t"); ok {
 			if parts := strings.Fields(meta); len(parts) == 3 {
@@ -339,12 +336,15 @@ func commitEntries(repo, sha string) (map[string][3]string, error) {
 	return entries, nil
 }
 
-// lsFiles is every file under those paths at that commit, as (path, blob id). A submodule under them is an error.
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	entries, err := commitEntries(repo, sha)
 	if err != nil {
 		return nil, err
 	}
+	return indexedFiles(entries, paths)
+}
+
+func indexedFiles(entries map[string][3]string, paths []string) ([][2]string, error) {
 	var names []string
 	for _, path := range paths {
 		names = append(names, cleanOrDot(path))
@@ -362,7 +362,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 			out = append(out, [2]string{path, entry[2] + ":" + entry[1]})
 		}
 	}
-	sort.Slice(out, func(a, b int) bool { return out[a][0] < out[b][0] })
+	slices.SortFunc(out, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 	return out, nil
 }
 

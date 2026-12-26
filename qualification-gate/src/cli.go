@@ -525,7 +525,6 @@ func admittedPreflight(build M, id string) (string, string) {
 	return str(build, "preflight_digest"), str(build, "preflight_receipt")
 }
 
-// storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
 func storedBuildStatus(doc M, tree, workspace string) string {
 	status := str(doc, "status")
 	if workspace != "" {
@@ -534,24 +533,26 @@ func storedBuildStatus(doc M, tree, workspace string) string {
 	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
-// linkedTestsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
-// build.json beside it. A test that failed, is pending or cancelled, or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
+// OD-10: each required test must have exactly one outcome linked to this tree and build.
 func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]bool) string {
 	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != buildDigest {
 		return "missing"
 	}
-	status := "pass"
+	status, seen := "pass", map[string]bool{}
 	for _, row := range objs(doc["outcomes"]) {
 		key := str(row, "workspace") + "\x00" + str(row, "name")
 		if !required[key] {
 			continue
 		}
-		delete(required, key)
+		if seen[key] {
+			return "missing"
+		}
+		seen[key] = true
 		if got := str(row, "status"); got != "pass" && status == "pass" {
 			status = either(got == "fail" || got == "failed" || got == "pending" || got == "cancelled", got, "missing")
 		}
 	}
-	return either(len(required) > 0, "missing", status)
+	return either(len(seen) != len(required), "missing", status)
 }
 
 func repoFromArgs(pos []string) (string, error) {
@@ -569,8 +570,7 @@ func requestedCommit(a *parsed) (repo, sha string, err error) {
 	return repo, sha, nil
 }
 
-// inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for the same commit. It reads the commit only: no service
-// and no gate home. The standard check, which the gate runs in-process, is listed with an empty cmd.
+// inspectSteps deterministically lists a commit’s checks and steps without gate home or service; the in-process check has an empty cmd.
 func inspectSteps(a *parsed) int {
 	repo, sha, err := requestedCommit(a)
 	if err != nil {
