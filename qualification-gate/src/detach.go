@@ -135,7 +135,7 @@ func detachRun(route string, a *parsed, args []string) int {
 // cancelled, whatever the code of the process that stopped.
 func finishRun(id, state string, code int, why string) {
 	rec := readJSON(detachFile(id))
-	if str(rec, "run_id") != id || rec["state"] != "running" {
+	if str(rec, "run_id") != id || rec["state"] != "running" || rec["status"] != "running" {
 		return
 	}
 	if rec["cancel_requested"] == true || isFile(detachCancel(id)) {
@@ -181,7 +181,7 @@ func runDetachedPublishing(id string, publish func(string, any) error) (code int
 	route := routes[str(rec, "route")]
 	raw, array := rec["args"].([]any)
 	args := strs(raw)
-	if str(rec, "run_id") != id || rec["state"] != "running" || route == nil || rec["args"] != nil && (!array || len(args) != len(raw)) {
+	if str(rec, "run_id") != id || rec["state"] != "running" || rec["status"] != "running" || route == nil || rec["args"] != nil && (!array || len(args) != len(raw)) {
 		eprint("gate: detached route was not admitted from " + detachFile(id))
 		return exitDown
 	}
@@ -236,7 +236,7 @@ func observeRun(id string, preferAsked bool) (rec M, foreground, ok bool) {
 	}
 	n, hasExit := num(rec, "exit_code")
 	state, code := str(rec, "state"), int(n)
-	if str(rec, "run_id") != id || state != "running" && (str(rec, "status") != state || !hasExit || n < 0 || n > 1<<31-1 || n != float64(code) || state != runState(code) && !(state == "cancelled" && code == exitUsage)) { // corrupt is not running (L111)
+	if str(rec, "run_id") != id || str(rec, "status") != state || state != "running" && (!hasExit || n < 0 || n > 1<<31-1 || n != float64(code) || state != runState(code) && !(state == "cancelled" && code == exitUsage)) { // corrupt is not running (L111)
 		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, false, true
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))

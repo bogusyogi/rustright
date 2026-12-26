@@ -248,10 +248,10 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 1<<26)
 	for sc.Scan() {
-		line := sc.Text()
+		line := sc.Bytes()
 		var m cargoMessage
-		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &m) != nil || m.Reason == "" {
-			out.WriteString(line + "\n")
+		if len(line) == 0 || line[0] != '{' || json.Unmarshal(line, &m) != nil || m.Reason == "" {
+			out.WriteString(string(line) + "\n")
 			continue
 		}
 		switch {
