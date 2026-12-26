@@ -159,11 +159,11 @@ func ciPolicy(text string, called func(string) (string, bool), seen map[string]s
 	at = append(at, []int{len(jobs)})
 	for n, m := range at[:len(at)-1] {
 		body := jobs[m[1]:at[n+1][0]]
-		limits := limit.FindAllStringSubmatch(body, 2)
-		if len(limits) == 1 && valid.MatchString(limits[0][1]) {
+		limits, calls := limit.FindAllStringSubmatch(body, 2), call.FindAllStringSubmatch(body, 2)
+		if len(calls) == 0 && len(limits) == 1 && valid.MatchString(limits[0][1]) {
 			continue
 		}
-		if calls := call.FindAllStringSubmatch(body, 2); len(limits) == 0 && len(calls) == 1 {
+		if len(limits) == 0 && len(calls) == 1 {
 			if target, local := strings.CutPrefix(strings.Trim(calls[0][1], `"'`), "./"); local {
 				if declared, exists := seen[target]; exists && declared == "\x00" {
 					return "reusable workflow cycle at " + target

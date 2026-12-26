@@ -310,7 +310,7 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 		cwd, label, argv = filepath.Dir(manifest), "cargo fetch --locked", []string{realCargo, "fetch", "--locked", "--manifest-path", manifest}
 	case "node": // into pnpm's store from a copy of the lock, so that the checkout's node_modules is left alone
 		lockAt := path.Dir(lock)
-		cwd, label = p("state", "fetch-"+strings.ReplaceAll(lockAt, "/", "-")+"-"+runID), "pnpm fetch" // one folder for each lock, or ${PWD} would differ
+		cwd, label = p("state", "fetch-"+sha256Hex([]byte(lockAt))+"-"+runID), "pnpm fetch" // one folder for each lock, or ${PWD} would differ
 		defer os.RemoveAll(cwd)
 		if err := pnpmLockCopy(repo, sha, lockAt, cwd, deadline); err != nil {
 			why = "the lock could not be copied: " + err.Error()
