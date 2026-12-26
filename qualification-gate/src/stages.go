@@ -817,10 +817,9 @@ func tellPulse(flag string) {
 // keepEarlier carries unnamed workspaces only from a linked pair, read under results.lock.
 func (r *stageRun) keepEarlier(build, test M) {
 	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.tree, "build")), readJSON(resultFile(r.rkey, r.tree, "test"))
-	if str(wasTest, "schema") != testReceiptSchema || str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree ||
-		r.sha == "" || str(wasBuild, "commit") != r.sha || str(wasTest, "commit") != r.sha ||
-		str(wasBuild, "run_id") == "" || str(wasBuild, "preflight_digest") == "" || str(wasTest, "build_digest") == "" ||
-		str(wasTest, "build_digest") != resultDigest(r.rkey, r.tree, "build") {
+	if str(wasBuild, "tree") != r.tree || r.sha == "" || str(wasBuild, "commit") != r.sha || str(wasTest, "commit") != r.sha ||
+		str(wasBuild, "run_id") == "" || str(wasBuild, "preflight_digest") == "" ||
+		linkedTestsStatus(wasTest, r.tree, resultDigest(r.rkey, r.tree, "build"), nil) != "pass" { // shape/link only; never a donor test verdict
 		return
 	}
 	mine := build["workspaces"].(M)

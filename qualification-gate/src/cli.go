@@ -294,7 +294,7 @@ func cmdWait(args []string) int {
 			case !ok:
 				eprint("gate wait: no such run: " + label)
 				worst = max(worst, exitUsage)
-			case rec["state"] == "running" || isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
+			case rec["state"] == "running" || rec["state"] != "unreadable" && isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
 				return false
 			default:
 				printRunStatus(rec)
@@ -423,7 +423,6 @@ func cmdStored(args []string) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
-	knownTests := str(tests, "schema") == testReceiptSchema
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
 		"build_digest": buildDigest, "test_digest": testDigest, "tests_status": "not-required"}, either(passed, exitOK, exitFailed)
 	out["build_status"] = storedBuildStatus(build, tree, "")
@@ -443,7 +442,7 @@ func cmdStored(args []string) int {
 	}
 	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
 	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
-	if knownTests && authored == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+	if str(tests, "schema") == testReceiptSchema && authored == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
 		for _, row := range objs(tests["outcomes"]) {
 			if str(row, "status") == "pass" {
 				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
@@ -495,7 +494,7 @@ func cmdStored(args []string) int {
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			status := either(knownTests && authored != "" && str(build, "tree") == tree && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
+			status := either(authored != "" && str(build, "tree") == tree && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
 			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
 		} else if _, err := os.Lstat(resultFile(rkey, tree, "test")); to == "package" || !os.IsNotExist(err) {
 			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
@@ -533,12 +532,12 @@ func storedBuildStatus(doc M, tree, workspace string) string {
 	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
-// OD-10: each required test must have exactly one outcome linked to this tree and build.
+// OD-10: validate linked receipt structure and selected outcomes; nil required checks structure only.
 func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]string) string {
 	raw, _ := doc["outcomes"].([]any)
 	typed, _ := doc["outcomes"].([]M)
 	rows := objs(doc["outcomes"])
-	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != buildDigest ||
+	if digest := str(doc, "build_digest"); str(doc, "schema") != testReceiptSchema || str(doc, "tree") != tree || digest == "" || digest != buildDigest ||
 		(raw == nil && typed == nil || raw != nil && len(raw) != len(rows) || slices.ContainsFunc(typed, func(row M) bool { return row == nil })) {
 		return "missing"
 	}

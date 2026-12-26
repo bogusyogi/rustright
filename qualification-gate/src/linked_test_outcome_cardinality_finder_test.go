@@ -24,7 +24,7 @@ func TestLinkedTestsRejectDuplicateRequiredOutcomes(t *testing.T) {
 		{"repeating a pass is still ambiguous", []M{first, second, first}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			receipt := M{"tree": tree, "build_digest": build, "outcomes": tc.rows}
+			receipt := M{"schema": testReceiptSchema, "tree": tree, "build_digest": build, "outcomes": tc.rows}
 			required := map[string]string{"app\x00test:1": "test:1-inputs", "app\x00test:2": "test:2-inputs"}
 			if got := linkedTestsStatus(receipt, tree, build, required); (got == "pass") != tc.pass {
 				t.Errorf("linkedTestsStatus = %q, wanted pass = %v", got, tc.pass)
@@ -53,7 +53,7 @@ func TestLinkedTestOutcomesDistinguishEmptyListsAndMalformedRows(t *testing.T) {
 		{"unselected plus JSON scalar row", []any{row, false}, "missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := M{"tree": tree, "build_digest": build, "outcomes": tc.rows}
+			doc := M{"schema": testReceiptSchema, "tree": tree, "build_digest": build, "outcomes": tc.rows}
 			if got := linkedTestsStatus(doc, tree, build, nil); got != tc.want {
 				t.Errorf("status = %q, want %q", got, tc.want)
 			}
@@ -83,7 +83,7 @@ func TestLinkedTestOutcomeIdentityPrecedesWorkspaceSelection(t *testing.T) {
 		{"noncanonical ordinal", other("other", "test:02", "pass"), "missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := M{"tree": tree, "build_digest": build, "outcomes": []M{pass, tc.row}}
+			doc := M{"schema": testReceiptSchema, "tree": tree, "build_digest": build, "outcomes": []M{pass, tc.row}}
 			if got := linkedTestsStatus(doc, tree, build, map[string]string{"app\x00test:1": "inputs"}); got != tc.want {
 				t.Errorf("status = %q, want %q", got, tc.want)
 			}
