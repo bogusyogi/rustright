@@ -73,9 +73,13 @@ func TestP137MovedGateKeepsItsStandardPass(t *testing.T) {
 		j.write("src.txt", "x\n")
 		j.plan(planOf(nil, space("ws", map[string]any{"b": []string{j.note("b")}})))
 		j.commit("a commit")
+		// A preflight row reports a cached check as "pass" with "cached": true (stages.go:153-160): the flag is what is read here.
 		first := checkRows(j.ask(0, "preflight", "--workspace", "ws"))["standard"]
-		if first == nil || first["status"] != "pass" {
-			t.Fatalf("the first preflight's standard check is %v, want a pass that is stored", first)
+		if first == nil || first["status"] != "pass" || first["cached"] == true {
+			t.Fatalf("the first preflight's standard check is %v, want a pass that was run", first)
+		}
+		if again := checkRows(j.ask(0, "preflight", "--workspace", "ws"))["standard"]; again == nil || again["cached"] != true {
+			t.Fatalf("the same gate asked again did not reuse the standard check's pass: %v", again)
 		}
 		raw, err := os.ReadFile(gateBin)
 		if err != nil {
@@ -95,8 +99,8 @@ func TestP137MovedGateKeepsItsStandardPass(t *testing.T) {
 		if err := json.Unmarshal(out, &doc); err != nil {
 			t.Fatalf("the moved gate printed no preflight: %v\n%s", err, out)
 		}
-		if status := checkRows(doc)["standard"]["status"]; status != "cached" {
-			t.Errorf("the moved gate ran the standard check again: %v (its output: %s)", status, out)
+		if cached := checkRows(doc)["standard"]["cached"]; cached != true {
+			t.Errorf("the moved gate ran the standard check again: cached=%v (its output: %s)", cached, out)
 		}
 	})
 }

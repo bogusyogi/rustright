@@ -27,10 +27,14 @@ func fakeGH(t *testing.T, runs string, runsCode int, answer string, answerCode i
 	if err := os.WriteFile(answerFile, []byte(answer), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The words are never echoed: a URL holds "&", which cmd would run as a command. A dispatch is `api -X POST ...` and a list is
+	// `api -H ...`, so the second word tells them apart on both systems; the answer and the run list are typed from their files.
 	writeFakeTool(t, dir, "gh",
-		fmt.Sprintf("echo \"$*\" >> \"%s\"\ncase \"$*\" in *dispatches*) cat \"%s\"; exit %d;; esac\ncat \"%s\"\nexit %d\n", calls, answerFile, answerCode, runsFile, runsCode),
-		fmt.Sprintf("@echo off\r\necho %%* >> \"%s\"\necho %%* | findstr /C:dispatches >nul && (type \"%s\" & exit /b %d)\r\ntype \"%s\"\r\nexit /b %d\r\n",
-			calls, answerFile, answerCode, runsFile, runsCode))
+		fmt.Sprintf("case \"$2\" in -X) echo dispatches >> \"%s\"; cat \"%s\"; exit %d;; esac\necho runs >> \"%s\"\ncat \"%s\"\nexit %d\n",
+			calls, answerFile, answerCode, calls, runsFile, runsCode),
+		fmt.Sprintf("@echo off\r\nif \"%%~2\"==\"-X\" goto dispatch\r\necho runs>>\"%s\"\r\ntype \"%s\"\r\nexit /b %d\r\n"+
+			":dispatch\r\necho dispatches>>\"%s\"\r\ntype \"%s\"\r\nexit /b %d\r\n",
+			calls, runsFile, runsCode, calls, answerFile, answerCode))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return calls
 }
