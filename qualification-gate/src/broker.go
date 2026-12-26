@@ -512,11 +512,13 @@ func execute(job M, jobDir string, pause func()) M {
 			}
 		}
 	}
-	web := ws.Kind == "node" || ws.Kind == "go" // it compiles Rust only where a step says so, whatever crates lie beside it
-	rust := !web && usesCargo(repo, sha, steps) || web && slices.ContainsFunc(steps, func(s planStep) bool { return s.Class != "test" && namesCargo.MatchString(s.Cmd) })
+	// it compiles Rust only where a step says so, whatever crates lie beside it; a tauri build compiles Rust too (26 December 2026)
+	web := ws.Kind == "node" || ws.Kind == "go"
+	rust := !web && usesCargo(repo, sha, steps) || web && slices.ContainsFunc(steps, func(s planStep) bool { return s.Class != "test" && namesRustA.MatchString(s.Cmd) })
 	var other M
 	linted := false
 	compile := func(built []planStep, last bool) {
+		settleReadsA(job, ws, repo, built) // before the lane is asked for: a stored step that must run after all takes it too (26 December 2026)
 		compiles := false
 		for _, step := range built {
 			compiles = compiles || step.Run
@@ -596,6 +598,7 @@ func execute(job M, jobDir string, pause func()) M {
 		self, _ := os.Executable()
 		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
+	settleReadsA(job, ws, repo, tests) // a stored test whose files a step of this job rebuilt runs too (26 December 2026)
 	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
 	for _, entry := range report {
 		failed = failed || stopped(entry)
@@ -765,7 +768,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		switch {
 		case failed:
 			entry["status"] = "not-run"
-		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
+		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10); the planner has checked its read files (26 December 2026)
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
 		default:
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
@@ -860,12 +863,29 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 					ok, problem = false, "could not persist target pass: "+err.Error()
 				}
 			}
+			// A cargo step's pass keeps the files its units read inside the repository and the commit does not hold (26 December 2026).
+			var reads []M
+			var readsUnits string
+			if ok && !mixed && listsReadsA(ws, step.Cmd) {
+				var readsErr error
+				if reads, readsUnits, readsErr = readsOfA(repo, sha, target); readsErr != nil {
+					ok, problem = false, "the files this step read could not be listed: "+readsErr.Error()
+				}
+			}
 			if ok && mixed {
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]
 			} else if ok {
 				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
 					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
 				entry["status"] = "pass"
+				// Without its list a pass is not kept: the step then runs once more. No dep-info file at all is "none": no list is kept (26 December 2026).
+				if listsReadsA(ws, step.Cmd) && readsUnits != "none" {
+					if err := cacheReadsPut(step.Key, reads, readsUnits); err != nil {
+						removeRecord(cachePath(step.Key))
+						failed = true
+						entry["status"], entry["tail"] = "fail", "the files this step read could not be recorded, so its pass is not kept: "+err.Error()
+					}
+				}
 			} else {
 				failed = true
 				noteUnfinished()

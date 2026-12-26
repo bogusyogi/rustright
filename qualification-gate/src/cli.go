@@ -487,6 +487,7 @@ func cmdStored(args []string) int {
 		either(classA == "pass", exitOK, exitFailed)
 	build := readJSON(resultFile(rkey, tree, "build"))
 	out["build_status"] = storedBuildStatus(build, tree, "")
+	out["covers"] = coversA(build) // the workspaces build_status is over: only those this commit's build record holds (26 December 2026)
 	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
 		code = exitFailed // its build is its lints, and leaves no build.json
 	}
@@ -547,6 +548,17 @@ func cmdStored(args []string) int {
 }
 
 // storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
+// coversA is the workspaces a build record holds, sorted: build_status of the whole commit is over these and no others.
+func coversA(build M) []string {
+	spaces, _ := build["workspaces"].(M)
+	covers := []string{}
+	for id := range spaces {
+		covers = append(covers, id)
+	}
+	slices.Sort(covers)
+	return covers
+}
+
 func storedBuildStatus(doc M, tree, workspace string) string {
 	if workspace != "" {
 		spaces, _ := doc["workspaces"].(M)
