@@ -234,8 +234,13 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	sha := r.commit()
 	ran := filepath.Join(t.TempDir(), "ran-") // a file for each: they run at once, and Windows lets one write at a time
 	says := func(word string) string { return "echo " + word + " >> " + ran + word }
+	fault := filepath.Join(t.TempDir(), "machine-probe-failed")
+	machineCmd := says("machine") + ` && if test -f "` + fault + `"; then exit 9; fi`
+	if runtime.GOOS == "windows" {
+		machineCmd = says("machine") + ` && if exist "` + fault + `" exit /b 9`
+	}
 	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}, {ID: "tool", Dir: "."}},
-		Checks: []Check{{ID: "release-app", Workspace: "app", Cmd: says("machine"), Reads: []string{"."}}, {ID: "files", Cmd: says("files"), Reads: []string{"."}}}}
+		Checks: []Check{{ID: "release-app", Workspace: "app", Cmd: machineCmd, Reads: []string{"."}}, {ID: "files", Cmd: says("files"), Reads: []string{"."}}}}
 	defer func() { held = nil }()
 	for range 2 {
 		if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
@@ -247,6 +252,34 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	}
 	if !classAPassed(r.dir, sha, cfg, []string{"app"}, false) { // `gate stored` still tells what passed
 		t.Error("the pass of a release check is not on record")
+	}
+
+	if err := os.WriteFile(fault, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60)
+	checked := false
+	for _, row := range objs(doc["checks"]) {
+		if exit, _ := num(row, "exit"); row["id"] == "release-app" && row["status"] == "fail" && exit == 9 {
+			checked = true
+		}
+	}
+	if err != nil || doc["status"] != "fail" || !checked || strings.Count(readText(ran+"machine"), "machine") != 3 {
+		t.Fatalf("did not execute and fail the real machine check with unchanged committed files: %v %v", doc, err)
+	}
+	if classAPassed(r.dir, sha, cfg, []string{"app"}, false) {
+		t.Error("the already-rejected machine property still passes the Class A query")
+	}
+	if !classAPassed(r.dir, sha, cfg, []string{"tool"}, false) {
+		t.Error("the independent ordinary check lost its still-valid result")
+	}
+	if err := os.Remove(fault); err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60); err != nil ||
+		doc["status"] != "pass" || !classAPassed(r.dir, sha, cfg, []string{"app"}, false) ||
+		strings.Count(readText(ran+"machine"), "machine") != 4 || strings.Count(readText(ran+"files"), "files") != 1 {
+		t.Errorf("fresh successful machine readiness should restore only its own verdict: %v %v", doc, err)
 	}
 	tree, _ := treeOf(r.dir, sha)
 	_ = writeJSON(resultFile("k", tree, "preflight"), M{"schema": "rustright.preflight/1", "status": "pass", "tree": tree, "named": []string{"app", "tool"}})
