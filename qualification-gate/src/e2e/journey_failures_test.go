@@ -70,7 +70,7 @@ func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
 }
 
 // failureRows is the number of rows on the list: a row is added, never taken out.
-const failureRows = 594
+const failureRows = 605
 
 // noTestRows is how many rows may name no test. It may only fall.
 const noTestRows = 1
