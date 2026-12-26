@@ -888,6 +888,11 @@ func rustupLocation(env []string) (string, error) {
 	}
 }
 
+// installCap is the longest a toolchain install may run: 30 minutes, or what is left of the request's time when that is less (16-C #135).
+func installCap(left float64) time.Duration {
+	return time.Duration(min(left, 30*60) * float64(time.Second))
+}
+
 // Install each pinned toolchain once under the machine lock. Concurrent rustup downloads race
 // on rename, so steps run with automatic installation disabled (HeardRight, 11 December).
 func installPinned(where string, env []string, deadline float64) error {
@@ -936,7 +941,7 @@ func installPinned(where string, env []string, deadline float64) error {
 	if left <= 0 {
 		return fmt.Errorf("over-deadline: the request's time ran out before installing its Rust toolchain")
 	}
-	code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second)))
+	code, out, ok := capture(cmd, installCap(left))
 	if !ok || code != 0 {
 		return fmt.Errorf("the toolchain the commit pins could not be installed: in %s, `rustc -vV` with rustup allowed to install exited %d (completed=%v); stdout=%q; stderr=%q; run `rustup toolchain install` there", where, code, ok, strings.TrimSpace(out), stderr.String())
 	}
