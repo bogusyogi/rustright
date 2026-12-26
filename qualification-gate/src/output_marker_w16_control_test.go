@@ -9,6 +9,7 @@ import (
 
 func markerRollbackFixture(t *testing.T) (planStep, string, func() M) {
 	t.Helper()
+	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
 	r := newRepo(t)
 	r.write("source.txt", "unchanged selected input\n")

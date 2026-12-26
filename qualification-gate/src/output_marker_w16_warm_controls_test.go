@@ -75,3 +75,21 @@ func TestOutputlessBuildStillRecordsMarkerAndWarmsNextPlan(t *testing.T) {
 		t.Fatalf("the unchanged second plan did not reuse the recorded pass: %+v", got)
 	}
 }
+
+func TestUnavailablePriorCacheRetirementRefusesBeforeStartingStep(t *testing.T) {
+	step, target, run := markerRollbackFixture(t)
+	cache := cachePath(step.Key)
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "cannot-remove-nonempty"), []byte("fixture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	row := run()
+	if row["status"] != "fail" || !strings.Contains(str(row, "tail"), "could not invalidate cached pass") {
+		t.Fatalf("did not stop at the failed cache retirement: %v", row)
+	}
+	if got, err := os.ReadFile(filepath.Join(target, "app")); err != nil || string(got) != "last good" {
+		t.Fatalf("step touched live output after cache retirement failed: %q, %v", got, err)
+	}
+}
