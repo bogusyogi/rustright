@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -64,9 +65,41 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) (string, error) {
 // Plan only necessary steps; a runner also needs the shared target and setup to hold the build, a reader (`gate stored`) only the commit's own record and outputs.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
 	// A step that declares its own reads is keyed on them, not the workspace's (D11): a file only one step reads reruns only that step.
+	// A narrower step override must retain the manifest inputs of the workspace
+	// and its selected dependencies even when all named sources are unchanged.
+	var manifests []string
+	if ws.Kind == "cargo" || ws.Kind == "" {
+		for rel := range cfg.committed {
+			if path.Base(rel) == "Cargo.toml" && slices.ContainsFunc(ws.Reads, func(read string) bool {
+				read = cleanOrDot(read)
+				return read == "." || read == rel || strings.HasPrefix(rel, read+"/") || strings.HasPrefix(read, path.Dir(rel)+"/")
+			}) {
+				manifests = append(manifests, rel)
+			}
+		}
+		slices.Sort(manifests)
+	}
 	readsOf := func(s Step) []string {
 		reads := either(len(s.Reads) > 0, s.Reads, ws.Reads)
 		if ws.Kind == "cargo" || ws.Kind == "" {
+			if len(s.Reads) > 0 {
+				for _, rel := range manifests {
+					if !slices.Contains(reads, rel) {
+						reads = append(reads[:len(reads):len(reads)], rel)
+					}
+				}
+			}
+			if cargo, ok := parseCargoTest(s.Cmd); ok {
+				for i := 0; i+1 < len(cargo.sel); i++ {
+					flag, name := cargo.sel[i], cargo.sel[i+1]
+					if flag == "--manifest-path" || flag == "--config" && !strings.Contains(name, "=") {
+						rel := path.Join(ws.Dir, name)
+						if !slices.Contains(reads, rel) {
+							reads = append(reads[:len(reads):len(reads)], rel)
+						}
+					}
+				}
+			}
 			// Step-specific reads cannot opt out of Cargo's implicit inputs.
 			for dir := cleanOrDot(ws.Dir); ; dir = path.Dir(dir) {
 				for _, name := range []string{"Cargo.toml", "Cargo.lock", ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"} {
@@ -114,7 +147,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	var builds, built []string
 	for _, class := range classes[:2] {
 		for _, step := range ws.steps(class) {
-			builds = append(builds, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env))
+			builds = append(builds, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env, filepath.Join(repo, ws.Dir)))
 			built = append(built, readsOf(step)...)
 		}
 	}
@@ -141,7 +174,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				}
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
-			k := cacheKey(class, ws.ID, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env), inputs, extra)
+			k := cacheKey(class, ws.ID, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env, filepath.Join(repo, ws.Dir)), inputs, extra)
 			passed := cacheGet(k, func(record M) bool {
 				from := str(record, "first_commit") // GATE_COMMIT is visible even to helpers; retain only the selected revision or its uncommitted tree verdict.
 				return class != "test" || from != "" && (from == sha || from == verdictTree() && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor")))
@@ -149,7 +182,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
 			hit := passed && setupOK       // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
 			if class != "test" && runner { // tests reuse their verdict after compiler capacity is released
-				hit = hit && str(lastBuilt, stepName(class, n)) == k && testExesKept(target, step.Cmd)
+				hit = hit && str(lastBuilt, stepName(class, n)) == k && testExesKept(target, step.Cmd, true)
 			}
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
 			// a test's deleted or altered output was answered as stored).
@@ -195,7 +228,7 @@ func buildOutputProof(steps []planStep) string {
 }
 
 // Explicit compiler selection needs evidence newer than the legacy default-compiler proof.
-func workspaceKeyedCmd(cmd string, onePass bool, env []string) string {
+func workspaceKeyedCmd(cmd string, onePass bool, env []string, cwd string) string {
 	key := keyedCmd(cmd, onePass)
 	c, ok := parseCargoTest(cmd)
 	if !ok || !c.noRun {
@@ -205,7 +238,18 @@ func workspaceKeyedCmd(cmd string, onePass bool, env []string) string {
 	for i := 0; i+1 < len(c.vars); i += 2 {
 		explicit = explicit || strings.EqualFold(c.vars[i], "RUSTC")
 	}
-	return key + either(explicit, "\x00retained-selected-rustc", "")
+	if !explicit {
+		return key
+	}
+	selected := stepEnv(env).overlay(true, c.vars...)["RUSTC"]
+	if selected != "" && !filepath.IsAbs(selected) {
+		if strings.ContainsAny(selected, "/\\") {
+			selected = filepath.Join(cwd, selected)
+		} else if bin, err := exec.LookPath(selected); err == nil {
+			selected = bin
+		}
+	}
+	return key + "\x00retained-selected-rustc:" + fileDigest(selected)
 }
 
 // keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass

@@ -49,7 +49,7 @@ func (b *envBox) startReading(in *os.File, dir string, args ...string) *run {
 
 func (b *envBox) startWith(env []string, in *os.File, dir string, args ...string) *run {
 	b.t.Helper()
-	r := &run{t: b.t, cmd: exec.Command(b.bin, args...), ended: make(chan struct{})}
+	r := &run{t: b.t, cmd: fixtureCommand(b.bin, args...), ended: make(chan struct{})}
 	r.cmd.Dir, r.cmd.Env, r.cmd.Stdout, r.cmd.Stderr = dir, env, into{r, &r.stdout}, into{r, &r.stderr}
 	if in != nil {
 		r.cmd.Stdin = in
@@ -935,7 +935,7 @@ func TestJourneyOneFolderToBuildIn(t *testing.T) {
 	j := newJourney(t)
 	version, root := goToolchain(t), filepath.Join(j.tmp, "workspace")
 	bin := filepath.Join(j.tmp, "gate-rooted"+exeExt)
-	c := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.reposRoot="+root, "-o", bin, ".")
+	c := fixtureCommand("go", "build", "-trimpath", "-ldflags", "-X main.reposRoot="+root, "-o", bin, ".")
 	c.Dir, c.Env = "..", append(os.Environ(), "GOFLAGS=-buildvcs=false")
 	if raw, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("a gate with a workspace of its own: %v\n%s", err, raw)
@@ -973,7 +973,7 @@ func TestJourneyOneFolderToBuildIn(t *testing.T) {
 		clone := copyOf("scratch/linked", "https://github.com/someone/linked.git")
 		link := filepath.Join(root, "linked")
 		if runtime.GOOS == "windows" {
-			if raw, err := exec.Command("cmd", "/c", "mklink", "/J", link, clone.repo).CombinedOutput(); err != nil {
+			if raw, err := fixtureCommand("cmd", "/c", "mklink", "/J", link, clone.repo).CombinedOutput(); err != nil {
 				t.Fatalf("mklink: %v %s", err, raw)
 			}
 		} else if err := os.Symlink(clone.repo, link); err != nil {

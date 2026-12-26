@@ -3,7 +3,6 @@ package e2e_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -136,7 +135,7 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 		}
 		// One build folder per machine (OD-27): every compile is told this machine's own target, so a build for another
 		// target never empties what the everyday build left (23 December 2026, 0.6.20).
-		out, _ := exec.Command("rustc", "-vV").Output()
+		out, _ := fixtureCommand("rustc", "-vV").Output()
 		_, host, _ := strings.Cut(string(out), "host: ")
 		host, _, _ = strings.Cut(host, "\n")
 		compiles := 0

@@ -62,7 +62,9 @@ func quiet(c *exec.Cmd) {
 
 // noConsole is for a program that starts none of its own. Windows starts a second program, the console, beside every one that has a console,
 // and the Dell starts at most 185 programs a second (measured 22 December 2026: git with a console 80 to 137, without 185).
-func noConsole(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008} } // DETACHED_PROCESS
+func noConsole(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachedProcess}
+}
 
 // A variable, so that a test can take the Job Object away.
 var newJob = func() (uintptr, bool) {

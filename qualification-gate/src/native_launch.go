@@ -25,6 +25,9 @@ func (c cargoTest) singlePackageNamed(cwd string) bool {
 			return false
 		}
 		if c.sel[i] == "--package" {
+			if i+1 >= len(c.sel) || strings.Trim(c.sel[i+1], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+				return false
+			}
 			count++
 			i++
 		}
@@ -32,15 +35,50 @@ func (c cargoTest) singlePackageNamed(cwd string) bool {
 	if count != 0 {
 		return count == 1
 	}
-	manifest, err := os.ReadFile(filepath.Join(cwd, "Cargo.toml"))
+	manifestPath := filepath.Join(cwd, "Cargo.toml")
+	explicitManifest := false
+	for i := 0; i+1 < len(c.sel); i++ {
+		if c.sel[i] == "--manifest-path" {
+			manifestPath, explicitManifest = c.sel[i+1], true
+			if !filepath.IsAbs(manifestPath) {
+				manifestPath = filepath.Join(cwd, manifestPath)
+			}
+		}
+	}
+	manifest, err := os.ReadFile(manifestPath)
 	if os.IsNotExist(err) {
-		return true
-	} // stand-alone artifact with no workspace
+		return !explicitManifest
+	}
 	if err != nil {
 		return false
 	}
 	doc, err := discover.ParseTOML(string(manifest))
-	return err == nil && doc["workspace"] == nil && doc["package"] != nil
+	if err != nil || doc["workspace"] != nil || doc["package"] == nil {
+		return false
+	}
+	pkg, _ := doc["package"].(map[string]any)
+	if pkg["workspace"] != nil {
+		return false
+	}
+	if explicitManifest {
+		return true
+	}
+	// An ancestor workspace can select more than the manifest's package.
+	for dir := filepath.Dir(filepath.Dir(manifestPath)); ; dir = filepath.Dir(dir) {
+		b, e := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
+		if e == nil {
+			parent, parseErr := discover.ParseTOML(string(b))
+			if parseErr != nil || parent["workspace"] != nil {
+				return false
+			}
+		} else if !os.IsNotExist(e) {
+			return false
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	return true
 }
 
 func doctestOnlyLibrary(cwd string) bool {
@@ -97,46 +135,49 @@ func readNativeLaunch(path string) (nativeLaunch, error) {
 	return launch, s.Err()
 }
 
-func cargoNativeRunner(cwd string, env Env, target, libdir, probe string, left func() float64) ([]string, error) {
+func cargoNativeRunner(cwd string, env Env, target, libdir, probe string, left func() float64, selection ...string) ([]string, error) {
+	explicitTarget := target != ""
 	if target == "" || target == "host-tuple" {
 		target = filepath.Base(filepath.Dir(libdir))
 	}
-	dirs := []string{}
-	if home := env["CARGO_HOME"]; home != "" {
-		dirs = append(dirs, home)
-	}
-	var ancestors []string
-	for dir := cwd; ; dir = filepath.Dir(dir) {
-		ancestors = append(ancestors, filepath.Join(dir, ".cargo"))
-		if filepath.Dir(dir) == dir {
-			break
-		}
-	}
-	for i := len(ancestors) - 1; i >= 0; i-- {
-		dirs = append(dirs, ancestors[i])
+	layers, err := cargoConfigLayers(cwd, env, selection)
+	if err != nil {
+		return nil, err
 	}
 	targets, origins := map[string]any{}, map[string]string{}
-	for _, dir := range dirs {
-		path := filepath.Join(dir, "config")
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			path += ".toml"
+	for _, layer := range layers {
+		if build, ok := layer.doc["build"].(map[string]any); ok {
+			if build["rustc"] != nil || build["target"] != nil && !explicitTarget {
+				return nil, fmt.Errorf("unsupported Cargo build configuration")
+			}
 		}
-		raw, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
-			continue
+		tables, ok := layer.doc["target"].(map[string]any)
+		if !ok && layer.doc["target"] != nil {
+			return nil, fmt.Errorf("unsupported Cargo target configuration")
 		}
-		if err != nil {
-			return nil, err
-		}
-		doc, err := discover.ParseTOML(string(raw))
-		if err != nil {
-			return nil, err
-		}
-		tables, _ := doc["target"].(map[string]any)
 		for key, raw := range tables {
-			table, _ := raw.(map[string]any)
+			table, ok := raw.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("unsupported Cargo target configuration")
+			}
 			if runner, ok := table["runner"]; ok {
-				targets[key], origins[key] = runner, filepath.Dir(dir)
+				if old, exists := targets[key]; exists {
+					switch v := old.(type) {
+					case []any:
+						next, ok := runner.([]any)
+						if !ok || origins[key] != layer.base {
+							return nil, fmt.Errorf("unsupported merged Cargo runner")
+						}
+						runner = append(append([]any{}, v...), next...)
+					case string:
+						if _, ok := runner.(string); !ok {
+							return nil, fmt.Errorf("unsupported merged Cargo runner")
+						}
+					default:
+						return nil, fmt.Errorf("unsupported Cargo runner")
+					}
+				}
+				targets[key], origins[key] = runner, layer.base
 			}
 		}
 	}
@@ -260,4 +301,149 @@ func nativeCfg(expr string, cfg map[string]bool) (bool, error) {
 		expr = strings.TrimSpace(key) + "=" + strings.TrimSpace(value)
 	}
 	return cfg[expr], nil
+}
+
+// cargoConfigLayers follows Cargo's search order. CLI configuration is last.
+// Errors deliberately omit configuration contents, which can contain secrets.
+type cargoConfigLayer struct {
+	doc  map[string]any
+	base string
+}
+
+func cargoConfigLayers(cwd string, env Env, selection []string) ([]cargoConfigLayer, error) {
+	var dirs []string
+	if home := env["CARGO_HOME"]; home != "" {
+		dirs = append(dirs, home)
+	}
+	var parents []string
+	for dir := cwd; ; dir = filepath.Dir(dir) {
+		parents = append(parents, filepath.Join(dir, ".cargo"))
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	for i := len(parents) - 1; i >= 0; i-- {
+		dirs = append(dirs, parents[i])
+	}
+	var layers []cargoConfigLayer
+	add := func(path, base string) error {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		doc, err := discover.ParseTOML(string(raw))
+		if err != nil || doc["include"] != nil {
+			return fmt.Errorf("unsupported Cargo configuration")
+		}
+		layers = append(layers, cargoConfigLayer{doc, base})
+		return nil
+	}
+	for _, dir := range dirs {
+		path := filepath.Join(dir, "config")
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			path += ".toml"
+		}
+		if err := add(path, filepath.Dir(dir)); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("cannot read Cargo configuration")
+		}
+	}
+	for i := 0; i+1 < len(selection); i++ {
+		if selection[i] != "--config" {
+			continue
+		}
+		i++
+		value := selection[i]
+		if strings.Contains(value, "=") {
+			doc, err := discover.ParseTOML(value)
+			if err != nil || doc["include"] != nil {
+				return nil, fmt.Errorf("unsupported Cargo configuration override")
+			}
+			layers = append(layers, cargoConfigLayer{doc, cwd})
+		} else {
+			path := value
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(cwd, path)
+			}
+			if err := add(path, filepath.Dir(filepath.Dir(path))); err != nil {
+				return nil, fmt.Errorf("cannot read Cargo configuration override")
+			}
+		}
+	}
+	return layers, nil
+}
+
+type cargoEnvValue struct {
+	value                     string
+	hasValue, relative, force bool
+	base                      string
+}
+
+// Apply Cargo's [env] settings to the child environment. Keep values in memory.
+func cargoRuntimeEnv(cwd string, env Env, selection []string) (Env, error) {
+	layers, err := cargoConfigLayers(cwd, env, selection)
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]cargoEnvValue{}
+	for _, layer := range layers {
+		table, ok := layer.doc["env"].(map[string]any)
+		if !ok {
+			if layer.doc["env"] != nil {
+				return nil, fmt.Errorf("unsupported Cargo environment configuration")
+			}
+			continue
+		}
+		for key, raw := range table {
+			entry := values[key]
+			switch v := raw.(type) {
+			case string:
+				entry = cargoEnvValue{value: v, hasValue: true, base: layer.base}
+			case map[string]any:
+				for field, value := range v {
+					switch field {
+					case "value":
+						s, ok := value.(string)
+						if !ok {
+							return nil, fmt.Errorf("invalid Cargo environment value")
+						}
+						entry.value, entry.hasValue, entry.base = s, true, layer.base
+					case "relative", "force":
+						b, ok := value.(bool)
+						if !ok {
+							return nil, fmt.Errorf("invalid Cargo environment option")
+						}
+						if field == "relative" {
+							entry.relative = b
+						} else {
+							entry.force = b
+						}
+					default:
+						return nil, fmt.Errorf("unsupported Cargo environment option")
+					}
+				}
+			default:
+				return nil, fmt.Errorf("invalid Cargo environment value")
+			}
+			values[key] = entry
+		}
+	}
+	out := env.with()
+	for key, entry := range values {
+		if !entry.hasValue || key == "" || strings.ContainsAny(key, "=\x00") {
+			return nil, fmt.Errorf("invalid Cargo environment entry")
+		}
+		name := key
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		if _, present := out[name]; present && !entry.force {
+			continue
+		}
+		value := entry.value
+		if entry.relative && !filepath.IsAbs(value) {
+			value = filepath.Join(entry.base, value)
+		}
+		out[name] = value
+	}
+	return out, nil
 }

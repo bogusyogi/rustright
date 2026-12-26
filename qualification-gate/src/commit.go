@@ -39,6 +39,11 @@ func fixed(env map[string]string, stdin string, args []string) bool {
 	if len(env) > 0 || len(args) < 2 || stdin != "" {
 		return false
 	}
+	if args[0] == "ls-tree" {
+		if sep := slices.Index(args, "--"); sep >= 2 {
+			args = args[:sep]
+		}
+	}
 	last := args[len(args)-1]
 	switch args[0] {
 	case "rev-parse":
@@ -124,7 +129,11 @@ func gitRunUntil(repo string, env map[string]string, stdin string, deadline floa
 	if fixed(env, stdin, args) {
 		if args[1] != "--git-common-dir" && args[1] != "--absolute-git-dir" {
 			width, _ := fixedAnswers.Load(repo + "\x00object-width")
-			id, _, _ := strings.Cut(args[len(args)-1], ":")
+			end := len(args)
+			if sep := slices.Index(args, "--"); sep >= 2 {
+				end = sep
+			}
+			id, _, _ := strings.Cut(args[end-1], ":")
 			id, _, _ = strings.Cut(id, "^")
 			if width != len(id) {
 				return out.String(), nil

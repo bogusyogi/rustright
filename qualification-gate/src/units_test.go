@@ -533,7 +533,7 @@ func TestMain(m *testing.M) {
 				os.Exit(19)
 			}
 		}
-		cmd := exec.Command(os.Getenv("FINDER_SETUP_GIT_REAL"), os.Args[1:]...)
+		cmd := fixtureCommand(os.Getenv("FINDER_SETUP_GIT_REAL"), os.Args[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -626,7 +626,7 @@ func TestMain(m *testing.M) {
 			}
 			time.Sleep(8 * time.Second)
 		}
-		c := exec.Command(real, os.Args[1:]...)
+		c := fixtureCommand(real, os.Args[1:]...)
 		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := c.Run(); err != nil {
 			if status, ok := err.(*exec.ExitError); ok {
@@ -863,7 +863,7 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
 	if runtime.GOOS == "windows" { // a Claude profile's .cargo there is a junction, and one shared folder was taken for two (HeardRight, 22 December 2026)
-		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, real).CombinedOutput(); err != nil {
+		if out, err := fixtureCommand("cmd", "/c", "mklink", "/J", link, real).CombinedOutput(); err != nil {
 			t.Fatalf("making a junction: %v %s", err, out)
 		}
 	} else if err := os.Symlink(real, link); err != nil {

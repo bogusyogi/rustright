@@ -364,9 +364,6 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	set := testSet{Exes: exes, Lib: lib, Hashes: make(map[string]string, len(exes))}
 	for _, e := range exes {
 		set.Hashes[e.Exe] = fileDigest(e.Exe)
-		if set.Hashes[e.Exe] == "" {
-			return "cannot hash the retained test executable: " + e.Exe
-		}
 	}
 	probeEnv := env.overlay(true, c.vars...)
 	triple := cmp.Or(c.target, probeEnv["CARGO_BUILD_TARGET"])
@@ -395,7 +392,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if left() <= 0 {
 		return "Rust runtime library lookup ran over the step's time"
 	}
-	launch.Runner, err = cargoNativeRunner(cwd, probeEnv, triple, set.LibDir, probe, left)
+	launch.Runner, err = cargoNativeRunner(cwd, probeEnv, triple, set.LibDir, probe, left, c.sel...)
 	if err != nil {
 		return "could not determine Cargo's native runner: " + err.Error()
 	}
@@ -426,7 +423,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		doc += " --exclude " + name
 	}
 	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 || timedOut {
-		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
+		return either(timedOut, "the doctests ran over the step's time", logTail(logPath)+"\nthe doctests failed (exit "+fmt.Sprint(code)+")")
 	}
 	all[docKey] = &testSet{Lib: true}
 	if err := writeJSON(testExesFile(target), all); err != nil {
@@ -438,6 +435,15 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS float64, retained ...map[string]bool) (code int, seconds float64, timedOut, handled bool) {
 	c, ok := parseCargoTest(cmd)
 	if !ok {
+		raw := cmd
+		lead := either(runtime.GOOS == "windows", setWord, leadWord)
+		for m := lead.FindStringSubmatch(raw); m != nil; m = lead.FindStringSubmatch(raw) {
+			raw = raw[len(m[0]):]
+		}
+		if strings.HasPrefix(strings.TrimSpace(raw), "cargo test") {
+			appendLine(logPath, "gate: unsupported Cargo test arguments; an exact retained proof is required")
+			return 101, 0, false, true
+		}
 		return 0, 0, false, false
 	}
 	if endOnStop && stopping.Load() {
@@ -475,6 +481,11 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		appendLine(logPath, fmt.Sprintf("$ %s\ngate: no test program %s (%s) was built, so nothing would be tested", cmd, c.name[i], c.kinds[i]))
 		return 101, 0, false, true
 	}
+	runtimeEnv, err := cargoRuntimeEnv(cwd, env.overlay(true, c.vars...), c.sel)
+	if err != nil {
+		appendLine(logPath, "gate: could not apply Cargo runtime environment")
+		return 101, 0, false, true
+	}
 	started := time.Now()
 	run := slices.DeleteFunc(set.Exes, func(e testExe) bool { return !exact && !c.wanted(e) })
 	var failed [][2]string // each program that failed, with how it ended and what it said last
@@ -499,7 +510,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			return 127, time.Since(started).Seconds(), false, true
 		}
 		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
-		exeEnv := env.overlay(true, c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
+		exeEnv := runtimeEnv.with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
 		for k, v := range set.Launch.Env[e.Exe] {
 			exeEnv[k] = v
@@ -507,7 +518,8 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		dirs := append([]string{filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir}, set.Launch.Paths...)
 		exeEnv = withPath(withPath(exeEnv, libraryVariable, dirs...), "PATH", noCargoDir())
 		args = append(append([]string{}, set.Launch.Runner...), args...)
-		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(args, " ")
+		// Runner arguments can come from private Cargo configuration.
+		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(append(append([]string{e.Exe}, c.filters...), c.tail...), " ")
 		from := int64(len(display) + len("$ \n")) // what this program says begins after that line
 		if info, err := os.Stat(logPath); err == nil {
 			from += info.Size()
@@ -534,14 +546,17 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	return code, time.Since(started).Seconds(), false, true
 }
 
-func testExesKept(target, cmd string) bool {
+func testExesKept(target, cmd string, requireProof ...bool) bool {
 	_, c, keeps := noRunCommand(cmd)
 	if !keeps {
 		return true
 	}
 	all := readState[map[string]*testSet](testExesFile(target))
 	set := all[c.key()]
-	return set != nil && (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(*set)) && (!set.Lib || all[c.docKey()].hasDocs()) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool {
+	if set == nil || len(requireProof) > 0 && requireProof[0] && len(set.Exes) > 0 && set.Hashes == nil {
+		return false
+	}
+	return (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(*set)) && (!set.Lib || all[c.docKey()].hasDocs()) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool {
 		return !isFile(e.Exe) || set.Hashes != nil && (set.Hashes[e.Exe] == "" || fileDigest(e.Exe) != set.Hashes[e.Exe])
 	})
 }

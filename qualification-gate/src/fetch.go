@@ -164,8 +164,13 @@ func uncommittedCargoConfig(repo, dir string, committed map[string]bool, pin ...
 	for at := dir; ; at = path.Dir(at) {
 		if len(pin) > 0 {
 			for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
-				if rel := path.Join(at, name); pin[0](rel) {
+				rel := path.Join(at, name)
+				if pin[0](rel) {
 					return rel
+				}
+				if committed[rel] {
+					pin = nil // rustup stops at the nearest pin, Cargo config lookup continues
+					break
 				}
 			}
 		}
@@ -210,25 +215,64 @@ func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, err
 	return out, nil
 }
 
-// pnpmLocalIncludes reads the local file keys in pnpm's include mapping.
-// Unsupported forms are refused so fetch cannot silently omit settings.
+// pnpmLocalIncludes reads the supported block form of pnpm's include mapping.
+// Refuse unsupported YAML forms instead of omitting or widening a dependency.
 func pnpmLocalIncludes(text string) ([]string, error) {
+	scalar := func(raw string) (string, bool) {
+		raw = strings.TrimSpace(raw)
+		if len(raw) >= 2 && raw[0] == 0x27 && raw[len(raw)-1] == 0x27 {
+			body := raw[1 : len(raw)-1]
+			if strings.Contains(strings.ReplaceAll(body, "''", ""), "'") {
+				return "", false
+			}
+			return strings.ReplaceAll(body, "''", "'"), true
+		}
+		if strings.HasPrefix(raw, `"`) {
+			value, err := strconv.Unquote(raw)
+			return value, err == nil
+		}
+		if raw == "" || strings.ContainsAny(raw, " \t\r\n#{}[],&*!|>'\"%@`") {
+			return "", false
+		}
+		return raw, true
+	}
+	nameOK := func(raw string) bool {
+		name, ok := scalar(raw)
+		return ok && name != "" && !strings.ContainsAny(name, " \t\r\n:[]{}#")
+	}
 	var includes []string
-	inInclude, indent := false, 0
+	seen := map[string]bool{}
+	inInclude, found, indent, listIndent, pendingList, listItems := false, false, 0, 0, false, 0
+	invalid := func() ([]string, error) { return nil, fmt.Errorf("unsupported pnpm include mapping") }
 	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
+		if strings.Contains(line[:len(line)-len(strings.TrimLeft(line, " \t"))], "\t") {
+			return invalid()
+		}
 		depth := len(line) - len(strings.TrimLeft(line, " "))
 		if depth == 0 {
-			inInclude = false
+			if pendingList && listItems == 0 {
+				return invalid()
+			}
+			inInclude, pendingList = false, false
 			key, value, ok := strings.Cut(trimmed, ":")
-			if ok && (key == "include" || key == "'include'" || key == `"include"`) {
-				if value = strings.TrimSpace(value); value != "" && !strings.HasPrefix(value, "#") {
-					return nil, fmt.Errorf("unsupported pnpm include mapping")
+			if !ok || value != "" && value[0] != ' ' {
+				return invalid()
+			}
+			key, ok = scalar(key)
+			if !ok || key == "<<" || key == "..." {
+				return invalid()
+			}
+			if key == "include" {
+				value = strings.TrimSpace(value)
+				if found || value != "" && !strings.HasPrefix(value, "#") {
+					return invalid()
 				}
-				inInclude, indent = true, 0
+				inInclude, found, indent, listIndent, listItems = true, true, 0, 0, 0
 			}
 			continue
 		}
@@ -238,25 +282,58 @@ func pnpmLocalIncludes(text string) ([]string, error) {
 		if indent == 0 {
 			indent = depth
 		}
-		if depth != indent {
-			return nil, fmt.Errorf("unsupported pnpm include mapping")
-		}
-		key, _, ok := strings.Cut(trimmed, ":")
-		key = strings.TrimSpace(key)
-		if len(key) >= 2 && key[0] == 0x27 && key[len(key)-1] == 0x27 {
-			key = strings.ReplaceAll(key[1:len(key)-1], "''", "'")
-		} else if strings.HasPrefix(key, `"`) {
-			var err error
-			key, err = strconv.Unquote(key)
-			if err != nil {
-				return nil, fmt.Errorf("unsupported pnpm include path")
+		if depth > indent {
+			if !pendingList || !strings.HasPrefix(trimmed, "- ") || !nameOK(strings.TrimSpace(trimmed[2:])) {
+				return invalid()
 			}
+			if listIndent == 0 {
+				listIndent = depth
+			}
+			if depth != listIndent {
+				return invalid()
+			}
+			listItems++
+			continue
 		}
-		rel := path.Clean(key)
-		if !ok || key == "" || strings.ContainsAny(key, "\\:") || path.IsAbs(key) || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		if depth != indent || pendingList && listItems == 0 {
+			return invalid()
+		}
+		key, value, ok := strings.Cut(trimmed, ":")
+		if !ok || value != "" && value[0] != ' ' {
+			return invalid()
+		}
+		key, ok = scalar(key)
+		if !ok || key == "" || strings.ContainsAny(key, "\\:*?[]{}\x00\r\n\t") || path.IsAbs(key) || strings.HasPrefix(key, "~") {
 			return nil, fmt.Errorf("unsupported pnpm include path %q", key)
 		}
+		rel := strings.TrimPrefix(key, "./")
+		for _, part := range strings.Split(rel, "/") {
+			if part == "" || part == "." || part == ".." {
+				return nil, fmt.Errorf("unsupported pnpm include path %q", key)
+			}
+		}
+		if seen[rel] {
+			return invalid()
+		}
+		seen[rel] = true
 		includes = append(includes, rel)
+		value = strings.TrimSpace(value)
+		pendingList, listIndent, listItems = value == "", 0, 0
+		if !pendingList {
+			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+				return invalid()
+			}
+			if items := strings.TrimSpace(value[1 : len(value)-1]); items != "" {
+				for _, item := range strings.Split(items, ",") {
+					if !nameOK(item) {
+						return invalid()
+					}
+				}
+			}
+		}
+	}
+	if found && len(includes) == 0 || pendingList && listItems == 0 {
+		return invalid()
 	}
 	return includes, nil
 }

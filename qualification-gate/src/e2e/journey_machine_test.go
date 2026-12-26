@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -128,7 +127,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			c := exec.Command(bin, "doctor")
+			c := fixtureCommand(bin, "doctor")
 			c.Dir, c.Env = j.tmp, append(j.asProfile(profile), "GATE_HOME="+home)
 			out, err := c.CombinedOutput()
 			if err != nil {
@@ -244,7 +243,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	})
 
 	j.step("programs left by a test run that died are removed", func(t *testing.T) {
-		gone := exec.Command(testStepBin, "pass")
+		gone := fixtureCommand(testStepBin, "pass")
 		if err := gone.Run(); err != nil {
 			t.Fatal(err)
 		}
@@ -317,7 +316,7 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		contains(t, "gate doctor", j.say(0, "doctor"), "ok    compiles outside Gate are refused")
 		j.write("src/lib.rs", "//! edited\npub fn one() -> u32 {\n    1\n}\n")
 		for _, args := range [][]string{{"build", "--offline"}, {"check", "--offline"}, {"test", "--offline", "--no-run"}, {"build", "--offline", "--target-dir", filepath.Join(j.tmp, "elsewhere")}} {
-			c := exec.Command("cargo", args...)
+			c := fixtureCommand("cargo", args...)
 			c.Dir = j.repo
 			for _, pair := range j.envList() { // a plain shell: no wrapper of Gate's
 				if !strings.HasPrefix(pair, "RUSTC_W") && !strings.HasPrefix(pair, "GATE_") {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -43,7 +42,7 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = in.Close(); _ = open.Close() }()
-		c := exec.Command(j.bin, "preflight")
+		c := fixtureCommand(j.bin, "preflight")
 		c.Dir, c.Env, c.Stdin = j.repo, j.envList(), in
 		raw, err := c.CombinedOutput()
 		said := string(raw)
@@ -409,7 +408,7 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 		if disk, err := os.Stat(fixed[0]); fixed[0] != "" && err == nil && disk.IsDir() {
 			root = filepath.FromSlash(fixed[1])
 		}
-		own := exec.Command(testStepBin, "priority", j.ledger, "caller")
+		own := fixtureCommand(testStepBin, "priority", j.ledger, "caller")
 		own.Env = j.envList()
 		if out, err := own.CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
@@ -551,7 +550,7 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 		j.clear()
 		alias := filepath.Join(j.tmp, "alias")
 		if runtime.GOOS == "windows" {
-			if out, err := exec.Command("cmd", "/c", "mklink", "/J", alias, j.tmp).CombinedOutput(); err != nil {
+			if out, err := fixtureCommand("cmd", "/c", "mklink", "/J", alias, j.tmp).CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, out)
 			}
 		} else if err := os.Symlink(j.tmp, alias); err != nil {

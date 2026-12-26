@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -39,7 +38,7 @@ func TestFetchNeedsCommittedBytesForCargoConfig(t *testing.T) {
 			})
 			git := func(args ...string) string {
 				t.Helper()
-				out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+				out, err := fixtureCommand("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
 				if err != nil {
 					t.Fatalf("git %v: %v\n%s", args, err, out)
 				}

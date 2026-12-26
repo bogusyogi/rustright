@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -64,7 +63,7 @@ func TestCIStopFencesNewDispatchAndKeepsAnAcceptedRun(t *testing.T) {
 			repo := initFetchRepo(t, map[string]string{"fixture.txt": "offline witness\n"})
 			git := func(args ...string) string {
 				t.Helper()
-				out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+				out, err := fixtureCommand("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
 				if err != nil {
 					t.Fatalf("git %v: %v\n%s", args, err, out)
 				}

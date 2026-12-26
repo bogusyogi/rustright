@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +22,7 @@ func TestGateSelectedCommitIsUnaffectedByLocalGitReplacement(t *testing.T) {
 
 	// Verify the test's local replacement view without inheriting Gate's
 	// policy from the process running this suite.
-	raw := exec.Command("git", "-C", r.dir, "-c", "core.useReplaceRefs=true", "show", first+":.npmrc")
+	raw := fixtureCommand("git", "-C", r.dir, "-c", "core.useReplaceRefs=true", "show", first+":.npmrc")
 	raw.Env = slices.DeleteFunc(os.Environ(), func(s string) bool {
 		key, _, _ := strings.Cut(s, "=")
 		return strings.EqualFold(key, "GIT_NO_REPLACE_OBJECTS") || strings.EqualFold(key, "GIT_REPLACE_REF_BASE")

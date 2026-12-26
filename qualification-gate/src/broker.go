@@ -860,6 +860,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			if ok && keep {
 				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				if problem == "" && !testExesKept(target, step.Cmd, true) {
+					problem = "the retained test output could not be verified"
+				}
 				ok = problem == ""
 			}
 			if ok && !mixed {

@@ -145,7 +145,7 @@ func TestAParentIdTakenByALaterProcessIsNotFollowed(t *testing.T) {
 	if parent, _ := procOf(os.Getpid()); parent != os.Getppid() {
 		t.Fatalf("procOf gave parent %d, not %d", parent, os.Getppid())
 	}
-	later := exec.Command("cmd.exe", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
+	later := fixtureCommand("cmd.exe", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
 	if err := later.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -255,6 +255,7 @@ func TestEveryCommandTheGateOwnsOrQuietsOpensNoWindow(t *testing.T) {
 	for name, build := range map[string]func() *exec.Cmd{
 		"owned tree": func() *exec.Cmd { c := exec.Command("rustc", "-vV"); ownTree(c); return c },
 		"quiet":      func() *exec.Cmd { c := exec.Command("git", "--version"); quiet(c); return c },
+		"fixture":    func() *exec.Cmd { return fixtureCommand("git", "--version") },
 		"shell":      func() *exec.Cmd { return shellCommand("echo hi") },
 	} {
 		a := build().SysProcAttr

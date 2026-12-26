@@ -340,9 +340,6 @@ func cancelObserved(args []string, observe func(string, bool) (M, bool, bool), p
 	if foreground {
 		return cancelAnswer(label, cancelForeground(id, rec))
 	}
-	if rec["state"] == "cancelled" && rec["status"] == "cancelled" && rec["exit_code"] == float64(exitUsage) {
-		return cancelAnswer(label, true)
-	}
 	if rec["state"] != "running" {
 		fmt.Printf("run %s is not running (%s); nothing to cancel\n", label, str(rec, "state"))
 		return exitFailed

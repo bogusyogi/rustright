@@ -23,7 +23,7 @@ func requireCargo(t *testing.T) {
 
 func cargoIn(b *envBox, dir string, args ...string) {
 	b.t.Helper()
-	c := exec.Command("cargo", args...)
+	c := fixtureCommand("cargo", args...)
 	c.Dir, c.Env = dir, b.envList()
 	if out, err := c.CombinedOutput(); err != nil {
 		b.t.Fatalf("cargo %v in %s: %v\n%s", args, dir, err, out)
@@ -152,7 +152,7 @@ func standardStub(write func(rel, content string)) {
 
 func goToolchain(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("go", "env", "GOVERSION").Output()
+	out, err := fixtureCommand("go", "env", "GOVERSION").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func heldOpen(t *testing.T, b *envBox, path string) (release func()) {
 		return func() { _ = f.Close() }
 	}
 	hold, ready := b.held(filepath.Join(b.tmp, "reader-hold")), filepath.Join(b.tmp, "reader-ready")
-	c := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+	c := fixtureCommand("powershell", "-NoProfile", "-NonInteractive", "-Command",
 		"$f=[IO.File]::Open('"+path+"','Open','Read','ReadWrite, Delete'); [IO.File]::WriteAllText('"+ready+"','1'); "+
 			"while(Test-Path '"+hold+"'){Start-Sleep -Milliseconds 100}; $f.Close()")
 	if err := c.Start(); err != nil {
