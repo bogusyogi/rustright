@@ -15,7 +15,7 @@ import (
 var (
 	validWorkflowName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.(yml|yaml)$`)
 	validRef          = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]*$`) // a branch name: no flag, nothing a shell reads
-	githubSlug        = regexp.MustCompile(`github\.com[:/]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+	githubSlug        = regexp.MustCompile(`^(?i:(?:(?:https?|ssh|git)://(?:[^/@\s]+@)?github\.com/|(?:[^/@:\s]+@)?github\.com:))([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 	limitHeader       = regexp.MustCompile(`(?im)^(x-ratelimit-remaining|x-ratelimit-reset):[ \t]*(\d+)[ \t]*$`)
 	retryAfter        = regexp.MustCompile(`(?im)^retry-after:[ \t]*([^\n]*)$`)
 	limitStatus       = regexp.MustCompile(`^HTTP/[1-3](?:\.\d)? (403|429)\b`) // GitHub speaks 2.0, and a proxy between may speak 1.1
@@ -59,7 +59,7 @@ const ghAPIVersion = "2026-03-10"
 // ghCall gives stdout alone on success, both streams on failure for diagnostics, the exit code, and
 // whether the process answered within the limit.
 func ghCall(limit time.Duration, args ...string) (string, int, bool) {
-	c := exec.Command("gh", args...)
+	c := exec.Command("gh", append(args, "--hostname", "github.com")...) // the verified origin, not gh's default host
 	quiet(c)
 	var errOut strings.Builder
 	c.Stderr = &errOut

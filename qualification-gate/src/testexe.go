@@ -44,8 +44,8 @@ type cargoTest struct {
 }
 
 var (
-	selFlags   = map[string]bool{"--workspace": true, "--all": true, "--release": true, "-r": true, "--all-features": true, "--no-default-features": true}
-	selValues  = map[string]bool{"-p": true, "--package": true, "--exclude": true, "--manifest-path": true, "--profile": true, "--features": true, "-F": true, "--target": true, "--config": true}
+	selFlags   = map[string]string{"--workspace": "--workspace", "--all": "--all", "--release": "--release", "-r": "--release", "--all-features": "--all-features", "--no-default-features": "--no-default-features"}
+	selValues  = map[string]string{"-p": "--package", "--package": "--package", "--exclude": "--exclude", "--manifest-path": "--manifest-path", "--profile": "--profile", "--features": "--features", "-F": "--features", "--target": "--target", "--config": "--config"}
 	kindFlags  = map[string]string{"--lib": "lib", "--bins": "bin", "--tests": "test", "--examples": "example", "--benches": "bench", "--all-targets": "all"}
 	kindValues = map[string]string{"--bin": "bin", "--test": "test", "--example": "example", "--bench": "bench"}
 	leadWord   = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
@@ -73,10 +73,10 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 	for i := 0; i < len(args); i++ {
 		a, value, start := args[i], "", i
 		flag, joined, has := strings.Cut(a, "=")
-		if has && strings.HasPrefix(a, "--") && (selValues[flag] || kindValues[flag] != "" || flag == "--message-format") {
+		if has && strings.HasPrefix(a, "--") && (selValues[flag] != "" || kindValues[flag] != "" || flag == "--message-format") {
 			a, value = flag, joined
 		}
-		if !has && (selValues[a] || kindValues[a] != "" || a == "--message-format") {
+		if !has && (selValues[a] != "" || kindValues[a] != "" || a == "--message-format") {
 			if i++; i >= len(args) {
 				return c, false
 			}
@@ -98,13 +98,13 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 		case a == "--message-format":
 			c.formatAt, c.formatLast = start+2, i+2
 			c.format = either(c.format == "" && value == "human", "human", "\x00")
-		case selFlags[a]:
-			c.sel = append(c.sel, a)
+		case selFlags[a] != "":
+			c.sel = append(c.sel, selFlags[a])
 		case a == "--target" && c.target != "" && c.target != value:
 			return c, false
-		case selValues[a]:
+		case selValues[a] != "":
 			c.target = either(a == "--target", value, c.target)
-			c.sel = append(c.sel, a, value)
+			c.sel = append(c.sel, selValues[a], value)
 		case kindFlags[a] != "":
 			c.kinds = append(c.kinds, kindFlags[a])
 			c.name = append(c.name, "")
