@@ -56,7 +56,8 @@ func TestSubmoduleStillRefusedC(t *testing.T) {
 	r.write("a.txt", "one\n")
 	r.commit()
 	r.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",sub")
-	sha := r.commit()
+	r.git("commit", "-q", "-m", "a submodule")
+	sha := r.git("rev-parse", "HEAD")
 	if _, err := objectIDs(r.dir, sha, []string{"sub"}); err == nil || !strings.Contains(err.Error(), "submodule") {
 		t.Errorf("a submodule was not refused: %v", err)
 	}

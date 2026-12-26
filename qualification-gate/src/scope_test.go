@@ -265,8 +265,8 @@ func TestScopeSize(t *testing.T) {
 	// The same day, a Dell too busy to answer: a Go that is silent is not a Go of another version.
 	// 25 December 2026: a run keeps the history its checks read, and TOML's floats and long strings are read (11037).
 	// The same day, for speed: the packages of a repository are read once in a run, and tests run beside the compiles of other tests (11081).
-	// 26 December 2026: the repairs of the audit, the exact count as they are joined (12730).
-	const limit = 12730
+	// 26 December 2026: the repairs of the audit, the exact count as they are joined (12742).
+	const limit = 12742
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -178,6 +178,8 @@ var (
 	leavesFolder  = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|chdir|pushd)\s`)
 	ownFolder     = regexp.MustCompile(`(?i)\b(?:CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR|CARGO_BUILD_BUILD_DIR)\s*=`)
 	cargoVariable = regexp.MustCompile(`(?i)\bCARGO_[A-Za-z0-9_]*\s*=`) // P122: any Cargo variable set on the command's line, or before it in the step
+	// rustcVariable sets what rustc compiles, as the CARGO_ variables do (attack 21, 26 December 2026).
+	rustcVariable = regexp.MustCompile(`(?i)\b(?:RUSTFLAGS|RUSTDOCFLAGS|RUSTC_BOOTSTRAP|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTC)\s*=`)
 )
 
 // cargoProblem is why a step's Cargo commands are not allowed, or "": each command of a chain is read, under any of Cargo's names for it (L163, L175, LR10-9).
@@ -198,6 +200,8 @@ func cargoProblem(cmd, class string) string {
 			return "names a build folder of its own: the machine has one"
 		case cargoVariable.MatchString(run.before):
 			return "sets a Cargo variable of its own: the gate sets the job count (80% of the cores, util.go jobsFor) and the build folder itself (broker.go), so remove the variable and let the gate set it"
+		case rustcVariable.MatchString(run.before):
+			return "sets a rustc variable (RUSTFLAGS, RUSTC, RUSTC_WRAPPER or RUSTC_BOOTSTRAP) that changes what is compiled: put the setting in the repository's Cargo.toml [profile] or its committed .cargo/config.toml"
 		case toolchain:
 			return "names a toolchain of its own: the pin is rust-toolchain.toml"
 		case flag:
