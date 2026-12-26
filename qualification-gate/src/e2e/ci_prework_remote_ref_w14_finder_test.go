@@ -15,6 +15,7 @@ func TestGateProvesHostedBranchBeforeLocalQualification(t *testing.T) {
 			t.Run(route+"/"+live, func(t *testing.T) {
 				j := newJourney(t)
 				gh, log := j.installMockGH()
+				j.env["GH_HOST"] = "enterprise.invalid"
 				j.git("remote", "add", "origin", "https://github.com/example/app.git")
 				j.write("src.txt", "selected source\n")
 				j.writeConfig(map[string]any{
@@ -44,6 +45,11 @@ func TestGateProvesHostedBranchBeforeLocalQualification(t *testing.T) {
 				code, doc := gateJSON(t, j.envBox, args...)
 				calls := readOr(log)
 				posts := strings.Count(calls, "/dispatches")
+				for _, call := range strings.Split(strings.TrimSpace(calls), "\n") {
+					if !strings.HasPrefix(call, "api ") || !strings.Contains(call, " --hostname github.com") {
+						t.Errorf("public provider was not explicitly bound in mock call %q", call)
+					}
+				}
 				if !strings.Contains(calls, "/git/ref/heads/main") {
 					t.Fatalf("did not exercise live branch admission: %d %v\n%s", code, doc, calls)
 				}
