@@ -25,7 +25,7 @@ func TestRetainedCargoDiagnosticBytesPreserveBlankLines(t *testing.T) {
 		input.WriteByte('\n')
 		want.WriteString(test.log)
 	}
-	log := writeLog(t, input.String())
+	log := writeLog(t, input.String()+cargoFinishedFixture)
 	if exes, lib, err := readNoRunLog(log, t.TempDir()); err != nil || len(exes) != 0 || lib {
 		t.Fatalf("diagnostic record extraction: %v, %t, %v", exes, lib, err)
 	}

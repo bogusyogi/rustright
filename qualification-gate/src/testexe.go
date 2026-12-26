@@ -208,6 +208,7 @@ func noRunCommand(cmd string) (string, cargoTest, bool) {
 
 type cargoMessage struct {
 	Reason       string `json:"reason"`
+	Success      bool   `json:"success"`
 	PackageID    string `json:"package_id"`
 	ManifestPath string `json:"manifest_path"`
 	Executable   string `json:"executable"`
@@ -245,6 +246,7 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 		return nil, false, err
 	}
 	var out strings.Builder
+	terminal := 0
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 1<<26)
 	for sc.Scan() {
@@ -255,6 +257,8 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 			continue
 		}
 		switch {
+		case m.Reason == "build-finished":
+			terminal = either(terminal == 0 && m.Success, 1, 2)
 		case m.Reason == "compiler-message":
 			fmt.Fprintln(&out, strings.TrimSuffix(m.Message.Rendered, "\n"))
 		case m.Reason == "compiler-artifact" && m.Profile.Test && m.Executable != "":
@@ -272,8 +276,8 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 		}
 	}
 	f.Close()
-	if sc.Err() != nil {
-		return nil, false, sc.Err()
+	if err := sc.Err(); err != nil || terminal != 1 {
+		return nil, false, either(err != nil, err, fmt.Errorf("expected one successful Cargo build-finished message"))
 	}
 	return exes, lib, os.WriteFile(logPath, []byte(out.String()), 0o644)
 }

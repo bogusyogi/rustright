@@ -33,7 +33,7 @@ func TestRetainedTestsProbeCargoCompilerOverride(t *testing.T) {
 	}
 	for _, override := range []string{"", filepath.Join(dir, "compiler-override"+either(runtime.GOOS == "windows", ".cmd", ""))} {
 		local := env.with("RUSTC", override)
-		if why := keepTestExes(c, dir, dir, writeLog(t, record+"\n"), local, func() float64 { return 5 }); why != "" {
+		if why := keepTestExes(c, dir, dir, writeLog(t, record+"\n"+cargoFinishedFixture), local, func() float64 { return 5 }); why != "" {
 			t.Fatal(why)
 		}
 		var sets map[string]testSet
@@ -45,7 +45,7 @@ func TestRetainedTestsProbeCargoCompilerOverride(t *testing.T) {
 	if err := os.Remove(testExesFile(dir)); err != nil {
 		t.Fatal(err)
 	}
-	if why := keepTestExes(c, dir, dir, writeLog(t, record+"\n"), env.with("RUSTC", filepath.Join(dir, "missing-compiler")), func() float64 { return 5 }); !strings.Contains(why, "selected RUSTC") {
+	if why := keepTestExes(c, dir, dir, writeLog(t, record+"\n"+cargoFinishedFixture), env.with("RUSTC", filepath.Join(dir, "missing-compiler")), func() float64 { return 5 }); !strings.Contains(why, "selected RUSTC") {
 		t.Errorf("missing selected compiler fell back rather than preserving unavailable evidence: %q", why)
 	}
 	if _, err := os.Stat(testExesFile(dir)); !os.IsNotExist(err) {

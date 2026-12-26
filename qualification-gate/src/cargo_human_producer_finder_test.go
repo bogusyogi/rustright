@@ -36,9 +36,9 @@ func TestCargoHumanFormatProducerStillKeepsArtifacts(t *testing.T) {
 func TestCargoHumanProducerArtifactAndCacheAdmission(t *testing.T) {
 	dir := t.TempDir()
 	const record = `{"reason":"compiler-artifact","manifest_path":"Cargo.toml","package_id":"fixture 0.1.0 (path+file:///fixture)","executable":"fixture","target":{"kind":["lib"],"name":"fixture"},"profile":{"test":true}}`
-	name, script := "cargo", "#!/bin/sh\n[ \"$3\" = "+messageFormat+" ] || exit 17\nprintf '%s\\n' '"+record+"'\n"
+	name, script := "cargo", "#!/bin/sh\n[ \"$3\" = "+messageFormat+" ] || exit 17\nprintf '%s\\n' '"+record+"' '"+strings.TrimSpace(cargoFinishedFixture)+"'\n"
 	if runtime.GOOS == "windows" {
-		name, script = "cargo.cmd", "@if not \"%*\"==\"test --no-run "+messageFormat+" --lib\" exit /b 17\r\n@echo "+record+"\r\n"
+		name, script = "cargo.cmd", "@if not \"%*\"==\"test --no-run "+messageFormat+" --lib\" exit /b 17\r\n@echo "+record+"\r\n@echo "+strings.TrimSpace(cargoFinishedFixture)+"\r\n"
 	}
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -73,3 +73,5 @@ func TestCargoHumanProducerArtifactAndCacheAdmission(t *testing.T) {
 		t.Fatalf("expected actual parsed and retained fixture artifact, got %+v", sets)
 	}
 }
+
+const cargoFinishedFixture = `{"reason":"build-finished","success":true}` + "\n"

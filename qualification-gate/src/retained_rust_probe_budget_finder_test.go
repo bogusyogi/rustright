@@ -20,7 +20,7 @@ func TestRetainedRustProbeCannotStartAfterDeadline(t *testing.T) {
 		dir = t.TempDir()
 		// An executable-producing compilation done, but no library doctests.
 		const artifact = `{"reason":"compiler-artifact","package_id":"probe 1.0.0","target":{"name":"probe","kind":["test"],"test":true},"profile":{"test":true},"executable":"fixture"}`
-		return dir, keepTestExes(cmd, dir, dir, writeLog(t, artifact+"\n"), env, func() float64 { return seconds })
+		return dir, keepTestExes(cmd, dir, dir, writeLog(t, artifact+"\n"+cargoFinishedFixture), env, func() float64 { return seconds })
 	}
 	if dir, why := run(0); why == "" || exists(marker) || exists(testExesFile(dir)) {
 		t.Errorf("expired retention launched a Rust probe or published metadata: %q, probe=%v, receipt=%v",

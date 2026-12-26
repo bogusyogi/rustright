@@ -18,7 +18,7 @@ func retainW3CargoFixture(t *testing.T, target, cmd, kind, pkg string) {
 	body, err := json.Marshal(map[string]any{
 		"reason": "compiler-artifact", "package_id": pkg + " 0.1.0 (fixture)",
 		"manifest_path": filepath.Join(target, "Cargo.toml"), "executable": self,
-		"target": map[string]any{"name": "fixture", "kind": []string{kind}},
+		"target":  map[string]any{"name": "fixture", "kind": []string{kind}},
 		"profile": map[string]bool{"test": true},
 	})
 	if err != nil {
@@ -28,7 +28,7 @@ func retainW3CargoFixture(t *testing.T, target, cmd, kind, pkg string) {
 	if !ok {
 		t.Fatalf("fixture producer was not recognized: %s", cmd)
 	}
-	if why := keepTestExes(c, target, target, writeLog(t, string(body)+"\n"), Env{}, func() float64 { return 30 }); why != "" {
+	if why := keepTestExes(c, target, target, writeLog(t, string(body)+"\n"+cargoFinishedFixture), Env{}, func() float64 { return 30 }); why != "" {
 		t.Fatal(why)
 	}
 }

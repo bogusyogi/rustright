@@ -50,7 +50,7 @@ func TestW1NamedCompileCannotNarrowBroadStage3(t *testing.T) {
 		if !ok {
 			t.Fatalf("not a recognized Stage 2 producer: %s", cmd)
 		}
-		if why := keepTestExes(c, target, target, writeLog(t, strings.Join(lines, "\n")+"\n"), Env{}, func() float64 { return 60 }); why != "" {
+		if why := keepTestExes(c, target, target, writeLog(t, strings.Join(lines, "\n")+"\n"+cargoFinishedFixture), Env{}, func() float64 { return 60 }); why != "" {
 			t.Fatal(why)
 		}
 	}

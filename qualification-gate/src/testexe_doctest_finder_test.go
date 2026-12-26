@@ -60,7 +60,7 @@ func TestRetainedDoctestEvidenceWrittenOnlyAfterPassing(t *testing.T) {
 		}
 		buildLog := filepath.Join(target, "build.log")
 		message := `{"reason":"compiler-artifact","profile":{"test":true},"target":{"name":"sample","kind":["lib"],"doctest":true},"executable":"sample","package_id":"sample 0.1.0 (path+file:///fixture)"}` + "\n"
-		if err := os.WriteFile(buildLog, []byte(message), 0o644); err != nil {
+		if err := os.WriteFile(buildLog, []byte(message+cargoFinishedFixture), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		pass := script == success

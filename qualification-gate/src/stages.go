@@ -464,11 +464,12 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			dirtyAnchor = "unborn" // Git, not an empty or missing reflog, established there was no HEAD commit
 		}
 	}
-	parts, jobs, list := make([]part, len(selected)), make([]M, len(selected)), readOnce(r.repo, r.sha)
+	parts, jobs := make([]part, len(selected)), make([]M, len(selected))
+	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.named, " ")
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": strings.Join(r.named, " "), "history": r.cfg.history, "dirty_anchor": dirtyAnchor}
+			"steps_digest": stepDigest, "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": named, "history": r.cfg.history, "dirty_anchor": dirtyAnchor}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)

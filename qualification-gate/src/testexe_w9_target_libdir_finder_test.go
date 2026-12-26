@@ -56,7 +56,7 @@ func TestRetainedTestsUseSelectedRustTargetLibraryDirectory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if why := keepTestExes(c, target, target, writeLog(t, string(message)+"\n"), probe, func() float64 { return 5 }); why != "" {
+		if why := keepTestExes(c, target, target, writeLog(t, string(message)+"\n"+cargoFinishedFixture), probe, func() float64 { return 5 }); why != "" {
 			t.Fatal(why)
 		}
 		sets := map[string]testSet{}

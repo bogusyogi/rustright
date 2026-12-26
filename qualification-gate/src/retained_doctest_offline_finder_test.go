@@ -32,7 +32,7 @@ func TestRetainedDoctestKeepsNetworkConstraint(t *testing.T) {
 			}
 			buildLog := filepath.Join(dir, "build.log")
 			const message = `{"reason":"compiler-artifact","profile":{"test":true},"target":{"name":"sample","kind":["lib"],"doctest":true},"executable":"sample","package_id":"sample 0.1.0 (path+file:///fixture)"}`
-			if err := os.WriteFile(buildLog, []byte(message+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(buildLog, []byte(message+"\n"+cargoFinishedFixture), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if why := keepTestExes(c, dir, dir, buildLog, env, func() float64 { return 30 }); why != "" {

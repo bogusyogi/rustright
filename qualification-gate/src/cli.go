@@ -409,9 +409,9 @@ func cmdStored(args []string) int {
 		cfg.history, _ = historyOf(repo, sha, str(doc, "trunk"))
 	}
 	passed := classAPassed(repo, sha, cfg, named, false)
-	if !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) {
-		// A named check is stored under all the workspaces it was asked for: a crate built in a group of 7 had "no preflight", and could not be published (RightKit, 23 December 2026).
-		passed = classAPassed(repo, sha, cfg, strs(doc["named"]), false)
+	if group := strs(either(passed, nil, doc["named"])); !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.Equal(named, group) && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
+		// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
+		passed = classAPassed(repo, sha, cfg, group, false)
 	}
 	stage := func(name string) (M, string) {
 		var receipt M

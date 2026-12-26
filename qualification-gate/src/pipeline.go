@@ -71,15 +71,15 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		extra.Staged = digestOf(refs)
 	}
 	last := stageIndex(to)
-	lastBuilt := M{}
-	setupOK := true
-	rkey, keyErr := repoKey(repo)
-	if keyErr == nil {
-		base := p("builds", rkey)
-		setupOK = setupIntact(ws.Setup, setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.setupOwner()))
-		marker := lastBuiltFile(rkey, ws.ID)
-		lastBuilt = readJSON(marker)
-		used(marker, base)
+	lastBuilt, setupOK, target := M{}, true, ""
+	if runner {
+		if rkey, err := repoKey(repo); err == nil {
+			target = outputsDir(rkey, ws.ID)
+			setupOK = setupIntact(ws.Setup, setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.setupOwner()))
+			marker := filepath.Join(target, ".gate-last-built.json") // it disappears with the live target
+			lastBuilt = readJSON(marker)
+			used(marker, p("builds", rkey))
+		}
 	}
 	// Tests are keyed on what built what they test: the b and build steps' commands and reads. A package step's command is not theirs.
 	var steps []planStep
@@ -119,9 +119,9 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				return class != "test" || from != "" && (from == sha || from == verdictTree() && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor")))
 			})
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
-			hit := passed && (setupOK || !runner) // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
-			if class != "test" && runner {        // tests reuse their verdict after compiler capacity is released
-				hit = hit && str(lastBuilt, stepName(class, n)) == k && testExesKept(outputsDir(rkey, ws.ID), step.Cmd)
+			hit := passed && setupOK       // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
+			if class != "test" && runner { // tests reuse their verdict after compiler capacity is released
+				hit = hit && str(lastBuilt, stepName(class, n)) == k && testExesKept(target, step.Cmd)
 			}
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
 			// a test's deleted or altered output was answered as stored).
@@ -178,11 +178,6 @@ func keyedCmd(cmd string, onePass bool) string {
 
 // outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's.
 func outputsDir(rkey, wsID string) string { return p("builds", rkey, "out", wsID) }
-
-// Target-local markers disappear when a target is removed.
-func lastBuiltFile(rkey, wsID string) string {
-	return filepath.Join(outputsDir(rkey, wsID), ".gate-last-built.json")
-}
 
 // fileEvidence is every file below root as a sealed output: its digest and mode, or the link it is. A file the gate
 // cannot read is an error, not a gap.

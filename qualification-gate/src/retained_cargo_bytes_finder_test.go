@@ -30,7 +30,7 @@ func TestCargoRetainedOutputProofRequiresUnchangedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := stepEnv(nil).with("PATH", dir)
-	if reason := keepTestExes(c, dir, dir, writeLog(t, string(b)+"\n"), env, func() float64 { return 10 }); reason != "" {
+	if reason := keepTestExes(c, dir, dir, writeLog(t, string(b)+"\n"+cargoFinishedFixture), env, func() float64 { return 10 }); reason != "" {
 		t.Fatal(reason)
 	}
 	if !testExesKept(dir, command) {

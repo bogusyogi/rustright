@@ -41,7 +41,7 @@ func TestRetainedCargoEmptyAssignmentMatchesNativeShell(t *testing.T) {
 		if !ok {
 			t.Fatalf("fixture did not parse: %s", cmd)
 		}
-		if why := keepTestExes(c, dir, dir, writeLog(t, log+"\n"), env, func() float64 { return 10 }); why != "" {
+		if why := keepTestExes(c, dir, dir, writeLog(t, log+"\n"+cargoFinishedFixture), env, func() float64 { return 10 }); why != "" {
 			t.Fatal(why)
 		}
 		var sets map[string]testSet
