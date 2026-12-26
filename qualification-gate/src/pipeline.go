@@ -171,7 +171,7 @@ func buildOutputProof(steps []planStep) string {
 // (clippy as the compiler) when the workspace asks for it. The build of a library's own tests runs its doctests with --locked since 0.6.37: a pass from before is none of that.
 func keyedCmd(cmd string, onePass bool) string {
 	c, cargo := parseCargoTest(cmd)
-	keeps := cargo && c.noRun && !c.doc && c.format == ""
+	keeps := cargo && c.noRun && !c.doc && c.format != "\x00"
 	return cmd + either(cargo && (c.doc || !c.noRun || keeps), either(c.noRun, "\x00retained-test-scope", "\x00current-retained-test-scope"), "") + either(cargo && c.offline && (keeps || c.doc), "\x00doctests-offline", "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
 }
 
@@ -262,6 +262,13 @@ func outputSums(root string) M {
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
 
+func sealedOutputs(k, part string) M {
+	seal := readJSON(sumsFile(k))
+	live, _ := seal["live"].(M)
+	stored, _ := seal["stored"].(M)
+	return either(len(live) != len(stored), nil, either(part == "live", live, stored))
+}
+
 // inputRef binds a producer step to its stored output digest, empty until verified.
 type inputRef struct {
 	Workspace string `json:"workspace"`
@@ -294,7 +301,7 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 				}
 				ref.Key = step.Key
 				if step.Hit { // the producer plan verified the verdict and the stored files
-					sum := str(readJSON(sumsFile(step.Key)), in.Output)
+					sum := str(sealedOutputs(step.Key, "stored"), in.Output)
 					if sum == "" || strings.HasPrefix(sum, "link to ") { // a folder's sums are its files'; a link has none
 						return nil, fmt.Errorf("input %s of %s is a folder or a link: an input is one file", in.Output, in.Workspace)
 					}
@@ -309,22 +316,17 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 
 // stored identifies every verified product and digest, or returns nil for a step without kept files.
 func stored(step planStep) M {
-	sums := readJSON(sumsFile(step.Key))
+	sums := sealedOutputs(step.Key, "stored")
 	if len(step.Outputs) == 0 || len(sums) == 0 {
 		return nil
 	}
 	files := M{}
 	for rel, v := range sums {
-		files[rel] = evidenceDigest(v)
+		value, _ := v.(string)
+		digest, _, _ := strings.Cut(value, ":") // public hashes omit the recorded mode
+		files[rel] = either(strings.HasPrefix(value, "link to "), value, digest)
 	}
 	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": files}
-}
-
-// Product comparisons historically use file bytes, while links use their target.
-func evidenceDigest(v any) string {
-	value, _ := v.(string)
-	digest, _, _ := strings.Cut(value, ":")
-	return either(strings.HasPrefix(value, "link to "), value, digest)
 }
 
 // Check all declared paths and the complete stored file digest map before allowing reuse.
@@ -332,6 +334,6 @@ func outputsStored(k string, outputs []string) bool {
 	if len(outputs) == 0 || slices.ContainsFunc(outputs, func(rel string) bool { return !exists(p("artifacts", k, rel)) }) {
 		return false
 	}
-	want := readJSON(sumsFile(k))
+	want := sealedOutputs(k, "stored")
 	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k))) && used(p("artifacts", k), sumsFile(k))
 }

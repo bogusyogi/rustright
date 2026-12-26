@@ -966,8 +966,7 @@ func runCI(a *parsed, route string) int {
 	if err := notBuiltHere(run.repo); err != nil && route == "ci" {
 		return refused(a, err)
 	}
-	holdFolder(route, run.repo, run.sha)
-	defer func() { held.leave() }()
+	defer holdFolder(route, run.repo, run.sha).leave()
 	selected, err := run.selected(a.val["workspace"], route == "remote") // remote takes no --workspace: CI runs every workspace
 	if err != nil {
 		return refused(a, err)
@@ -1035,6 +1034,8 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	wf, ref := r.cfg.CI.Workflow, r.dispatchRef()                                                         // Admission already checked the selected commit's config.
 	if current, why := remoteSource(r.repo, r.sha, ref); why != "" || !strings.EqualFold(current, slug) { // recheck the same destination before sending
 		return stop("%s", cmp.Or(why, "origin changed after CI admission: ask again for the current repository"))
+	} else if stopping.Load() {
+		return stop("the gate was told to stop before dispatch; no hosted run was started")
 	}
 	id := newID()
 	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
@@ -1045,7 +1046,7 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	}
 	switch {
 	case !answered:
-		return stop("the CI dispatch timed out, and whether GitHub started a run is unknown: ask again")
+		return stop("the CI dispatch %s, and whether GitHub started a run is unknown: ask again", either(stopping.Load(), "was interrupted", "timed out"))
 	case code != 0:
 		return stop("gh ended with an error, and whether GitHub started a run is unknown: ask again\n%s", answer)
 	case json.Unmarshal([]byte(answer), &started) != nil || started.ID <= 0:
@@ -1055,10 +1056,13 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 	deadline := time.Now().Add(6 * time.Hour)
 	sent["workflow_run_id"], sent["url"] = started.ID, url
 	failures, limits := 0, 0
-	for delay := time.Second; ; delay = min(delay*2, 15*time.Second) {
+	for delay := time.Second; !stopping.Load() && time.Now().Before(deadline); delay = min(delay*2, 15*time.Second) {
 		pause := delay
 		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),
 			"--jq", `.status + " " + .head_sha + " " + (.conclusion // "")`)
+		if stopping.Load() || !time.Now().Before(deadline) {
+			break // a watch already stopped cannot certify a late reply
+		}
 		_, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
 		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
 			failures, limits = 0, 0
@@ -1083,8 +1087,6 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		}
 		for end := time.Now().Add(pause); time.Now().Before(end) && !stopping.Load(); time.Sleep(100 * time.Millisecond) {
 		}
-		if stopping.Load() || time.Now().After(deadline) { // after the wait: a run that was cancelled in it is not looked at again
-			return stop("stopped watching run %d before it completed; the run goes on at %s", started.ID, url)
-		}
 	}
+	return stop("stopped watching run %d before a completion was recorded; the run is at %s", started.ID, url)
 }

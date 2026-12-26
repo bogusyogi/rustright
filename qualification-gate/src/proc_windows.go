@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -17,40 +16,6 @@ import (
 
 // Each Windows job terminates all of its processes on close.
 const exeSuffix = ".exe"
-
-// One snapshot per stand-in invocation. Check the parent birth time live.
-func procOf(pid int) (int, string) {
-	row, ok := processTable()[pid]
-	if !ok {
-		return 0, ""
-	}
-	return olderParent(row.parent, pid), row.name
-}
-
-type processRow struct {
-	parent int
-	name   string
-}
-
-var processTable = sync.OnceValue(func() map[int]processRow {
-	table := map[int]processRow{}
-	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return table
-	}
-	defer syscall.CloseHandle(snap)
-	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
-	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
-		table[int(entry.ProcessID)] = processRow{int(entry.ParentProcessID), syscall.UTF16ToString(entry.ExeFile[:])}
-	}
-	return table
-})
-
-// Discard a reused parent PID.
-func olderParent(parent, pid int) int {
-	born := started(parent)
-	return either(born != 0 && born <= started(pid), parent, 0)
-}
 
 func started(pid int) int64 {
 	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION

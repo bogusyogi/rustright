@@ -287,6 +287,20 @@ func copyOutputs(target string, step planStep) string {
 	if sums == nil {
 		return "could not read declared outputs"
 	}
+	// Cache copies follow the local umask; authoritative live modes must come from the producer.
+	live := M{}
+	for rel := range sums {
+		value := str(sums, rel)
+		info, err := os.Lstat(filepath.Join(target, filepath.FromSlash(rel)))
+		if err != nil {
+			return err.Error()
+		}
+		if info.Mode().IsRegular() {
+			digest, _, _ := strings.Cut(value, ":")
+			value = digest + ":" + info.Mode().String()
+		}
+		live[rel] = value
+	}
 	if err = settled(func() error { return os.Rename(destRoot, backup) }); err != nil && !os.IsNotExist(err) {
 		return err.Error()
 	}
@@ -303,7 +317,7 @@ func copyOutputs(target string, step planStep) string {
 	if err = settled(func() error { return os.Rename(replacement, destRoot) }); err != nil {
 		return restore(err)
 	}
-	if err = writeJSON(sumsFile(step.Key), sums); err != nil {
+	if err = writeJSON(sumsFile(step.Key), M{"stored": sums, "live": live}); err != nil {
 		if rerr := os.RemoveAll(destRoot); rerr != nil {
 			clean = !hadPrevious
 			return fmt.Sprintf("%v; could not remove uncommitted outputs: %v", err, rerr)

@@ -90,7 +90,7 @@ func rewrittenOutputs(target string, steps []planStep, report []M, after int, fu
 		at := slices.IndexFunc(report, func(row M) bool {
 			return row["name"] == step.Name && (row["status"] == "pass" || row["status"] == "cached")
 		})
-		sealed := readJSON(sumsFile(step.Key))
+		sealed := sealedOutputs(step.Key, "live")
 		if at < 0 || sealed == nil {
 			continue
 		}
@@ -112,7 +112,7 @@ func rewrittenProduct(target string, outputs []string, sealed M) string {
 	}
 	for _, names := range []M{sealed, live} {
 		for rel := range names {
-			if evidenceDigest(sealed[rel]) != evidenceDigest(live[rel]) {
+			if sealed[rel] != live[rel] {
 				return rel
 			}
 		}

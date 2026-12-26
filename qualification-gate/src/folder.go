@@ -264,7 +264,10 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 
 // runOf is the run a job belongs to, or the id itself: the logs name jobs.
 func runOf(id string) string {
-	return either(!strings.ContainsAny(id, `/\`) && isFile(p("jobs", id, "run")), strings.TrimSpace(readText(p("jobs", id, "run"))), id)
+	if at := p("jobs", id, "run"); !strings.ContainsAny(id, `/\`) && isFile(at) {
+		return strings.TrimSpace(readText(at))
+	}
+	return id
 }
 
 // holdsIn is whether a run of this home holds its lock in that folder of it. The lock's file is not made by asking.
@@ -327,7 +330,6 @@ func runsIn(path string) (runs, waiting []M) {
 
 // cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
 func cancelHeld(id string) bool {
-	id = runOf(id)
 	live := append(liveRuns("asked"), liveRuns("running")...)
 	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
 	if at < 0 {

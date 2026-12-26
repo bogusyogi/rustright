@@ -35,12 +35,12 @@ type testSet struct {
 }
 
 type cargoTest struct {
-	lead, vars                []string // as written, and as name, value, name, value
-	sel, kinds, name          []string
-	filters, tail             []string
-	noRun, doc, fail, offline bool // fail: --no-fail-fast
-	format, target            string
-	head, separator           int // byte offset after environment assignments, and argv index of a real --
+	lead, vars                            []string // as written, and as name, value, name, value
+	sel, kinds, name                      []string
+	filters, tail                         []string
+	noRun, doc, fail, offline             bool // fail: --no-fail-fast
+	format, target                        string
+	head, separator, formatAt, formatLast int // byte offset after environment assignments, and argv index of a real --
 }
 
 var (
@@ -71,7 +71,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 	}
 	args := w[2:]
 	for i := 0; i < len(args); i++ {
-		a, value := args[i], ""
+		a, value, start := args[i], "", i
 		flag, joined, has := strings.Cut(a, "=")
 		if has && strings.HasPrefix(a, "--") && (selValues[flag] || kindValues[flag] != "" || flag == "--message-format") {
 			a, value = flag, joined
@@ -96,6 +96,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 			c.offline = true
 		case ignored[a]:
 		case a == "--message-format":
+			c.formatAt, c.formatLast = start+2, i+2
 			c.format = either(c.format == "" && value == "human", "human", "\x00")
 		case selFlags[a]:
 			c.sel = append(c.sel, a)
@@ -190,8 +191,12 @@ func testExesFile(target string) string { return filepath.Join(target, ".gate-te
 
 func noRunCommand(cmd string) (string, cargoTest, bool) {
 	c, ok := parseCargoTest(cmd)
-	if !ok || !c.noRun || c.doc || c.format != "" {
+	if !ok || !c.noRun || c.doc || c.format == "\x00" {
 		return cmd, c, false
+	}
+	if c.format == "human" {
+		spans := cargoWord.FindAllStringIndex(cmd[c.head:], c.formatLast+1)
+		return cmd[:c.head+spans[c.formatAt][0]] + messageFormat + cmd[c.head+spans[c.formatLast][1]:], c, true
 	}
 	if c.separator != 0 {
 		at := c.head + cargoWord.FindAllStringIndex(cmd[c.head:], c.separator+1)[c.separator][0]

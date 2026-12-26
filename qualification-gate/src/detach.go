@@ -178,11 +178,12 @@ func runDetached(id string) (code int) {
 
 // runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
 // cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
-func runStatus(id string) (rec M, ok bool) {
-	if strings.ContainsAny(id, `/\`) {
+func runStatus(id string) (M, bool) { return runStatusByID(runOf(id)) }
+
+func runStatusByID(id string) (rec M, ok bool) {
+	if id == "" || strings.ContainsAny(id, `/\`) {
 		return nil, false
 	}
-	id = runOf(id)
 	for end := time.Now().Add(time.Second); !isFile(detachFile(id)); time.Sleep(50 * time.Millisecond) { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
 		live := append(liveRuns("running"), liveRuns("asked")...)
 		if at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id }); at >= 0 {
@@ -229,18 +230,18 @@ func cmdCancel(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	id := args[0]
-	if run := runOf(id); !isFile(detachFile(run)) && cancelHeld(run) { // in the foreground
-		fmt.Printf("cancelled run %s\n", id)
+	label, id := args[0], runOf(args[0])
+	if id != "" && !strings.ContainsAny(id, `/\`) && !isFile(detachFile(id)) && cancelHeld(id) { // in the foreground
+		fmt.Printf("cancelled run %s\n", label)
 		return exitOK
 	}
-	rec, ok := runStatus(id)
+	rec, ok := runStatusByID(id)
 	if !ok {
-		eprint("gate cancel: no such run: " + id)
+		eprint("gate cancel: no such run: " + label)
 		return exitUsage
 	}
 	if rec["state"] != "running" {
-		fmt.Printf("run %s is not running (%s); nothing to cancel\n", id, str(rec, "state"))
+		fmt.Printf("run %s is not running (%s); nothing to cancel\n", label, str(rec, "state"))
 		return exitFailed
 	}
 	rec["cancel_requested"] = true
@@ -260,6 +261,6 @@ func cmdCancel(args []string) int {
 	}
 	endOrphans(id)
 	finishRun(id, "cancelled", exitUsage, "cancelled by name")
-	fmt.Printf("cancelled run %s\n", id)
+	fmt.Printf("cancelled run %s\n", label)
 	return exitOK
 }
