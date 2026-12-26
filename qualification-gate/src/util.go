@@ -242,10 +242,25 @@ func isFile(path string) bool {
 }
 
 // appendLine adds one line to a file in one write, making the file if need be.
+// appendLine adds a line to a file, making its folder first. A line that cannot be written is said once for its file, and stops
+// nothing (P255, 26 December 2026).
+var appendSaid sync.Map // the files whose failed line was already said
+
 func appendLine(path, line string) {
-	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		fmt.Fprintln(f, line)
-		_ = f.Close()
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, err = fmt.Fprintln(f, line)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+	}
+	if err != nil {
+		if _, seen := appendSaid.LoadOrStore(path, true); !seen {
+			eprint(fmt.Sprintf("gate: could not write %s: %v; later lines to it are tried again", path, err))
+		}
 	}
 }
 
