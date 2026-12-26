@@ -2,6 +2,8 @@
 // Pure: tools/release-local.mjs reads GitHub, origin and the local files, then passes what it read here. Every refusal is a
 // sentence; an empty list means the release holds this commit's files and may be resumed.
 
+import path from "node:path";
+
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -70,4 +72,11 @@ export function resumeProblems({ tag, sha, tagName, tagCommit, targetCommitish, 
     }
   }
   return problems;
+}
+
+// OD-21 (26 December 2026): a release never runs in a checkout under the scratch folder. Pure: the caller hands in both folders, so the
+// refusal is the same on every machine. A folder beside the scratch folder (its name only starts the same) is no refusal.
+export function scratchProblems({ root, scratch }) {
+  const inside = path.resolve(root).startsWith(`${path.resolve(scratch)}/`);
+  return inside ? [`${root} lies under ${scratch}: builds run only in the repository's own folder (OD-21)`] : [];
 }

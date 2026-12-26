@@ -1,7 +1,22 @@
 // Tests for tools/release-resume.mjs (P234 resume and the create path, 26 December 2026). Run: node --test tools/release-resume.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksumsOf, resumeProblems, tagCommitOf, tagProblems } from "./release-resume.mjs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { checksumsOf, resumeProblems, scratchProblems, tagCommitOf, tagProblems } from "./release-resume.mjs";
+
+test("a checkout under the scratch folder is refused by name; a folder beside it is not (OD-21)", () => {
+  const scratch = mkdtempSync(path.join(tmpdir(), "scratch-")); // a folder this test makes, so it runs on every machine
+  try {
+    const refused = scratchProblems({ root: path.join(scratch, "repo"), scratch });
+    assert.equal(refused.length, 1);
+    assert.match(refused[0], /lies under/);
+    assert.deepEqual(scratchProblems({ root: `${scratch}-beside/repo`, scratch }), []);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);

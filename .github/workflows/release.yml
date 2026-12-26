@@ -51,7 +51,13 @@ jobs:
       - name: Verify unit tests and cross-compile all 5 platform binaries
         run: |
           set -euo pipefail
-          (cd qualification-gate/src && go vet ./... && go test -count=1 . ./internal/...)
+          # The unit tests are judged as the qualification judges them: a failure, a skip that is not allowed, or no test that passed is red (26 December 2026).
+          (cd qualification-gate/src && go vet ./...)
+          set +e
+          (cd qualification-gate/src && go test -json -count=1 . ./internal/... > "$RUNNER_TEMP/unit-tests.json")
+          unit_code=$?
+          set -e
+          python3 .github/scripts/qualify.py verdict "$RUNNER_TEMP/unit-tests.json" "$unit_code"
           build_one() {
             local goos="$1" goarch="$2" target="$3" exe="$4"
             mkdir -p "$RUNNER_TEMP/native/$target/bin"

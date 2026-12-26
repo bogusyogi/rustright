@@ -8,7 +8,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { checksumsOf, resumeProblems, tagCommitOf, tagProblems } from "./release-resume.mjs";
+import { checksumsOf, resumeProblems, scratchProblems, tagCommitOf, tagProblems } from "./release-resume.mjs";
 
 const RK = process.env.RIGHTKIT_RELEASE_DIR ?? "/Volumes/D/claude/rightkit/packages/release"; // @rightkit/release's folder on the Mac
 const RK_REPO = path.dirname(path.dirname(RK)); // the RightKit checkout the Mac signs with (26 December 2026: refused when dirty, as the Dell refuses)
@@ -56,6 +56,9 @@ const storedOutputs = (doc, cls) => {
 const ssh = (command) => run("ssh", ["-o", "BatchMode=yes", DELL, command]).stdout.trim(); // the Dell's login shell is PowerShell
 
 const root = run("git", ["rev-parse", "--show-toplevel"]).stdout.trim();
+// The scratch refusal is judged on the name before the script enters the folder (OD-21, 26 December 2026).
+const underScratch = scratchProblems({ root, scratch: SCRATCH });
+if (underScratch.length > 0) fail(underScratch.join("; "));
 process.chdir(root);
 const config = (await import(pathToFileURL(path.join(root, "right-release.config.mjs")).href)).default;
 const { version } = config;
@@ -70,7 +73,6 @@ function checkoutProblems({ root, branch, head, originMain, changed, gitDir, com
   if (head !== originMain) problems.push(`HEAD is not origin/main: HEAD is ${head.slice(0, 12)}, origin/main is ${originMain.slice(0, 12)}; release the merged commit only`);
   if (changed.length > 0) problems.push(`the working tree is not clean: ${changed.length} path(s) differ, among them ${changed.slice(0, 5).map((line) => line.slice(3)).join(", ")}`);
   if (gitDir !== commonDir) problems.push(`${root} is a linked worktree: builds run only in the repository's own folder (OD-21)`);
-  if (path.resolve(root).startsWith(`${SCRATCH}/`)) problems.push(`${root} lies under ${SCRATCH}: builds run only in the repository's own folder (OD-21)`);
   return problems;
 }
 
@@ -168,6 +170,8 @@ try {
   run("scp", ["-q", DELL_SCRIPT, `${DELL}:${dellScript.replaceAll("\\", "/")}`]);
   const dellRun = (action, more = "") => ssh(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${dellScript} ${action} ${more}`);
   const rightkit = run("git", ["-C", path.dirname(path.dirname(RK)), "rev-parse", "HEAD"]).stdout.trim(); // the Dell signs with this RightKit
+  // The folder prep makes is known before prep runs: when prep fails part way, the clean below still removes what it made (26 December 2026).
+  dellDir = `${dellTemp}rr-release-${sha.slice(0, 12)}`;
   dellDir = dellRun("prep", `-Sha ${sha} -RightKit ${rightkit}`).split("\n").pop().trim();
   const remote = dellDir.replaceAll("\\", "/");
   for (const [target, , , exe] of TARGETS) run("scp", ["-q", path.join(tmp, "native", target, "bin", exe), `${DELL}:${remote}/src/dist/native/${target}/bin/${exe}`]);

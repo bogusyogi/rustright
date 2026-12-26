@@ -122,7 +122,8 @@ class ReleaseScript(unittest.TestCase):
         self.assertIsNotNone(node, "node is needed for the release script")
         done = subprocess.run([node, "tools/release-local.mjs", "--no-upload"], cwd=ROOT, text=True, capture_output=True, timeout=120)
         self.assertNotEqual(done.returncode, 0, "a branch is never released")
-        self.assertIn("preconditions for v", done.stdout)
+        # A checkout under scratch is refused by name before the preconditions are printed (26 December 2026): either outcome starts the script.
+        self.assertTrue("preconditions for v" in done.stdout or "lies under" in done.stderr, done.stdout + done.stderr)
         self.assertRegex(done.stderr, "not on main|HEAD is not origin/main|the working tree is not clean|is a linked worktree|lies under")
 
 
@@ -143,7 +144,7 @@ class P136(unittest.TestCase):
     def test_the_script_tests_are_a_step_of_the_small_job(self):
         text = read(self.CONSOLIDATED)
         self.assertIn("      - name: The tests of the scripts\n", text)
-        self.assertIn("python3 -m unittest discover -s .github/scripts -p '*_test.py'", text)
+        self.assertIn("python3 .github/scripts/run_script_tests.py '*_test.py'", text)  # the runner refuses a skip (26 December 2026)
 
     def test_the_qualification_has_one_dispatch_trigger_with_its_three_inputs(self):
         text = read(self.CONSOLIDATED)
