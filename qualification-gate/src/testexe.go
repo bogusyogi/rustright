@@ -35,12 +35,12 @@ type testSet struct {
 }
 
 type cargoTest struct {
-	lead, vars       []string // as written, and as name, value, name, value
-	sel, kinds, name []string
-	filters, tail    []string
-	noRun, doc, fail bool // fail: --no-fail-fast
-	format, target   string
-	head, separator  int // byte offset after environment assignments, and argv index of a real --
+	lead, vars                []string // as written, and as name, value, name, value
+	sel, kinds, name          []string
+	filters, tail             []string
+	noRun, doc, fail, offline bool // fail: --no-fail-fast
+	format, target            string
+	head, separator           int // byte offset after environment assignments, and argv index of a real --
 }
 
 var (
@@ -51,7 +51,7 @@ var (
 	leadWord   = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
 	setWord    = regexp.MustCompile(`^\s*set ([A-Za-z_][A-Za-z0-9_]*)=([^\n&|<>^%!]*)&&\s*`) // the same as Windows' shell has it
 	cargoWord  = regexp.MustCompile(`"[^"]*"|[^"\s\p{Z}\x0b\x{85}]+`)
-	ignored    = map[string]bool{"--locked": true, "--offline": true, "--frozen": true, "--timings": true, "-q": true, "--quiet": true}
+	ignored    = map[string]bool{"--locked": true, "--timings": true, "-q": true, "--quiet": true}
 )
 
 func parseCargoTest(cmd string) (cargoTest, bool) {
@@ -92,6 +92,8 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 			c.doc = true
 		case a == "--no-fail-fast":
 			c.fail = true
+		case a == "--offline" || a == "--frozen":
+			c.offline = true
 		case ignored[a]:
 		case a == "--message-format":
 			c.format = either(c.format == "" && value == "human", "human", "\x00")
@@ -119,7 +121,7 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 
 func (c cargoTest) selection() string { return strings.Join(c.sel, " ") }
 func (c cargoTest) docKey() string {
-	return "\x00doc\x00" + strings.Join(c.lead, "\x00") + "\x00" + c.selection()
+	return "\x00doc\x00" + either(c.offline, "offline\x00", "") + strings.Join(c.lead, "\x00") + "\x00" + c.selection()
 }
 
 func (c cargoTest) scope() []string {
@@ -310,7 +312,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if !lib {
 		return ""
 	}
-	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), c.sel...), " ")
+	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), c.sel...), " ") + either(c.offline, " --offline", "")
 	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 || timedOut {
 		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
 	}
@@ -331,7 +333,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	// The broker supplies only this plan's admitted Stage 2 producers.
 	maps.DeleteFunc(all, func(k string, _ testSet) bool { return len(retained) != 0 && !retained[0][k] })
 	if unsupported := c.format != "" && c.format != "human"; c.doc || c.noRun || unsupported {
-		proved := all[c.docKey()].Lib && !c.noRun && c.format == "" && len(c.kinds)+len(c.filters)+len(c.tail) == 0
+		proved := all[c.docKey()].Lib && !c.noRun && !unsupported && len(c.kinds)+len(c.filters)+len(c.tail) == 0
 		why := either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command")
 		appendLine(logPath, "$ "+cmd+"\ngate: "+either(c.noRun, "Stage 3 must run tests, not use --no-run", either(unsupported, "Stage 3 runs test executables directly and cannot emit this Cargo message format", why)))
 		return either(proved, 0, 101), 0, false, true

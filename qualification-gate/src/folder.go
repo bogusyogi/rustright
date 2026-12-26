@@ -283,7 +283,7 @@ func liveRuns(dir string) (runs []M) {
 			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
 			id := strings.TrimSuffix(filepath.Base(file), ".json")
 			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
-				if now := leaderStart(int(pid)); now == "" || str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // the pid may be another's by now
+				if live := processBirth(leaderStart(int(pid))); live == "" || str(rec, "pid_start") != "" && live != processBirth(str(rec, "pid_start")) { // the pid may be another's by now
 					endOrphans(id)
 					remove(stepsOf(id))
 					if !isFile(detachFile(id)) {

@@ -41,14 +41,24 @@ var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": c
 func detachFile(id string) string { return p("runs", id+".json") }
 func stepsOf(id string) string    { return p("runs", id+".steps") }
 
+// processBirth keeps legacy wall-only identities exact, but Linux ticks must not depend on their display.
+func processBirth(start string) string {
+	if ticks, tagged := strings.CutPrefix(start, "ticks:"); tagged {
+		n, _, complete := strings.Cut(ticks, "|")
+		birth, err := strconv.ParseUint(n, 10, 64)
+		return either(complete && err == nil && birth != 0, "ticks:"+n, "")
+	}
+	return start
+}
+
 // endOrphans ends the steps a run started that are still going, when the run itself is gone: each step leads a session of its own, so killing the run alone does not end
 // them. A step is ended only if it is still the process that was recorded, by its start time.
 func endOrphans(id string) {
 	for _, line := range splitLines(readText(stepsOf(id))) {
 		pid, start, _ := strings.Cut(line, " ")
-		if n, err := strconv.Atoi(pid); err == nil && start != "" && leaderStart(n) == start {
+		if n, err := strconv.Atoi(pid); err == nil && processBirth(start) != "" && processBirth(leaderStart(n)) == processBirth(start) {
 			endGroup(n)
-			for end := time.Now().Add(2 * time.Second); leaderStart(n) == start && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && processBirth(leaderStart(n)) == processBirth(start); time.Sleep(20 * time.Millisecond) {
 			}
 		}
 	}
@@ -59,7 +69,7 @@ func stepsLeft(id string) string {
 	var left []string
 	for _, line := range splitLines(readText(stepsOf(id))) {
 		pid, start, _ := strings.Cut(line, " ")
-		if n, err := strconv.Atoi(pid); err == nil && start != "" && leaderStart(n) == start {
+		if n, err := strconv.Atoi(pid); err == nil && processBirth(start) != "" && processBirth(leaderStart(n)) == processBirth(start) {
 			left = append(left, "process "+pid)
 		}
 	}

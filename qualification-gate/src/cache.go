@@ -14,6 +14,7 @@ type Extra struct {
 	Builds     string   `json:"builds,omitempty"`      // tests: the commands that build what they test
 	BuildProof string   `json:"build_proof,omitempty"` // tests and packages: digest of the producers' sealed outputs
 	Tags       string   `json:"tags,omitempty"`        // workspaces that read tags: the repository's tags
+	Revision   string   `json:"revision,omitempty"`    // packages: GATE_COMMIT is part of the archive's inputs
 	Staged     string   `json:"staged,omitempty"`      // a workspace that takes inputs: what its producers stored
 }
 
