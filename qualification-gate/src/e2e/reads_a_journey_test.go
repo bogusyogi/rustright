@@ -11,8 +11,9 @@ import (
 
 // TestJourneyWebStepFeedsCargo (26 December 2026): a web step makes dist/a.txt, which git ignores, and the crate's build script names it with
 // rerun-if-changed and embeds it. A build with nothing changed takes every step from the store. A file the crate reads that is changed by
-// hand compiles the crate again, and the build names it, while the web step's own pass stays stored: the build then ships the hand-made file.
-// A file the crate reads that is deleted fails the crate's step. A file that nothing reads changes nothing.
+// hand, or deleted, runs the crate and the steps before it, which may have made the file, so the crate embeds what the sources say and the
+// build names the file. A file that nothing reads changes nothing. An engine file that no step makes runs the crate, and the build names it;
+// Gate cannot tell which step made a file, so the web step before the crate runs as well, and the journey asserts that as the current rule.
 func TestJourneyWebStepFeedsCargo(t *testing.T) {
 	readsJourneyT(t, "cargo")
 }
@@ -34,11 +35,16 @@ func readsJourneyT(t *testing.T, kind string) {
 		"    println!(\"cargo:rerun-if-changed=../dist/a.txt\");\n"+
 		"    let text = std::fs::read_to_string(\"../dist/a.txt\").expect(\"read ../dist/a.txt\");\n"+
 		"    println!(\"cargo:warning=read ../dist/a.txt: {}\", text.trim());\n"+
-		"    println!(\"cargo:rustc-env=JRN_TEXT={}\", text.trim());\n}\n")
-	r.write("app/src/lib.rs", "pub fn text() -> &'static str {\n    env!(\"JRN_TEXT\")\n}\n")
-	r.write(".gitignore", "target/\ndist/\ncache/\n")
+		"    println!(\"cargo:rustc-env=JRN_TEXT={}\", text.trim());\n"+
+		"    println!(\"cargo:rerun-if-changed=../bin/engine.bin\");\n"+
+		"    let engine = std::fs::read_to_string(\"../bin/engine.bin\").expect(\"read ../bin/engine.bin\");\n"+
+		"    println!(\"cargo:warning=read ../bin/engine.bin: {}\", engine.trim());\n"+
+		"    println!(\"cargo:rustc-env=JRN_ENGINE={}\", engine.trim());\n}\n")
+	r.write("app/src/lib.rs", "pub fn text() -> &'static str {\n    env!(\"JRN_TEXT\")\n}\npub fn engine() -> &'static str {\n    env!(\"JRN_ENGINE\")\n}\n")
+	r.write(".gitignore", "target/\ndist/\ncache/\nbin/\n")
 	r.write("README.md", "one\n")
-	r.write("cache/junk.bin", "first\n") // ignored, and read by nothing
+	r.write("cache/junk.bin", "first\n")                  // ignored, and read by nothing
+	r.write("bin/engine.bin", "engine built elsewhere\n") // ignored, and made by no step of the plan
 	cargoIn(r, r.repo, "generate-lockfile", "--offline")
 	r.plan(planOf([]map[string]any{check("ok", stepCmd("pass"))}, map[string]any{"id": "app", "dir": ".", "kind": kind,
 		"b":     []string{stepCmd("edit", "dist/a.txt", "built")},
@@ -95,11 +101,11 @@ func readsJourneyT(t *testing.T, kind string) {
 		}
 	})
 
-	j.step("dist/a.txt changed by hand: the web step stays stored, the crate compiles again and names the file", func(t *testing.T) {
+	j.step("dist/a.txt changed by hand: the web step runs again, the crate embeds the built file, and the build names the file", func(t *testing.T) {
 		r.write("dist/a.txt", "hand\n")
 		rows, errOut := build(t, 0)
-		if rows["b:1"]["status"] != "cached" {
-			t.Errorf("the web step ran again, so dist is not the hand-made file any more: %v", rows["b:1"])
+		if rows["b:1"]["status"] == "cached" {
+			t.Errorf("the web step was taken from the store, so the hand-made file would be shipped: %v", rows["b:1"])
 		}
 		if rows["build:1"]["status"] != "pass" {
 			t.Errorf("the crate's step is %v, want a pass after the compile", rows["build:1"]["status"])
@@ -107,8 +113,8 @@ func readsJourneyT(t *testing.T, kind string) {
 		if !strings.Contains(errOut, "dist/a.txt") || !strings.Contains(errOut, "runs again") {
 			t.Errorf("the build does not say that dist/a.txt changed:\n%s", errOut)
 		}
-		if log := compiled(t, rows["build:1"]); !strings.Contains(log, "Compiling jrn_dist") || !strings.Contains(log, "read ../dist/a.txt: hand") {
-			t.Errorf("the crate did not compile with the hand-made file:\n%s", log)
+		if log := compiled(t, rows["build:1"]); !strings.Contains(log, "Compiling jrn_dist") || !strings.Contains(log, "read ../dist/a.txt: built") || strings.Contains(log, "read ../dist/a.txt: hand") {
+			t.Errorf("the crate did not embed the built file:\n%s", log)
 		}
 	})
 
@@ -122,19 +128,39 @@ func readsJourneyT(t *testing.T, kind string) {
 		}
 	})
 
-	j.step("dist/a.txt deleted by hand: the crate's step fails, and the build says why", func(t *testing.T) {
+	j.step("dist/a.txt deleted by hand: the web step makes it again, the crate compiles, and the build is green", func(t *testing.T) {
 		if err := os.Remove(filepath.Join(r.repo, "dist", "a.txt")); err != nil {
 			t.Fatal(err)
 		}
-		rows, errOut := build(t, 1)
-		if rows["build:1"]["status"] != "fail" {
-			t.Errorf("the crate's step is %v after its file was deleted, want fail: %v", rows["build:1"]["status"], rows["build:1"])
+		rows, errOut := build(t, 0)
+		if rows["b:1"]["status"] == "cached" {
+			t.Errorf("the web step was taken from the store although its file is gone: %v", rows["b:1"])
+		}
+		if rows["build:1"]["status"] != "pass" {
+			t.Errorf("the crate's step is %v after its file was made again, want pass: %v", rows["build:1"]["status"], rows["build:1"])
 		}
 		if !strings.Contains(errOut, "dist/a.txt") {
 			t.Errorf("the build does not name dist/a.txt:\n%s", errOut)
 		}
-		if log := compiled(t, rows["build:1"]); !strings.Contains(log, "read ../dist/a.txt") {
-			t.Errorf("the crate's log does not say it could not read dist/a.txt:\n%s", log)
+		if log := compiled(t, rows["build:1"]); !strings.Contains(log, "read ../dist/a.txt: built") {
+			t.Errorf("the crate's log does not show the file the web step made:\n%s", log)
+		}
+	})
+	j.step("an engine file no step makes, changed by hand: the crate compiles and names the file", func(t *testing.T) {
+		r.write("bin/engine.bin", "engine by hand\n")
+		rows, errOut := build(t, 0)
+		if rows["build:1"]["status"] != "pass" {
+			t.Errorf("the crate's step is %v, want pass: %v", rows["build:1"]["status"], rows["build:1"])
+		}
+		if !strings.Contains(errOut, "bin/engine.bin") {
+			t.Errorf("the build does not name bin/engine.bin:\n%s", errOut)
+		}
+		if log := compiled(t, rows["build:1"]); !strings.Contains(log, "Compiling jrn_dist") || !strings.Contains(log, "read ../bin/engine.bin: engine by hand") {
+			t.Errorf("the crate did not embed the hand-made engine file:\n%s", log)
+		}
+		// The rule (rerunChangedA) runs every step before the crate, since Gate cannot tell which made the file: the web step runs again.
+		if rows["b:1"]["status"] == "cached" {
+			t.Errorf("the web step before the crate was taken from the store under the current rule: %v", rows["b:1"])
 		}
 	})
 }

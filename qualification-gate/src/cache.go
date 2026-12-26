@@ -107,6 +107,10 @@ func settleReadsA(job M, ws *Workspace, repo string, steps []planStep) {
 			steps[i].Run, job["ran"] = true, true
 		}
 	}
+	for _, reason := range rerunChangedA(repo, steps) { // the steps before a Rust step of this part, when a file it embeds changed (26 December 2026)
+		eprint("gate: " + ws.ID + ": " + reason)
+		job["ran"] = true
+	}
 }
 
 // depInfoA is the paths a dep-info file names as read: the words after "target: ", where "\ " and "\#" stand for a space and a hash,
@@ -234,22 +238,60 @@ func cacheReadsPut(k string, reads []M, units string) error {
 // readsStandA is whether the files a stored cargo pass read inside its repository still have the sums it recorded. A pass without that list
 // stands for nothing and runs once more. A missing file is a changed one. The first three that changed are named.
 func readsStandA(repo, k string) bool {
-	rec := readJSON(cachePath(k))
-	list, listed := rec[readsKeyA]
+	changed, listed := readsDiffA(repo, k)
 	if !listed {
 		eprint("gate: a stored pass has no list of the files it read, so its step runs once more")
 		return false
 	}
-	var changed []string
+	if len(changed) == 0 {
+		return true
+	}
+	eprint("a file a stored pass read has changed, so its step runs again: " + strings.Join(changed[:min(3, len(changed))], ", "))
+	return false
+}
+
+// readsDiffA is the files a stored pass's list names that differ from their sums, or are missing. listed is false for a pass without a list.
+func readsDiffA(repo, k string) (changed []string, listed bool) {
+	list, listed := readJSON(cachePath(k))[readsKeyA]
+	if !listed {
+		return nil, false
+	}
 	for _, item := range objs(list) {
 		if rel := str(item, "path"); fileDigest(filepath.Join(repo, filepath.FromSlash(rel))) != str(item, "sha256") {
 			changed = append(changed, rel)
 		}
 	}
-	if len(changed) == 0 {
-		return true
+	return changed, true
+}
+
+// rerunChangedA is the steps a changed file calls for (26 December 2026). A Rust step (it names cargo, rustc or tauri, and is not a test) whose
+// list names a file that differs from its sum, or that is missing, runs; so does every earlier step of the plan that is neither a test nor a
+// Rust step, because one of them may have made that file, so that what the crate embeds is what the sources say. Gate cannot know which step
+// made a file, since a step declares no outputs in the repository: so all of them run. A file no earlier step can have made (a plan whose
+// earlier steps are all tests or Rust steps, or an engine built by another route) runs only its Rust step, which embeds the file as it lies.
+// Each step it sets to run is returned with its reason, which names the file.
+func rerunChangedA(repo string, steps []planStep) []string {
+	var reasons []string
+	for i := range steps {
+		if steps[i].Class == "test" || !namesRustA.MatchString(steps[i].Cmd) {
+			continue
+		}
+		changed, listed := readsDiffA(repo, steps[i].Key)
+		if !listed || len(changed) == 0 {
+			continue
+		}
+		why := strings.Join(changed[:min(3, len(changed))], ", ")
+		if !steps[i].Run {
+			reasons = append(reasons, steps[i].Name+" runs again: "+why+" changed")
+		}
+		steps[i].Run, steps[i].Hit = true, false
+		for j := 0; j < i; j++ {
+			if steps[j].Class == "test" || namesRustA.MatchString(steps[j].Cmd) || steps[j].Run {
+				continue
+			}
+			steps[j].Run, steps[j].Hit = true, false
+			reasons = append(reasons, steps[j].Name+" runs again: "+why+" changed, and it may have made that file")
+		}
 	}
-	changed = changed[:min(3, len(changed))]
-	eprint("a file a stored pass read has changed, so its step runs again: " + strings.Join(changed, ", "))
-	return false
+	return reasons
 }

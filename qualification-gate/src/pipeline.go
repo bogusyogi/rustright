@@ -174,6 +174,10 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			steps = append(steps, entry)
 		}
 	}
+	// A Rust step whose listed file changed runs, and so does every earlier step of this plan that is neither a test nor Rust (26 December 2026).
+	for _, reason := range rerunChangedA(repo, steps) {
+		eprint(fmt.Sprintf("gate: %s: %s", ws.ID, reason))
+	}
 	return steps, nil
 }
 
