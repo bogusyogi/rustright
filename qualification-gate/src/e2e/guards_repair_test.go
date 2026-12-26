@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -72,8 +73,9 @@ func TestP137MovedGateKeepsItsStandardPass(t *testing.T) {
 		j.write("src.txt", "x\n")
 		j.plan(planOf(nil, space("ws", map[string]any{"b": []string{j.note("b")}})))
 		j.commit("a commit")
-		if rows := checkRows(j.ask(0, "preflight", "--workspace", "ws")); rows["standard"] == nil {
-			t.Fatalf("the preflight names no standard check")
+		first := checkRows(j.ask(0, "preflight", "--workspace", "ws"))["standard"]
+		if first == nil || first["status"] != "pass" {
+			t.Fatalf("the first preflight's standard check is %v, want a pass that is stored", first)
 		}
 		raw, err := os.ReadFile(gateBin)
 		if err != nil {
@@ -94,7 +96,7 @@ func TestP137MovedGateKeepsItsStandardPass(t *testing.T) {
 			t.Fatalf("the moved gate printed no preflight: %v\n%s", err, out)
 		}
 		if status := checkRows(doc)["standard"]["status"]; status != "cached" {
-			t.Errorf("the moved gate ran the standard check again: %v", status)
+			t.Errorf("the moved gate ran the standard check again: %v (its output: %s)", status, out)
 		}
 	})
 }
@@ -108,7 +110,9 @@ func TestP142SetupRerunsForItsDeclaredReads(t *testing.T) {
 		j.clear()
 		j.write("lock.txt", "1\n")
 		j.write("src.txt", "a\n")
-		setup := map[string]any{"cmd": stepCmd("setup", j.ledger, "dep"), "reads": []string{"lock.txt"}}
+		j.write(".gitignore", "dep-installed.txt\n")
+		setup := makes(stepCmd("setup", j.ledger, "dep", "src.txt"), "dep-installed.txt")
+		setup["reads"] = []string{"lock.txt"}
 		j.plan(planOf(nil, space("ws", map[string]any{"setup": []any{setup}, "b": []string{j.note("built")}})))
 		j.commit("the lock and the source")
 		j.say(0, "build", "--workspace", "ws")
@@ -128,7 +132,8 @@ func TestP142SetupRerunsForItsDeclaredReads(t *testing.T) {
 	j.step("a setup with no reads declared reruns for a change to any file", func(t *testing.T) {
 		j.clear()
 		j.write("src.txt", "a\n")
-		setup := map[string]any{"cmd": stepCmd("setup", j.ledger, "dep")}
+		j.write(".gitignore", "dep-installed.txt\n")
+		setup := makes(stepCmd("setup", j.ledger, "dep", "src.txt"), "dep-installed.txt")
 		j.plan(planOf(nil, space("ws", map[string]any{"setup": []any{setup}, "b": []string{j.note("built")}})))
 		j.commit("the source")
 		j.say(0, "build", "--workspace", "ws")
@@ -146,16 +151,24 @@ func TestP142SetupRerunsForItsDeclaredReads(t *testing.T) {
 func TestP155OnePassKeyRerunsTheStep(t *testing.T) {
 	j := newJourney(t)
 	j.step("turning one_pass on reruns the step", func(t *testing.T) {
+		requireCargo(t)
 		j.clear()
-		j.write("src.txt", "x\n")
-		j.plan(planOf(nil, space("ws", map[string]any{"one_pass": false, "b": []string{j.note("b")}})))
+		writeThreeCrates(j)
+		plan := func(onePass bool) {
+			j.plan(planOf(nil, space("app", map[string]any{"kind": "cargo", "one_pass": onePass,
+				"reads": []string{"core", "mid", "top", "Cargo.toml", "Cargo.lock"},
+				"b":     []string{clippyLint},
+				"build": []map[string]any{makes("cargo build --release --locked --offline", "release/libjrn_top.rlib")},
+			})))
+		}
+		plan(false)
 		j.commit("one_pass off")
-		j.say(0, "build", "--workspace", "ws")
-		j.plan(planOf(nil, space("ws", map[string]any{"one_pass": true, "b": []string{j.note("b")}})))
+		j.say(0, "build", "--workspace", "app")
+		plan(true)
 		j.commit("one_pass on")
-		j.say(0, "build", "--workspace", "ws")
-		if got := j.noted(); got != "b,b" {
-			t.Errorf("the step did not run again when one_pass changed: %s", got)
+		said := j.say(0, "build", "--workspace", "app")
+		if !regexp.MustCompile(`(?m)^\s*pass\s+b:1\b`).MatchString(said) {
+			t.Errorf("the clippy step did not run again when one_pass changed:\n%s", said)
 		}
 	})
 }
