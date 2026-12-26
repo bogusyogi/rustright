@@ -1,6 +1,9 @@
 package e2e_test
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -51,5 +54,32 @@ func TestStoredCarriedWorkspaceRetainsItsOwnAdmittingPreflight(t *testing.T) {
 			stored["tests_status"] != "pass" {
 			t.Errorf("carried alpha belongs to its original admission, not beta's: got %v, want digest %v", stored, one["preflight_digest"])
 		}
+
+		// Do not parse a neighboring schema as v1 or promote its rows just
+		// by rewriting the current pair. Everything except the schema still
+		// binds the old producer, tree, verdict key and build receipt.
+		dir := j.resultsOf(two)
+		donor := readResult(t, dir, "test")
+		if donor["schema"] != "rustright.test/1" {
+			t.Fatalf("the baseline needs a genuine v1 donor: %v", donor)
+		}
+		donor["schema"] = "rustright.test/2"
+		if err := os.WriteFile(filepath.Join(dir, "test.json"), must(json.Marshal(donor)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code, got := gateJSON(t, j.envBox, "stored", "--workspace", "alpha", "--to", "build"); code == 0 ||
+			got["tests_status"] != "missing" || got["test_digest"] == "" {
+			t.Errorf("unrecognized Stage 3 schema must not certify a cached test: %d %v", code, got)
+		}
+		rebuilt := j.ask(0, "build", "--workspace", "beta")
+		fresh := readResult(t, j.resultsOf(rebuilt), "test")
+		if alpha := at(rebuilt, "build", "workspaces", "alpha"); alpha != nil || fresh["schema"] != "rustright.test/1" ||
+			at(fresh, "counts", "total") != float64(1) || at(fresh, "outcomes", 0, "workspace") != "beta" {
+			t.Errorf("a fresh beta receipt adopted unidentified-schema alpha rows: build=%v, tests=%v", rebuilt, fresh)
+		}
+		if got := j.ask(0, "stored", "--workspace", "beta", "--to", "build"); got["tests_status"] != "pass" {
+			t.Errorf("the new genuine beta receipt should still qualify: %v", got)
+		}
+
 	})
 }
