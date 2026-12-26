@@ -84,6 +84,52 @@ func TestStoredPackageRejectsUnknownAdmittingBuildSchema(t *testing.T) {
 		doc["class_a"] != "pass" || doc["build_status"] != "missing" || doc["tests_status"] != "pass" || j.noted() != notes {
 		t.Fatalf("genuinely absent receipt should retain legacy compile-cache behavior: %d %v", code, doc)
 	}
+	write("build", []byte("{incomplete"))
+	if code, doc := gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "compile"); code == 0 ||
+		doc["class_a"] != "pass" || doc["build_status"] != "missing" || doc["build_digest"] == "" {
+		t.Errorf("readable malformed Stage 2 fell back to absent: %d %v", code, doc)
+	}
+	if err := os.Remove(path("build")); err != nil {
+		t.Fatal(err)
+	}
+	// A directory at the exact receipt name exists but is unreadable as
+	// an envelope, even when the caller can read every relevant cache file.
+	if err := os.Mkdir(path("build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, doc := gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "compile"); code == 0 ||
+		doc["class_a"] != "pass" || doc["build_status"] != "missing" || j.noted() != notes {
+		t.Errorf("unreadable existing Stage 2 fell back to absent: %d %v", code, doc)
+	}
+	if err := os.Remove(path("build")); err != nil {
+		t.Fatal(err)
+	}
+
+	originalPreflight := readText(t, path("preflight"))
+	if err := os.Remove(path("preflight")); err != nil {
+		t.Fatal(err)
+	}
+	preflightOnly := []string{"stored", "--workspace", "app", "--to", "preflight"}
+	if code, doc := gateJSON(t, j.envBox, preflightOnly...); code != 0 || doc["class_a"] != "pass" || doc["preflight_digest"] != "" {
+		t.Fatalf("genuine absent Stage 1 fallback changed: %d %v", code, doc)
+	}
+	write("preflight", []byte("{incomplete"))
+	if code, doc := gateJSON(t, j.envBox, preflightOnly...); code == 0 || doc["class_a"] != "pass" || doc["preflight_digest"] != "" {
+		t.Errorf("readable malformed Stage 1 fell back to absent: %d %v", code, doc)
+	}
+	if err := os.Remove(path("preflight")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path("preflight"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, doc := gateJSON(t, j.envBox, preflightOnly...); code == 0 || doc["class_a"] != "pass" || doc["preflight_digest"] != "" {
+		t.Errorf("unreadable existing Stage 1 fell back to absent: %d %v", code, doc)
+	}
+	if err := os.Remove(path("preflight")); err != nil {
+		t.Fatal(err)
+	}
+	write("preflight", []byte(originalPreflight))
 	write("build", []byte(originalBuild))
 	write("test", []byte(originalTests))
 	healthy(t)

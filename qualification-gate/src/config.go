@@ -246,15 +246,6 @@ func thisSystem(systems []string, where string, problems *[]string) bool {
 	return systems == nil || slices.Contains(systems, strings.Replace(runtime.GOOS, "darwin", "macos", 1))
 }
 
-func stringList(raw any) ([]string, bool) {
-	list, ok := raw.([]any)
-	out := strs(list)
-	if raw != nil && (!ok || len(out) != len(list) || slices.Contains(out, "")) {
-		return []string{}, false
-	}
-	return either(out == nil, []string{}, out), true
-}
-
 // reads is a list of paths inside the repository, sorted and without repeats; nil (not given) is the whole folder.
 func reads(list []string, where string, problems *[]string) []string {
 	if len(list) == 0 {

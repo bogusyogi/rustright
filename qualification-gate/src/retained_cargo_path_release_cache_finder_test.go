@@ -7,7 +7,7 @@ import (
 
 func TestReleasedCargoVerdictCannotStandInForNativePathEvidence(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
-	alias := strings.ToLower(libraryVariable())
+	alias := strings.ToLower(libraryVariable)
 	t.Setenv(alias, "declared")
 	repo := newRepo(t)
 	repo.write("fixture", "retained tests")

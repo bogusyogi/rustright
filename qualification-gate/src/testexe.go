@@ -44,14 +44,15 @@ type cargoTest struct {
 }
 
 var (
-	selFlags   = map[string]string{"--workspace": "--workspace", "--all": "--all", "--release": "--release", "-r": "--release", "--all-features": "--all-features", "--no-default-features": "--no-default-features"}
-	selValues  = map[string]string{"-p": "--package", "--package": "--package", "--exclude": "--exclude", "--manifest-path": "--manifest-path", "--profile": "--profile", "--features": "--features", "-F": "--features", "--target": "--target", "--config": "--config"}
-	kindFlags  = map[string]string{"--lib": "lib", "--bins": "bin", "--tests": "test", "--examples": "example", "--benches": "bench", "--all-targets": "all"}
-	kindValues = map[string]string{"--bin": "bin", "--test": "test", "--example": "example", "--bench": "bench"}
-	leadWord   = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
-	setWord    = regexp.MustCompile(`^\s*set ([A-Za-z_][A-Za-z0-9_]*)=([^\n&|<>^%!]*)&&\s*`) // the same as Windows' shell has it
-	cargoWord  = regexp.MustCompile(`"[^"]*"|[^"\s\p{Z}\x0b\x{85}]+`)
-	ignored    = map[string]bool{"--locked": true, "--timings": true, "-q": true, "--quiet": true}
+	selFlags        = map[string]string{"--workspace": "--workspace", "--all": "--all", "--release": "--release", "-r": "--release", "--all-features": "--all-features", "--no-default-features": "--no-default-features"}
+	selValues       = map[string]string{"-p": "--package", "--package": "--package", "--exclude": "--exclude", "--manifest-path": "--manifest-path", "--profile": "--profile", "--features": "--features", "-F": "--features", "--target": "--target", "--config": "--config"}
+	kindFlags       = map[string]string{"--lib": "lib", "--bins": "bin", "--tests": "test", "--examples": "example", "--benches": "bench", "--all-targets": "all"}
+	kindValues      = map[string]string{"--bin": "bin", "--test": "test", "--example": "example", "--bench": "bench"}
+	leadWord        = regexp.MustCompile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=('[^'\n]*'|[A-Za-z0-9_./:=,@+-]*)\\s+")
+	setWord         = regexp.MustCompile(`^\s*set ([A-Za-z_][A-Za-z0-9_]*)=([^\n&|<>^%!]*)&&\s*`) // the same as Windows' shell has it
+	cargoWord       = regexp.MustCompile(`"[^"]*"|[^"\s\p{Z}\x0b\x{85}]+`)
+	libraryVariable = either(runtime.GOOS == "darwin", "DYLD_FALLBACK_LIBRARY_PATH", either(runtime.GOOS == "windows", "PATH", "LD_LIBRARY_PATH"))
+	ignored         = map[string]bool{"--locked": true, "--timings": true, "-q": true, "--quiet": true}
 )
 
 func parseCargoTest(cmd string) (cargoTest, bool) {
@@ -392,7 +393,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
 		exeEnv := env.overlay(true, c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
-		exeEnv = withPath(withPath(exeEnv, libraryVariable(), filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir), "PATH", noCargoDir())
+		exeEnv = withPath(withPath(exeEnv, libraryVariable, filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir), "PATH", noCargoDir())
 		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(args, " ")
 		from := int64(len(display) + len("$ \n")) // what this program says begins after that line
 		if info, err := os.Stat(logPath); err == nil {
@@ -429,10 +430,6 @@ func testExesKept(target, cmd string) bool {
 	readJSONInto(testExesFile(target), &all)
 	set, found := all[c.key()]
 	return found && (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(set)) && (!set.Lib || all[c.docKey()].Lib) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
-}
-
-func libraryVariable() string {
-	return either(runtime.GOOS == "darwin", "DYLD_FALLBACK_LIBRARY_PATH", either(runtime.GOOS == "windows", "PATH", "LD_LIBRARY_PATH"))
 }
 
 func withPath(env Env, name string, dirs ...string) Env { // env is the caller's private child environment

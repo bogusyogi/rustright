@@ -8,7 +8,7 @@ import (
 )
 
 func TestRetainedCargoNativeLibraryPathUsesExactEnvironmentKey(t *testing.T) {
-	key := libraryVariable()
+	key := libraryVariable
 	spelling := strings.ToLower(key)
 	env := Env{}.with(spelling, "supplied")
 	out := withPath(env, key, "retained")

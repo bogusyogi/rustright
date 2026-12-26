@@ -402,6 +402,10 @@ func cmdStored(args []string) int {
 	named, id := a.val["workspace"], a.one("workspace", "") // what is asked about, else what this commit's preflight was asked for
 	var doc M
 	raw := readJSONInto(resultFile(rkey, tree, "preflight"), &doc)
+	absent := func(name string) bool {
+		_, err := os.Lstat(resultFile(rkey, tree, name))
+		return os.IsNotExist(err)
+	}
 	stage := func(name string) (M, string) {
 		var receipt M
 		raw := readJSONInto(resultFile(rkey, tree, name), &receipt)
@@ -413,7 +417,7 @@ func cmdStored(args []string) int {
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
 	latestScoped := str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && (id == "" || slices.Contains(strs(doc["named"]), id))
-	admittedLatest := to != "check" || raw == nil || latestScoped
+	admittedLatest := to != "check" || raw == nil && absent("preflight") || latestScoped
 	preflightDigest, scope := either(raw != nil && admittedLatest, sha256Hex(raw), ""), either(latestScoped, doc, nil)
 	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil && (preflightDigest != digest || !latestScoped || str(doc, "status") != "pass") {
 		body, admitted := []byte(receipt), M(nil)
@@ -491,10 +495,10 @@ func cmdStored(args []string) int {
 		}
 	}
 	if to != "check" {
-		if out["test_digest"] != "" || buildDigest != "" && out["build_status"] == "missing" { // the stage record is read: a test with no passing outcome is refused (OD-10)
+		if out["test_digest"] != "" || out["build_status"] == "missing" && (buildDigest != "" || !absent("build")) { // the stage record is read: a test with no passing outcome is refused (OD-10)
 			status := either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
 			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
-		} else if _, err := os.Lstat(resultFile(rkey, tree, "test")); to == "package" || !os.IsNotExist(err) {
+		} else if to == "package" || !absent("test") {
 			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
 		} else { // no record: the cache's word on each test, and the exit codes this verb always had
 			out["tests_status"] = legacy
