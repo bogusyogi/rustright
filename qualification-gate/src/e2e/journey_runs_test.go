@@ -151,7 +151,7 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if doc := runStatusOf(t, j.envBox, dead); doc["state"] != "cancelled" {
+		if doc := runStatusOf(t, j.envBox, dead); doc["state"] != "unknown" { // nobody asked it to stop, so its end is unknown, not cancelled
 			t.Errorf("the dead run was not cleaned up: %v", doc)
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -209,7 +209,8 @@ func TestJourneyRunsFromAnotherTerminal(t *testing.T) {
 			for _, pid := range gone {
 				until(t, "a process of the "+how+"ed build ends", func() bool { return !pidAlive(pid) })
 			}
-			if doc := runStatusOf(t, j.envBox, id); doc["state"] != "cancelled" || doc["exit_code"] != float64(2) {
+			ended := map[string]string{"cancel": "cancelled", "kill": "unknown"}[how] // only a stop that was asked for makes a run cancelled
+			if doc := runStatusOf(t, j.envBox, id); doc["state"] != ended || doc["exit_code"] != float64(2) {
 				t.Errorf("after %s: %v", how, doc)
 			}
 		}

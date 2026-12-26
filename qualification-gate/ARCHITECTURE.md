@@ -53,6 +53,20 @@ and `gate wait` read that file; a run whose process died is closed out by whoeve
 its recorded steps are ended. `gate wait` relays the run's exit code, or 4 on a timeout. A run
 in the foreground writes the same file when it ends, so its id can be asked for too.
 
+### Who writes and reads a run's state (six3)
+
+A stop request is never written into a run's record: `runs/<id>.cancel` holds it (`noteCancel`, `stopAsked`). Only the run writes its own end.
+
+| State | Written by | When | Read by |
+| --- | --- | --- | --- |
+| `running` | `detachRun` (`runs/<id>.json`); folder hold (`running/<id>.json`, not a verdict) | run starts | `runStatus`, `cancelRun` (acts only on it), `cli` wait |
+| `pass`, `fail`, `changed`, `refused` | detached child's `finishRun(runState(code))`; foreground `ended()` (`runs/<id>.json`) | run ends with its code | `runStatus`, `cancelRun` and `cancelHeldB` (a `pass` is never a cancel) |
+| `cancelled` | `finishRun` when a stop is asked for and the state is not `pass`; `cancelRun`; foreground `ended()` when stopping with a failure; `liveRuns` for a foreground run that is gone and was asked to stop | stop asked for, then the run ends | `runStatus`, status and wait output |
+| `unknown` | `runStatus` for a detached run whose process is gone with no end; `liveRuns` for a foreground run gone with no stop asked | process gone, no end, no stop | `runStatus`, status and wait output |
+| `unreadable`, lock-fault `unknown` | `runStatus` in memory only, never written | record unreadable, or lock cannot be opened | status output |
+
+Stop requests: written by `cancelRun`, `cancelHeldB` (foreground `gate cancel`), and the signal handler (interrupt, second signal); read by `finishRun`, `liveRuns`, `cancelAsked` (`run.go`). A record written by an older gate with `cancel_requested` is still read. `doctor` reads stage test outcomes, not run states; a stage result's `cancelled` is its own vocabulary (`outcomeOf`).
+
 ## What the gate writes
 
 Everything is under `GATE_HOME` (by default the home recorded with `gate doctor --set-home`, else `.simple-gate` in the

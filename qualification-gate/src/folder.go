@@ -294,8 +294,12 @@ func liveRuns(dir string) (runs []M) {
 				if !identityReadableB() || processGoneB(int(pid)) || now != "" && str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // gone, or the pid may be another's by now
 					endOrphans(id)
 					remove(stepsOf(id))
-					if !isFile(detachFile(id)) {
-						recordEnd(rec, "cancelled", exitUsage, "the run's process ended without a result")
+					if !isFile(detachFile(id)) { // a foreground run that was not asked to stop ended unknown, as a detached one does (six3, 1)
+						if stopAsked(id) {
+							recordEnd(rec, "cancelled", exitUsage, "cancelled by name")
+						} else {
+							recordEnd(rec, "unknown", exitUsage, "the run's process ended without a result")
+						}
 					}
 				} else if now == "" { // ps gave no answer, and the system says the process is there: nothing is ended, and its record stays (attack 23)
 					continue
@@ -358,6 +362,9 @@ func cancelHeldB(id string) (found, ended, byItself bool) {
 	}
 	pid, _ := num(live[at], "pid")
 	byItself = goneB(int(pid))
+	if !byItself {
+		noteCancel(id, "the request's owner") // a foreground stop is on record too, so its end reads cancelled, not unknown (six3, 1)
+	}
 	ends := func(within time.Duration) bool { // a build holds both: one while it is in line and at work, one while it works in the folder
 		for end := time.Now().Add(within); holdsIn("asked", id) || holdsIn("running", id); time.Sleep(100 * time.Millisecond) {
 			if time.Now().After(end) {

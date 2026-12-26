@@ -87,8 +87,8 @@ func TestM16BCancelAsksTheRunToStopAndWaitsForIt(t *testing.T) {
 	if !exists(marker) {
 		t.Error("the run was killed, not asked to stop")
 	}
-	if rec := readJSON(detachFile(id)); rec["cancel_requested"] != true {
-		t.Errorf("the record says cancel_requested %v: want the stop recorded", rec["cancel_requested"])
+	if !stopAsked(id) { // the stop is kept in its own file, not in the record (six3, 2)
+		t.Errorf("the stop was not recorded in its own file")
 	}
 }
 
@@ -148,8 +148,8 @@ func TestM16BASecondStopRequestRecordsWhoEndedTheRun(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("two stop requests did not end the run's process")
 	}
-	if rec := readJSON(detachFile(id)); rec["cancel_requested"] != true || rec["cancelled_by"] != "a second signal" {
-		t.Errorf("the record says cancel_requested %v, cancelled_by %v: want the second signal named", rec["cancel_requested"], rec["cancelled_by"])
+	if !stopAsked(id) || strings.TrimSpace(readText(cancelFile(id))) != "a second signal" { // the stop is kept in its own file (six3, 2)
+		t.Errorf("the stop file says %q: want the second signal named", readText(cancelFile(id)))
 	}
 }
 
