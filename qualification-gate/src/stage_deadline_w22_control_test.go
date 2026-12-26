@@ -6,14 +6,19 @@ import (
 	"testing"
 )
 
-func stageDeadlineFixture(t *testing.T) (string, func(func() float64) (bool, string)) {
+func stageDeadlineFixture(t *testing.T, dirs ...string) (string, func(func() float64) (bool, string)) {
 	t.Helper()
 	t.Setenv("GATE_HOME", t.TempDir())
 	r := newRepo(t)
 	r.write("fixture", "producer and consumer input")
+	dir := "."
+	if len(dirs) != 0 {
+		dir = dirs[0]
+		r.write(filepath.Join(dir, "ordinary.txt"), "consumer directory")
+	}
 	sha := r.commit()
 	producer := Workspace{ID: "producer", Dir: ".", Kind: "node", Reads: []string{"fixture"}, Build: []Step{{Cmd: "echo producer", Outputs: []string{"payload"}}}}
-	consumer := Workspace{ID: "consumer", Dir: ".", Kind: "go", Inputs: []WorkspaceInput{{Workspace: "producer", Output: "payload"}}}
+	consumer := Workspace{ID: "consumer", Dir: dir, Kind: "go", Inputs: []WorkspaceInput{{Workspace: "producer", Output: "payload"}}}
 	cfg := &Config{Workspaces: []Workspace{producer, consumer}}
 	plan, err := workspacePlan(r.dir, sha, cfg, &producer, "build", false)
 	if err != nil || len(plan) != 1 {
@@ -31,10 +36,11 @@ func stageDeadlineFixture(t *testing.T) (string, func(func() float64) (bool, str
 	if err != nil || len(refs) != 1 || refs[0].Sha256 == "" {
 		t.Fatalf("expected a real verified producer: %v (%v)", refs, err)
 	}
+	cwd := filepath.Join(r.dir, filepath.FromSlash(dir))
 	stage := func(left func() float64) (bool, string) {
-		return stageInputs(r.dir, sha, cfg, &consumer, r.dir, digestOf(refs), left)
+		return stageInputs(r.dir, sha, cfg, &consumer, cwd, digestOf(refs), left)
 	}
-	return filepath.Join(r.dir, ".gate-inputs"), stage
+	return filepath.Join(cwd, ".gate-inputs"), stage
 }
 
 func TestStagingWithBudgetPublishesVerifiedCopyAndManifest(t *testing.T) {
