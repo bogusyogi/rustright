@@ -1032,9 +1032,9 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
 		return exitUsage, sent
 	}
-	wf, ref := r.cfg.CI.Workflow, r.dispatchRef()         // Admission already checked the selected commit's config.
-	if _, why := remoteSource(r.repo, r.sha); why != "" { // visibility is read again, as late as it can be
-		return stop("%s", why)
+	wf, ref := r.cfg.CI.Workflow, r.dispatchRef()                                                    // Admission already checked the selected commit's config.
+	if current, why := remoteSource(r.repo, r.sha); why != "" || !strings.EqualFold(current, slug) { // recheck the same destination before sending
+		return stop("%s", cmp.Or(why, "origin changed after CI admission: ask again for the current repository"))
 	}
 	id := newID()
 	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,

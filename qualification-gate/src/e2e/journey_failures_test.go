@@ -51,110 +51,135 @@ func gateTestNames(t *testing.T) map[string]bool {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var sources []*ast.File
-		packageNames := map[string]map[string]bool{}
-		for _, name := range files {
-			if !cataloguePlatformFile(t, name) {
-				continue
-			}
-			file, err := parser.ParseFile(fset, name, nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.HasSuffix(name, "_test.go") {
-				sources = append(sources, file)
-			}
-			if packageNames[file.Name.Name] == nil {
-				packageNames[file.Name.Name] = map[string]bool{}
-			}
-			for _, word := range []string{"true", "false"} {
-				if file.Scope.Lookup(word) != nil {
-					packageNames[file.Name.Name][word] = true
+		parsed := map[string]*ast.File{}
+		indexed := map[*ast.File]map[catalogueBoolScope]bool{}
+		for _, platform := range cataloguePlatforms() {
+			var sources []*ast.File
+			scopes := map[string]catalogueBoolScope{}
+			for _, name := range files {
+				ok, err := platform.MatchFile(filepath.Dir(name), filepath.Base(name))
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-		}
-		for _, file := range sources {
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || !catalogueUnitTest(file, fn) {
+				if !ok {
 					continue
 				}
-				have[fn.Name.Name] = true
-				var visit func(ast.Node) bool
-				visit = func(n ast.Node) bool {
-					// Only registrations in the test body count. A nested function
-					// could be a callback or an unused helper, so we do not index it.
-					if _, ok := n.(*ast.FuncLit); ok {
-						return false
+				file := parsed[name]
+				if file == nil {
+					file, err = parser.ParseFile(fset, name, nil, 0)
+					if err != nil {
+						t.Fatal(err)
 					}
-					if block, ok := n.(*ast.BlockStmt); ok {
-						reachable := true
-						for _, statement := range block.List {
-							if _, labelled := statement.(*ast.LabeledStmt); labelled {
-								reachable = true // a jump might reach this label
-							}
-							if reachable {
-								ast.Inspect(statement, visit)
-							}
-							if _, returned := statement.(*ast.ReturnStmt); returned {
-								reachable = false
-							}
-						}
-						return false
-					}
-					if loop, ok := n.(*ast.ForStmt); ok {
-						// The initializer runs, but literal false prevents both the body and post.
-						if cond, ok := ast.Unparen(loop.Cond).(*ast.Ident); ok &&
-							cond.Name == "false" && cond.Obj == nil && !packageNames[file.Name.Name][cond.Name] {
-							if loop.Init != nil {
-								ast.Inspect(loop.Init, visit)
-							}
-							return false
-						}
-					}
-					if branch, ok := n.(*ast.IfStmt); ok {
-						// Only prune an unshadowed, predeclared literal. Arbitrary
-						// conditions and runtime reachability are outside this guard.
-						if cond, ok := ast.Unparen(branch.Cond).(*ast.Ident); ok && cond.Obj == nil && !packageNames[file.Name.Name][cond.Name] {
-							if cond.Name == "true" || cond.Name == "false" {
-								if branch.Init != nil {
-									ast.Inspect(branch.Init, visit)
-								}
-								if cond.Name == "true" {
-									ast.Inspect(branch.Body, visit)
-								} else if branch.Else != nil {
-									ast.Inspect(branch.Else, visit)
-								}
-								return false
-							}
-						}
-					}
-					call, ok := n.(*ast.CallExpr)
-					if !ok || len(call.Args) == 0 {
-						return true
-					}
-					method, ok := call.Fun.(*ast.SelectorExpr)
-					if !ok || method.Sel.Name != "step" {
-						return true
-					}
-					receiver, ok := method.X.(*ast.Ident)
-					if !ok || !catalogueJourneyReceiver(receiver) {
-						return true
-					}
-					literal, ok := call.Args[0].(*ast.BasicLit)
-					if !ok || literal.Kind != token.STRING {
-						return true
-					}
-					if step, err := strconv.Unquote(literal.Value); err == nil {
-						have[fn.Name.Name+" > "+step] = true
-					}
-					return true
+					parsed[name] = file
 				}
-				ast.Inspect(fn.Body, visit)
+				if strings.HasSuffix(name, "_test.go") {
+					sources = append(sources, file)
+				}
+				scope := scopes[file.Name.Name]
+				scope[0] = scope[0] || file.Scope.Lookup("true") != nil
+				scope[1] = scope[1] || file.Scope.Lookup("false") != nil
+				scopes[file.Name.Name] = scope
+			}
+			for _, file := range sources {
+				scope := scopes[file.Name.Name]
+				if indexed[file] == nil {
+					indexed[file] = map[catalogueBoolScope]bool{}
+				}
+				if !indexed[file][scope] {
+					indexCatalogueFile(file, scope, have)
+					indexed[file][scope] = true
+				}
 			}
 		}
 	}
 	return have
+}
+
+type catalogueBoolScope [2]bool
+
+func (s catalogueBoolScope) shadows(word string) bool {
+	return word == "true" && s[0] || word == "false" && s[1]
+}
+
+func indexCatalogueFile(file *ast.File, scope catalogueBoolScope, have map[string]bool) {
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !catalogueUnitTest(file, fn) {
+			continue
+		}
+		have[fn.Name.Name] = true
+		var visit func(ast.Node) bool
+		visit = func(n ast.Node) bool {
+			// Only registrations in the test body count. A nested function
+			// could be a callback or an unused helper, so we do not index it.
+			if _, ok := n.(*ast.FuncLit); ok {
+				return false
+			}
+			if block, ok := n.(*ast.BlockStmt); ok {
+				reachable := true
+				for _, statement := range block.List {
+					if _, labelled := statement.(*ast.LabeledStmt); labelled {
+						reachable = true // a jump might reach this label
+					}
+					if reachable {
+						ast.Inspect(statement, visit)
+					}
+					if _, returned := statement.(*ast.ReturnStmt); returned {
+						reachable = false
+					}
+				}
+				return false
+			}
+			if loop, ok := n.(*ast.ForStmt); ok {
+				// The initializer runs, but literal false prevents both the body and post.
+				if cond, ok := ast.Unparen(loop.Cond).(*ast.Ident); ok &&
+					cond.Name == "false" && cond.Obj == nil && !scope.shadows(cond.Name) {
+					if loop.Init != nil {
+						ast.Inspect(loop.Init, visit)
+					}
+					return false
+				}
+			}
+			if branch, ok := n.(*ast.IfStmt); ok {
+				// Only prune an unshadowed, predeclared literal. Arbitrary
+				// conditions and runtime reachability are outside this guard.
+				if cond, ok := ast.Unparen(branch.Cond).(*ast.Ident); ok && cond.Obj == nil && !scope.shadows(cond.Name) {
+					if cond.Name == "true" || cond.Name == "false" {
+						if branch.Init != nil {
+							ast.Inspect(branch.Init, visit)
+						}
+						if cond.Name == "true" {
+							ast.Inspect(branch.Body, visit)
+						} else if branch.Else != nil {
+							ast.Inspect(branch.Else, visit)
+						}
+						return false
+					}
+				}
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			method, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || method.Sel.Name != "step" {
+				return true
+			}
+			receiver, ok := method.X.(*ast.Ident)
+			if !ok || !catalogueJourneyReceiver(receiver) {
+				return true
+			}
+			literal, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			if step, err := strconv.Unquote(literal.Value); err == nil {
+				have[fn.Name.Name+" > "+step] = true
+			}
+			return true
+		}
+		ast.Inspect(fn.Body, visit)
+	}
 }
 
 // A journey step is a call on the locally bound result of newJourney, not
@@ -177,10 +202,10 @@ func catalogueJourneyReceiver(receiver *ast.Ident) bool {
 	return ok && constructor.Name == "newJourney" && (constructor.Obj == nil || constructor.Obj.Kind == ast.Fun)
 }
 
-// The catalogue is shared by all supported platforms, not limited to the host
-// running the guard. Match filenames and build constraints in that union.
-func cataloguePlatformFile(t *testing.T, name string) bool {
-	t.Helper()
+// Resolve declarations only among files that build together on a target.
+// The final name map is the union of separately evaluated targets.
+func cataloguePlatforms() []build.Context {
+	var platforms []build.Context
 	ctx := build.Default
 	ctx.CgoEnabled = false
 	for _, os := range []string{"darwin", "linux", "windows"} {
@@ -190,16 +215,10 @@ func cataloguePlatformFile(t *testing.T, name string) bool {
 			if os == "windows" && arch == "arm64" {
 				continue // Dell and hosted Windows use amd64.
 			}
-			ok, err := ctx.MatchFile(filepath.Dir(name), filepath.Base(name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ok {
-				return true
-			}
+			platforms = append(platforms, ctx)
 		}
 	}
-	return false
+	return platforms
 }
 
 // Match Go's test naming and the ordinary imported *testing.T signature. This
