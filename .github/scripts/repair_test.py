@@ -230,7 +230,7 @@ class P098(unittest.TestCase):
         text = read(".github/workflows/release.yml")
         self.assertNotIn("@rightkit/release@0.", text)
         self.assertNotIn("m.default.rightkitRelease", text)  # read by the script alone, which refuses anything but x.y.z
-        self.assertEqual(text.count("rightkit-release-version.mjs"), 3)
+        self.assertEqual(text.count("rightkit-release-version.mjs"), 2)  # sign-macos and finalize-and-publish; build-natives needs no version
 
     def test_the_config_names_one_rightkit_version(self):
         self.assertRegex(read("right-release.config.mjs"), r'rightkitRelease: "\d+\.\d+\.\d+"')
