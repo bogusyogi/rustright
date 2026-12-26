@@ -220,6 +220,88 @@ func TestReadsA9SettleRunsOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+// recordRustA stores a pass for key k with the list readsOfA reads from the target, as a cargo step's pass is stored.
+func recordRustA(t *testing.T, repo, sha, target, k string) {
+	t.Helper()
+	reads, units, err := readsOfA(repo, sha, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(cachePath(k), M{"key": k, "status": "pass"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cacheReadsPut(k, reads, units); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestReadsA11ChangedListRunsTheEarlierStepsOnly (26 December 2026): a file the Rust step embeds changed by hand. The web step before it runs
+// too, because it may have made the file; the step after it, whose pass came from the old dist, is not named by this rule and stays stored.
+func TestReadsA11ChangedListRunsTheEarlierStepsOnly(t *testing.T) {
+	repo, sha, target := readsRepoA(t)
+	rust, web, after := "rustkey0123456789", "webkey0123456789ab", "afterkey0123456789"
+	recordRustA(t, repo, sha, target, rust)
+	writeReadsA(t, filepath.Join(repo, "dist", "a.txt"), "hand\n")
+	steps := []planStep{
+		{Name: "b:1", Class: "b", Cmd: "pnpm vite build", Key: web},
+		{Name: "build:1", Class: "build", Cmd: "cargo build --release", Key: rust},
+		{Name: "b:2", Class: "b", Cmd: "pnpm copy", Key: after},
+	}
+	reasons := rerunChangedA(repo, steps)
+	if !steps[0].Run || !steps[1].Run || steps[2].Run {
+		t.Fatalf("run flags web=%v rust=%v after=%v, want true, true, false", steps[0].Run, steps[1].Run, steps[2].Run)
+	}
+	if len(reasons) != 2 || !strings.Contains(reasons[0], "dist/a.txt") || !strings.Contains(reasons[1], "b:1 runs again") {
+		t.Errorf("the reasons do not name the file and the step: %v", reasons)
+	}
+}
+
+// TestReadsA12TestStepsAreNotRerun (26 December 2026): an earlier test step is not made to run by a changed list; a test does not make files.
+func TestReadsA12TestStepsAreNotRerun(t *testing.T) {
+	repo, sha, target := readsRepoA(t)
+	rust, test := "rustkey0123456789", "testkey0123456789a"
+	recordRustA(t, repo, sha, target, rust)
+	writeReadsA(t, filepath.Join(repo, "dist", "a.txt"), "hand\n")
+	steps := []planStep{
+		{Name: "test:1", Class: "test", Cmd: "pnpm test", Key: test},
+		{Name: "build:1", Class: "build", Cmd: "cargo build --release", Key: rust},
+	}
+	rerunChangedA(repo, steps)
+	if steps[0].Run || !steps[1].Run {
+		t.Errorf("a test step ran (%v), or the Rust step did not (%v)", steps[0].Run, steps[1].Run)
+	}
+}
+
+// TestReadsA13NoEarlierStepRunsOnlyTheRustStep (26 December 2026): when no step before the Rust step can have made the file (here the crate is
+// the first step), only the Rust step runs, and it embeds the file as it lies. The reason names the file.
+func TestReadsA13NoEarlierStepRunsOnlyTheRustStep(t *testing.T) {
+	repo, sha, target := readsRepoA(t)
+	rust := "rustkey0123456789"
+	recordRustA(t, repo, sha, target, rust)
+	if err := os.Remove(filepath.Join(repo, "dist", "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	steps := []planStep{{Name: "build:1", Class: "build", Cmd: "cargo build --release", Key: rust}}
+	reasons := rerunChangedA(repo, steps)
+	if !steps[0].Run || len(reasons) != 1 || !strings.Contains(reasons[0], "dist/a.txt") {
+		t.Errorf("run %v, reasons %v: the Rust step should run alone, and the reason should name the missing file", steps[0].Run, reasons)
+	}
+}
+
+// TestReadsA14UnchangedListRunsNothing (26 December 2026): a normal second build, with the list unchanged, keeps every step stored.
+func TestReadsA14UnchangedListRunsNothing(t *testing.T) {
+	repo, sha, target := readsRepoA(t)
+	rust, web := "rustkey0123456789", "webkey0123456789ab"
+	recordRustA(t, repo, sha, target, rust)
+	steps := []planStep{
+		{Name: "b:1", Class: "b", Cmd: "pnpm vite build", Key: web},
+		{Name: "build:1", Class: "build", Cmd: "cargo build --release", Key: rust},
+	}
+	if reasons := rerunChangedA(repo, steps); len(reasons) != 0 || steps[0].Run || steps[1].Run {
+		t.Errorf("an unchanged list ran steps: %v", reasons)
+	}
+}
+
 // TestReadsA10MemoRemembersTheNamesOfAFileNotItsSums (26 December 2026): the names one dep-info file gives are remembered for its size and
 // mtime. Same-size content swapped under the same mtime keeps the names it gave first; the sums are still taken fresh by readsOfA.
 func TestReadsA10MemoRemembersTheNamesOfAFileNotItsSums(t *testing.T) {
