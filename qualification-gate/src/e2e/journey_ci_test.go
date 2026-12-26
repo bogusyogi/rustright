@@ -223,8 +223,29 @@ func TestJourneyCI(t *testing.T) {
 				t.Errorf("%s did not run: %s", name, j.noted())
 			}
 		}
+		read := strings.Count(calls(), "/actions/runs/")
+		says("in_progress " + sha)
+		going := j.start(j.repo, ci...)
+		until(t, "CI watches after its local pair was persisted", func() bool { return strings.Count(calls(), "/actions/runs/") > read })
+		dir := stageDir(t, j.envBox, sha)
+		admitted := map[string]string{}
+		for _, stage := range []string{"preflight", "build", "test"} {
+			admitted[stage] = fileSHA(t, filepath.Join(dir, stage+".json"))
+		}
+		// The hosted observation no longer holds local workspace/receipt
+		// leases. An ordinary real fixture build writes a new local pair.
+		j.ask(0, "build", "--workspace", "ws")
+		for _, stage := range []string{"build", "test"} {
+			if fileSHA(t, filepath.Join(dir, stage+".json")) == admitted[stage] {
+				t.Fatalf("fixture did not replace the admitted %s receipt", stage)
+			}
+		}
 		says("completed " + sha + " success")
-		doc := j.ask(0, "ci", "--workspace", "ws")
+		going.passes("the originally dispatched attempt completed")
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(going.out()), &doc); err != nil {
+			t.Fatalf("CI JSON: %v: %q", err, going.out())
+		}
 		if doc["status"] != "pass" || at(doc, "ci", "conclusion") != "success" || dispatches() != before+2 {
 			t.Errorf("gate ci: %v, %d dispatches", doc, dispatches()-before)
 		}
@@ -236,10 +257,9 @@ func TestJourneyCI(t *testing.T) {
 				t.Errorf("%s.json is not this commit's", name)
 			}
 		}
-		dir := stageDir(t, j.envBox, sha)
 		receipt := readResult(t, dir, "ci-"+sha)
 		for _, stage := range []string{"preflight", "build", "test"} {
-			key, want := stage+"_digest", fileSHA(t, filepath.Join(dir, stage+".json"))
+			key, want := stage+"_digest", admitted[stage]
 			if receipt[key] != want || doc[key] != want {
 				t.Errorf("CI receipt does not bind the admitted %s bytes: stored %v, presented %v, want %s", stage, receipt[key], doc[key], want)
 			}
