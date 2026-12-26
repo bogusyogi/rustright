@@ -560,7 +560,7 @@ var (
 		".ttf": true, ".otf": true, ".zip": true, ".gz": true, ".tar": true, ".wasm": true, ".dll": true, ".exe": true, ".so": true, ".dylib": true,
 		".a": true, ".rlib": true, ".pdf": true, ".mp4": true, ".mov": true, ".bin": true}
 	// stdAllowAll is a crate-level allow that names the group of every warning.
-	stdAllowAll = regexp.MustCompile(`#!\[\s*allow\(\s*(?:[^)]*,\s*)?warnings\s*[,)]`)
+	stdAllowAll = regexp.MustCompile(`#!\s*\[[^\]]*\ballow\(\s*(?:[^)]*,\s*)?warnings\s*[,)]`) // bare, spaced, or under cfg_attr (attack 21, 26 December 2026)
 	// stdSecret is a private key with a key's body (64 base64 characters or more: a placeholder or a test's stand-in is none), an AWS
 	// access key id or a GitHub token, as the text names them.
 	stdSecret = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*(?:[A-Za-z0-9+/=]\s*){64,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36,}\b`)

@@ -44,19 +44,32 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) (string, error) {
 		}
 	}
 	// P005: an error while the files or a build script are read is the plan's error, not a plan without tags
-	files, err := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
-	if err != nil {
-		return "", err
-	}
-	for _, f := range files {
-		if reads || filepath.Base(f[0]) != "build.rs" {
-			continue
+	scope := either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir})
+	if reads { // the tags are read already: no build script is looked for, only the refusal of a submodule under the scope
+		tree, err := commitTreeOf(repo, sha)
+		if err != nil {
+			return "", err
+		} else if err := submoduleUnder(tree, scope); err != nil {
+			return "", err
 		}
-		text, ok := readCommitFile(repo, sha, f[0])
-		if !ok {
-			return "", fmt.Errorf("%s could not be read at %s, so the tags it may read are unknown", f[0], sha)
+	} else {
+		files, err := lsFiles(repo, sha, scope)
+		if err != nil {
+			return "", err
 		}
-		reads = readsTags(text)
+		for _, f := range files {
+			if filepath.Base(f[0]) != "build.rs" {
+				continue
+			}
+			text, ok := readCommitFile(repo, sha, f[0])
+			if !ok {
+				return "", fmt.Errorf("%s could not be read at %s, so the tags it may read are unknown", f[0], sha)
+			}
+			reads = readsTags(text)
+			if reads {
+				break
+			}
+		}
 	}
 	if !reads {
 		return "", nil
@@ -91,11 +104,17 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	}
 	last := stageIndex(to)
 	lastBuilt := M{}
-	setupOK := true
+	setupOK := func() bool { return true } // asked only where a stored pass needs it: setupIntact hashes the setup's outputs
 	rkey, keyErr := repoKey(repo)
 	if keyErr == nil {
 		base := p("builds", rkey)
-		setupOK = setupIntact(repo, sha, ws.Setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), ctx)
+		var checked, intact bool
+		setupOK = func() bool {
+			if !checked {
+				intact, checked = setupIntact(repo, sha, ws.Setup, filepath.Join(repo, filepath.FromSlash(ws.Dir)), setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), ctx), true
+			}
+			return intact
+		}
 		marker := lastBuiltFile(rkey, ws.ID)
 		lastBuilt = readJSON(marker)
 		used(marker, base)
@@ -133,15 +152,15 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
 			passed := cacheGet(k)
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
-			hit := passed && (setupOK || !runner) // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
-			if class != "test" && runner {        // tests reuse their verdict after compiler capacity is released
+			hit := passed && (!runner || setupOK()) // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
+			if class != "test" && runner {          // tests reuse their verdict after compiler capacity is released
 				hit = hit && str(lastBuilt, stepName(class, n)) == k && testExesKept(outputsDir(rkey, ws.ID), step.Cmd)
 			}
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
 			// a test's deleted or altered output was answered as stored).
 			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
 			if passed && !hit && runner { // P006: a stored pass for this key that cannot be used is named, with the part that differs
-				part := either(!setupOK, "the setup it was built on is not as it was", either(class != "test" && str(lastBuilt, stepName(class, n)) != k,
+				part := either(!setupOK(), "the setup it was built on is not as it was", either(class != "test" && str(lastBuilt, stepName(class, n)) != k,
 					"the target holds no result of this build", "a stored output is missing or changed"))
 				eprint(fmt.Sprintf("miss: %s %s: a stored pass has this key, but %s, so it runs again", ws.ID, stepName(class, n), part))
 			}

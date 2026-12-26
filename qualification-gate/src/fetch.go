@@ -304,6 +304,14 @@ func goReplaceOutside(repo, sha, dir string) string {
 	return ""
 }
 
+// cargoAbsentC is why no Cargo of its own was found: a script named cargo that stands first on PATH is named with its path (P104, attack 21).
+func cargoAbsentC() string {
+	if shim := cargoShim(); shim != "" {
+		return shim
+	}
+	return "cargo is not installed on this machine"
+}
+
 func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64) (M, int) {
 	kind := either(ws.Kind != "", ws.Kind, "cargo")
 	lockAt := ""
@@ -330,7 +338,7 @@ func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, dead
 		}
 		realCargo := realTool("cargo")
 		if realCargo == "" {
-			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "cargo is not installed on this machine"}, exitFailed
+			return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": cargoAbsentC()}, exitFailed
 		}
 		cwd, label, argv = filepath.Dir(manifest), "cargo fetch --locked", []string{realCargo, "fetch", "--locked", "--manifest-path", manifest}
 	case "node": // into pnpm's store from a copy of the lock, so that the checkout's node_modules is left alone
@@ -449,7 +457,7 @@ func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bo
 	}
 	realCargo := realTool("cargo")
 	if realCargo == "" {
-		return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "cargo is not installed on this machine"}, exitFailed
+		return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": cargoAbsentC()}, exitFailed
 	}
 	lockFile := filepath.Join(filepath.Dir(manifest), "Cargo.lock")
 	before := fileDigest(lockFile)
