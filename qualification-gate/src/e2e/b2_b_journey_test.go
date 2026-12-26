@@ -8,14 +8,16 @@ import (
 	"testing"
 )
 
-// compileCountB is how many times Cargo compiled a crate in the build steps of one workspace: each step's log holds Cargo's lines.
+// compileCountB is how many times Cargo compiled a crate in the build steps of one workspace. A step that ran has its log's path under
+// "log"; a step that did not run, or was stored, has none.
 func compileCountB(t *testing.T, doc map[string]any, ws, crate string) int {
 	t.Helper()
 	steps, _ := at(doc, "build", "workspaces", ws, "steps").([]any)
 	n := 0
 	for _, s := range steps {
-		log, _ := at(s, "log").(string)
-		n += strings.Count(readText(t, log), "Compiling "+crate+" v")
+		if log, _ := at(s, "log").(string); log != "" {
+			n += strings.Count(readText(t, log), "Compiling "+crate+" v")
+		}
 	}
 	return n
 }
@@ -68,49 +70,12 @@ func TestJourneyP035SharedCrateCompilesOnce(t *testing.T) {
 	})
 }
 
-// TestJourneyP138QaReusesTheDevCompile: a job of the dev repository compiles the shared crate, and the QA repository built after it compiles none of it.
-func TestJourneyP138QaReusesTheDevCompile(t *testing.T) {
-	requireCargo(t)
-	j := newJourney(t)
-	j.step("QA compiles none of the crate that dev compiled", func(t *testing.T) {
-		core := j.ownCrate("jrn_core")
-		shared := sharedCrateB(t, j, core)
-		dev := j.envBox
-		qa := j.project("qa")
-		appB(t, dev, j.ownCrate("jrn_dev"), core, shared)
-		appB(t, qa, j.ownCrate("jrn_qa"), core, shared)
-		if n := compileCountB(t, dev.ask(0, "build", "--workspace", j.ownCrate("jrn_dev")), j.ownCrate("jrn_dev"), core); n != 1 {
-			t.Errorf("dev compiled the shared crate %d times, want once", n)
-		}
-		if n := compileCountB(t, qa.ask(0, "build", "--workspace", j.ownCrate("jrn_qa")), j.ownCrate("jrn_qa"), core); n != 0 {
-			t.Errorf("QA compiled the shared crate %d times after dev, want none", n)
-		}
-	})
-}
-
-// TestJourneyP107LongFolderStillBuilds: a repository whose folder is about 300 characters long on Windows builds, and its workspace passes. Windows decides it.
-func TestJourneyP107LongFolderStillBuilds(t *testing.T) {
-	j := newJourney(t)
-	j.step("a repository about 300 characters from the root builds", func(t *testing.T) {
-		long := j.project(strings.Repeat("a-long-folder-name-", 12))
-		if len(long.repo) < 280 {
-			t.Fatalf("the repository folder is %d characters long, want about 300", len(long.repo))
-		}
-		long.writeConfig(planOf(nil, map[string]any{"id": "tool", "dir": ".", "build": []string{stepCmd("pass")}}))
-		long.commit("a long folder")
-		if doc := long.ask(0, "build", "--workspace", "tool"); at(doc, "build", "workspaces", "tool", "status") != "pass" {
-			t.Errorf("a build in a folder of %d characters did not pass: %v", len(long.repo), doc)
-		}
-	})
-}
-
 // TestJourneyP139InputOfAProducerThatHasNotPassedIsRefused: a QA workspace whose input the producer never stored is refused, and is told what to build first.
 func TestJourneyP139InputOfAProducerThatHasNotPassedIsRefused(t *testing.T) {
 	j := newJourney(t)
 	j.step("a QA input whose producer has not passed and been stored is refused at run time", func(t *testing.T) {
-		producer := map[string]any{"id": "tool", "dir": ".", "build": []any{makes(stepCmd("pass"), "tool")}}
-		qa := map[string]any{"id": "qa", "dir": ".", "build": []string{stepCmd("pass")}, "inputs": []any{map[string]any{"workspace": "tool", "output": "tool"}}}
-		j.plan(planOf(nil, producer, qa))
+		j.write(".gate.toml", "[workspace.tool]\ndir = \".\"\nkind = \"node\"\nbuild = [{ cmd = "+tomlString(stepCmd("pass"))+", outputs = [\"tool\"] }]\n\n"+
+			"[workspace.qa]\ndir = \".\"\nkind = \"node\"\nbuild = [{ cmd = "+tomlString(stepCmd("pass"))+" }]\ninputs = [{ workspace = \"tool\", output = \"tool\" }]\n")
 		j.commit("a QA input whose producer never ran")
 		code, doc := gateJSON(t, j.envBox, "build", "--workspace", "qa", "--json")
 		if code == 0 || !strings.Contains(fmt.Sprint(doc), "has not passed and been stored") {

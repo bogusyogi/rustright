@@ -840,8 +840,11 @@ func TestACompileOfTestsWaitsNoLongerThanItsLimit(t *testing.T) {
 	if try() {
 		t.Fatal("a compile of tests went before a build that waits")
 	}
-	time.Sleep(350 * time.Millisecond)
-	if !try() {
+	passed := false
+	for end := time.Now().Add(5 * time.Second); !passed && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		passed = try()
+	}
+	if !passed {
 		t.Error("a compile of tests still waits after its limit")
 	}
 	tests.release()

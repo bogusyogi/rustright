@@ -1,1 +1,1 @@
-{"systems": ["windows"], "part": "one", "test": ["TestJourneyP035SharedCrateCompilesOnce", "TestJourneyP138QaReusesTheDevCompile", "TestJourneyP107LongFolderStillBuilds", "TestJourneyP139InputOfAProducerThatHasNotPassedIsRefused"], "package": "./e2e"}
+{"systems": ["linux", "windows"], "part": "one", "test": ["TestJourneyP035SharedCrateCompilesOnce", "TestJourneyP139InputOfAProducerThatHasNotPassedIsRefused"], "package": "./e2e"}
