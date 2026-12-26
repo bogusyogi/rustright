@@ -154,7 +154,7 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 		if err := recordLine(stepsFile, "pending"); err != nil {
 			fmt.Fprintf(out, "could not start: the step's owner record could not be written: %v\n", err)
 			tree.close()
-			return 127, since(), false, false
+			return exitFailed, since(), false, false // not a missing tool: the machine's disk, not the code's program (six1, 2)
 		}
 	}
 	if err := tree.start(c); err != nil {

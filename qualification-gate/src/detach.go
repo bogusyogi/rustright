@@ -149,13 +149,13 @@ func detachRun(route string, a *parsed, args []string) int {
 }
 
 // finishRun records how a run ended, unless it already has an end on record. A run that was asked to stop ended
-// cancelled, whatever the code of the process that stopped.
+// cancelled, whatever the code of the process that stopped, unless its steps had all passed: a complete pass stays one (six1, 1).
 func finishRun(id, state string, code int, why string) {
 	rec := readJSON(detachFile(id))
 	if rec == nil || rec["state"] != "running" {
 		return
 	}
-	if rec["cancel_requested"] == true {
+	if rec["cancel_requested"] == true && state != "pass" {
 		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
 	}
 	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
