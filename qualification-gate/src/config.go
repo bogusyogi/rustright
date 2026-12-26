@@ -936,16 +936,31 @@ func installPinned(where string, env []string, deadline float64) error {
 	if left <= 0 {
 		return fmt.Errorf("over-deadline: the request's time ran out before installing its Rust toolchain")
 	}
-	if code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second))); !ok || code != 0 {
+	code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second)))
+	if !ok || code != 0 {
 		return fmt.Errorf("the toolchain the commit pins could not be installed: in %s, `rustc -vV` with rustup allowed to install exited %d (completed=%v); stdout=%q; stderr=%q; run `rustup toolchain install` there", where, code, ok, strings.TrimSpace(out), stderr.String())
 	}
-	known := "" // once, at install: the sysroot the marker's stat checks, when it holds a rustc; otherwise unknown (P049)
-	ask := exec.Command("rustc", "--print", "sysroot")
-	ask.Dir, ask.Env = where, allowed
-	if out, err := ask.Output(); err == nil && exists(filepath.Join(strings.TrimSpace(string(out)), "bin", "rustc"+exeSuffix)) {
-		known = strings.TrimSpace(string(out))
+	// P049: the sysroot is rustup's folder for the pinned channel and the host that -vV just named: no second process, which would be
+	// counted as a rustup call. It is unknown, and the marker counts as before, when that folder holds no rustc.
+	known := ""
+	if host := hostLine.FindStringSubmatch(out); host != nil {
+		channel := pinChannel(where)
+		if sysroot := filepath.Join(root, "toolchains", channel+"-"+host[1]); channel != "" && exists(filepath.Join(sysroot, "bin", "rustc"+exeSuffix)) {
+			known = sysroot
+		}
 	}
 	return writeJSON(done, M{"rustup_home": root, "pin": pin, "at": now(), "sysroot": known})
+}
+
+// hostLine is the host triple that rustc -vV names.
+var hostLine = regexp.MustCompile(`(?m)^host: (\S+)`)
+
+// pinChannel is the channel the folder holds a toolchain under: the channel of rust-toolchain.toml, else the text of rust-toolchain.
+func pinChannel(where string) string {
+	if m := regexp.MustCompile(`channel\s*=\s*"([^"]+)"`).FindStringSubmatch(readText(filepath.Join(where, "rust-toolchain.toml"))); m != nil {
+		return m[1]
+	}
+	return strings.TrimSpace(readText(filepath.Join(where, "rust-toolchain")))
 }
 
 // checkContext stops a request whose context could not be made, or whose declared fingerprints fail, for the

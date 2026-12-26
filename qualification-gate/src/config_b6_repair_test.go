@@ -15,15 +15,15 @@ func TestP049(t *testing.T) {
 	ensureHome()
 	home, bin, calls := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "calls")
 	t.Setenv("RUSTUP_HOME", home)
-	sysroot := filepath.Join(home, "toolchains", "1.100.1")
+	sysroot := filepath.Join(home, "toolchains", "1.100.1-test-host") // the folder rustup keeps the pinned channel in, for the host -vV names
 	if err := os.MkdirAll(filepath.Join(sysroot, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(sysroot, "bin", "rustc"+exeSuffix), []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFakeTool(t, bin, "rustc", "echo rustc $1 >> "+calls+"\ncase \"$1\" in --print) echo '"+sysroot+"';; *) echo rustc 1.100.1;; esac\n",
-		"@echo rustc %1>> \""+calls+"\"\r\nif \"%1\"==\"--print\" (echo "+sysroot+") else (echo rustc 1.100.1)\r\n")
+	writeFakeTool(t, bin, "rustc", "echo rustc $1 >> "+calls+"\necho rustc 1.100.1\necho host: test-host\n",
+		"@echo rustc %1>> \""+calls+"\"\r\n@echo rustc 1.100.1\r\n@echo host: test-host\r\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env := []string{"PATH=" + os.Getenv("PATH"), "RUSTUP_AUTO_INSTALL=0", "RUSTUP_HOME=" + home}
 	where := t.TempDir()
@@ -60,15 +60,15 @@ func TestP049OldMarker(t *testing.T) {
 	ensureHome()
 	home, bin, calls := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "calls")
 	t.Setenv("RUSTUP_HOME", home)
-	sysroot := filepath.Join(home, "toolchains", "1.100.1")
+	sysroot := filepath.Join(home, "toolchains", "1.100.1-test-host") // the folder rustup keeps the pinned channel in, for the host -vV names
 	if err := os.MkdirAll(filepath.Join(sysroot, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(sysroot, "bin", "rustc"+exeSuffix), []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFakeTool(t, bin, "rustc", "echo rustc $1 >> "+calls+"\ncase \"$1\" in --print) echo '"+sysroot+"';; *) echo rustc 1.100.1;; esac\n",
-		"@echo rustc %1>> \""+calls+"\"\r\nif \"%1\"==\"--print\" (echo "+sysroot+") else (echo rustc 1.100.1)\r\n")
+	writeFakeTool(t, bin, "rustc", "echo rustc $1 >> "+calls+"\necho rustc 1.100.1\necho host: test-host\n",
+		"@echo rustc %1>> \""+calls+"\"\r\n@echo rustc 1.100.1\r\n@echo host: test-host\r\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env := []string{"PATH=" + os.Getenv("PATH"), "RUSTUP_AUTO_INSTALL=0", "RUSTUP_HOME=" + home}
 	where := t.TempDir()

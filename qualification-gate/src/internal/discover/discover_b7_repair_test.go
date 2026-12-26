@@ -7,16 +7,35 @@ import (
 )
 
 // TestP228 proves a journey that names a misspelt platform is refused by name, and a journey that names macos is built (control).
+// The repository is TestRightKitStepsDerived's, copied whole; only the platform of journey J-1 changes.
 func TestP228(t *testing.T) {
+	repo := func(platform string) map[string]string {
+		return kv(
+			"app/package.json", `{"scripts":{"build":"vite build"},"devDependencies":{"@rightkit/release":"0.6.120"}}`,
+			"app/pnpm-lock.yaml", "lock\n",
+			"app/index.html", "<p>\n",
+			"app/right-release.config.mjs", "export default {};\n",
+			"app/journeys.toml", "[[adapter]]\nname = \"release\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path\", \"qa-e2e/Cargo.toml\", \"--no-run\"]\n\n"+
+				"[[journey]]\nid = \"J-1\"\nplatforms = [\""+platform+"\"]\nadapter = \"release\"\nrelease_critical = true\n\n"+
+				"[[journey]]\nid = \"J-2\"\nplatforms = [\"windows\"]\nadapter = \"release\"\nrelease_critical = false\n\n"+
+				"[[adapter]]\nname = \"steps\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path=qa/steps/Cargo.toml\", \"--no-run\"]\n\n"+
+				"[[journey]]\nid = \"J-3\"\nplatforms = [\"macos\"]\nadapter = \"steps\"\nrelease_critical = true\n",
+			"app/Cargo.toml", "[workspace]\nmembers = [\"src-tauri\", \"core\"]\n",
+			"app/Cargo.lock", "\n",
+			"app/src-tauri/Cargo.toml", named("app_shell"),
+			"app/src-tauri/src/main.rs", "fn main() {}\n",
+			"app/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
+			"app/core/Cargo.toml", named("app_core"),
+			"app/core/src/lib.rs", "\n",
+			"app/qa-e2e/Cargo.toml", "[package]\nname = \"app-qa-e2e\"\nversion = \"0.1.0\"\n\n[workspace]\n",
+			"app/qa-e2e/Cargo.lock", "\n",
+			"app/qa-e2e/tests/release.rs", "\n",
+			"app/qa/steps/Cargo.toml", "[package]\nname = \"steps\"\nversion = \"0.1.0\"\n\n[workspace]\n",
+			"app/qa/steps/Cargo.lock", "\n",
+			"app/qa/steps/src/lib.rs", "\n")
+	}
 	plan := func(platform string) (string, error) {
-		files := kv(
-			"Cargo.toml", "[workspace]\nmembers = [\"core\"]\n",
-			"Cargo.lock", "\n",
-			"core/Cargo.toml", named("app_core"),
-			"core/src/lib.rs", "\n",
-			"journeys.toml", "[[adapter]]\nname = \"release\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path\", \"core/Cargo.toml\", \"--no-run\"]\n\n"+
-				"[[journey]]\nid = \"J-1\"\nplatforms = [\""+platform+"\"]\nadapter = \"release\"\nrelease_critical = true\n",
-		)
+		files := repo(platform)
 		set := map[string]bool{}
 		for name := range files {
 			set[name] = true
