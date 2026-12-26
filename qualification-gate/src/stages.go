@@ -350,9 +350,7 @@ func cmdBuild(a *parsed) int {
 		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
 		run, held.rec["commit"] = next, next.sha
 	}
-	if a.flag["json"] {
-		printJSON(doc)
-	}
+	a.show(doc, nil)
 	return code
 }
 
@@ -976,9 +974,7 @@ func runCI(a *parsed, route string) int {
 		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
 		if code != exitOK {
 			out["status"] = either(code == exitChanged || doc["status"] == "cancelled", str(doc, "status"), either(code == exitFailed, "fail", "refused"))
-			if a.flag["json"] {
-				printJSON(out)
-			}
+			a.show(out, nil)
 			return code
 		}
 	}

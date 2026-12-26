@@ -18,7 +18,7 @@ func TestLockSuccessRequiresTheSelectedCargoLock(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GATE_HOME", t.TempDir())
-	for _, state := range []string{"creates selected lock", "keeps selected lock", "creates virtual root lock", "writes another lock", "writes nothing"} {
+	for _, state := range []string{"creates selected lock", "keeps selected lock", "creates virtual root lock", "writes another lock", "writes nothing", "nonregular selected lock"} {
 		t.Run(state, func(t *testing.T) {
 			repo := t.TempDir()
 			dir := filepath.Join(repo, "crate")
@@ -55,6 +55,11 @@ func TestLockSuccessRequiresTheSelectedCargoLock(t *testing.T) {
 				}
 			case "writes another lock":
 				env["FINDER_LOCK_OUTPUT"] = other
+			case "nonregular selected lock":
+				if err := os.Mkdir(target, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				env["FINDER_LOCK_OUTPUT"] = other
 			}
 			pair := []*Workspace{{ID: "crate", Dir: "crate", Kind: "cargo"}, {ID: "alias", Dir: "crate", Kind: "cargo"}}
 			deadline := now() + 20
@@ -63,11 +68,21 @@ func TestLockSuccessRequiresTheSelectedCargoLock(t *testing.T) {
 			})
 			rows := objs(reply["workspaces"])
 			calls := strings.Fields(readText(trace))
+			if state == "nonregular selected lock" {
+				if code != exitFailed || len(rows) != 2 || str(rows[0], "status") != "fail" || str(rows[1], "status") != "fail" ||
+					!strings.Contains(str(rows[0], "tail"), "regular Cargo.lock") || exists(trace) || exists(other) || !isDir(target) {
+					t.Fatalf("present nonregular lock must be refused before Cargo starts or touches any path: exit=%d reply=%v calls=%v", code, reply, calls)
+				}
+				return
+			}
 			if state != "writes another lock" && state != "writes nothing" {
 				wantChanged := state != "keeps selected lock"
 				if code != exitOK || len(rows) != 2 || str(rows[0], "status") != "pass" ||
 					rows[0]["changed"] != wantChanged || str(rows[1], "status") != "skipped" || len(calls) != 1 {
 					t.Fatalf("selected result must prove one %s and skip its identical alias: exit=%d reply=%v calls=%v", state, code, reply, calls)
+				}
+				if wantChanged && readText(target) != "synthetic regular lock" {
+					t.Fatal("a genuinely missing lock must be generated at the selected path")
 				}
 				return
 			}

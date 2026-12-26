@@ -37,6 +37,7 @@ func TestPackageWaitingForCompileLaneCannotPassWithoutRunning(t *testing.T) {
 			})))
 			blocker.commit("independent live lane holder")
 			_ = blocker.held(hold)
+			defer letGo(t, hold) // release the fixture child before parent-process cleanup on failure
 			first := blocker.start(blocker.repo, "build", "--workspace", "blocker")
 			j.awaits("blocker-compiling")
 

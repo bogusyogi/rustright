@@ -450,11 +450,8 @@ func execute(job M, jobDir string, pause func()) M {
 		}
 	}
 	// Before anything is compiled, files that changed since the checks are checked and built as they are now, in the same place in line.
-	moved := func() M {
-		if job["may_move"] == true && !held.compiled && folderProblem(repo, sha) != "" {
-			return M{"status": "moved"}
-		}
-		return nil
+	moved := func() bool {
+		return job["may_move"] == true && !held.compiled && folderProblem(repo, sha) != ""
 	}
 	if slices.ContainsFunc(steps, func(step planStep) bool { return step.Run }) {
 		if held == nil {
@@ -466,8 +463,8 @@ func execute(job M, jobDir string, pause func()) M {
 		if !isDir(cwd) {
 			return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 		}
-		if other := moved(); other != nil {
-			return other
+		if moved() {
+			return M{"status": "moved"}
 		}
 		prepare()
 	}
@@ -491,12 +488,11 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	web := ws.Kind == "node" || ws.Kind == "go" // it compiles Rust only where a step says so, whatever crates lie beside it
 	rust := !web && usesCargo(repo, sha, steps) || web && slices.ContainsFunc(steps, func(s planStep) bool { return s.Class != "test" && namesCargo.MatchString(s.Cmd) })
-	var other M
 	linted := false
-	compile := func(built []planStep, last bool) {
+	compile := func(built []planStep, last bool) bool {
 		if failed || !rust || !slices.ContainsFunc(built, func(step planStep) bool { return step.Run }) {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
-			return
+			return false
 		}
 		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
 		// before the tests, which compile nothing.
@@ -515,8 +511,8 @@ func execute(job M, jobDir string, pause func()) M {
 			why = held.enter()
 			if ownLane = either(ownLane != nil, ownLane, lane); why != "" {
 				leaveLane()
-			} else if other = moved(); other != nil {
-				return
+			} else if moved() {
+				return true
 			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(ws.Setup, built[0].Extra.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner())) {
 				prepare() // what it made was changed while this run waited, or by the part linted after it
 			}
@@ -525,7 +521,7 @@ func execute(job M, jobDir string, pause func()) M {
 			report = append(report, M{"name": "lane", "status": "fail", "reason": why})
 			failed = true
 			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target)...)
-			return
+			return false
 		}
 		held.compiled = true
 		if clearUnfinished(); !exists(compilingFile()) { // it stays while a unit could not be taken out
@@ -537,13 +533,13 @@ func execute(job M, jobDir string, pause func()) M {
 			failed = true
 		}
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
+		return false
 	}
 	// Every part is linted before one is compiled, so one build names every lint and type error of the app (Adrian, 23 December 2026: of 50
 	// failed builds 20 had one, and agents fixed them one build at a time).
 	for i, steps := range [][]planStep{lints, built, testing} {
-		compile(steps, i == 2)
-		if other != nil {
-			return other
+		if compile(steps, i == 2) {
+			return M{"status": "moved"}
 		}
 		failed = failed || slices.ContainsFunc(report, stopped)
 		job["failed"], linted = failed, true
@@ -585,7 +581,9 @@ func execute(job M, jobDir string, pause func()) M {
 	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
-		compile(packed, false)
+		if compile(packed, false) {
+			return M{"status": "moved"}
+		}
 		rewritten := rewrittenOutputs(target, slices.Concat(tested, packed), report, len(tested))
 		for _, row := range report {
 			name := str(row, "name")

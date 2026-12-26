@@ -93,11 +93,11 @@ func (a *parsed) one(name, def string) string {
 	return def
 }
 
-// show prints a reply as JSON when that was asked for, as text otherwise.
+// show prints a reply as JSON when asked, or uses the optional text renderer.
 func (a *parsed) show(reply M, text func(M)) {
 	if a.flag["json"] {
 		printJSON(reply)
-	} else {
+	} else if text != nil {
 		text(reply)
 	}
 }

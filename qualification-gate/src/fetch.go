@@ -467,9 +467,14 @@ func lockWorkspace(repo, rkey, runID string, ws *Workspace, base Env, offline bo
 		return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "cargo is not installed on this machine"}, exitFailed
 	}
 	lockFile := filepath.Join(filepath.Dir(manifest), "Cargo.lock")
-	before := fileDigest(lockFile)
+	info, err := os.Stat(lockFile)
+	if !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
+		return M{"workspace": ws.ID, "kind": kind, "status": "fail", "tail": "cannot inspect a regular Cargo.lock at " + lockFile}, exitFailed
+	}
+	before := ""
 	label, argv := "cargo generate-lockfile", []string{realCargo, "generate-lockfile", "--manifest-path", manifest}
-	if isFile(lockFile) {
+	if err == nil {
+		before = fileDigest(lockFile)
 		label, argv = "cargo update --workspace", []string{realCargo, "update", "--workspace", "--manifest-path", manifest}
 	}
 	if offline {
