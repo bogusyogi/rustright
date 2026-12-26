@@ -34,18 +34,30 @@ func TestWorkspaceTestPassCannotCrossCommitWhenTheTestReadsSelectedRevision(t *t
 			t.Fatalf("unchanged same-commit rerun must reuse the verified verdict; got %q, before %q", got, before)
 		}
 
+		stored := func() (int, map[string]any) {
+			return gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "build")
+		}
+		if code, got := stored(); code != 0 || got["tests_status"] != "pass" {
+			t.Fatalf("authored receipt should report pass before changing revisions: exit %d, result %v", code, got)
+		}
 		j.git("commit", "--allow-empty", "-qm", "same files, different commit")
 		second := j.git("rev-parse", "HEAD")
 		if first == second || j.git("rev-parse", first+"^{tree}") != j.git("rev-parse", second+"^{tree}") {
 			t.Fatal("fixture did not make two distinct commits of the identical tree")
 		}
+		if code, got := stored(); code == 0 || got["tests_status"] != "missing" || got["test_digest"] == "" {
+			t.Errorf("old pair exists but must not attest current tests before any rerun: exit %d, result %v", code, got)
+		}
+		if got := events(); got != before {
+			t.Fatalf("stored should not run the test: got %q, before %q", got, before)
+		}
 		code, got := gateJSON(t, j.envBox, "build", "--workspace", "app", "--json")
 		if code != 1 || !strings.Contains(events(), second) {
 			t.Fatalf("new commit should run and fail the actual test, not inherit the old verdict: exit %d, result %v, observed %q", code, got, events())
 		}
-		storedCode, stored := gateJSON(t, j.envBox, "stored", "--workspace", "app")
-		if storedCode == 0 || fmt.Sprint(stored["tests_status"]) == "pass" {
-			t.Fatalf("stored certified the test after its selected-revision check failed: exit %d, result %v", storedCode, stored)
+		storedCode, result := stored()
+		if storedCode == 0 || fmt.Sprint(result["tests_status"]) == "pass" {
+			t.Fatalf("stored certified the test after its selected-revision check failed: exit %d, result %v", storedCode, result)
 		}
 	})
 }

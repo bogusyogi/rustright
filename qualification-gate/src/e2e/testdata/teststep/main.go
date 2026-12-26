@@ -271,6 +271,7 @@ func main() {
 					break
 				}
 			}
+			_, noDefaultWorkflow := os.Stat(filepath.Join(selfDir, "gh-no-default-workflow"))
 			switch {
 			case strings.Contains(endpoint, "/git/ref/heads/"):
 				branch := strings.SplitN(endpoint, "/git/ref/heads/", 2)
@@ -296,6 +297,14 @@ func main() {
 				}
 				fmt.Fprintln(os.Stderr, "mock gh: upstream branch was not configured")
 				os.Exit(1)
+			// With no ref query the Contents API reads the public repository's default branch.
+			case strings.Contains(endpoint, "/contents/.github/workflows/"), strings.HasSuffix(endpoint, "/dispatches") && noDefaultWorkflow == nil:
+				if noDefaultWorkflow == nil {
+					fmt.Fprintln(os.Stderr, "gh: workflow is not on the default branch (HTTP 404)")
+					os.Exit(1)
+				}
+				fmt.Println("file")
+				return
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-fails")); err == nil {
 					fmt.Fprintln(os.Stderr, "gh: HTTP 502 (the run may or may not have started)")

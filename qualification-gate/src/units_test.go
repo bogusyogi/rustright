@@ -515,8 +515,10 @@ func TestMain(m *testing.M) {
 	}
 	if real := os.Getenv("FINDER_FETCH_POSTCHECK_GIT"); real != "" && len(os.Args) > 3 {
 		if trace := os.Getenv("FINDER_FETCH_PRECHECK_TRACE"); trace != "" {
-			if slices.Contains(os.Args[3:], "--porcelain=v2") && !exists(trace) {
-				if err := os.WriteFile(trace, []byte("initial manifest scan"), 0o644); err != nil {
+			phase := os.Getenv("FINDER_FETCH_PRECHECK_PHASE")
+			if (phase == "explicit pin" && slices.Contains(os.Args[3:], "--verify") && strings.HasSuffix(os.Args[len(os.Args)-1], "^{commit}") ||
+				phase != "explicit pin" && slices.Contains(os.Args[3:], "--porcelain=v2")) && !exists(trace) {
+				if err := os.WriteFile(trace, []byte(either(phase == "", "initial manifest scan", phase)), 0o644); err != nil {
 					os.Exit(2)
 				}
 				if delay, err := time.ParseDuration(os.Getenv("FINDER_FETCH_PRECHECK_DELAY")); err == nil {

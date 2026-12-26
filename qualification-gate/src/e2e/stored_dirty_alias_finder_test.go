@@ -40,6 +40,17 @@ func TestDirtyTestVerdictOnlyAliasesTheFirstCommit(t *testing.T) {
 		if first == tree || j.git("rev-parse", first+"^{tree}") != tree {
 			t.Fatal("fixture did not commit exactly the tested files")
 		}
+		code, stored := gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "build")
+		if code != 0 || stored["tests_status"] != "pass" || stored["commit"] != first || events() != before {
+			t.Fatalf("L307: stored should recognize the first true commit of tested dirty files before rebuilding: %d %v", code, stored)
+		}
+		foreign := j.git("commit-tree", tree, "-p", first, "-m", "same files outside the first matching reflog entry")
+		if foreign == first || j.git("rev-parse", foreign+"^{tree}") != tree {
+			t.Fatal("fixture did not create a distinct same-tree revision")
+		}
+		if code, result := gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "build", "--commit", foreign); code == 0 || result["tests_status"] != "missing" || result["test_digest"] == "" || events() != before {
+			t.Errorf("L307: the same genuine dirty pair must not attest another revision: %d %v", code, result)
+		}
 		j.ask(0, "build", "--workspace", "app")
 		if got := events(); got != before {
 			t.Fatalf("the exact first committed tree lost its existing verdict: %q, originally %q", got, before)
@@ -52,6 +63,38 @@ func TestDirtyTestVerdictOnlyAliasesTheFirstCommit(t *testing.T) {
 		code, got := gateJSON(t, j.envBox, "build", "--workspace", "app", "--json")
 		if code != 1 || !strings.Contains(events(), second) {
 			t.Fatalf("later revision must execute the test and fail: exit %d, reply %v, observed %q", code, got, events())
+		}
+	})
+}
+
+// L307 retains a verified artifact when an explicitly build-only dirty
+// workspace is committed. No test pass or package proof comes with that artifact.
+func TestDirtyBuildOnlyStoresWithoutPretendingTestsPassed(t *testing.T) {
+	j := newJourney(t)
+	j.step("build-only dirty artifacts are kept but are not package or test proof", func(t *testing.T) {
+		j.clear()
+		j.plan(planOf(nil, space("app", map[string]any{
+			"build": []any{makes(stepCmd("made", "artifact", "fixture"), "artifact")},
+		})))
+		j.commit("build-only workspace")
+		j.write("src.txt", "uncommitted build-only input")
+		dirty := j.ask(0, "build", "--workspace", "app")
+		if dirty["tree"] == "" || dirty["commit"] != dirty["tree"] || at(dirty, "test", "counts", "total") != float64(0) {
+			t.Fatalf("need a genuine dirty build-only receipt: %v", dirty)
+		}
+		first := j.commit("commit the built files")
+		if first == dirty["tree"] || j.git("rev-parse", first+"^{tree}") != dirty["tree"] {
+			t.Fatal("fixture did not commit exactly the built files")
+		}
+		ask := func(to string) (int, map[string]any) {
+			return gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", to)
+		}
+		if code, got := ask("build"); code != 0 || got["build_status"] != "pass" || got["tests_status"] != "not-required" ||
+			got["test_digest"] != dirty["test_digest"] || at(got, "workspaces", "app", "stored", 0, "sha256", "artifact") == nil {
+			t.Errorf("verified artifact should be usable with no Stage 3 pass: %d %v", code, got)
+		}
+		if code, got := ask("package"); code == 0 || got["tests_status"] != "missing" {
+			t.Errorf("a dirty build-only pair is not an exact package receipt: %d %v", code, got)
 		}
 	})
 }

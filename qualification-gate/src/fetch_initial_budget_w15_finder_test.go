@@ -10,6 +10,15 @@ import (
 // Existing dependency timeout witnesses start inside forEach/fetchWorkspace.
 // Exercise the first manifest comparison from the full request as well.
 func TestFetchDeadlineBoundsInitialManifestCheck(t *testing.T) {
+	testFetchDeadlineBoundsPrecheck(t, "initial manifest scan", true)
+}
+
+func TestFetchDeadlineBoundsExplicitCheckoutPin(t *testing.T) {
+	testFetchDeadlineBoundsPrecheck(t, "explicit pin", false)
+}
+
+func testFetchDeadlineBoundsPrecheck(t *testing.T, phase string, resolved bool) {
+	t.Helper()
 	t.Setenv("GATE_HOME", t.TempDir())
 	fakeBin, notes := t.TempDir(), t.TempDir()
 	fetchMarker := filepath.Join(notes, "package-started")
@@ -34,6 +43,7 @@ func TestFetchDeadlineBoundsInitialManifestCheck(t *testing.T) {
 			}
 			trace := filepath.Join(t.TempDir(), "first-scan")
 			t.Setenv("FINDER_FETCH_PRECHECK_TRACE", trace)
+			t.Setenv("FINDER_FETCH_PRECHECK_PHASE", phase)
 			t.Setenv("FINDER_FETCH_PRECHECK_DELAY", either(slow, "14s", "0s"))
 			t.Setenv("FINDER_FETCH_POSTCHECK_GIT", real) // forwards nonintercepted calls to real local Git
 			saved := gitProgram
@@ -42,14 +52,17 @@ func TestFetchDeadlineBoundsInitialManifestCheck(t *testing.T) {
 			_ = os.Remove(fetchMarker)
 			start := time.Now()
 			code, doc := captureFetchJSON(t, repo, "--commit", sha, "--workspace", "web", "--timeout", either(slow, "5", "40"))
-			if readText(trace) != "initial manifest scan" {
-				t.Fatalf("must witness the initial selected-manifest comparison, got %q", readText(trace))
+			if readText(trace) != phase {
+				t.Fatalf("must witness %s, got %q", phase, readText(trace))
 			}
 			called := exists(fetchMarker)
 			if slow {
 				rows := objs(doc["workspaces"])
-				if len(rows) != 1 || str(rows[0], "workspace") != "web" || str(rows[0], "status") != "not-run" {
+				if resolved && (len(rows) != 1 || str(rows[0], "workspace") != "web" || str(rows[0], "status") != "not-run") {
 					t.Fatalf("admission timeout must leave the selected workspace not-run: %v", rows)
+				}
+				if !resolved && (len(rows) != 0 || str(doc, "commit") != "") {
+					t.Fatalf("unresolved pin must not claim a commit or selected workspaces: %v", doc)
 				}
 				if elapsed := time.Since(start); code != exitTimeout || str(doc, "status") != "timeout" || called || elapsed > 10*time.Second {
 					t.Fatalf("expected bounded timeout before first fetch: exit=%d doc=%v called=%v elapsed=%s", code, doc, called, elapsed)
