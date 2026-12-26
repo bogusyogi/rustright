@@ -120,7 +120,8 @@ func ensureHome() string {
 	return home()
 }
 
-func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+// now is the wall clock in seconds, as the stamps of records have it; a test replaces it (six1, 3).
+var now = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
 

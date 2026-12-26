@@ -170,6 +170,10 @@ func laneLock() *OsLock {
 func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 	try, leave := lock.inTurn(what)
 	defer leave()
+	// The deadline is a stamp of the wall clock. What is left of it is counted from here on the monotonic clock, so setting the clock back
+	// does not lengthen this wait (six1, 3).
+	d, hasDeadline := num(job, "deadline")
+	limit := time.Now().Add(time.Duration((d - now()) * float64(time.Second)))
 	for {
 		held := try()
 		if endOnStop && stopping.Load() {
@@ -178,7 +182,7 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 			}
 			return "cancelled by name while it waited for " + what
 		}
-		if d, ok := num(job, "deadline"); ok && now() >= d {
+		if hasDeadline && !time.Now().Before(limit) {
 			if held {
 				lock.release()
 			}
