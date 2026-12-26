@@ -272,8 +272,9 @@ func main() {
 				}
 			}
 			switch {
-			case strings.HasSuffix(endpoint, "/git/ref/heads/main"), strings.HasSuffix(endpoint, "/branches/main"), strings.HasSuffix(endpoint, "/commits/main"):
-				head, err := os.ReadFile(filepath.Join(selfDir, "gh-main-head"))
+			case strings.Contains(endpoint, "/git/ref/heads/"):
+				branch := strings.SplitN(endpoint, "/git/ref/heads/", 2)
+				head, err := os.ReadFile(filepath.Join(selfDir, "gh-"+branch[1]+"-head"))
 				if err == nil {
 					if strings.TrimSpace(string(head)) == "missing" {
 						fmt.Fprintln(os.Stderr, "gh: HTTP 404")
@@ -282,7 +283,18 @@ func main() {
 					fmt.Println(strings.TrimSpace(string(head)))
 					return
 				}
-				fmt.Fprintln(os.Stderr, "mock gh: upstream main was not configured")
+				// By default the fake public repository has the last admitted commit at this ref.
+				// Parallel different-commit journeys configure their own independent, explicitly mapped refs.
+				calls, _ := os.ReadFile(logFile)
+				for _, call := range slices.Backward(strings.Split(string(calls), "\n")) {
+					if _, tail, found := strings.Cut(strings.ToLower(call), strings.ToLower(branch[0])+"/commits/"); found {
+						if sha, _, _ := strings.Cut(tail, " "); len(sha) == 40 {
+							fmt.Println(sha)
+							return
+						}
+					}
+				}
+				fmt.Fprintln(os.Stderr, "mock gh: upstream branch was not configured")
 				os.Exit(1)
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-fails")); err == nil {

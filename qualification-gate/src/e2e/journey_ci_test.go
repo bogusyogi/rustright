@@ -244,6 +244,11 @@ func TestJourneyRemoteRunsSideBySide(t *testing.T) {
 	trees := 0
 	ask := func(sha string) *run {
 		trees++
+		branch := "branch-" + sha
+		j.git("update-ref", "refs/remotes/origin/"+branch, sha)
+		if err := os.WriteFile(filepath.Join(gh, "gh-"+branch+"-head"), []byte(sha+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		dir := filepath.Join(j.tmp, fmt.Sprintf("tree-%d", trees))
 		j.git("worktree", "add", "-q", "--detach", dir, sha)
 		return j.start(dir, "remote", "--json")

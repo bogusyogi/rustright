@@ -25,8 +25,10 @@ func TestGateRefusesDispatchWhenOriginChangesAfterAdmission(t *testing.T) {
 			})
 			j.write(".github/workflows/ci.yml", startableWorkflow)
 			sha := j.commit("synthetic workflow fixture")
-			if err := os.WriteFile(filepath.Join(gh, "gh-run"), []byte("completed "+sha+" success\n"), 0o644); err != nil {
-				t.Fatal(err)
+			for name, value := range map[string]string{"gh-run": "completed " + sha + " success", "gh-main-head": sha} {
+				if err := os.WriteFile(filepath.Join(gh, name), []byte(value+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			going := j.start(j.repo, "remote", "--json")
 			until(t, "the local check is running after admission", func() bool { return readOr(hold+".pid") != "" })
@@ -45,8 +47,8 @@ func TestGateRefusesDispatchWhenOriginChangesAfterAdmission(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(calls, "repos/"+replacement+"/commits/"+sha) {
-				t.Fatalf("no second commit/visibility check of the changed origin: %s\n%s%s", calls, going.out(), going.err())
+			if !strings.Contains(calls, "repos/"+replacement+"/git/ref/heads/main") {
+				t.Fatalf("no second branch/visibility check of the changed origin: %s\n%s%s", calls, going.out(), going.err())
 			}
 			if exit != 2 || strings.Contains(calls, "/dispatches") {
 				t.Errorf("origin drift should refuse without dispatch: exit %d, calls:\n%s\n%s%s", exit, calls, going.out(), going.err())
