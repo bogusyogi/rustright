@@ -399,7 +399,7 @@ func cmdStored(args []string) int {
 		return exitFailed
 	}
 	tree, _ := treeOf(repo, sha)
-	named := a.val["workspace"] // what is asked about, else what this commit's preflight was asked for
+	named, id := a.val["workspace"], a.one("workspace", "") // what is asked about, else what this commit's preflight was asked for
 	var doc M
 	raw := readJSONInto(resultFile(rkey, tree, "preflight"), &doc)
 	if len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
@@ -423,12 +423,12 @@ func cmdStored(args []string) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
-	admittedLatest := to != "check" || raw == nil || str(doc, "schema") == "rustright.preflight/1"
+	latestScoped := str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && (id == "" || slices.Contains(strs(doc["named"]), id))
+	admittedLatest := to != "check" || raw == nil || latestScoped
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": either(raw != nil && admittedLatest, sha256Hex(raw), ""),
 		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(passed && admittedLatest, exitOK, exitFailed)
-	id := a.one("workspace", "")
 	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil &&
-		(out["preflight_digest"] != digest || str(doc, "schema") != "rustright.preflight/1" || str(doc, "status") != "pass" || str(doc, "tree") != tree || id != "" && !slices.Contains(strs(doc["named"]), id)) {
+		(out["preflight_digest"] != digest || !latestScoped || str(doc, "status") != "pass") {
 		var admitted M
 		if sha256Hex([]byte(receipt)) == digest && json.Unmarshal([]byte(receipt), &admitted) == nil && str(admitted, "tree") == tree &&
 			str(admitted, "schema") == "rustright.preflight/1" && str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id)) {
