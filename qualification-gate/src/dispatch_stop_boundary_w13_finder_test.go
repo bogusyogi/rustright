@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -39,6 +40,8 @@ func cancelDispatchMock(fixture string) {
 			}
 		}
 		fmt.Println(`{"workflow_run_id": 117}`)
+	case slices.Contains(args, "repos/"+stopBoundarySlug+"/actions/runs/117/attempts/1"):
+		fmt.Printf("HTTP/2.0 200 OK\n\ncompleted %s %s\n", strings.TrimSpace(sha), cmp.Or(strings.TrimSpace(readText(filepath.Join(fixture, "first-conclusion"))), "success"))
 	case slices.Contains(args, "repos/"+stopBoundarySlug+"/actions/runs/117"):
 		fmt.Printf("HTTP/2.0 200 OK\n\ncompleted %s success\n", strings.TrimSpace(sha))
 	default:
@@ -52,7 +55,7 @@ func TestCIStopFencesNewDispatchAndKeepsAnAcceptedRun(t *testing.T) {
 	// Deliver the stand-in's response even if a stop was observed in flight.
 	// This isolates the watcher: when it knows the accepted ID it must not discard it.
 	endOnStop = false
-	for _, mode := range []string{"healthy control", "stopped before POST", "stopped with accepted ID"} {
+	for _, mode := range []string{"healthy control", "stopped before POST", "stopped with accepted ID", "later attempt succeeds"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("GATE_HOME", t.TempDir())
 			fixture := t.TempDir()
@@ -80,6 +83,9 @@ func TestCIStopFencesNewDispatchAndKeepsAnAcceptedRun(t *testing.T) {
 			log := filepath.Join(fixture, "calls")
 			stopping.Store(mode == "stopped before POST")
 
+			if mode == "later attempt succeeds" {
+				put("first-conclusion", "failure")
+			}
 			accepted := mode == "stopped with accepted ID"
 			handled := make(chan error, 1)
 			if accepted {
@@ -108,6 +114,15 @@ func TestCIStopFencesNewDispatchAndKeepsAnAcceptedRun(t *testing.T) {
 			case "healthy control":
 				if code != exitOK || posts != 1 || watches != 1 || str(got, "conclusion") != "success" {
 					t.Fatalf("healthy dispatch: exit=%d posts=%d watches=%d reply=%v\n%s", code, posts, watches, got, calls)
+				}
+			case "later attempt succeeds":
+				if code != exitFailed || posts != 1 || watches != 1 || str(got, "conclusion") != "failure" ||
+					!strings.Contains(calls, "/actions/runs/117/attempts/1") {
+					t.Fatalf("the later successful attempt replaced the one Gate dispatched: exit=%d reply=%v\n%s", code, got, calls)
+				}
+				doc := readJSON(resultFile(run.rkey, tree, "ci-"+sha))
+				if n, ok := num(doc, "workflow_run_attempt"); !ok || n != 1 || str(doc, "conclusion") != "failure" {
+					t.Errorf("wrong attempt persisted: %v", doc)
 				}
 			case "stopped before POST":
 				if code == exitOK || posts != 0 {

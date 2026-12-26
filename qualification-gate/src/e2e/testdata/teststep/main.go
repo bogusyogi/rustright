@@ -334,7 +334,7 @@ func main() {
 				if slices.Contains(os.Args, "-i") {
 					fmt.Print("HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4000\r\n\r\n")
 				}
-				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run-"+filepath.Base(endpoint)))
+				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run-"+filepath.Base(strings.TrimSuffix(endpoint, "/attempts/1"))))
 				if err != nil {
 					said, err = os.ReadFile(filepath.Join(selfDir, "gh-run"))
 				}

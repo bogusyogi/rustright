@@ -444,6 +444,6 @@ func TestJourneyAWatchedRunOutlastsALimit(t *testing.T) {
 		if code := going.ends(); code == 0 || time.Since(began) > 30*time.Second {
 			t.Errorf("a cancelled wait: exit %d after %s", code, time.Since(began))
 		}
-		contains(t, "what a person is told", going.out(), "stopped watching run 27100000001", "the run goes on at https://github.com/example/app/actions/runs/27100000001")
+		contains(t, "what a person is told", going.out(), "stopped watching run 27100000001", "the run is at https://github.com/example/app/actions/runs/27100000001")
 	})
 }
