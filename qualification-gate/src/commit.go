@@ -3,7 +3,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -19,7 +18,7 @@ import (
 // Variables that would point git at some other repository. The gate's own git calls never inherit them.
 var gitOwn = map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true,
 	"GIT_OBJECT_DIRECTORY": true, "GIT_COMMON_DIR": true, "GIT_NAMESPACE": true,
-	"GIT_PREFIX": true}
+	"GIT_PREFIX": true, "GIT_NO_REPLACE_OBJECTS": true, "GIT_REPLACE_REF_BASE": true}
 
 func gitEnv(extra map[string]string) []string {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
@@ -29,7 +28,7 @@ func gitEnv(extra map[string]string) []string {
 	for k, v := range extra {
 		env = append(env, k+"="+v)
 	}
-	return either(len(env) == 0, nil, env)
+	return append(env, "GIT_NO_REPLACE_OBJECTS=1")
 }
 
 // fixedAnswers holds, for this process, what git answered to questions whose answer cannot change: where a repository keeps its git files, and what a commit named by its
@@ -61,7 +60,6 @@ func gitRunUntil(repo string, env map[string]string, stdin string, deadline floa
 		return "", fmt.Errorf("Git deadline reached")
 	}
 	key := repo + "\x00" + strings.Join(args, "\x00") + "\x00" + stdin
-	immutable := fixed(env, stdin, args)
 	if known, ok := fixedAnswers.Load(key); len(env) == 0 && ok {
 		return known.(string), nil
 	}
@@ -102,7 +100,7 @@ func gitRunUntil(repo string, env map[string]string, stdin string, deadline floa
 		}
 		return "", fmt.Errorf("%s", msg)
 	}
-	if immutable {
+	if fixed(env, stdin, args) {
 		fixedAnswers.Store(key, out.String())
 	}
 	return out.String(), nil
@@ -176,7 +174,9 @@ func filesAsked(repo, rev string, deadline float64) (string, error) {
 		return diskID(repo, deadline)
 	}
 	sha, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	if raw, hexErr := hex.DecodeString(rev); err != nil && hexErr == nil && len(raw) >= 20 {
+	if err == nil {
+		fixedAnswers.Store(repo+"\x00cat-file\x00-t\x00"+strings.TrimSpace(sha)+"\x00", "commit")
+	} else if raw, hexErr := hex.DecodeString(rev); hexErr == nil && len(raw) >= 20 {
 		sha, err = gitRunUntil(repo, nil, "", deadline, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
 	}
 	return strings.TrimSpace(sha), err
@@ -273,8 +273,7 @@ func repoKey(repo string) (string, error) {
 	if len(path) > 1 && path[1] == ':' {
 		path = strings.ToLower(path[:1]) + path[1:]
 	}
-	sum := sha256.Sum256([]byte(path))
-	return hex.EncodeToString(sum[:])[:16], nil
+	return sha256Hex([]byte(path))[:16], nil
 }
 
 func cleanPath(path string) string {
