@@ -217,27 +217,22 @@ func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 		return 0, "", false
 	}
 	done, _ := detachedDone(c, nil)
-	finished := false
 	timer, poll := time.NewTimer(timeout), time.NewTicker(100*time.Millisecond)
 	defer timer.Stop()
 	defer poll.Stop()
-wait:
-	for !finished {
+	for {
 		select {
 		case <-done:
-			finished = true
+			tree.endAll(c, true)
+			return c.ProcessState.ExitCode(), out.String(), true
 		case <-timer.C:
-			break wait
 		case <-poll.C:
-			if endOnStop && stopping.Load() {
-				break wait
+			if !endOnStop || !stopping.Load() {
+				continue
 			}
 		}
-	}
-	tree.endAll(c, finished)
-	if !finished {
+		tree.endAll(c, false)
 		<-done
 		return 0, "", false
 	}
-	return c.ProcessState.ExitCode(), out.String(), true
 }

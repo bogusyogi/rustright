@@ -94,8 +94,8 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	owned := acquireSoon(mine)
 	drop := func() {
 		if owned {
-			mine.release()
-			_ = os.Remove(mine.path)
+			mine.discardTicket()
+			owned = false
 		}
 	}
 	return func() bool {
@@ -123,8 +123,7 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 				}
 				ticket := &OsLock{path: older}
 				if ticket.acquire() {
-					ticket.release()
-					_ = os.Remove(older)
+					ticket.discardTicket()
 				} else if ticket.err != nil {
 					blocked = ticket.err
 				} else if front, held = front+1, true; !all {

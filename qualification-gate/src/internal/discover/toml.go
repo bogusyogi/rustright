@@ -48,14 +48,16 @@ func parseTOML(text string) (map[string]any, error) {
 }
 
 // skip passes spaces and tabs, and with lines also newlines and comments.
-func (p *tomlParser) skip(lines bool) {
+func (p *tomlParser) skip(lines bool) { p.skipSpace(lines, lines) }
+
+func (p *tomlParser) skipSpace(lines, comments bool) {
 	for p.i < len(p.s) {
 		switch c := p.s[p.i]; {
 		case c == ' ' || c == '\t':
 			p.i++
 		case lines && c == '\n':
 			p.i++
-		case lines && c == '#':
+		case comments && c == '#':
 			comment, _, _ := strings.Cut(p.s[p.i:], "\n")
 			p.i += len(comment)
 		default:
@@ -65,11 +67,7 @@ func (p *tomlParser) skip(lines bool) {
 }
 
 func (p *tomlParser) endOfLine() error {
-	p.skip(false)
-	if p.i < len(p.s) && p.s[p.i] == '#' {
-		comment, _, _ := strings.Cut(p.s[p.i:], "\n")
-		p.i += len(comment)
-	}
+	p.skipSpace(false, true)
 	if p.i < len(p.s) && p.s[p.i] != '\n' {
 		return fmt.Errorf("unexpected %q after a value", p.s[p.i])
 	}

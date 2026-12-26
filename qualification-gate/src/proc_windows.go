@@ -221,6 +221,12 @@ func (l *OsLock) acquire() bool {
 
 func closeLock(h lockHandle) { _ = syscall.CloseHandle(h) }
 
+// A no-sharing Windows ticket must be closed before deletion.
+func (l *OsLock) discardTicket() {
+	l.release()
+	_ = os.Remove(l.path)
+}
+
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt} }
 
 func raiseFileLimit() uint64 { return 0 }

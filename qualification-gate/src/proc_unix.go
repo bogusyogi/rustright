@@ -189,6 +189,16 @@ func (l *OsLock) acquire() bool {
 
 func closeLock(h lockHandle) { _ = h.Close() }
 
+// Keep the lock through cleanup; SameFile detects prior substitution, not concurrent external rename.
+func (l *OsLock) discardTicket() {
+	defer l.release()
+	opened, a := l.handle.Stat()
+	named, b := os.Lstat(l.path)
+	if a == nil && b == nil && os.SameFile(opened, named) {
+		_ = os.Remove(l.path)
+	}
+}
+
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
 
 // Go passes the original limit to children unless explicitly raised. macOS often starts at 256.
