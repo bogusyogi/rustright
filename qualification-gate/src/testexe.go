@@ -378,8 +378,9 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	}()
 	appendLine(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build", cmd, len(run)))
 	for _, e := range run {
-		if endOnStop && stopping.Load() {
-			return stepCancelExit, time.Since(started).Seconds(), false, true
+		if cancelled := endOnStop && stopping.Load(); cancelled || time.Since(started).Seconds() >= timeoutS {
+			appendLine(logPath, either(cancelled, "gate: stopped before the next retained test executable", "gate: no time remained before the next retained test executable"))
+			return either(cancelled, stepCancelExit, 124), time.Since(started).Seconds(), !cancelled, true
 		}
 		dir := either(filepath.IsAbs(e.Dir), e.Dir, filepath.Join(cwd, filepath.FromSlash(e.Dir)))
 		if !isFile(e.Exe) {
@@ -432,11 +433,10 @@ func libraryVariable() string {
 	return either(runtime.GOOS == "darwin", "DYLD_FALLBACK_LIBRARY_PATH", either(runtime.GOOS == "windows", "PATH", "LD_LIBRARY_PATH"))
 }
 
-func withPath(env Env, name string, dirs ...string) Env {
-	out := env.with()
-	list := slices.DeleteFunc(append(slices.Clone(dirs), out[name]), func(d string) bool { return d == "" })
-	out[name] = strings.Join(list, string(os.PathListSeparator))
-	return out
+func withPath(env Env, name string, dirs ...string) Env { // env is the caller's private child environment
+	list := slices.DeleteFunc(append(slices.Clone(dirs), env[name]), func(d string) bool { return d == "" })
+	env[name] = strings.Join(list, string(os.PathListSeparator))
+	return env
 }
 
 func noCargoDir() string {

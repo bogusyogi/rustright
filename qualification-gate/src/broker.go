@@ -813,8 +813,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				continue
 			}
-			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath))           // a test that had failed long ago could not be seen (Legion, 22 December 2026)
-			if step.Class == "package" || step.Class == "build" && len(step.Outputs) > 0 { // an earlier archive must not stand in for one this step fails to write
+			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
+			if len(step.Outputs) > 0 {                                           // a prior output cannot stand in for one this running step does not make
 				if err := clearOutputs(target, step.Outputs); err != nil {
 					entry["status"], entry["reason"], failed = "fail", err.Error(), true
 					report = append(report, entry)
