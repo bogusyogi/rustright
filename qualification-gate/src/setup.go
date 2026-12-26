@@ -60,16 +60,16 @@ func keptTimes(cwd string, outputs []string, readDir func(string) ([]os.DirEntry
 }
 
 // untracked is the files and folders in the checkout that its commit does not have.
-func untracked(cwd string, declared []string) map[string]bool {
+func untracked(cwd string, declared []string) (map[string]bool, error) {
 	if len(declared) > 0 {
-		return nil // explicit setup outputs are their own evidence
+		return nil, nil // explicit setup outputs are their own evidence
 	}
-	out, _ := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
+	out, err := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
 	found := map[string]bool{}
 	for _, name := range strings.Split(out, "\x00") {
 		found[strings.TrimSuffix(name, "/")] = name != ""
 	}
-	return found
+	return found, err
 }
 
 // Reusing setup requires passed input keys and all declared outputs still intact.
@@ -143,12 +143,15 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			report = append(report, M{"name": name, "cmd": step.Cmd, "status": "cached"})
 			continue
 		}
-		before := untracked(cwd, step.Outputs)
+		before, inventoryErr := untracked(cwd, step.Outputs)
 		keep := keptTimes(cwd, step.Outputs, os.ReadDir)
 		limit, stop := capS(), endOnStop && stopping.Load() // charge read-only inventory and timestamp work before changing the prior receipt
 		if stop || limit < 1 {
 			return append(report, M{"name": name, "cmd": step.Cmd, "status": "not-run", "reason": either(stop, "cancelled", "over-deadline"),
 				"tail": either(stop, "the gate was told to stop before this setup step started", "the request's time (G16) ran out before this setup step started")}), false
+		}
+		if inventoryErr != nil {
+			return append(report, M{"name": name, "cmd": step.Cmd, "status": "fail", "reason": "setup-inventory-failed", "tail": "could not read the setup fallback inventory before launch: " + inventoryErr.Error()}), false
 		}
 		remove(mark)
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
@@ -173,12 +176,15 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			}
 			if problem == "" {
 				made := []string{}
-				for name, exists := range untracked(cwd, step.Outputs) {
+				after, err := untracked(cwd, step.Outputs)
+				for name, exists := range after {
 					if exists && !before[name] {
 						made = append(made, name)
 					}
 				}
-				if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made,
+				if err != nil {
+					problem, entry["reason"] = "could not read the setup fallback inventory after launch: "+err.Error(), "setup-inventory-failed"
+				} else if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made,
 					"made": setupOutputs(cwd, made)}); err != nil {
 					problem = "could not persist setup evidence: " + err.Error()
 				} else {

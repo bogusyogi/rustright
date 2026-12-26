@@ -881,7 +881,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				failed = true
 				noteUnfinished()
 				stepFailure(entry, code, timedOut)
-				entry["tail"] = either(problem != "", problem, logTail(logPath)) + changedNote(job, "\nfiles changed while this ran, which may be why: ")
+				files, _ := job["changed"].([]string)
+				entry["tail"] = either(problem != "", problem, logTail(logPath)) + either(len(files) > 0, "\nfiles changed while this ran, which may be why: "+someOf(files), "")
 			}
 		}
 		if s := stored(step); s != nil && (entry["status"] == "pass" || entry["status"] == "cached") {
@@ -890,12 +891,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		report = append(report, entry)
 	}
 	return report
-}
-
-// changedNote names the files that changed under a job, after what is given, or is "".
-func changedNote(job M, before string) string {
-	files, _ := job["changed"].([]string)
-	return either(len(files) > 0, before+someOf(files), "")
 }
 
 // Match pkg-config only inside Cargo build-script stderr. A compiler diagnostic can quote the same text.
