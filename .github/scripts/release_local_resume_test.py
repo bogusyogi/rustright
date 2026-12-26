@@ -19,6 +19,7 @@ SHA = "a" * 40
 OTHER = "b" * 40
 RK_SHA = "c" * 40
 TAG = "v1.2.3"
+VERSION = "1.2.3"  # the one release version: right-release.config.mjs and qualification-gate/src/cli.go both carry it
 TAG_LINE = "refs/tags/v1.2.3^{}"
 ASSET = "gate-test.tar.gz"
 UNSIGNED = ["release-manifest.json", "release-manifest.cat", "install.sh", "install.ps1"]
@@ -49,7 +50,9 @@ def refuse(message):
 
 if NAME == "git":
     joined = " ".join(ARGS)
-    if ARGS[:1] == ["-C"]:
+    if ARGS[:1] == ["-C"] and ARGS[-2:] == ["status", "--porcelain"]:
+        sys.stdout.write(os.environ["STUB_RK_STATUS"])
+    elif ARGS[:1] == ["-C"]:
         print(os.environ["STUB_RK_SHA"])
     elif joined == "rev-parse --show-toplevel":
         print(os.environ["STUB_ROOT"])
@@ -94,8 +97,11 @@ elif NAME == "scp":
 elif NAME == "security":
     print(base64.b64encode(b"PEM").decode())
 elif NAME == "go":
-    with open(ARGS[ARGS.index("-o") + 1], "w", encoding="utf-8") as binary:
-        binary.write("stub")
+    # The built gate answers `version` as the real one does: its version and the commit it was stamped with.
+    out = ARGS[ARGS.index("-o") + 1]
+    with open(out, "w", encoding="utf-8") as binary:
+        binary.write("#!/bin/sh\\necho 'simple-gate " + os.environ["STUB_VERSION"] + " " + os.environ["STUB_HEAD"] + "'\\n")
+    os.chmod(out, 0o755)
 elif NAME not in ("gate", "codesign", "ditto"):
     refuse("no such stand-in")
 sys.exit(0)
@@ -135,7 +141,7 @@ def view_assets(digests=True, extra=()):
 
 
 def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=SHA, origin=SHA, status="",
-                git_dir=".git", common=".git", parent=None):
+                git_dir=".git", common=".git", parent=None, rk_status=""):
     """Starts the whole script once in a fresh folder. Returns the finished process and the stand-ins' log.
 
     The checkout's answers (branch, HEAD, origin/main, status, git dirs) are the stand-ins' too; parent puts the folder elsewhere."""
@@ -146,11 +152,13 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         os.makedirs(folder)
     with open(os.path.join(root, "right-release.config.mjs"), "w", encoding="utf-8") as handle:
         handle.write(
-            "export default {\n  version: \"1.2.3\",\n  rightkitRelease: \"0.6.104\",\n  directRelease: {\n"
+            "export default {\n  version: \"" + VERSION + "\",\n  rightkitRelease: \"0.6.104\",\n  directRelease: {\n"
             "    product: \"RustRight Gate\",\n    repository: \"example/gate\",\n"
             f"    assets: [{{ name: \"{ASSET}\" }}],\n"
             "    bootstrap: { macosTeamId: \"TEAMID\", acceptedPosixManifestSigners: [{ id: \"k1\", publicKeyPem: \"PUB\" }] },\n"
             "  },\n};\n")
+    with open(os.path.join(root, "qualification-gate", "src", "cli.go"), "w", encoding="utf-8") as handle:
+        handle.write("package main\n\n// version is the gate's version.\nvar version = \"" + VERSION + "\"\n")
     with open(os.path.join(root, ".github", "scripts", "require_qualification.py"), "w", encoding="utf-8") as handle:
         handle.write("import sys\nsys.exit(0)\n")
     for name, body in RK_FILES.items():
@@ -187,6 +195,8 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         "STUB_GIT_DIR": git_dir,
         "STUB_GIT_COMMON": common,
         "STUB_RK_SHA": RK_SHA,
+        "STUB_RK_STATUS": rk_status,  # the RightKit folder is clean unless a case says otherwise
+        "STUB_VERSION": VERSION,
         "STUB_TAG_LINES": tag_lines,
         "STUB_VIEW": view_path if view is not None else "",
         "FIX": fix,
@@ -267,6 +277,10 @@ class ReleasesOnlyFromTheMainFolder(unittest.TestCase):
     def test_a_dirty_tree_is_refused_and_its_paths_are_named(self):
         done, log = run_release(self, status=" M tools/release-local.mjs\n?? notes.txt\n")
         self.assertRefused(done, log, "the working tree is not clean", "tools/release-local.mjs", "notes.txt")
+
+    def test_a_dirty_rightkit_is_refused_because_the_mac_signs_with_it(self):
+        done, log = run_release(self, rk_status=" M packages/release/sign-macos.mjs\n")
+        self.assertRefused(done, log, "RightKit checkout", "packages/release/sign-macos.mjs")
 
     def test_a_head_other_than_origin_main_is_refused_and_both_are_named(self):
         done, log = run_release(self, head=OTHER)

@@ -128,7 +128,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  finalize-and-publish:
+  finalize:
     needs: [build-natives, sign-macos]
     runs-on: windows-2025
     environment: release

@@ -32,7 +32,7 @@ def config_with(rightkit):
 class P098Workflow(unittest.TestCase):
     def test_both_release_jobs_read_the_pin_through_the_script(self):
         text = read(".github/workflows/release.yml")
-        self.assertEqual(text.count("rightkit-release-version.mjs rightkitRelease"), 2)  # sign-macos and finalize-and-publish
+        self.assertEqual(text.count("rightkit-release-version.mjs rightkitRelease"), 2)  # sign-macos and finalize
         self.assertEqual(text.count("rightkit-release-version.mjs version"), 0)  # build-natives builds at the commit and needs no version
         self.assertNotRegex(text, r"@rightkit/release@\d")  # each install takes the script's pin, never a version written here
 

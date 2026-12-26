@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { checksumsOf, resumeProblems, tagCommitOf, tagProblems } from "./release-resume.mjs";
 
 const RK = process.env.RIGHTKIT_RELEASE_DIR ?? "/Volumes/D/claude/rightkit/packages/release"; // @rightkit/release's folder on the Mac
+const RK_REPO = path.dirname(path.dirname(RK)); // the RightKit checkout the Mac signs with (26 December 2026: refused when dirty, as the Dell refuses)
 const DELL = process.env.RUSTRIGHT_DELL_HOST ?? "win"; // the ssh name of the Dell
 const NOTARY_PROFILE = "apple-dev-notary";
 const KEYCHAIN = { service: "rustright-posix-manifest-p256", account: "rustright-posix-ecdsa-v1" }; // the value is the PEM, base64 on one line
@@ -77,6 +78,14 @@ const problems = checkoutProblems({
   commonDir: path.resolve(root, run("git", ["rev-parse", "--git-common-dir"]).stdout.trim()),
 });
 if (problems.length > 0) fail(`this checkout cannot be released: ${problems.join("; ")}`);
+// Rule (26 December 2026): the gate's version in qualification-gate/src/cli.go and the release version in right-release.config.mjs are one
+// number. A release raises both, or nothing is built. The file is read only after the checkout checks above, so those refusals come first.
+const cliPath = path.join(root, "qualification-gate/src/cli.go");
+if (!existsSync(cliPath)) fail(`${cliPath} is missing: the gate's version cannot be checked against ${version}; nothing is built`);
+const goVersion = /var version = "([^"]+)"/.exec(readFileSync(cliPath, "utf8"))?.[1];
+if (goVersion !== version) fail(`the gate's version is ${goVersion} in qualification-gate/src/cli.go but ${version} in right-release.config.mjs: raise both to release ${version}; nothing is built`);
+const rkChanges = run("git", ["-C", RK_REPO, "status", "--porcelain"]).stdout.split("\n").filter(Boolean);
+if (rkChanges.length > 0) fail(`the RightKit checkout ${RK_REPO} has local changes, and the Mac signs with it: ${rkChanges.slice(0, 10).map((line) => line.slice(3)).join(", ")}; commit or remove them, as the Dell requires`);
 if (run("gate", ["stored", ".", "--commit", sha, "--workspace", "qualification-gate-src", "--to", "build"], { allowFail: true }).status !== 0) {
   fail(`no passing stored gate build for ${sha}: run  gate build . --commit ${sha} --workspace qualification-gate-src`);
 }
@@ -103,6 +112,9 @@ try {
       { cwd: path.join(root, "qualification-gate/src"), env: { CGO_ENABLED: "0", GOOS: goos, GOARCH: goarch, GOFLAGS: "-mod=readonly" } });
     console.log(`built ${target}`);
   }
+  // The Mac's own binary must say the version and the commit being released: the bytes were compiled with the commit stamped (26 December 2026).
+  const said = run(path.join(tmp, "native", "macos-arm64", "bin", "gate"), ["version"]).stdout.trim();
+  if (said !== `simple-gate ${version} ${sha}`) fail(`the built gate says "${said}", not "simple-gate ${version} ${sha}": nothing is signed or published`);
 
   step("sign and notarize the macOS binaries (Developer ID, hardened runtime)");
   const mac = ["macos-arm64", "macos-x86_64"].map((t) => path.join(tmp, "native", t, "bin/gate"));
