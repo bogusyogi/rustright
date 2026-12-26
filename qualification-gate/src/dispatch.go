@@ -67,9 +67,8 @@ func ghCall(limit time.Duration, args ...string) (string, int, bool) {
 	return strings.TrimSpace(out + either(ok && code == 0, "", errOut.String())), code, ok
 }
 
-// dispatchRef resolves the remote-tracking branch at send time, not during admission.
+// dispatchRef prefers a remote-tracking branch heading the request at send time.
 func (r *stageRun) dispatchRef() string {
-	// A run is of its ref's head, and the workflow refuses any other commit: one that heads a pushed branch of its own starts there.
 	out, _ := git(r.repo, "for-each-ref", "--points-at", r.sha, "--format=%(refname:lstrip=3)", "refs/remotes/origin")
 	if heads := slices.DeleteFunc(strings.Fields(out), func(b string) bool { return b == "HEAD" || !validRef.MatchString(b) }); len(heads) > 0 && !slices.Contains(heads, r.cfg.CI.Ref) {
 		return heads[0]
@@ -237,7 +236,7 @@ func (r *stageRun) ciStartable() string {
 }
 
 // Check after Class A and again immediately before dispatch in case visibility changed.
-func remoteSource(repo, sha string) (string, string) {
+func remoteSource(repo, sha, ref string) (string, string) {
 	origin, _ := gitLine(repo, "remote", "get-url", "origin")
 	match := githubSlug.FindStringSubmatch(origin)
 	if match == nil {
@@ -247,8 +246,9 @@ func remoteSource(repo, sha string) (string, string) {
 	if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {
 		return "", either(err == nil, "a private repository is not built by CI: build on your local Dell/Mac", "could not verify whether "+slug+" is public: "+fmt.Sprint(err))
 	}
-	if onGH, err := ghRun("api", "repos/"+slug+"/commits/"+sha, "--jq", ".sha"); err != nil || onGH != sha {
-		return "", "commit is not on GitHub yet: push it, then run --to ci again"
+	endpoint, field := either(ref == "", "/commits/"+sha, "/git/ref/heads/"+ref), either(ref == "", ".sha", ".object.sha")
+	if onGH, err := ghRun("api", "repos/"+slug+endpoint, "--jq", field); err != nil || onGH != sha {
+		return "", either(ref == "", "commit is not on GitHub yet: push it, then run --to ci again", "could not verify GitHub branch "+ref+" still heads "+sha+": check origin and fetch before trying again")
 	}
 	return slug, ""
 }

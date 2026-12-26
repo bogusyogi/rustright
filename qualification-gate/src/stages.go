@@ -978,7 +978,7 @@ func runCI(a *parsed, route string) int {
 	if why := run.ciStartable(); why != "" {
 		return refused(a, refusal{why})
 	}
-	slug, why := remoteSource(run.repo, run.sha)
+	slug, why := remoteSource(run.repo, run.sha, "")
 	if why != "" {
 		return refused(a, refusal{why})
 	}
@@ -1032,8 +1032,8 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
 		return exitUsage, sent
 	}
-	wf, ref := r.cfg.CI.Workflow, r.dispatchRef()                                                    // Admission already checked the selected commit's config.
-	if current, why := remoteSource(r.repo, r.sha); why != "" || !strings.EqualFold(current, slug) { // recheck the same destination before sending
+	wf, ref := r.cfg.CI.Workflow, r.dispatchRef()                                                         // Admission already checked the selected commit's config.
+	if current, why := remoteSource(r.repo, r.sha, ref); why != "" || !strings.EqualFold(current, slug) { // recheck the same destination before sending
 		return stop("%s", cmp.Or(why, "origin changed after CI admission: ask again for the current repository"))
 	}
 	id := newID()
