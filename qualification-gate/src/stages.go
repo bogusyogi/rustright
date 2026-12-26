@@ -34,6 +34,7 @@ type stageRun struct {
 	repo, sha, tree, rkey, source string
 	trunk                         string // origin/main when the checks were asked, for a list whose checks read history
 	cfg                           *Config
+	list                          stepList // the commit's step list, read once for the stage run (P010, 26 December 2026)
 	classA                        M
 	preflight                     M
 	named                         []string // the workspaces whose checks stand behind this run: those asked for, and those these files passed for before
@@ -66,7 +67,8 @@ func openRun(a *parsed) (*stageRun, error) {
 	if run.rkey, err = repoKey(repo); err != nil {
 		return nil, refusal{"could not name the repository: " + err.Error()}
 	}
-	if run.cfg, run.source, err = resolveConfig(repo, sha); err != nil {
+	run.list = readOnce(repo, sha) // the one read of the step list for this stage run (P010, 26 December 2026)
+	if run.cfg, run.source, err = run.list(); err != nil {
 		if bad, ok := err.(*ConfigError); ok {
 			return nil, refusal{"the step list has problems:\n  " + strings.Join(bad.Problems, "\n  ")}
 		}
@@ -512,7 +514,10 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		next func() (M, bool)
 		done M
 	}
-	parts, jobs, list := make([]part, len(selected)), make([]M, len(selected)), readOnce(r.repo, r.sha)
+	parts, jobs, list := make([]part, len(selected)), make([]M, len(selected)), r.list
+	if list == nil { // a run opened without its list reads it here (P010)
+		list = readOnce(r.repo, r.sha)
+	}
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
@@ -739,6 +744,7 @@ func buildRowA(repo, sha, status, machine string, asked []string, expect float64
 	for id, result := range results {
 		var secs float64
 		var wsBuilt, wsReused, wsStored, wsRan int
+		var logs []string // the workspace's step logs, read for the units they name (P029, 26 December 2026)
 		for _, step := range objs(result["steps"]) {
 			if strings.HasPrefix(str(step, "name"), "test:") && str(step, "status") == "pass" { // a cached one took no time
 				testing[id+" "+str(step, "cmd")], _ = num(step, "seconds")
@@ -750,11 +756,11 @@ func buildRowA(repo, sha, status, machine string, asked []string, expect float64
 			} else {
 				wsRan++
 			}
-			var b, u int
-			if n, _ := fmt.Sscanf(strings.TrimSpace(str(step, "crates")), "crates: %d built, %d reused", &b, &u); n == 2 {
-				wsBuilt, wsReused = wsBuilt+b, wsReused+u
+			if log := str(step, "log"); log != "" { // a step that ran has a log; a stored one has none
+				logs = append(logs, readText(log))
 			}
 		}
+		wsBuilt, wsReused = unitTallyA(logs) // each unit once, whichever of the workspace's logs names it (P029)
 		built, reused, stored, ran = built+wsBuilt, reused+wsReused, stored+wsStored, ran+wsRan
 		spaces[id] = M{"seconds": round3(secs), "crates_built": wsBuilt, "crates_reused": wsReused, "steps_stored": wsStored, "steps_run": wsRan}
 	}

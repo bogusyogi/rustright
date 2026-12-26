@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -1020,7 +1021,11 @@ func readOnce(repo, sha string) stepList {
 }
 
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
+// configResolvesA counts the reads of a commit's step list in this process: one per stage run, which the stage keeps (P010, 26 December 2026).
+var configResolvesA atomic.Int64
+
 func resolveConfig(repo, sha string) (*Config, string, error) {
+	configResolvesA.Add(1)
 	files, blobs, err := commitFiles(repo, sha)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not list the commit's files: %v", err)

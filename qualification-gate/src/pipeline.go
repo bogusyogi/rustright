@@ -304,18 +304,31 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 					return nil, fmt.Errorf("input %s of %s is declared by more than one of its steps", in.Output, in.Workspace)
 				}
 				ref.Key = step.Key
-				if cacheGet(step.Key) && outputsStored(step.Key, step.Outputs) { // passed, and stored intact
-					sum := str(readJSON(sumsFile(step.Key)), in.Output)
-					if sum == "" || strings.HasPrefix(sum, "link to ") { // a folder's sums are its files'; a link has none
-						return nil, fmt.Errorf("input %s of %s is a folder or a link: an input is one file", in.Output, in.Workspace)
-					}
-					ref.Sha256, _, _ = strings.Cut(sum, ":")
+				sum, folder := producerSumA(step, in.Output) // the producer's plan decides: a producer that runs has no sum yet (26 December 2026)
+				if folder {
+					return nil, fmt.Errorf("input %s of %s is a folder or a link: an input is one file", in.Output, in.Workspace)
 				}
+				ref.Sha256 = sum
 			}
 		}
 		refs = append(refs, ref)
 	}
 	return refs, nil
+}
+
+// producerSumA is the stored sum of one output of a producer step, for a consumer's input. A producer that is not a hit for this commit (it runs,
+// because its key, its stored outputs or its list of read files say so) gives "": what it stored is an old output, so the input is not made yet.
+// folder is true when a hit producer has no sum for the output: a folder or a link, which an input is not (26 December 2026).
+func producerSumA(step planStep, rel string) (sum string, folder bool) {
+	if !step.Hit {
+		return "", false
+	}
+	value := str(readJSON(sumsFile(step.Key)), rel)
+	if value == "" || strings.HasPrefix(value, "link to ") {
+		return "", true
+	}
+	sha, _, _ := strings.Cut(value, ":")
+	return sha, false
 }
 
 // stored identifies every verified product and digest, or returns nil for a step without kept files.
