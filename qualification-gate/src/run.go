@@ -128,6 +128,10 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 		return exitFailed, since(), false, false
 	}
 	defer out.Close()
+	if detachedID != "" && cancelAsked(detachedID) { // a stop asked for while the run was between steps ends it before this one (attack 20, 2)
+		fmt.Fprintf(out, "stopped: a stop was asked for before this step started\n")
+		return exitFailed, since(), false, true // not a verdict on the code
+	}
 	fmt.Fprintf(out, "$ %s\n", cmd)
 	c := shellCommand(cmd)
 	if len(args) > 0 {

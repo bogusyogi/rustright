@@ -51,14 +51,14 @@ func TestEveryFailureOnTheListHasItsTest(t *testing.T) {
 				if strings.TrimSpace(strings.TrimPrefix(name, "none: ")) == "" {
 					t.Errorf("failure %s (%s) names no test and does not say why", id, row[2])
 				}
-			case strings.HasPrefix(name, "legion:"):
-				// a test of Legion's repository, which this repository does not read
+			case strings.HasPrefix(name, "legion:") && row[1] == "legion":
+				// a test of Legion's repository, which this repository does not read: only a row Legion owns may name one (26 December 2026)
 			case goTestName.MatchString(name):
 				if !have[name] {
 					t.Errorf("failure %s (%s) has no test: %q is not in Gate's tests", id, row[2], name)
 				}
 			case strings.Contains(name, " > "):
-				checkNamedFile(t, id, row[2], name)
+				checkNamedFile(t, id, row[2], row[1], name)
 			default:
 				t.Errorf("failure %s (%s) names no test: %q", id, row[2], name)
 			}
@@ -94,10 +94,10 @@ func splitTests(column string) []string {
 }
 
 // checkNamedFile accepts a file of another repository only when the row says which one, and a file of this repository only when it exists.
-func checkNamedFile(t *testing.T, id, what, name string) {
+func checkNamedFile(t *testing.T, id, what, owner, name string) {
 	path := strings.TrimSpace(name[:strings.Index(name, " > ")])
 	for _, repo := range []string{"rightkit:", "workspace:", "legion:"} {
-		if strings.HasPrefix(path, repo) {
+		if strings.HasPrefix(path, repo) && (repo != "legion:" || owner == "legion") { // a Legion marker is for Legion's rows only
 			return
 		}
 	}
