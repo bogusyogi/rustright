@@ -264,6 +264,14 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		if why := cargoProblem(cmd, "setup"); why != "" {
 			say("P6", "setup %q %s", cmd, why)
 		}
+		if why := goProblem(cmd); why != "" { // P127 (six, 26 December 2026): a setup step's Go command is held as a workspace's is
+			say("P6", "setup %q %s", cmd, why)
+		}
+	}
+	for _, c := range steps.Checks { // P127: a check's Go command is held to the rule a step's is (six, 26 December 2026)
+		if why := goProblem(c.Cmd); why != "" {
+			say("P6", "check %s %q %s", c.ID, c.Cmd, why)
+		}
 	}
 	all := stdSorted(files)
 	committed := func(p string) bool {
@@ -605,9 +613,21 @@ func stdCompiles(text string) bool {
 var stdOtherCompile = regexp.MustCompile(`(?:^|[\s;&|(/\\])(?:go\s+(?:build|test|vet)|swift\s+(?:build|test)|xcodebuild|gradlew|cmake\s+--build)\b`)
 
 // stdBuildsC is whether a text compiles product code by any toolchain (C2 holds "no other workflow compiles product code", GATE-CONTRACT-FINAL.md:46).
-// pnpm and npm scripts are not read: what they run is not in the text.
+// pnpm and npm scripts are not read: what they run is not in the text. A comment is not read: it names a compile without running one.
 func stdBuildsC(text string) bool {
+	text = stdCommandsC(text)
 	return stdCompiles(text) || stdOtherCompile.MatchString(shellRead(text))
+}
+
+// stdCommandsC is a workflow's text without its comment lines and the comments after a command (six, 26 December 2026).
+func stdCommandsC(text string) string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") {
+			out = append(out, stdNoComment(line))
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // stdInstalls is whether an npm package.json runs a script on install.
