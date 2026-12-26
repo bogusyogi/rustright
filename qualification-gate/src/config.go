@@ -762,7 +762,7 @@ func (c *Config) goIdentity(pin, where string, env []string) []string {
 // contextOfCheck is a check's context (Stage 1: no compiler is asked). The standard check is keyed on its pins alone.
 func (c *Config) contextOfCheck(check *Check) Context {
 	if check.Standard {
-		return Context{} // classAPlan binds this check to the floor pins and exact source identity instead
+		return Context{} // classAPlan binds this check to its exact source identity instead
 	}
 	ctx := c.stageOneContext(check.Dir, check.Kind)
 	if strings.Contains(check.Cmd, "GATE_EXECUTABLE") {
@@ -900,9 +900,22 @@ func installPinned(where string, env []string, deadline float64) error {
 	}
 	done := filepath.Join(where, ".installed")
 	pin := digestOf([]string{readText(filepath.Join(where, "rust-toolchain")), readText(filepath.Join(where, "rust-toolchain.toml"))})
+	var allowed []string
+	for _, kv := range env {
+		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") && !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_HOME=") {
+			allowed = append(allowed, kv)
+		}
+	}
+	allowed = append(allowed, "RUSTUP_HOME="+root)
+	// P049: a marker whose sysroot was known at install voids once that sysroot's rustc is gone (a stat, no process). A marker with no
+	// known sysroot counts as before.
 	installed := func() bool {
 		record := readJSON(done)
-		return str(record, "rustup_home") == root && str(record, "pin") == pin
+		if str(record, "rustup_home") != root || str(record, "pin") != pin {
+			return false
+		}
+		sysroot := str(record, "sysroot")
+		return sysroot == "" || exists(filepath.Join(sysroot, "bin", "rustc"+exeSuffix))
 	}
 	if installed() {
 		return nil
@@ -915,13 +928,6 @@ func installPinned(where string, env []string, deadline float64) error {
 	if installed() {
 		return nil
 	}
-	var allowed []string
-	for _, kv := range env {
-		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") && !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_HOME=") {
-			allowed = append(allowed, kv)
-		}
-	}
-	allowed = append(allowed, "RUSTUP_HOME="+root)
 	cmd := exec.Command("rustc", "-vV")
 	cmd.Dir, cmd.Env = where, allowed
 	var stderr diagnosticTail
@@ -930,10 +936,31 @@ func installPinned(where string, env []string, deadline float64) error {
 	if left <= 0 {
 		return fmt.Errorf("over-deadline: the request's time ran out before installing its Rust toolchain")
 	}
-	if code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second))); !ok || code != 0 {
+	code, out, ok := capture(cmd, time.Duration(min(left, 30*60)*float64(time.Second)))
+	if !ok || code != 0 {
 		return fmt.Errorf("the toolchain the commit pins could not be installed: in %s, `rustc -vV` with rustup allowed to install exited %d (completed=%v); stdout=%q; stderr=%q; run `rustup toolchain install` there", where, code, ok, strings.TrimSpace(out), stderr.String())
 	}
-	return writeJSON(done, M{"rustup_home": root, "pin": pin, "at": now()})
+	// P049: the sysroot is rustup's folder for the pinned channel and the host that -vV just named: no second process, which would be
+	// counted as a rustup call. It is unknown, and the marker counts as before, when that folder holds no rustc.
+	known := ""
+	if host := hostLine.FindStringSubmatch(out); host != nil {
+		channel := pinChannel(where)
+		if sysroot := filepath.Join(root, "toolchains", channel+"-"+host[1]); channel != "" && exists(filepath.Join(sysroot, "bin", "rustc"+exeSuffix)) {
+			known = sysroot
+		}
+	}
+	return writeJSON(done, M{"rustup_home": root, "pin": pin, "at": now(), "sysroot": known})
+}
+
+// hostLine is the host triple that rustc -vV names.
+var hostLine = regexp.MustCompile(`(?m)^host: (\S+)`)
+
+// pinChannel is the channel the folder holds a toolchain under: the channel of rust-toolchain.toml, else the text of rust-toolchain.
+func pinChannel(where string) string {
+	if m := regexp.MustCompile(`channel\s*=\s*"([^"]+)"`).FindStringSubmatch(readText(filepath.Join(where, "rust-toolchain.toml"))); m != nil {
+		return m[1]
+	}
+	return strings.TrimSpace(readText(filepath.Join(where, "rust-toolchain")))
 }
 
 // checkContext stops a request whose context could not be made, or whose declared fingerprints fail, for the

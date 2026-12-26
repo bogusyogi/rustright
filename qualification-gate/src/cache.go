@@ -3,7 +3,7 @@ package main
 
 import "sort"
 
-// Schema 3 binds per-file checks to all inputs. Change the schema only when pass semantics change.
+// Schema 3 binds each check to all its inputs. Change the schema only when pass semantics change.
 const keySchema = 3
 
 // Extra is the part of a key that is not the command or the inputs.

@@ -397,10 +397,21 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 					}
 				}
 			}
+			// P076 (GATE-CONTRACT-FINAL.md:40): a folder the repository's own .gate.toml allowlists as allow_vendor is not P3.
+			vendorConf, _ := discover.ParseTOML(read(".gate.toml"))
+			allowVendor := map[string]bool{}
+			listed, _ := vendorConf["allow_vendor"].([]any)
+			for _, v := range listed {
+				allowVendor[path.Clean(fmt.Sprint(v))] = true
+			}
 			for _, m := range stdVendored.FindAllStringSubmatch(body, -1) {
 				where := filepath.Clean(filepath.FromSlash(m[1])) // taken from the folder that holds .cargo
 				if !filepath.IsAbs(where) {
 					where = filepath.Join(repo, filepath.Dir(filepath.Dir(filepath.FromSlash(rel))), where)
+				}
+				folder, _ := filepath.Rel(repo, where)
+				if allowVendor[filepath.ToSlash(folder)] {
+					continue
 				}
 				if where == repo || strings.HasPrefix(where, repo+string(filepath.Separator)) {
 					say("P3", "%s: dependencies are vendored inside the repository (%s)", rel, m[1])
