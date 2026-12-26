@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -49,18 +50,39 @@ func recordedHome() string {
 		return ""
 	}
 	c := map[string]string{}
-	raw, _ := os.ReadFile(homeFile())
+	raw, _ := readHomeRecord(homeFile())
 	_ = json.Unmarshal(raw, &c)
 	return either(filepath.IsAbs(c["home"]), c["home"], "")
+}
+
+// readHomeRecord reads the account's record of the gate's home; a test counts its reads through it (P187, 26 December 2026).
+var readHomeRecord = os.ReadFile
+
+// homeMemo is the home for one GATE_HOME and account: home() is asked at every path, and the record is read once for each such pair (P187, 26 December 2026).
+var homeMemo struct {
+	sync.Mutex
+	key, value string
 }
 
 // home is the gate's folder. With no account home, a hosted runner keeps its temporary folder and anywhere else it is under os.DevNull,
 // which no run can write: the CLI refuses first, in accountProblem (P048, 26 December 2026).
 func home() string {
-	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), either(recordedHome() != "", recordedHome(), filepath.Join(either(accountHome() != "", accountHome(), either(onGitHub(), os.TempDir(), os.DevNull)), ".simple-gate")))
-	if abs, err := filepath.Abs(path); err == nil {
-		return abs
+	key := os.Getenv("GATE_HOME") + "\x00" + accountHome()
+	homeMemo.Lock()
+	defer homeMemo.Unlock()
+	if homeMemo.value != "" && homeMemo.key == key {
+		return homeMemo.value
 	}
+	path := os.Getenv("GATE_HOME")
+	if path == "" {
+		if path = recordedHome(); path == "" { // read once here: either() evaluates both of its arguments
+			path = filepath.Join(either(accountHome() != "", accountHome(), either(onGitHub(), os.TempDir(), os.DevNull)), ".simple-gate")
+		}
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	homeMemo.key, homeMemo.value = key, path
 	return path
 }
 
