@@ -121,9 +121,10 @@ func giveWay(c *exec.Cmd) {
 
 func ownsTrees() bool { return true }
 
-// Retain the display time but bind Linux ownership to start ticks since boot.
-// Even a missing process listing or a clock change must not alter that identity.
+// Linux ownership is the start ticks with the boot id, which tells one boot from the next; a clock change moves neither. Where the boot id cannot
+// be read, the wall start stays in the identity as before (P043, 26 December 2026).
 func leaderStart(pid int) string {
+	_, fields := procStat(pid)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", either(runtime.GOOS == "linux", "-q", "-p"), strconv.Itoa(pid))
@@ -135,10 +136,22 @@ func leaderStart(pid int) string {
 		out, _ = cmd.Output()
 	}
 	wall := strings.TrimSpace(string(out))
-	if _, fields := procStat(pid); len(fields) > 19 {
+	if len(fields) > 19 {
+		if boot := bootIDB(); boot != "" {
+			return "ticks:" + fields[19] + "@" + boot
+		}
 		return "ticks:" + fields[19] + "|" + wall
 	}
 	return wall
+}
+
+// bootIDB is the id of this boot of Linux, or "" when it cannot be read (P043, 26 December 2026).
+func bootIDB() string {
+	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 func endGroup(pid int) {
@@ -147,8 +160,16 @@ func endGroup(pid int) {
 	}
 }
 
-// stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself.
-func stopRun(pid int) error { _ = syscall.Kill(pid, syscall.SIGTERM); return nil }
+// signalRunB sends a run's process its signal; a test replaces it (attack 21, 4).
+var signalRunB = syscall.Kill
+
+// stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself. A process that is gone already is no error (attack 21, 4).
+func stopRun(pid int) error {
+	if err := signalRunB(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
+}
 
 func onStopRequest(func()) {} // SIGTERM is the request
 
