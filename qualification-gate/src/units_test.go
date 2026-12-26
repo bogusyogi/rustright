@@ -506,6 +506,18 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	if trace := os.Getenv("FINDER_SETUP_GIT_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[1] == "-C" {
+		if slices.Equal(os.Args[3:], []string{"ls-files", "-o", "--directory", "-z"}) {
+			appendLine(trace, "setup fallback inventory")
+		}
+		cmd := exec.Command(os.Getenv("FINDER_SETUP_GIT_REAL"), os.Args[1:]...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if trace := os.Getenv("FINDER_TAG_QUERY_FAULT"); trace != "" && len(os.Args) >= 5 && os.Args[3] == "for-each-ref" && os.Args[len(os.Args)-1] == "refs/tags" {
 		if err := os.WriteFile(trace, []byte("tag query started"), 0o644); err != nil {
 			os.Exit(2)

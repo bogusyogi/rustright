@@ -391,7 +391,9 @@ func execute(job M, jobDir string, pause func()) M {
 	// The steps run in the caller's checkout; each workspace has its own outputs folder, and Cargo's intermediate files
 	// are the machine's one build folder (RR-02).
 	target := outputsDir(rkey, wsID)
-	_ = os.MkdirAll(target, 0o755)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return failNow("could not create the workspace output folder: " + err.Error())
+	}
 	cwd := filepath.Join(repo, filepath.FromSlash(ws.Dir))
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
 	if err != nil {

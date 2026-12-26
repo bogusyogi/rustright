@@ -402,17 +402,6 @@ func cmdStored(args []string) int {
 	named, id := a.val["workspace"], a.one("workspace", "") // what is asked about, else what this commit's preflight was asked for
 	var doc M
 	raw := readJSONInto(resultFile(rkey, tree, "preflight"), &doc)
-	if len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
-		named = strs(doc["named"])
-	}
-	if str(doc, "tree") == tree && doc["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
-		cfg.history, _ = historyOf(repo, sha, str(doc, "trunk"))
-	}
-	passed := classAPassed(repo, sha, cfg, named, false)
-	if group := strs(either(passed, nil, doc["named"])); !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.Equal(named, group) && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
-		// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
-		passed = classAPassed(repo, sha, cfg, group, false)
-	}
 	stage := func(name string) (M, string) {
 		var receipt M
 		raw := readJSONInto(resultFile(rkey, tree, name), &receipt)
@@ -425,18 +414,27 @@ func cmdStored(args []string) int {
 	tests, testDigest := stage("test")
 	latestScoped := str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && (id == "" || slices.Contains(strs(doc["named"]), id))
 	admittedLatest := to != "check" || raw == nil || latestScoped
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": either(raw != nil && admittedLatest, sha256Hex(raw), ""),
-		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(passed && admittedLatest, exitOK, exitFailed)
-	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil &&
-		(out["preflight_digest"] != digest || !latestScoped || str(doc, "status") != "pass") {
-		var admitted M
-		if sha256Hex([]byte(receipt)) == digest && json.Unmarshal([]byte(receipt), &admitted) == nil && str(admitted, "tree") == tree &&
-			str(admitted, "schema") == "rustright.preflight/1" && str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id)) {
-			out["preflight_digest"] = digest
-		} else {
-			out["preflight_digest"], code = "", exitFailed
-		}
+	preflightDigest, scope := either(raw != nil && admittedLatest, sha256Hex(raw), ""), either(latestScoped, doc, nil)
+	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil && (preflightDigest != digest || !latestScoped || str(doc, "status") != "pass") {
+		body, admitted := []byte(receipt), M(nil)
+		valid := sha256Hex(body) == digest && json.Unmarshal(body, &admitted) == nil && str(admitted, "schema") == "rustright.preflight/1" &&
+			str(admitted, "tree") == tree && str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id))
+		preflightDigest = either(valid, digest, "")
+		scope = either(!latestScoped && valid, admitted, scope) // another workspace's latest check must not change this build's history (L351)
 	}
+	if len(named) == 0 && scope["named"] != nil {
+		named = strs(scope["named"])
+	}
+	if scope["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
+		cfg.history, _ = historyOf(repo, sha, str(scope, "trunk"))
+	}
+	passed := classAPassed(repo, sha, cfg, named, false)
+	if group := strs(either(passed, nil, scope["named"])); !passed && str(scope, "status") == "pass" && !slices.Equal(named, group) && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
+		// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
+		passed = classAPassed(repo, sha, cfg, group, false)
+	}
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": preflightDigest,
+		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(passed && admittedLatest && (to == "check" || build == nil || preflightDigest != ""), exitOK, exitFailed)
 	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
 		code = exitFailed // its build is its lints, and leaves no build.json
 	}

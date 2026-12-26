@@ -172,6 +172,21 @@ func TestJourneyCI(t *testing.T) {
 	})
 
 	j.step("a fault of GitHub's is not held against the commit", func(t *testing.T) {
+		dir := stageDir(t, j.envBox, sha)
+		path := filepath.Join(dir, "ci-"+sha+".json")
+		earlierBytes := fileSHA(t, path)
+		earlierID, _ := readResult(t, dir, "ci-"+sha)["run_id"].(string)
+		if len(earlierBytes) != 64 || earlierID == "" {
+			t.Fatal("fixture requires an earlier observed hosted attempt")
+		}
+		lastDispatch := func() (last string) {
+			for _, call := range strings.Split(calls(), "\n") {
+				if strings.Contains(call, "/dispatches") {
+					last = call
+				}
+			}
+			return last
+		}
 		for _, fault := range []string{"gh-dispatch-fails", "gh-no-run-id"} {
 			off := flag(fault)
 			before, seen := dispatches(), strings.Count(calls(), "/actions/runs/")
@@ -179,19 +194,21 @@ func TestJourneyCI(t *testing.T) {
 			off()
 			id, _ := at(doc, "ci", "request_id").(string)
 			why, _ := at(doc, "ci", "error").(string)
-			last := ""
-			for _, call := range strings.Split(calls(), "\n") {
-				if strings.Contains(call, "/dispatches") {
-					last = call
-				}
-			}
+			last := lastDispatch()
 			if doc["status"] != "refused" || id == "" || !strings.Contains(why, "verify request "+id+" before retrying") ||
-				!strings.Contains(last, "inputs[request_id]="+id+" ") || dispatches() != before+1 || strings.Count(calls(), "/actions/runs/") != seen {
+				!strings.Contains(last, "inputs[request_id]="+id+" ") || dispatches() != before+1 || strings.Count(calls(), "/actions/runs/") != seen || fileSHA(t, path) != earlierBytes {
 				t.Errorf("ambiguous %s lost its one dispatch identity or pretended known completion: %v; call=%q", fault, doc, last)
 			}
 		}
+		before := dispatches()
 		id := detached(t, j.envBox, "remote")
 		j.say(0, "wait", id, "--timeout", "2400")
+		success := readResult(t, dir, "ci-"+sha)
+		request, _ := success["run_id"].(string)
+		if request == "" || request == earlierID || !strings.Contains(lastDispatch(), "inputs[request_id]="+request+" ") ||
+			success["workflow_run_attempt"] != float64(1) || success["conclusion"] != "success" || dispatches() != before+1 {
+			t.Errorf("following acknowledged dispatch was not linked to its own successful attempt: %v", success)
+		}
 	})
 
 	j.step("ci checks, builds and tests here and then goes to GitHub", func(t *testing.T) {
