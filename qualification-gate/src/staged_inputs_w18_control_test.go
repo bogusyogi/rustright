@@ -40,6 +40,9 @@ func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsum
 	}, Checks: []Check{{ID: "check", Cmd: "echo preflight", Kind: "node", Dir: ".", Reads: []string{"consumer/input"}}}}
 	if len(setupCommand) != 0 {
 		cfg.Workspaces[1].Setup = []Step{{Cmd: setupCommand[0], Reads: []string{"consumer/input"}, Outputs: []string{"prep-stamp"}}}
+		if strings.HasSuffix(setupCommand[0], " standalone") {
+			cfg.Workspaces[1].Inputs = nil
+		}
 	}
 	toolBin, swaps := t.TempDir(), t.TempDir()
 	runLog, switchFile := filepath.Join(swaps, "consumer.log"), filepath.Join(swaps, "switch")
@@ -57,8 +60,13 @@ func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsum
 		t.Fatal(err)
 	}
 	slowTool(t, "go") // Native fixture binary, not a Windows batch file passed to exec.Command.
-	writeFakeTool(t, toolBin, "gate-staged-consumer", "cat .gate-inputs/producer/payload >> \""+runLog+"\"\n",
-		"type .gate-inputs\\producer\\payload >>\""+runLog+"\"\r\n")
+	if len(cfg.Workspaces[1].Inputs) == 0 {
+		output := "echo standalone >> " + string(rune(34)) + runLog + string(rune(34))
+		writeFakeTool(t, toolBin, "gate-staged-consumer", output+"\n", output+"\r\n")
+	} else {
+		writeFakeTool(t, toolBin, "gate-staged-consumer", "cat .gate-inputs/producer/payload >> \""+runLog+"\"\n",
+			"type .gate-inputs\\producer\\payload >>\""+runLog+"\"\r\n")
+	}
 	t.Setenv("PATH", toolBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	target := t.TempDir()
 	putProducer := func(bytes string) {
