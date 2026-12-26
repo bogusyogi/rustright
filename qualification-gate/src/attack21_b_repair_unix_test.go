@@ -104,6 +104,9 @@ func TestAttack21CancelOfAGoneRunSaysItEndedByItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	attack20Run(t, id, ended.Process.Pid, time.Now())
+	// The run's process is gone, but a grandchild still holds its lock: runStatus then reads the run as running, and only the check
+	// before the stop finds that the process has ended (attack 21, 3).
+	attack20Holder(t, detachLock(id))
 	var code int
 	said := stdoutOfA21(t, func() { code = cancelRun(id) })
 	if code == exitOK || !strings.Contains(said, "ended by itself") {
