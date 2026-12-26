@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "one", "test": ["TestP137MovedGateKeepsItsStandardPass"], "package": "./e2e"}
+{"systems": ["linux", "windows"], "part": "small"}
