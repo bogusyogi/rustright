@@ -21,6 +21,10 @@ func TestForegroundCancellationBindsTheHeldLeaseBasename(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := readText(f)
+			observed, visible := runStatusByID(recorded)
+			if (visible && observed["state"] == "running" && observed["run_id"] == recorded) != own {
+				t.Errorf("status attributed a foreground lease to the wrong owner: %v", observed)
+			}
 			found, stopped := cancelHeld(recorded) // fixture has no PID or step ledger
 			if found != own || stopped || readText(f) != before || !lockHeld(lock.path) {
 				t.Fatalf("invalid lease attribution: found=%t stopped=%t receipt=%s", found, stopped, readText(f))
