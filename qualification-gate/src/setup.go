@@ -28,7 +28,7 @@ func setupOutputs(cwd string, outputs []string) M {
 
 // keptTimes notes the declared outputs before a setup step, and its answer gives what the step made again the same its old time: Cargo goes by
 // the time, so web files built twice made a crate compiled between the two stale. A folder is the same with the same names in it.
-func keptTimes(cwd string, outputs []string) func() {
+func keptTimes(cwd string, outputs []string, readDir func(string) ([]os.DirEntry, error)) func() {
 	each := func(do func(path, digest string, at time.Time)) {
 		for _, rel := range outputs {
 			if filepath.Base(rel) == "node_modules" { // pnpm leaves what is there, and it is large
@@ -39,8 +39,8 @@ func keptTimes(cwd string, outputs []string) func() {
 					return nil
 				}
 				if info, err := d.Info(); err == nil && d.IsDir() {
-					names, _ := os.ReadDir(path)
-					do(path, fmt.Sprintf("%q", names), info.ModTime())
+					names, readErr := readDir(path)
+					do(path, either(readErr == nil, fmt.Sprintf("%q", names), ""), info.ModTime())
 				} else if err == nil {
 					do(path, fileDigest(path), info.ModTime())
 				}
@@ -140,7 +140,7 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			continue
 		}
 		before := untracked(cwd, step.Outputs)
-		keep := keptTimes(cwd, step.Outputs)
+		keep := keptTimes(cwd, step.Outputs, os.ReadDir)
 		limit, stop := capS(), endOnStop && stopping.Load() // charge read-only inventory and timestamp work before changing the prior receipt
 		if stop || limit < 1 {
 			return append(report, M{"name": name, "cmd": step.Cmd, "status": "not-run", "reason": either(stop, "cancelled", "over-deadline"),

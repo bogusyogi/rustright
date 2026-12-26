@@ -19,7 +19,7 @@ func checkSetupDirectoryTimestamp(t *testing.T, changed bool) {
 	if err := os.Chtimes(dir, old, old); err != nil {
 		t.Fatal(err)
 	}
-	keep := keptTimes(cwd, []string{"generated"})
+	keep := keptTimes(cwd, []string{"generated"}, os.ReadDir)
 	if changed {
 		if err := os.Remove(joined); err != nil {
 			t.Fatal(err)
