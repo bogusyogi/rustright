@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -125,11 +124,6 @@ func stdPlain(text string) string {
 // stdProfiles is the lines of every [profile.*] table of a Cargo.toml, by the table's name.
 func stdProfiles(text string) map[string][]string {
 	found, name, bare := map[string][]string{}, "", false
-	table := func(n string) {
-		if _, again := found[n]; !again {
-			found[n] = []string{}
-		}
-	}
 	for _, line := range strings.Split(stdPlain(text), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
@@ -137,7 +131,9 @@ func stdProfiles(text string) map[string][]string {
 			if m := stdProfile.FindStringSubmatch(line); m != nil {
 				if bare = m[1] == ""; !bare { // a bare [profile] holds its profiles as dotted keys
 					name = strings.ReplaceAll(m[1], " ", "")
-					table(name)
+					if found[name] == nil {
+						found[name] = []string{}
+					}
 				}
 			}
 		} else if line != "" && !strings.HasPrefix(line, "#") {
@@ -214,16 +210,11 @@ func standardRules(repo string, files map[string]bool, read func(string) string)
 	if files[retiredConfig] {
 		return nil, fmt.Errorf("%s", retiredMessage)
 	}
-	name := ""
 	plan, source, found, err := discover.Discover(files, read)
 	if err != nil {
 		return nil, err
 	}
-	text := plan
-	if name = source; !found {
-		text = "{}"
-	}
-	return standardRulesOnPlan(repo, files, read, name, text)
+	return standardRulesOnPlan(repo, files, read, source, either(found, plan, "{}"))
 }
 
 // standardRulesOnPlan holds the files to the standard, given the step list (JSON) they resolve to.
@@ -273,7 +264,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			if why := cargoProblem(cmd, either(n < len(ws.Tests), "test", "build")); why != "" { // P6: every Cargo command of every step
 				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
 			}
-			if cmd, _ := stdStep(raw); stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
+			if stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
 				say("P4", "workspace %s: %q compiles with --all-features; name the features it needs", ws.ID, cmd)
 			}
 		}
@@ -308,13 +299,10 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	for _, rel := range slices.Sorted(maps.Keys(manifests)) {
 		tables := stdProfiles(manifests[rel])
 		for _, name := range slices.Sorted(maps.Keys(tables)) {
-			var own []string
-			for _, line := range tables[name] {
-				if !stdDefaults[line] && !(name == "release" && line == stdRelease) {
-					own = append(own, line)
-				}
-			}
-			sort.Strings(own)
+			own := slices.DeleteFunc(slices.Clone(tables[name]), func(line string) bool {
+				return stdDefaults[line] || name == "release" && line == stdRelease
+			})
+			slices.Sort(own)
 			if name != "release" && !strings.HasPrefix(name, "release.package") {
 				say("P5", "%s: [profile.%s] is not allowed: release only (D7)", rel, name)
 			} else if len(own) > 0 {
@@ -517,6 +505,14 @@ func standardCommit(repo, sha string) ([]string, error) {
 	return broken, err
 }
 
+// standardReport gives the same diagnostics for direct and preflight standard checks.
+func standardReport(broken []string) (string, int) {
+	if len(broken) != 0 {
+		return strings.Join(broken, "\n") + fmt.Sprintf("\napp standard: %d rule(s) broken\n", len(broken)), exitFailed
+	}
+	return "app standard: met\n", exitOK
+}
+
 // standardRow runs the standard as a preflight row: its lines in the row's log, exit 1 for a rule broken.
 func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	began := time.Now()
@@ -524,11 +520,9 @@ func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	if noCargo {
 		broken = slices.DeleteFunc(broken, func(line string) bool { return strings.Contains(line, "remains in Cargo.lock") })
 	}
-	text, code := "app standard: met\n", 0
+	text, code := standardReport(broken)
 	if err != nil {
-		text, code = "gate standard: "+err.Error()+"\n", 2
-	} else if len(broken) > 0 {
-		text, code = strings.Join(broken, "\n")+fmt.Sprintf("\napp standard: %d rule(s) broken\n", len(broken)), 1
+		text, code = "gate standard: "+err.Error()+"\n", exitUsage
 	}
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	_ = os.WriteFile(logPath, []byte(text), 0o644)
@@ -551,13 +545,7 @@ func cmdStandard(args []string) int {
 		eprint("gate standard: " + err.Error())
 		return exitUsage
 	}
-	for _, line := range broken {
-		fmt.Println(line)
-	}
-	if len(broken) > 0 {
-		fmt.Printf("app standard: %d rule(s) broken\n", len(broken))
-		return exitFailed
-	}
-	fmt.Println("app standard: met")
-	return exitOK
+	text, code := standardReport(broken)
+	fmt.Print(text)
+	return code
 }

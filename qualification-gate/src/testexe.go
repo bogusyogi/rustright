@@ -413,13 +413,7 @@ func testExesKept(target, cmd string) bool {
 }
 
 func libraryVariable() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "DYLD_FALLBACK_LIBRARY_PATH"
-	case "windows":
-		return "PATH"
-	}
-	return "LD_LIBRARY_PATH"
+	return either(runtime.GOOS == "darwin", "DYLD_FALLBACK_LIBRARY_PATH", either(runtime.GOOS == "windows", "PATH", "LD_LIBRARY_PATH"))
 }
 
 func withPath(env Env, name string, dirs ...string) Env {

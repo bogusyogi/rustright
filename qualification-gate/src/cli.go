@@ -314,24 +314,6 @@ func cmdWait(args []string) int {
 	return either(worst == exitOK && changed, exitChanged, worst)
 }
 
-// cmdCancel is `gate cancel <run_id>`: the only way a running step ends before its cap, and only when asked for by name.
-func cmdCancel(args []string) int {
-	if len(args) != 1 {
-		eprint("usage: gate cancel <run_id>")
-		return exitUsage
-	}
-	ensureHome()
-	if id := runOf(args[0]); !isFile(detachFile(id)) && cancelHeld(id) { // in the foreground
-		fmt.Printf("cancelled run %s\n", args[0])
-		return exitOK
-	}
-	if _, ok := runStatus(args[0]); !ok {
-		eprint("gate cancel: no such run: " + args[0])
-		return exitUsage
-	}
-	return cancelRun(args[0])
-}
-
 // cmdDoctor is `gate doctor [repo]`: what this gate needs of the machine, and with a repository whether its step
 // list can run here. Exit 0 when nothing is missing.
 func cmdDoctor(args []string) int {

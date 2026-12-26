@@ -212,10 +212,23 @@ func printRunStatus(rec M) {
 	}
 }
 
-// cancelRun stops a run and everything it started: its process is asked to stop, which ends the steps it owns, and
-// one that does not end in 20 seconds is killed with its steps. Exit 0 when the run is stopped.
-func cancelRun(id string) int {
-	rec, _ := runStatus(id)
+// cmdCancel stops a named run and its owned steps. A run that has not ended after 20 seconds is killed.
+func cmdCancel(args []string) int {
+	if len(args) != 1 {
+		eprint("usage: gate cancel <run_id>")
+		return exitUsage
+	}
+	ensureHome()
+	id := args[0]
+	if run := runOf(id); !isFile(detachFile(run)) && cancelHeld(run) { // in the foreground
+		fmt.Printf("cancelled run %s\n", id)
+		return exitOK
+	}
+	rec, ok := runStatus(id)
+	if !ok {
+		eprint("gate cancel: no such run: " + id)
+		return exitUsage
+	}
 	if rec["state"] != "running" {
 		fmt.Printf("run %s is not running (%s); nothing to cancel\n", id, str(rec, "state"))
 		return exitFailed
