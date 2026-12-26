@@ -212,14 +212,15 @@ func pnpmLockCopy(repo, sha, at, to string, deadline float64) error {
 	}
 	for _, entry := range strings.Split(strings.TrimSuffix(entries, "\x00"), "\x00") {
 		meta, name, _ := strings.Cut(entry, "\t")
-		if mode, _, _ := strings.Cut(meta, " "); mode != "100644" && mode != "100755" {
+		rel := strings.TrimPrefix(name, either(at == ".", "", at+"/"))
+		if mode, _, _ := strings.Cut(meta, " "); mode != "100644" && mode != "100755" || strings.Contains(rel, "/") && !strings.HasPrefix(rel, "patches/") {
 			return fmt.Errorf("pnpm fetch input is not a regular file in the selected commit: %s", name)
 		}
 		text, err := fetchGit(repo, deadline, "show", sha+":"+name)
 		if err != nil {
 			return err
 		}
-		file := filepath.Join(to, filepath.FromSlash(strings.TrimPrefix(name, either(at == ".", "", at+"/"))))
+		file := filepath.Join(to, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			return err
 		}
@@ -285,13 +286,12 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	return "", either(silent, goSilent, fmt.Sprintf("workspace pins Go %s; this machine's go is %q", toolchain, got))
 }
 
-func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, base Env, deadline float64, lock string) (M, int) {
+func fetchWorkspace(repo, sha, rkey, runID string, ws *Workspace, env Env, deadline float64, lock string) (M, int) { // the fetch environment names no workspace, so two uses of one lock are identical
 	kind := either(ws.Kind != "", ws.Kind, "cargo")
 	if kind == "node" && lock == "" {
 		return M{"workspace": ws.ID, "kind": kind, "status": "skipped", "reason": "no pnpm-lock.yaml at or above " + ws.Dir}, exitOK
 	}
 	logPath := p("logs", "fetch", rkey, runID, ws.ID+".log")
-	env := base // it names no workspace: a setting such as ${GATE_WORKSPACE} would make two fetches of one lock differ
 	var cwd, label, goBin, why string
 	var argv []string
 	switch kind {
